@@ -4,12 +4,12 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 12 with a bench row · 1 with a number
+`std::collections::sorted_map` · 38 operations · 12 with a bench row · 4 with a number · floor `sorted_map::size` = 419 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `ceiling_key` | — | | | | called in dsmore, no number |
-| `contains_key` | — | | | | called in dsmore, no number |
+| `contains_key` | 12 070 |  |  | 28.8x | dsmore:2 |
 | `drop` | **UNMEASURED** | | | | |
 | `empty` | — | | | | called in dsmore, no number |
 | `entries` | **UNMEASURED** | | | | |
@@ -22,9 +22,9 @@
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_list` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
-| `get` | — | | | | called in dsmore, no number |
+| `get` | 14 362 |  |  | 34.3x | dsmore:1 |
 | `head_map` | — | | | | called in dsmore, no number |
-| `insert` | 186 859 | 1000 | 186 | — | dsmore:12 |
+| `insert` | 282 443 | 1000 | 282 | 0.7x | dsmore:3 |
 | `invert` | **UNMEASURED** | | | | |
 | `is_empty` | **UNMEASURED** | | | | |
 | `keys` | **UNMEASURED** | | | | |
@@ -38,7 +38,7 @@
 | `range` | **UNMEASURED** | | | | |
 | `remove` | — | | | | called in dsmore, no number |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in dsmore, no number |
+| `size` | 419 |  |  | 1.0x | dsmore:4 |
 | `sub_map` | **UNMEASURED** | | | | |
 | `sum_values` | **UNMEASURED** | | | | |
 | `tail_map` | **UNMEASURED** | | | | |

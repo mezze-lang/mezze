@@ -4,7 +4,7 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 11 with a bench row · 3 with a number · floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 11 with a bench row · 7 with a number · floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -24,7 +24,7 @@
 | `filter` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `find_index` | **UNMEASURED** | | | | |
-| `first` | 2 496 |  |  | 5.8x | dsmore:9 |
+| `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | — | | | | called in collfold, fuseall, no number |
 | `for_each` | **UNMEASURED** | | | | |
@@ -38,7 +38,7 @@
 | `get` | 3 308 |  |  | 7.7x | dsmore:10 |
 | `index_of` | **UNMEASURED** | | | | |
 | `intersperse` | **UNMEASURED** | | | | |
-| `is_empty` | — | | | | called in dequeabi, no number |
+| `is_empty` | 788 |  |  | 1.8x | dequeabi:2 |
 | `last` | **UNMEASURED** | | | | |
 | `map` | **UNMEASURED** | | | | |
 | `max` | **UNMEASURED** | | | | |
@@ -48,18 +48,18 @@
 | `none` | **UNMEASURED** | | | | |
 | `partition` | **UNMEASURED** | | | | |
 | `peek_back` | **UNMEASURED** | | | | |
-| `peek_front` | — | | | | called in dequeabi, mutabi, no number |
+| `peek_front` | 6 744 |  |  | 15.7x | dequeabi:3 |
 | `pop` | **UNMEASURED** | | | | |
 | `pop_back` | **UNMEASURED** | | | | |
 | `pop_front` | **UNMEASURED** | | | | |
 | `product` | **UNMEASURED** | | | | |
 | `product_float` | **UNMEASURED** | | | | |
 | `push` | **UNMEASURED** | | | | |
-| `push_back` | — | | | | called in dequeabi, dsmore, no number |
+| `push_back` | 25 100 |  |  | 58.4x | dsmore:8 |
 | `push_front` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
-| `rotate_left` | — | | | | called in dequeabi, no number |
+| `rotate_left` | 51 884 | 8 | 6 485 | 15.1x | dequeabi:5 |
 | `rotate_right` | **UNMEASURED** | | | | |
 | `scan` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |

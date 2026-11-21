@@ -181,3 +181,47 @@ iter	flat_map	494	1e7	1	iter_perf_compare:10	2026-11-13
 iter	any	74	1e7	1	scsink	2026-11-13
 iter	all	94	1e7	1	scsink	2026-11-13
 iter	find	75	1e7	1	scsink	2026-11-13
+# dequeabi, 2026-11-21: one deque op per tail-loop iteration, control (kernel 1)
+# 221 ps, all checksums equal. `push_back` THREADS its result, so the deque grows
+# 8 -> 2e7 over the loop: 47194 is an amortised push INCLUDING the structure
+# deepening, not the cost of a push onto a fixed deque. `rotate_left` holds size
+# 8, and DequeNatives.rotateLeft is O(n) — toArray then rebuild by pushBack — so
+# its 8 pushes cost ~6.5 ns each there against that 47 ns. The two are not
+# comparable point ops; the per column carries the walk, this note the growth.
+deque	is_empty	788	2e7	1	dequeabi:2	2026-11-21
+deque	peek_front	6744	2e7	1	dequeabi:3	2026-11-21
+deque	push_back	47194	2e7	1	dequeabi:4	2026-11-21
+deque	rotate_left	51884	2e7	8	dequeabi:5	2026-11-21
+# dsmore, 2026-11-21, n=1e7, 1000 keys, one PROCESS per row (sel), 4 warmup +
+# 9 measured, MIN. Control recovered from each row's floor ratio: 207-220 ps
+# across the ten processes, against dequeabi's 221 the same afternoon, so the
+# box was quiet and the two benches agree on the loop.
+#
+# `per` here was settled BY the numbers, not assumed. sorted_map::insert of a
+# PRESENT key is 282443 against contains_key's 12070 — ~23x, so it rebuilds the
+# 1000-entry values array (per=1000), which is why the 2026-11-12 insert row
+# also carried 1000. sorted_set::add of a PRESENT element is 13552 against
+# contains' 12334 — a search and nothing more, so it returns the set unchanged
+# and per=1. MezzeSortedMap is Object[] keys + Object[] values, which is what
+# makes the map's copy and the set's no-op both the expected shape.
+#
+# `deque::push_back chain` THREADS its deque, so it measures GROWTH and its
+# ps/op is a FUNCTION OF n: 9102 at n=1e7 (flagged UNDER-WARMED) and 25100 at
+# n=4e7 (warm). Both lines are kept so the slope is visible; neither is the cost
+# of a push onto a fixed deque. dequeabi:4 has the same shape at 47194/2e7. A
+# fixed-size push kernel is still owed before any of these three is read as the
+# op's cost.
+#
+# NOT COMPARABLE: the 2026-11-12 `sorted_map insert 186859 ... dsmore:12` row
+# points at kernel 12 of a bench that now has TEN kernels, so that reference is
+# stale and the 186859 -> 282443 gap is not a regression — it is two different
+# kernels. A bench:row reference is only as good as the bench's numbering.
+sorted_map	get	14362	1e7	1	dsmore:1	2026-11-21
+sorted_map	contains_key	12070	1e7	1	dsmore:2	2026-11-21
+sorted_map	insert	282443	1e7	1000	dsmore:3	2026-11-21
+sorted_map	size	419	1e7	1	dsmore:4	2026-11-21
+sorted_set	contains	12334	1e7	1	dsmore:5	2026-11-21
+sorted_set	add	13552	1e7	1	dsmore:6	2026-11-21
+deque	push_back	9102	1e7	1	dsmore:8	2026-11-21
+deque	push_back	25100	4e7	1	dsmore:8	2026-11-21
+deque	first	2147	1e7	1	dsmore:9	2026-11-21

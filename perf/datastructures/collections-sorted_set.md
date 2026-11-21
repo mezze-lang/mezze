@@ -4,16 +4,16 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 7 with a bench row · 0 with a number
+`std::collections::sorted_set` · 46 operations · 7 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add` | — | | | | called in dsmore, no number |
+| `add` | 13 552 |  |  | — | dsmore:6 |
 | `all` | **UNMEASURED** | | | | |
 | `any` | **UNMEASURED** | | | | |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
-| `contains` | — | | | | called in dsmore, no number |
+| `contains` | 12 334 |  |  | — | dsmore:5 |
 | `count` | **UNMEASURED** | | | | |
 | `difference` | **UNMEASURED** | | | | |
 | `drop` | **UNMEASURED** | | | | |
