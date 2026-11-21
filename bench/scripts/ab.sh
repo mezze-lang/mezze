@@ -12,7 +12,15 @@
 #
 # prints one line per timed repetition:
 #
-#   <name>  <number> ps/iter  sum=<checksum>
+#   <name>  <number> ps/<unit>  sum=<checksum>
+#
+# where <unit> is iter, op or elem. All three are in use across bench/cases and
+# this script reads any of them, because reading only `ps/iter` scored FAIL on
+# eight of the twelve cases while their checksums came through fine -- which is
+# the likeliest reason so many benched ops never got a number. The unit is
+# REPORTED in the column head rather than normalised: `elem` is per element and
+# the other two are per operation, so a table that called them all one thing
+# would be the same mistake one layer up.
 #
 # and EVERY kernel in the case computes the SAME checksum, so a kernel that got
 # fast by dropping work shows up as a different number instead of a better one.
@@ -72,6 +80,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${AB_WORK:-/tmp/mezze-ab}"
 N="${N:-20000000}"
 REPS="${REPS:-5}"
+# Per-INVOCATION wall cap. Without one, a kernel that does not converge at the
+# chosen N takes the whole job down with it: an 11-kernel run once spent 1500s
+# and reported three numbers.
+RUNT="${RUNT:-120}"
 
 # The DEV CLI from this worktree, never whatever is installed — an installed
 # `mez` is stale the moment the compiler changes, and `MEZZE_HOME=` forces the
@@ -159,22 +171,25 @@ fi
 best() { # binary kernel
   local bin="$1" k="$2" b=99999999999 ps
   for _ in $(seq "$REPS"); do
-    ps=$("$bin" "$k" "$N" 2>/dev/null |
-         grep -oE '[0-9]+ ps/iter' | grep -oE '^[0-9]+' | sort -n | sed -n '1p')
+    ps=$(timeout "$RUNT" "$bin" "$k" "$N" 2>/dev/null |
+         grep -oE '[0-9]+ ps/(iter|elem|op)' | grep -oE '^[0-9]+' | sort -n | sed -n '1p')
     [ -n "$ps" ] && [ "$ps" -lt "$b" ] && b="$ps"
   done
   [ "$b" = 99999999999 ] && echo FAIL || echo "$b"
 }
-gcs() { MEZZE_JAVA_OPTS="-Xlog:gc" "$1" "$2" "$N" 2>&1 | grep -cE "Pause Young"; }
-sum() { "$1" "$2" "$N" 2>/dev/null | grep -oE 'sum=-?[0-9]+' | sed -n '1p'; }
+gcs() { MEZZE_JAVA_OPTS="-Xlog:gc" timeout "$RUNT" "$1" "$2" "$N" 2>&1 | grep -cE "Pause Young"; }
+sum() { timeout "$RUNT" "$1" "$2" "$N" 2>/dev/null | grep -oE 'sum=-?[0-9]+' | sed -n '1p'; }
+# Which unit this case prints, so the column head states it instead of assuming.
+unit() { timeout "$RUNT" "$1" "$2" 1000 2>/dev/null | grep -oE 'ps/(iter|elem|op)' | sed -n '1p'; }
 label() { "$1" "$2" 1000 2>/dev/null | sed -n '1p' | sed -E 's/  +[0-9]+ ps.*//' | cut -c1-22; }
 
 if [ "$mode" = "one" ]; then
   bin="$(binary_in "$CASE_DIR")"
   [ -z "$bin" ] && { echo "$case_name is not built — run: ab.sh build1 $case_name" >&2; exit 1; }
   require_stamp "$CASE_DIR"
+  u="$(unit "$bin" "$1")"; u="${u:-ps/?}"
   echo "# $case_name  N=$N  REPS=$REPS  (single build)"
-  printf '%-24s %10s %8s   %s\n' kernel ps/iter young_gc checksum
+  printf '%-24s %10s %8s   %s\n' kernel "$u" young_gc checksum
   for k in "$@"; do
     printf '%-24s %10s %8s   %s\n' "$(label "$bin" "$k")" "$(best "$bin" "$k")" "$(gcs "$bin" "$k")" "$(sum "$bin" "$k")"
   done
@@ -184,7 +199,8 @@ fi
 off="$(binary_in "$WORK/$case_name/off")"; on="$(binary_in "$WORK/$case_name/on")"
 [ -z "$off" ] || [ -z "$on" ] && { echo "run ab.sh build $case_name <KILL=0> first" >&2; exit 1; }
 
-echo "# $case_name  N=$N  REPS=$REPS  min of REPS, one process per kernel"
+u="$(unit "$on" "$1")"; u="${u:-ps/?}"
+echo "# $case_name  N=$N  REPS=$REPS  min of REPS, one process per kernel ($u)"
 printf '%-22s %10s %10s %8s   %6s %6s   %s\n' kernel off on change gc_off gc_on checksum
 ctrl_off=""; ctrl_on=""
 for k in "$@"; do

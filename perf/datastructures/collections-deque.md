@@ -4,7 +4,7 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 11 with a bench row · 7 with a number · floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 11 with a bench row · 9 with a number · floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -26,7 +26,7 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
+| `fold` | 1 447 000 000 | 1000000 | 1 447 | 3.4x | fuseall:6 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -68,7 +68,7 @@
 | `sort` | **UNMEASURED** | | | | |
 | `span` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
-| `sum` | — | | | | called in fuseall, no number |
+| `sum` | 1 425 000 000 | 1000000 | 1 425 | 3.3x | fuseall:10 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `take` | **UNMEASURED** | | | | |
 | `take_while` | **UNMEASURED** | | | | |

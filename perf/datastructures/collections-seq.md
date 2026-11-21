@@ -4,7 +4,7 @@
 
 # seq
 
-`std::collections::seq` · 124 operations · 36 with a bench row · 19 with a number
+`std::collections::seq` · 124 operations · 36 with a bench row · 20 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -42,7 +42,7 @@
 | `first` | **UNMEASURED** | | | | |
 | `flat_map` | 1 693 122 | 100 | 16 931 | — | seqsurface:19 |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in capthresh, codec-decode, collfold, concurrent_map_compare, contloop, contsurface, defunc, ds_matrix, fuseall, fusegaps, iter_perf_compare, iterremit, list_ops_compare, listwalk, seq_fold_compare, seq_fusion, no number |
+| `fold` | 602 000 000 | 1000000 | 602 | — | fuseall:1 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |

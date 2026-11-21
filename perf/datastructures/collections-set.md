@@ -4,7 +4,7 @@
 
 # set
 
-`std::collections::set` · 52 operations · 14 with a bench row · 10 with a number
+`std::collections::set` · 52 operations · 14 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
+| `fold` | 2 004 000 000 | 1000000 | 2 004 | — | fuseall:7 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -53,7 +53,7 @@
 | `remove_with_evidence` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | — | | | | called in mapsurface, seq_reconstruct, no number |
-| `sum` | — | | | | called in fuseall, no number |
+| `sum` | 1 986 000 000 | 1000000 | 1 986 | — | fuseall:11 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `symmetric_difference` | 10 506 913 | 1000 | 10 506 | — | mapsurface:31 |
 | `to_list` | **UNMEASURED** | | | | |

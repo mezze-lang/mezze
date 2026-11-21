@@ -4,7 +4,7 @@
 
 # list
 
-`std::collections::list` · 104 operations · 16 with a bench row · 14 with a number
+`std::collections::list` · 104 operations · 16 with a bench row · 15 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -38,7 +38,7 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `flat_map` | 36 484 | 400 | 91 | — | listsurface |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold_left` | — | | | | called in collfold, contloop, contsurface, ds_matrix, fuseall, list_fold_1m, list_fold_init_1m, list_fusion, list_ops_compare, list_perf, listwalk, no number |
+| `fold_left` | 1 691 000 000 | 1000000 | 1 691 | — | fuseall:2 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |

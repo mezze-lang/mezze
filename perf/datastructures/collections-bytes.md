@@ -14,7 +14,7 @@
 | `drop` | — | | | | called in fuseall, no number |
 | `empty` | **UNMEASURED** | | | | |
 | `ends_with` | **UNMEASURED** | | | | |
-| `fold` | 151 819 | 1024 | 148 | 0.2x | bytesurface:8 |
+| `fold` | 397 000 000 | 1000000 | 397 | 0.6x | fuseall:4 |
 | `from_base64` | **UNMEASURED** | | | | |
 | `from_hex` | **UNMEASURED** | | | | |
 | `from_seq` | — | | | | called in allocsurface, buffersurface, bytesurface, fuseall, mutabi, no number |

@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 3 with a number · floor `nonemptylist::size` = 11 827 ps
+`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · floor `nonemptylist::size` = 11 827 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `cons` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold_left` | — | | | | called in fuseall, no number |
+| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 0.1x | fuseall:3 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `from_head_tail` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |

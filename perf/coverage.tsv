@@ -225,3 +225,48 @@ sorted_set	add	13552	1e7	1	dsmore:6	2026-11-21
 deque	push_back	9102	1e7	1	dsmore:8	2026-11-21
 deque	push_back	25100	4e7	1	dsmore:8	2026-11-21
 deque	first	2147	1e7	1	dsmore:9	2026-11-21
+# fuseall, 2026-11-21, n=1e6, one PROCESS per kernel, 3 processes x 2 timed
+# passes, MIN. The min is not a preference here: the first timed pass of each
+# process reads ~4900 ps/elem on kernel 1 against ~545 on the second, so one
+# warmup call does not warm this case and a mean would report the warmup.
+#
+# NO CONTROL EXISTS IN THIS CASE. fuseall's kernels 1-2 are FUSED BASELINES, not
+# an empty loop, so ab.sh rule 4 cannot be applied to it and nothing here proves
+# the box was quiet. What stands in: dequeabi and dsmore ran the same afternoon
+# with bare-loop controls at 207-221 ps. A counted-loop control kernel is owed.
+#
+# BEING IN THE FUSER'S VOCABULARY IS NOT CURRENTLY WINNING, which is the opposite
+# of what this case was built to show. bytes::fold is absent from the vocabulary
+# and folds at 397 ps/elem; seq::fold is fused and costs 602. nonemptylist's
+# fold_left is unfused at 1220; list's is fused at 1691. Twice, the unfused
+# shape beat the fused one on the same element count and the same folder.
+#
+# THE SUM NATIVES DO NOT BEAT A HAND-WRITTEN FOLD. deque::sum 1425 against
+# deque::fold 1447, set::sum 1986 against set::fold 2004. Those gaps are 1.5%
+# and this case's min is not converged at that precision — the same kernel 1
+# read 602 over six samples and 556 over four, an 8% spread — so the honest
+# claim is that sum and fold are INDISTINGUISHABLE here, not that sum is 1.5%
+# worse. Either way the native buys nothing a fold does not already get.
+#
+# THE COMMENTS IN THE BENCH SOURCE ARE STALE. Its header states "a set fold
+# costs 18.4 ns/elem against a deque's 9.6"; today they are 2.0 and 1.4 ns, so
+# those ops are 6-9x faster than the prose beside them. Numbers written into a
+# bench's comments have no generator and nothing warns when they rot.
+#
+# NOT RECORDED AS OPS, deliberately. Kernel 8 is bytes::drop THEN bytes::fold
+# (456 against kernel 4's 397, so the drop stage costs ~59 ps/elem) and kernel 9
+# is set::to_seq THEN seq::fold (7981 against set::fold's 2004, so routing a set
+# fold through to_seq costs 4x). Each measures a PAIR; charging either number to
+# one op would be the same error as reading a growth-bound row as a point cost.
+#
+# map::fold DID NOT FINISH at n=1e6 (kernel 5, 120s cap, three attempts). It
+# stays unnumbered rather than carrying a number from a smaller n that nothing
+# else here shares.
+seq	fold	602000000	1e6	1000000	fuseall:1	2026-11-21
+list	fold_left	1691000000	1e6	1000000	fuseall:2	2026-11-21
+nonemptylist	fold_left	1220000000	1e6	1000000	fuseall:3	2026-11-21
+bytes	fold	397000000	1e6	1000000	fuseall:4	2026-11-21
+deque	fold	1447000000	1e6	1000000	fuseall:6	2026-11-21
+set	fold	2004000000	1e6	1000000	fuseall:7	2026-11-21
+deque	sum	1425000000	1e6	1000000	fuseall:10	2026-11-21
+set	sum	1986000000	1e6	1000000	fuseall:11	2026-11-21
