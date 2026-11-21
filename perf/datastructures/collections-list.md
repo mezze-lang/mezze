@@ -38,12 +38,12 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `flat_map` | 36 484 | 400 | 91 | — | listsurface |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold_left` | — | | | | called in collfold, ds_matrix, fuseall, list_fold_1m, list_fold_init_1m, list_fusion, list_ops_compare, list_perf, listwalk, no number |
+| `fold_left` | — | | | | called in collfold, contloop, contsurface, ds_matrix, fuseall, list_fold_1m, list_fold_init_1m, list_fusion, list_ops_compare, list_perf, listwalk, no number |
 | `fold_right` | **UNMEASURED** | | | | |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in allocsurface, collfold, fuseall, list_fusion, list_perf, listwalk, seq_reconstruct, no number |
+| `from_seq` | — | | | | called in allocsurface, collfold, contloop, contsurface, fuseall, list_fusion, list_perf, listwalk, seq_reconstruct, no number |
 | `from_set` | **UNMEASURED** | | | | |
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |

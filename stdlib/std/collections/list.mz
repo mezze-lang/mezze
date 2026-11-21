@@ -483,10 +483,6 @@ pub let rotate_right: { xs: List 'a, n: Int } -> List 'a = { xs, n } ->
 pub let to_set: { xs: List 'a } with Eq 'a, Hash 'a -> Set 'a = { xs } ->
   __native_list_to_set { xs = xs }
 
-pub let to_set_with_evidence:
-  { xs: List 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a =
-  { xs, hash, eq } -> __native_list_to_set_with_evidence { xs = xs, hash = hash, eq = eq }
-
 ## Converts to a Deque.
 pub let to_deque: { xs: List 'a } -> Deque 'a = { xs } -> __native_list_to_deque { xs = xs }
 
@@ -503,11 +499,6 @@ pub let to_sorted_set: { xs: List 'a } with Ord 'a -> SortedSet 'a = { xs } ->
 ## Converts a list of {k, v} records to a Map, using the key's own `Eq`/`Hash` impls.
 pub let to_map: { xs: List { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v = { xs } ->
   __native_list_to_map { xs = xs }
-
-pub let to_map_with_evidence:
-  { xs: List { k: 'k, v: 'v }, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool }
-  -> Map 'k 'v =
-  { xs, hash, eq } -> __native_list_to_map_with_evidence { xs = xs, hash = hash, eq = eq }
 
 let to_sorted_map_with_cmp
   : { xs: List { k: 'k, v: 'v }, cmp: { a: 'k, b: 'k } -> Int } -> SortedMap 'k 'v = { xs, cmp } ->

@@ -4,7 +4,7 @@
 
 # log
 
-`std::effects::log` · 9 operations · 0 with a bench row · 0 with a number
+`std::effects::log` · 10 operations · 0 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,14 +13,15 @@
 | `default_formatter` | **UNMEASURED** | | | | |
 | `error` | **UNMEASURED** | | | | |
 | `info` | **UNMEASURED** | | | | |
+| `jul_level_name` | **UNMEASURED** | | | | |
 | `print` | **UNMEASURED** | | | | |
 | `println` | **UNMEASURED** | | | | |
 | `trace` | **UNMEASURED** | | | | |
 | `warn` | **UNMEASURED** | | | | |
 
-## Unmeasured (9 of 9)
+## Unmeasured (10 of 10)
 
-`color_formatter`, `debug`, `default_formatter`, `error`, `info`, `print`, `println`, `trace`, `warn`
+`color_formatter`, `debug`, `default_formatter`, `error`, `info`, `jul_level_name`, `print`, `println`, `trace`, `warn`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `log::set`) are NOT counted here — the scan looks for

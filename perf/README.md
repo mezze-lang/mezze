@@ -19,7 +19,7 @@ was reverted.
 | [seq](datastructures/collections-seq.md) | 124 | 36 | 19 | 29% |
 | [list](datastructures/collections-list.md) | 104 | 16 | 14 | 15% |
 | [deque](datastructures/collections-deque.md) | 73 | 11 | 3 | 15% |
-| [map](datastructures/collections-map.md) | 58 | 20 | 16 | 34% |
+| [map](datastructures/collections-map.md) | 53 | 20 | 16 | 38% |
 | [set](datastructures/collections-set.md) | 52 | 14 | 10 | 27% |
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 7 | 0 | 15% |
 | [sorted_map](datastructures/collections-sorted_map.md) | 38 | 12 | 1 | 32% |
@@ -29,7 +29,7 @@ was reverted.
 | [bytes](datastructures/collections-bytes.md) | 25 | 16 | 12 | 64% |
 | [char](datastructures/char.md) | 14 | 0 | 0 | 0% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **635** | **168** | **99** | **26%** |
+| **subtotal** | **630** | **168** | **99** | **27%** |
 
 ## Core types
 
@@ -58,22 +58,21 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [mutation](effects/effects-mutation.md) | 123 | 0 | 0 | 0% |
-| [async](effects/effects-async.md) | 69 | 0 | 0 | 0% |
-| [http](effects/effects-http.md) | 69 | 0 | 0 | 0% |
+| [http](effects/effects-http.md) | 115 | 0 | 0 | 0% |
+| [async](effects/effects-async.md) | 78 | 0 | 0 | 0% |
 | [stm](effects/effects-stm.md) | 34 | 0 | 0 | 0% |
-| [http_router](effects/effects-http_router.md) | 24 | 0 | 0 | 0% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 0 | 0 | 0% |
 | [parallel](effects/effects-parallel.md) | 19 | 0 | 0 | 0% |
 | [atom](effects/effects-async-atom.md) | 18 | 0 | 0 | 0% |
 | [random](effects/effects-random.md) | 18 | 0 | 0 | 0% |
+| [net](effects/effects-net.md) | 15 | 0 | 0 | 0% |
 | [time](effects/effects-time.md) | 12 | 0 | 0 | 0% |
 | [semaphore](effects/effects-async-semaphore.md) | 11 | 0 | 0 | 0% |
 | [agent](effects/effects-async-agent.md) | 10 | 0 | 0 | 0% |
 | [channel](effects/effects-async-channel.md) | 10 | 0 | 0 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 0 | 0% |
-| [http_server](effects/effects-http_server.md) | 10 | 0 | 0 | 0% |
+| [log](effects/effects-log.md) | 10 | 0 | 0 | 0% |
 | [sample](effects/effects-sample.md) | 10 | 0 | 0 | 0% |
-| [log](effects/effects-log.md) | 9 | 0 | 0 | 0% |
 | [stdin](effects/effects-stdin.md) | 8 | 0 | 0 | 0% |
 | [mutex](effects/effects-async-mutex.md) | 7 | 0 | 0 | 0% |
 | [waitgroup](effects/effects-async-waitgroup.md) | 7 | 0 | 0 | 0% |
@@ -85,10 +84,12 @@ was reverted.
 | [exception](effects/effects-exception.md) | 2 | 0 | 0 | 0% |
 | [process](effects/effects-process.md) | 2 | 0 | 0 | 0% |
 | [reader](effects/effects-reader.md) | 2 | 0 | 0 | 0% |
+| [signal](effects/effects-signal.md) | 2 | 0 | 0 | 0% |
 | [args](effects/effects-args.md) | 1 | 0 | 0 | 0% |
+| [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **526** | **0** | **0** | **0%** |
+| **subtotal** | **566** | **0** | **0** | **0%** |
 
 ## Codecs
 
@@ -98,14 +99,13 @@ was reverted.
 | [core](codecs/codec-core.md) | 9 | 0 | 0 | 0% |
 | [url](codecs/codec-url.md) | 5 | 0 | 0 | 0% |
 | [query](codecs/codec-query.md) | 3 | 0 | 0 | 0% |
-| [jvm](codecs/codec-jvm.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **28** | **4** | **4** | **14%** |
+| **subtotal** | **27** | **4** | **4** | **15%** |
 
 ## Abilities, meta and tooling
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [jvm](meta/polyglot-jvm.md) | 12 | 0 | 0 | 0% |
+| [jvm](meta/polyglot-jvm.md) | 18 | 0 | 0 | 0% |
 | [fs](meta/fs.md) | 7 | 0 | 0 | 0% |
 | [arbitrary](meta/abilities-arbitrary.md) | 6 | 0 | 0 | 0% |
 | [macro](meta/macro.md) | 6 | 0 | 0 | 0% |
@@ -124,19 +124,19 @@ was reverted.
 | [numeric](meta/abilities-numeric.md) | 0 | 0 | 0 | — |
 | [sized](meta/abilities-sized.md) | 0 | 0 | 0 | — |
 | [tryable](meta/abilities-tryable.md) | 0 | 0 | 0 | — |
-| **subtotal** | **44** | **0** | **0** | **0%** |
+| **subtotal** | **50** | **0** | **0** | **0%** |
 
 ## Whole stdlib
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 635 | 168 | 99 | 26% |
-| Effects | 526 | 0 | 0 | 0% |
+| Data structures | 630 | 168 | 99 | 27% |
+| Effects | 566 | 0 | 0 | 0% |
 | Numbers and math | 102 | 4 | 0 | 4% |
 | Core types | 98 | 20 | 13 | 20% |
-| Abilities, meta and tooling | 44 | 0 | 0 | 0% |
-| Codecs | 28 | 4 | 4 | 14% |
-| **TOTAL** | **1433** | **196** | **116** | **14%** |
+| Abilities, meta and tooling | 50 | 0 | 0 | 0% |
+| Codecs | 27 | 4 | 4 | 15% |
+| **TOTAL** | **1473** | **196** | **116** | **13%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

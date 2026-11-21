@@ -181,10 +181,6 @@ pub let from_set: { s: Set 'a } with Ord 'a -> SortedSet 'a = { s } ->
 pub let to_set: { s: SortedSet 'a } with Eq 'a, Hash 'a -> Set 'a = { s } ->
   __native_sorted_set_to_set { s = s }
 
-pub let to_set_with_evidence:
-  { s: SortedSet 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a =
-  { s, hash, eq } -> __native_sorted_set_to_set_with_evidence { s = s, hash = hash, eq = eq }
-
 ## Returns True if the two sorted sets are equal.
 pub let equals: { s1: SortedSet 'a, s2: SortedSet 'a } with Eq 'a -> Bool = { s1, s2 } ->
   sorted_set_equals_with_eq { s1 = s1, s2 = s2, eq = { a, b } -> a == b }

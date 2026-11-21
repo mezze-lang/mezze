@@ -180,11 +180,6 @@ pub let from_map: { m: Map 'k 'v } with Ord 'k -> SortedMap 'k 'v = { m } ->
 pub let to_map: { m: SortedMap 'k 'v } with Eq 'k, Hash 'k -> Map 'k 'v = { m } ->
   __native_sorted_map_to_map { m = m }
 
-pub let to_map_with_evidence:
-  { m: SortedMap 'k 'v, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool }
-  -> Map 'k 'v =
-  { m, hash, eq } -> __native_sorted_map_to_map_with_evidence { m = m, hash = hash, eq = eq }
-
 ## Returns True if the two sorted maps are equal.
 pub let equals: { m1: SortedMap 'k 'v, m2: SortedMap 'k 'v } with Eq 'k, Eq 'v -> Bool = { m1, m2 } ->
   sorted_map_equals_with_eq { m1 = m1, m2 = m2, eq = { a, b } -> a == b }

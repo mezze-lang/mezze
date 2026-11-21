@@ -4,16 +4,22 @@
 
 # jvm
 
-`std::polyglot::jvm` · 12 operations · 0 with a bench row · 0 with a number
+`std::polyglot::jvm` · 18 operations · 0 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `class` | **UNMEASURED** | | | | |
 | `from_bool` | **UNMEASURED** | | | | |
 | `from_float` | **UNMEASURED** | | | | |
+| `from_fn` | **UNMEASURED** | | | | |
+| `from_fn0` | **UNMEASURED** | | | | |
+| `from_fn2` | **UNMEASURED** | | | | |
+| `from_fn3` | **UNMEASURED** | | | | |
+| `from_fn_task` | **UNMEASURED** | | | | |
 | `from_int` | **UNMEASURED** | | | | |
 | `from_str` | **UNMEASURED** | | | | |
 | `jvm_bools` | **UNMEASURED** | | | | |
+| `jvm_default` | **UNMEASURED** | | | | |
 | `jvm_dict` | **UNMEASURED** | | | | |
 | `jvm_floats` | **UNMEASURED** | | | | |
 | `jvm_ints` | **UNMEASURED** | | | | |
@@ -21,6 +27,6 @@
 | `jvm_strs` | **UNMEASURED** | | | | |
 | `null_val` | **UNMEASURED** | | | | |
 
-## Unmeasured (12 of 12)
+## Unmeasured (18 of 18)
 
-`class`, `from_bool`, `from_float`, `from_int`, `from_str`, `jvm_bools`, `jvm_dict`, `jvm_floats`, `jvm_ints`, `jvm_list`, `jvm_strs`, `null_val`
+`class`, `from_bool`, `from_float`, `from_fn`, `from_fn0`, `from_fn2`, `from_fn3`, `from_fn_task`, `from_int`, `from_str`, `jvm_bools`, `jvm_default`, `jvm_dict`, `jvm_floats`, `jvm_ints`, `jvm_list`, `jvm_strs`, `null_val`

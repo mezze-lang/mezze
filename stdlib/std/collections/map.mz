@@ -54,26 +54,6 @@ pub let empty: {} -> Map 'k 'v = {} -> __native_map_empty {}
 # These install the key's instance on the map, for keys whose `Eq` differs from
 # structural; the compiler picks the form per key type.
 
-pub let insert_with_evidence:
-  { m: Map 'k 'v, k: 'k, v: 'v, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool } -> Map 'k 'v =
-  { m, k, v, hash, eq } -> __native_map_insert_with_evidence { m = m, k = k, v = v, hash = hash, eq = eq }
-
-pub let get_with_evidence:
-  { m: Map 'k 'v, k: 'k, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool } -> Option 'v =
-  { m, k, hash, eq } -> __native_map_get_with_evidence { m = m, k = k, hash = hash, eq = eq }
-
-pub let contains_key_with_evidence:
-  { m: Map 'k 'v, k: 'k, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool } -> Bool =
-  { m, k, hash, eq } -> __native_map_contains_key_with_evidence { m = m, k = k, hash = hash, eq = eq }
-
-pub let remove_with_evidence:
-  { m: Map 'k 'v, k: 'k, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool } -> Map 'k 'v =
-  { m, k, hash, eq } -> __native_map_remove_with_evidence { m = m, k = k, hash = hash, eq = eq }
-
-pub let of_with_evidence:
-  { of: [{ k: 'k, v: 'v }], hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool } -> Map 'k 'v =
-  { of, hash, eq } -> __native_map_from_seq_with_evidence { xs = of, hash = hash, eq = eq }
-
 ## Inserts a key-value pair, returning a new map.
 pub let insert: { m: Map 'k 'v, k: 'k, v: 'v } with Eq 'k, Hash 'k -> Map 'k 'v = { m, k, v } ->
   __native_map_insert { m = m, k = k, v = v }
@@ -256,10 +236,6 @@ pub let max_value: { m: Map 'k 'v } with Ord 'v -> Option 'v = { m } ->
 pub let invert: { m: Map 'k 'v } with Eq 'v, Hash 'v -> Map 'v 'k = { m } ->
   __native_map_invert { m = m }
 
-pub let invert_with_evidence:
-  { m: Map 'k 'v, hash: { it: 'v } -> Int, eq: { it: 'v, r: 'v } -> Bool } -> Map 'v 'k =
-  { m, hash, eq } -> __native_map_invert_with_evidence { m = m, hash = hash, eq = eq }
-
 ## Keeps only the specified keys.
 pub let select_keys: { m: Map 'k 'v, ks: ['k] } with Eq 'k -> Map 'k 'v = { m, ks } ->
   __native_map_select_keys { m = m, ks = ks }
@@ -284,12 +260,6 @@ pub let map_keys
   : { m: Map 'k 'v, f: { val: 'k } -> 'k2 <...> } with Eq 'k2, Hash 'k2
   -> Map 'k2 'v <...> = { m, f } ->
   __native_map_map_keys { m = m, f = f }
-
-pub let map_keys_with_evidence:
-  { m: Map 'k 'v, f: { val: 'k } -> 'k2 <...>,
-    hash: { it: 'k2 } -> Int, eq: { it: 'k2, r: 'k2 } -> Bool } -> Map 'k2 'v <...> =
-  { m, f, hash, eq } ->
-    __native_map_map_keys_with_evidence { m = m, f = f, hash = hash, eq = eq }
 
 ## Keeps only entries where the key matches the predicate.
 pub let filter_keys

@@ -4,14 +4,13 @@
 
 # map
 
-`std::collections::map` · 58 operations · 20 with a bench row · 16 with a number · floor `map::size` = 427 ps
+`std::collections::map` · 53 operations · 20 with a bench row · 16 with a number · floor `map::size` = 427 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | **UNMEASURED** | | | | |
 | `any` | **UNMEASURED** | | | | |
 | `contains_key` | 7 536 |  |  | 17.6x | mapsurface:3 |
-| `contains_key_with_evidence` | **UNMEASURED** | | | | |
 | `contains_value` | 5 841 396 | 1000 | 5 841 | 13.7x | mapsurface:25 |
 | `count` | 10 354 699 | 1000 | 10 354 | 24.2x | mapsurface:23 |
 | `diff_maps` | **UNMEASURED** | | | | |
@@ -28,10 +27,8 @@
 | `from_list` | — | | | | called in fuseall, no number |
 | `get` | 9 529 |  |  | 22.3x | mapsurface:1 |
 | `get_or` | 7 658 |  |  | 17.9x | mapsurface:16 |
-| `get_with_evidence` | **UNMEASURED** | | | | |
 | `group_by_value` | **UNMEASURED** | | | | |
 | `insert` | 45 272 |  |  | 106.0x | mapsurface:4 |
-| `insert_with_evidence` | **UNMEASURED** | | | | |
 | `intersect_maps` | **UNMEASURED** | | | | |
 | `invert` | **UNMEASURED** | | | | |
 | `is_empty` | 699 |  |  | 1.6x | mapsurface:14 |
@@ -47,13 +44,11 @@
 | `min_value` | **UNMEASURED** | | | | |
 | `none` | **UNMEASURED** | | | | |
 | `of` | **UNMEASURED** | | | | |
-| `of_with_evidence` | **UNMEASURED** | | | | |
 | `partition` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
 | `reject_keys` | **UNMEASURED** | | | | |
 | `remove` | 61 912 |  |  | 145.0x | mapsurface:15 |
 | `remove_all` | **UNMEASURED** | | | | |
-| `remove_with_evidence` | **UNMEASURED** | | | | |
 | `select_keys` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | 427 |  |  | 1.0x | mapsurface:5 |
@@ -67,6 +62,6 @@
 | `values_seq` | **UNMEASURED** | | | | |
 | `zip_maps` | **UNMEASURED** | | | | |
 
-## Unmeasured (38 of 58)
+## Unmeasured (33 of 53)
 
-`all`, `any`, `contains_key_with_evidence`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `get_with_evidence`, `group_by_value`, `insert_with_evidence`, `intersect_maps`, `invert`, `keys_seq`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `of_with_evidence`, `partition`, `reduce`, `reject_keys`, `remove_all`, `remove_with_evidence`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `values_seq`, `zip_maps`
+`all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `keys_seq`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `values_seq`, `zip_maps`

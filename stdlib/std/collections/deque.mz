@@ -251,10 +251,6 @@ pub let rotate_right: { d: Deque 'a, n: Int } -> Deque 'a = { d, n } ->
 pub let to_set: { d: Deque 'a } with Eq 'a, Hash 'a -> Set 'a = { d } ->
   __native_deque_to_set { d = d }
 
-pub let to_set_with_evidence:
-  { d: Deque 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a =
-  { d, hash, eq } -> __native_deque_to_set_with_evidence { d = d, hash = hash, eq = eq }
-
 let to_sorted_set_with_cmp
   : { d: Deque 'a, cmp: { a: 'a, b: 'a } -> Int } -> SortedSet 'a
   = { d, cmp } -> __native_deque_to_sorted_set { d = d, cmp = cmp }
@@ -268,11 +264,6 @@ pub let to_sorted_set: { d: Deque 'a } with Ord 'a -> SortedSet 'a = { d } ->
 ## Converts a deque of {k, v} records to a Map; keys bucketed by their own `Eq`/`Hash`.
 pub let to_map: { d: Deque { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v = { d } ->
   __native_deque_to_map { d = d }
-
-pub let to_map_with_evidence:
-  { d: Deque { k: 'k, v: 'v }, hash: { it: 'k } -> Int, eq: { it: 'k, r: 'k } -> Bool }
-  -> Map 'k 'v =
-  { d, hash, eq } -> __native_deque_to_map_with_evidence { d = d, hash = hash, eq = eq }
 
 let to_sorted_map_with_cmp
   : { d: Deque { k: 'k, v: 'v }, cmp: { a: 'k, b: 'k } -> Int } -> SortedMap 'k 'v
@@ -317,10 +308,6 @@ pub let partition
 ## Removes duplicate elements, keeping the first occurrence, by the element's `Eq`/`Hash`.
 pub let unique: { d: Deque 'a } with Eq 'a, Hash 'a -> Deque 'a = { d } ->
   __native_deque_unique { d = d }
-
-pub let unique_with_evidence:
-  { d: Deque 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Deque 'a =
-  { d, hash, eq } -> __native_deque_unique_with_evidence { d = d, hash = hash, eq = eq }
 
 ## Sorts elements in ascending order.
 pub let sort: { d: Deque 'a } with Ord 'a -> Deque 'a = { d } ->

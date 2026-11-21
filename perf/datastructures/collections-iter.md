@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 442 |  |  | 6.8x | iter_perf_compare:8 |
-| `any` | 418 |  |  | 6.4x | iter_perf_compare:7 |
+| `all` | 94 |  |  | 1.4x | scsink |
+| `any` | 74 |  |  | 1.1x | scsink |
 | `chain` | 540 |  |  | 8.3x | iter_perf_compare:12 |
 | `count` | 120 |  |  | 1.8x | iter_perf_compare:4 |
 | `cursor` | **UNMEASURED** | | | | |
@@ -19,13 +19,13 @@
 | `empty` | **UNMEASURED** | | | | |
 | `enumerate` | 654 |  |  | 10.1x | iter_perf_compare:13 |
 | `filter` | 131 |  |  | 2.0x | iter_perf_compare:2 |
-| `find` | 441 |  |  | 6.8x | iter_perf_compare:6 |
+| `find` | 75 |  |  | 1.2x | scsink |
 | `first` | **UNMEASURED** | | | | |
-| `flat_map` | 13 902 |  |  | 213.9x | iter_perf_compare:10 |
+| `flat_map` | 494 |  |  | 7.6x | iter_perf_compare:10 |
 | `fold` | 65 |  |  | 1.0x | iter_perf_compare:1 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, iterremit, no number |
+| `from_seq` | — | | | | called in collfold, contloop, contsurface, iterremit, no number |
 | `last` | **UNMEASURED** | | | | |
 | `map` | 133 |  |  | 2.0x | iter_perf_compare:22 |
 | `once` | **UNMEASURED** | | | | |

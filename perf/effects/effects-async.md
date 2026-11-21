@@ -4,7 +4,7 @@
 
 # async
 
-`std::effects::async` · 69 operations · 0 with a bench row · 0 with a number
+`std::effects::async` · 78 operations · 0 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -16,6 +16,7 @@
 | `cancel_token` | **UNMEASURED** | | | | |
 | `check_cancelled` | **UNMEASURED** | | | | |
 | `create_child` | **UNMEASURED** | | | | |
+| `fold_concurrent_ordered` | **UNMEASURED** | | | | |
 | `for_each_concurrent` | **UNMEASURED** | | | | |
 | `get_reason` | **UNMEASURED** | | | | |
 | `go` | **UNMEASURED** | | | | |
@@ -31,7 +32,6 @@
 | `join_on_first` | **UNMEASURED** | | | | |
 | `join_on_success` | **UNMEASURED** | | | | |
 | `map_concurrent` | **UNMEASURED** | | | | |
-| `map_concurrent_lazy` | **UNMEASURED** | | | | |
 | `map_ok` | **UNMEASURED** | | | | |
 | `new` | **UNMEASURED** | | | | |
 | `on_cancel` | **UNMEASURED** | | | | |
@@ -46,12 +46,17 @@
 | `promise_eq` | **UNMEASURED** | | | | |
 | `promise_failed` | **UNMEASURED** | | | | |
 | `promise_from` | **UNMEASURED** | | | | |
+| `promise_id` | **UNMEASURED** | | | | |
 | `promise_neq` | **UNMEASURED** | | | | |
 | `promise_of` | **UNMEASURED** | | | | |
 | `race` | **UNMEASURED** | | | | |
 | `recover` | **UNMEASURED** | | | | |
 | `remove_callback` | **UNMEASURED** | | | | |
 | `run` | **UNMEASURED** | | | | |
+| `runq_at` | **UNMEASURED** | | | | |
+| `runq_first` | **UNMEASURED** | | | | |
+| `runq_last` | **UNMEASURED** | | | | |
+| `runq_len` | **UNMEASURED** | | | | |
 | `scope_cancel_all` | **UNMEASURED** | | | | |
 | `scope_eq` | **UNMEASURED** | | | | |
 | `scope_get_token` | **UNMEASURED** | | | | |
@@ -63,7 +68,10 @@
 | `scoped_with` | **UNMEASURED** | | | | |
 | `select` | **UNMEASURED** | | | | |
 | `settle` | **UNMEASURED** | | | | |
+| `settled_result` | **UNMEASURED** | | | | |
 | `sleep` | **UNMEASURED** | | | | |
+| `spawn_task` | **UNMEASURED** | | | | |
+| `task_id` | **UNMEASURED** | | | | |
 | `throw_if_cancelled` | **UNMEASURED** | | | | |
 | `token` | **UNMEASURED** | | | | |
 | `try_all` | **UNMEASURED** | | | | |
@@ -74,13 +82,14 @@
 | `try_par_filter` | **UNMEASURED** | | | | |
 | `try_par_for_each` | **UNMEASURED** | | | | |
 | `try_par_map` | **UNMEASURED** | | | | |
+| `wait_on` | **UNMEASURED** | | | | |
 | `with_cancellation` | **UNMEASURED** | | | | |
 | `with_timeout` | **UNMEASURED** | | | | |
 | `yield_now` | **UNMEASURED** | | | | |
 
-## Unmeasured (69 of 69)
+## Unmeasured (78 of 78)
 
-`all`, `and_then`, `await`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `for_each_concurrent`, `get_reason`, `go`, `inspect`, `is_cancelled`, `is_done`, `is_failed`, `is_pending`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `map_concurrent`, `map_concurrent_lazy`, `map_ok`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `par_filter`, `par_for_each`, `par_map`, `park`, `park_any`, `park_until`, `promise_eq`, `promise_failed`, `promise_from`, `promise_neq`, `promise_of`, `race`, `recover`, `remove_callback`, `run`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `sleep`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `try_await`, `try_join`, `try_join3`, `try_par_filter`, `try_par_for_each`, `try_par_map`, `with_cancellation`, `with_timeout`, `yield_now`
+`all`, `and_then`, `await`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `fold_concurrent_ordered`, `for_each_concurrent`, `get_reason`, `go`, `inspect`, `is_cancelled`, `is_done`, `is_failed`, `is_pending`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `map_concurrent`, `map_ok`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `par_filter`, `par_for_each`, `par_map`, `park`, `park_any`, `park_until`, `promise_eq`, `promise_failed`, `promise_from`, `promise_id`, `promise_neq`, `promise_of`, `race`, `recover`, `remove_callback`, `run`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `settled_result`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `try_await`, `try_join`, `try_join3`, `try_par_filter`, `try_par_for_each`, `try_par_map`, `wait_on`, `with_cancellation`, `with_timeout`, `yield_now`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `async::set`) are NOT counted here — the scan looks for

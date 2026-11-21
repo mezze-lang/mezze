@@ -18,10 +18,10 @@
 | `file_size` | **UNMEASURED** | | | | |
 | `is_directory` | **UNMEASURED** | | | | |
 | `is_file` | **UNMEASURED** | | | | |
-| `lines_of` | **UNMEASURED** | | | | |
+| `lines` | **UNMEASURED** | | | | |
 | `read_text` | **UNMEASURED** | | | | |
 | `read_text_or` | **UNMEASURED** | | | | |
-| `watch_events` | **UNMEASURED** | | | | |
+| `watch` | **UNMEASURED** | | | | |
 | `with_lines` | **UNMEASURED** | | | | |
 | `with_read` | **UNMEASURED** | | | | |
 | `with_write` | **UNMEASURED** | | | | |
@@ -30,7 +30,7 @@
 
 ## Unmeasured (19 of 19)
 
-`append_bytes`, `append_text`, `create_directories`, `create_exclusive`, `delete_recursive`, `ensure_directory`, `exists`, `file_size`, `is_directory`, `is_file`, `lines_of`, `read_text`, `read_text_or`, `watch_events`, `with_lines`, `with_read`, `with_write`, `write_text`, `write_text_mkdirs`
+`append_bytes`, `append_text`, `create_directories`, `create_exclusive`, `delete_recursive`, `ensure_directory`, `exists`, `file_size`, `is_directory`, `is_file`, `lines`, `read_text`, `read_text_or`, `watch`, `with_lines`, `with_read`, `with_write`, `write_text`, `write_text_mkdirs`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `filesystem::set`) are NOT counted here — the scan looks for
