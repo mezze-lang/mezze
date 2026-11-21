@@ -26,7 +26,7 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 1 447 000 000 | 1000000 | 1 447 | 3.4x | fuseall:6 |
+| `fold` | 119 600 000 | 200000 | 598 | 1.4x | collfold:4 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |

@@ -42,7 +42,7 @@
 | `first` | **UNMEASURED** | | | | |
 | `flat_map` | 1 693 122 | 100 | 16 931 | — | seqsurface:19 |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold` | 602 000 000 | 1000000 | 602 | — | fuseall:1 |
+| `fold` | 42 400 000 | 200000 | 212 | — | collfold:2 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |

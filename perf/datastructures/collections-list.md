@@ -38,7 +38,7 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `flat_map` | 36 484 | 400 | 91 | — | listsurface |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold_left` | 1 691 000 000 | 1000000 | 1 691 | — | fuseall:2 |
+| `fold_left` | 240 400 000 | 200000 | 1 202 | — | collfold:3 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |

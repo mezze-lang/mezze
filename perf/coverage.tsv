@@ -270,3 +270,38 @@ deque	fold	1447000000	1e6	1000000	fuseall:6	2026-11-21
 set	fold	2004000000	1e6	1000000	fuseall:7	2026-11-21
 deque	sum	1425000000	1e6	1000000	fuseall:10	2026-11-21
 set	sum	1986000000	1e6	1000000	fuseall:11	2026-11-21
+# collfold, 2026-11-21, n=2e5, reps=500 INSIDE the timed window, 3 warmups + 3
+# timed reports, one PROCESS per kernel, MIN. This case exists to make the
+# cross-collection fold ranking a ranking rather than a collage, and it is the
+# better instrument than fuseall for that: it has a real control kernel, it
+# builds every collection OUTSIDE the timed call so the number is the WALK, and
+# every kernel sums the same elements so the checksums agree (all 19999900000).
+#
+# ITS CONTROL IS NOT A FLOOR. Kernel 1, a guest tail-recursive counted loop,
+# reads 380 ps/elem and seq::fold reads 212 — the fold is FASTER than the loop
+# it was meant to bound. The control threads a record per iteration; a fused
+# seq::fold over a range does not. So a ratio below 1.0 against this control is
+# the expected result for the fused path, not a measurement fault.
+#
+# THE ARRAY-BACKED ORDERED COLLECTIONS WALK 4-6x FASTER THAN THE HASH ONES, which
+# inverts the usual intuition. sorted_map 457 and sorted_set 471 against set 2202
+# and map 3034. MezzeSortedMap is Object[] keys + Object[] values, so a fold is a
+# sequential array walk; the hash structures chase buckets. The header's warning
+# about the sorted collections' cost is about their BUILD (O(n log n) guest
+# comparison callbacks, and the 12 young collections on row 8 are the build's,
+# not the walk's) — folding them is the cheap direction.
+#
+# THE SAME OP READS 2.4-2.8x APART BETWEEN THIS CASE AND fuseall, and both are
+# right. deque::fold 598 here against 1447 there; seq::fold 212 against 602.
+# collfold holds 2e5 elements and repeats the fold 500x inside the window, so the
+# structure is cache-resident and fully warm; fuseall folds 1e6 elements once per
+# pass, which does not fit. A per-element fold cost is therefore a function of the
+# WORKING SET, and no single number per op means anything without its n. That is
+# what the n column is for, and why these rows do not replace fuseall's.
+seq	fold	42400000	2e5	200000	collfold:2	2026-11-21
+list	fold_left	240400000	2e5	200000	collfold:3	2026-11-21
+deque	fold	119600000	2e5	200000	collfold:4	2026-11-21
+set	fold	440400000	2e5	200000	collfold:5	2026-11-21
+sorted_set	fold	94200000	2e5	200000	collfold:6	2026-11-21
+map	fold	606800000	2e5	200000	collfold:7	2026-11-21
+sorted_map	fold	91400000	2e5	200000	collfold:8	2026-11-21

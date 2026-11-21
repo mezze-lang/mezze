@@ -4,7 +4,7 @@
 
 # map
 
-`std::collections::map` · 53 operations · 20 with a bench row · 16 with a number · floor `map::size` = 427 ps
+`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · floor `map::size` = 427 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@
 | `filter_values` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
+| `fold` | 606 800 000 | 200000 | 3 034 | 7.1x | collfold:7 |
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_keys` | **UNMEASURED** | | | | |
 | `from_list` | — | | | | called in fuseall, no number |

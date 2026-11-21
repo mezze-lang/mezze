@@ -22,7 +22,7 @@
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 2 004 000 000 | 1000000 | 2 004 | — | fuseall:7 |
+| `fold` | 440 400 000 | 200000 | 2 202 | — | collfold:5 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
