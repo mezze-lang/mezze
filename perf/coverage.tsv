@@ -305,3 +305,33 @@ set	fold	440400000	2e5	200000	collfold:5	2026-11-21
 sorted_set	fold	94200000	2e5	200000	collfold:6	2026-11-21
 map	fold	606800000	2e5	200000	collfold:7	2026-11-21
 sorted_map	fold	91400000	2e5	200000	collfold:8	2026-11-21
+# CORRECTION, 2026-11-21, to the dequeabi note above. It read is_empty 788
+# against peek_front 6744 as "~6 ns for one Option allocation". That pair does
+# NOT isolate the variant. DequeNatives.isEmpty carries NO @TruffleBoundary and
+# peekFront does, so the 5956 ps gap is a boundary crossing PLUS an allocation
+# PLUS its GC, not an allocation. The boundary is expensive on its own evidence:
+# a boundaried native call measured 4196 ps against an ordinary Mezze call's 658
+# on mutabi, packing ~60 bytes of Object[] per call. The ~3.6 ns figure for a
+# variant stands on PERF-LOG's guest-side build+match pair, which does isolate
+# it; this pair is not a second, independent confirmation of it.
+#
+# AN IDENTITY PAIR, AND WHAT IT MEASURES. DequeNatives.first and
+# DequeNatives.peekFront are byte-for-byte the same method - same
+# @TruffleBoundary, same empty-check then some(peekFront()), and both guest decls
+# read { d: Deque 'a } -> Option 'a. last and peekBack are the same way. So
+# deque::first and deque::peek_front cannot differ in cost, and they are recorded
+# here 3.1x apart: 2147 ps (dsmore:9, n=1e7) against 6744 (dequeabi:3, n=2e7).
+# ALL of that 3.1x is instrument - different case, different n, different loop
+# shape, different cache state - on code that is provably identical.
+#
+# That is the sharpest statement available of how far a coverage number may be
+# read: NOT ACROSS BENCHES. collfold's header says the same from the other
+# direction (its purpose is a ranking "and not a collage"), and the 2.4-2.8x
+# spread between collfold and fuseall on the same folds agrees. Two rows differ
+# meaningfully only when they share a case, an n and a control. The pair is also
+# worth keeping as a free calibration: run first and peek_front in ONE case and
+# whatever gap remains is that case's noise floor.
+#
+# DUPLICATE SURFACE, incidentally: first/peek_front and last/peek_back are four
+# public ops over two implementations, and each name is counted separately in the
+# coverage denominator.
