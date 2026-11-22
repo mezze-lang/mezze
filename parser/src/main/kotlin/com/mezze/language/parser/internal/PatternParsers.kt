@@ -24,10 +24,12 @@ internal val MezzeParser.letBindingPattern: Parser<ParsedPattern>
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0128_INVALID_LET_BINDING_TARGET,
             )
         }
-        when (val r = Parsers.oneOf(
-            standaloneRecordPattern,
-            variablePatternForLet
-        )(stream)) {
+        when (val r = memo(4) {
+            Parsers.oneOf(
+                standaloneRecordPattern,
+                variablePatternForLet
+            )
+        }(stream)) {
             is ParseResult.Success -> r
             is ParseResult.Failure ->
                 // `oneOf` surfaces ONE alternative's low-level failure here —
@@ -188,14 +190,16 @@ internal val MezzeParser.patternParser: Parser<ParsedPattern>
         } else {
             nestDepth++
             try {
-                Parsers.oneOf(
-                    wildcardPattern,
-                    literalPattern,
-                    seqPattern,
-                    standaloneRecordPattern,
-                    constructorPattern,
-                    variablePattern
-                )(stream)
+                memo(3) {
+                    Parsers.oneOf(
+                        wildcardPattern,
+                        literalPattern,
+                        seqPattern,
+                        standaloneRecordPattern,
+                        constructorPattern,
+                        variablePattern
+                    )
+                }(stream)
             } finally {
                 nestDepth--
             }
@@ -372,7 +376,7 @@ internal val MezzeParser.literalPattern: Parser<ParsedPattern>
                     stream.failure("Invalid float literal '${token.text}'. Float must be a valid decimal (e.g., 3.14, 1.0e-5)")
                 }
             }
-            else -> stream.failure("Expected a literal pattern (number, string, or boolean), but got ${tokenGotDescription(token)}")
+            else -> stream.gotFailure("Expected a literal pattern (number, string, or boolean), but got ")
         }
     }
 

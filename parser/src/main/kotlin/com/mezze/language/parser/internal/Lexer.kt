@@ -199,7 +199,7 @@ class Lexer(
         }
 
         // Numbers
-        if (char.isDigit()) {
+        if (isDigitAt(char)) {
             return lexNumber(start, startLine, startColumn)
         }
 
@@ -209,12 +209,12 @@ class Lexer(
         }
 
         // Type variables: 'a, 'b, etc.
-        if (char == '\'' && !isAtEnd() && (peek().isLetter() || peek() == '_')) {
+        if (char == '\'' && !isAtEnd() && (isLetterAt(peek()) || peek() == '_')) {
             return lexTypeVariable(start, startLine, startColumn)
         }
 
         // Identifiers and keywords
-        if (char.isLetter() || char == '_') {
+        if (isLetterAt(char) || char == '_') {
             return lexIdentifierOrKeyword(start, startLine, startColumn)
         }
 
@@ -332,15 +332,15 @@ class Lexer(
     }
 
     private fun lexNumber(start: Int, startLine: Int, startColumn: Int): Token {
-        while (!isAtEnd() && (current().isDigit() || current() == '_')) {
-            advance()
+        while (position < source.length && (isDigitAt(source[position]) || source[position] == '_')) {
+            advanceInLine()
         }
 
         if (!isAtEnd() && position + 1 < source.length && current() == '/' && peek() == '/' && position + 2 < source.length && source[position + 2].isDigit()) {
             advance()  // consume first '/'
             advance()  // consume second '/'
-            while (!isAtEnd() && (current().isDigit() || current() == '_')) {
-                advance()
+            while (position < source.length && (isDigitAt(source[position]) || source[position] == '_')) {
+                advanceInLine()
             }
             val text = source.substring(start, position).replace("_", "")
             return Token(TokenType.FRACTION, text, start, startLine, startColumn)
@@ -348,8 +348,8 @@ class Lexer(
 
         if (!isAtEnd() && current() == '.' && peek().isDigit()) {
             advance()  // consume '.'
-            while (!isAtEnd() && (current().isDigit() || current() == '_')) {
-                advance()
+            while (position < source.length && (isDigitAt(source[position]) || source[position] == '_')) {
+                advanceInLine()
             }
             val text = source.substring(start, position).replace("_", "")
             return Token(TokenType.FLOAT, text, start, startLine, startColumn)
@@ -499,8 +499,8 @@ class Lexer(
     private fun lexTypeVariable(start: Int, startLine: Int, startColumn: Int): Token {
         // Type variable: 'a, 'b, 'myType, etc.
         advance()  // Skip the initial '
-        while (!isAtEnd() && (current().isLetterOrDigit() || current() == '_')) {
-            advance()
+        while (position < source.length && isIdentPart(source[position])) {
+            advanceInLine()
         }
 
         val text = source.substring(start, position)
@@ -508,17 +508,18 @@ class Lexer(
     }
 
     private fun lexIdentifierOrKeyword(start: Int, startLine: Int, startColumn: Int): Token {
-        while (!isAtEnd() && (current().isLetterOrDigit() || current() == '_')) {
-            advance()
+        while (position < source.length && isIdentPart(source[position])) {
+            advanceInLine()
         }
 
         val text = source.substring(start, position)
 
-        if (text == "_") {
+        if (text.length == 1 && text[0] == '_') {
             return Token(TokenType.PLACEHOLDER, InternedTokens.PLACEHOLDER, start, startLine, startColumn)
         }
 
-        val keywordType = keywords[text]
+        val first = text[0]
+        val keywordType = if (first in 'a'..'z' && text.length <= 7) keywords[text] else null
         if (keywordType != null) {
             val internedText = when (keywordType) {
                 TokenType.LET -> InternedTokens.LET
@@ -548,7 +549,7 @@ class Lexer(
 
         // Reuse the canonical interned instance for a common builtin-ctor identifier
         // (single-sourced from BuiltinTypes via InternedTokens), else keep the lexed text.
-        val internedText = InternedTokens.canonicalById[text] ?: text
+        val internedText = if (first in 'A'..'Z' && text.length <= 5) InternedTokens.canonicalById[text] ?: text else text
 
         return Token(TokenType.IDENTIFIER, internedText, start, startLine, startColumn)
     }
@@ -574,7 +575,7 @@ class Lexer(
             }
             if (!closed) {
                 // Consume the line so error recovery resyncs at the next line.
-                while (!isAtEnd() && current() != '\n') advance()
+                while (position < source.length && source[position] != '\n') advanceInLine()
                 return Token(
                     TokenType.ERROR,
                     "Unclosed metadata block: `#{ … }` must have a closing `}` on the same line",
@@ -582,7 +583,7 @@ class Lexer(
                 )
             }
             // Well-formed metadata: consume to EOL, classified downstream.
-            while (!isAtEnd() && current() != '\n') advance()
+            while (position < source.length && source[position] != '\n') advanceInLine()
             return Token(TokenType.COMMENT, source.substring(start, position), start, startLine, startColumn)
         }
 
@@ -591,28 +592,28 @@ class Lexer(
             val third = peek(2)
             val docOk = isCommentSep(third)
             if (!docOk) {
-                while (!isAtEnd() && current() != '\n') advance()
+                while (position < source.length && source[position] != '\n') advanceInLine()
                 return Token(
                     TokenType.ERROR,
                     "A doc comment must have a space after `##` (write `## $third…` not `##$third…`)",
                     start, startLine, startColumn
                 )
             }
-            while (!isAtEnd() && current() != '\n') advance()
+            while (position < source.length && source[position] != '\n') advanceInLine()
             return Token(TokenType.COMMENT, source.substring(start, position), start, startLine, startColumn)
         }
 
         // Line comment `#` — the char after `#` must be a space/tab or EOL.
         val lineOk = isCommentSep(second)
         if (!lineOk) {
-            while (!isAtEnd() && current() != '\n') advance()
+            while (position < source.length && source[position] != '\n') advanceInLine()
             return Token(
                 TokenType.ERROR,
                 "A comment must have a space after `#` (write `# $second…` not `#$second…`)",
                 start, startLine, startColumn
             )
         }
-        while (!isAtEnd() && current() != '\n') advance()
+        while (position < source.length && source[position] != '\n') advanceInLine()
         return Token(TokenType.COMMENT, source.substring(start, position), start, startLine, startColumn)
     }
 
@@ -622,7 +623,7 @@ class Lexer(
 
             // Don't skip comments - they are now emitted as COMMENT tokens
             if (char == ' ' || char == '\t' || char == '\r') {
-                advance()
+                advanceInLine()
                 continue
             }
 
@@ -640,7 +641,8 @@ class Lexer(
     private fun peek(offset: Int = 1): Char = if (position + offset < source.length) source[position + offset] else '\u0000'
 
     private fun advance(count: Int = 1) {
-        repeat(count) {
+        var n = count
+        while (n > 0) {
             if (position < source.length) {
                 if (source[position] == '\n') {
                     line++
@@ -650,8 +652,23 @@ class Lexer(
                 }
                 position++
             }
+            n--
         }
     }
+
+    /** One character that is not a newline. */
+    private fun advanceInLine() {
+        position++
+        column++
+    }
+
+    private fun isIdentPart(c: Char): Boolean =
+        if (c.code < 128) (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_') else c.isLetterOrDigit()
+
+    private fun isLetterAt(c: Char): Boolean =
+        if (c.code < 128) (c in 'a'..'z' || c in 'A'..'Z') else c.isLetter()
+
+    private fun isDigitAt(c: Char): Boolean = if (c.code < 128) c in '0'..'9' else c.isDigit()
 
     private fun isAtEnd(): Boolean = position >= source.length
 }

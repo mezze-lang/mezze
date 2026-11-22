@@ -40,7 +40,10 @@ internal fun checkReservedName(name: String, isParameter: Boolean = false): Stri
 }
 
 internal fun tokenEndLine(token: Token): Int {
-    val newlines = token.text.count { it == '\n' }
+    val text = token.text
+    if (text.indexOf('\n') < 0) return token.line
+    var newlines = 0
+    for (c in text) if (c == '\n') newlines++
     return token.line + newlines
 }
 

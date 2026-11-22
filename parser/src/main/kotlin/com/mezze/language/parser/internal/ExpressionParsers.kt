@@ -7,30 +7,20 @@ import com.mezze.language.ast.OperatorMapping
 
 import com.mezze.language.parser.internal.lib.*
 
+private val PARSER_DEBUG = System.getProperty("parser.debug") == "true"
+
 internal fun MezzeParser.lookAheadForArrowAfterBrace(stream: TokenStream): Boolean {
-    var pos = stream.position
-    val tokens = stream.tokens
+    val pos = stream.position
+    val tokens = stream.buffer.array
 
     if (pos >= tokens.size || tokens[pos].type != TokenType.LBRACE) return false
-    pos++
-    var braceDepth = 1
-
-    while (pos < tokens.size && braceDepth > 0) {
-        when (tokens[pos].type) {
-            TokenType.LBRACE -> braceDepth++
-            TokenType.RBRACE -> braceDepth--
-            TokenType.EOF -> return false
-            else -> {}
-        }
-        pos++
+    val close = stream.buffer.closingBrace(pos)
+    var after = if (close < 0) tokens.size else close + 1
+    if (close >= 0) {
+        while (after < tokens.size && tokens[after].type == TokenType.NEWLINE) after++
     }
-
-    while (pos < tokens.size && tokens[pos].type == TokenType.NEWLINE) {
-        pos++
-    }
-
-    val result = pos < tokens.size && tokens[pos].type == TokenType.ARROW
-    if (System.getProperty("parser.debug") == "true") {
+    val result = close >= 0 && after < tokens.size && tokens[after].type == TokenType.ARROW
+    if (PARSER_DEBUG) {
         println("[lookAheadForArrowAfterBrace] Looking at position ${stream.position}, found arrow: $result")
     }
     return result
@@ -182,7 +172,7 @@ internal val MezzeParser.ifLetPostfixExpression: Parser<ParsedExpr>
 internal val MezzeParser.lambdaOrRecordExpression: Parser<ParsedExpr>
     get() = { stream ->
         if (stream.current()?.type != TokenType.LBRACE) {
-            stream.failure("Expected '{' to start a lambda or record literal, but got ${tokenGotDescription(stream.current())}")
+            stream.gotFailure("Expected '{' to start a lambda or record literal, but got ")
         } else {
             val hasArrowAfterBrace = lookAheadForArrowAfterBrace(stream)
 
@@ -754,26 +744,69 @@ internal val MezzeParser.primaryExpression: Parser<ParsedExpr>
                     )
                 }
             }
-            else -> {
-                Parsers.oneOf(
-                    performExpression,
-                    doExpression,
-                    matchExpression,
-                    ifExpression,
-                    literalExpression,
-                    atPlaceholderExpression,  // @ placeholder for pipe operator
-                    identifierExpression,
-                    arrayLiteral,
-                    lambdaOrRecordExpression,  // <-- THIS IS THE KEY!
-                    parenExpression,
-                    // Last: it starts only at a backtick, and as the last
-                    // alternative its "expected '`'" never stands in for a
-                    // better message about what was really expected.
-                    quoteExpression,
-                )(stream)
-            }
+            else -> primaryTable.parse(stream)
         }
     }
+
+/**
+ * The alternatives of [primaryExpression], built once. Each alternative starts with one kind
+ * of token and fails at once on any other, so the one a token starts is tried first; the
+ * result is what the whole alternation would give: a success, a fatal failure, or the
+ * deepest failure with the first alternative's winning a tie.
+ */
+internal class PrimaryTable(
+    private val all: Parser<ParsedExpr>,
+    private val first: Parser<ParsedExpr>,
+    private val byToken: Array<Parser<ParsedExpr>?>,
+) {
+    fun parse(stream: TokenStream): ParseResult<ParsedExpr> {
+        val type = stream.current()?.type ?: return all(stream)
+        val chosen = byToken[type.ordinal] ?: return all(stream)
+        val r = chosen(stream)
+        if (r is ParseResult.Success || r.let { it is ParseResult.Failure && it.isFatal }) return r
+        r as ParseResult.Failure
+        if (r.position > stream.getSourcePosition() || chosen === first) return r
+        val f = first(stream)
+        return if (f is ParseResult.Failure && f.position <= r.position) f else all(stream)
+    }
+}
+
+internal fun MezzeParser.buildPrimaryTable(): PrimaryTable {
+    val perform = performExpression
+    val doExpr = doExpression
+    val match = matchExpression
+    val ifExpr = ifExpression
+    val literal = literalExpression
+    val atPlaceholder = atPlaceholderExpression
+    val identifier = identifierExpression
+    val array = arrayLiteral
+    val lambdaOrRecord = lambdaOrRecordExpression
+    val paren = parenExpression
+    val quote = quoteExpression
+    val byToken = arrayOfNulls<Parser<ParsedExpr>>(TokenType.entries.size)
+    byToken[TokenType.PERFORM.ordinal] = perform
+    byToken[TokenType.DO.ordinal] = doExpr
+    byToken[TokenType.MATCH.ordinal] = match
+    byToken[TokenType.IF.ordinal] = ifExpr
+    byToken[TokenType.INTEGER.ordinal] = literal
+    byToken[TokenType.NAT.ordinal] = literal
+    byToken[TokenType.FLOAT.ordinal] = literal
+    byToken[TokenType.FRACTION.ordinal] = literal
+    byToken[TokenType.STRING.ordinal] = literal
+    byToken[TokenType.AT.ordinal] = atPlaceholder
+    byToken[TokenType.IDENTIFIER.ordinal] = identifier
+    byToken[TokenType.LBRACKET.ordinal] = array
+    byToken[TokenType.LBRACE.ordinal] = lambdaOrRecord
+    byToken[TokenType.LPAREN.ordinal] = paren
+    byToken[TokenType.BACKTICK.ordinal] = quote
+    val all = Parsers.oneOf(
+        perform, doExpr, match, ifExpr, literal, atPlaceholder, identifier, array, lambdaOrRecord, paren,
+        // Last: it starts only at a backtick, and as the last alternative its "expected '`'"
+        // never stands in for a better message about what was really expected.
+        quote,
+    )
+    return PrimaryTable(all, perform, byToken)
+}
 
 
 internal val MezzeParser.ifExpression: Parser<ParsedExpr>
@@ -2920,7 +2953,7 @@ internal val MezzeParser.literalExpression: Parser<ParsedExpr>
                     )
                 }
             }
-            else -> stream.failure("Expected a literal (number, string, or boolean), but got ${tokenGotDescription(token)}")
+            else -> stream.gotFailure("Expected a literal (number, string, or boolean), but got ")
         }
     }
 

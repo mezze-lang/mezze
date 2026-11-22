@@ -623,24 +623,28 @@ internal val MezzeParser.seqTypeAnnotation: Parser<ParsedTypeAnnotation>
 // Primary type annotation parser
 internal val MezzeParser.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
-        Parsers.oneOf(
-            seqTypeAnnotation,
-            parenTypeAnnotation,
-            recordTypeAnnotationParser,
-            variantTypeAnnotationParser,
-            typeApplicationAnnotation,
-            identifierTypeAnnotation
-        )(stream)
+        memo(0) {
+            Parsers.oneOf(
+                seqTypeAnnotation,
+                parenTypeAnnotation,
+                recordTypeAnnotationParser,
+                variantTypeAnnotationParser,
+                typeApplicationAnnotation,
+                identifierTypeAnnotation
+            )
+        }(stream)
     }
 
 internal val MezzeParser.atomicTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
-        Parsers.oneOf(
-            seqTypeAnnotation,
-            parenTypeAnnotation,
-            recordTypeAnnotationParser,
-            identifierTypeAnnotation
-        )(stream)
+        memo(1) {
+            Parsers.oneOf(
+                seqTypeAnnotation,
+                parenTypeAnnotation,
+                recordTypeAnnotationParser,
+                identifierTypeAnnotation
+            )
+        }(stream)
     }
 
 // Parenthesized type annotation parser
@@ -842,13 +846,15 @@ internal val MezzeParser.variantTypeAnnotationParser: Parser<ParsedTypeAnnotatio
 
 internal val MezzeParser.simpleTypeArgument: Parser<ParsedTypeAnnotation>
     get() = { stream ->
-        Parsers.oneOf(
-            variantTypeAnnotationParser,
-            seqTypeAnnotation,
-            parenTypeAnnotation,
-            recordTypeAnnotationParser,
-            identifierTypeAnnotation
-        )(stream)
+        memo(2) {
+            Parsers.oneOf(
+                variantTypeAnnotationParser,
+                seqTypeAnnotation,
+                parenTypeAnnotation,
+                recordTypeAnnotationParser,
+                identifierTypeAnnotation
+            )
+        }(stream)
     }
 
 // Type application annotation parser

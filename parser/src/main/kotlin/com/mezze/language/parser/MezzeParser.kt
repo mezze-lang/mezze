@@ -728,17 +728,14 @@ class MezzeParser {
 
 
     internal fun skipNewlines(stream: TokenStream): TokenStream {
-        var current = stream
-        while (true) {
-            val token = current.current() ?: break
-            when (token.type) {
-                TokenType.NEWLINE -> current = current.advance()
-                TokenType.COMMENT -> current = current.advance()
-                TokenType.ERROR -> current = current.advance()  // Skip lexer errors in recovery mode
-                else -> break
-            }
+        val tokens = stream.buffer.array
+        var i = stream.position
+        while (i < tokens.size) {
+            val type = tokens[i].type
+            // ERROR: skip lexer errors in recovery mode
+            if (type == TokenType.NEWLINE || type == TokenType.COMMENT || type == TokenType.ERROR) i++ else break
         }
-        return current
+        return if (i == stream.position) stream else stream.advance(i - stream.position)
     }
 
     /**
@@ -748,16 +745,13 @@ class MezzeParser {
      * survive to the formatter instead of being silently dropped.
      */
     internal fun skipNewlinesOnly(stream: TokenStream): TokenStream {
-        var current = stream
-        while (true) {
-            val token = current.current() ?: break
-            when (token.type) {
-                TokenType.NEWLINE -> current = current.advance()
-                TokenType.ERROR -> current = current.advance()
-                else -> break
-            }
+        val tokens = stream.buffer.array
+        var i = stream.position
+        while (i < tokens.size) {
+            val type = tokens[i].type
+            if (type == TokenType.NEWLINE || type == TokenType.ERROR) i++ else break
         }
-        return current
+        return if (i == stream.position) stream else stream.advance(i - stream.position)
     }
 
     /**
@@ -903,8 +897,19 @@ class MezzeParser {
         return Pair(current, AnnotationBlock(regularComments, docComment, metadata, firstDetachedDoc))
     }
 
+    internal val primaryTable: PrimaryTable by lazy(LazyThreadSafetyMode.NONE) { buildPrimaryTable() }
+
+    private val memoSlots = arrayOfNulls<Any>(8)
+
+    /** [build]'s parser, built on the first call at [slot] and reused. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T> memo(slot: Int, build: () -> Parser<T>): Parser<T> =
+        (memoSlots[slot] as Parser<T>?) ?: build().also { memoSlots[slot] = it }
+
+    private val tokParsers = arrayOfNulls<Parser<Token>>(TokenType.entries.size)
+
     internal fun tok(type: TokenType): Parser<Token> =
-        Parsers.token({ it.type == type }, tokenDescription(type))
+        tokParsers[type.ordinal] ?: TypeToken(type, tokenDescription(type)).also { tokParsers[type.ordinal] = it }
     internal fun <T, S> sepByWithNewlines(parser: Parser<T>, separator: Parser<S>): Parser<List<T>> = { stream ->
         when (val first = parser(stream)) {
             is ParseResult.Success -> {

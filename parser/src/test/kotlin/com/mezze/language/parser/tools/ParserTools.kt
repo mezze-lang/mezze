@@ -201,8 +201,15 @@ object ParserTools {
         val inputs = load(roots)
         val parser = MezzeParser()
         val lines = inputs.sumOf { it.source.count { c -> c == '\n' } + 1L }
-        val t0 = System.nanoTime()
         var n = 0
+        if (System.getProperty("lexfirst") != null) {
+            val tl = System.nanoTime()
+            for (i in inputs) n += Lexer(i.source).tokenize().size
+            println("cold lex: ${(System.nanoTime() - tl) / 1_000_000} ms ($n tokens)")
+        }
+        val mx = java.lang.management.ManagementFactory.getThreadMXBean()
+        val c0 = mx.currentThreadCpuTime
+        val t0 = System.nanoTime()
         var firstMs = 0L
         for ((k, i) in inputs.withIndex()) {
             n += parser.parseParsedModule(i.source, "f.mz").decls.size
@@ -210,6 +217,6 @@ object ParserTools {
         }
         val t1 = System.nanoTime()
         println("first file: $firstMs ms")
-        println("cold parse: ${inputs.size} files, $lines lines, ${(t1 - t0) / 1_000_000} ms, ${(lines * 1e9 / (t1 - t0)).toLong()} l/s ($n decls)")
+        println("cold parse: ${inputs.size} files, $lines lines, ${(t1 - t0) / 1_000_000} ms (thread cpu ${(mx.currentThreadCpuTime - c0) / 1_000_000} ms), ${(lines * 1e9 / (t1 - t0)).toLong()} l/s ($n decls)")
     }
 }
