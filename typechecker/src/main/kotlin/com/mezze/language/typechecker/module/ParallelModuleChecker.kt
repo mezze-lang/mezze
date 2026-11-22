@@ -51,7 +51,8 @@ object ParallelModuleChecker {
                 m.groupSources.isEmpty()
         }
         val imports = LinkedHashMap<String, Set<String>>()
-        val queue = ArrayDeque(ModuleIdentity.dependencies(entry).map { it.joinToString("::") }.filter(::isProject))
+        val entryImports = ModuleIdentity.dependencies(entry).map { it.joinToString("::") }.filter(::isProject)
+        val queue = ArrayDeque(entryImports)
         while (queue.isNotEmpty()) {
             val path = queue.removeFirst()
             if (path in imports) continue
@@ -106,6 +107,13 @@ object ParallelModuleChecker {
                 // Modules in an import cycle never reach zero: they wait for each
                 // other, and stay with the entry's pass.
                 for ((path, count) in waitingOn) if (count == 0) start(path)
+            }
+            // The entry's pass loads each module it imports, tree and all: this thread
+            // would only wait for the workers, so it reads those trees meanwhile.
+            for (path in entryImports) {
+                try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
+            }
+            synchronized(lock) {
                 while (inFlight > 0) lock.wait()
             }
         } finally {
@@ -115,11 +123,11 @@ object ParallelModuleChecker {
 
     private fun checkOne(path: String, loader: ModuleLoader, checker: () -> ModuleTypeChecker): Boolean =
         TypeChecker.asPartOfCheck {
-            // A module restored from its stamp record and checked before needs neither
-            // its tree nor a check: its cache entry answers by its identity and source.
-            // (Loading it would read the tree of every module of the project.)
+            // A module checked before needs neither a check nor its tree: its cache entry answers by its
+            // identity and source. Loading it would read the tree of every module of the project, and
+            // checking it as an import would read its interface: only what something imports needs that.
             val world = loader.getResolver().world
-            ModuleResolver.peekFromCache(world, path)?.takeIf { it.deferred != null }?.let { raw ->
+            ModuleResolver.peekFromCache(world, path)?.takeIf { it.identity != null }?.let { raw ->
                 val stub = LoadedModule(
                     path = com.mezze.language.ast.ModulePath.parse(path), filePath = raw.filePath,
                     exports = emptyMap(), dependencies = emptyList(),

@@ -80,6 +80,35 @@ data class CachedModule(
     )
 
     companion object {
+        /**
+         * The result an importer reads, for a module kept as [kept] — decoded only when something reads
+         * its exports, types or summaries. What decides whether it is taken ([identity], where it came
+         * from) is known without decoding.
+         */
+        fun lazyResult(
+            modulePath: String,
+            filePath: String?,
+            sourceHash: Hash?,
+            identity: Hash?,
+            kept: Lazy<CachedModule>,
+            headers: List<com.mezze.language.parsedast.ParsedDecl>,
+            body: Lazy<Pair<TypedModule?, ParsedModule?>>,
+            cutoff: Lazy<Cutoff?>?,
+            reused: Boolean = false,
+        ): TypedModuleResult = TypedModuleResult(
+            modulePath = modulePath,
+            context = TypingContext.empty,
+            substitution = Substitution.empty,
+            body = body,
+            filePath = filePath,
+            sourceHash = sourceHash,
+            identity = identity,
+            cutoff = cutoff,
+            reusedByInterface = reused,
+            kept = kept,
+            keptHeaders = headers,
+        )
+
         /** [result] to keep, or null when it has no typed module to keep. */
         fun of(result: TypedModuleResult, ops: InherentImplOps? = null): CachedModule? {
             val typed = result.typedModule ?: return null

@@ -181,7 +181,7 @@ class ModuleTypeChecker(
         }
 
         private fun addHeaders(c: Caches, module: TypedModuleResult) {
-            for (d in module.declarationHeaders) when (d) {
+            for (d in module.effectAndAbilityHeaders) when (d) {
                 is com.mezze.language.parsedast.ParsedEffectDecl -> c.effects[d.name] = d
                 is com.mezze.language.parsedast.ParsedAbilityDecl -> c.abilities[d.name] = d
                 else -> {}
@@ -401,17 +401,17 @@ class ModuleTypeChecker(
         // checked against holds. Only the default world — a speculative one (the
         // editor's unsaved text) is never what was checked before.
         if (world == World.DEFAULT) CheckedModuleCache.read(module)?.let { stored ->
-            val identityUnchanged = stored.cached.identity == module.identity
+            val identityUnchanged = stored.identity == module.identity
             val result = if (stored.cutoff.trace == null) {
                 // Its trace cannot speak for it: taken while its identity is unchanged.
                 // A kept module carries no IR (checking does not lower), so where IR is
                 // wanted — a macro's module, about to run — it is checked instead.
                 stored.takeIf { identityUnchanged }
-                    ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.cached.loweredFunctions.isNotEmpty() }
+                    ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.lowered }
                     ?.takeIf { importsCheck(module) }
                     ?.result()
             } else {
-                byInterface(module, stored.cutoff, identityUnchanged, stored.cached.loweredFunctions.isNotEmpty()) { stored.result() }
+                byInterface(module, stored.cutoff, identityUnchanged, stored.lowered) { stored.result() }
             }
             result?.let {
                 putInGlobalCache(world, module.modulePath, it)
@@ -448,15 +448,26 @@ class ModuleTypeChecker(
         val moved = repointing(trace) ?: return null
         if (moved.isEmpty() && identityUnchanged) asKept()?.let { return it }
         if (lowering) return null
-        val bytes = Interfaces.replace(cutoff.cached, moved)
-        val cached = CheckedModuleCache.decodeInterface(bytes) ?: return null
+        // Nothing here reads the interface: its identities are re-pointed, and the result decodes it when
+        // something reads its exports.
+        val bytes = lazy { Interfaces.replace(cutoff.cached, moved) }
+        // The effect and ability declarations are what the world's registry takes at once: re-pointed as the interface is.
+        val headers = CheckedModuleCache.repointed(cutoff.headers, moved)
         val trace2 = trace.copy(repoint = trace.repoint.map { r -> moved[r.hex]?.let { r.copy(hex = it) } ?: r })
         val path = module.modulePath
         com.mezze.language.typechecker.ResolverStats.reusedByInterface.add(path)
-        // Its body names the identities it was checked under, and some of what is
-        // derived from them: it is not re-pointed but checked again, if anything asks.
-        return cached.copy(identity = module.identity, loweredFunctions = emptyList(), loweredPerformers = emptyList())
-            .toResult(BodyCheckedAgain(path), lazyOf(Cutoff(cutoff.iface, trace2, bytes)), reused = true)
+        val interfaceOf = lazy {
+            com.mezze.language.typechecker.ResolverStats.interfacesDecoded.add(path)
+            val cached = CheckedModuleCache.decodeInterface(bytes.value)
+                ?: error("the re-pointed interface of $path is unreadable; delete .mez/store")
+            // Its body names the identities it was checked under, and some of what is
+            // derived from them: it is not re-pointed but checked again, if anything asks.
+            cached.copy(identity = module.identity, loweredFunctions = emptyList(), loweredPerformers = emptyList())
+        }
+        return CachedModule.lazyResult(
+            path, module.filePath, module.sourceHash, module.identity, interfaceOf, headers, BodyCheckedAgain(path),
+            lazyOf(Cutoff(cutoff.iface, trace2, bytes, headers)), reused = true,
+        )
     }
 
     /**

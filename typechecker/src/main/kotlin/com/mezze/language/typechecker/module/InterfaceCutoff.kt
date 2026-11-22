@@ -351,9 +351,16 @@ data class CheckTrace(
 class Cutoff internal constructor(
     val iface: ModuleIface,
     val trace: CheckTrace?,
+    private val cachedBytes: Lazy<ByteArray>,
+    /** The module's effect and ability declarations, as its [cached] holds them. */
+    internal val headers: List<ParsedDecl> = emptyList(),
+) {
+    internal constructor(iface: ModuleIface, trace: CheckTrace?, cached: ByteArray, headers: List<ParsedDecl> = emptyList()) :
+        this(iface, trace, lazyOf(cached), headers)
+
     /** The module's [CachedModule] (no parsed tree), encoded: what is kept, and what a re-pointing rewrites. */
-    internal val cached: ByteArray,
-)
+    internal val cached: ByteArray get() = cachedBytes.value
+}
 
 internal object Interfaces {
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")

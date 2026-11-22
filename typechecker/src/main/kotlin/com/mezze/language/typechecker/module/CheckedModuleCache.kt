@@ -6,6 +6,8 @@ import com.mezze.language.parsedast.ParsedModule
 import com.mezze.language.store.MezzeStore
 import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.PhaseTiming
+import com.mezze.language.typechecker.ResolverStats
+import com.mezze.language.typedast.Hash
 import com.mezze.language.typedast.TypedModule
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -36,19 +38,45 @@ object CheckedModuleCache {
     @Serializable
     private class Body(val typed: TypedModule, val parsed: ParsedModule?)
 
+    /**
+     * What is kept beside the interface's encoding: the module's [ModuleIface] and trace, and what
+     * deciding whether to take it asks of the interface — so a module that is not imported by
+     * anything checked is never decoded.
+     */
     @Serializable
-    private class Kept(val iface: ModuleIface, val trace: CheckTrace?)
+    private class Kept(
+        val iface: ModuleIface,
+        val trace: CheckTrace?,
+        val identity: Hash?,
+        val filePath: String?,
+        val sourceHash: Hash?,
+        /** Whether it carries lowered code. */
+        val lowered: Boolean,
+        /** Its effect and ability declarations: what the world's registry of them takes of every module cached. */
+        val headers: List<com.mezze.language.parsedast.ParsedDecl>,
+    )
 
     private val cbor = Cbor { ignoreUnknownKeys = true }
 
     /** What is kept of a module: its interface, decoded, and its body, read when asked for. */
     class Stored internal constructor(
-        val cached: CachedModule,
+        private val modulePath: String,
+        /** The identity it was checked under. */
+        val identity: Hash?,
+        private val filePath: String?,
+        private val sourceHash: Hash?,
+        /** Whether it carries lowered code. */
+        val lowered: Boolean,
+        /** Its effect and ability declarations. */
+        val headers: List<com.mezze.language.parsedast.ParsedDecl>,
+        /** Its interface, decoded when first asked for. */
+        val interfaceOf: Lazy<CachedModule>,
         val cutoff: Cutoff,
         private val body: () -> Pair<TypedModule?, ParsedModule?>,
     ) {
-        /** The result as kept, its body read from the store when first asked for. */
-        fun result(): TypedModuleResult = cached.toResult(lazy(body), lazyOf(cutoff))
+        /** The result as kept: its interface read when first asked for, its body when first asked for. */
+        fun result(): TypedModuleResult =
+            CachedModule.lazyResult(modulePath, filePath, sourceHash, identity, interfaceOf, headers, lazy(body), lazyOf(cutoff))
     }
 
     /** What is kept for [module], whatever it was checked against; null for nothing (or nothing readable). */
@@ -59,10 +87,17 @@ object CheckedModuleCache {
             store.getCheckedInterface(module.modulePath, key)
         } ?: return null
         val (cachedBytes, cutoffBytes) = Interfaces.open(raw) ?: return null
-        val cached = PhaseTiming.phase(module.modulePath, "cache-interface") { decodeInterface(cachedBytes) } ?: return null
         val kept = read(cutoffBytes, Kept.serializer()) ?: return null
-        if (cached.modulePath != module.modulePath) return null
-        return Stored(cached, Cutoff(kept.iface, kept.trace, cachedBytes)) {
+        // Decoded when something reads it; a part that cannot be read then is a broken store, as a missing body is.
+        val interfaceOf = lazy {
+            val path = module.modulePath
+            ResolverStats.interfacesDecoded.add(path)
+            val cached = PhaseTiming.phase(path, "cache-interface") { decodeInterface(cachedBytes) }
+                ?: error("the checked interface of $path is unreadable; delete .mez/store")
+            check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
+            cached
+        }
+        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers)) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
             val body = PhaseTiming.phase(module.modulePath, "cache-body") {
@@ -75,6 +110,13 @@ object CheckedModuleCache {
     /** [result]'s interface without its parsed tree, encoded — what is kept, and what re-pointing rewrites. */
     internal fun encodeInterface(result: TypedModuleResult, ops: InherentImplOps? = null): ByteArray? =
         CachedModule.of(result, ops)?.let { write(CachedModule.serializer(), it.copy(parsedModule = null)) }
+
+    /** [decls] with every identity in [map] replaced, as [Interfaces.replace] does the interface they are part of. */
+    internal fun repointed(decls: List<com.mezze.language.parsedast.ParsedDecl>, map: Map<String, String>): List<com.mezze.language.parsedast.ParsedDecl> {
+        if (decls.isEmpty() || map.isEmpty()) return decls
+        val ser = kotlinx.serialization.builtins.ListSerializer(com.mezze.language.parsedast.ParsedDecl.serializer())
+        return read(Interfaces.replace(write(ser, decls), map), ser) ?: error("re-pointed declarations are unreadable; delete .mez/store")
+    }
 
     internal fun decodeInterface(bytes: ByteArray): CachedModule? = read(bytes, CachedModule.serializer())
 
@@ -92,7 +134,7 @@ object CheckedModuleCache {
             // No interface, no entry: a module kept without one could be taken
             // by nothing but its identity, which is what checking it again costs.
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
-            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace))) }
+            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders))) }
             val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed, result.parsedModule)) }
             PhaseTiming.phase(module.modulePath, "save-put") { store.putCheckedModule(module.modulePath, key, iface, body) }
         })
@@ -132,5 +174,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v2"
+    private const val KEY_FORMAT = "v3"
 }

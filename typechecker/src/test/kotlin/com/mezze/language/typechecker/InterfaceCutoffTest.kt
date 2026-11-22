@@ -67,7 +67,7 @@ class InterfaceCutoffTest {
         p.writeText(text.replace(from, to))
     }
 
-    private class Run(val outcome: String, val modules: Map<String, String>, val checked: Set<String>, val reused: Set<String>)
+    private class Run(val outcome: String, val modules: Map<String, String>, val checked: Set<String>, val reused: Set<String>, val decoded: Set<String>)
 
     private fun run(appText: String): Run {
         ResolverStats.reset()
@@ -81,7 +81,9 @@ class InterfaceCutoffTest {
         }
         val checked = ResolverStats.checked.toSet()
         val reused = ResolverStats.reusedByInterface.toSet()
-        return Run(outcome, describeModules(), checked, reused)
+        // Before describing the modules, which reads every interface there is.
+        val decoded = ResolverStats.interfacesDecoded.toSet()
+        return Run(outcome, describeModules(), checked, reused, decoded)
     }
 
     /** Every project module's checked interface, identities included, as text. */
@@ -179,6 +181,41 @@ class InterfaceCutoffTest {
         use side::{ sd }
         let a = {} -> tp { x = 1 } + sd { x = 2 }
     """
+
+    // 0 ----------------------------------------------------------------------
+    // A module read back from the store is decoded when something reads its
+    // exports, types or summaries — not when it is found to hold.
+
+    @ParameterizedTest(name = "on {0} thread(s)")
+    @ValueSource(ints = [1, 4])
+    fun `an edit run decodes the interfaces the app reads, not those of modules reused by interface`(threads: Int) = onThreads(threads) {
+        writeChain()
+        run(chainApp)
+
+        edit("base", "x + 1", "x + 2")
+        newProcess()
+        val warm = run(chainApp)
+        assertEquals(setOf("base"), warm.checked)
+        assertEquals(setOf("low", "mid", "top"), warm.reused, "re-pointed, not decoded")
+        // The app imports `top` and `side`. `low` and `mid` are above the edit, taken by their traces: nothing reads them.
+        assertEquals(setOf("top", "side"), warm.decoded)
+        assertSameAsCold(warm, chainApp)
+    }
+
+    @ParameterizedTest(name = "on {0} thread(s)")
+    @ValueSource(ints = [1, 4])
+    fun `a module checked again reads the interfaces of what it imports and no others`(threads: Int) = onThreads(threads) {
+        writeChain()
+        run(chainApp)
+
+        edit("mid", "+ 100", "+ 101")
+        newProcess()
+        val warm = run(chainApp)
+        assertEquals(setOf("mid"), warm.checked)
+        // `mid` imports `low`; the app imports `top` and `side`. `base` is imported by none of those being checked.
+        assertEquals(setOf("low", "top", "side"), warm.decoded)
+        assertSameAsCold(warm, chainApp)
+    }
 
     // 1 ----------------------------------------------------------------------
 

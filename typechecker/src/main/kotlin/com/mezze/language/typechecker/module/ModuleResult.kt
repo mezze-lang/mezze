@@ -229,13 +229,13 @@ sealed class ModuleTypeCheckResult {
 
 class TypedModuleResult(
     val modulePath: String,
-    val exports: Map<String, ExportedItem>,
+    exports: Map<String, ExportedItem>? = null,
     val context: TypingContext,
     val substitution: Substitution,
     val dependencyGraph: DependencyGraph = DependencyGraph.EMPTY,
     typedModule: TypedModule? = null,
     parsedModule: ParsedModule? = null,
-    val typeContext: Map<String, MezzeType> = emptyMap(),
+    typeContext: Map<String, MezzeType>? = null,
     val filePath: String? = null,
     val sourceHash: Hash? = null,
     /**
@@ -249,8 +249,8 @@ class TypedModuleResult(
      * reach, as `TypeCheckResult.Success.loweredFunctions` has them. Empty for a
      * stdlib module, whose IR is precompiled. What a macro from this module runs.
      */
-    val loweredFunctions: List<com.mezze.language.truffleir.FunctionIR> = emptyList(),
-    val loweredPerformers: List<Array<String>> = emptyList(),
+    loweredFunctions: List<com.mezze.language.truffleir.FunctionIR>? = null,
+    loweredPerformers: List<Array<String>>? = null,
     /**
      * The module's body — its typed and parsed modules — read when first asked
      * for. A module read back from the cache is mostly needed for its interface
@@ -258,11 +258,11 @@ class TypedModuleResult(
      */
     body: Lazy<Pair<TypedModule?, ParsedModule?>>? = null,
     /** Its inherent impls' ops as importers read them, when kept; else harvested from [typedModule]. */
-    val inherentOps: InherentImplOps? = null,
+    inherentOps: InherentImplOps? = null,
     /** Its build-time facts with its imports' (see BuildTimeSummary), when known. */
-    val buildTimeSummary: com.mezze.language.typechecker.comptime.BuildTimeSummary? = null,
+    buildTimeSummary: com.mezze.language.typechecker.comptime.BuildTimeSummary? = null,
     /** What its performers, with its imports', add (see ImportedPerformerEffects.Summary), when known. */
-    val performerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary? = null,
+    performerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary? = null,
     /** Its type, ability and effect declarations, when kept apart from its body. */
     headers: List<com.mezze.language.parsedast.ParsedDecl>? = null,
     /**
@@ -277,7 +277,32 @@ class TypedModuleResult(
      * checked again when something asks for it, and lowering checks it anew.
      */
     val reusedByInterface: Boolean = false,
+    /**
+     * A module read back from a store, whose interface is decoded when first asked
+     * for: [exports], [typeContext], the lowered code, [inherentOps], the summaries and
+     * the declaration headers are then read from it, and what is passed for them is
+     * not used. Most modules read back are never imported by anything checked in that run.
+     */
+    private val kept: Lazy<CachedModule>? = null,
+    /** With [kept]: its effect and ability declarations, known without decoding it. */
+    private val keptHeaders: List<com.mezze.language.parsedast.ParsedDecl>? = null,
 ) {
+    private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
+        if (kept != null) ofKept(kept.value) else given ?: default
+
+    val exports: Map<String, ExportedItem> by lazy {
+        pick(exports, emptyMap()) { c -> c.exports.associate { e -> e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash) } }
+    }
+    val typeContext: Map<String, MezzeType> by lazy { pick(typeContext, emptyMap()) { it.typeContext } }
+    val loweredFunctions: List<com.mezze.language.truffleir.FunctionIR> by lazy { pick(loweredFunctions, emptyList()) { it.loweredFunctions } }
+    val loweredPerformers: List<Array<String>> by lazy { pick(loweredPerformers, emptyList()) { c -> c.loweredPerformers.map { it.toTypedArray() } } }
+    val inherentOps: InherentImplOps? by lazy { pick(inherentOps, null) { it.inherentOps } }
+    val buildTimeSummary: com.mezze.language.typechecker.comptime.BuildTimeSummary? by lazy { pick(buildTimeSummary, null) { it.buildTimeSummary } }
+    val performerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary? by lazy { pick(performerEffects, null) { it.performerEffects } }
+
+    /** Whether the interface has been read from the store (true for a module that was never kept there) — for measuring what forces it. */
+    val interfaceRead: Boolean get() = kept?.isInitialized() ?: true
+
     /**
      * Its type, ability and effect declarations: what another module's registry
      * reads of it. Kept apart from the body for a cached module, so reading them
@@ -286,7 +311,15 @@ class TypedModuleResult(
     val declarationHeaders: List<com.mezze.language.parsedast.ParsedDecl> by lazy {
         // `this.`: in an initializer a bare `parsedModule` is the constructor
         // parameter, which a cached module leaves null.
-        headers ?: this.parsedModule?.decls?.filter { it.isHeader() }.orEmpty()
+        pick(headers, null) { it.headers } ?: this.parsedModule?.decls?.filter { it.isHeader() }.orEmpty()
+    }
+
+    /**
+     * Its effect and ability declarations: what a world's registry of them is built from the moment a
+     * module is cached — so for a module read back, without decoding its interface.
+     */
+    val effectAndAbilityHeaders: List<com.mezze.language.parsedast.ParsedDecl> by lazy {
+        keptHeaders ?: declarationHeaders.filter { it is com.mezze.language.parsedast.ParsedEffectDecl || it is com.mezze.language.parsedast.ParsedAbilityDecl }
     }
 
     private val body: Lazy<Pair<TypedModule?, ParsedModule?>> = body ?: lazyOf(typedModule to parsedModule)
