@@ -44,6 +44,21 @@ class InMemoryProjectStoreTest {
     }
 
     @Test
+    fun `stamped modules are written back one row at a time, and land`() {
+        SQLiteMezzeStore.openProjectInMemory(root).use { it.putStampedModule("app::a", "k1", iface, body, iface) }
+        SQLiteMezzeStore.openProjectInMemory(root).use {
+            assertArrayEquals(iface, it.getStampRecord("app::a"), "read in from the file")
+            it.putStampedModule("app::b", "k2", body, iface, body)
+        }
+        SQLiteMezzeStore.openProject(root).use {
+            assertArrayEquals(iface, it.getStampRecord("app::a"), "the earlier row survives")
+            assertArrayEquals(body, it.getStampRecord("app::b"))
+            assertArrayEquals(iface, it.getStampedTree("app::b", "k2"))
+            assertArrayEquals(body, it.getStampedImpls("app::b", "k2"))
+        }
+    }
+
+    @Test
     fun `a change to any other table writes the whole store back`() {
         SQLiteMezzeStore.openProjectInMemory(root).use { it.putCheckedModule("app::a", "k1", iface, body) }
         SQLiteMezzeStore.openProjectInMemory(root).use {

@@ -41,6 +41,7 @@ class SQLiteMezzeStore private constructor(
      */
     private class Written {
         val checked = LinkedHashSet<String>()
+        val stamped = LinkedHashSet<String>()
         val expansions = LinkedHashSet<Pair<String, String>>()
         val metadata = LinkedHashSet<String>()
         var changes = 0
@@ -154,7 +155,9 @@ class SQLiteMezzeStore private constructor(
         // 23: every key is a hash of scheme 2 (`HashScheme`); a store keyed by
         //    another scheme's hashes holds nothing this build would ask for.
         // 24: code_hashes — what each stored function is as code (`CodeHash`).
-        const val SCHEMA_VERSION = 24
+        // 25: stamped_modules — a module as last stamped (record + stamped tree),
+        //    so an unchanged module is neither parsed nor stamped again.
+        const val SCHEMA_VERSION = 25
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1326,6 +1329,20 @@ class SQLiteMezzeStore private constructor(
                 )
             """.trimIndent())
 
+            // A module as last stamped: the record of what it was stamped from
+            // and what its importers need of it, and the stamped tree, read only
+            // when asked for. One row per module. Compiler-derived, wiped with
+            // the rest by a new `mez`.
+            s.executeUpdate("""
+                CREATE TABLE stamped_modules (
+                    module_path TEXT PRIMARY KEY,
+                    key         TEXT NOT NULL,
+                    record      BLOB NOT NULL,
+                    tree        BLOB NOT NULL,
+                    impls       BLOB NOT NULL
+                )
+            """.trimIndent())
+
             // ----------------------------------------------------------------
             // DISPATCH REGISTRIES — ability impls, effect performers
             // ----------------------------------------------------------------
@@ -2322,6 +2339,64 @@ class SQLiteMezzeStore private constructor(
             getCheckedBodyStmt.setString(1, modulePath)
             getCheckedBodyStmt.setString(2, key)
             getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+        }
+        return packed?.let { StoredBytes.unpack(it) }
+    }
+
+    private val putStampedStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
+    }
+
+    // Packed outside the lock, as putCheckedModule is.
+    override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) {
+        val packedRecord = StoredBytes.pack(record)
+        val packedTree = StoredBytes.pack(tree)
+        val packedImpls = StoredBytes.pack(impls)
+        synchronized(this) {
+            putStampedStmt.setString(1, modulePath)
+            putStampedStmt.setString(2, key)
+            putStampedStmt.setBytes(3, packedRecord)
+            putStampedStmt.setBytes(4, packedTree)
+            putStampedStmt.setBytes(5, packedImpls)
+            val n = putStampedStmt.executeUpdate()
+            written?.let { it.stamped += modulePath; it.changes += n }
+        }
+    }
+
+    private val getStampRecordStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT record FROM stamped_modules WHERE module_path = ?")
+    }
+
+    override fun getStampRecord(modulePath: String): ByteArray? {
+        val packed = synchronized(this) {
+            getStampRecordStmt.setString(1, modulePath)
+            getStampRecordStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+        }
+        return packed?.let { StoredBytes.unpack(it) }
+    }
+
+    private val getStampedTreeStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT tree FROM stamped_modules WHERE module_path = ? AND key = ?")
+    }
+
+    private val getStampedImplsStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT impls FROM stamped_modules WHERE module_path = ? AND key = ?")
+    }
+
+    override fun getStampedImpls(modulePath: String, key: String): ByteArray? {
+        val packed = synchronized(this) {
+            getStampedImplsStmt.setString(1, modulePath)
+            getStampedImplsStmt.setString(2, key)
+            getStampedImplsStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+        }
+        return packed?.let { StoredBytes.unpack(it) }
+    }
+
+    override fun getStampedTree(modulePath: String, key: String): ByteArray? {
+        val packed = synchronized(this) {
+            getStampedTreeStmt.setString(1, modulePath)
+            getStampedTreeStmt.setString(2, key)
+            getStampedTreeStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
@@ -3769,6 +3844,9 @@ class SQLiteMezzeStore private constructor(
             conn.autoCommit = false
             conn.prepareStatement("INSERT OR REPLACE INTO disk.checked_modules SELECT * FROM main.checked_modules WHERE module_path = ?").use { st ->
                 for (m in w.checked) { st.setString(1, m); st.executeUpdate() }
+            }
+            conn.prepareStatement("INSERT OR REPLACE INTO disk.stamped_modules SELECT * FROM main.stamped_modules WHERE module_path = ?").use { st ->
+                for (m in w.stamped) { st.setString(1, m); st.executeUpdate() }
             }
             conn.prepareStatement("INSERT OR REPLACE INTO disk.macro_expansions SELECT * FROM main.macro_expansions WHERE macro_hash = ? AND input_hash = ?").use { st ->
                 for ((macro, input) in w.expansions) { st.setString(1, macro); st.setString(2, input); st.executeUpdate() }

@@ -267,6 +267,14 @@ class ChainedMezzeStore(
         all.firstNotNullOfOrNull { it.getCheckedInterface(modulePath, key) }
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         all.firstNotNullOfOrNull { it.getCheckedBody(modulePath, key) }
+    override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
+        primary.putStampedModule(modulePath, key, record, tree, impls)
+    override fun getStampedImpls(modulePath: String, key: String): ByteArray? =
+        primary.getStampedImpls(modulePath, key)
+    override fun getStampRecord(modulePath: String): ByteArray? =
+        primary.getStampRecord(modulePath)
+    override fun getStampedTree(modulePath: String, key: String): ByteArray? =
+        primary.getStampedTree(modulePath, key)
     override fun findOccurrences(kind: String, symbol: String?): List<OccurrenceRow> =
         all.flatMap { it.findOccurrences(kind, symbol) }.distinct()
     override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>) =

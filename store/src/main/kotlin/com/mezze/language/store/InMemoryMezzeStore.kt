@@ -336,6 +336,21 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         checked[modulePath]?.takeIf { it.key == key }?.body
 
+    private class Stamped(val key: String, val record: ByteArray, val tree: ByteArray, val impls: ByteArray)
+    private val stamped = java.util.concurrent.ConcurrentHashMap<String, Stamped>()
+
+    override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) {
+        stamped[modulePath] = Stamped(key, record, tree, impls)
+    }
+
+    override fun getStampedImpls(modulePath: String, key: String): ByteArray? =
+        stamped[modulePath]?.takeIf { it.key == key }?.impls
+
+    override fun getStampRecord(modulePath: String): ByteArray? = stamped[modulePath]?.record
+
+    override fun getStampedTree(modulePath: String, key: String): ByteArray? =
+        stamped[modulePath]?.takeIf { it.key == key }?.tree
+
     override fun findOccurrences(kind: String, symbol: String?): List<OccurrenceRow> =
         occurrences.values.flatten().filter { it.kind == kind && (symbol == null || it.symbol == symbol) }
 
@@ -585,6 +600,7 @@ class InMemoryMezzeStore : MezzeStore {
         typedModules.clear()
         monoSpecializations.clear()
         checked.clear()
+        stamped.clear()
         // Preserved: modules, parsedModules, metadata.
     }
 

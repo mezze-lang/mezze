@@ -364,6 +364,25 @@ interface MezzeStore : AutoCloseable {
     /** The body [putCheckedModule] kept for [modulePath] under [key]; null if none. */
     fun getCheckedBody(modulePath: String, key: String): ByteArray?
 
+    /**
+     * A module as last STAMPED (its declarations given their identities): the
+     * [record] of what it was stamped from and what its importers need of it, the
+     * stamped [tree], and the ability [impls] it declares — each read only when
+     * something asks for it. [key] names the tree and the impls; one per module —
+     * keeping a newer one replaces the older. Compiler derived: a new compiler
+     * wipes it.
+     */
+    fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray)
+
+    /** The record [putStampedModule] last kept for [modulePath], whatever its key; null if none. */
+    fun getStampRecord(modulePath: String): ByteArray?
+
+    /** The tree [putStampedModule] kept for [modulePath] under [key]; null if none. */
+    fun getStampedTree(modulePath: String, key: String): ByteArray?
+
+    /** The impls [putStampedModule] kept for [modulePath] under [key]; null if none. */
+    fun getStampedImpls(modulePath: String, key: String): ByteArray?
+
     // ====================================================================
     // METADATA
     // ====================================================================
