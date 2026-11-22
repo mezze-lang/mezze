@@ -897,12 +897,12 @@ class ModuleResolver(
         fun load(path: String, via: ModuleResolver, isRoot: Boolean): Raw? {
             raws[path]?.let { return it }
             prefetched.remove(path)?.let { raws[path] = it; return it }
-            val src = via.readSource(path) ?: return null
+            val src = PhaseTiming.phase(path, "read-source") { via.readSource(path) } ?: return null
             val parsed = try { PhaseTiming.phase(path, "parse") { via.parse(src) } } catch (e: ModuleError.ParseError) { if (isRoot) throw e else return null }
             return Raw(src, parsed, via.resolverFor(src.filePath)).also { raws[path] = it }
         }
         fun needsStamp(path: String, via: ModuleResolver): Boolean =
-            (getFromCache(world, path) ?: fromSnapshot(path)) == null || !via.isCurrent(path, memo)
+            PhaseTiming.phase(path, "needs-stamp") { (getFromCache(world, path) ?: fromSnapshot(path)) == null || !via.isCurrent(path, memo) }
 
         load(root, this, isRoot = true)?.let { prefetch(listOf(Triple(it.parsed, root, it.resolver)), raws, memo) }
         val index = HashMap<String, Int>()
@@ -1026,11 +1026,11 @@ class ModuleResolver(
             against[path] = module?.identity
             module?.source?.let { ModuleIdentity.Visible(it, null) }
         }
-        val scopes = members.map { path ->
+        val scopes = PhaseTiming.phase(members.first(), "scopes") { members.map { path ->
             val prelude = if (ModulePathConventions.isStdlib(path)) emptyList()
                 else PRELUDE_MODULES.mapNotNull { loader.load(it) }
             ModuleIdentity.scope(raws.getValue(path).parsed, loader, prelude, group)
-        }
+        } }
         val stamped = PhaseTiming.phase(members.first(), "stamp") { group.stamp(scopes, members) }
         val sources = members.associateWith { raws.getValue(it).source.hash }
 
@@ -1114,12 +1114,14 @@ class ModuleResolver(
         // stamped one by one as its scope asks for them.
         synchronized(stampLock(world)) {
             val found = HashMap<String, Raw>()
-            prefetch(listOf(Triple(parsed, modulePath ?: "", this)), found, currency(world))
+            PhaseTiming.phase(modulePath, "prefetch") { prefetch(listOf(Triple(parsed, modulePath ?: "", this)), found, currency(world)) }
             prefetched.putAll(found)
         }
-        val expanded = com.mezze.language.typechecker.macro.MacroExpander(this, setOfNotNull(modulePath))
-            .expand(parsed, modulePath)
-        return DeclIdentity.stamp(expanded, scopeOf(expanded, modulePath), modulePath ?: "")
+        val expanded = PhaseTiming.phase(modulePath, "macro-expand") {
+            com.mezze.language.typechecker.macro.MacroExpander(this, setOfNotNull(modulePath)).expand(parsed, modulePath)
+        }
+        val scope = PhaseTiming.phase(modulePath, "entry-scope") { scopeOf(expanded, modulePath) }
+        return PhaseTiming.phase(modulePath, "entry-stamp") { DeclIdentity.stamp(expanded, scope, modulePath ?: "") }
     }
 
     /** What each written name in a STAMPED module resolves to — see [DeclIdentity.NameResolver]. */

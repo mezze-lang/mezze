@@ -302,8 +302,10 @@ class CheckCommand {
         com.mezze.language.typechecker.ModuleResolver.cacheStore = cacheStore
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
         Runtime.getRuntime().addShutdownHook(Thread {
-            com.mezze.language.typechecker.module.CheckedModuleCache.flush()
-            if (cacheStore.isInitialized()) cacheStore.value.close()
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
+                com.mezze.language.typechecker.module.CheckedModuleCache.flush()
+                if (cacheStore.isInitialized()) cacheStore.value.close()
+            }
         })
 
         // Nothing changed since the last check that passed: say so again. Only
@@ -325,7 +327,7 @@ class CheckCommand {
             val read = com.mezze.language.typechecker.ModuleResolver.snapshot()
                 .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
                 .values.map { File(it.filePath) }
-            CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output)
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") { CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output) }
         }
 
         try {
@@ -405,9 +407,9 @@ class CheckCommand {
             }
 
             // Convert Success to the TypeCheckOutput shape StorePopulator expects.
-            val typeCheckResult = TypeCheckRunner.wrapSuccess(
+            val typeCheckResult = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-wrap") { TypeCheckRunner.wrapSuccess(
                 rawResult as com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success
-            )
+            ) }
 
             // Entry-point acceptability is a CLI rule (EntryPointCheck): the entry
             // must be `{} -> {} <*>` — no user params, `{}` return, and NO unhandled
@@ -421,7 +423,7 @@ class CheckCommand {
             val entryName = appConfig.entry
             val decls = typeCheckResult.typedModule?.decls
                 ?.filterIsInstance<TypedLetDecl>().orEmpty()
-            EntryPointCheck.entryDiagnostic(decls, entryName, typeCheckResult.metadataByHash, typeCheckResult.allEffects, typeCheckResult.performerEffects)?.let { d ->
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-entry-check") { EntryPointCheck.entryDiagnostic(decls, entryName, typeCheckResult.metadataByHash, typeCheckResult.allEffects, typeCheckResult.performerEffects) }?.let { d ->
                 if (jsonMode) {
                     jsonExitWith(null, appConfig.name,
                         DiagnosticJson(Severity.ERROR, code = d.code.display(), message = d.message), exitCode = 4)
@@ -437,14 +439,14 @@ class CheckCommand {
                 println("OK (${String.format("%.1f", totalTime)}ms)")
                 remember(shown)
             } else {
-                val shown = printed {
+                val shown = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { printed {
                     printWarnings(rawResult.warnings, source)
                     val typedModule = typeCheckResult.typedModule
                     if (typedModule != null) {
                         printTypedModuleSummary(typedModule)
                     }
                     println()
-                }
+                } }
                 println("Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
                 remember(shown)
             }

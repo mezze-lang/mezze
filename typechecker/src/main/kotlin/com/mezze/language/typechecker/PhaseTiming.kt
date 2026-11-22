@@ -3,18 +3,78 @@ package com.mezze.language.typechecker
 /**
  * `MEZZE_TIMING=1`: how long each phase of checking a module takes, on stderr.
  * The tool for keeping the checker fast — measure the phase, not the process.
+ *
+ * Each line is `[timing] <module> <phase> <inclusive>ms self=<ms>ms`: `self` leaves out the
+ * phases nested inside, so the selfs of one run add up to the outermost phase. A `check-module`
+ * line adds `own=<ms>ms`, the module's time without the modules it imported; its `self` is what
+ * no inner phase covers. [acc] times something that runs many times inside a phase and prints
+ * one line for it when the phase ends: `<phase>/<name> self=<ms>ms n=<count>`.
  */
 object PhaseTiming {
     @JvmStatic
     val on: Boolean = System.getenv("MEZZE_TIMING") != null
 
+    class Frame {
+        var child = 0L
+        var childModules = 0L
+        var accNanos: HashMap<String, LongArray>? = null
+    }
+
+    private val stack = ThreadLocal.withInitial { ArrayList<Frame>() }
+
+    fun begin(): Long {
+        stack.get().add(Frame())
+        return System.nanoTime()
+    }
+
+    private fun ms(nanos: Long) = nanos / 1_000 / 1000.0
+
+    fun end(module: String?, name: String, start: Long) {
+        val dt = System.nanoTime() - start
+        val s = stack.get()
+        val f = s.removeAt(s.size - 1)
+        val parent = s.lastOrNull()
+        parent?.let {
+            it.child += dt
+            it.childModules += if (name == "check-module") dt else f.childModules
+        }
+        val label = module ?: "<entry>"
+        val own = if (name == "check-module") " own=${ms(dt - f.childModules)}ms" else ""
+        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own d=${s.size} t=${Thread.currentThread().name}")
+        f.accNanos?.forEach { (k, v) -> System.err.println("[timing] $label $name/$k self=${ms(v[0])}ms n=${v[1]} t=${Thread.currentThread().name}") }
+    }
+
+    fun endAcc(name: String, start: Long) {
+        val dt = System.nanoTime() - start
+        val s = stack.get()
+        val f = s.removeAt(s.size - 1)
+        val parent = s.lastOrNull() ?: return
+        parent.child += dt
+        parent.childModules += f.childModules
+        val m = parent.accNanos ?: HashMap<String, LongArray>().also { parent.accNanos = it }
+        val e = m.getOrPut(name) { LongArray(2) }
+        e[0] += dt - f.child
+        e[1]++
+    }
+
     inline fun <T> phase(module: String?, name: String, body: () -> T): T {
         if (!on) return body()
-        val start = System.nanoTime()
+        val start = begin()
         try {
             return body()
         } finally {
-            System.err.println("[timing] ${module ?: "<entry>"} $name ${(System.nanoTime() - start) / 100_000 / 10.0}ms")
+            end(module, name, start)
+        }
+    }
+
+    /** Adds up the time of every run of [body] inside the enclosing phase; free when timing is off. */
+    inline fun <T> acc(name: String, body: () -> T): T {
+        if (!on) return body()
+        val start = begin()
+        try {
+            return body()
+        } finally {
+            endAcc(name, start)
         }
     }
 }

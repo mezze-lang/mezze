@@ -1,5 +1,7 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.PhaseTiming
+
 import com.mezze.language.parsedast.diagnostics.DiagnosticHints
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
@@ -667,10 +669,10 @@ internal class ImplValidator(
         // Additive: the post-hoc check below is untouched and still the backstop
         // that catches a lying body.
         val solver = ConstraintSolver(bodyContext, registry, deferExistingAbilityImpls = true)
-        val solveResult = solver.solve(
+        val solveResult = PhaseTiming.acc("solve-impl-op") { solver.solve(
             bodyResult.constraints + bodyResult.abilityConstraints + bodyResult.associatedTypeConstraints +
                 Constraint.Equality(bodyResult.type, expectedReturnType, validationReason, loc = opLoc)
-        )
+        ) }
 
         when (solveResult) {
             is ConstraintSolver.SolveResult.Failure -> {
@@ -706,9 +708,9 @@ internal class ImplValidator(
                 val actualBodyType = substitution.apply(bodyResult.type)
 
                 val unificationSolver = ConstraintSolver(bodyContext, registry)
-                val unificationResult = unificationSolver.solve(
+                val unificationResult = PhaseTiming.acc("solve-impl-op") { unificationSolver.solve(
                     listOf(Constraint.Equality(actualBodyType, expectedReturnType, validationReason, loc = opLoc))
-                )
+                ) }
 
                 if (unificationResult is ConstraintSolver.SolveResult.Failure) {
                     val actualTypeStr = prettyPrintType(actualBodyType)

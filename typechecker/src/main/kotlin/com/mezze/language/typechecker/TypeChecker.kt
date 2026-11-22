@@ -245,7 +245,7 @@ class TypeChecker(
         if (checkDepth.get() == 0) ModuleResolver.beginCheck(world)
         checkDepth.set(checkDepth.get() + 1)
         try {
-            when (val r = checkParsedModuleInner(module, currentPath, currentModulePath, enablePrelude)) {
+            when (val r = PhaseTiming.phase(currentModulePath, "check-module") { checkParsedModuleInner(module, currentPath, currentModulePath, enablePrelude) }) {
                 // Names the compiler hid (see QuoteTypes.readable) are shown as written.
                 is TypeCheckResult.Failure -> r.copy(errors = r.errors.map { e ->
                     e.copy(
@@ -297,9 +297,9 @@ class TypeChecker(
                 TypeCheckError(phase = "macro", message = d.message, loc = d.loc, code = d.code, hints = d.hints)
             })
         }
-        val identityNames = identityResolver.nameResolver(stamped, currentModulePath)
+        val identityNames = PhaseTiming.phase(currentModulePath, "identity-names") { identityResolver.nameResolver(stamped, currentModulePath) }
         @Suppress("NAME_SHADOWING")
-        val module = desugarPipesInParsedModule(stamped)
+        val module = PhaseTiming.phase(currentModulePath, "desugar-pipes") { desugarPipesInParsedModule(stamped) }
 
         clearUnificationCache()
         if (!TypeCheckCache.hasPersistence()) {
@@ -328,7 +328,7 @@ class TypeChecker(
             if (cachedPreludeLoadedModules == null) {
                 cachedPreludeLoadedModules = precompiled.loadedModules
             }
-            precompiled.compiledPrelude.mergeInto(parentContext)
+            PhaseTiming.phase(currentModulePath, "prelude-merge") { precompiled.compiledPrelude.mergeInto(parentContext) }
         } else if (hasUserImports || shouldInjectPrelude) {
             // User imports (`use <dep>::…`) MUST resolve against the module's own
             // directory — its `.deps/mezze`, `src/`, `lib/` — so we always build a
@@ -345,12 +345,12 @@ class TypeChecker(
             // project → spurious "module not found". Rooting at `currentPath`
             // unconditionally is correct for the top project AND for a dependency
             // module (…/.deps/mezze/<pkg>/…), which must resolve its own `.deps`.
-            val moduleLoader = ModuleLoader.fromPath(currentPath.toString(), world)
-            val moduleTypeChecker = ModuleTypeChecker.withContextAndResolver(
+            val moduleLoader = PhaseTiming.phase(currentModulePath, "import-setup") { ModuleLoader.fromPath(currentPath.toString(), world) }
+            val moduleTypeChecker = PhaseTiming.phase(currentModulePath, "import-setup") { ModuleTypeChecker.withContextAndResolver(
                 parentContext,
                 moduleLoader.getResolver(),
                 world,
-            )
+            ) }
             val importResolver = ImportResolver(moduleLoader, moduleTypeChecker)
 
             val importResult = if (hasUserImports) {
@@ -399,7 +399,7 @@ class TypeChecker(
                     }
                 }
                 val inScopeNames = localTypeNames + importContext!!.explicitlyImportedTypeNames + builtinNames
-                return mergeImportContext(parentContext, importContext!!, inScopeNames)
+                return PhaseTiming.phase(currentModulePath, "merge-imports") { mergeImportContext(parentContext, importContext!!, inScopeNames) }
             }
 
             when (importResult) {
@@ -465,7 +465,7 @@ class TypeChecker(
                 .validateGenericAgainstImportedImpls(localImpls, imported)
         }
 
-        cachedTypeAliases = buildTypeAliasesFromParsedModule(parsedModule, contextBuilder, importContext)
+        cachedTypeAliases = PhaseTiming.phase(currentModulePath, "type-aliases") { buildTypeAliasesFromParsedModule(parsedModule, contextBuilder, importContext) }
 
         val abilityNames = buildResult.registry.abilityNames +
             (importContext?.importedAbilities?.keys ?: emptySet())
@@ -499,12 +499,12 @@ class TypeChecker(
         // (transitive, computed when it was checked); those without — the stdlib,
         // a module from an older cache — are summarised here from their typed
         // modules, together, since their performers may install each other's.
-        val importsPerformerEffects = loadedModules.values.partition { it.performerEffects != null }.let { (summarised, bare) ->
+        val importsPerformerEffects = PhaseTiming.phase(currentModulePath, "performer-effects") { loadedModules.values.partition { it.performerEffects != null }.let { (summarised, bare) ->
             com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.of(
                 bare.mapNotNull { it.typedModule },
                 com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.union(summarised.map { it.performerEffects!! }),
             )
-        }
+        } }
         val registry = PhaseTiming.phase(currentModulePath, "registry") { buildFullRegistry(loadedModules, buildResult, importContext) }
 
         // Install the registry-backed hash resolver for the whole module check so
@@ -536,8 +536,8 @@ class TypeChecker(
         // further down the list. Returning here keeps the solver from being
         // asked about types the module never declared.
         run {
-            val asWritten = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
-                .validateAsWritten(parsedModule)
+            val asWritten = PhaseTiming.phase(currentModulePath, "validate-as-written") { TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
+                .validateAsWritten(parsedModule) }
             if (asWritten.isNotEmpty()) {
                 return TypeCheckResult.Failure(
                     // A failed import first: it is usually WHY a check here fails (a type
@@ -564,7 +564,7 @@ class TypeChecker(
         val sharedGeneratedCodecImpls =
             mutableMapOf<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl>()
 
-        val constraintGenerator = ConstraintGenerator.create(
+        val constraintGenerator = PhaseTiming.phase(currentModulePath, "generator-init") { ConstraintGenerator.create(
             registry = registry,
             performerToEffect = buildResult.performerToEffect,
             // Imported performers' added effects, read off their typed bodies (an
@@ -580,7 +580,7 @@ class TypeChecker(
             // ship their `__native_*` calls through the same review process.
             isStdlibModule = ModulePathConventions.isNativeCapable(currentModulePath),
             sharedGeneratedCodecImpls = sharedGeneratedCodecImpls,
-        )
+        ) }
 
         val inScopeAliasNames = buildResult.registry.typeNames +
             (importContext?.explicitlyImportedTypeNames ?: emptySet()) +
@@ -646,8 +646,8 @@ class TypeChecker(
             })
         }
 
-        val constraintWarnings = collectConstraintWarnings(constraintResults)
-        val allConstraints = collectGlobalConstraints(constraintResults)
+        val constraintWarnings = PhaseTiming.phase(currentModulePath, "collect-constraints") { collectConstraintWarnings(constraintResults) }
+        val allConstraints = PhaseTiming.phase(currentModulePath, "collect-constraints") { collectGlobalConstraints(constraintResults) }
 
         ConstraintDumper.dumpGeneratedConstraints(constraintResults)
         ConstraintDumper.dumpSolverInput(allConstraints)
@@ -663,7 +663,7 @@ class TypeChecker(
             solveContext = solveContext.withUpdatedImplConstraints(implHash, extra)
         }
 
-        val solver = ConstraintSolver(solveContext, registry, sharedGeneratedCodecImpls = sharedGeneratedCodecImpls)
+        val solver = PhaseTiming.phase(currentModulePath, "solver-init") { ConstraintSolver(solveContext, registry, sharedGeneratedCodecImpls = sharedGeneratedCodecImpls) }
         val solveResult = PhaseTiming.phase(currentModulePath, "solve") { withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
             solver.solve(allConstraints)
         } }
@@ -709,15 +709,18 @@ class TypeChecker(
                 // variables — it only ADDS the bindings for variables nothing else
                 // mentions. `compose` keeps the receiver's mappings on any overlap,
                 // so the module solve stays authoritative wherever the two meet.
-                val implOpSubstitution = if (ElaborationFlags.carryImplOpSolves) {
-                    programConstraintResult.implOpSolutions
-                        .fold(Substitution.empty) { acc, sol -> acc.compose(sol.substitution) }
-                } else Substitution.empty
-                val substitution = solveResult.substitution
-                    .compose(perBindingSubstitution)
-                    .compose(implOpSubstitution)
-                    .saturate()
+                val substitution = PhaseTiming.phase(currentModulePath, "compose-substitution") {
+                    val implOpSubstitution = if (ElaborationFlags.carryImplOpSolves) {
+                        programConstraintResult.implOpSolutions
+                            .fold(Substitution.empty) { acc, sol -> acc.compose(sol.substitution) }
+                    } else Substitution.empty
+                    solveResult.substitution
+                        .compose(perBindingSubstitution)
+                        .compose(implOpSubstitution)
+                        .saturate()
+                }
                 InvariantChecker.checkSubstitution(substitution, "post-solve")
+                PhaseTiming.phase(currentModulePath, "payload-checks") {
                 collectedErrors.addAll(
                     withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
                         checkConstructorPayloads(constraintResults, substitution, registry)
@@ -730,6 +733,7 @@ class TypeChecker(
                         substitution,
                     )
                 )
+                }
                 // S0.4/#373 — POST-SOLVE SUBSTITUTION IDEMPOTENCE, now that
                 // saturate() above establishes it. `apply(apply(t)) == apply(t)`: no
                 // stored RHS still mentions a var the same substitution rewrites.
@@ -768,9 +772,9 @@ class TypeChecker(
                 warnings.addAll(constraintWarnings)
                 // #84 linter: purely-syntactic dead/redundant code warnings
                 // (discarded value, constant condition, redundant boolean).
-                warnings.addAll(DeadCodeLinter.lint(parsedModule).map {
+                PhaseTiming.phase(currentModulePath, "lint") { warnings.addAll(DeadCodeLinter.lint(parsedModule).map {
                     TypeCheckWarning(message = it.message, loc = it.loc, code = it.code)
-                })
+                }) }
                 // #84 linter: unused imports (never-referenced `use` names).
                 // Pass ability name → method names so an ability imported only
                 // to make its methods callable (`x.from_json {}`) is not
@@ -780,19 +784,21 @@ class TypeChecker(
                     ((importContext?.importedAbilities ?: emptyMap()).values +
                         parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
                         .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
-                warnings.addAll(UnusedImportLinter.lint(
+                PhaseTiming.phase(currentModulePath, "lint") { warnings.addAll(UnusedImportLinter.lint(
                     parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules),
                 ).map {
                     TypeCheckWarning(message = it.message, loc = it.loc, code = it.code)
-                })
+                }) }
 
                 val mustBeOpenRowVars = solveResult.mustBeOpenRowVars + perBindingMustBeOpenRowVars
 
+                val globallyResolvedConstraintResults = PhaseTiming.phase(currentModulePath, "resolve-results") {
                 val tempGenerator = ConstraintGenerator.create(DeclarationRegistry.from(buildResult.registry.typeDeclarations, emptyMap(), emptyMap()))
-                val globallyResolvedConstraintResults = constraintResults.mapValues { (_, result) ->
+                constraintResults.mapValues { (_, result) ->
                     val resolvedType = substitution.apply(result.type)
                     val typeWithAbilities = tempGenerator.addAbilityConstraintsToFunctionType(resolvedType, result.abilityConstraints, substitution)
                     result.copy(type = typeWithAbilities)
+                }
                 }
 
                 InvariantChecker.checkConstraintResultsConsistent(globallyResolvedConstraintResults, "post-resolve")
@@ -825,7 +831,7 @@ class TypeChecker(
                             "__impl_op_$index" to sol.result
                         }
                 } else constraintResults
-                val aggregated = aggregateConstraintResults(resultsForAggregation, substitution)
+                val aggregated = PhaseTiming.phase(currentModulePath, "aggregate") { aggregateConstraintResults(resultsForAggregation, substitution) }
 
                 // S2.2/S2.3 (#357/#358): the SINGLE post-solve dispatch resolution
                 // pass. For each recorded MethodResolveBucket it resolves the SOLVED
@@ -843,12 +849,12 @@ class TypeChecker(
                 // byte-identical (emit falls back to legacy everywhere).
                 val dispatchResolutions: Map<Loc, com.mezze.language.typechecker.constraints.Resolution> =
                     try {
-                        com.mezze.language.typechecker.solving.DispatchResolver.resolveDispatch(
+                        PhaseTiming.phase(currentModulePath, "dispatch") { com.mezze.language.typechecker.solving.DispatchResolver.resolveDispatch(
                             buckets = constraintGenerator.expressionGenerator.resolutionBuckets,
                             substitution = substitution,
                             methodCallResolutions = aggregated.methodCallResolutions,
                             typingContext = context,
-                        )
+                        ) }
                     } catch (e: com.mezze.language.typechecker.solving.DispatchResolver.DispatchAmbiguityException) {
                         // Two same-priority impls apply and the receiver does not say
                         // which. That is the AUTHOR's ambiguity, and the exception
@@ -887,10 +893,10 @@ class TypeChecker(
                 // and are NOT flagged; ability/builtin ops with a computed var
                 // receiver are legitimately deferred elsewhere and never reach this
                 // inherent-only list.
-                val generalizedVarIds: Set<Int> = globallyResolvedConstraintResults.values
+                val generalizedVarIds: Set<Int> = PhaseTiming.phase(currentModulePath, "dispatch-checks") { globallyResolvedConstraintResults.values
                     .flatMap { com.mezze.language.ast.solving.collectFreeTypeVars(it.type) }
                     .map { it.id }
-                    .toSet()
+                    .toSet() }
                 // #160: inherent-method dispatch the solver left unresolved. A
                 // receiver still not concrete — checked BOTH via the flat
                 // substitution AND the per-call-site callReturnTypes (which emit
@@ -908,9 +914,9 @@ class TypeChecker(
                 // invariant exists to catch a SILENT wrong answer (the
                 // "defaults to Bytes" mis-dispatch class); a program we are
                 // rejecting with a precise error is not silent.
-                val undispatchable = undispatchableInherentMethodErrors(
+                val undispatchable = PhaseTiming.phase(currentModulePath, "dispatch-checks") { undispatchableInherentMethodErrors(
                     solveResult.unresolvedInherentMethods, substitution, aggregated.callReturnTypes
-                )
+                ) }
                 collectedErrors.addAll(undispatchable)
 
                 val reportedDispatchLocs = undispatchable.mapNotNull { it.loc }.toSet()
@@ -923,8 +929,10 @@ class TypeChecker(
                 )
 
                 val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
-                val constraintValidation = validator.validateConstraints(allConstraints, substitution)
-                collectValidationResult(constraintValidation, collectedErrors, warnings)
+                PhaseTiming.phase(currentModulePath, "validate-constraints") {
+                    val constraintValidation = validator.validateConstraints(allConstraints, substitution)
+                    collectValidationResult(constraintValidation, collectedErrors, warnings)
+                }
 
                 val isStdlibModule = ModulePathConventions.isStdlib(currentModulePath)
                 // S5.2 (#365): freeze the solver→emit hand-off into ONE immutable
@@ -1035,13 +1043,13 @@ class TypeChecker(
                     }
                 }
 
-                val validationResult = validator.validate(parsedModule, globallyResolvedConstraintResults, substitution, emitResult.typedModule)
+                val validationResult = PhaseTiming.phase(currentModulePath, "validate") { validator.validate(parsedModule, globallyResolvedConstraintResults, substitution, emitResult.typedModule) }
                 val validationWarnings = mutableListOf<TypeCheckWarning>()
                 collectValidationResult(validationResult, collectedErrors, validationWarnings)
 
-                val typeContext = globallyResolvedConstraintResults.mapValues { (_, cr) ->
+                val typeContext = PhaseTiming.phase(currentModulePath, "type-context") { globallyResolvedConstraintResults.mapValues { (_, cr) ->
                     substitution.apply(cr.type)
-                }
+                } }
 
                 if (collectedErrors.isNotEmpty()) {
                     val seen = mutableSetOf<Pair<Loc?, String>>()
@@ -1068,7 +1076,7 @@ class TypeChecker(
                 emitResult.internalFailure?.let { throw it }
                 // Uses of deprecated declarations, by identity: needs the typed tree,
                 // so it runs after emit.
-                val deprecationWarnings = emitResult.typedModule?.let { typed ->
+                val deprecationWarnings = PhaseTiming.phase(currentModulePath, "deprecation-lint") { emitResult.typedModule?.let { typed ->
                     com.mezze.language.typechecker.validation.DeprecationLinter.lint(
                         typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
                         effectName = { h ->
@@ -1076,7 +1084,17 @@ class TypeChecker(
                                 ?: parsedModule.decls.filterIsInstance<ParsedEffectDecl>().firstOrNull { it.contentHash == h }?.name
                         },
                     ).map { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
-                }.orEmpty()
+                }.orEmpty() }
+                val summaries = PhaseTiming.phase(currentModulePath, "summaries") {
+                    Pair(
+                        emitResult.typedModule?.let {
+                            com.mezze.language.typechecker.comptime.BuildTimeSummary.of(it, importsBuildTime)
+                        },
+                        emitResult.typedModule?.let {
+                            com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.of(it, importsPerformerEffects)
+                        },
+                    )
+                }
                 return TypeCheckResult.Success(
                     substitution = substitution, importContext = importContext,
                     warnings = warnings + validationWarnings + deprecationWarnings,
@@ -1085,12 +1103,8 @@ class TypeChecker(
                     typedModule = emitResult.typedModule,
                     loweredFunctions = emitResult.loweredFunctions,
                     loweredPerformers = emitResult.loweredPerformers,
-                    buildTimeSummary = emitResult.typedModule?.let {
-                        com.mezze.language.typechecker.comptime.BuildTimeSummary.of(it, importsBuildTime)
-                    },
-                    performerEffects = emitResult.typedModule?.let {
-                        com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.of(it, importsPerformerEffects)
-                    },
+                    buildTimeSummary = summaries.first,
+                    performerEffects = summaries.second,
                     typeContext = typeContext,
                     resolvedParsedModule = parsedModule,
                     expectedTypeAt = aggregated.expectedTypeAt,

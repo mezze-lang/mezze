@@ -1,5 +1,7 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.PhaseTiming
+
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
@@ -311,7 +313,7 @@ class ConstraintGenerator(
                     } else emptyList()
 
                     val allBindingConstraints = result.constraints + result.abilityConstraints + result.associatedTypeConstraints + patternResult.constraints + selfReference
-                    val solveResult = solver.solve(allBindingConstraints, surfaceType = result.type)
+                    val solveResult = PhaseTiming.acc("solve-binding") { solver.solve(allBindingConstraints, surfaceType = result.type) }
                     when (solveResult) {
                         is ConstraintSolver.SolveResult.Failure -> {
                             perBindingSolveErrors.addAll(solveResult.errors)
@@ -368,7 +370,7 @@ class ConstraintGenerator(
                                 it is Constraint.HasConstructor
                             }
                             if (variantBindingConstraints.isNotEmpty()) {
-                                val variantSolve = solver.solve(variantBindingConstraints)
+                                val variantSolve = PhaseTiming.acc("solve-variant") { solver.solve(variantBindingConstraints) }
                                 if (variantSolve is ConstraintSolver.SolveResult.Success) {
                                     perBindingSubstitution =
                                         variantSolve.substitution.compose(perBindingSubstitution)
@@ -720,7 +722,7 @@ class ConstraintGenerator(
                         constraint is Constraint.HasField || constraint is Constraint.HasConstructor
                     }
                     if (structuralConstraints.isNotEmpty()) {
-                        val solveResult = solver.solve(structuralConstraints)
+                        val solveResult = PhaseTiming.acc("solve-structural") { solver.solve(structuralConstraints) }
                         if (solveResult is ConstraintSolver.SolveResult.Success) {
                             perBindingSubstitution = solveResult.substitution.compose(perBindingSubstitution)
                         } else if (solveResult is ConstraintSolver.SolveResult.Failure) {
@@ -784,7 +786,7 @@ class ConstraintGenerator(
                         // solve that sees the full constraint set, with receiver types
                         // pinned by the equalities, never ran for exactly the programs
                         // that needed it.
-                        val solveResult = solver.solve(result.constraints + abilityObligations)
+                        val solveResult = PhaseTiming.acc("solve-obligations") { solver.solve(result.constraints + abilityObligations) }
                         if (solveResult is ConstraintSolver.SolveResult.Success) {
                             // ...and its ANSWERS are kept, not just its complaints.
                             // The paragraph above says why this solve has to exist:

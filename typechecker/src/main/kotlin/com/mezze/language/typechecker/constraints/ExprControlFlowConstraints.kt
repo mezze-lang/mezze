@@ -1,5 +1,7 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.PhaseTiming
+
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.context.TypingContext
@@ -398,7 +400,7 @@ private fun ExpressionConstraintGenerator.solveDoBlockBindingLocally(
 ): DoBlockLocalSolve? {
     val reg = this.registry ?: return null
     val solver = ConstraintSolver(outerContext.typingContext, reg)
-    return when (val r = solver.solve(accumulatedConstraints.toList())) {
+    return when (val r = PhaseTiming.acc("solve-local") { solver.solve(accumulatedConstraints.toList()) }) {
         is ConstraintSolver.SolveResult.Success -> DoBlockLocalSolve(r, solver)
         is ConstraintSolver.SolveResult.Failure -> null
     }
