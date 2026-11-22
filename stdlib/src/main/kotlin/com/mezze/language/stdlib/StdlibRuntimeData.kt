@@ -13,12 +13,12 @@ import com.mezze.language.typedast.Hash
  *
  * `StdlibRuntimeData` is populated in one of two ways:
  *
- * 1. **Self-load from the CBOR snapshot.** Triggered by the `init {}`
- *    block on first class access. Reads
- *    `META-INF/mezze/stdlib-runtime.cbor` (or the legacy
- *    `stdlib-snapshot.cbor` for older bundles) and decodes only the
- *    runtime-relevant fields. This is the path user binaries take
- *    (native + JVM jar) and the warm-cache path for the CLI.
+ * 1. **Self-load from the snapshot.** Triggered by the `init {}` block on
+ *    first class access. Reads the index and the small runtime section of
+ *    `META-INF/mezze/stdlib-snapshot.cbor` ([SnapshotContainer]); the lowered
+ *    functions are decoded a source file at a time as they are asked for, and
+ *    the dependency graph when first asked for. This is the path user binaries
+ *    take (native + JVM jar) and the warm-cache path for the CLI.
  *
  * 2. **Push from PrecompiledStdlib.** When :typechecker runs the full
  *    compile pipeline (no snapshot available — first `mez init`,
@@ -28,35 +28,51 @@ import com.mezze.language.typedast.Hash
  *
  * Native-image: this object is initialized at build time via
  *   --initialize-at-build-time=com.mezze.language.stdlib.StdlibRuntimeData
- * so the snapshot decode happens during AOT and the maps land in the
- * binary's `.data` section. Zero runtime decode cost.
+ * and at build time EVERYTHING is decoded (see [tryLoadFromResource]), so the
+ * maps land in the binary's `.data` section and there is zero runtime decode
+ * cost — the laziness is for a JVM, which pays for what it touches.
  */
 object StdlibRuntimeData {
 
-    private const val RESOURCE_PATH = "META-INF/mezze/stdlib-runtime.cbor"
-    private const val LEGACY_RESOURCE_PATH = "META-INF/mezze/stdlib-snapshot.cbor"
-
     @Volatile private var _preloweredFunctions: Map<Hash, FunctionIR> = emptyMap()
     @Volatile private var _preloweredPerformerRecords: List<Array<String>> = emptyList()
-    @Volatile private var _dependencyGraph: Map<Hash, Set<Hash>> = emptyMap()
+    @Volatile private var _dependencyGraph: Lazy<Map<Hash, Set<Hash>>> = lazyOf(emptyMap())
     @Volatile private var _present: Boolean = false
 
+    /**
+     * Whether the data has been settled: loaded from the snapshot, or pushed by [install].
+     * The self-load happens at the first read, not when the class initialises, so a process
+     * whose compiler pushes the data ([install], the first thing PrecompiledStdlib does)
+     * never reads the snapshot's runtime section a second time.
+     */
+    @Volatile private var settled = false
+    private val loadLock = Any()
+
     init {
-        tryLoadFromResource()
+        // A native image is built from a decode of everything, and the class is initialised in the build JVM.
+        if (inImageBuild()) ensureLoaded()
+    }
+
+    private fun ensureLoaded() {
+        if (settled) return
+        synchronized(loadLock) {
+            if (settled) return
+            try { tryLoadFromResource() } finally { settled = true }
+        }
     }
 
     val preloweredFunctions: Map<Hash, FunctionIR>
-        get() = _preloweredFunctions
+        get() { ensureLoaded(); return _preloweredFunctions }
 
     val preloweredPerformerRecords: List<Array<String>>
-        get() = _preloweredPerformerRecords
+        get() { ensureLoaded(); return _preloweredPerformerRecords }
 
     val dependencyGraph: Map<Hash, Set<Hash>>
-        get() = _dependencyGraph
+        get() { ensureLoaded(); return _dependencyGraph.value }
 
     /** True once data is available (either from snapshot or install()). */
     val present: Boolean
-        get() = _present
+        get() { ensureLoaded(); return _present }
 
     /**
      * Push runtime data into this object.
@@ -72,25 +88,44 @@ object StdlibRuntimeData {
         preloweredPerformerRecords: List<Array<String>>,
         dependencyGraph: Map<Hash, Set<Hash>>,
     ) {
-        _preloweredFunctions = preloweredFunctions
-        _preloweredPerformerRecords = preloweredPerformerRecords
-        _dependencyGraph = dependencyGraph
-        _present = true
+        installLazy(preloweredFunctions, preloweredPerformerRecords, lazyOf(dependencyGraph))
+    }
+
+    /** As [install], with the graph read when first asked for. */
+    @JvmStatic
+    fun installLazy(
+        preloweredFunctions: Map<Hash, FunctionIR>,
+        preloweredPerformerRecords: List<Array<String>>,
+        dependencyGraph: Lazy<Map<Hash, Set<Hash>>>,
+    ) {
+        synchronized(loadLock) {
+            _preloweredFunctions = preloweredFunctions
+            _preloweredPerformerRecords = preloweredPerformerRecords
+            _dependencyGraph = dependencyGraph
+            _present = true
+            settled = true
+        }
     }
 
     private fun tryLoadFromResource() {
         try {
-            val cl = StdlibRuntimeData::class.java.classLoader
-            val stream = cl.getResourceAsStream(RESOURCE_PATH)
-                ?: cl.getResourceAsStream(LEGACY_RESOURCE_PATH)
+            val container = StdlibSnapshotFile.container()
                 ?: return  // No snapshot bundled — caller will install() later.
-            val bytes = stream.use { it.readBytes() }
-            val snapshot = StdlibRuntimeSnapshot.decode(bytes)
-            if (snapshot.version != StdlibRuntimeSnapshot.CURRENT_VERSION) return
-            _preloweredFunctions = snapshot.functions
-            _preloweredPerformerRecords = snapshot.performers.map { it.toTypedArray() }
-            _dependencyGraph = snapshot.dependencyGraph
+            val core = container.decode(StdlibRuntimeSnapshot.CORE_SECTION, StdlibRuntimeSnapshot.coreSerializer)
+            if (core.version != StdlibRuntimeSnapshot.CURRENT_VERSION) return
+            val functions = LazyFunctionMap(container, core.functionChunks)
+            val graph = lazy { container.decode(StdlibRuntimeSnapshot.DEPENDENCY_SECTION, StdlibRuntimeSnapshot.dependencySerializer) }
+            _preloweredFunctions = functions
+            _preloweredPerformerRecords = core.performers.map { it.toTypedArray() }
+            _dependencyGraph = graph
             _present = true
+            if (inImageBuild()) {
+                // The image keeps what is decoded, not the file: decode all of it now.
+                container.awaitAll()
+                functions.forceAllAndDetach()
+                _dependencyGraph = lazyOf(graph.value)
+                StdlibSnapshotFile.release()
+            }
         } catch (e: Exception) {
             System.err.println(
                 "[mezze] stdlib runtime snapshot decode failed (${e.javaClass.simpleName}): " +
@@ -102,4 +137,7 @@ object StdlibRuntimeData {
             }
         }
     }
+
+    /** True while a native image is being BUILT: this class is initialised then, in the build JVM. */
+    internal fun inImageBuild(): Boolean = System.getProperty("org.graalvm.nativeimage.imagecode") == "buildtime"
 }

@@ -125,6 +125,21 @@ com.mezze.language.typechecker.context.ImportedPerformerEffects$Summary$Companio
 com.mezze.language.typechecker.module.InherentImplOps$Companion
 com.mezze.language.stdlib.StdlibRuntimeData
 com.mezze.language.stdlib.StdlibRuntimeSnapshot
+# The snapshot is read in sections (SnapshotContainer), lazily on a JVM and ALL AT ONCE while the
+# image is built; what these classes hold lands in the image heap, so they initialise at build time.
+com.mezze.language.stdlib.SnapshotContainer
+com.mezze.language.stdlib.SnapshotContainer$Companion
+com.mezze.language.stdlib.SnapshotIndex
+com.mezze.language.stdlib.SnapshotSection
+com.mezze.language.stdlib.StdlibSnapshotFile
+com.mezze.language.stdlib.LazyFunctionMap
+com.mezze.language.stdlib.RuntimeCore
+com.mezze.language.stdlib.FunctionChunk
+com.mezze.language.typechecker.SectionMap
+com.mezze.language.typechecker.DeferredMap
+com.mezze.language.typechecker.DeferredList
+com.mezze.language.typechecker.SnapshotCore
+com.mezze.language.typechecker.SnapshotModuleEntry
 com.mezze.language.typechecker.StdlibIdentityTable
 com.mezze.language.typechecker.module
 
