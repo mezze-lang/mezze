@@ -83,6 +83,11 @@ class Store(private val registry: DeclarationRegistry) {
         (watchers[k] ?: ArrayList<Waiter>().also { watchers[k] = it }).add(w)
     }
 
+    private val met = HashSet<TypeVar>()
+
+    /** Whether a variable inference made was bound to the written variable [v]. */
+    fun absorbed(v: TypeVar): Boolean = v in met
+
     /** Everything a binding woke, retried until nothing more wakes. */
     fun drain() {
         while (woken.isNotEmpty()) woken.removeAt(woken.size - 1).retry()
@@ -92,6 +97,7 @@ class Store(private val registry: DeclarationRegistry) {
         val k = -v.variable.id - 1
         adjust(t, v, levels[k])
         bound[k] = t
+        if (t is VarType && t.variable.id >= 0) met += t.variable
         val ws = watchers[k] ?: return
         watchers[k] = null
         if (t is VarType && t.variable.id < 0) {
@@ -261,6 +267,26 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
+    /** Whether [a0] and [b0] have the same shape wherever both have one: a variable on either side fits anything. Binds nothing. */
+    fun compatible(a0: MezzeType, b0: MezzeType, depth: Int = 0): Boolean {
+        val a = prune(a0)
+        val b = prune(b0)
+        if (a === b || a is VarType || b is VarType || depth > 16) return a === b || isUnbound(a) || isUnbound(b) || depth > 16 ||
+            (a is VarType && b is VarType && a.variable.id == b.variable.id)
+        return when (a) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType -> false
+            is VarType -> false
+            is TypeApplication -> b is TypeApplication && a.constructor == b.constructor && sameIdentity(a.identity, b.identity) &&
+                a.args.size == b.args.size && a.args.indices.all { compatible(a.args[it], b.args[it], depth + 1) }
+            is RecordType -> b is RecordType && record(a).let { x -> record(b).let { y ->
+                x.fields.keys == y.fields.keys && x.fields.all { (k, v) -> compatible(v, y.fields.getValue(k), depth + 1) } } }
+            is VariantType -> b is VariantType && a.identity == b.identity
+            is NewtypeType -> b is NewtypeType && a.name == b.name && sameIdentity(a.identity, b.identity)
+            is FunctionType -> b is FunctionType && compatible(a.paramType, b.paramType, depth + 1) && compatible(a.returnType, b.returnType, depth + 1)
+            is EffectRow -> false
+        }
+    }
+
     private fun mismatch(a: MezzeType, b: MezzeType): Nothing = throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}")
 
     private fun sameIdentity(a: TypeIdentity, b: TypeIdentity): Boolean =
@@ -353,36 +379,45 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
-    /** Two function rows made equal; an absent row is the closed empty one. */
+    /** Two function rows made equal; an absent row is the closed empty one. An effect's associated types are one set per row. */
     fun unifyEffects(a0: EffectRow?, b0: EffectRow?) {
         if (a0 === b0) return
         val a = a0?.let(::effects)
         val b = b0?.let(::effects)
-        if ((a != null && (a.effectInstances.isNotEmpty() || a.caughtByAncestor.isNotEmpty())) ||
-            (b != null && (b.effectInstances.isNotEmpty() || b.caughtByAncestor.isNotEmpty()))
-        ) throw Unsupported("an effect row with associated types or caught effects")
-        val ea = a?.effects ?: emptySet()
-        val eb = b?.effects ?: emptySet()
+        val ea = a?.allEffectNames ?: emptySet()
+        val eb = b?.allEffectNames ?: emptySet()
+        if (a != null && b != null && a.effectInstances.isNotEmpty() && b.effectInstances.isNotEmpty()) {
+            for (x in a.effectInstances) for (y in b.effectInstances) if (x.name == y.name) unifyInstances(x, y)
+        }
         val ta = a?.rowVar
         val tb = b?.rowVar
         val onlyA = if (eb.containsAll(ea)) emptySet() else ea - eb
         val onlyB = if (ea.containsAll(eb)) emptySet() else eb - ea
         val metaA = ta != null && isMeta(ta)
         val metaB = tb != null && isMeta(tb)
-        fun ext(only: Set<String>, from: EffectRow?, tail: RowVar?) =
-            EffectRow(only, emptySet(), from?.effectHashes?.filterKeys { it in only } ?: emptyMap(), tail)
+        fun ext(only: Set<String>, from: EffectRow?, tail: RowVar?): EffectRow {
+            val instances = from?.effectInstances?.filterTo(LinkedHashSet()) { it.name in only } ?: emptySet()
+            return EffectRow(only.filterTo(LinkedHashSet()) { n -> from == null || n in from.effects }, instances,
+                from?.effectHashes?.filterKeys { it in only } ?: emptyMap(), tail)
+        }
+        fun differ(): Nothing = throw TypeError("effects", "Effect rows differ: ${a?.let(TypeText::of) ?: "<>"} vs ${b?.let(TypeText::of) ?: "<>"}")
         when {
             metaA && metaB -> {
-                if (ta == tb) { if (onlyA.isNotEmpty() || onlyB.isNotEmpty()) throw Unsupported("effect rows that differ"); return }
+                if (ta == tb) { if (onlyA.isNotEmpty() || onlyB.isNotEmpty()) differ(); return }
                 if (onlyA.isEmpty() && onlyB.isEmpty()) { bindRow(ta!!, ext(emptySet(), null, tb)); return }
                 val tail = freshRowAt(minOf(rowLevels[index(ta!!)], rowLevels[index(tb!!)]), EFFECT)
                 bindRow(ta, ext(onlyB, b, tail))
                 bindRow(tb, ext(onlyA, a, tail))
             }
-            metaA -> { if (onlyA.isNotEmpty()) throw Unsupported("effect rows that differ"); bindRow(ta!!, ext(onlyB, b, tb)) }
-            metaB -> { if (onlyB.isNotEmpty()) throw Unsupported("effect rows that differ"); bindRow(tb!!, ext(onlyA, a, ta)) }
-            else -> if (onlyA.isNotEmpty() || onlyB.isNotEmpty() || ta != tb) throw Unsupported("effect rows that differ")
+            metaA -> { if (onlyA.isNotEmpty()) differ(); bindRow(ta!!, ext(onlyB, b, tb)) }
+            metaB -> { if (onlyB.isNotEmpty()) differ(); bindRow(tb!!, ext(onlyA, a, ta)) }
+            else -> if (onlyA.isNotEmpty() || onlyB.isNotEmpty() || ta != tb) differ()
         }
+    }
+
+    /** One effect in two rows: its associated types are the same types. */
+    fun unifyInstances(x: EffectInstance, y: EffectInstance) {
+        for ((k, v) in x.associatedTypes) y.associatedTypes[k]?.let { unify(v, it) }
     }
 
     // ---- generalisation --------------------------------------------------------
@@ -401,7 +436,10 @@ class Store(private val registry: DeclarationRegistry) {
             is NewtypeType -> generalize(t.wrappedType)
             is TypeApplication -> t.args.forEach(::generalize)
             is FunctionType -> { generalize(t.paramType); generalize(t.returnType); t.effects?.let(::generalize) }
-            is EffectRow -> generalizeRow(t.rowVar)
+            is EffectRow -> {
+                t.effectInstances.forEach { i -> i.associatedTypes.values.forEach(::generalize) }
+                generalizeRow(t.rowVar)
+            }
         }
     }
 
@@ -500,13 +538,23 @@ class Store(private val registry: DeclarationRegistry) {
     // ---- reading out -----------------------------------------------------------
 
     private val named = HashMap<Int, VarType>()
-    private var nextName = 0
 
     /** The variable a still-unbound meta variable is written as in the typed tree. */
     private fun nameOf(v: VarType): VarType = named.getOrPut(v.variable.id) {
-        val n = nextName++
-        VarType(TypeVar.freshWithName("'" + ('a' + n % 26) + (if (n >= 26) (n / 26).toString() else "")))
+        var fresh = TypeVar.fresh()
+        while (fresh.name in written || fresh.name.removePrefix("'") in written) fresh = TypeVar.fresh()
+        VarType(fresh).also { names += it.variable }
     }
+
+    private val written = HashSet<String>()
+
+    /** [name] is a variable the program wrote: no variable inference leaves unbound is written under it. */
+    fun reserve(name: String) { written += name }
+
+    private val names = HashSet<TypeVar>()
+
+    /** Whether [v] is the written form of a variable inference left unbound. */
+    fun named(v: TypeVar): Boolean = v in names
 
     /** [t] with every bound variable read through, the unbound ones left as they are. */
     fun resolve(t: MezzeType): MezzeType {
@@ -518,8 +566,11 @@ class Store(private val registry: DeclarationRegistry) {
                 VariantType(r.constructors.mapValues { (_, v) -> v?.let(::resolve) }, r.rowVar, r.typeArgs.map(::resolve), r.identity, r.ascriptionWall) }
             is NewtypeType -> if (x.isGround) x else x.copy(wrappedType = resolve(x.wrappedType))
             is TypeApplication -> if (x.isGround) x else TypeApplication(x.constructor, x.args.map(::resolve), x.identity)
-            is FunctionType -> if (x.isGround) x else FunctionType(resolve(x.paramType), resolve(x.returnType), x.effects?.let(::effects), x.abilityConstraints)
-            is EffectRow -> effects(x)
+            is FunctionType -> if (x.isGround) x else FunctionType(resolve(x.paramType), resolve(x.returnType), x.effects?.let { resolve(it) as EffectRow }, x.abilityConstraints)
+            is EffectRow -> effects(x).let { r ->
+                if (r.effectInstances.isEmpty()) r
+                else r.copy(effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> resolve(v) }) })
+            }
         }
     }
 
@@ -528,7 +579,7 @@ class Store(private val registry: DeclarationRegistry) {
         val x = prune(t)
         return when (x) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> x
-            is VarType -> if (x.variable.id < 0) nameOf(x) else x
+            is VarType -> if (x.variable.id < 0) nameOf(x) else { written += x.variable.name; x }
             is RecordType -> {
                 if (x.isGround) return x
                 val r = record(x)
@@ -558,7 +609,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     /** A function's row read out: null when it is closed and empty and nothing marks it. */
     fun zonkEffects(e: EffectRow): EffectRow? {
-        val r = effects(e)
+        val r0 = effects(e)
+        val r = if (r0.effectInstances.isEmpty()) r0
+            else r0.copy(effectInstances = r0.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> zonk(v) }) })
         val tail = r.rowVar
         if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { RowVar.userOpen() })
         if (r === e) return e

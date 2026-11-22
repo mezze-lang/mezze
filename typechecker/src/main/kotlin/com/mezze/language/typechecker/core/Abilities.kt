@@ -4,6 +4,7 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
+import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.ParsedAbilityDecl
 import com.mezze.language.parsedast.ParsedTypeAnnotation
 import com.mezze.language.typechecker.context.DeclarationRegistry
@@ -43,6 +44,7 @@ class ImplDef(
  */
 class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: Map<String, MezzeType>) {
     var resolved = false
+    var site: com.mezze.language.parsedast.Loc? = null
 }
 
 class Abilities(
@@ -110,7 +112,7 @@ class Abilities(
         val cache = HashMap<String, TypeVar>()
         val patterns = anns.map { convert(it, cache) }
         val assoc = HashMap<String, MezzeType>()
-        for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = convert(ann, cache)
+        for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = bound(ann, cache)
         val where = info.operationConstraints.mapNotNull { c ->
             val wa = named(c.abilityName) ?: throw Unsupported("an impl that requires an ability not in scope")
             val args = c.typeArgs.map { convert(it, cache) }
@@ -118,6 +120,22 @@ class Abilities(
             wa to args
         }
         return ImplDef(info, patterns, assoc, where, patterns.all { it is VarType })
+    }
+
+    /**
+     * What an impl binds an associated type to, over the impl's variables in [cache]:
+     * a declared type stays the name it was written as, as the current core's solver reads it.
+     */
+    private fun bound(a: ParsedTypeAnnotation, cache: MutableMap<String, TypeVar>): MezzeType {
+        val own = HashMap<String, TypeVar>()
+        val t = TypeAnnotationConverter.convertWith(a, TypeAnnotationConverter.registryConfig(registry), own)
+        if (own.isEmpty()) return t
+        val map = HashMap<TypeVar, MezzeType>()
+        for ((n, v) in own) {
+            val shared = cache[n] ?: cache[key(n)] ?: cache["'" + key(n)] ?: TypeVar.freshWithName("'" + key(n)).also { cache[n] = it }
+            map[v] = VarType(shared)
+        }
+        return substituteTypeVars(t, map)
     }
 
     /** [a]'s operation [op] with fresh variables for the ability's parameters and associated types, and the obligation that brings. */
@@ -135,6 +153,7 @@ class Abilities(
     fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>): Obligation {
         val full = if (assoc.size == a.assoc.size) assoc else LinkedHashMap(assoc).also { m -> for ((n, _) in a.assoc) m.getOrPut(n) { s.fresh() } }
         val o = Obligation(a, args, full)
+        o.site = site
         open += o
         attempt(o)
         return o
@@ -146,6 +165,15 @@ class Abilities(
         if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
         return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) })
     }
+
+    /** An impl's operation is being typed: an ability asked of one of its variables must be one its signature writes. */
+    var strict = false
+
+    /** Where the expression being typed is: an obligation is recorded as arising there. */
+    var site: com.mezze.language.parsedast.Loc? = null
+
+    /** While [strict]: each use of a written requirement on one of the impl's variables — ability, variable, place. */
+    val used = ArrayList<Triple<String, String, com.mezze.language.parsedast.Loc?>>()
 
     private inner class Retry(val o: Obligation) : Waiter {
         override fun retry() { if (!o.resolved) attempt(o) }
@@ -160,8 +188,16 @@ class Abilities(
             if (ga !== o.ability || g.typeArgs.size != o.args.size) continue
             if (g.typeArgs.indices.all { s.prune(o.args[it]) == g.typeArgs[it] }) {
                 for ((k, v) in g.associatedTypeBindings) o.assoc[key(k)]?.let { s.unify(it, v) }
+                if (strict) {
+                    val only = o.args.singleOrNull()?.let { s.prune(it) } as? VarType
+                        ?: throw Unsupported("an impl operation's requirement with several arguments")
+                    used += Triple(o.ability.name, only.variable.name, o.site)
+                }
                 done(o); return
             }
+        }
+        if (strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
+            throw Unsupported("an impl operation that needs an ability its signature does not ask for")
         }
         var chosen: ImplDef? = null
         var chosenMap: HashMap<TypeVar, MezzeType>? = null
@@ -170,22 +206,34 @@ class Abilities(
         var specificMap: HashMap<TypeVar, MezzeType>? = null
         var specifics = 0
         var wait: VarType? = null
+        var waiting = 0
+        var waitingImpl: ImplDef? = null
+        var waitingMap: HashMap<TypeVar, MezzeType>? = null
         for (impl in impls(o.ability)) {
             val map = HashMap<TypeVar, MezzeType>()
             waitOn = null
             var ok = true
             for (i in o.args.indices) if (!match(impl.patterns[i], o.args[i], map)) { ok = false; break }
             if (!ok) continue
-            if (waitOn != null) { if (wait == null) wait = waitOn; continue }
+            if (waitOn != null) { if (wait == null) wait = waitOn; waiting++; waitingImpl = impl; waitingMap = map; continue }
             matches++; chosen = impl; chosenMap = map
             if (!impl.general) { specifics++; specific = impl; specificMap = map }
         }
+        // One impl alone fits what is known of the arguments, and something is known: the rest are that impl's.
+        if (wait != null && waiting == 1 && matches == 0 && !strict && o.args.size > 1 &&
+            o.args.any { !s.isUnbound(s.prune(it)) } && o.args.all { val p = s.prune(it); s.isUnbound(p) || !s.mentionsMeta(p) }
+        ) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
+        if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) throw Unsupported("an ability asked of a function")
+        if (matches == 0 && o.args.size == 1 && derives(o.ability.name, s.resolve(o.args[0]), o.ability.hash, HashSet())) {
+            done(o); return
+        }
         if (matches == 0) {
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
-            throw Unsupported("an ability use no written impl matches")
+            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
+            throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         if (matches != 1) throw Unsupported("an ability use several impls match")
         val impl = chosen!!
@@ -195,6 +243,30 @@ class Abilities(
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
         for ((k, v) in o.assoc) impl.assoc[k]?.let { s.unify(v, inst(it)) }
         for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap())
+    }
+
+    /** Whether [type] has [ability] by its structure alone, with no impl written: the rule the current core derives by. */
+    private fun derives(ability: String, type: MezzeType, hash: Hash?, seen: MutableSet<Any>): Boolean {
+        val can = com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability, type, hash, registry, seen) { n, c, h, on ->
+            derives(n, c, h, on) || named(n, h)?.let { a -> a.params.size == 1 && impls(a).any { match(it.patterns[0], c, HashMap()) } } == true
+        }
+        // The current core writes an impl of its own for such a shape, which this core does not.
+        if (can && com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && type is RecordType &&
+            type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
+        ) throw Unsupported("an Eq derived for a record shape that holds a newtype")
+        return can
+    }
+
+    private fun declaredLeaf(type: MezzeType, seen: MutableSet<String>): Boolean {
+        if (type is NewtypeType) return true
+        if (type is TypeApplication) {
+            if (registry.lookupType(type.constructor)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) return true
+            if (!seen.add(type.constructor)) return false
+            val expanded = com.mezze.language.typechecker.solving.expandTypeApplicationToRecord(type, registry)
+                ?: com.mezze.language.typechecker.solving.expandTypeApplicationToVariant(type, registry)
+            if (expanded != null) return declaredLeaf(expanded, seen)
+        }
+        return type.anyChild { declaredLeaf(it, seen) }
     }
 
     private fun done(o: Obligation) { o.resolved = true; open.remove(o) }

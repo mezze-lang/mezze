@@ -29,13 +29,13 @@ internal fun mentionsCont(expr: ParsedExpr): Boolean {
  * uninitialised frame slots: a stale Boolean/String cast to a continuation root,
  * or an Illegal frame slot.)
  */
-internal fun TypedAstBuilder.buildPerformBodyThunk(parsedBody: ParsedExpr, file: String, contextType: MezzeType?, loc: Loc): TypedLambda {
+internal fun TypedAstBuilder.buildPerformBodyThunk(loc: Loc, build: () -> TypedExpr): TypedLambda {
     pushScope(mutableListOf(), isLambdaBoundary = true)
     val frame = TypedAstBuilder.DictFrame(dictFrame)
     dictFrame = frame
     enclosingArrowEffects.addLast(null)
     val body = try {
-        buildExpr(parsedBody, file, contextType)
+        build()
     } catch (e: Throwable) {
         dictFrame = frame.parent
         if (frame.parent == null) dictDemands.clear()

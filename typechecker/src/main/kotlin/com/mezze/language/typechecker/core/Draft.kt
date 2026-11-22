@@ -21,7 +21,10 @@ sealed class D(val loc: Loc, val ty: MezzeType) {
 
 class DLit(val node: TypedExpr) : D(node.loc, node.type)
 class DStr(val parts: List<Any>, loc: Loc, ty: MezzeType) : D(loc, ty)
-class DVar(val name: String, val qualifier: ParsedModulePath?, loc: Loc, ty: MezzeType) : D(loc, ty)
+class DVar(val name: String, val qualifier: ParsedModulePath?, loc: Loc, ty: MezzeType) : D(loc, ty) {
+    /** A native or `crash`: calling it performs nothing the program can see. */
+    var native = false
+}
 
 class DParam(val name: String, val loc: Loc, val annotated: MezzeType?, val solved: MezzeType)
 class DLambda(val params: List<DParam>, val typed: Boolean, val body: D, loc: Loc, ty: MezzeType) : D(loc, ty)
@@ -38,7 +41,7 @@ class MethodInfo(
 )
 
 class DMethod(
-    val recv: D, val arg: D, val member: String, val memberLoc: Loc, val accessLoc: Loc,
+    val recv: D, val recvLoc: Loc, val arg: D, val member: String, val memberLoc: Loc, val accessLoc: Loc,
     val info: MethodInfo, val tail: Boolean, loc: Loc, ty: MezzeType,
 ) : D(loc, ty)
 
@@ -63,3 +66,12 @@ class DBlock(val statements: List<DStmt>, val result: D, loc: Loc, ty: MezzeType
 class DSeq(val elements: List<Pair<Boolean, D>>, loc: Loc, ty: MezzeType) : D(loc, ty)
 class DVariant(val tag: String, val payload: D?, loc: Loc, ty: MezzeType) : D(loc, ty)
 class DNewtype(val value: D, loc: Loc, ty: MezzeType) : D(loc, ty)
+
+/** `Effect.op { args }`: [declared] is the result the effect's declaration writes for the operation. */
+class DEffectOp(val effect: String, val op: String, val arg: D, val declared: com.mezze.language.parsedast.ParsedTypeAnnotation?, loc: Loc, ty: MezzeType) : D(loc, ty)
+
+/** `perform H { params }, … in body`: each handler's params, and whether the body's function row held a handled effect. */
+class DPerform(val parsed: com.mezze.language.parsedast.ParsedPerform, val params: List<D?>, val body: D, val captures: Boolean, loc: Loc, ty: MezzeType) : D(loc, ty)
+
+/** What an operation's implementation belongs to: it decides how its lambda is written. */
+enum class OpKind { PERFORMER, ABILITY, INHERENT }

@@ -76,12 +76,12 @@ class NewCoreTest {
         val seen = outcomes(
             CoreSwitch.Mode.NEW,
             """
-            use std::effects::log::{ Console, println }
-            let main = {} -> perform Console in println { msg = "x" }
+            let { a, b } = { a = 1, b = 2 }
+            let main = {} -> a + b
             """,
         )
         // The modules it imports are checked first; the program itself is the last.
-        assertEquals("a perform", seen.last().fallback)
+        assertEquals("a destructuring top-level let", seen.last().fallback)
     }
 
     @Test

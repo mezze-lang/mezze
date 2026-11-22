@@ -40,11 +40,22 @@ object CoreSwitch {
         try { return body() } finally { watch.set(before) }
     }
 
+    /** Where a module with no path came from: the test that checked it, when the summary is asked to say. */
+    private fun origin(path: String?): String {
+        if (path != null) return path
+        if (!origins) return "?"
+        val f = Throwable().stackTrace.firstOrNull { it.className.endsWith("Test") || it.className.contains("Test$") } ?: return "?"
+        return "${f.className.substringAfterLast('.')}.${f.methodName}:${f.lineNumber}"
+    }
+
     private fun tell(path: String?, fallback: String?, differences: List<Difference> = emptyList()) {
         watch.get()?.seen?.invoke(Outcome(path, fallback, differences))
     }
     private val dumpDir: String? = System.getenv("MEZZE_CORE_DUMP")
     private val verbose: Boolean = System.getenv("MEZZE_CORE_VERBOSE") != null
+    private val origins: Boolean = System.getenv("MEZZE_CORE_ORIGIN") != null
+    private val kindOrigin = HashMap<String, String>()
+    private val accepts = ArrayList<String>()
 
     private var modules = 0
     private var handled = 0
@@ -69,9 +80,9 @@ object CoreSwitch {
     fun fellBack(path: String?, reason: String) {
         modules++
         fallbacks.merge(reason, 1, Int::plus)
-        fallbackExample.putIfAbsent(reason, path ?: "?")
+        fallbackExample.putIfAbsent(reason, origin(path))
         tell(path, reason)
-        if (verbose) System.err.println("CORE fallback $path: $reason")
+        if (verbose) System.err.println("CORE fallback ${origin(path)}: $reason")
     }
 
     @Synchronized
@@ -96,8 +107,8 @@ object CoreSwitch {
         val kind = "rejects-what-old-accepts ($why)"
         kinds.merge(kind, 1, Int::plus)
         kindModules.merge(kind, 1, Int::plus)
-        kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "accepted", message))
-        tell(path, null, listOf(Difference(kind, path ?: "?", "accepted", message)))
+        kindExample.putIfAbsent(kind, Difference(kind, origin(path), "accepted", message))
+        tell(path, null, listOf(Difference(kind, origin(path), "accepted", message)))
         if (verbose) System.err.println("CORE diff $kind at $path: $message")
     }
 
@@ -107,6 +118,7 @@ object CoreSwitch {
         modules++; oldRejected++
         if (accepted) {
             newOnlyAccepts++
+            if (origins && accepts.size < 300) accepts += "${origin(path)}: ${why.take(150).replace('\n', ' ')}"
             val kind = "accepts-what-old-rejects (${why.substringBefore(':')})"
             kinds.merge(kind, 1, Int::plus)
             kindModules.merge(kind, 1, Int::plus)
@@ -128,7 +140,7 @@ object CoreSwitch {
             for (x in d.found) {
                 kinds.merge(x.kind, 1, Int::plus)
                 if (seen.add(x.kind)) kindModules.merge(x.kind, 1, Int::plus)
-                kindExample.putIfAbsent(x.kind, x)
+                if (kindExample.putIfAbsent(x.kind, x) == null && origins) kindOrigin[x.kind] = origin(null)
                 if (verbose) System.err.println("CORE diff ${x.kind} at ${x.where}\n    old: ${x.old}\n    new: ${x.new}")
             }
         }
@@ -154,8 +166,9 @@ object CoreSwitch {
         }
         for ((kind, n) in kinds.entries.sortedByDescending { kindModules[it.key] ?: 0 }.take(60)) {
             val ex = kindExample.getValue(kind)
-            out.append("  differs $n× in ${kindModules[kind]} modules: $kind\n      at ${ex.where}\n      old: ${ex.old}\n      new: ${ex.new}\n")
+            out.append("  differs $n× in ${kindModules[kind]} modules: $kind\n      at ${ex.where}${kindOrigin[kind]?.let { " from $it" } ?: ""}\n      old: ${ex.old}\n      new: ${ex.new}\n")
         }
+        for (x in accepts) out.append("  accepted $x\n")
         for (c in crashes) out.append("  crash $c\n")
         System.err.print(out)
         System.getenv("MEZZE_CORE_OUT")?.let { java.io.File(it).appendText(out.toString()) }

@@ -17,6 +17,7 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility
 import com.mezze.language.typechecker.emit.TypedAstBuilder
 import com.mezze.language.typechecker.emit.buildPattern
+import com.mezze.language.typechecker.emit.buildPerformBodyThunk
 import com.mezze.language.typechecker.emit.declaredShape
 import com.mezze.language.typechecker.emit.patternBindingTypes
 import com.mezze.language.typechecker.emit.refsName
@@ -36,13 +37,55 @@ import com.mezze.language.typedast.*
 class Resolve(
     private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>,
     private val unused: List<Pair<String, Loc>>, private val expression: D?,
+    private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
+    private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
 ) {
+    /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
+    private var renames: HashMap<TypeVar, MezzeType>? = null
+    private val opRenames = java.util.IdentityHashMap<ParsedExpr, HashMap<TypeVar, MezzeType>>()
+    private val shared = HashMap<TypeVar, MezzeType>()
+
+    private fun z(t: MezzeType): MezzeType {
+        val r = s.zonk(t)
+        val m = renames ?: return r
+        if (r.isGround) return r
+        val vars = HashSet<TypeVar>()
+        collectTypeVariables(r, vars)
+        for (v in vars) m.getOrPut(v) {
+            // A written variable something was unified with is one variable for the whole declaration.
+            if (s.absorbed(v)) shared.getOrPut(v) { VarType(TypeVar.fresh()) }
+            else VarType(if (s.named(v)) TypeVar.fresh() else TypeVar.freshWithName(v.name))
+        }
+        return renamed(r, m)
+    }
+
+    /** [t] with each variable replaced as [m] says, a declared type's arguments included. */
+    private fun renamed(t: MezzeType, m: Map<TypeVar, MezzeType>): MezzeType = when (t) {
+        IntType, FloatType, StringType, FracType, CharType, BytesType -> t
+        is VarType -> m[t.variable] ?: t
+        is RecordType -> if (t.isGround) t else RecordType(t.fields.mapValues { renamed(it.value, m) }, t.rowVar, t.identity, t.typeArgs.map { renamed(it, m) })
+        is VariantType -> if (t.isGround) t else VariantType(t.constructors.mapValues { it.value?.let { x -> renamed(x, m) } }, t.rowVar, t.typeArgs.map { renamed(it, m) }, t.identity, t.ascriptionWall)
+        is NewtypeType -> if (t.isGround) t else t.copy(wrappedType = renamed(t.wrappedType, m))
+        is TypeApplication -> if (t.isGround) t else TypeApplication(t.constructor, t.args.map { renamed(it, m) }, t.identity)
+        is FunctionType -> FunctionType(renamed(t.paramType, m), renamed(t.returnType, m), t.effects?.let { renamed(it, m) as EffectRow },
+            t.abilityConstraints.map { c -> c.copy(typeArgs = c.typeArgs.map { renamed(it, m) }, associatedTypeBindings = c.associatedTypeBindings.mapValues { renamed(it.value, m) }) })
+        is EffectRow -> if (t.effectInstances.isEmpty()) t
+            else t.copy(effectInstances = t.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { renamed(it.value, m) }) })
+    }
+
+    private fun inOp(impl: ParsedExpr, body: () -> MezzeType): MezzeType {
+        renames = opRenames.getOrPut(impl) { HashMap() }
+        try { return body() } finally { renames = null }
+    }
+
     private val registry = input.registry
     private val imports = input.imports
     private val file = input.module.path
     private val b = TypedAstBuilder(
         solved = SolvedModule(Substitution.empty, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
-        constraintResults = emptyMap(),
+        constraintResults = inherent.mapValues { (_, t) ->
+            com.mezze.language.typechecker.constraints.ConstraintResult(type = inOp(t.first) { closeGeneratedRowVars(z(t.second)) }, constraints = emptyList())
+        },
         abilityImpls = input.context.getAllAbilityImpls(),
         registry = registry,
         performerToEffect = input.build.performerToEffect,
@@ -59,11 +102,30 @@ class Resolve(
     fun module(): CoreOutput {
         b.letBuilder = ::let
         b.expressionBuilder = expression?.let { d -> { decl, n -> expression(d, decl, n) } }
-        val typed = b.build(input.module)
+        b.opBuilder = { impl, ctx, seeded ->
+            ops[impl]?.let { d ->
+                val kind = kinds.getValue(impl)
+                if (kind != OpKind.INHERENT) bare = d as? DLambda
+                renames = opRenames.getOrPut(impl) { HashMap() }
+                seed = seeded
+                try { expr(d, ctx) } finally { renames = null; seed = null; bare = null }
+            }
+        }
+        val typed = b.build(repeated(input.module))
         return CoreOutput(typed, types, arrows, unused)
     }
 
-    private fun z(t: MezzeType): MezzeType = s.zonk(t)
+    /** [m] with each requirement an operation's body used written on the operation once more, as the current core hands it to the tree builder. */
+    private fun repeated(m: ParsedModule): ParsedModule {
+        if (again.isEmpty()) return m
+        return m.copy(decls = m.decls.map { decl ->
+            val perOp = (decl as? ParsedImplAbilityDecl)?.contentHash?.let { again[it] } ?: return@map decl
+            decl.copy(operations = decl.operations.map { op ->
+                val extra = perOp[op.name].orEmpty().filter { c -> op.abilityConstraints.none { it.abilityName == c.abilityName && it.typeArgs == c.typeArgs } }.distinct()
+                if (extra.isEmpty()) op else op.copy(abilityConstraints = op.abilityConstraints + extra)
+            })
+        })
+    }
 
     private fun topType(name: String): MezzeType? =
         topTypes[name] ?: tops[name]?.let { t -> z(t.scheme).also { topTypes[name] = it } }
@@ -158,6 +220,22 @@ class Resolve(
             TypedSeq(elements, BuiltinTypes.seqApp(first), d.loc)
         }
         is DNewtype -> expr(d.value, ctx).withType(z(d.ty))
+        is DEffectOp -> {
+            val arg = expr(d.arg, null)
+            val solved = z(d.ty)
+            val type = when {
+                solved !is VarType -> solved
+                ctx is VarType && d.declared != null -> b.convertParsedTypeAnnotation(d.declared)
+                else -> ctx ?: b.noContextType("perform op with no solved return, no resolved return and no context")
+            }
+            TypedPerformOp(b.resolveEffectHash(d.effect), d.op, arg, type, d.loc)
+        }
+        is DPerform -> {
+            val handlers = d.parsed.handlers.mapIndexed { i, h -> b.buildHandlerRef(h, d.loc) { expr(d.params[i]!!, null) } }
+            val thunk = if (handlers.any { it.contCapable }) b.buildPerformBodyThunk(d.loc) { expr(d.body, ctx) } else null
+            val body = thunk?.body ?: expr(d.body, ctx)
+            TypedPerform(handlers, thunk ?: body, z(d.ty), d.loc, true, d.captures, bodyIsThunk = thunk != null)
+        }
         is DVariant -> {
             val payload = d.payload?.let { expr(it, null) }
             val solved = z(d.ty)
@@ -171,11 +249,19 @@ class Resolve(
         }
     }
 
+    /** A performer operation's lambda: its untyped parameters are written as variables of their own, as the current core leaves them. */
+    private var bare: DLambda? = null
+
+    /** The parameter types an ability impl's operation is given from its ability's declaration. */
+    private var seed: Map<String, MezzeType>? = null
+
     private fun lambda(d: DLambda, ctx: MezzeType?): TypedExpr {
         val ctxFn = ctx as? FunctionType
         val pushed = (ctxFn?.paramType as? RecordType)?.fields
+        val unsolved = d === bare
+        val seeded = if (unsolved) seed else null
         val params = d.params.map { p ->
-            val type = pushed?.get(p.name) ?: if (d.typed) z(p.annotated!!) else
+            val type = seeded?.get(p.name) ?: pushed?.get(p.name) ?: if (d.typed) z(p.annotated!!) else if (unsolved) VarType(TypeVar.freshWithName(p.name)) else
                 z(p.solved).takeIf { !it.holdsUnknownPlaceholder() } ?: VarType(TypeVar.freshWithName(p.name))
             TypedParam(p.name, type, p.loc)
         }
@@ -191,7 +277,7 @@ class Resolve(
                 val own = p.type
                 p.name to (if (own !is VarType && (given == null || given is VarType)) own else (given ?: own))
             } + pushed.filterKeys { k -> params.none { it.name == k } })
-        } else ctxFn?.paramType ?: RecordType(params.associate { it.name to it.type })
+        } else ctxFn?.paramType ?: RecordType(params.associate { it.name to if (seeded != null) VarType(TypeVar.freshWithName(it.name)) else it.type })
         val type = FunctionType(paramType, body.type, ctxFn?.effects, ctxFn?.abilityConstraints ?: emptyList())
         return TypedLambda(params, body, b.collectCaptures(body, params.mapTo(HashSet()) { it.name }), type, d.loc)
     }
@@ -289,9 +375,9 @@ class Resolve(
                 val at = arg.type
                 if (at is RecordType) { for ((n, t) in at.fields) if (n != "it") fields[n] = t }
                 else for (en in arg.entries) if (en is TypedRecordEntry.Field) fields[en.name] = en.value.type
-                TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recv.loc)) + arg.entries, RecordType(fields), arg.loc)
+                TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recvLoc)) + arg.entries, RecordType(fields), arg.loc)
             }
-            else -> TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recv.loc)), RecordType(mapOf("it" to receiver.type)), d.loc)
+            else -> TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recvLoc)), RecordType(mapOf("it" to receiver.type)), d.loc)
         }
         val site = z(d.ty)
         val ret = if (site !is VarType) site else (fn.type as? FunctionType)?.returnType ?: site

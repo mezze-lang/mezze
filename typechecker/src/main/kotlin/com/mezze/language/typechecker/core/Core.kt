@@ -19,6 +19,8 @@ class CoreInput(
     val imports: ModuleImportContext?,
     val identityNames: DeclIdentity.NameResolver,
     val path: String?,
+    /** What each performer in scope adds to a `perform` that installs it, by the performer's name. */
+    val performerAdded: Map<String, Set<String>> = emptyMap(),
 )
 
 /** A checked module: its typed tree, each top-level binding's type, and each call site's instantiated callee arrow. */

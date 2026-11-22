@@ -599,6 +599,7 @@ class TypeChecker(
             BuiltinTypes.allBuiltinTypeNames
         val coreInput = if (CoreSwitch.mode == CoreSwitch.Mode.OLD) null else CoreInput(
             parsedModule, context, registry, buildResult, importContext, identityNames, currentModulePath,
+            importsPerformerEffects.byName + buildResult.performerAddedEffects,
         )
         val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
             withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) { body() }

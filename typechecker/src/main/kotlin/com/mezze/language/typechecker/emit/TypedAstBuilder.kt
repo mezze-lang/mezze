@@ -473,6 +473,8 @@ class TypedAstBuilder(
     /** When set, a simple top-level `let` is built by this instead of from [solved]: the new core's. */
     internal var letBuilder: ((ParsedLetDecl) -> TypedLetDecl)? = null
     internal var expressionBuilder: ((ParsedTopLevelExpr, Int) -> TypedLetDecl)? = null
+    /** Builds an impl's or performer's operation from its implementation, context type and seeded parameter types; null leaves it to this builder. */
+    internal var opBuilder: ((ParsedExpr, MezzeType, Map<String, MezzeType>?) -> TypedExpr?)? = null
 
     fun build(module: ParsedModule): TypedModule {
         precomputeContentHashes(module)
@@ -950,7 +952,7 @@ class TypedAstBuilder(
                 pendingOpParamTypes = (seedFrom as? MezzeType.RecordType)?.fields
             }
             val opExpr = try {
-                buildExpr(op.implementation, file, ctxType)
+                opBuilder?.invoke(op.implementation, ctxType, pendingOpParamTypes) ?: buildExpr(op.implementation, file, ctxType)
             } finally {
                 pendingOpParamTypes = null
             }
@@ -1054,7 +1056,8 @@ class TypedAstBuilder(
         // The params belong to the factory: a lambda INSIDE an op must capture them.
         pushScope(params.map { it.name }.toMutableList(), isLambdaBoundary = true)
         val ops = try { decl.operations.associate { op ->
-            op.name to buildExpr(op.implementation, file, MezzeType.VarType(TypeVar.freshInternal("op_${op.name}")))
+            val ctx = MezzeType.VarType(TypeVar.freshInternal("op_${op.name}"))
+            op.name to (opBuilder?.invoke(op.implementation, ctx, null) ?: buildExpr(op.implementation, file, ctx))
         } } finally { popScope() }
 
         val opHashes = ops.mapValues { (opName, opBody) ->
@@ -1565,10 +1568,8 @@ class TypedAstBuilder(
             is ParsedQuote -> buildExpr(expr.value, file, contextType)
             is ParsedMacroCall -> buildExpr(expr.compiled(), file, contextType)
             is ParsedPerform -> {
-                val handlers = expr.handlers.map { h ->
-                    buildHandlerRef(h, file, loc)
-                }
-                val thunk = if (handlers.any { it.contCapable }) buildPerformBodyThunk(expr.body, file, contextType, loc) else null   // ContCapable.kt
+                val handlers = expr.handlers.map { h -> buildHandlerRef(h, loc) { buildExpr(it, file) } }
+                val thunk = if (handlers.any { it.contCapable }) buildPerformBodyThunk(loc) { buildExpr(expr.body, file, contextType) } else null   // ContCapable.kt
                 val body = thunk?.body ?: buildExpr(expr.body, file, contextType)
                 val performType = callReturnTypes[expr.loc]?.let { substitution.apply(it) }
                     ?: body.type
@@ -1942,10 +1943,10 @@ class TypedAstBuilder(
         }
     }
 
-    private fun buildHandlerRef(
+    internal fun buildHandlerRef(
         handler: ParsedPerformHandler,
-        file: String,
-        loc: Loc
+        loc: Loc,
+        params: (ParsedRecordLit) -> TypedExpr,
     ): TypedHandlerRef {
         val performerName = handler.performer.localName
 
@@ -1969,7 +1970,7 @@ class TypedAstBuilder(
             ?: error("Performer '$performerName' has no resolvable effect — cannot build handler chain entry")
         val effectHash = resolveEffectHash(effectName)
 
-        val paramsExpr = handler.params?.let { buildExpr(it, file) }
+        val paramsExpr = handler.params?.let(params)
 
         // Detect scoped effects: performer has an initialize_scope op.
         val resolvedDecl = implDecl ?: importedImpl
