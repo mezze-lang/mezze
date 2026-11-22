@@ -382,7 +382,7 @@ class TypedAstBuilder(
      * still passes anywhere the bare `{ name, released }` (open OR closed) is
      * accepted. Same-shape collisions are impossible (rejected at declaration).
      */
-    private val closedRecordAliases: List<Triple<String, Hash, Map<String, MezzeType>>> by lazy {
+    internal val closedRecordAliases: List<Triple<String, Hash, Map<String, MezzeType>>> by lazy {
         val decls = registry.allTypeDecls + (importContext?.importedTypes?.values ?: emptyList())
         decls.mapNotNull { decl ->
             val def = decl.definition
@@ -428,14 +428,14 @@ class TypedAstBuilder(
 
     /** The top-level declaration being built — what a local binding belongs to. */
     private var enclosing: Hash? = null
-    private var doBlocksInDecl = 0
+    internal var doBlocksInDecl = 0
 
     /**
      * A local `let`'s identity: its place inside the declaration that owns it.
      * The owner's identity already includes what every name in its body resolves
      * to, so the local inherits that rather than hashing its text again.
      */
-    private fun localIdentity(name: String, block: Int, statement: Int): Hash =
+    internal fun localIdentity(name: String, block: Int, statement: Int): Hash =
         MezzeHashBuilder().apply {
             append(byteArrayOf(com.mezze.language.ast.hashing.HashTags.LOCAL_REF))
             append((enclosing ?: error("internal: a local binding '$name' outside any top-level declaration")).hex)
@@ -443,7 +443,7 @@ class TypedAstBuilder(
             appendInt(block)
             appendInt(statement)
         }.buildHash()
-    private val lambdaParamScopes = ArrayDeque<MutableList<String>>()
+    internal val lambdaParamScopes = ArrayDeque<MutableList<String>>()
 
     private val lambdaScopeIsLambdaBoundary = ArrayDeque<Boolean>()
 
@@ -469,6 +469,9 @@ class TypedAstBuilder(
 
     private val effectiveContentHashes: Map<BindingKey, Hash>
         get() = precomputedHashes ?: identifierContentHashes
+
+    /** When set, a simple top-level `let` is built by this instead of from [solved]: the new core's. */
+    internal var letBuilder: ((ParsedLetDecl) -> TypedLetDecl)? = null
 
     fun build(module: ParsedModule): TypedModule {
         precomputeContentHashes(module)
@@ -531,6 +534,12 @@ class TypedAstBuilder(
         decls: MutableList<TypedDecl>,
         exports: MutableMap<String, ExportEntry>
     ) {
+        letBuilder?.let { build ->
+            val built = build(decl)
+            decls.add(built)
+            if (built.isPublic) exports[built.name] = ExportEntry(built.name, built.hash, built.scheme.type, ExportKind.FUNCTION)
+            return
+        }
         if (!decl.isSimpleBinding && decl.pattern is ParsedRecordPattern) {
             val pattern = decl.pattern as ParsedRecordPattern
             val destrName = "${com.mezze.language.ast.MagicParams.DESTRUCTURE_DECL_PREFIX}${decls.size}"
@@ -775,7 +784,7 @@ class TypedAstBuilder(
      * Only fills a HOLE: a payload the solved shape already resolved is left alone,
      * and a payload expression that is itself not concrete supplies nothing.
      */
-    private fun payloadTypedVariant(
+    internal fun payloadTypedVariant(
         solvedType: MezzeType,
         constructor: String,
         payload: TypedExpr?,
@@ -1738,7 +1747,7 @@ class TypedAstBuilder(
     }
 
 
-    private fun refsName(expr: TypedExpr, name: String): Boolean {
+    internal fun refsName(expr: TypedExpr, name: String): Boolean {
         if (expr is TypedVar && expr.name == name) return true
         when (expr) {
             is TypedLambda -> if (refsName(expr.body, name)) return true
@@ -2158,7 +2167,7 @@ class TypedAstBuilder(
      * declaration, that identity does not cover what the code calls, and nothing
      * downstream would notice. So it is checked here, where both answers exist.
      */
-    private fun sourceBinding(name: String, qualifier: ParsedModulePath?): BindingRef {
+    internal fun sourceBinding(name: String, qualifier: ParsedModulePath?): BindingRef {
         val binding = resolveBinding(name, qualifier)
         val names = identityNames ?: return binding
         if (binding is BindingRef.ByHash) {

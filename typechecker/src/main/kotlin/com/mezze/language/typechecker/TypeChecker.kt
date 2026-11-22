@@ -28,6 +28,10 @@ import com.mezze.language.typechecker.phase.*
 import com.mezze.language.typechecker.solving.ConstraintSolver
 import com.mezze.language.typechecker.solving.clearUnificationCache
 import com.mezze.language.typechecker.solving.withInScopeAliasNames
+import com.mezze.language.typechecker.core.CoreInput
+import com.mezze.language.typechecker.core.CoreOutput
+import com.mezze.language.typechecker.core.CoreRun
+import com.mezze.language.typechecker.core.CoreSwitch
 import com.mezze.language.typechecker.validation.TypeValidator
 import com.mezze.language.typechecker.validation.ValidationResult
 import com.mezze.language.typechecker.validation.DeadCodeLinter
@@ -593,6 +597,12 @@ class TypeChecker(
             .toSet() +
             (importContext?.explicitlyImportedTypeNames ?: emptySet()) +
             BuiltinTypes.allBuiltinTypeNames
+        val coreInput = if (CoreSwitch.mode == CoreSwitch.Mode.OLD) null else CoreInput(
+            parsedModule, context, registry, buildResult, importContext, identityNames, currentModulePath,
+        )
+        val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
+            withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) { body() }
+        }
         val programConstraintResult = PhaseTiming.phase(currentModulePath, "constraints") { withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
             constraintGenerator.generateProgram(parsedModule, context)
         } }
@@ -680,6 +690,7 @@ class TypeChecker(
                     buildResult = buildResult, importContext = importContext,
                     registry = registry,
                 )
+                if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
                 val partialExpectedTypeAt = constraintResults.values
                     .fold(emptyMap<Loc, MezzeType>()) { acc, r ->
                         acc + r.expectedTypeAt
@@ -979,6 +990,7 @@ class TypeChecker(
                     // T0215 then threw first and replaced "does not implement" — the
                     // cause — with a consequence of it.
                     if (collectedErrors.isEmpty()) throw e
+                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
                     val seen = mutableSetOf<Pair<Loc?, String>>()
                     return TypeCheckResult.Failure(
                         errors = collapseInherentMethodErrors(collectedErrors)
@@ -1052,6 +1064,7 @@ class TypeChecker(
                 } }
 
                 if (collectedErrors.isNotEmpty()) {
+                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
                     val seen = mutableSetOf<Pair<Loc?, String>>()
                     val deduped = collapseInherentMethodErrors(collectedErrors)
                         .filter { e -> seen.add(e.loc to e.message) }
@@ -1094,6 +1107,9 @@ class TypeChecker(
                             com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.of(it, importsPerformerEffects)
                         },
                     )
+                }
+                if (CoreSwitch.mode == CoreSwitch.Mode.DIFF && emitResult.internalFailure == null) {
+                    CoreRun.diff(coreInput!!, emitResult.typedModule, substitution::apply, coreScope)
                 }
                 if (com.mezze.language.typechecker.infer.Differential.on) {
                     com.mezze.language.typechecker.infer.Differential.compare(module, context, registry, emitResult.typedModule, currentModulePath, buildResult.performerToEffect)

@@ -1,0 +1,367 @@
+package com.mezze.language.typechecker.core
+
+import com.mezze.language.ast.BuiltinTypes
+import com.mezze.language.ast.MagicParams
+import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.MezzeType.*
+import com.mezze.language.ast.PrimitiveTypes
+import com.mezze.language.ast.TypeVar
+import com.mezze.language.ast.adoptRecordAlias
+import com.mezze.language.ast.collectTypeVariables
+import com.mezze.language.ast.collectTypeVarsInOrder
+import com.mezze.language.ast.holdsTypeVar
+import com.mezze.language.ast.holdsUnknownPlaceholder
+import com.mezze.language.ast.solving.Substitution
+import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.parsedast.*
+import com.mezze.language.parsedast.Visibility
+import com.mezze.language.typechecker.emit.TypedAstBuilder
+import com.mezze.language.typechecker.emit.buildPattern
+import com.mezze.language.typechecker.emit.declaredShape
+import com.mezze.language.typechecker.emit.patternBindingTypes
+import com.mezze.language.typechecker.phase.SolvedModule
+import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typedast.*
+
+/**
+ * The typed module from a module's drafts, once inference is done.
+ *
+ * Each node's type is composed the way the tree's readers expect it: an
+ * identifier carries its binder's type, a call its solved result, a lambda the
+ * parameters its context gave it, a record the types of its entries. Scopes,
+ * binding references, captures and local identities are the tree builder's
+ * own ([TypedAstBuilder]), which also builds everything that is not a `let`.
+ */
+class Resolve(private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>) {
+    private val registry = input.registry
+    private val imports = input.imports
+    private val file = input.module.path
+    private val b = TypedAstBuilder(
+        solved = SolvedModule(Substitution.empty, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
+        constraintResults = emptyMap(),
+        abilityImpls = input.context.getAllAbilityImpls(),
+        registry = registry,
+        performerToEffect = input.build.performerToEffect,
+        importContext = imports,
+        identifierContentHashes = input.context.getContentHashes(),
+        implDeclarations = input.build.implDeclarations,
+        identityNames = input.identityNames,
+    )
+    private val names = b.identifierContext
+    private val types = LinkedHashMap<String, MezzeType>()
+    private val arrows = HashMap<Loc, MezzeType>()
+    private val topTypes = HashMap<String, MezzeType>()
+
+    fun module(): CoreOutput {
+        b.letBuilder = ::let
+        val typed = b.build(input.module)
+        return CoreOutput(typed, types, arrows)
+    }
+
+    private fun z(t: MezzeType): MezzeType = s.zonk(t)
+
+    private fun topType(name: String): MezzeType? =
+        topTypes[name] ?: tops[name]?.let { t -> z(t.scheme).also { topTypes[name] = it } }
+
+    private fun unknown(reason: String): MezzeType = VarType(TypeVar.unknown(reason))
+
+    private fun let(decl: ParsedLetDecl): TypedLetDecl {
+        val name = decl.variableName
+        val top = tops.getValue(name)
+        val closed = closeGeneratedRowVars(topType(name)!!)
+        val type = (closed as? RecordType)?.let { adoptRecordAlias(it, b.closedRecordAliases) } ?: closed
+        val value = expr(top.draft, type)
+        names[name] = type
+        types[name] = type
+        val free = collectTypeVarsInOrder(type, sortFields = false).distinctBy { it.name }.map { TypeParam(it.name, TypeKind.Star) }
+        val constraints = (type as? FunctionType)?.abilityConstraints
+            ?.mapNotNull { c -> c.abilityHash?.let { h -> TypedAbilityConstraint(h, c.typeArgs) } } ?: emptyList()
+        return TypedLetDecl(decl.identity, name, free, value, TypeScheme(free, constraints, type), decl.visibility == Visibility.PUBLIC, decl.loc)
+    }
+
+    private fun identifierType(name: String, qualifier: ParsedModulePath?, expected: MezzeType?): MezzeType {
+        fun giveUp(reason: String): MezzeType =
+            if (expected != null && !expected.holdsUnknownPlaceholder()) expected else unknown(reason)
+        if (qualifier != null) {
+            imports?.importedBindings?.get("${qualifier.shortName}::$name")?.type?.let { return it }
+            imports?.importedBindings?.get(name)?.type?.let { return it }
+            return giveUp("qualified identifier not in imports")
+        }
+        names[name]?.let { return it }
+        topType(name)?.let { return it }
+        imports?.importedBindings?.get(name)?.type?.let { return it }
+        if (MagicParams.isIntrinsicSymbol(name)) return giveUp("intrinsic symbol with no type from the native registry")
+        return giveUp("identifier resolved nowhere and the position expects nothing")
+    }
+
+    /** [d] as a typed node; [ctx] is the type its position expects, already settled. */
+    private fun expr(d: D, ctx: MezzeType?): TypedExpr = when (d) {
+        is DLit -> d.node
+        is DStr -> TypedStringLit(d.parts.map { p ->
+            if (p is String) TypedStringPart.Literal(p) else TypedStringPart.Interpolation(expr(p as D, StringType))
+        }, StringType, d.loc)
+        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(identifierType(d.name, d.qualifier, ctx)), d.loc)
+        is DLambda -> lambda(d, ctx)
+        is DCall -> call(d, ctx)
+        is DMethod -> method(d, ctx)
+        is DField -> {
+            val receiver = expr(d.recv, null)
+            val receiverType = closeGeneratedRowVars(receiver.type)
+            val type = when {
+                ctx != null && ctx !is VarType -> ctx
+                else -> (b.declaredShape(receiverType) as? RecordType)?.fields?.get(d.member) ?: ctx
+                    ?: unknown("field read with no solved type and no declared shape")
+            }
+            TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(type), d.loc)
+        }
+        is DRecord -> {
+            val expected = (ctx as? RecordType)?.fields
+            val entries = d.entries.map { en ->
+                when (en) {
+                    is DFieldEntry -> TypedRecordEntry.Field(en.name,
+                        if (en.shorthand) TypedVar(en.name, b.sourceBinding(en.name, null), identifierType(en.name, null, null), en.loc)
+                        else expr(en.value, expected?.get(en.name)), en.loc)
+                    is DSpread -> TypedRecordEntry.Spread(expr(en.expr, null), en.loc)
+                }
+            }
+            val fields = LinkedHashMap<String, MezzeType>()
+            for (en in entries) when (en) {
+                is TypedRecordEntry.Spread -> (en.expr.type as? RecordType)?.let { fields.putAll(it.fields) }
+                is TypedRecordEntry.Field -> fields[en.name] = en.value.type
+            }
+            TypedRecord(entries, adoptRecordAlias(RecordType(fields), b.closedRecordAliases), d.loc)
+        }
+        is DIf -> {
+            val cond = expr(d.cond, PrimitiveTypes.BOOL_TYPE)
+            val then = expr(d.then, ctx)
+            TypedIf(cond, then, expr(d.otherwise, then.type), then.type, d.loc)
+        }
+        is DMatch -> match(d, ctx)
+        is DBlock -> block(d, ctx)
+        is DSeq -> {
+            val elem = (ctx as? TypeApplication)?.takeIf { it.constructor == BuiltinTypes.SEQ && it.args.size == 1 }?.args?.get(0)
+                ?: VarType(TypeVar.freshInternal("elem"))
+            val elements = d.elements.map { (spread, e) ->
+                if (spread) TypedSeqElement.Spread(expr(e, BuiltinTypes.seqApp(elem))) else TypedSeqElement.Regular(expr(e, elem))
+            }
+            val first = (elements.firstOrNull() as? TypedSeqElement.Regular)?.expr?.type ?: elem
+            TypedSeq(elements, BuiltinTypes.seqApp(first), d.loc)
+        }
+        is DVariant -> {
+            val payload = d.payload?.let { expr(it, null) }
+            val solved = z(d.ty)
+            val type = when {
+                solved !is VarType -> solved
+                ctx !is VarType -> ctx
+                else -> solved
+            }
+            TypedVariantConstruct(d.tag, payload,
+                b.payloadTypedVariant(type ?: unknown("variant construct with no solved or context type"), d.tag, payload), d.loc)
+        }
+    }
+
+    private fun lambda(d: DLambda, ctx: MezzeType?): TypedExpr {
+        val ctxFn = ctx as? FunctionType
+        val pushed = (ctxFn?.paramType as? RecordType)?.fields
+        val params = d.params.map { p ->
+            val type = pushed?.get(p.name) ?: if (d.typed) z(p.annotated!!) else
+                z(p.solved).takeIf { !it.holdsUnknownPlaceholder() } ?: VarType(TypeVar.freshWithName(p.name))
+            TypedParam(p.name, type, p.loc)
+        }
+        val saved = HashMap<String, MezzeType?>()
+        for (p in params) { saved[p.name] = names[p.name]; names[p.name] = p.type }
+        b.pushScope(params.mapTo(ArrayList()) { it.name }, isLambdaBoundary = true)
+        val body = expr(d.body, ctxFn?.returnType ?: VarType(TypeVar.freshInternal("ret")))
+        b.popScope()
+        for ((n, prev) in saved) if (prev != null) names[n] = prev else names.remove(n)
+        val paramType = if (pushed != null) {
+            RecordType(params.associate { p ->
+                val given = pushed[p.name]
+                val own = p.type
+                p.name to (if (own !is VarType && (given == null || given is VarType)) own else (given ?: own))
+            } + pushed.filterKeys { k -> params.none { it.name == k } })
+        } else ctxFn?.paramType ?: RecordType(params.associate { it.name to it.type })
+        val type = FunctionType(paramType, body.type, ctxFn?.effects, ctxFn?.abilityConstraints ?: emptyList())
+        return TypedLambda(params, body, b.collectCaptures(body, params.mapTo(HashSet()) { it.name }), type, d.loc)
+    }
+
+    private fun call(d: DCall, ctx: MezzeType?): TypedExpr {
+        val fn = expr(d.fn, null)
+        val fnParam = (fn.type as? FunctionType)?.paramType
+        val refined = run {
+            val pattern = fnParam as? RecordType ?: return@run fnParam
+            if (!pattern.holdsTypeVar()) return@run fnParam
+            val args = d.arg as? DRecord ?: return@run fnParam
+            val bindings = mutableMapOf<TypeVar, MezzeType>()
+            for (en in args.entries) {
+                if (en !is DFieldEntry || en.shorthand || en.value is DLambda) continue
+                val declared = pattern.fields[en.name] ?: continue
+                if (!declared.holdsTypeVar()) continue
+                val actual = expr(en.value, null).type
+                if (actual.holdsUnknownPlaceholder()) continue
+                b.harvestVarBindings(declared, actual, bindings)
+            }
+            if (bindings.isEmpty()) fnParam else substituteTypeVars(pattern, bindings)
+        }
+        val arg = expr(d.arg, refined)
+        val callType = z(d.ty)
+        (z(d.arrow) as? FunctionType)?.let { arrows[d.loc] = it }
+        val calleeType = when (fn) {
+            is TypedVar -> fn.type
+            is TypedFieldAccess -> fn.type
+            else -> null
+        }
+        fun retyped(to: MezzeType): TypedExpr = when (fn) {
+            is TypedVar -> fn.copy(type = to)
+            is TypedFieldAccess -> fn.copy(type = to)
+            else -> fn
+        }
+        val typedFn = when {
+            calleeType == null -> fn
+            calleeType.holdsUnknownPlaceholder() && !callType.holdsUnknownPlaceholder() && !arg.type.holdsUnknownPlaceholder() ->
+                retyped(FunctionType(arg.type, callType))
+            else -> {
+                val declared = calleeType as? FunctionType
+                if (declared == null || !declared.holdsTypeVar()) fn else {
+                    val bindings = mutableMapOf<TypeVar, MezzeType>()
+                    if (!arg.type.holdsUnknownPlaceholder()) b.harvestVarBindings(declared.paramType, arg.type, bindings)
+                    val dictKeyed = HashSet<TypeVar>()
+                    if ((fn as? TypedVar)?.binding is BindingRef.AbilityOp) collectTypeVariables(declared.returnType, dictKeyed)
+                    for (c in declared.abilityConstraints) for (a in c.typeArgs) collectTypeVariables(a, dictKeyed)
+                    val paramVars = HashSet<TypeVar>()
+                    collectTypeVariables(declared.paramType, paramVars)
+                    if (!callType.holdsUnknownPlaceholder()) {
+                        val fromReturn = mutableMapOf<TypeVar, MezzeType>()
+                        b.harvestVarBindings(declared.returnType, callType, fromReturn)
+                        for ((tv, to) in fromReturn) if (tv !in dictKeyed || tv in paramVars) bindings.putIfAbsent(tv, to)
+                    }
+                    bindings.keys.retainAll { it !in dictKeyed || it in paramVars }
+                    val instantiation = bindings.filterNot { (tv, to) -> to.holdsUnknownPlaceholder() || (to as? VarType)?.variable == tv }
+                    if (instantiation.isEmpty()) fn else retyped(substituteTypeVars(declared, instantiation))
+                }
+            }
+        }
+        return TypedCall(typedFn, arg, null, d.tail, callType, d.loc)
+    }
+
+    private fun method(d: DMethod, ctx: MezzeType?): TypedExpr {
+        val info = d.info
+        val inherent = info.ability == null
+        val receiver = expr(d.recv, null)
+        val solvedFn = info.fnType?.let(::z)
+        val methodParam = (solvedFn as? FunctionType)?.paramType
+        val arg = expr(d.arg, methodParam)
+        val implHash = if (inherent) info.implHash ?: throw Unsupported("a method on a receiver whose type nothing determines") else null
+        val staticReceiver = (arg as? TypedRecord)?.entries?.filterIsInstance<TypedRecordEntry.Field>()?.firstOrNull { it.name == "it" }?.value
+        val ambiguous: Hash? = info.ability?.let { a ->
+            val declaring = registry.abilityDeclarations.values.filter { ad -> ad.operations.any { it.name == d.member } }.map { it.identity }.distinct()
+            if (declaring.size < 2) null else a.decl.identity
+        }
+        if (ambiguous != null && staticReceiver != null) throw Unsupported("an operation several abilities declare, called with `it` given")
+        val fn: TypedExpr = when {
+            inherent -> TypedVar(d.member, BindingRef.ByHash(Hash.computeOpHash(implHash!!, d.member)), solvedFn!!, d.memberLoc)
+            staticReceiver != null -> TypedFieldAccess(staticReceiver, d.member, -1,
+                solvedFn ?: ctx ?: unknown("static ability op field access with no solved signature"), d.memberLoc, abilityHash = ambiguous)
+            else -> {
+                val arrow = solvedFn ?: FunctionType(arg.type, z(d.ty))
+                TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(arrow), d.accessLoc,
+                    abilityHash = ambiguous, dispatchedAbility = info.ability!!.decl.identity)
+            }
+        }
+        val rides = fn is TypedFieldAccess && fn.record === receiver
+        val hasReceiver = arg is TypedRecord && arg.entries.any { it is TypedRecordEntry.Field && it.name == "it" }
+        val wrapped: TypedRecord = when {
+            hasReceiver -> arg as TypedRecord
+            arg is TypedRecord -> {
+                val fields = LinkedHashMap<String, MezzeType>()
+                fields["it"] = receiver.type
+                val at = arg.type
+                if (at is RecordType) { for ((n, t) in at.fields) if (n != "it") fields[n] = t }
+                else for (en in arg.entries) if (en is TypedRecordEntry.Field) fields[en.name] = en.value.type
+                TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recv.loc)) + arg.entries, RecordType(fields), arg.loc)
+            }
+            else -> TypedRecord(listOf(TypedRecordEntry.Field("it", receiver, d.recv.loc)), RecordType(mapOf("it" to receiver.type)), d.loc)
+        }
+        val site = z(d.ty)
+        val ret = if (site !is VarType) site else (fn.type as? FunctionType)?.returnType ?: site
+        fun corrected(prior: MezzeType) = FunctionType(wrapped.type, ret, (prior as? FunctionType)?.effects, (prior as? FunctionType)?.abilityConstraints ?: emptyList())
+        val fixed = when {
+            fn is TypedVar && fn.name == d.member -> fn.copy(type = corrected(fn.type))
+            fn is TypedFieldAccess && fn.field == d.member && fn.type.holdsUnknownPlaceholder() -> fn.copy(type = corrected(fn.type))
+            else -> fn
+        }
+        val typeArgs = info.typeArgs.map(::z)
+        return TypedCall(fixed, if (rides && arg is TypedRecord) arg else wrapped,
+            if (typeArgs.isEmpty()) null else TypeInstantiation(typeArgs), d.tail, ret, d.loc)
+    }
+
+    private fun match(d: DMatch, ctx: MezzeType?): TypedExpr {
+        val scrutinee = expr(d.scrutinee, null)
+        if (d.bool) {
+            fun branch(tag: String) = d.cases.first { c -> c.parsed.patterns.any { it is ParsedConstructorPattern && it.constructor == tag } }
+            val then = expr(branch(BuiltinTypes.TRUE).body, ctx)
+            return TypedIf(scrutinee, then, expr(branch(BuiltinTypes.FALSE).body, then.type), then.type, d.loc)
+        }
+        val shape = scrutinee.type
+        val cases = d.cases.map { c -> case(c, ctx, shape) }
+        val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
+        return TypedMatch(scrutinee, cases, result, d.loc, z(d.scrutinee.ty))
+    }
+
+    private fun case(c: DCase, ctx: MezzeType?, scrutinee: MezzeType): TypedCase {
+        val parsed = c.parsed
+        val patterns = parsed.patterns.map { b.buildPattern(it, file) }
+        val bindingNames = parsed.patterns.flatMapTo(ArrayList()) { it.extractBindings() }
+        val ifLets = c.ifLets.map { g ->
+            val own = g.pattern.extractBindings()
+            bindingNames.addAll(own)
+            TypedIfLetBinding(b.buildPattern(g.pattern, file), expr(g.expr, null), own, g.loc)
+        }
+        val structural = parsed.patterns.fold(emptyMap<String, MezzeType>()) { acc, p -> acc + b.patternBindingTypes(p, scrutinee) }
+        val determined = if (scrutinee.holdsTypeVar()) emptyMap() else structural
+        val resolved = bindingNames.associateWith { name ->
+            val solved = c.bindings[name]?.let(::z)
+            if (solved != null) {
+                when {
+                    !solved.holdsTypeVar() -> solved
+                    solved is VarType && scrutinee is TypeApplication -> determined[name] ?: structural[name] ?: solved
+                    else -> determined[name] ?: solved
+                }
+            } else structural[name] ?: VarType(TypeVar.freshWithName(name))
+        }
+        val bindings = bindingNames.map { PatternBinding(it, resolved.getValue(it), parsed.loc) }
+        b.pushScope(bindingNames.toMutableList(), isLambdaBoundary = false)
+        val saved = HashMap<String, MezzeType?>()
+        for (n in bindingNames) { saved[n] = names[n]; names[n] = resolved.getValue(n) }
+        val guard = c.guard?.let { expr(it, PrimitiveTypes.BOOL_TYPE) }
+            ?: if (c.ifLets.isNotEmpty()) TypedBoolLit(true, PrimitiveTypes.BOOL_TYPE, parsed.loc) else null
+        val body = expr(c.body, ctx)
+        for ((n, prev) in saved) if (prev != null) names[n] = prev else names.remove(n)
+        b.popScope()
+        return TypedCase(patterns, bindings, guard, body, parsed.loc, ifLets)
+    }
+
+    private fun block(d: DBlock, ctx: MezzeType?): TypedExpr {
+        val block = b.doBlocksInDecl++
+        val pushedScope = b.lambdaParamScopes.isEmpty()
+        if (pushedScope) b.pushScope(mutableListOf(), isLambdaBoundary = false)
+        fun declare(name: String) { b.lambdaParamScopes.lastOrNull()?.let { if (name !in it) it.add(name) } }
+        val statements = ArrayList<TypedStatement>(d.statements.size)
+        for ((i, st) in d.statements.withIndex()) when (st) {
+            is DLet -> {
+                val valueType = st.annotated?.let(::z) ?: VarType(TypeVar.freshInternal("let_${st.name}"))
+                if (st.lambda) { names[st.name] = valueType; declare(st.name) }
+                val value = expr(st.value, valueType)
+                val type = z(st.solved)
+                val recursive = st.lambda && value is TypedLambda && b.refsName(value.body, st.name)
+                names[st.name] = type
+                declare(st.name)
+                statements += TypedStatement.Let(st.name, b.localIdentity(st.name, block, i), type, value, st.loc, recursive)
+            }
+            is DExprStmt -> statements += TypedStatement.Expr(expr(st.expr, null), st.loc)
+        }
+        val result = expr(d.result, ctx)
+        if (pushedScope) b.popScope()
+        return TypedBlock(statements, result, result.type, d.loc)
+    }
+}

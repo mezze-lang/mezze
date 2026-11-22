@@ -1,0 +1,137 @@
+package com.mezze.language.typechecker.core
+
+import com.mezze.language.ast.MezzeType
+import com.mezze.language.typedast.TypedModule
+import java.util.concurrent.atomic.AtomicLong
+
+/** A construct the new core does not handle yet: the module is left to the current core, counted under [reason]. */
+class Unsupported(val reason: String) : RuntimeException(reason, null, false, false)
+
+/**
+ * Which inference core checks a module: `MEZZE_CORE=old` (the default), `new`
+ * (the new core, a module falling back to the old one on [Unsupported]) or
+ * `diff` (both, their typed modules compared).
+ *
+ * A summary is printed when the process ends and appended to the file
+ * `MEZZE_CORE_OUT` names. `MEZZE_CORE_DUMP` names a directory each module's
+ * typed tree is written to, one file per core.
+ */
+object CoreSwitch {
+    enum class Mode { OLD, NEW, DIFF }
+
+    val mode: Mode = when (System.getenv("MEZZE_CORE")) {
+        "new" -> Mode.NEW
+        "diff" -> Mode.DIFF
+        else -> Mode.OLD
+    }
+    private val dumpDir: String? = System.getenv("MEZZE_CORE_DUMP")
+    private val verbose: Boolean = System.getenv("MEZZE_CORE_VERBOSE") != null
+
+    private var modules = 0
+    private var handled = 0
+    private var identical = 0
+    private var differing = 0
+    private var crashed = 0
+    private var oldRejected = 0
+    private var newOnlyAccepts = 0
+    private val fallbacks = HashMap<String, Int>()
+    private val fallbackExample = HashMap<String, String>()
+    private val kinds = HashMap<String, Int>()
+    private val kindModules = HashMap<String, Int>()
+    private val kindExample = HashMap<String, Difference>()
+    private val crashes = ArrayList<String>()
+    val coreNanos = AtomicLong()
+
+    init {
+        if (mode != Mode.OLD) Runtime.getRuntime().addShutdownHook(Thread { synchronized(this) { report() } })
+    }
+
+    @Synchronized
+    fun fellBack(path: String?, reason: String) {
+        modules++
+        fallbacks.merge(reason, 1, Int::plus)
+        fallbackExample.putIfAbsent(reason, path ?: "?")
+        if (verbose) System.err.println("CORE fallback $path: $reason")
+    }
+
+    @Synchronized
+    fun handledNew(path: String?) {
+        modules++; handled++
+        if (verbose) System.err.println("CORE new $path")
+    }
+
+    @Synchronized
+    fun crash(path: String?, e: Throwable) {
+        modules++; crashed++
+        val text = "$path: $e\n      at ${e.stackTrace.take(8).joinToString("\n      at ")}"
+        if (crashes.size < 20) crashes += text
+        if (verbose) System.err.println("CORE crash $text")
+    }
+
+    /** The new core rejected a module the current one accepts. */
+    @Synchronized
+    fun rejectedByNew(path: String?, e: TypeError) {
+        modules++; handled++; differing++
+        val kind = "rejects-what-old-accepts (${e.kind})"
+        kinds.merge(kind, 1, Int::plus)
+        kindModules.merge(kind, 1, Int::plus)
+        kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "accepted", e.message ?: ""))
+        if (verbose) System.err.println("CORE diff $kind at $path: ${e.message}")
+    }
+
+    /** The old core rejected the module; [new] is what the new core made of it, or null when it rejected it too. */
+    @Synchronized
+    fun rejectedByOld(path: String?, new: TypedModule?) {
+        modules++; oldRejected++
+        if (new != null) {
+            newOnlyAccepts++
+            kinds.merge("accepts-what-old-rejects", 1, Int::plus)
+            kindModules.merge("accepts-what-old-rejects", 1, Int::plus)
+            kindExample.putIfAbsent("accepts-what-old-rejects", Difference("accepts-what-old-rejects", path ?: "?", "rejected", "accepted"))
+        }
+    }
+
+    @Synchronized
+    fun compared(path: String?, old: TypedModule, new: TypedModule, norm: (MezzeType) -> MezzeType) {
+        modules++; handled++
+        val d = TreeDiff(norm)
+        d.modules(old, new)
+        if (d.total == 0) identical++ else {
+            differing++
+            val seen = HashSet<String>()
+            for (x in d.found) {
+                kinds.merge(x.kind, 1, Int::plus)
+                if (seen.add(x.kind)) kindModules.merge(x.kind, 1, Int::plus)
+                kindExample.putIfAbsent(x.kind, x)
+                if (verbose) System.err.println("CORE diff ${x.kind} at ${x.where}\n    old: ${x.old}\n    new: ${x.new}")
+            }
+        }
+        dump(path, "old", old, norm)
+        dump(path, "new", new) { it }
+    }
+
+    fun dump(path: String?, which: String, m: TypedModule, norm: (MezzeType) -> MezzeType) {
+        val dir = dumpDir ?: return
+        val name = (path ?: "module").replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        java.io.File(dir).mkdirs()
+        java.io.File(dir, "$name.$which.txt").writeText(TreeDump.of(m, norm))
+    }
+
+    private fun report() {
+        if (modules == 0) return
+        val out = StringBuilder()
+        out.append("CORE ${mode.name.lowercase()}: $modules modules — $handled through the new core, ${fallbacks.values.sum()} fell back, $crashed crashed")
+        if (mode == Mode.DIFF) out.append("; of those through: $identical identical trees, $differing differing; old core rejected $oldRejected ($newOnlyAccepts accepted by the new one)")
+        out.append("; new core time ${coreNanos.get() / 1_000_000} ms\n")
+        for ((reason, n) in fallbacks.entries.sortedByDescending { it.value }.take(60)) {
+            out.append("  fallback $n× $reason   (e.g. ${fallbackExample[reason]})\n")
+        }
+        for ((kind, n) in kinds.entries.sortedByDescending { kindModules[it.key] ?: 0 }.take(60)) {
+            val ex = kindExample.getValue(kind)
+            out.append("  differs $n× in ${kindModules[kind]} modules: $kind\n      at ${ex.where}\n      old: ${ex.old}\n      new: ${ex.new}\n")
+        }
+        for (c in crashes) out.append("  crash $c\n")
+        System.err.print(out)
+        System.getenv("MEZZE_CORE_OUT")?.let { java.io.File(it).appendText(out.toString()) }
+    }
+}
