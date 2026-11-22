@@ -102,7 +102,7 @@ class Checker(private val input: CoreInput) {
                 expression = decl
             }
         }
-        for (group in groups(lets)) inferGroup(group)
+        com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in groups(lets)) inferGroup(group) }
         var top: D? = null
         expression?.let { e ->
             annotationVars = HashMap()
@@ -112,7 +112,9 @@ class Checker(private val input: CoreInput) {
         }
         s.drain()
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
-        return Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top).module()
+        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") {
+            Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top).module()
+        }
     }
 
     // ---- declarations ----------------------------------------------------------

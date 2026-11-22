@@ -19,10 +19,29 @@ class Unsupported(val reason: String) : RuntimeException(reason, null, false, fa
 object CoreSwitch {
     enum class Mode { OLD, NEW, DIFF }
 
-    val mode: Mode = when (System.getenv("MEZZE_CORE")) {
+    private val asked: Mode = when (System.getenv("MEZZE_CORE")) {
         "new" -> Mode.NEW
         "diff" -> Mode.DIFF
         else -> Mode.OLD
+    }
+
+    /** One module's outcome, as [watching] hands it over: how it went, and each difference found. */
+    class Outcome(val path: String?, val fallback: String?, val differences: List<Difference>)
+
+    private class Watch(val mode: Mode, val seen: (Outcome) -> Unit)
+    private val watch = ThreadLocal<Watch?>()
+
+    val mode: Mode get() = watch.get()?.mode ?: asked
+
+    /** [body] run with [mode] on this thread, whatever the environment says; each module's outcome goes to [seen]. */
+    fun <T> watching(mode: Mode, seen: (Outcome) -> Unit, body: () -> T): T {
+        val before = watch.get()
+        watch.set(Watch(mode, seen))
+        try { return body() } finally { watch.set(before) }
+    }
+
+    private fun tell(path: String?, fallback: String?, differences: List<Difference> = emptyList()) {
+        watch.get()?.seen?.invoke(Outcome(path, fallback, differences))
     }
     private val dumpDir: String? = System.getenv("MEZZE_CORE_DUMP")
     private val verbose: Boolean = System.getenv("MEZZE_CORE_VERBOSE") != null
@@ -43,7 +62,7 @@ object CoreSwitch {
     val coreNanos = AtomicLong()
 
     init {
-        if (mode != Mode.OLD) Runtime.getRuntime().addShutdownHook(Thread { synchronized(this) { report() } })
+        if (asked != Mode.OLD) Runtime.getRuntime().addShutdownHook(Thread { synchronized(this) { report() } })
     }
 
     @Synchronized
@@ -51,12 +70,14 @@ object CoreSwitch {
         modules++
         fallbacks.merge(reason, 1, Int::plus)
         fallbackExample.putIfAbsent(reason, path ?: "?")
+        tell(path, reason)
         if (verbose) System.err.println("CORE fallback $path: $reason")
     }
 
     @Synchronized
     fun handledNew(path: String?) {
         modules++; handled++
+        tell(path, null)
         if (verbose) System.err.println("CORE new $path")
     }
 
@@ -76,6 +97,7 @@ object CoreSwitch {
         kinds.merge(kind, 1, Int::plus)
         kindModules.merge(kind, 1, Int::plus)
         kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "accepted", message))
+        tell(path, null, listOf(Difference(kind, path ?: "?", "accepted", message)))
         if (verbose) System.err.println("CORE diff $kind at $path: $message")
     }
 
@@ -89,6 +111,7 @@ object CoreSwitch {
             kinds.merge(kind, 1, Int::plus)
             kindModules.merge(kind, 1, Int::plus)
             kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "rejected: $why", "accepted"))
+            tell(path, null, listOf(Difference(kind, path ?: "?", "rejected: $why", "accepted")))
             if (verbose) System.err.println("CORE diff $kind at $path")
         }
     }
@@ -98,6 +121,7 @@ object CoreSwitch {
         modules++; handled++
         val d = TreeDiff(norm)
         d.modules(old, new)
+        tell(path, null, d.found)
         if (d.total == 0) identical++ else {
             differing++
             val seen = HashSet<String>()
@@ -122,8 +146,8 @@ object CoreSwitch {
     private fun report() {
         if (modules == 0) return
         val out = StringBuilder()
-        out.append("CORE ${mode.name.lowercase()}: $modules modules — $handled through the new core, ${fallbacks.values.sum()} fell back, $crashed crashed")
-        if (mode == Mode.DIFF) out.append("; of those through: $identical identical trees, $differing differing; old core rejected $oldRejected ($newOnlyAccepts accepted by the new one)")
+        out.append("CORE ${asked.name.lowercase()}: $modules modules — $handled through the new core, ${fallbacks.values.sum()} fell back, $crashed crashed")
+        if (asked == Mode.DIFF) out.append("; of those through: $identical identical trees, $differing differing; old core rejected $oldRejected ($newOnlyAccepts accepted by the new one)")
         out.append("; new core time ${coreNanos.get() / 1_000_000} ms\n")
         for ((reason, n) in fallbacks.entries.sortedByDescending { it.value }.take(60)) {
             out.append("  fallback $n× $reason   (e.g. ${fallbackExample[reason]})\n")
