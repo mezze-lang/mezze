@@ -57,7 +57,7 @@ data class CachedModule(
     fun toResult(typed: TypedModule): TypedModuleResult = toResult(lazyOf(typed to parsedModule))
 
     /** The result an importer reads, its body read from [body] when first asked for. */
-    fun toResult(body: Lazy<Pair<TypedModule?, ParsedModule?>>): TypedModuleResult = TypedModuleResult(
+    fun toResult(body: Lazy<Pair<TypedModule?, ParsedModule?>>, cutoff: Lazy<Cutoff?>? = null, reused: Boolean = false): TypedModuleResult = TypedModuleResult(
         modulePath = modulePath,
         exports = exports.associate { e ->
             e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash)
@@ -75,11 +75,13 @@ data class CachedModule(
         buildTimeSummary = buildTimeSummary,
         performerEffects = performerEffects,
         headers = headers,
+        cutoff = cutoff,
+        reusedByInterface = reused,
     )
 
     companion object {
         /** [result] to keep, or null when it has no typed module to keep. */
-        fun of(result: TypedModuleResult): CachedModule? {
+        fun of(result: TypedModuleResult, ops: InherentImplOps? = null): CachedModule? {
             val typed = result.typedModule ?: return null
             return CachedModule(
                 modulePath = result.modulePath,
@@ -94,7 +96,7 @@ data class CachedModule(
                 identity = result.identity,
                 loweredFunctions = result.loweredFunctions,
                 loweredPerformers = result.loweredPerformers.map { it.toList() },
-                inherentOps = harvestInherentImplOps(typed, result.exports),
+                inherentOps = ops ?: harvestInherentImplOps(typed, result.exports),
                 buildTimeSummary = result.buildTimeSummary,
                 performerEffects = result.performerEffects,
                 headers = result.declarationHeaders,

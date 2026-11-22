@@ -47,6 +47,8 @@ internal class StampRecord(
      */
     val uses: ByteArray? = null,
     val lookups: Lookups? = null,
+    /** Its declarations by symbol, with their identities (see [Module.declTable]). */
+    val decls: Map<String, Hash> = emptyMap(),
 ) {
     /** What a module that imports this one is stamped with, as one string. */
     val token: String get() = token(identity, surface)
@@ -83,13 +85,15 @@ internal class StampRecord(
                 d.writeInt(uses.size); d.write(uses)
                 writeLookups(d, lookups)
             }
+            d.writeInt(decls.size)
+            for ((sym, id) in decls) { d.writeUTF(sym); d.writeUTF(id.hex) }
         }
         return out.toByteArray()
     }
 
     companion object {
         /** Bump when the layout of [bytes] changes. */
-        const val FORMAT = 1
+        const val FORMAT = 2
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -118,7 +122,8 @@ internal class StampRecord(
                     uses = ByteArray(d.readInt()).also { d.readFully(it) }
                     lookups = readLookups(d)
                 }
-                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, surface, uses, lookups)
+                val decls = LinkedHashMap<String, Hash>().also { m -> repeat(d.readInt()) { m[d.readUTF()] = Hash(d.readUTF()) } }
+                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, surface, uses, lookups, decls)
             }
         } catch (_: Exception) {
             null

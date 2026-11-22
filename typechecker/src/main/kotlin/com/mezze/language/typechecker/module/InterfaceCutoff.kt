@@ -1,0 +1,515 @@
+package com.mezze.language.typechecker.module
+
+import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.hashing.HashScheme
+import com.mezze.language.parsedast.ParsedAbilityDecl
+import com.mezze.language.parsedast.ParsedDecl
+import com.mezze.language.parsedast.ParsedEffectDecl
+import com.mezze.language.parsedast.ParsedImplAbilityDecl
+import com.mezze.language.parsedast.ParsedLetDecl
+import com.mezze.language.parsedast.ParsedModule
+import com.mezze.language.parsedast.ParsedPerformerDecl
+import com.mezze.language.parsedast.ParsedPubUseDecl
+import com.mezze.language.parsedast.ParsedTopLevelExpr
+import com.mezze.language.parsedast.ParsedTypeAnnotation
+import com.mezze.language.parsedast.ParsedTypeDecl
+import com.mezze.language.parsedast.ParsedUseDecl
+import com.mezze.language.parsedast.Visibility
+import com.mezze.language.typedast.Hash
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.security.MessageDigest
+
+/*
+ * Early cutoff by interface.
+ *
+ * A declaration's identity covers what it references, transitively, so editing
+ * one body changes the identity of everything above it. What a module's CHECK
+ * reads of another module is less: the other module's interface — exported
+ * types, declarations' headers, impls and performers as written, the summaries
+ * it carries. A module whose own source is unchanged and whose imports'
+ * interfaces are unchanged checks the same way, up to the identities it names.
+ *
+ * So a checked module keeps a [CheckTrace]: its source hash, and for every
+ * project module in its import closure that module's [ModuleIface] as it was —
+ * the shape (everything but exported values' types) and the types of the
+ * exported values whose names its source mentions. While the trace holds, its
+ * result is taken; the identities it holds are re-pointed ([Repoint]) to what
+ * stamping gives them now. Identities are compared nowhere in the trace: an
+ * interface names a declaration whose identity can change without its
+ * interface changing (a `let`, an impl, a performer — all with bodies) by a
+ * symbol, never by its hash ([DeclSymbols]).
+ */
+
+/** A declaration's name for the cutoff: what stays the same when only what it references changes. */
+internal object DeclSymbols {
+    /**
+     * Every declaration of a stamped [tree], symbol -> identity, in order; each
+     * impl's and performer's operation hashes ([Hash.computeOpHash]) too.
+     */
+    fun of(tree: ParsedModule): Map<String, Hash> {
+        val out = LinkedHashMap<String, Hash>()
+        var lets = 0; var impls = 0; var exprs = 0
+        for (d in tree.decls) when (d) {
+            is ParsedLetDecl -> {
+                val n = lets++
+                val id = d.contentHash ?: continue
+                out.putIfAbsent(if (d.isSimpleBinding) "let:${d.variableName}" else "let#$n", id)
+            }
+            is ParsedTypeDecl -> d.contentHash?.let { out.putIfAbsent("type:${d.name}", it) }
+            is ParsedAbilityDecl -> d.contentHash?.let { out.putIfAbsent("ability:${d.name}", it) }
+            is ParsedEffectDecl -> d.contentHash?.let { out.putIfAbsent("effect:${d.name}", it) }
+            is ParsedPerformerDecl -> d.contentHash?.let { id ->
+                val s = "performer:${d.performerName}"
+                if (out.putIfAbsent(s, id) == null) for (op in d.operations) out.putIfAbsent("$s.op:${op.name}", Hash.computeOpHash(id, op.name))
+            }
+            is ParsedImplAbilityDecl -> {
+                val s = "impl#${impls++}"
+                val id = d.contentHash ?: continue
+                out[s] = id
+                for (op in d.operations) out.putIfAbsent("$s.op:${op.name}", Hash.computeOpHash(id, op.name))
+            }
+            is ParsedTopLevelExpr -> {
+                val n = exprs++
+                d.contentHash?.let { out["expr#$n"] = it }
+            }
+            is ParsedUseDecl, is ParsedPubUseDecl -> {}
+        }
+        return out
+    }
+
+    /**
+     * Whether a declaration of this symbol can change identity while nothing an
+     * importer reads of it does: it has a body. A type, ability or effect has
+     * none — its identity is a function of what it says, and is compared as is.
+     */
+    fun unstable(symbol: String): Boolean =
+        !(symbol.startsWith("type:") || symbol.startsWith("ability:") || symbol.startsWith("effect:"))
+}
+
+/** Unstable identities -> "module|symbol", over a module and its import closure: one map per module. */
+internal class Normalizer(private val parts: List<Map<String, String>>) {
+    fun name(hex: String): String? {
+        for (p in parts) p[hex]?.let { return it }
+        return null
+    }
+
+    fun norm(hex: String): String = name(hex) ?: hex
+
+    val isEmpty: Boolean get() = parts.all { it.isEmpty() }
+
+    companion object {
+        /** Each module's part, by its table (the object): the same for every module that imports it. */
+        private val parts = java.util.IdentityHashMap<Map<String, Hash>, Pair<String, Map<String, String>>>()
+
+        /** One module's part: its unstable declarations' identities, named. */
+        fun part(path: String, table: Map<String, Hash>): Map<String, String> {
+            synchronized(parts) { parts[table]?.takeIf { it.first == path }?.let { return it.second } }
+            val names = HashMap<String, String>()
+            for ((sym, id) in table) if (DeclSymbols.unstable(sym)) names[id.hex] = "$path|$sym"
+            synchronized(parts) {
+                if (parts.size > 4096) parts.clear()
+                parts[table] = path to names
+            }
+            return names
+        }
+    }
+}
+
+/**
+ * Canonical text of a serializable value, for hashing: source locations and
+ * comments left out, identities named through a [Normalizer], and type and row
+ * variables numbered by first appearance (a variable is its id — two of one
+ * name are still two).
+ */
+internal object Canon {
+    private val json = Json { allowStructuredMapKeys = true; encodeDefaults = true; classDiscriminator = "#k" }
+    private val dropped = setOf("loc", "leadingComments", "trailingComment", "docComment", "doc")
+    private val locKeys = setOf("file", "startLine", "startCol", "endLine", "endCol")
+    private val hexRun = Regex("^[0-9a-f]{32,}$")
+    private val rowName = Regex("^(userOpen_)?row\\d+$")
+
+    fun <T> of(serializer: KSerializer<T>, value: T, n: Normalizer): String {
+        val sb = StringBuilder()
+        walk(json.encodeToJsonElement(serializer, value), n, HashMap(), sb)
+        return sb.toString()
+    }
+
+    /**
+     * A type's canonical text, written directly (the serialized form, walked, was
+     * most of what keeping an interface cost): every field of every [MezzeType]
+     * case, sets sorted, maps in their order, variables as in [of].
+     */
+    fun type(t: MezzeType?, n: Normalizer): String =
+        if (t == null) "-" else StringBuilder().also { TypeText(n).type(t, it) }.toString()
+
+    fun constraint(c: MezzeType.FunctionAbilityConstraint, n: Normalizer): String =
+        StringBuilder().also { TypeText(n).constraint(c, it) }.toString()
+
+    private class TypeText(val n: Normalizer) {
+        val vars = HashMap<String, String>()
+
+        fun tv(v: com.mezze.language.ast.TypeVar, sb: StringBuilder) {
+            val cls = when {
+                v.name == com.mezze.language.ast.TypeVar.UNKNOWN_NAME || v.name == com.mezze.language.ast.TypeVar.FOREIGN_KIND_NAME -> v.name
+                v.name.startsWith("'") -> "'"
+                else -> ""
+            }
+            sb.append("TV(").append(vars.getOrPut(v.name + "/" + v.id) { cls + "#" + vars.size }).append(')')
+        }
+
+        fun row(r: com.mezze.language.ast.RowVar?, sb: StringBuilder) {
+            if (r == null) { sb.append("closed"); return }
+            sb.append("RV(").append(vars.getOrPut("row:" + r.name) { (if (r.isUserSpecified()) "u" else "r") + "#" + vars.size }).append(')')
+        }
+
+        fun ident(i: com.mezze.language.ast.TypeIdentity, sb: StringBuilder) {
+            when (i) {
+                is com.mezze.language.ast.TypeIdentity.Declared -> sb.append("D(").append(n.norm(i.hash.hex)).append(',').append(i.displayName).append(')')
+                is com.mezze.language.ast.TypeIdentity.Builtin -> sb.append("B(").append(i.name).append(')')
+                com.mezze.language.ast.TypeIdentity.Anonymous -> sb.append("A")
+            }
+        }
+
+        fun list(ts: List<MezzeType>, sb: StringBuilder) {
+            sb.append('[')
+            ts.forEachIndexed { i, t -> if (i > 0) sb.append(','); type(t, sb) }
+            sb.append(']')
+        }
+
+        fun constraint(c: MezzeType.FunctionAbilityConstraint, sb: StringBuilder) {
+            sb.append("C(").append(c.abilityName).append(',').append(c.abilityHash?.let { n.norm(it.hex) }).append(',')
+            list(c.typeArgs, sb)
+            for ((k, v) in c.associatedTypeBindings) { sb.append(',').append(k).append('='); type(v, sb) }
+            sb.append(')')
+        }
+
+        fun type(t: MezzeType, sb: StringBuilder) {
+            when (t) {
+                is MezzeType.IntType -> sb.append("Int")
+                is MezzeType.FloatType -> sb.append("Float")
+                is MezzeType.StringType -> sb.append("Str")
+                is MezzeType.FracType -> sb.append("Frac")
+                is MezzeType.CharType -> sb.append("Char")
+                is MezzeType.BytesType -> sb.append("Bytes")
+                is MezzeType.VarType -> tv(t.variable, sb)
+                is MezzeType.RecordType -> {
+                    sb.append("Rec{")
+                    for ((k, v) in t.fields) { sb.append(k).append(':'); type(v, sb); sb.append(';') }
+                    sb.append('|'); row(t.rowVar, sb); sb.append('|'); ident(t.identity, sb); list(t.typeArgs, sb); sb.append('}')
+                }
+                is MezzeType.VariantType -> {
+                    sb.append("Var{")
+                    for ((k, v) in t.constructors) { sb.append(k).append(':'); if (v == null) sb.append('-') else type(v, sb); sb.append(';') }
+                    sb.append('|'); row(t.rowVar, sb); sb.append('|'); list(t.typeArgs, sb); ident(t.identity, sb)
+                    sb.append('|').append(t.ascriptionWall).append('}')
+                }
+                is MezzeType.NewtypeType -> {
+                    sb.append("New{").append(t.name).append(',').append(t.constructor).append(',')
+                    type(t.wrappedType, sb); sb.append(','); ident(t.identity, sb); sb.append('}')
+                }
+                is MezzeType.TypeApplication -> {
+                    sb.append("App{").append(t.constructor).append(','); list(t.args, sb); sb.append(','); ident(t.identity, sb); sb.append('}')
+                }
+                is MezzeType.FunctionType -> {
+                    sb.append("Fn{"); type(t.paramType, sb); sb.append("->"); type(t.returnType, sb); sb.append('<')
+                    t.effects?.let { type(it, sb) } ?: sb.append("pure")
+                    sb.append(">with[")
+                    t.abilityConstraints.forEachIndexed { i, c -> if (i > 0) sb.append(','); constraint(c, sb) }
+                    sb.append("]}")
+                }
+                is MezzeType.EffectRow -> {
+                    sb.append("Row{").append(t.effects.sorted())
+                    sb.append(t.effectInstances.map { e ->
+                        StringBuilder().also { b ->
+                            b.append(e.name)
+                            for ((k, v) in e.associatedTypes) { b.append(',').append(k).append('='); type(v, b) }
+                        }.toString()
+                    }.sorted())
+                    sb.append(t.effectHashes.entries.map { it.key + "=" + n.norm(it.value.hex) }.sorted())
+                    sb.append('|'); row(t.rowVar, sb)
+                    sb.append('|').append(t.performed).append('|').append(t.caughtByAncestor.sorted()).append('|').append(t.declaredOnCallback).append('}')
+                }
+            }
+        }
+    }
+
+    private fun walk(e: JsonElement, n: Normalizer, vars: MutableMap<String, String>, sb: StringBuilder) {
+        when (e) {
+            is JsonNull -> sb.append("null")
+            is JsonPrimitive -> {
+                val c = e.content
+                if (e.isString && hexRun.matches(c)) sb.append('"').append(n.norm(c)).append('"')
+                else if (e.isString) sb.append('"').append(c.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
+                else sb.append(c)
+            }
+            is JsonArray -> {
+                sb.append('[')
+                e.forEachIndexed { i, x -> if (i > 0) sb.append(','); walk(x, n, vars, sb) }
+                sb.append(']')
+            }
+            is JsonObject -> {
+                if (e.keys == locKeys) { sb.append("L"); return }
+                // A type variable: {name, level, id}; its identity is its id.
+                if ("id" in e && "name" in e && e.keys.all { it == "id" || it == "name" || it == "level" }) {
+                    val name = (e["name"] as? JsonPrimitive)?.content ?: ""
+                    val key = name + "/" + (e["id"] as? JsonPrimitive)?.content
+                    // Its name only for what a name decides (a placeholder, a foreign
+                    // kind, a written `'` variable): a fresh one's number is noise.
+                    val cls = when {
+                        name == com.mezze.language.ast.TypeVar.UNKNOWN_NAME || name == com.mezze.language.ast.TypeVar.FOREIGN_KIND_NAME -> name
+                        name.startsWith("'") -> "'"
+                        else -> ""
+                    }
+                    sb.append("TV(").append(vars.getOrPut(key) { cls + "#" + vars.size }).append(')')
+                    return
+                }
+                // A row variable: {name}, named `row<n>` or `userOpen_row<n>`.
+                if (e.keys == setOf("name")) {
+                    val name = (e["name"] as? JsonPrimitive)?.content ?: ""
+                    if (rowName.matches(name)) {
+                        val key = "row:$name"
+                        sb.append("RV(").append(vars.getOrPut(key) { (if (name.startsWith("userOpen_")) "u" else "r") + "#" + vars.size }).append(')')
+                        return
+                    }
+                }
+                sb.append('{')
+                var first = true
+                for ((k, v) in e) {
+                    if (k in dropped) continue
+                    if (!first) sb.append(','); first = false
+                    sb.append(k).append(':')
+                    walk(v, n, vars, sb)
+                }
+                sb.append('}')
+            }
+        }
+    }
+
+    fun sha256(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * What a module that imports this one can observe of it at type-check time.
+ *
+ * [lets] holds each exported value's hash: its name, visibility, annotation as
+ * written, metadata, and its type — inferred and exported, ability constraints
+ * and effect row included, variables numbered by first appearance. [shape]
+ * covers everything else an importer reads (see [Interfaces.of]).
+ */
+@Serializable
+data class ModuleIface(val shape: String, val lets: Map<String, String>)
+
+/** See the file comment. [deps] is the project import closure, by path. */
+@Serializable
+data class CheckTrace(
+    val format: Int,
+    val compiler: String,
+    val scheme: Int,
+    val sourceHash: String,
+    val deps: List<Dep>,
+    /** Every unstable identity the module's interface holds, with the declaration it is. */
+    val repoint: List<Repoint>,
+) {
+    @Serializable
+    data class Dep(val path: String, val shape: String, val lets: List<Let>)
+
+    @Serializable
+    data class Let(val name: String, val hash: String)
+
+    @Serializable
+    data class Repoint(val hex: String, val module: String, val symbol: String)
+
+    /** The CHECK KEY: what the module's checking depends on, as one hash. */
+    val key: String get() = Canon.sha256(buildString {
+        append(format).append('|').append(compiler).append('|').append(scheme).append('|').append(sourceHash)
+        for (d in deps) {
+            append('\n').append(d.path).append(' ').append(d.shape)
+            for (l in d.lets) append(' ').append(l.name).append('=').append(l.hash)
+        }
+    })
+
+    companion object {
+        /** Bump when what a trace covers, or how an interface is hashed, changes. */
+        const val FORMAT = 1
+    }
+}
+
+/**
+ * What the cutoff keeps of a checked module: its interface for importers, and
+ * the trace its own reuse is decided by — null when it is reused only while
+ * its identity is unchanged (stamped with others, macro-expanded, or a
+ * frontend's file: inputs the trace does not follow).
+ */
+class Cutoff internal constructor(
+    val iface: ModuleIface,
+    val trace: CheckTrace?,
+    /** The module's [CachedModule] (no parsed tree), encoded: what is kept, and what a re-pointing rewrites. */
+    internal val cached: ByteArray,
+)
+
+internal object Interfaces {
+    private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+    /** The words of a module's source — every value name its check can look up is one of them. */
+    fun words(text: String): Set<String> = identifier.findAll(text).mapTo(HashSet()) { it.value }
+
+    /**
+     * The interface of a checked module: [result] and its resolved [tree].
+     *
+     * The shape covers, in order: the module's imports as written; every
+     * declaration — a type, ability or effect by identity (they have no bodies)
+     * with visibility and metadata; a performer or impl in full as written,
+     * bodies included (an importer reads their operations' parameter lists,
+     * `cont` uses and suspension payloads), locations and comments left out; a
+     * value by name and visibility; its export table (keys, kinds, names,
+     * visibility, identities, and every non-value export's type); the type
+     * context of its exported non-values; its inherent impls' operation types,
+     * effects and constraints; its build-time and performer summaries; and its
+     * type, ability and effect declarations as importers' registries read them.
+     */
+    fun of(result: TypedModuleResult, tree: ParsedModule, n: Normalizer, inherent: InherentImplOps? = null): ModuleIface {
+        val lines = ArrayList<String>()
+        val letNames = HashSet<String>()
+        val lets = LinkedHashMap<String, String>()
+        for (d in tree.decls) when (d) {
+            is ParsedLetDecl -> if (d.isSimpleBinding) {
+                letNames += d.variableName
+                lines += "let ${d.variableName} ${d.visibility}"
+                if (d.visibility == Visibility.PUBLIC) {
+                    val name = d.variableName
+                    lets[name] = Canon.sha256(listOf(
+                        name, d.visibility.name,
+                        d.typeAnnotation?.let { Canon.of(ParsedTypeAnnotation.serializer(), it, n) } ?: "-",
+                        d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-",
+                        result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${Canon.type(it.mezzeType, n)}" } ?: "-",
+                        Canon.type(result.typeContext[name], n),
+                    ).joinToString("\n"))
+                }
+            } else lines += "let-pattern ${d.visibility}"
+            is ParsedTypeDecl -> lines += "type ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
+            is ParsedAbilityDecl -> lines += "ability ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
+            is ParsedEffectDecl -> lines += "effect ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
+            is ParsedPerformerDecl, is ParsedImplAbilityDecl, is ParsedUseDecl, is ParsedPubUseDecl ->
+                lines += Canon.of(ParsedDecl.serializer(), d, n)
+            is ParsedTopLevelExpr -> lines += "expr"
+        }
+        for ((key, e) in result.exports.entries.sortedBy { it.key }) {
+            lines += "export $key ${e.name} ${e.type} ${e.originalName} ${e.visibility} ${n.norm(e.contentHash.hex)}" +
+                if (e.type == ExportedItemType.FUNCTION && e.originalName in letNames) "" else " " + Canon.type(e.mezzeType, n)
+            if (!(e.type == ExportedItemType.FUNCTION && e.originalName in letNames))
+                lines += "context ${e.originalName} " + Canon.type(result.typeContext[e.originalName], n)
+        }
+        val ops = inherent ?: result.inherentOps ?: result.typedModule?.let { harvestInherentImplOps(it, result.exports) }
+        if (ops != null) {
+            fun <V> table(tag: String, m: Map<Hash, Map<String, V>>, show: (V) -> String) {
+                for ((k, v) in m.entries.map { n.norm(it.key.hex) to it.value }.sortedBy { it.first })
+                    for ((op, t) in v.entries.sortedBy { it.key }) lines += "$tag $k $op ${show(t)}"
+            }
+            table("op-return", ops.returnTypes) { Canon.type(it, n) }
+            table("op-param", ops.paramTypes) { Canon.type(it, n) }
+            table("op-effects", ops.effects) { Canon.type(it, n) }
+            table("op-constraints", ops.constraints) { cs -> cs.joinToString(";") { Canon.constraint(it, n) } }
+        } else lines += "op-none"
+        result.buildTimeSummary?.let { s ->
+            lines += "comptime " + s.compileTime.map { n.norm(it.hex) }.sorted()
+            lines += "leaves " + s.leaves.map { n.norm(it.hex) }.sorted()
+            lines += "asking " + s.asking.map { n.norm(it.hex) }.sorted()
+        } ?: run { lines += "comptime-none" }
+        result.performerEffects?.let { s ->
+            lines += "effect-names " + s.effectNames.entries.map { n.norm(it.key.hex) + "=" + it.value }.sorted()
+            lines += "added " + s.added.entries.map { n.norm(it.key.hex) + "=" + it.value.sorted() }.sorted()
+            lines += "by-name " + s.byName.entries.map { it.key + "=" + it.value.sorted() }.sorted()
+        } ?: run { lines += "performer-effects-none" }
+        for (h in result.declarationHeaders) lines += "header " + Canon.of(ParsedDecl.serializer(), h, n)
+        return ModuleIface(Canon.sha256(lines.joinToString("\n")), lets)
+    }
+
+    private fun meta(d: ParsedDecl, n: Normalizer): String =
+        d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-"
+
+    private val hexRun = Regex("[0-9a-f]{32,}")
+
+    /**
+     * Each occurrence in [text] of a key of [known] — looked for in every window
+     * of a run of hex digits, since a neighbouring byte of an encoding may itself
+     * read as one: (start, key).
+     */
+    private fun occurrences(text: String, known: Map<String, *>): List<Pair<Int, String>> =
+        occurrences(text, known.keys.mapTo(HashSet()) { it.length }) { if (it in known) it else null }
+
+    private fun occurrences(text: String, known: (String) -> String?): List<Pair<Int, String>> =
+        occurrences(text, setOf(HASH_LENGTH)) { known(it) }
+
+    private fun occurrences(text: String, lengthSet: Set<Int>, known: (String) -> String?): List<Pair<Int, String>> {
+        val lengths = lengthSet.sortedDescending()
+        val out = ArrayList<Pair<Int, String>>()
+        for (m in hexRun.findAll(text)) {
+            var i = m.range.first
+            val end = m.range.last + 1
+            while (i < end) {
+                val hit = lengths.firstOrNull { l -> i + l <= end && known(text.substring(i, i + l)) != null }
+                if (hit != null) { out += i to text.substring(i, i + hit); i += hit } else i++
+            }
+        }
+        return out
+    }
+
+    /** The length of an identity's hex — every hash this scheme makes. */
+    private val HASH_LENGTH = com.mezze.language.ast.hashing.MezzeHashBuilder().buildHash().hex.length
+
+    /**
+     * The unstable identities in [bytes] (a module's interface as kept), each
+     * with the declaration [n] says it is: what to re-point when they change.
+     */
+    fun repoints(bytes: ByteArray, n: Normalizer): List<CheckTrace.Repoint> {
+        if (n.isEmpty) return emptyList()
+        val out = LinkedHashMap<String, CheckTrace.Repoint>()
+        for ((_, hex) in occurrences(String(bytes, Charsets.ISO_8859_1), n::name)) {
+            val name = n.name(hex)!!
+            out.getOrPut(hex) { CheckTrace.Repoint(hex, name.substringBefore('|'), name.substringAfter('|')) }
+        }
+        return out.values.toList()
+    }
+
+    /** [bytes] with every identity in [map] replaced by its new one — same length, so the encoding holds. */
+    fun replace(bytes: ByteArray, map: Map<String, String>): ByteArray {
+        if (map.isEmpty()) return bytes
+        require(map.all { (a, b) -> a.length == b.length }) { "internal: an identity re-pointed to one of another length" }
+        val text = String(bytes, Charsets.ISO_8859_1)
+        val sb = StringBuilder(text)
+        for ((at, hex) in occurrences(text, map)) sb.replace(at, at + hex.length, map.getValue(hex))
+        return sb.toString().toByteArray(Charsets.ISO_8859_1)
+    }
+
+    /** The interface blob as kept: the [CachedModule]'s encoding, then the cutoff's. */
+    fun envelope(cached: ByteArray, cutoff: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(out).use { d ->
+            d.writeInt(ENVELOPE); d.writeInt(cached.size); d.write(cached); d.writeInt(cutoff.size); d.write(cutoff)
+        }
+        return out.toByteArray()
+    }
+
+    /** The two parts of an [envelope]; null for anything else. */
+    fun open(bytes: ByteArray): Pair<ByteArray, ByteArray>? = try {
+        java.io.DataInputStream(java.io.ByteArrayInputStream(bytes)).use { d ->
+            if (d.readInt() != ENVELOPE) return null
+            val a = ByteArray(d.readInt()).also { d.readFully(it) }
+            val b = ByteArray(d.readInt()).also { d.readFully(it) }
+            a to b
+        }
+    } catch (_: Exception) { null }
+
+    private const val ENVELOPE = 0x4d5a4331
+
+    fun compilerMatches(t: CheckTrace, compiler: String): Boolean =
+        t.format == CheckTrace.FORMAT && t.compiler == compiler && t.scheme == HashScheme.VERSION
+}

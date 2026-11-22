@@ -22,5 +22,12 @@ object ResolverStats {
     /** The project modules type-checked (not read back from a cache), one entry per check. */
     val checked = ConcurrentLinkedQueue<String>()
 
-    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear() }
+    /**
+     * Project modules whose kept result was taken although their identity changed
+     * — by their check trace ([com.mezze.language.typechecker.module.CheckTrace]) —
+     * their identities re-pointed. One entry per reuse.
+     */
+    val reusedByInterface = ConcurrentLinkedQueue<String>()
+
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear() }
 }

@@ -113,4 +113,47 @@ class WarmCheckTest {
         assertEquals(0, healed, out3)
         assertEquals(body(out1), body(out3))
     }
+
+    @ParameterizedTest(name = "on {0} thread(s)")
+    @ValueSource(ints = [1, 4])
+    fun `a body edited below a chain is checked as cold, its importers reused by interface`(threads: Int) {
+        write("Mezze.toml", """
+            [package]
+            name = "warm"
+            version = "0.1.0"
+
+            [[app]]
+            name = "warm"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/base.mz", "pub let bump = { x: Int } -> x + 1")
+        write("src/low.mz", "use base\npub let lo = { x: Int } -> base::bump { x = x } + 10")
+        write("src/mid.mz", "use low\npub let mi = { x: Int } -> low::lo { x = x } + 100")
+        write("src/app.mz", """
+            use std::effects::log::{ Console, println }
+            use mid::{ mi }
+
+            let main = {} -> perform Console in println { msg = (mi { x = 1 }).to_str {} }
+        """)
+        val (first, out1) = mez(threads, "check")
+        assertEquals(0, first, out1)
+
+        // `low` and `mid` reference what changed: new identities, the same interface.
+        val base = project.resolve("src/base.mz")
+        base.writeText(base.readText().replace("x + 1", "x + 2"))
+        val (warmExit, warm) = mez(threads, "check")
+        val (coldExit, coldOut) = cold(threads)
+        assertEquals(0, warmExit, warm)
+        assertEquals(body(coldOut), body(warm), "warm says what cold says")
+        assertEquals(coldExit, warmExit)
+
+        // And a type change through the same chain is reported as cold reports it.
+        base.writeText(base.readText().replace("x + 2", "\"two\""))
+        val (brokenExit, broken) = mez(threads, "check")
+        val (coldBrokenExit, coldBroken) = cold(threads)
+        assertTrue(coldBrokenExit != 0, coldBroken)
+        assertEquals(body(coldBroken), body(broken))
+        assertEquals(coldBrokenExit, brokenExit)
+    }
 }

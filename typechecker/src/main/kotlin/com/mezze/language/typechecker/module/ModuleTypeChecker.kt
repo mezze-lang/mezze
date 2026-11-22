@@ -381,26 +381,229 @@ class ModuleTypeChecker(
      * cold.
      */
     private fun checkedBefore(module: LoadedModule): TypedModuleResult? {
-        getFromGlobalCache(world, module.modulePath)
-            ?.takeIf { cached ->
-                if (cached.identity != null) cached.identity == module.identity
+        getFromGlobalCache(world, module.modulePath)?.let { cached ->
+            val same = if (cached.identity != null) cached.identity == module.identity
                 // No fingerprint: only the precompiled stdlib, which never changes.
                 else ModulePathConventions.isStdlib(module.modulePath)
+            // Reused by its interface, its body never read: where IR is wanted it is
+            // checked anew — lowering reads bodies, and lowered code is keyed by identity.
+            val bodiless = cached.reusedByInterface && !cached.bodyRead && com.mezze.language.typechecker.Lowering.wanted()
+            if (same && !bodiless) return cached.takeIf { importsCheck(module) }
+            // Checked in this process under other identities: taken while its trace holds.
+            if (!same) cached.cutoff?.value?.let { cutoff ->
+                byInterface(module, cutoff, identityUnchanged = false, lowered = false) { null }?.let {
+                    putInGlobalCache(world, module.modulePath, it)
+                    return it
+                }
             }
-            ?.let { cached -> return cached.takeIf { importsCheck(module) } }
-        // Checked in an earlier run and unchanged since: read back, not checked.
-        // Only the default world — a speculative one (the editor's unsaved text)
-        // is never what was checked before.
-        // A kept module carries no IR (checking does not lower), so where IR is
-        // wanted — a macro's module, about to run — it is checked instead.
-        if (world == World.DEFAULT) CheckedModuleCache.load(module)
-            ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.loweredFunctions.isNotEmpty() }
-            ?.takeIf { importsCheck(module) }
-            ?.let { cached ->
-                putInGlobalCache(world, module.modulePath, cached)
-                return cached
+        }
+        // Checked in an earlier run: read back, not checked, while what it was
+        // checked against holds. Only the default world — a speculative one (the
+        // editor's unsaved text) is never what was checked before.
+        if (world == World.DEFAULT) CheckedModuleCache.read(module)?.let { stored ->
+            val identityUnchanged = stored.cached.identity == module.identity
+            val result = if (stored.cutoff.trace == null) {
+                // Its trace cannot speak for it: taken while its identity is unchanged.
+                // A kept module carries no IR (checking does not lower), so where IR is
+                // wanted — a macro's module, about to run — it is checked instead.
+                stored.takeIf { identityUnchanged }
+                    ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.cached.loweredFunctions.isNotEmpty() }
+                    ?.takeIf { importsCheck(module) }
+                    ?.result()
+            } else {
+                byInterface(module, stored.cutoff, identityUnchanged, stored.cached.loweredFunctions.isNotEmpty()) { stored.result() }
             }
+            result?.let {
+                putInGlobalCache(world, module.modulePath, it)
+                return it
+            }
+        }
         return null
+    }
+
+    /**
+     * [module]'s result kept in [cutoff], when its trace holds: its source is
+     * unchanged, and every project module it imports, transitively, is checked
+     * in this run and offers the interface it offered then. Its identities are
+     * then re-pointed to what stamping gives them now; when none moved, [asKept]
+     * is taken as it is. Null when it must be checked.
+     *
+     * Lowered code is keyed by identity: where IR is wanted, only a result whose
+     * identity is unchanged, that carries IR ([lowered]) and needs no
+     * re-pointing is taken.
+     */
+    private fun byInterface(
+        module: LoadedModule,
+        cutoff: Cutoff,
+        identityUnchanged: Boolean,
+        lowered: Boolean,
+        asKept: () -> TypedModuleResult?,
+    ): TypedModuleResult? {
+        val trace = cutoff.trace ?: return null
+        val lowering = com.mezze.language.typechecker.Lowering.wanted()
+        if (lowering && !(identityUnchanged && lowered)) return null
+        if (!traceHolds(trace, module, importsChecked = false)) return null
+        if (!importsCheck(module)) return null
+        if (!traceHolds(trace, module, importsChecked = true)) return null
+        val moved = repointing(trace) ?: return null
+        if (moved.isEmpty() && identityUnchanged) asKept()?.let { return it }
+        if (lowering) return null
+        val bytes = Interfaces.replace(cutoff.cached, moved)
+        val cached = CheckedModuleCache.decodeInterface(bytes) ?: return null
+        val trace2 = trace.copy(repoint = trace.repoint.map { r -> moved[r.hex]?.let { r.copy(hex = it) } ?: r })
+        val path = module.modulePath
+        com.mezze.language.typechecker.ResolverStats.reusedByInterface.add(path)
+        // Its body names the identities it was checked under, and some of what is
+        // derived from them: it is not re-pointed but checked again, if anything asks.
+        return cached.copy(identity = module.identity, loweredFunctions = emptyList(), loweredPerformers = emptyList())
+            .toResult(BodyCheckedAgain(path), lazyOf(Cutoff(cutoff.iface, trace2, bytes)), reused = true)
+    }
+
+    /**
+     * Whether [trace] holds now: written by this compiler, of this source, and
+     * every module of the import closure checked in this run with the interface
+     * it had — its shape, and the types of the values the module's source names.
+     * The closure is checked first (by [importsCheck]) for the latter half; a
+     * module that is not yet checked here does not hold.
+     */
+    private fun traceHolds(trace: CheckTrace, module: LoadedModule, importsChecked: Boolean): Boolean {
+        if (!Interfaces.compilerMatches(trace, ModuleResolver.compilerTag)) return false
+        if (trace.sourceHash != module.sourceHash?.hex) return false
+        val raw = ModuleResolver.peekFromCache(world, module.modulePath) ?: return false
+        if (!raw.keyable || raw.identity != module.identity) return false
+        val closure = closureOf(module.modulePath) ?: return false
+        if (closure != trace.deps.map { it.path }) return false
+        if (!importsChecked) return true
+        for (dep in trace.deps) {
+            val r = getFromGlobalCacheIfChecked(dep.path) ?: return false
+            val iface = r.cutoff?.value?.iface ?: return false
+            if (iface.shape != dep.shape) return false
+            for (l in dep.lets) if (iface.lets[l.name] != l.hash) return false
+        }
+        return true
+    }
+
+    /** [path] as checked in this world, under the identity stamping gives it now; null when it is not. */
+    private fun getFromGlobalCacheIfChecked(path: String): TypedModuleResult? {
+        val r = synchronized(caches(world).modulesLock) { caches(world).modules[path] } ?: return null
+        val raw = ModuleResolver.peekFromCache(world, path) ?: return null
+        return r.takeIf { it.identity != null && it.identity == raw.identity }
+    }
+
+    /** Each identity [trace] re-points that stamping now gives another one: old hex -> new hex. Null when one is gone. */
+    private fun repointing(trace: CheckTrace): Map<String, String>? {
+        val moved = HashMap<String, String>()
+        for (r in trace.repoint) {
+            val now = ModuleResolver.peekFromCache(world, r.module)?.declTable?.get(r.symbol) ?: return null
+            if (now.hex != r.hex) {
+                if (now.hex.length != r.hex.length) return null
+                moved[r.hex] = now.hex
+            }
+        }
+        return moved
+    }
+
+    /**
+     * The project modules [path] imports, transitively, sorted — as stamping
+     * resolved them ([com.mezze.language.typechecker.Module.stampedAgainst]), no
+     * tree read. Null when one is not known to the resolver.
+     */
+    private fun closureOf(path: String): List<String>? {
+        val seen = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        fun imports(p: String): Collection<String>? =
+            ModuleResolver.peekFromCache(world, p)?.stampedAgainst?.filterValues { it != null }?.keys
+        queue.addAll(imports(path) ?: return null)
+        while (queue.isNotEmpty()) {
+            val p = queue.removeFirst()
+            if (p == path || ModulePathConventions.isStdlib(p) || !seen.add(p)) continue
+            queue.addAll(imports(p) ?: return null)
+        }
+        return seen.sorted()
+    }
+
+    /**
+     * A reused module's body, checked again when first asked for ([checkAgainForBody]).
+     * Asked for while that module is being checked on this thread — lowering it
+     * reads every cached module's body, its own stale one among them — it is
+     * nothing, and kept as nothing by no one: the check in progress is the body.
+     */
+    private inner class BodyCheckedAgain(private val path: String) : Lazy<Pair<TypedModule?, ParsedModule?>> {
+        @Volatile private var body: Pair<TypedModule?, ParsedModule?>? = null
+        override val value: Pair<TypedModule?, ParsedModule?>
+            get() {
+                body?.let { return it }
+                if (isTypeChecking(world, path)) return null to null
+                synchronized(this) {
+                    body?.let { return it }
+                    return checkAgainForBody(path).also { body = it }
+                }
+            }
+        override fun isInitialized(): Boolean = body != null
+    }
+
+    /**
+     * The typed and parsed module of [path], for a result reused by its interface
+     * whose body something asks for: checked again, now, under the identities it
+     * has now — what a fresh check would give.
+     */
+    private fun checkAgainForBody(path: String): Pair<TypedModule?, ParsedModule?> {
+        val resolver = moduleResolver
+            ?: error("internal: $path was reused by its interface with no resolver to check its body again")
+        val loaded = (ModuleLoader(resolver).loadModule(path) as? ModuleLoadResult.Success)?.module
+            ?: error("internal: $path was reused by its interface but no longer loads")
+        return when (val r = checkNow(loaded, ModuleImportContext.empty()).first) {
+            is TypeChecker.TypeCheckResult.Success ->
+                r.typedModule?.copy(sourceIdentity = loaded.identity) to (r.resolvedParsedModule ?: loaded.parsedModule)
+            is TypeChecker.TypeCheckResult.Failure ->
+                error("internal: $path was reused by its interface but no longer checks: " + r.errors.joinToString { it.message ?: "" })
+        }
+    }
+
+    /**
+     * Its interface and trace, for a result just checked: what it was checked
+     * against is captured now — the results and declaration tables of its import
+     * closure, its source text — and worked out when first asked for.
+     */
+    private fun cutoffOf(module: LoadedModule, result: () -> TypedModuleResult, tree: ParsedModule): Lazy<Cutoff?> {
+        val path = module.modulePath
+        val raw = ModuleResolver.peekFromCache(world, path)
+        val closure = closureOf(path)
+        val tables = ArrayList<Pair<String, Map<String, com.mezze.language.typedast.Hash>>>()
+        raw?.declTable?.let { tables += path to it }
+        val deps = LinkedHashMap<String, TypedModuleResult?>()
+        for (p in closure.orEmpty()) {
+            ModuleResolver.peekFromCache(world, p)?.declTable?.let { tables += p to it }
+            deps[p] = getFromGlobalCacheIfChecked(p)
+        }
+        val text = moduleResolver?.sourceTextOf(path)
+        val compiler = ModuleResolver.compilerTag
+        val keyable = raw != null && raw.keyable && raw.identity == module.identity && closure != null && module.sourceHash != null
+        return lazy {
+            try {
+                val r = result()
+                val n = Normalizer(tables.map { (p, t) -> Normalizer.part(p, t) })
+                val ops = r.inherentOps ?: r.typedModule?.let { harvestInherentImplOps(it, r.exports) }
+                val iface = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-iface") { Interfaces.of(r, tree, n, ops) }
+                val cached = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-encode") { CheckedModuleCache.encodeInterface(r, ops) } ?: return@lazy null
+                val trace = if (!keyable) null else run {
+                    val words = text?.let(Interfaces::words)
+                    val traced = deps.map { (p, d) ->
+                        val di = d?.cutoff?.value?.iface ?: return@run null
+                        CheckTrace.Dep(p, di.shape, di.lets.filterKeys { words == null || it in words }
+                            .map { (k, v) -> CheckTrace.Let(k, v) }.sortedBy { it.name })
+                    }
+                    CheckTrace(CheckTrace.FORMAT, compiler, com.mezze.language.ast.hashing.HashScheme.VERSION,
+                        module.sourceHash!!.hex, traced, com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-repoints") { Interfaces.repoints(cached, n) })
+                }
+                Cutoff(iface, trace, cached)
+            } catch (e: Exception) {
+                com.mezze.language.typechecker.debug.DebugLogger.debug(com.mezze.language.typechecker.debug.DebugLogger.Category.TypeChecker) {
+                    "no interface for $path: ${e.javaClass.simpleName}: ${e.message}"
+                }
+                null
+            }
+        }
     }
 
     /**
@@ -489,23 +692,9 @@ class ModuleTypeChecker(
             return ModuleTypeCheckResult.Success(cached)
         }
 
-        if (isTypeChecking(world, module.modulePath)) {
-            val cycle = getTypeCheckingStack(world) + module.modulePath
-            throw ModuleError.CircularDependency(cycle)
-        }
-
-        startTypeChecking(world, module.modulePath)
-        if (!ModulePathConventions.isStdlib(module.modulePath)) com.mezze.language.typechecker.ResolverStats.checked.add(module.modulePath)
-
-        try {
-            val moduleContext = buildModuleContext(importContext)
-
-            val typeChecker = TypeChecker.withContext(moduleContext, strictTopLevel)
-            val modulePath = java.nio.file.Paths.get(module.filePath).parent ?: java.nio.file.Paths.get(".")
-            val parsedModule = module.parsedModule
-                ?: throw IllegalStateException("LoadedModule for '${module.modulePath}' has no parsedModule")
-            val result = typeChecker.checkParsedModule(parsedModule, modulePath, module.modulePath)
-
+        val (result, moduleContext) = checkNow(module, importContext)
+        val parsedModule = module.parsedModule!!
+        run {
             return when (result) {
                 is TypeChecker.TypeCheckResult.Success -> {
                     val typeContext = result.typeContext
@@ -518,7 +707,9 @@ class ModuleTypeChecker(
 
                     val resolvedModule = result.resolvedParsedModule ?: parsedModule
 
+                    var made: TypedModuleResult? = null
                     val typedModule = TypedModuleResult(
+                        cutoff = cutoffOf(module, { made!! }, resolvedModule),
                         modulePath = module.modulePath,
                         exports = updatedExports,
                         context = moduleContext,
@@ -534,6 +725,7 @@ class ModuleTypeChecker(
                         buildTimeSummary = result.buildTimeSummary,
                         performerEffects = result.performerEffects,
                     )
+                    made = typedModule
 
                     putInGlobalCache(world, module.modulePath, typedModule)
                     // Its imports checked, or it would not have.
@@ -559,6 +751,24 @@ class ModuleTypeChecker(
                     }
                 }
             }
+        }
+    }
+
+    /** Check [module] — no cache read or written — with [importContext]: the result, and the context it started from. */
+    private fun checkNow(module: LoadedModule, importContext: ModuleImportContext): Pair<TypeChecker.TypeCheckResult, TypingContext> {
+        if (isTypeChecking(world, module.modulePath)) {
+            val cycle = getTypeCheckingStack(world) + module.modulePath
+            throw ModuleError.CircularDependency(cycle)
+        }
+        startTypeChecking(world, module.modulePath)
+        if (!ModulePathConventions.isStdlib(module.modulePath)) com.mezze.language.typechecker.ResolverStats.checked.add(module.modulePath)
+        try {
+            val moduleContext = buildModuleContext(importContext)
+            val typeChecker = TypeChecker.withContext(moduleContext, strictTopLevel)
+            val modulePath = java.nio.file.Paths.get(module.filePath).parent ?: java.nio.file.Paths.get(".")
+            val parsedModule = module.parsedModule
+                ?: throw IllegalStateException("LoadedModule for '${module.modulePath}' has no parsedModule")
+            return typeChecker.checkParsedModule(parsedModule, modulePath, module.modulePath) to moduleContext
         } finally {
             finishTypeChecking(world, module.modulePath)
         }

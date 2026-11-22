@@ -134,6 +134,17 @@ data class Module(
      * the resolver holds one — what it hands out has been read ([ModuleResolver.getFromCache]).
      */
     val deferred: DeferredTree? = null,
+    /**
+     * Its declarations by symbol, with their identities ([com.mezze.language.typechecker.module.DeclSymbols]):
+     * what a checked result's identities are re-pointed through. Null for the stdlib's.
+     */
+    val declTable: Map<String, Hash>? = null,
+    /**
+     * Whether a check of it may be reused by interface ([com.mezze.language.typechecker.module.CheckTrace]):
+     * stamped alone, from its own text — not in an import cycle, not expanded by a
+     * macro, not a frontend's file. Otherwise only while its identity is unchanged.
+     */
+    val keyable: Boolean = false,
 ) {
     val name: String get() = path.fullPath
 
@@ -718,6 +729,9 @@ class ModuleResolver(
         fun lookupTypeDeclaration(typeName: String, world: World = World.DEFAULT): ParsedTypeDecl? {
             // In cache order, reading a restored module's tree only when the search reaches it.
             for ((path, raw) in snapshotUnread(world)) {
+                // A restored module whose declarations name no such type has none in
+                // its tree either: it is passed over without reading the tree.
+                if (raw.deferred != null && raw.declTable?.containsKey("type:$typeName") == false) continue
                 val module = if (raw.deferred == null) raw else materialize(world, path, raw)
                 val typeDecl = module.index.typeDeclarations[typeName]
                 if (typeDecl != null) {
@@ -1079,6 +1093,9 @@ class ModuleResolver(
         ).also { putInCache(world, modulePath, it) }
     }
 
+    /** [modulePath]'s text as this check reads it — the file, or this world's overlay; null when there is none. */
+    internal fun sourceTextOf(modulePath: String): String? = readSource(modulePath)?.text
+
     /** A module's text, wherever it comes from. */
     private class Source(val modulePath: String, val filePath: String, val text: String, val hash: Hash)
 
@@ -1235,6 +1252,8 @@ class ModuleResolver(
                     groupSources = r.groupSources.mapValues { Hash(it.value) },
                     stamp = StampInfo(r.surface, r.token),
                     deferred = DeferredTree(tree, closure),
+                    declTable = r.decls,
+                    keyable = r.groupSources.isEmpty() && r.lookups != null,
                 ))
                 memo[m] = true
                 ResolverStats.recordHits.add(m)
@@ -1539,6 +1558,9 @@ class ModuleResolver(
                 stampedAgainst = against.toMap(),
                 groupSources = sources - path,
                 stamp = StampInfo(surfaces[i], StampRecord.token(ModuleIdentity.fingerprint(module), surfaces[i])),
+                declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
+                keyable = members.size == 1 && path !in expandedHere &&
+                    raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
             ) }
             putInCache(world, path, built)
             stampedNow.add(path)
@@ -1556,6 +1578,7 @@ class ModuleResolver(
                     StoreSerialization.serializeParsedModule(ParsedModule(path, module.decls.filter { d -> d is ParsedUseDecl || d is ParsedPubUseDecl }))
                 },
                 lookups = recorder?.lookups(),
+                decls = built.declTable!!,
             ), module)
         }
     }

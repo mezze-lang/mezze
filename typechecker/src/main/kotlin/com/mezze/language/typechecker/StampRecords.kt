@@ -59,10 +59,10 @@ internal object StampRecords {
         pending.add(writers.submit {
             val bytes = record.bytes()
             val impls = ParsedModule(tree.path, tree.decls.filterIsInstance<ParsedImplAbilityDecl>())
-            store.value.putStampedModule(
-                modulePath, record.treeKey, bytes,
-                StoreSerialization.serializeParsedModule(tree), StoreSerialization.serializeParsedModule(impls),
-            )
+            val (treeBytes, implBytes) = PhaseTiming.phase(modulePath, "record-encode") {
+                StoreSerialization.serializeParsedModule(tree) to StoreSerialization.serializeParsedModule(impls)
+            }
+            PhaseTiming.phase(modulePath, "record-put") { store.value.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
         })
     }
 

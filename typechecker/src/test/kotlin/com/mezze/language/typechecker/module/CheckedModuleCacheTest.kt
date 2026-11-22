@@ -89,10 +89,10 @@ class CheckedModuleCacheTest {
             .associate { it.name to prettyPrintType(it.scheme.type) }
     }
 
-    /** The key lib is kept under: what it was last checked from. */
+    /** The key lib is kept under: the source it was last checked from (its trace says against what). */
     private fun key(): String {
         val lib = ModuleResolver(project).resolveModule("lib")
-        return "${lib.identity!!.hex}:${lib.sourceHash!!.hex}"
+        return "v2:${lib.sourceHash!!.hex}"
     }
 
     private fun lib(): TypedModuleResult =

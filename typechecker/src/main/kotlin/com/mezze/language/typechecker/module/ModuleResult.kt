@@ -265,6 +265,18 @@ class TypedModuleResult(
     val performerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary? = null,
     /** Its type, ability and effect declarations, when kept apart from its body. */
     headers: List<com.mezze.language.parsedast.ParsedDecl>? = null,
+    /**
+     * Its interface and check trace ([Cutoff]), worked out when first asked for:
+     * what decides whether a later check may reuse this one, and what a module
+     * importing it is reused by. Null where there is none (the stdlib, a module
+     * installed from a store).
+     */
+    val cutoff: Lazy<Cutoff?>? = null,
+    /**
+     * Taken by its trace although its identity changed ([Cutoff]): its body is
+     * checked again when something asks for it, and lowering checks it anew.
+     */
+    val reusedByInterface: Boolean = false,
 ) {
     /**
      * Its type, ability and effect declarations: what another module's registry
