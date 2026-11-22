@@ -32,6 +32,36 @@ object ParserTools {
         when (args[0]) {
             "bench" -> bench(load(args.drop(1)), System.getProperty("passes", "30").toInt())
             "cold" -> cold(args.drop(1))
+            "benchpar" -> benchPar(load(args.drop(1)))
+            "checkpar" -> {
+                // The parallel entry, forced on every input, must give the digest of the plain one.
+                val golden = File(args[1]).readLines().filter { it.isNotEmpty() }.associate {
+                    it.substringBefore('\t') to it.substringAfter('\t')
+                }
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+                val par = System.getProperty("par", "16").toInt()
+                val parser = MezzeParser()
+                var bad = 0
+                var n = 0
+                for (inp in withMutations(load(args.drop(2)))) {
+                    val d = try {
+                        "OK " + parser.parseParsedModuleParallel(inp.source, "f.mz", pool, par, 0).toString() + operatorMetadata()
+                    } catch (e: Throwable) { exn(e) }
+                    n++
+                    if (digestOf(d).substring(0, 24) != golden[inp.id]) { bad++; if (bad <= 20) println("DIFF ${inp.id}")
+                        if (bad <= 3 && System.getProperty("show") != null) {
+                            val seq = try { "OK " + parser.parseParsedModule(inp.source, "f.mz").toString() + operatorMetadata() } catch (e: Throwable) { exn(e) }
+                            var i = 0
+                            while (i < seq.length && i < d.length && seq[i] == d[i]) i++
+                            println("  seq: " + seq.substring(maxOf(0, i - 80), minOf(seq.length, i + 200)))
+                            println("  par: " + d.substring(maxOf(0, i - 80), minOf(d.length, i + 200)))
+                        }
+                    }
+                }
+                pool.shutdown()
+                println("checked $n inputs in parallel mode, $bad differ")
+                if (bad != 0) System.exit(1)
+            }
             "record" -> {
                 val out = File(args[1])
                 val lines = digests(withMutations(load(args.drop(2))))
@@ -170,6 +200,29 @@ object ParserTools {
             }
         }
         return out
+    }
+
+    private fun benchPar(all: List<Input>) {
+        val src = all.joinToString("\n") { it.source }
+        val lines = src.count { it == '\n' } + 1L
+        val parser = MezzeParser()
+        val minTokens = System.getProperty("minTokens", "20000").toInt()
+        val passes = System.getProperty("passes", "15").toInt()
+        val which = System.getProperty("threads", "1,2,4,8").split(",").map { it.toInt() }
+        for (th in which) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(th)
+            val times = LongArray(passes)
+            var first = 0L
+            for (p in 0 until passes) {
+                val t0 = System.nanoTime()
+                val m = if (th == 1) parser.parseParsedModule(src, "big.mz") else parser.parseParsedModuleParallel(src, "big.mz", pool, th, minTokens)
+                times[p] = System.nanoTime() - t0
+                if (p == 0) first = times[p]
+                if (m.decls.isEmpty()) println("empty")
+            }
+            pool.shutdown()
+            println("threads=$th lines=$lines first ${first / 1_000_000} ms, warm median ${times.sorted()[passes / 2] / 1_000_000} ms, best ${times.min() / 1_000_000} ms")
+        }
     }
 
     private fun bench(all: List<Input>, passes: Int) {

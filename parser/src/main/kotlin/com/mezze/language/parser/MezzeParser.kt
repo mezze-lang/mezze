@@ -57,7 +57,7 @@ internal class ParseSession {
     }
 
     /** Reset the anti-hang budget + nesting depth. Called by BOTH entry points. */
-    private fun initParseBudget(tokenCount: Int) {
+    internal fun initParseBudget(tokenCount: Int) {
         nestDepth = 0
         parseSteps = 0
         parseStepCeiling = maxOf(MIN_STEP_BUDGET, tokenCount.toLong() * STEPS_PER_TOKEN)
@@ -244,6 +244,122 @@ internal class ParseSession {
                     code = result.code, hints = result.hints,
                 )
             }
+        } finally {
+            currentSource = null
+            currentFile = null
+        }
+    }
+
+    /** The declarations of [from] until the one at token [to] (the end when -1), or null if that is not where they stop. */
+    internal class DeclRange(val decls: List<ParsedDecl>, val endBlock: AnnotationBlock)
+
+    /**
+     * Runs the top-level loop of [parsedModuleParser] over the tokens from [from], whose first
+     * declaration takes no annotations (the caller attaches them), until the loop would next read
+     * the token at [to]. Null when a declaration fails, or the loop does not arrive at [to].
+     */
+    internal fun parseDeclRange(buffer: TokenBuffer, from: Int, to: Int, source: String, file: String): DeclRange? {
+        currentSource = source
+        currentFile = file
+        initParseBudget(buffer.array.size)
+        try {
+            var stream = TokenStream(buffer, from)
+            val decls = ArrayList<ParsedDecl>()
+            var pending: AnnotationBlock? = null
+            while (true) {
+                val res = parsedTopLevelItem(stream)
+                if (res !is ParseResult.Success) return null
+                var decl = res.value
+                if (pending != null) decl = attachAnnotationsToDecl(decl, pending)
+                decls.add(decl)
+                val afterDecl = res.remaining
+                val nextToken = afterDecl.current()
+                stream = if (nextToken?.type == TokenType.COMMENT &&
+                    nextToken.line == getLastDeclLine(decl) &&
+                    !nextToken.text.startsWith("##")) {
+                    val text = nextToken.text
+                    val loc = Loc(file, nextToken.line, nextToken.column, nextToken.line, nextToken.column + text.length - 1)
+                    decls[decls.size - 1] = attachTrailingComment(decls.last(), ParsedComment(text, false, loc))
+                    afterDecl.advance()
+                } else afterDecl
+                val (next, between) = skipNewlinesCollectAnnotations(stream)
+                if (next.current()?.type == TokenType.EOF) {
+                    return if (to < 0) DeclRange(decls, between) else null
+                }
+                if (to >= 0 && next.position == to) return DeclRange(decls, between)
+                if (to >= 0 && next.position > to) return null
+                pending = between
+                stream = next
+            }
+        } catch (e: ParseException) {
+            return null
+        } catch (e: StackOverflowError) {
+            return null
+        } finally {
+            currentSource = null
+            currentFile = null
+        }
+    }
+
+    /**
+     * [parseParsedModule] with the declarations parsed on [executor] in at most [parallelism] runs.
+     * Each run starts at a declaration keyword in column 1 and the sequential loop is checked to
+     * arrive exactly there; on any mismatch, error or lexer error the whole file is parsed
+     * sequentially, so the result and every error are those of [parseParsedModule].
+     */
+    fun parseParsedModuleParallel(
+        source: String,
+        file: String,
+        executor: java.util.concurrent.Executor,
+        parallelism: Int,
+        minTokens: Int,
+    ): ParsedModule {
+        val sequential = { ParseSession().parseParsedModule(source, file) }
+        if (CorpusCapture.enabled || parallelism < 2) return sequential()
+        val tokens = Lexer(source).tokenize()
+        if (tokens.size < minTokens || tokens.any { it.type == TokenType.ERROR }) return sequential()
+        val buffer = TokenBuffer(tokens)
+        buffer.closingBrace(0)
+        currentSource = source
+        currentFile = file
+        initParseBudget(tokens.size)
+        SyntaxMetadata.clear()
+        try {
+            val (start, leadingBlock) = skipNewlinesCollectAnnotations(TokenStream(buffer, 0))
+            if (start.current()?.type == TokenType.EOF) return sequential()
+            // Split points: declaration keywords in column 1 that start a line, spread over the tokens.
+            val starts = ArrayList<Int>()
+            starts.add(start.position)
+            val target = (tokens.size - start.position) / parallelism + 1
+            for (i in start.position + 1 until tokens.size) {
+                val t = tokens[i]
+                if (t.column == 1 && i - starts.last() >= target && tokens[i - 1].type == TokenType.NEWLINE &&
+                    (t.type == TokenType.LET || t.type == TokenType.TYPE || t.type == TokenType.NEWTYPE ||
+                        t.type == TokenType.EFFECT || t.type == TokenType.IMPL || t.type == TokenType.ABILITY ||
+                        t.type == TokenType.USE || t.type == TokenType.PUB)
+                ) starts.add(i)
+            }
+            if (starts.size < 2) return sequential()
+            val futures = starts.indices.map { k ->
+                val to = if (k + 1 < starts.size) starts[k + 1] else -1
+                java.util.concurrent.CompletableFuture.supplyAsync({
+                    ParseSession().parseDeclRange(buffer, starts[k], to, source, file)
+                }, executor)
+            }
+            val ranges = futures.map { it.join() ?: return sequential() }
+            val decls = ArrayList<ParsedDecl>()
+            var block = leadingBlock
+            for (r in ranges) {
+                val ds = r.decls.toMutableList()
+                ds[0] = attachAnnotationsToDecl(ds[0], block)
+                decls.addAll(ds)
+                block = r.endBlock
+            }
+            return resolveParsedImplDeclarations(
+                ParsedModule(file, decls, block.regularComments, moduleDocOf(leadingBlock, decls.firstOrNull()))
+            )
+        } catch (e: ParseException) {
+            return sequential()
         } finally {
             currentSource = null
             currentFile = null
@@ -574,9 +690,9 @@ internal class ParseSession {
         )
     }
 
-    private fun getLastDeclLine(decl: ParsedDecl): Int = decl.loc.endLine
+    internal fun getLastDeclLine(decl: ParsedDecl): Int = decl.loc.endLine
 
-    private fun attachAnnotationsToDecl(decl: ParsedDecl, block: AnnotationBlock): ParsedDecl {
+    internal fun attachAnnotationsToDecl(decl: ParsedDecl, block: AnnotationBlock): ParsedDecl {
         val (comments, doc, meta) = block
         if (comments.isEmpty() && doc == null && meta == null) return decl
         return when (decl) {
@@ -592,7 +708,7 @@ internal class ParseSession {
         }
     }
 
-    private fun attachTrailingComment(decl: ParsedDecl, comment: ParsedComment): ParsedDecl {
+    internal fun attachTrailingComment(decl: ParsedDecl, comment: ParsedComment): ParsedDecl {
         return when (decl) {
             is ParsedLetDecl -> decl.copy(trailingComment = comment)
             is ParsedTypeDecl -> decl.copy(trailingComment = comment)
@@ -616,7 +732,7 @@ internal class ParseSession {
     private lateinit var parsedUseDeclaration: Parser<ParsedDecl>
     private lateinit var parsedLetDeclaration: Parser<ParsedDecl>
     private lateinit var parsedTopLevelExpression: Parser<ParsedDecl>
-    private lateinit var parsedTopLevelItem: Parser<ParsedDecl>
+    internal lateinit var parsedTopLevelItem: Parser<ParsedDecl>
 
 
     init {
@@ -696,7 +812,19 @@ internal class ParseSession {
                 }
             }
 
-            val declResult = Parsers.oneOf(
+            // Each declaration keyword starts one alternative, tried alone first: a success or a
+            // fatal failure is what the whole alternation would give, anything else re-runs it.
+            val declParser: Parser<ParsedDecl>? = when (streamAfterPubSkipNl.current()?.type) {
+                TokenType.EFFECT -> { s -> parseEffectDeclaration(s) }
+                TokenType.TYPE -> { s -> parseTypeDeclaration(s, visibility) }
+                TokenType.NEWTYPE -> { s -> parseNewtypeDeclaration(s, visibility) }
+                TokenType.ABILITY -> { s -> parseAbilityDeclaration(s) }
+                TokenType.USE -> { s -> parseUseDeclaration(s, visibility) }
+                TokenType.LET -> { s -> parseLetBindingWithVisibility(s, visibility) }
+                else -> null
+            }
+            val fast = declParser?.invoke(streamAfterPubSkipNl)
+            val declResult = if (fast is ParseResult.Success || (fast is ParseResult.Failure && fast.isFatal)) fast else Parsers.oneOf(
                 { s -> parseEffectDeclaration(s) },
                 { s -> parseTypeDeclaration(s, visibility) },
                 { s -> parseNewtypeDeclaration(s, visibility) },
@@ -783,7 +911,7 @@ internal class ParseSession {
      * that item: the first `##` run, when it does not document the item — set
      * apart by a blank line, or followed by a `use`.
      */
-    private fun moduleDocOf(leading: AnnotationBlock, firstDecl: ParsedDecl?): String? =
+    internal fun moduleDocOf(leading: AnnotationBlock, firstDecl: ParsedDecl?): String? =
         leading.firstDetachedDoc
             ?: leading.docComment?.takeIf { firstDecl is ParsedUseDecl || firstDecl is ParsedPubUseDecl }
 
@@ -1347,4 +1475,19 @@ class MezzeParser {
 
     fun parseWithRecovery(source: String, file: String? = null): ParseResultWithRecovery =
         ParseSession().parseWithRecovery(source, file)
+
+    /**
+     * [parseParsedModule] with the top-level declarations of a large file parsed on [executor],
+     * in at most [parallelism] runs. The result is the one [parseParsedModule] gives, and any
+     * error is that call's error: a file the split cannot prove identical, or that has any
+     * error, is parsed sequentially. Files under [minTokens] tokens are parsed sequentially.
+     * Do not call this from a thread of [executor] when its threads are all busy.
+     */
+    fun parseParsedModuleParallel(
+        source: String,
+        file: String = "<unknown>",
+        executor: java.util.concurrent.Executor,
+        parallelism: Int,
+        minTokens: Int = 20_000,
+    ): ParsedModule = ParseSession().parseParsedModuleParallel(source, file, executor, parallelism, minTokens)
 }

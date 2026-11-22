@@ -73,7 +73,7 @@ class TokenBuffer(val list: List<Token>) {
     }
 }
 
-class TokenStream private constructor(
+class TokenStream(
     val buffer: TokenBuffer,
     val position: Int,
 ) {
