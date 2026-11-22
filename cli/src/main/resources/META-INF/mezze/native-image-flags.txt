@@ -140,6 +140,9 @@ com.mezze.language.typechecker.DeferredMap
 com.mezze.language.typechecker.DeferredList
 com.mezze.language.typechecker.SnapshotCore
 com.mezze.language.typechecker.SnapshotModuleEntry
+# A module entry's serializer holds the serializers of what the entry holds.
+com.mezze.language.typechecker.comptime.BuildTimeSummary$$serializer
+com.mezze.language.typechecker.context.ImportedPerformerEffects$Summary$$serializer
 com.mezze.language.typechecker.StdlibIdentityTable
 com.mezze.language.typechecker.module
 
