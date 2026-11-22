@@ -811,6 +811,7 @@ class ModuleResolver(
     }
 
     private fun parse(src: Source): ParsedModule = try {
+        if (!ModulePathConventions.isStdlib(src.modulePath)) ResolverStats.parsed.add(src.modulePath)
         // A file a frontend reads is one call to it; the expander does the rest.
         frontends.forFile(src.filePath)?.let { com.mezze.language.typechecker.macro.Frontends.module(src.filePath, src.text, it) }
             // Never the stdlib: what the store holds for it is the type checker's
@@ -970,6 +971,9 @@ class ModuleResolver(
             if (wanted.isEmpty()) return
             // A module that does not parse is reported where the pass meets it.
             fun parseOne(dep: String, via: ModuleResolver): Raw? {
+                // Already parsed by an earlier prefetch (the entry's, which this
+                // pass then repeated for every module it had reached).
+                prefetched.remove(dep)?.let { return it }
                 val src = via.readSource(dep) ?: return null
                 val module = try { PhaseTiming.phase(dep, "parse") { via.parse(src) } } catch (_: ModuleError.ParseError) { return null }
                 return Raw(src, module, via.resolverFor(src.filePath))

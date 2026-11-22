@@ -1,0 +1,23 @@
+package com.mezze.language.typechecker
+
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * What the resolver did, counted, for PROJECT modules (never the stdlib): tests
+ * ask for work NOT done, which a timing cannot say. Never read by the compiler.
+ */
+object ResolverStats {
+    /** The modules parsed (or decoded from a store) from source text, one entry per parse. */
+    val parsed = ConcurrentLinkedQueue<String>()
+    /** The modules stamped, one entry per stamping. */
+    val stamped = ConcurrentLinkedQueue<String>()
+    /** Declarations given an identity by stamping. */
+    val stampedDecls = AtomicInteger()
+    /** Modules put in the cache from a stamp record, neither parsed nor stamped. */
+    val recordHits = ConcurrentLinkedQueue<String>()
+    /** Modules whose tree was then read from the store, because something needed it. */
+    val treesRead = ConcurrentLinkedQueue<String>()
+
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear() }
+}
