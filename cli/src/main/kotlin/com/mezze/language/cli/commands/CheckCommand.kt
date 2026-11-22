@@ -260,6 +260,18 @@ class CheckCommand {
         // `mez check` works from any subdirectory and the .mez/ store lands at the
         // root (see ProjectRoot). Falls back to cwd only for the no-project error.
         val root = ProjectRoot.discover(currentDir) ?: currentDir
+        // `check` checks: it indexes nothing (that is `mez index`), and opens the
+        // project store only to keep what it derives across runs — macro
+        // expansions, checked modules — the first time it reads or keeps one.
+        // Opening it (SQLite, the native library, schema checks) costs more than
+        // checking a small module, so a check that keeps nothing never does.
+        val cacheStore = lazy { ProjectStore.openInMemory(root) }
+        // A project that was checked before has a store, and this check will read it: open it beside
+        // reading the manifest, not after. (Whoever needs it first waits for the one opening.)
+        if (com.mezze.language.store.ProjectLayout.storeDir(root).exists()) {
+            Thread({ try { cacheStore.value } catch (_: Throwable) { /* whoever asks for it meets it again, and says */ } }, "store-open")
+                .also { it.isDaemon = true; it.start() }
+        }
         val mezzeToml = File(root, "Mezze.toml")
         if (!mezzeToml.exists()) {
             bail("No Mezze.toml in ${currentDir.absolutePath} or any parent. " +
@@ -289,16 +301,10 @@ class CheckCommand {
         }
 
         val source = appFile.readText()
-        // `check` checks: it indexes nothing (that is `mez index`), and opens the
-        // project store only to keep what it derives across runs — macro
-        // expansions, checked modules — the first time it reads or keeps one.
-        // Opening it (SQLite, the native library, schema checks) costs more than
-        // checking a small module, so a check that keeps nothing never does.
         // Project modules that do not import each other are checked at once.
         // MEZZE_CHECK_THREADS=1 checks them one at a time.
         com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
             System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
-        val cacheStore = lazy { ProjectStore.openInMemory(root) }
         com.mezze.language.typechecker.ModuleResolver.cacheStore = cacheStore
         com.mezze.language.typechecker.ModuleResolver.compilerTag = ProjectStore.binaryIdentity
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
@@ -313,6 +319,22 @@ class CheckCommand {
         // where a check has kept something before — a one-file program has no
         // store, and checks faster than opening one.
         val manifestText = mezzeToml.readText()
+        // A check that is not replayed reads the precompiled stdlib, and has it arriving while the rest of
+        // start-up runs. Where a source was written since the store was, a replay is not to be had: start
+        // that now, beside opening the store. Where none was, start it only if the replay then fails — a
+        // replay that hits is faster without it. A guess about timing only: the replay decides by content.
+        var preloaded = false
+        fun preload() {
+            if (!preloaded) {
+                com.mezze.language.typechecker.StdlibSnapshotPreload.start()
+                CheckWarmup.start()
+            }
+            preloaded = true
+        }
+        // Checking needs types, not IR: lowering is for build and dev. (Set before anything checks, the warm-up included.)
+        com.mezze.language.typechecker.Lowering.enabled = false
+        val storeWritten = com.mezze.language.codebase.SQLiteMezzeStore.resolveSrcFile(root).lastModified()
+        if (jsonMode || storeWritten == 0L || CheckReplay.touchedSince(root, storeWritten)) preload()
         if (!jsonMode && com.mezze.language.store.ProjectLayout.storeDir(root).exists()) {
             val replayStart = System.nanoTime()
             CheckReplay.replay(cacheStore.value, root, appConfig.name, quiet, manifestText)?.let { output ->
@@ -322,9 +344,7 @@ class CheckCommand {
                 return
             }
         }
-        // Not replayed, so this check will read the precompiled stdlib: have its index and core
-        // arriving while the rest of start-up (parsing, the cache) runs.
-        com.mezze.language.typechecker.StdlibSnapshotPreload.start()
+        preload()
         /** What a passing check printed, kept for [CheckReplay] where there is a store. */
         fun remember(output: String) {
             if (!cacheStore.isInitialized()) return
@@ -351,7 +371,6 @@ class CheckCommand {
             // Run via the result-returning lower-level API so we can show
             // ALL collected errors (#218), not just the first one — sibling
             // declarations with independent failures used to be hidden.
-            com.mezze.language.typechecker.Lowering.enabled = false
             val rawResult = com.mezze.language.typechecker.PhaseTiming.phase("app", "check-total") {
                 typeChecker.checkParsedModule(ast, root.toPath(), enablePrelude = true)
             }

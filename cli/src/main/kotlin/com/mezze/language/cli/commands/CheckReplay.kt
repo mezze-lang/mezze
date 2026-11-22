@@ -29,12 +29,18 @@ internal object CheckReplay {
         if (lines[0] != ProjectStore.binaryIdentity) return null
         if (lines[1] != sha256(manifest)) return null
         if (lines[2] != listing(root)) return null
-        for (line in lines.drop(3)) {
+        // Every file read and hashed at once: a project is many small files, and one after another they were most of the replay.
+        val unchanged = lines.drop(3).parallelStream().allMatch { line ->
             val tab = line.indexOf('\t')
-            if (tab < 0) return null
+            if (tab < 0) return@allMatch false
             val file = File(line.substring(tab + 1)).let { if (it.isAbsolute) it else File(root, it.path) }
-            if (!file.isFile || sha256(Files.readString(file.toPath())) != line.substring(0, tab)) return null
+            try {
+                file.isFile && sha256(Files.readString(file.toPath())) == line.substring(0, tab)
+            } catch (_: java.io.IOException) {
+                false   // unreadable now: the check runs, and says why
+            }
         }
+        if (!unchanged) return null
         return record.substring(split + OUTPUT.length + 2)
     }
 
@@ -54,27 +60,39 @@ internal object CheckReplay {
             appendLine(ProjectStore.binaryIdentity)
             appendLine(sha256(manifest))
             appendLine(listing(root))
-            for (f in files.map { it.absoluteFile }.distinct().sortedBy { it.path }) {
+            // Hashed at once, as a replay compares them.
+            val sorted = files.map { it.absoluteFile }.distinct().sortedBy { it.path }
+            val hashes = sorted.parallelStream().map { sha256(Files.readString(it.toPath())) }.toList()
+            for ((f, hash) in sorted.zip(hashes)) {
                 val recorded = if (f.startsWith(rootAbs)) f.relativeTo(rootAbs).path else f.path
-                appendLine("${sha256(Files.readString(f.toPath()))}\t$recorded")
+                appendLine("$hash\t$recorded")
             }
             append(OUTPUT).append('\n').append(output)
         }
         store.setMetadata(key(app, quiet), text)
     }
 
+    /** Whether a manifest or source file of the project was written after [since] (a time in epoch milliseconds). */
+    fun touchedSince(root: File, since: Long): Boolean = walk(root).any { it.lastModified() > since }
+
     private fun key(app: String, quiet: Boolean) = "$KEY$app:${if (quiet) "quiet" else "text"}"
 
     /** Every `.mz` file the project has, as one hash. */
     private fun listing(root: File): String {
-        val skip = setOf(".mez", ".git", "build", "node_modules", "target")
-        val names = root.walkTopDown()
-            .onEnter { it == root || it.name !in skip }
-            .filter { it.isFile && it.name.endsWith(".mz") }
+        val names = walk(root)
+            .filter { it.name.endsWith(".mz") }
             .map { it.relativeTo(root).path }
             .sorted()
             .joinToString("\n")
         return sha256(names)
+    }
+
+    /** The project's `.mz` files and manifest. */
+    private fun walk(root: File): Sequence<File> {
+        val skip = setOf(".mez", ".git", "build", "node_modules", "target")
+        return root.walkTopDown()
+            .onEnter { it == root || it.name !in skip }
+            .filter { it.isFile && (it.name.endsWith(".mz") || it.name == "Mezze.toml") }
     }
 
     private fun sha256(text: String): String =

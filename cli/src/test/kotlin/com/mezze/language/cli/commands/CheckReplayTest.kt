@@ -76,6 +76,39 @@ class CheckReplayTest {
         assertNotEquals(0, third, "a changed module is checked, not replayed: $out3")
     }
 
+    @Test
+    fun `one changed file among many is checked, not replayed`() {
+        write("Mezze.toml", """
+            [package]
+            name = "replay"
+            version = "0.1.0"
+
+            [[app]]
+            name = "replay"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        // Many files, as a project has: they are read and compared together, and one that differs must still refuse the replay.
+        val libs = (1..24).map { "lib$it" }
+        for (l in libs) write("src/$l.mz", "pub let f = { n: Int } -> n + ${libs.indexOf(l)}")
+        write("src/app.mz", libs.joinToString("\n") { "use $it" } + "\nlet a = lib1::f { n = 1 }\nlet main = {} -> {}")
+        val (first, out1) = mez("check")
+        assertEquals(0, first, out1)
+        val (second, out2) = mez("check")
+        assertEquals(body(out1), body(out2), "the replay prints what the check printed")
+
+        for (changed in listOf("lib1", "lib13", "lib24")) {
+            val file = project.resolve("src/$changed.mz")
+            val before = java.nio.file.Files.readString(file)
+            write("src/$changed.mz", "pub let f = { n: Int } -> n * \"two\"")
+            val (code, out) = mez("check")
+            assertNotEquals(0, code, "a changed $changed is checked, not replayed: $out")
+            file.writeText(before)
+            val (healed, outH) = mez("check")
+            assertEquals(0, healed, outH)
+        }
+    }
+
     /**
      * The record travels with `.mez`. It used to list the files it read by
      * ABSOLUTE path, so a copy of the project re-verified the ORIGINAL's files —
