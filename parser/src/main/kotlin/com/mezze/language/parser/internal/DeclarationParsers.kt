@@ -16,7 +16,7 @@ import com.mezze.language.parser.internal.lib.*
  * The rest of Mezze's newline-insensitivity (wrapping expressions, `=` on the
  * next line) is untouched — this only forbids the keyword↔name gap.
  */
-internal fun MezzeParser.declNameOnNewLineFailure(
+internal fun ParseSession.declNameOnNewLineFailure(
     keyword: String,
     keywordRemaining: TokenStream,
 ): ParseResult.Failure? {
@@ -28,7 +28,7 @@ internal fun MezzeParser.declNameOnNewLineFailure(
     )
 }
 
-internal fun <T> MezzeParser.parseCommaSeparatedOps(
+internal fun <T> ParseSession.parseCommaSeparatedOps(
     stream: TokenStream,
     opParser: Parser<T>,
     missingCommaMessage: String,
@@ -92,12 +92,12 @@ internal fun <T> MezzeParser.parseCommaSeparatedOps(
     return ParseResult.Success(Pair(operations, currentStream), currentStream)
 }
 
-internal fun MezzeParser.parseLetBinding(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseLetBinding(stream: TokenStream): ParseResult<ParsedDecl> {
     return parseLetBindingWithVisibility(stream, Visibility.PRIVATE)
 }
 
 
-internal fun MezzeParser.parseLetBindingWithVisibility(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseLetBindingWithVisibility(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
         //    or: let <pattern> = <expression>
         // Where <pattern> can be:
         //   - identifier (simple binding): let x = ...
@@ -186,7 +186,7 @@ internal fun MezzeParser.parseLetBindingWithVisibility(stream: TokenStream, visi
     // Parser for irrefutable patterns in let bindings
     // Supports: variable, wildcard, record pattern (with nested irrefutable patterns)
 
-internal fun MezzeParser.parseConstrainedLambda(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseConstrainedLambda(stream: TokenStream): ParseResult<ParsedDecl> {
         // Only try if we see a { (record type parameter)
         if (stream.current()?.type != TokenType.LBRACE) {
             return stream.failure("Not a constrained lambda")
@@ -244,7 +244,7 @@ internal fun MezzeParser.parseConstrainedLambda(stream: TokenStream): ParseResul
     }
 
 
-internal fun MezzeParser.parseEffectDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseEffectDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
         val effectToken = tok(TokenType.EFFECT)(stream)
         return when (effectToken) {
             is ParseResult.Success -> {
@@ -382,7 +382,7 @@ internal fun MezzeParser.parseEffectDeclaration(stream: TokenStream): ParseResul
         }
     }
 
-internal val MezzeParser.effectOperationParser: Parser<ParsedEffectOp> get() = { stream ->
+internal val ParseSession.effectOperationParser: Parser<ParsedEffectOp> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {
@@ -441,7 +441,7 @@ internal val MezzeParser.effectOperationParser: Parser<ParsedEffectOp> get() = {
     }
 
 
-internal fun MezzeParser.parseTypeDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseTypeDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
         val typeToken = tok(TokenType.TYPE)(stream)
         return when (typeToken) {
             is ParseResult.Success -> {
@@ -502,7 +502,7 @@ internal fun MezzeParser.parseTypeDeclaration(stream: TokenStream, visibility: V
         }
     }
 
-internal fun MezzeParser.parseNewtypeDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseNewtypeDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
         val newtypeToken = tok(TokenType.NEWTYPE)(stream)
         return when (newtypeToken) {
             is ParseResult.Success -> {
@@ -599,7 +599,7 @@ internal fun MezzeParser.parseNewtypeDeclaration(stream: TokenStream, visibility
         }
     }
 
-internal val MezzeParser.typeDefinitionParser: Parser<ParsedTypeDef> get() = { stream ->
+internal val ParseSession.typeDefinitionParser: Parser<ParsedTypeDef> get() = { stream ->
         val variantResult = variantTypeParser(stream)
         when (variantResult) {
             is ParseResult.Success -> variantResult
@@ -650,7 +650,7 @@ internal val MezzeParser.typeDefinitionParser: Parser<ParsedTypeDef> get() = { s
         }
     }
 
-internal val MezzeParser.variantTypeParser: Parser<ParsedTypeDef> get() = { stream ->
+internal val ParseSession.variantTypeParser: Parser<ParsedTypeDef> get() = { stream ->
         val pipe1 = tok(TokenType.PIPE)(stream)
         when (pipe1) {
             is ParseResult.Success -> {
@@ -727,7 +727,7 @@ internal val MezzeParser.variantTypeParser: Parser<ParsedTypeDef> get() = { stre
         }
     }
 
-internal val MezzeParser.variantConstructorParser: Parser<ParsedVariantCtorDef> get() = { stream ->
+internal val ParseSession.variantConstructorParser: Parser<ParsedVariantCtorDef> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {
@@ -760,7 +760,7 @@ internal val MezzeParser.variantConstructorParser: Parser<ParsedVariantCtorDef> 
         }
     }
 
-internal val MezzeParser.recordTypeParser: Parser<ParsedTypeDef> get() = { stream ->
+internal val ParseSession.recordTypeParser: Parser<ParsedTypeDef> get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val recordType = recordTypeAnnotationParser(stream)
         when (recordType) {
@@ -783,7 +783,7 @@ internal val MezzeParser.recordTypeParser: Parser<ParsedTypeDef> get() = { strea
     }
 
 
-internal fun MezzeParser.parseImplDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseImplDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
         val implToken = tok(TokenType.IMPL)(stream)
         return when (implToken) {
             is ParseResult.Success -> {
@@ -890,7 +890,7 @@ internal fun MezzeParser.parseImplDeclaration(stream: TokenStream): ParseResult<
         }
     }
 
-internal val MezzeParser.performerParamsParser: Parser<List<ParsedPerformerParam>> get() = { stream ->
+internal val ParseSession.performerParamsParser: Parser<List<ParsedPerformerParam>> get() = { stream ->
         val lbrace = tok(TokenType.LBRACE)(stream)
         when (lbrace) {
             is ParseResult.Success -> {
@@ -923,7 +923,7 @@ internal val MezzeParser.performerParamsParser: Parser<List<ParsedPerformerParam
         }
     }
 
-internal val MezzeParser.performerParamParser: Parser<ParsedPerformerParam> get() = { stream ->
+internal val ParseSession.performerParamParser: Parser<ParsedPerformerParam> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {
@@ -965,7 +965,7 @@ private data class PerfOpTypeParts(
     val abilityConstraints: List<ParsedFnAbilityConstraint>,
 )
 
-internal val MezzeParser.performerOperationParser: Parser<ParsedPerformerOp> get() = { stream ->
+internal val ParseSession.performerOperationParser: Parser<ParsedPerformerOp> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {
@@ -1065,7 +1065,7 @@ internal val MezzeParser.performerOperationParser: Parser<ParsedPerformerOp> get
     }
 
 
-internal fun MezzeParser.parseAbilityDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseAbilityDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
         val abilityToken = tok(TokenType.ABILITY)(stream)
         return when (abilityToken) {
             is ParseResult.Success -> {
@@ -1304,7 +1304,7 @@ internal fun MezzeParser.parseAbilityDeclaration(stream: TokenStream): ParseResu
         }
     }
 
-internal val MezzeParser.abilityOperationParser: Parser<ParsedAbilityOp> get() = { stream ->
+internal val ParseSession.abilityOperationParser: Parser<ParsedAbilityOp> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {
@@ -1350,7 +1350,7 @@ internal val MezzeParser.abilityOperationParser: Parser<ParsedAbilityOp> get() =
     }
 
 
-internal fun MezzeParser.parseImplAbilityDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseImplAbilityDeclaration(stream: TokenStream): ParseResult<ParsedDecl> {
         // Also supports qualified: impl module::Encode for Int where { operations }
         val implToken = tok(TokenType.IMPL)(stream)
         return when (implToken) {
@@ -1490,7 +1490,7 @@ internal fun MezzeParser.parseImplAbilityDeclaration(stream: TokenStream): Parse
         }
     }
 
-    private fun MezzeParser.parseImplAbilityBody(
+    private fun ParseSession.parseImplAbilityBody(
         implToken: ParseResult.Success<Token>,
         abilityRef: ParsedQualifiedRef,
         streamAfterFor: TokenStream,
@@ -1547,7 +1547,7 @@ internal fun MezzeParser.parseImplAbilityDeclaration(stream: TokenStream): Parse
         }
     }
 
-    private fun MezzeParser.parseImplAbilityOperationsBlock(
+    private fun ParseSession.parseImplAbilityOperationsBlock(
         implToken: ParseResult.Success<Token>,
         abilityRef: ParsedQualifiedRef?,
         targetTypes: List<ParsedTypeAnnotation>,
@@ -1653,7 +1653,7 @@ internal fun MezzeParser.parseImplAbilityDeclaration(stream: TokenStream): Parse
  *
  * The mirror of [implTargetTypeAnnotation], whose doc comment has the diagram.
  */
-internal val MezzeParser.implAbilityArgTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.implAbilityArgTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val first = simpleTypeArgument(stream)
         when (first) {
@@ -1704,7 +1704,7 @@ internal val MezzeParser.implAbilityArgTypeAnnotation: Parser<ParsedTypeAnnotati
         }
     }
 
-internal val MezzeParser.implTargetTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.implTargetTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val first = simpleTypeArgument(stream)
         when (first) {
@@ -1761,7 +1761,7 @@ internal val MezzeParser.implTargetTypeAnnotation: Parser<ParsedTypeAnnotation>
         }
     }
 
-internal val MezzeParser.implAbilityOperationParser: Parser<ParsedImplOp> get() = { stream ->
+internal val ParseSession.implAbilityOperationParser: Parser<ParsedImplOp> get() = { stream ->
         //   or:  operationName = implementation (type inferred from ability declaration)
         val name = identifierParser(stream)
         when (name) {
@@ -1851,7 +1851,7 @@ internal val MezzeParser.implAbilityOperationParser: Parser<ParsedImplOp> get() 
     }
 
 
-internal fun MezzeParser.parseUseDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
+internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: Visibility): ParseResult<ParsedDecl> {
         //   or:  use std::math::{trig, random}
         //   or:  use std::math::basic as m
         val useToken = tok(TokenType.USE)(stream)
@@ -1982,7 +1982,7 @@ internal fun MezzeParser.parseUseDeclaration(stream: TokenStream, visibility: Vi
         }
     }
 
-internal val MezzeParser.importItemParser: Parser<ParsedImportItem> get() = { stream ->
+internal val ParseSession.importItemParser: Parser<ParsedImportItem> get() = { stream ->
         val name = identifierParser(stream)
         when (name) {
             is ParseResult.Success -> {

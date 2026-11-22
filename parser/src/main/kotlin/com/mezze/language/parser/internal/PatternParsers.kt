@@ -5,7 +5,7 @@ import com.mezze.language.parser.*
 
 import com.mezze.language.parser.internal.lib.*
 // Let binding pattern parser (for irrefutable patterns in let bindings)
-internal val MezzeParser.letBindingPattern: Parser<ParsedPattern>
+internal val ParseSession.letBindingPattern: Parser<ParsedPattern>
     get() = parser@{ stream ->
         // `let _ = expr` binds nothing. `_` is a PATTERN wildcard for one positional value (`[_, b]`,
         // `_ -> …`; `let { a, ... } = r` ignores the rest of a record); a whole `let` of it is either an
@@ -52,7 +52,7 @@ internal val MezzeParser.letBindingPattern: Parser<ParsedPattern>
     }
 
 // Variable pattern for let bindings - simple identifier becomes ParsedVariablePattern
-internal val MezzeParser.variablePatternForLet: Parser<ParsedPattern>
+internal val ParseSession.variablePatternForLet: Parser<ParsedPattern>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -111,7 +111,7 @@ internal val MezzeParser.variablePatternForLet: Parser<ParsedPattern>
 //
 // `_` is one positional element; `...` is "the rest": at most once, anywhere, and
 // unnamed unless it is last (only a tail is a list worth binding).
-internal val MezzeParser.seqPattern: Parser<ParsedPattern>
+internal val ParseSession.seqPattern: Parser<ParsedPattern>
     get() = parser@{ stream ->
         val lbracket = tok(TokenType.LBRACKET)(stream)
         if (lbracket !is ParseResult.Success) return@parser lbracket as ParseResult.Failure
@@ -173,16 +173,16 @@ internal val MezzeParser.seqPattern: Parser<ParsedPattern>
     }
 
 // Pattern parser (main entry point)
-internal val MezzeParser.patternParser: Parser<ParsedPattern>
+internal val ParseSession.patternParser: Parser<ParsedPattern>
     get() = { stream ->
         // Anti-hang backstop + depth guard: nested patterns (`[[[[…]]]]`,
         // `Name.(Name.(…))`, record patterns) re-enter here, so deep nesting can
         // blow the stack. Tick the work budget and fail cleanly past the depth
         // limit instead of crashing (fuzz-found gap: patterns were unguarded).
         parseTick(stream)
-        if (nestDepth >= MezzeParser.MAX_NEST_DEPTH) {
+        if (nestDepth >= ParseSession.MAX_NEST_DEPTH) {
             stream.failure(
-                "Pattern is nested too deeply (over ${MezzeParser.MAX_NEST_DEPTH} levels) — " +
+                "Pattern is nested too deeply (over ${ParseSession.MAX_NEST_DEPTH} levels) — " +
                     "usually runaway or unbalanced brackets.",
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0131_NESTING_TOO_DEEP,
                 hints = listOf("check for unbalanced `[`/`{`/`(` in the pattern")
@@ -208,7 +208,7 @@ internal val MezzeParser.patternParser: Parser<ParsedPattern>
 
 // Standalone record pattern for matching on records directly (not wrapped in a constructor)
 // Example: { name, age } -> ...
-internal val MezzeParser.standaloneRecordPattern: Parser<ParsedPattern>
+internal val ParseSession.standaloneRecordPattern: Parser<ParsedPattern>
     get() = parser@{ stream ->
         val lbrace = tok(TokenType.LBRACE)(stream)
         when (lbrace) {
@@ -296,7 +296,7 @@ internal fun recordRestMisuse(afterDots: TokenStream): ParseResult.Failure? {
 }
 
 // Wildcard pattern parser
-internal val MezzeParser.wildcardPattern: Parser<ParsedPattern>
+internal val ParseSession.wildcardPattern: Parser<ParsedPattern>
     get() = { stream ->
         val placeholder = tok(TokenType.PLACEHOLDER)(stream)
         when (placeholder) {
@@ -312,7 +312,7 @@ internal val MezzeParser.wildcardPattern: Parser<ParsedPattern>
     }
 
 // Literal pattern parser
-internal val MezzeParser.literalPattern: Parser<ParsedPattern>
+internal val ParseSession.literalPattern: Parser<ParsedPattern>
     get() = { stream ->
         val token = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -381,7 +381,7 @@ internal val MezzeParser.literalPattern: Parser<ParsedPattern>
     }
 
 // Variable pattern parser
-internal val MezzeParser.variablePattern: Parser<ParsedPattern>
+internal val ParseSession.variablePattern: Parser<ParsedPattern>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -422,7 +422,7 @@ internal val MezzeParser.variablePattern: Parser<ParsedPattern>
     }
 
 // Constructor pattern parser
-internal val MezzeParser.constructorPattern: Parser<ParsedPattern>
+internal val ParseSession.constructorPattern: Parser<ParsedPattern>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -519,7 +519,7 @@ internal val MezzeParser.constructorPattern: Parser<ParsedPattern>
  * Without this the parser said `Expected '}' but got '|'`, which is true and
  * tells the author nothing about what to write instead.
  */
-private fun MezzeParser.nestedOrPatternError(stream: TokenStream): ParseResult.Failure? {
+private fun ParseSession.nestedOrPatternError(stream: TokenStream): ParseResult.Failure? {
     if (stream.current()?.type != TokenType.PIPE) return null
     return ParseResult.Failure(
         "`|` cannot appear inside a pattern's payload. It separates the " +
@@ -540,7 +540,7 @@ private fun MezzeParser.nestedOrPatternError(stream: TokenStream): ParseResult.F
     )
 }
 
-internal val MezzeParser.recordPatternParser: Parser<ParsedRecordPattern>
+internal val ParseSession.recordPatternParser: Parser<ParsedRecordPattern>
     get() = { stream ->
         val lbrace = tok(TokenType.LBRACE)(stream)
         when (lbrace) {
@@ -592,7 +592,7 @@ internal val MezzeParser.recordPatternParser: Parser<ParsedRecordPattern>
         }
     }
 
-internal val MezzeParser.recordPatternEntryParser: Parser<ParsedRecordPatternEntry>
+internal val ParseSession.recordPatternEntryParser: Parser<ParsedRecordPatternEntry>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {

@@ -9,7 +9,7 @@ import com.mezze.language.parser.internal.lib.*
 
 private val PARSER_DEBUG = System.getProperty("parser.debug") == "true"
 
-internal fun MezzeParser.lookAheadForArrowAfterBrace(stream: TokenStream): Boolean {
+internal fun ParseSession.lookAheadForArrowAfterBrace(stream: TokenStream): Boolean {
     val pos = stream.position
     val tokens = stream.buffer.array
 
@@ -36,12 +36,12 @@ internal fun MezzeParser.lookAheadForArrowAfterBrace(stream: TokenStream): Boole
  * This is necessary because normal expression parsing would see `getValue {x = n} -> v`
  * and think `{x = n} -> v` is a lambda (due to lookAheadForArrowAfterBrace).
  */
-internal val MezzeParser.ifLetBindingExpression: Parser<ParsedExpr>
+internal val ParseSession.ifLetBindingExpression: Parser<ParsedExpr>
     get() = { stream ->
         ifLetPostfixExpression(stream)
     }
 
-internal val MezzeParser.ifLetPostfixExpression: Parser<ParsedExpr>
+internal val ParseSession.ifLetPostfixExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = primaryExpression(stream)
 
@@ -169,7 +169,7 @@ internal val MezzeParser.ifLetPostfixExpression: Parser<ParsedExpr>
         result
     }
 
-internal val MezzeParser.lambdaOrRecordExpression: Parser<ParsedExpr>
+internal val ParseSession.lambdaOrRecordExpression: Parser<ParsedExpr>
     get() = { stream ->
         if (stream.current()?.type != TokenType.LBRACE) {
             stream.gotFailure("Expected '{' to start a lambda or record literal, but got ")
@@ -185,7 +185,7 @@ internal val MezzeParser.lambdaOrRecordExpression: Parser<ParsedExpr>
     }
 
 
-internal val MezzeParser.lambdaExpression: Parser<ParsedExpr>
+internal val ParseSession.lambdaExpression: Parser<ParsedExpr>
     get() = parser@{ stream ->
 
         when (val lbrace = tok(TokenType.LBRACE)(stream)) {
@@ -311,7 +311,7 @@ internal val MezzeParser.lambdaExpression: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.lambdaParameters: Parser<ParsedLambdaParams>
+internal val ParseSession.lambdaParameters: Parser<ParsedLambdaParams>
     get() = { stream ->
         val typedResult = typedLambdaParams(stream)
         when (typedResult) {
@@ -320,7 +320,7 @@ internal val MezzeParser.lambdaParameters: Parser<ParsedLambdaParams>
         }
     }
 
-internal val MezzeParser.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAnnotation?>>
+internal val ParseSession.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAnnotation?>>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -366,7 +366,7 @@ internal val MezzeParser.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAnn
         }
     }
 
-internal val MezzeParser.typedLambdaParams: Parser<ParsedLambdaParams>
+internal val ParseSession.typedLambdaParams: Parser<ParsedLambdaParams>
     get() = { stream ->
         // {x: Int, y, z: String,} - allows mixed typed/untyped parameters with optional trailing comma
         // At least one parameter must have a type annotation for this to be considered typed
@@ -399,7 +399,7 @@ internal val MezzeParser.typedLambdaParams: Parser<ParsedLambdaParams>
         }
     }
 
-internal val MezzeParser.untypedLambdaParams: Parser<ParsedLambdaParams>
+internal val ParseSession.untypedLambdaParams: Parser<ParsedLambdaParams>
     get() = parser@{ stream ->
         // {x, y,} or {x, y, ...,} or {} - allows optional trailing comma
         val params = Parsers.sepEndBy(identifierParser, tok(TokenType.COMMA))(stream)
@@ -445,7 +445,7 @@ internal val MezzeParser.untypedLambdaParams: Parser<ParsedLambdaParams>
     }
 
 
-internal val MezzeParser.recordLiteral: Parser<ParsedExpr>
+internal val ParseSession.recordLiteral: Parser<ParsedExpr>
     get() = { stream ->
         // {x = 1, y = 2} or {x, y} (punning) or {...rest} or {x = 1, ...} (anonymous open record)
         val lbrace = tok(TokenType.LBRACE)(stream)
@@ -520,7 +520,7 @@ internal val MezzeParser.recordLiteral: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.recordLiteralEntryParser: Parser<ParsedRecordEntry>
+internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
     get() = { stream ->
         val current = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -597,7 +597,7 @@ internal val MezzeParser.recordLiteralEntryParser: Parser<ParsedRecordEntry>
     }
 
 
-internal val MezzeParser.arrayLiteral: Parser<ParsedExpr>
+internal val ParseSession.arrayLiteral: Parser<ParsedExpr>
     get() = { stream ->
         // Supports spread only at the start: [...xs, a, b, c]
         // NOT allowed: [a, ...xs] or [a, ...xs, b]
@@ -679,7 +679,7 @@ private fun validateSeqSpreadPosition(elements: List<ParsedSeqElement>, loc: Loc
     }
 }
 
-internal val MezzeParser.arrayElementParser: Parser<ParsedSeqElement>
+internal val ParseSession.arrayElementParser: Parser<ParsedSeqElement>
     get() = { stream ->
         val current = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -716,7 +716,7 @@ internal val MezzeParser.arrayElementParser: Parser<ParsedSeqElement>
     }
 
 
-internal val MezzeParser.primaryExpression: Parser<ParsedExpr>
+internal val ParseSession.primaryExpression: Parser<ParsedExpr>
     get() = { stream ->
         val current = stream.current()
         val next = stream.peek(1)
@@ -773,7 +773,7 @@ internal class PrimaryTable(
     }
 }
 
-internal fun MezzeParser.buildPrimaryTable(): PrimaryTable {
+internal fun ParseSession.buildPrimaryTable(): PrimaryTable {
     val perform = performExpression
     val doExpr = doExpression
     val match = matchExpression
@@ -811,7 +811,7 @@ internal fun MezzeParser.buildPrimaryTable(): PrimaryTable {
 }
 
 
-internal val MezzeParser.ifExpression: Parser<ParsedExpr>
+internal val ParseSession.ifExpression: Parser<ParsedExpr>
     get() = parser@{ stream ->
         val file = currentFile ?: "<unknown>"
 
@@ -862,7 +862,7 @@ internal val MezzeParser.ifExpression: Parser<ParsedExpr>
 
 
 
-internal fun MezzeParser.parseQualifiedRef(stream: TokenStream): ParseResult<ParsedQualifiedRef> {
+internal fun ParseSession.parseQualifiedRef(stream: TokenStream): ParseResult<ParsedQualifiedRef> {
     val file = currentFile ?: "<unknown>"
     val firstId = identifierParser(stream)
     return when (firstId) {
@@ -904,7 +904,7 @@ internal fun MezzeParser.parseQualifiedRef(stream: TokenStream): ParseResult<Par
     }
 }
 
-internal val MezzeParser.performExpression: Parser<ParsedExpr>
+internal val ParseSession.performExpression: Parser<ParsedExpr>
     get() = { stream ->
         // 1. perform operation {args} - simple effect call
         // 2. perform Handler1, Handler2 in expression - perform with handlers
@@ -1009,7 +1009,7 @@ internal val MezzeParser.performExpression: Parser<ParsedExpr>
     }
 
 
-internal val MezzeParser.doExpression: Parser<ParsedExpr>
+internal val ParseSession.doExpression: Parser<ParsedExpr>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val doToken = tok(TokenType.DO)(stream)
@@ -1343,7 +1343,7 @@ internal val MezzeParser.doExpression: Parser<ParsedExpr>
     }
 
 
-internal val MezzeParser.matchExpression: Parser<ParsedExpr>
+internal val ParseSession.matchExpression: Parser<ParsedExpr>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val matchToken = tok(TokenType.MATCH)(stream)
@@ -1517,7 +1517,7 @@ internal val MezzeParser.matchExpression: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.matchCase: Parser<ParsedMatchCase>
+internal val ParseSession.matchCase: Parser<ParsedMatchCase>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val stream1 = skipNewlines(stream)
@@ -1696,7 +1696,7 @@ internal val MezzeParser.matchCase: Parser<ParsedMatchCase>
         }
     }
 
-private fun MezzeParser.parseIfLetBinding(
+private fun ParseSession.parseIfLetBinding(
     stream: TokenStream,
     letToken: Token,
     file: String
@@ -1756,7 +1756,7 @@ private fun MezzeParser.parseIfLetBinding(
     }
 }
 
-private fun MezzeParser.parseIfLetBindingsAndBody(
+private fun ParseSession.parseIfLetBindingsAndBody(
     patterns: List<ParsedPattern>,
     firstBindingStream: TokenStream,
     firstLetToken: Token,
@@ -1874,7 +1874,7 @@ private fun MezzeParser.parseIfLetBindingsAndBody(
     //   incomprehensible to anyone who isn't reading the parser source.
     //   We catch that specific shape and replace it with a user-relevant
     //   message about the actual missing thing (an expression).
-internal val MezzeParser.expression: Parser<ParsedExpr>
+internal val ParseSession.expression: Parser<ParsedExpr>
     get() = { stream ->
         // Anti-hang backstop: every expression re-entry is one unit of work, so
         // a spin or exponential re-scan trips the step/time budget (P0132) here.
@@ -1882,9 +1882,9 @@ internal val MezzeParser.expression: Parser<ParsedExpr>
         // Depth guard: each nested `(expr)` / `[..]` / `{ f = expr }` re-enters
         // here, so deep nesting recurses the whole precedence chain and can blow
         // the stack. Fail cleanly past the limit instead of crashing (fuzz-found).
-        if (nestDepth >= MezzeParser.MAX_NEST_DEPTH) {
+        if (nestDepth >= ParseSession.MAX_NEST_DEPTH) {
             stream.failure(
-                "Expression is nested too deeply (over ${MezzeParser.MAX_NEST_DEPTH} levels) — " +
+                "Expression is nested too deeply (over ${ParseSession.MAX_NEST_DEPTH} levels) — " +
                     "usually runaway or unbalanced brackets.",
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0131_NESTING_TOO_DEEP,
                 hints = listOf("check for unbalanced `(`/`[`/`{`, or split into named `let` bindings")
@@ -1907,7 +1907,7 @@ internal val MezzeParser.expression: Parser<ParsedExpr>
     }
 
     // Logical OR operator: ||
-internal val MezzeParser.logicalOrExpression: Parser<ParsedExpr>
+internal val ParseSession.logicalOrExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = logicalAndExpression(stream)
 
@@ -1950,7 +1950,7 @@ internal val MezzeParser.logicalOrExpression: Parser<ParsedExpr>
     }
 
     // Logical AND operator: &&
-internal val MezzeParser.logicalAndExpression: Parser<ParsedExpr>
+internal val ParseSession.logicalAndExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = pipeExpression(stream)
 
@@ -2144,7 +2144,7 @@ internal fun pipePlaceholderInReceiverPosition(expr: ParsedExpr): Loc? = when (e
     // Low precedence, left-associative operator for function composition
     // Syntax: value |> function {param = @} where @ refers to the piped value
     // Creates ParsedPipe AST node (desugared later in typechecker)
-internal val MezzeParser.pipeExpression: Parser<ParsedExpr>
+internal val ParseSession.pipeExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = comparisonExpression(stream)
 
@@ -2292,7 +2292,7 @@ internal val MezzeParser.pipeExpression: Parser<ParsedExpr>
     }
 
     // Comparison operators: ==, !=, <, >, <=, >=
-internal val MezzeParser.comparisonExpression: Parser<ParsedExpr>
+internal val ParseSession.comparisonExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = additiveExpression(stream)
 
@@ -2328,7 +2328,7 @@ internal val MezzeParser.comparisonExpression: Parser<ParsedExpr>
     }
 
     // Additive operators: +, -
-internal val MezzeParser.additiveExpression: Parser<ParsedExpr>
+internal val ParseSession.additiveExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = multiplicativeExpression(stream)
 
@@ -2401,7 +2401,7 @@ internal val MezzeParser.additiveExpression: Parser<ParsedExpr>
     }
 
     // Multiplicative operators: *, /, %
-internal val MezzeParser.multiplicativeExpression: Parser<ParsedExpr>
+internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
     get() = { stream ->
         var result: ParseResult<ParsedExpr> = unaryExpression(stream)
 
@@ -2461,7 +2461,7 @@ internal val MezzeParser.multiplicativeExpression: Parser<ParsedExpr>
     }
 
     // Unary operators: -, !
-internal val MezzeParser.unaryExpression: Parser<ParsedExpr>
+internal val ParseSession.unaryExpression: Parser<ParsedExpr>
     get() = { stream ->
         val token = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -2505,14 +2505,14 @@ internal val MezzeParser.unaryExpression: Parser<ParsedExpr>
     }
 
     // Handles: f {x = 1}, obj.field, f {x = 1}.field, etc.
-internal val MezzeParser.postfixExpression: Parser<ParsedExpr>
+internal val ParseSession.postfixExpression: Parser<ParsedExpr>
     get() = { stream -> continuePostfix(primaryExpression(stream)) }
 
     // Runs the postfix-continuation loop (`.field`, `.method {}`, call-args,
     // etc.) starting from an ALREADY-parsed seed expression. Extracted so a
     // signed numeric literal folded in unaryExpression (`-5`) can still grow
     // postfix members like `-5.abs {}` / `(-5).neg {}` instead of returning bare.
-    internal fun MezzeParser.continuePostfix(seed: ParseResult<ParsedExpr>): ParseResult<ParsedExpr> {
+    internal fun ParseSession.continuePostfix(seed: ParseResult<ParsedExpr>): ParseResult<ParsedExpr> {
         var result: ParseResult<ParsedExpr> = seed
 
         // Stream-advancement guard: every iteration must move the stream
@@ -2806,7 +2806,7 @@ internal val MezzeParser.postfixExpression: Parser<ParsedExpr>
 
 
     // @ placeholder for pipe operator - creates ParsedPipePlaceholder AST node
-internal val MezzeParser.atPlaceholderExpression: Parser<ParsedExpr>
+internal val ParseSession.atPlaceholderExpression: Parser<ParsedExpr>
     get() = { stream ->
         val atToken = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -2823,7 +2823,7 @@ internal val MezzeParser.atPlaceholderExpression: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.identifierExpression: Parser<ParsedExpr>
+internal val ParseSession.identifierExpression: Parser<ParsedExpr>
     get() = { stream ->
         val first = identifierParser(stream)
         when (first) {
@@ -2885,7 +2885,7 @@ internal val MezzeParser.identifierExpression: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.literalExpression: Parser<ParsedExpr>
+internal val ParseSession.literalExpression: Parser<ParsedExpr>
     get() = { stream ->
         val token = stream.current()
         val file = currentFile ?: "<unknown>"
@@ -2959,7 +2959,7 @@ internal val MezzeParser.literalExpression: Parser<ParsedExpr>
         }
     }
 
-internal val MezzeParser.parenExpression: Parser<ParsedExpr>
+internal val ParseSession.parenExpression: Parser<ParsedExpr>
     get() = { stream ->
         val current = stream.current()
         val next = stream.peek(1)
@@ -3010,7 +3010,7 @@ internal val MezzeParser.parenExpression: Parser<ParsedExpr>
     }
 
 
-internal fun MezzeParser.desugarBinaryOperatorParsed(
+internal fun ParseSession.desugarBinaryOperatorParsed(
     operator: String,
     left: ParsedExpr,
     right: ParsedExpr,
@@ -3019,7 +3019,7 @@ internal fun MezzeParser.desugarBinaryOperatorParsed(
     return ParsedBinaryOp(OperatorMapping.parse(operator), left, right, loc)
 }
 
-internal fun MezzeParser.parseParsedInterpolatedString(
+internal fun ParseSession.parseParsedInterpolatedString(
     content: String,
     remaining: TokenStream,
     loc: Loc
@@ -3129,5 +3129,5 @@ internal fun MezzeParser.parseParsedInterpolatedString(
 }
 
 // Helper function for keyword parsing
-internal fun MezzeParser.keyword(word: String, type: TokenType): Parser<Token> =
+internal fun ParseSession.keyword(word: String, type: TokenType): Parser<Token> =
     Parsers.token({ it.type == type && it.text == word }, word)

@@ -5,8 +5,11 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parser.internal.*
 import com.mezze.language.parser.internal.lib.*
 
-// Not thread-safe — use a fresh MezzeParser() per thread for parallel parsing.
-class MezzeParser {
+/**
+ * One parse's state: the source and file being read, the nesting depth, the anti-hang budget.
+ * [MezzeParser] makes a new one per call, so no parse state is shared between calls or threads.
+ */
+internal class ParseSession {
     internal var currentSource: String?? = null
     internal var currentFile: String?? = null
 
@@ -180,19 +183,17 @@ class MezzeParser {
         }
     }
 
-    /** One token of [lex]: its kind, its text, and where it is in the file. */
-    data class LexedToken(val kind: String, val text: String, val line: Int, val column: Int, val endLine: Int, val endColumn: Int)
 
     /**
      * [source] as Mezze's lexer reads it, where [source] starts at [line] and
      * [column] of its file. Comments and newlines are kept: a macro may care.
      */
-    fun lex(source: String, line: Int, column: Int): List<LexedToken> =
+    fun lex(source: String, line: Int, column: Int): List<MezzeParser.LexedToken> =
         com.mezze.language.parser.internal.Lexer(source, line, column).tokenize()
             .filter { it.type != com.mezze.language.parser.internal.TokenType.EOF }
             .map { t ->
                 val loc = com.mezze.language.parser.internal.tokenLoc(t, "")
-                LexedToken(t.type.name.lowercase(), t.text, loc.startLine, loc.startCol, loc.endLine, loc.endCol)
+                MezzeParser.LexedToken(t.type.name.lowercase(), t.text, loc.startLine, loc.startCol, loc.endLine, loc.endCol)
             }
 
     /**
@@ -324,15 +325,7 @@ class MezzeParser {
         }
     }
 
-    data class ParseResultWithRecovery(
-        val module: ParsedModule,
-        val errors: List<ParseException>
-    ) {
-        val hasErrors: Boolean get() = errors.isNotEmpty()
-        val isSuccess: Boolean get() = errors.isEmpty()
-    }
-
-    fun parseWithRecovery(source: String, file: String? = null): ParseResultWithRecovery {
+    fun parseWithRecovery(source: String, file: String? = null): MezzeParser.ParseResultWithRecovery {
         currentSource = source
         currentFile = file
         SyntaxMetadata.clear()
@@ -440,7 +433,7 @@ class MezzeParser {
             val parsedModule =
                 resolveParsedImplDeclarations(ParsedModule(file ?: "<unknown>", decls, orphanComments, moduleDocOf(leadingBlock, decls.firstOrNull())))
 
-            return ParseResultWithRecovery(parsedModule, errors)
+            return MezzeParser.ParseResultWithRecovery(parsedModule, errors)
         } catch (e: ParseException) {
             // The anti-hang backstop (P0132) — and any other hard parse abort —
             // must NOT escape the recovery API (the LSP/check/completion path
@@ -451,7 +444,7 @@ class MezzeParser {
             errors.add(e)
             val partial =
                 resolveParsedImplDeclarations(ParsedModule(file ?: "<unknown>", decls, orphanComments))
-            return ParseResultWithRecovery(partial, errors)
+            return MezzeParser.ParseResultWithRecovery(partial, errors)
         } catch (e: StackOverflowError) {
             // Ultimate anti-crash backstop: pathologically deep input can overflow
             // the parser's recursive descent before a depth guard trips. Convert it
@@ -463,7 +456,7 @@ class MezzeParser {
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0131_NESTING_TOO_DEEP,
                 hints = listOf("check for runaway or unbalanced `(`/`[`/`{`/`->` nesting")
             ))
-            return ParseResultWithRecovery(
+            return MezzeParser.ParseResultWithRecovery(
                 ParsedModule(file ?: "<unknown>", emptyList(), emptyList()), errors
             )
         } finally {
@@ -1317,4 +1310,41 @@ internal fun tokenGotDescription(token: Token?): String = when {
     token.type == TokenType.NEWLINE -> "newline"
     token.type == TokenType.EOF -> "end of file"
     else -> tokenDescription(token.type)
+}
+
+
+/**
+ * Parses Mezze source. Every call runs in a new [ParseSession], so one instance can be used
+ * from any number of threads at once.
+ */
+class MezzeParser {
+    /** One token of [lex]: its kind, its text, and where it is in the file. */
+    data class LexedToken(val kind: String, val text: String, val line: Int, val column: Int, val endLine: Int, val endColumn: Int)
+
+    data class ParseResultWithRecovery(
+        val module: ParsedModule,
+        val errors: List<ParseException>
+    ) {
+        val hasErrors: Boolean get() = errors.isNotEmpty()
+        val isSuccess: Boolean get() = errors.isEmpty()
+    }
+
+
+    fun parseParsedModule(source: String, file: String = "<unknown>"): ParsedModule =
+        ParseSession().parseParsedModule(source, file)
+
+    /** Parse a standalone type, e.g. `{ xs: [Int] } -> Int <Log>`; the whole input must be consumed. */
+    fun parseTypeAnnotation(source: String, file: String = "<type>"): ParsedTypeAnnotation =
+        ParseSession().parseTypeAnnotation(source, file)
+
+    /** [source] as Mezze's lexer reads it, where [source] starts at [line] and [column] of its file. */
+    fun lex(source: String, line: Int, column: Int): List<LexedToken> =
+        ParseSession().lex(source, line, column)
+
+    /** [source], a slice of [file] starting at [line] and [column], as declarations or one expression. */
+    fun parseCode(source: String, file: String, line: Int, column: Int, declarations: Boolean): ParsedCode =
+        ParseSession().parseCode(source, file, line, column, declarations)
+
+    fun parseWithRecovery(source: String, file: String? = null): ParseResultWithRecovery =
+        ParseSession().parseWithRecovery(source, file)
 }

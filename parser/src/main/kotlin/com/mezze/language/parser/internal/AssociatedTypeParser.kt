@@ -1,7 +1,7 @@
 package com.mezze.language.parser.internal
 
 import com.mezze.language.parsedast.ParsedTypeAnnotation
-import com.mezze.language.parser.MezzeParser
+import com.mezze.language.parser.ParseSession
 import com.mezze.language.parser.internal.lib.*
 
 /**
@@ -25,7 +25,7 @@ internal data class AssociatedTypeBindingsResult(
  * @param contextType The type of declaration ("effect", "impl", "ability")
  * @return ParseResult containing the bindings and updated stream, or failure
  */
-internal fun MezzeParser.parseAssociatedTypeBindings(
+internal fun ParseSession.parseAssociatedTypeBindings(
     stream: TokenStream,
     contextName: String,
     contextType: String

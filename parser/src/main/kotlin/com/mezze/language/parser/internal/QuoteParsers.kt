@@ -2,7 +2,7 @@ package com.mezze.language.parser.internal
 
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
-import com.mezze.language.parser.MezzeParser
+import com.mezze.language.parser.ParseSession
 import com.mezze.language.parser.internal.lib.*
 
 /**
@@ -17,7 +17,7 @@ import com.mezze.language.parser.internal.lib.*
  * What is quoted is declarations when it starts like one (`let`, `type`, `impl`,
  * …), and one expression otherwise.
  */
-internal val MezzeParser.quoteExpression: Parser<ParsedExpr>
+internal val ParseSession.quoteExpression: Parser<ParsedExpr>
     get() = parser@{ stream ->
         val tick = stream.current()
         if (tick?.type != TokenType.BACKTICK) return@parser stream.failure("Expected '`'")
@@ -90,7 +90,7 @@ internal val MezzeParser.quoteExpression: Parser<ParsedExpr>
     }
 
 /** `~( … )`: the expression between [from] and [until], which must be all of it. */
-private fun MezzeParser.spliceExpression(tokens: List<Token>, from: Int, until: Int): ParsedExpr {
+private fun ParseSession.spliceExpression(tokens: List<Token>, from: Int, until: Int): ParsedExpr {
     val end = tokens[until]
     val slice = tokens.subList(from, until) + Token(TokenType.EOF, "", end.position, end.line, end.column)
     if (slice.any { it.type == TokenType.TILDE }) {
@@ -112,7 +112,7 @@ private fun MezzeParser.spliceExpression(tokens: List<Token>, from: Int, until: 
  * `name!( … )` after a (possibly qualified) name: a macro call, whose input is
  * the raw text the lexer captured. Null when no macro input follows.
  */
-internal fun MezzeParser.macroCallAfter(name: ParsedIdentifier, stream: TokenStream): ParseResult.Success<ParsedExpr>? {
+internal fun ParseSession.macroCallAfter(name: ParsedIdentifier, stream: TokenStream): ParseResult.Success<ParsedExpr>? {
     val input = stream.current()?.takeIf { it.type == TokenType.MACRO_INPUT } ?: return null
     val file = currentFile ?: "<unknown>"
     val inputLoc = tokenLoc(input, file)
@@ -138,7 +138,7 @@ private fun matchingParen(tokens: List<Token>, open: Int): Int? {
     return null
 }
 
-private fun MezzeParser.malformed(message: String, at: TokenStream) =
+private fun ParseSession.malformed(message: String, at: TokenStream) =
     createParseException(message, at, currentSource, currentFile, code = ErrorCode.P0136_MALFORMED_QUOTE)
 
 private val DECLARATION_STARTS = setOf(

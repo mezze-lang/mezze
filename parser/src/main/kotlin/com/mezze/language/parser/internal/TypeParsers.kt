@@ -83,7 +83,7 @@ private fun buildWithAfterArrowFix(
 }
 
 // Record type entry parser (helper for record type annotations)
-internal val MezzeParser.recordTypeEntryParser: Parser<ParsedRecordTypeEntry>
+internal val ParseSession.recordTypeEntryParser: Parser<ParsedRecordTypeEntry>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -136,16 +136,16 @@ internal val MezzeParser.recordTypeEntryParser: Parser<ParsedRecordTypeEntry>
     }
 
 // Type annotation parser (main entry point)
-internal val MezzeParser.typeAnnotationParser: Parser<ParsedTypeAnnotation>
+internal val ParseSession.typeAnnotationParser: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         // Anti-hang backstop: one unit of work per type re-entry (P0132).
         parseTick(stream)
         // Depth guard (shared with expressions): nested `[[[…]]]` / `Map K V` /
         // function types re-enter here, so deep nesting can blow the stack. Fail
         // cleanly past the limit instead of crashing (fuzz-found).
-        if (nestDepth >= MezzeParser.MAX_NEST_DEPTH) {
+        if (nestDepth >= ParseSession.MAX_NEST_DEPTH) {
             stream.failure(
-                "Type is nested too deeply (over ${MezzeParser.MAX_NEST_DEPTH} levels) — " +
+                "Type is nested too deeply (over ${ParseSession.MAX_NEST_DEPTH} levels) — " +
                     "usually runaway or unbalanced brackets.",
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0131_NESTING_TOO_DEEP,
                 hints = listOf("check for unbalanced `[`/`{`/`(`, or introduce a `type` alias")
@@ -157,7 +157,7 @@ internal val MezzeParser.typeAnnotationParser: Parser<ParsedTypeAnnotation>
     }
 
 // Function type annotation parser
-internal val MezzeParser.functionTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.functionTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         var result: ParseResult<ParsedTypeAnnotation> = primaryTypeAnnotation(stream)
@@ -593,7 +593,7 @@ internal val MezzeParser.functionTypeAnnotation: Parser<ParsedTypeAnnotation>
     }
 
 // Seq type annotation parser
-internal val MezzeParser.seqTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.seqTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val lbracket = tok(TokenType.LBRACKET)(stream)
@@ -621,7 +621,7 @@ internal val MezzeParser.seqTypeAnnotation: Parser<ParsedTypeAnnotation>
     }
 
 // Primary type annotation parser
-internal val MezzeParser.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(0) {
             Parsers.oneOf(
@@ -635,7 +635,7 @@ internal val MezzeParser.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
         }(stream)
     }
 
-internal val MezzeParser.atomicTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.atomicTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(1) {
             Parsers.oneOf(
@@ -648,7 +648,7 @@ internal val MezzeParser.atomicTypeAnnotation: Parser<ParsedTypeAnnotation>
     }
 
 // Parenthesized type annotation parser
-internal val MezzeParser.parenTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.parenTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val lparen = tok(TokenType.LPAREN)(stream)
         when (lparen) {
@@ -670,7 +670,7 @@ internal val MezzeParser.parenTypeAnnotation: Parser<ParsedTypeAnnotation>
     }
 
 // Record type annotation parser
-internal val MezzeParser.recordTypeAnnotationParser: Parser<ParsedTypeAnnotation>
+internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val lbrace = tok(TokenType.LBRACE)(stream)
@@ -770,7 +770,7 @@ internal val MezzeParser.recordTypeAnnotationParser: Parser<ParsedTypeAnnotation
     }
 
 // Variant type annotation parser
-internal val MezzeParser.variantTypeAnnotationParser: Parser<ParsedTypeAnnotation>
+internal val ParseSession.variantTypeAnnotationParser: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val pipe1 = tok(TokenType.PIPE)(stream)
@@ -844,7 +844,7 @@ internal val MezzeParser.variantTypeAnnotationParser: Parser<ParsedTypeAnnotatio
         }
     }
 
-internal val MezzeParser.simpleTypeArgument: Parser<ParsedTypeAnnotation>
+internal val ParseSession.simpleTypeArgument: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(2) {
             Parsers.oneOf(
@@ -858,7 +858,7 @@ internal val MezzeParser.simpleTypeArgument: Parser<ParsedTypeAnnotation>
     }
 
 // Type application annotation parser
-internal val MezzeParser.typeApplicationAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.typeApplicationAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val ident = identifierParser(stream)
@@ -920,7 +920,7 @@ internal val MezzeParser.typeApplicationAnnotation: Parser<ParsedTypeAnnotation>
     }
 
 // Identifier type annotation parser
-internal val MezzeParser.identifierTypeAnnotation: Parser<ParsedTypeAnnotation>
+internal val ParseSession.identifierTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
         val ident = identifierParser(stream)
