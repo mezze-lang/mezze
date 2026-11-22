@@ -209,10 +209,15 @@ class Abilities(
         var waiting = 0
         var waitingImpl: ImplDef? = null
         var waitingMap: HashMap<TypeVar, MezzeType>? = null
+        val heads = arrayOfNulls<MezzeType>(o.args.size)
+        for (i in o.args.indices) heads[i] = s.prune(o.args[i])
         for (impl in impls(o.ability)) {
+            // A primitive against a different primitive never matches: most impls of an operator are told apart here.
+            var ok = true
+            for (i in heads.indices) { val p = impl.patterns[i]; val h = heads[i]!!; if (p !== h && p.isGround && p !is TypeApplication && h.isPrimitive()) { ok = false; break } }
+            if (!ok) continue
             val map = HashMap<TypeVar, MezzeType>()
             waitOn = null
-            var ok = true
             for (i in o.args.indices) if (!match(impl.patterns[i], o.args[i], map)) { ok = false; break }
             if (!ok) continue
             if (waitOn != null) { if (wait == null) wait = waitOn; waiting++; waitingImpl = impl; waitingMap = map; continue }
@@ -354,4 +359,9 @@ class Abilities(
             is EffectRow -> false
         }
     }
+}
+
+private fun MezzeType.isPrimitive(): Boolean = when (this) {
+    IntType, FloatType, StringType, FracType, CharType, BytesType -> true
+    is VarType, is RecordType, is VariantType, is NewtypeType, is TypeApplication, is FunctionType, is EffectRow -> false
 }

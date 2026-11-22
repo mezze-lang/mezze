@@ -56,6 +56,7 @@ object CoreSwitch {
     private val origins: Boolean = System.getenv("MEZZE_CORE_ORIGIN") != null
     private val kindOrigin = HashMap<String, String>()
     private val accepts = ArrayList<String>()
+    private val differingAt = HashMap<String, Int>()
 
     private var modules = 0
     private var handled = 0
@@ -71,6 +72,10 @@ object CoreSwitch {
     private val kindExample = HashMap<String, Difference>()
     private val crashes = ArrayList<String>()
     val coreNanos = AtomicLong()
+
+    /** Time the new core spent on modules it then left to the current one: those it rejected, and those it does not handle. */
+    val rejectedNanos = AtomicLong()
+    val unsupportedNanos = AtomicLong()
 
     init {
         if (asked != Mode.OLD) Runtime.getRuntime().addShutdownHook(Thread { synchronized(this) { report() } })
@@ -108,6 +113,7 @@ object CoreSwitch {
         kinds.merge(kind, 1, Int::plus)
         kindModules.merge(kind, 1, Int::plus)
         kindExample.putIfAbsent(kind, Difference(kind, origin(path), "accepted", message))
+        if (origins) differingAt.merge("${(path ?: origin(null).substringBefore(':').substringBefore('$'))} | $kind: ${message.take(70)}", 1, Int::plus)
         tell(path, null, listOf(Difference(kind, origin(path), "accepted", message)))
         if (verbose) System.err.println("CORE diff $kind at $path: $message")
     }
@@ -136,6 +142,7 @@ object CoreSwitch {
         tell(path, null, d.found)
         if (d.total == 0) identical++ else {
             differing++
+            if (origins) differingAt.merge("${(path ?: origin(null).substringBefore(':').substringBefore('$'))} | ${d.found.first().kind}", 1, Int::plus)
             val seen = HashSet<String>()
             for (x in d.found) {
                 kinds.merge(x.kind, 1, Int::plus)
@@ -160,7 +167,9 @@ object CoreSwitch {
         val out = StringBuilder()
         out.append("CORE ${asked.name.lowercase()}: $modules modules — $handled through the new core, ${fallbacks.values.sum()} fell back, $crashed crashed")
         if (asked == Mode.DIFF) out.append("; of those through: $identical identical trees, $differing differing; old core rejected $oldRejected ($newOnlyAccepts accepted by the new one)")
-        out.append("; new core time ${coreNanos.get() / 1_000_000} ms\n")
+        out.append("; new core time ${coreNanos.get() / 1_000_000} ms")
+        if (asked == Mode.NEW) out.append(", and before falling back: ${rejectedNanos.get() / 1_000_000} ms on rejected programs, ${unsupportedNanos.get() / 1_000_000} ms on what it does not handle")
+        out.append("\n")
         for ((reason, n) in fallbacks.entries.sortedByDescending { it.value }.take(60)) {
             out.append("  fallback $n× $reason   (e.g. ${fallbackExample[reason]})\n")
         }
@@ -169,6 +178,7 @@ object CoreSwitch {
             out.append("  differs $n× in ${kindModules[kind]} modules: $kind\n      at ${ex.where}${kindOrigin[kind]?.let { " from $it" } ?: ""}\n      old: ${ex.old}\n      new: ${ex.new}\n")
         }
         for (x in accepts) out.append("  accepted $x\n")
+        for ((at, n) in differingAt.entries.sortedByDescending { it.value }.take(80)) out.append("  differing $n× $at\n")
         for (c in crashes) out.append("  crash $c\n")
         System.err.print(out)
         System.getenv("MEZZE_CORE_OUT")?.let { java.io.File(it).appendText(out.toString()) }

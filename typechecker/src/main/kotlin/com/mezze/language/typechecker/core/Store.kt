@@ -85,6 +85,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     private val met = HashSet<TypeVar>()
 
+    /** Off while a declaration's signature is laid over its typed body: what that binds is not the body's doing. */
+    var recording = true
+
     /** Whether a variable inference made was bound to the written variable [v]. */
     fun absorbed(v: TypeVar): Boolean = v in met
 
@@ -97,7 +100,7 @@ class Store(private val registry: DeclarationRegistry) {
         val k = -v.variable.id - 1
         adjust(t, v, levels[k])
         bound[k] = t
-        if (t is VarType && t.variable.id >= 0) met += t.variable
+        if (recording && t is VarType && t.variable.id >= 0) met += t.variable
         val ws = watchers[k] ?: return
         watchers[k] = null
         if (t is VarType && t.variable.id < 0) {

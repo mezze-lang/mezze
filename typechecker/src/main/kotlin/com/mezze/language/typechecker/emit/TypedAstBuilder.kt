@@ -24,6 +24,9 @@ import com.mezze.language.ast.hashing.HashTags
 import com.mezze.language.ast.solving.closeGeneratedRowVars
 import com.mezze.language.ast.solving.collectFreeTypeVars
 
+/** The hash of each module path, computed once per process: every import of a module carries it. */
+private val moduleHashes = java.util.concurrent.ConcurrentHashMap<String, Hash>()
+
 class TypedAstBuilder(
     // S5.2 (#365): the SINGLE immutable solver→emit hand-off. Emit reads every
     // decided side-table (substitution, dispatch resolutions, tail calls, open
@@ -406,22 +409,13 @@ class TypedAstBuilder(
     }
 
     private fun precomputeContentHashes(module: ParsedModule) {
-        val mutableHashes = identifierContentHashes.toMutableMap()
-
-        importContext?.importedBindings?.forEach { (name, binding) ->
-            if (binding.contentHash != null) {
-                val key = BindingKey.unqualified(name)
-                if (key !in mutableHashes) {
-                    mutableHashes[key] = binding.contentHash!!
-                }
-            }
-        }
-
+        // What the context says, then the imports, then this module's own bindings — asked for one name at a time.
+        val lets = HashMap<String, Hash>()
         for (decl in module.decls) {
             if (decl !is ParsedLetDecl || !decl.isSimpleBinding) continue
-            mutableHashes.putIfAbsent(BindingKey.unqualified(decl.variableName), decl.identity)
+            lets.putIfAbsent(decl.variableName, decl.identity)
         }
-        precomputedHashes = mutableHashes
+        precomputedHashes = LayeredHashes(identifierContentHashes, importContext?.importedBindings, lets)
     }
 
     private var precomputedHashes: Map<BindingKey, Hash>? = null
@@ -2188,13 +2182,30 @@ class TypedAstBuilder(
             typeVarCache = typeVarCache,
         )
 
+    /** Content hashes by name: the context's, else an import's, else this module's binding. Nothing is copied unless every entry is asked for. */
+    private class LayeredHashes(
+        private val base: Map<BindingKey, Hash>,
+        private val imports: Map<String, com.mezze.language.typechecker.module.ImportedBinding>?,
+        private val lets: Map<String, Hash>,
+    ) : AbstractMap<BindingKey, Hash>() {
+        override val entries: Set<Map.Entry<BindingKey, Hash>> by lazy {
+            val all = LinkedHashMap(base)
+            imports?.forEach { (name, b) -> all.putIfAbsent(BindingKey.unqualified(name), b.contentHash) }
+            for ((name, h) in lets) all.putIfAbsent(BindingKey.unqualified(name), h)
+            all.entries
+        }
+        override fun get(key: BindingKey): Hash? =
+            base[key] ?: if (key.qualifier == null) imports?.get(key.localName)?.contentHash ?: lets[key.localName] else null
+        override fun containsKey(key: BindingKey): Boolean = get(key) != null
+    }
+
     private fun buildImports(file: String): List<TypedImport> {
         val ctx = importContext ?: return emptyList()
         return ctx.importedBindings.map { (_, binding) ->
             TypedImport(
                 localName = binding.name,
                 originalName = binding.originalName,
-                moduleHash = MezzeHashBuilder().also { it.append(binding.modulePath) }.buildHash(),
+                moduleHash = moduleHashes.computeIfAbsent(binding.modulePath) { p -> MezzeHashBuilder().also { it.append(p) }.buildHash() },
                 declHash = binding.contentHash,
                 type = binding.type,
                 kind = ExportKind.FUNCTION

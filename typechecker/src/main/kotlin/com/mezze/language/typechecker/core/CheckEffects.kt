@@ -209,13 +209,15 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         fun placeholder(a: ParsedTypeAnnotation) = a is ParsedRecordType && a.entries.isEmpty() && !a.isOpen
         op.paramType?.takeIf { !placeholder(it) }?.let { s.unify(convert(it), param) }
         op.returnType?.takeIf { !placeholder(it) }?.let { s.unify(convert(it), ret) }
+        val opened = abilities.open.size
         val draft = lambda(lam, env, FunctionType(param, ret))
         val fn = s.prune(draft.ty) as FunctionType
-        s.unify(fn.paramType, param)
-        s.unify(fn.returnType, ret)
+        s.recording = false
+        try { s.unify(fn.paramType, param); s.unify(fn.returnType, ret) } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
         if (row?.rowVar != null) throw Unsupported("a performer operation whose row is open")
+        if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.PERFORMER

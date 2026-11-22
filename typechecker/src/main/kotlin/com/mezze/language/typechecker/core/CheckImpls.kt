@@ -7,6 +7,7 @@ import com.mezze.language.ast.TypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typedast.Hash
 
 /** An impl's operations: an ability's against that ability's declaration of each, an inherent one's against its own parameters. */
 internal fun Checker.impl(d: ParsedImplAbilityDecl) {
@@ -19,6 +20,21 @@ internal fun Checker.impl(d: ParsedImplAbilityDecl) {
     }
     abilities.givens = emptyList()
     abilities.strict = false
+}
+
+/**
+ * Whether the current core leaves part of an inherent operation's type undecided: it does not carry what a
+ * constructor or a field read says into the operation's type, so a parameter nothing annotates, and a
+ * constructed variant, stay variables there.
+ */
+private fun loose(op: ParsedImplOp, lam: ParsedLambda): Boolean {
+    val untyped = when (val p = lam.params) {
+        is ParsedLambdaParams.Untyped -> op.paramType == null && p.names.any { it != Keywords.IT }
+        is ParsedLambdaParams.Typed -> p.fields.any { (it.type as? ParsedNamedType)?.name == "'" + it.name }
+    }
+    fun constructs(e: ParsedExpr): Boolean =
+        e is ParsedVariantConstruct || (if (e is ParsedMacroCall) constructs(e.compiled()) else e.children().any { constructs(it) })
+    return untyped || constructs(lam.body)
 }
 
 /** The constraints an operation writes after `with`, over the impl's variables. */
@@ -55,6 +71,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         abilities.givens = written(op)
         abilities.strict = true
         abilities.used.clear()
+        val opened = abilities.open.size
         val names = when (val p = lam.params) {
             is ParsedLambdaParams.Untyped -> p.names
             is ParsedLambdaParams.Typed -> p.fields.map { it.name }
@@ -66,13 +83,14 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         s.level++
         val draft = try { lambda(lam, empty, FunctionType(taken, expected.returnType)) } finally { s.level-- }
         val fn = s.prune(draft.ty) as FunctionType
-        s.unify(fn.paramType, taken)
-        s.unify(fn.returnType, expected.returnType)
+        s.recording = false
+        try { s.unify(fn.paramType, taken); s.unify(fn.returnType, expected.returnType) } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
         if (row != null && (row.allEffectNames.isNotEmpty() || row.rowVar != null) && declared.effects == null) {
             throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
         }
+        if (abilities.open.size > opened) throw Unsupported("an impl operation with an ability use its body leaves open")
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
             val forall = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
@@ -99,6 +117,8 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     for (op in d.operations) {
         val lam = op.implementation as? ParsedLambda ?: continue
         if (op.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent operation with constraints")
+        if (loose(op, lam)) throw Unsupported("an inherent operation the current core leaves partly untyped")
+        val opened = abilities.open.size
         annotationVars = HashMap()
         val target = d.targetTypes.firstOrNull()?.let { convert(it) } ?: s.fresh()
         abilities.givens = written(op)
@@ -122,7 +142,12 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         s.drain()
         val row = fn.effects?.let(s::effects)
         if (row?.rowVar != null) throw Unsupported("an inherent operation whose row is open")
-        val type = if (row == null) fn else fn.copy(effects = row.copy(performed = false))
+        if (abilities.open.size > opened) throw Unsupported("an inherent operation with an ability use its body leaves open")
+        // The row as the current core writes an inherent operation's: names only.
+        val type = if (row == null) fn else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap()))
+        // A use met before this body gave the method a type of its own: the body's is that type.
+        (own[op.name] as? FunctionType)?.let { early -> s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain() }
+        typedMethods += Hash.computeOpHash(hash, op.name)
         own[op.name] = type
         inherentTypes["_inherent_${d.loc}_${op.name}"] = op.implementation to type
         opDrafts[op.implementation] = draft

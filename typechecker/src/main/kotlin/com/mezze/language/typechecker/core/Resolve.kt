@@ -39,6 +39,7 @@ class Resolve(
     private val unused: List<Pair<String, Loc>>, private val expression: D?,
     private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
     private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
+    impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,
 ) {
     /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
@@ -86,11 +87,11 @@ class Resolve(
         constraintResults = inherent.mapValues { (_, t) ->
             com.mezze.language.typechecker.constraints.ConstraintResult(type = inOp(t.first) { closeGeneratedRowVars(z(t.second)) }, constraints = emptyList())
         },
-        abilityImpls = input.context.getAllAbilityImpls(),
+        abilityImpls = impls,
         registry = registry,
         performerToEffect = input.build.performerToEffect,
         importContext = imports,
-        identifierContentHashes = input.context.getContentHashes(),
+        identifierContentHashes = ContextHashes(input.context),
         implDeclarations = input.build.implDeclarations,
         identityNames = input.identityNames,
     )
@@ -341,6 +342,9 @@ class Resolve(
         return TypedCall(typedFn, arg, null, d.tail, callType, d.loc)
     }
 
+    /** Whether more than one ability in scope declares an operation of a name. */
+    private val severalDeclare = HashMap<String, Boolean>()
+
     private fun method(d: DMethod, ctx: MezzeType?): TypedExpr {
         val info = d.info
         val inherent = info.ability == null
@@ -351,8 +355,9 @@ class Resolve(
         val implHash = if (inherent) info.implHash ?: throw Unsupported("a method on a receiver whose type nothing determines") else null
         val staticReceiver = (arg as? TypedRecord)?.entries?.filterIsInstance<TypedRecordEntry.Field>()?.firstOrNull { it.name == "it" }?.value
         val ambiguous: Hash? = info.ability?.let { a ->
-            val declaring = registry.abilityDeclarations.values.filter { ad -> ad.operations.any { it.name == d.member } }.map { it.identity }.distinct()
-            if (declaring.size < 2) null else a.decl.identity
+            if (severalDeclare.getOrPut(d.member) {
+                    registry.abilityDeclarations.values.filter { ad -> ad.operations.any { it.name == d.member } }.map { it.identity }.distinct().size >= 2
+                }) a.decl.identity else null
         }
         if (ambiguous != null && staticReceiver != null) throw Unsupported("an operation several abilities declare, called with `it` given")
         val fn: TypedExpr = when {
@@ -463,4 +468,16 @@ class Resolve(
         if (pushedScope) b.popScope()
         return TypedBlock(statements, result, result.type, d.loc)
     }
+}
+
+/** Each binding's content hash, asked of the context one name at a time: the whole map is built only if something walks it. */
+private class ContextHashes(private val context: com.mezze.language.typechecker.context.TypingContext) : AbstractMap<com.mezze.language.ast.BindingKey, Hash>() {
+    override val entries: Set<Map.Entry<com.mezze.language.ast.BindingKey, Hash>> by lazy { context.getContentHashes().entries }
+    override fun get(key: com.mezze.language.ast.BindingKey): Hash? =
+        when (val b = (context.lookup(key) as? com.mezze.language.typechecker.context.TypingContext.LookupResult.Found)?.binding) {
+            is com.mezze.language.typechecker.context.TypingContext.Binding.Monomorphic -> b.contentHash
+            is com.mezze.language.typechecker.context.TypingContext.Binding.Polymorphic -> b.contentHash
+            null -> null
+        }
+    override fun containsKey(key: com.mezze.language.ast.BindingKey): Boolean = get(key) != null
 }

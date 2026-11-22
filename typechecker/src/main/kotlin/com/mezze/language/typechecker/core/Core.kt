@@ -40,13 +40,16 @@ object CoreRun {
         return try {
             scope { Checker(input).check() }.also { CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0) }
         } catch (e: Unsupported) {
+            CoreSwitch.unsupportedNanos.addAndGet(System.nanoTime() - t0)
             CoreSwitch.fellBack(input.path, e.reason)
             null
         } catch (e: TypeError) {
             // The program is at fault: the current core words the diagnostic.
+            CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
             CoreSwitch.fellBack(input.path, "a rejected program (${e.kind})")
             null
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
             CoreSwitch.fellBack(input.path, "a rejected program (a diagnostic of the shared front end)")
             null
         }

@@ -66,6 +66,9 @@ class Checker(internal val input: CoreInput) {
         /** A `perform` in the function discharged something. */
         var performed = false
 
+        /** The function's row is written even when empty. */
+        var marked = false
+
         /** Each `let` of the function's blocks whose value performed something: its type and those effects. */
         val bindings = ArrayList<Pair<MezzeType, Set<String>>>()
 
@@ -78,6 +81,9 @@ class Checker(internal val input: CoreInput) {
 
     internal val tops = LinkedHashMap<String, Top>()
 
+    /** Every impl in scope by its hash: the context's layers merged, once. */
+    private val allImpls by lazy { context.getAllAbilityImpls() }
+
     /** Each performer's typed operations, by the operation's implementation. */
     internal val opDrafts = java.util.IdentityHashMap<ParsedExpr, D>()
 
@@ -85,6 +91,14 @@ class Checker(internal val input: CoreInput) {
 
     /** Each inherent impl of this module, by its hash: its operations' types once their bodies are typed. */
     internal val localMethods = HashMap<Hash, HashMap<String, MezzeType>>()
+
+    /** The operations of [localMethods] whose bodies are typed, by operation hash. */
+    internal val typedMethods = HashSet<Hash>()
+
+    /** Where each inherent impl and the declaration being typed stand in the module, in written order. */
+    internal val implAt = HashMap<Hash, Int>()
+    internal var currentAt = 0
+    private val declAt = java.util.IdentityHashMap<ParsedDecl, Int>()
 
     /** The same types under the key the tree builder reads an inherent operation's arrow by. */
     internal val inherentTypes = HashMap<String, Pair<ParsedExpr, MezzeType>>()
@@ -142,13 +156,15 @@ class Checker(internal val input: CoreInput) {
             }
         }
         eqHashPaired(module.decls)
-        com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in groups(lets)) inferGroup(group) }
+        val order = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/groups") { groups(lets) }
+        com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in order) inferGroup(group) }
         var top: D? = null
         expression?.let { e ->
             annotationVars = HashMap()
             enclosingFn = null; tail = false; ambient = null
             unused = expressionUnused
             inExpression = true
+            currentAt = Int.MAX_VALUE
             top = infer(e.expression, empty, null)
         }
 
@@ -160,9 +176,10 @@ class Checker(internal val input: CoreInput) {
             if (s.mentionsMeta(payload) || s.mentionsMeta(used) || payload.holdsTypeVar() || used.holdsTypeVar()) continue
             if (payload != used) throw TypeError("abort-payload", "a performer aborts with a type its perform block is not used as")
         }
-        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") {
-            Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements).module()
+        val resolve = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build-init") {
+            Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls)
         }
+        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") { resolve.module() }
     }
 
     // ---- declarations ----------------------------------------------------------
@@ -170,6 +187,7 @@ class Checker(internal val input: CoreInput) {
     private fun inferGroup(group: List<ParsedDecl>) {
         if (group.any { it !is ParsedLetDecl }) {
             val one = group.singleOrNull() ?: throw Unsupported("a performer or impl in a cycle with other declarations")
+            currentAt = declAt[one] ?: 0
             when (one) {
                 is ParsedPerformerDecl -> performer(one)
                 is ParsedImplAbilityDecl -> impl(one)
@@ -189,6 +207,7 @@ class Checker(internal val input: CoreInput) {
         for (t in members) {
             annotationVars = HashMap()
             enclosingFn = if (t.decl.value is ParsedLambda) t.name else null
+            currentAt = declAt[t.decl] ?: 0
             abilities.givens = emptyList()
             // A written constraint with no variable in it is asked at once: an impl answers it or the program is at fault.
             if (t.annotated) for (c in (t.type as? FunctionType)?.abilityConstraints.orEmpty()) {
@@ -245,13 +264,23 @@ class Checker(internal val input: CoreInput) {
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
     private fun checkAgainst(inferred0: MezzeType, annotated: MezzeType): MezzeType {
         val inferred = s.prune(inferred0)
-        if (inferred !is FunctionType || annotated !is FunctionType) { s.unify(inferred, annotated); return annotated }
+        if (inferred !is FunctionType || annotated !is FunctionType) { fits(inferred, annotated); return annotated }
         s.unify(inferred.paramType, annotated.paramType)
         s.unify(inferred.returnType, annotated.returnType)
         val declared = annotated.effects
-        if (declared?.rowVar != null) throw Unsupported("an effect row variable in an annotation")
         val has = inferred.effects?.let(s::effects)
-        if ((has?.effects ?: emptySet<String>()) != (declared?.effects ?: emptySet<String>())) {
+        val open = declared?.rowVar
+        if (open != null) {
+            // A written `...` stands for what the callbacks perform: an effect the body performs itself is one the row must name.
+            if (has != null && !declared.allEffectNames.containsAll(has.allEffectNames)) {
+                throw Unsupported("an annotated open row that would absorb an effect the body performs")
+            }
+            val tail = has?.rowVar
+            if (tail != null && tail != open) {
+                if (!s.rowIsUnbound(tail)) throw Unsupported("two written effect row variables in one function")
+                s.joinTails(tail, open)
+            }
+        } else if ((has?.effects ?: emptySet<String>()) != (declared?.effects ?: emptySet<String>())) {
             throw Unsupported("an annotated row that is not what the body performs")
         }
         if (declared == null || has == null || declared.effectInstances.isEmpty() || has.effectInstances.isEmpty()) return annotated
@@ -267,6 +296,20 @@ class Checker(internal val input: CoreInput) {
         return annotated.copy(effects = declared.copy(effectInstances = instances))
     }
 
+    /**
+     * A value against the annotation it is bound under. A closed record meets an annotation
+     * that leaves its row open (`{ x: Int, ... }`) by having the fields it names.
+     */
+    private fun fits(inferred: MezzeType, annotated: MezzeType) {
+        val have = s.prune(inferred) as? RecordType
+        val want = annotated as? RecordType
+        val row = want?.rowVar
+        if (have == null || want == null || row == null || s.isMeta(row)) { s.unify(inferred, annotated); return }
+        val h = s.record(have)
+        if (h.rowVar != null || (h.identity != want.identity && h.identity != com.mezze.language.ast.TypeIdentity.Anonymous)) { s.unify(inferred, annotated); return }
+        for ((k, t) in want.fields) s.unify(h.fields[k] ?: throw TypeError("record-fields", "a record without field '$k' its annotation names"), t)
+    }
+
     /** [ty], generalised, with the open obligations over its generic variables as its constraints. */
     private fun withConstraints(ty: MezzeType, groupSize: Int): MezzeType {
         if (abilities.open.isEmpty()) return ty
@@ -279,14 +322,14 @@ class Checker(internal val input: CoreInput) {
         for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) }) throw Unsupported("an ability use whose result is known before its operands")
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
-        for (o in mine) if (o.args.none { a -> s.mentionsGeneric(a) && sharesGeneric(a, fn) }) {
+        for (o in mine) if ((o.args + o.assoc.values).none { a -> s.mentionsGeneric(a) && sharesGeneric(a, fn) }) {
             throw Unsupported("an ability use at a type its function does not mention")
         }
         if (groupSize > 1) throw Unsupported("constrained mutually recursive functions")
         // One constraint per ability and arguments: the same use twice has the same associated types.
         val byKey = LinkedHashMap<String, Obligation>()
         for (o in mine) {
-            val key = o.ability.name + o.args.joinToString { TypeText.of(s.resolve(it)) }
+            val key = if (mine.size == 1) "" else o.ability.name + o.args.joinToString { TypeText.of(s.resolve(it)) }
             val first = byKey.putIfAbsent(key, o)
             if (first != null) for ((k, v) in o.assoc) s.unify(first.assoc.getValue(k), v)
         }
@@ -368,23 +411,36 @@ class Checker(internal val input: CoreInput) {
 
     // ---- groups ----------------------------------------------------------------
 
-    /** The `let`s as groups of mutually recursive bindings, every group after the groups it uses. */
+    /**
+     * The declarations as groups of mutually recursive ones, every group after the groups it uses.
+     * A method call is a use of each inherent impl of this module that has a method of that name —
+     * a guess by name, so where it closes a cycle it is not counted: the method then has its
+     * registered type until its body is typed.
+     */
     private fun groups(decls: List<ParsedDecl>): List<List<ParsedDecl>> {
         val byName = HashMap<String, Int>()
         val performers = HashMap<String, Int>()
         val methods = HashMap<String, ArrayList<Int>>()
-        for ((i, d) in decls.withIndex()) when (d) {
-            is ParsedLetDecl -> byName[d.variableName] = i
-            is ParsedPerformerDecl -> performers[d.performerName] = i
-            is ParsedImplAbilityDecl -> if (d.isInherent) for (op in d.operations) methods.getOrPut(op.name) { ArrayList() }.add(i)
-            else -> Unit
+        for ((i, d) in decls.withIndex()) {
+            declAt[d] = i
+            when (d) {
+                is ParsedLetDecl -> byName[d.variableName] = i
+                is ParsedPerformerDecl -> performers[d.performerName] = i
+                is ParsedImplAbilityDecl -> if (d.isInherent) {
+                    d.contentHash?.let { implAt[it] = i; localMethods.getOrPut(it) { HashMap() } }
+                    for (op in d.operations) methods.getOrPut(op.name) { ArrayList() }.add(i)
+                }
+                else -> Unit
+            }
         }
-        val edges = Array(decls.size) { i ->
+        val hard = Array(decls.size) { IntArray(0) }
+        val all = Array(decls.size) { i ->
             val out = LinkedHashSet<Int>()
+            val soft = LinkedHashSet<Int>()
             fun body(e: ParsedExpr, bound: Set<String>) {
                 references(e, bound) { name -> byName[name]?.let { out += it } }
                 if (performers.isNotEmpty()) handlers(e) { name -> performers[name]?.let { out += it } }
-                if (methods.isNotEmpty()) members(e) { name -> methods[name]?.let { out += it } }
+                if (methods.isNotEmpty()) members(e) { name -> methods[name]?.let { soft += it } }
             }
             when (val d = decls[i]) {
                 is ParsedLetDecl -> body(d.value, emptySet())
@@ -392,35 +448,52 @@ class Checker(internal val input: CoreInput) {
                 is ParsedImplAbilityDecl -> for (op in d.operations) body(op.implementation, emptySet())
                 else -> Unit
             }
-            out.remove(i)
-            out.toIntArray()
+            out.remove(i); soft.remove(i)
+            hard[i] = out.toIntArray()
+            (out + soft).toIntArray()
         }
-        val index = IntArray(decls.size) { -1 }
-        val low = IntArray(decls.size)
-        val onStack = BooleanArray(decls.size)
-        val stack = ArrayList<Int>()
         val out = ArrayList<List<ParsedDecl>>()
+        for (group in components(decls.indices.toList(), all)) {
+            if (group.size == 1 || group.all { decls[it] is ParsedLetDecl }) { out += group.map { decls[it] }; continue }
+            for (inner in components(group, hard)) out += inner.map { decls[it] }
+        }
+        return out
+    }
+
+    /** The strongly connected components of [nodes] under [edges] (edges leaving [nodes] ignored), each after those it reaches. */
+    private fun components(nodes: List<Int>, edges: Array<IntArray>): List<List<Int>> {
+        val n = edges.size
+        val among = BooleanArray(n)
+        for (v in nodes) among[v] = true
+        val index = IntArray(n) { -1 }
+        val low = IntArray(n)
+        val onStack = BooleanArray(n)
+        val stack = IntArray(n)
+        var top = 0
+        val out = ArrayList<List<Int>>(nodes.size)
         var next = 0
         fun strong(v: Int) {
             index[v] = next; low[v] = next; next++
-            stack.add(v); onStack[v] = true
+            stack[top++] = v; onStack[v] = true
             for (w in edges[v]) {
-                if (index[w] == -1) { strong(w); low[v] = minOf(low[v], low[w]) }
-                else if (onStack[w]) low[v] = minOf(low[v], index[w])
+                if (!among[w]) continue
+                if (index[w] == -1) { strong(w); if (low[w] < low[v]) low[v] = low[w] }
+                else if (onStack[w] && index[w] < low[v]) low[v] = index[w]
             }
             if (low[v] == index[v]) {
+                if (stack[top - 1] == v) { top--; onStack[v] = false; out += listOf(v); return }
                 val group = ArrayList<Int>()
                 while (true) {
-                    val w = stack.removeAt(stack.size - 1)
+                    val w = stack[--top]
                     onStack[w] = false
                     group += w
                     if (w == v) break
                 }
                 group.sort()
-                out += group.map { decls[it] }
+                out += group
             }
         }
-        for (v in decls.indices) if (index[v] == -1) strong(v)
+        for (v in nodes) if (index[v] == -1) strong(v)
         return out
     }
 
@@ -446,7 +519,7 @@ class Checker(internal val input: CoreInput) {
                     is ParsedLambdaParams.Untyped -> p.names
                     is ParsedLambdaParams.Typed -> p.fields.map { it.name }
                 }
-                references(e.body, bound + params, use)
+                references(e.body, if (params.isEmpty()) bound else bound + params, use)
             }
             is ParsedDo -> {
                 var scope = bound
@@ -647,7 +720,12 @@ class Checker(internal val input: CoreInput) {
                 if (p.isOpen) throw Unsupported("an open parameter pattern")
                 p.names.mapIndexed { i, n -> DParam(n, p.nameLocs.getOrNull(i) ?: e.loc, null, expFields?.get(n) ?: s.fresh()) }
             }
-            is ParsedLambdaParams.Typed -> p.fields.map { f -> convert(f.type).let { DParam(f.name, f.loc, it, it) } }
+            is ParsedLambdaParams.Typed -> p.fields.map { f ->
+                // `{ n: Int, flag }` — a parameter left untyped among typed ones is written as a variable of its own name: nothing is said of it.
+                val own = (f.type as? ParsedNamedType)?.name == "'" + f.name
+                val t = if (own) expFields?.get(f.name) ?: s.fresh() else convert(f.type)
+                DParam(f.name, f.loc, t, t)
+            }
         }
         val scope = LinkedHashMap<String, Local>()
         val fields = LinkedHashMap<String, MezzeType>()
@@ -670,7 +748,7 @@ class Checker(internal val input: CoreInput) {
             for (i in rest.effectInstances) instance(mine, i)
             open = rest.rowVar
         }
-        val row = if (mine.names.isEmpty() && mine.instances.isEmpty() && open == null && !mine.performed) null
+        val row = if (mine.names.isEmpty() && mine.instances.isEmpty() && open == null && !mine.performed) (if (mine.marked) EffectRow(emptySet()) else null)
             else EffectRow(mine.names, mine.instances.values.toCollection(LinkedHashSet()), mine.hashes, open, mine.performed)
         return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields), body.ty, row))
     }
@@ -713,6 +791,7 @@ class Checker(internal val input: CoreInput) {
                 if (named != null && env.lookup(named) == null && named !in tops) {
                     if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) return effectOp(e, f, named, env)
                     if (registry.lookupAbility(named) != null) throw Unsupported("a receiver-less ability operation")
+                    if (input.build.performerToEffect.containsKey(named)) throw Unsupported("an operation called through its performer")
                     if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined")
                     }
@@ -801,14 +880,18 @@ class Checker(internal val input: CoreInput) {
         } finally { tail = wasTail }
     }
 
+    /** The inherent methods and the abilities with an operation of each name asked for so far. */
+    private val methodsNamed = HashMap<String, Pair<List<TypingContext.InherentMethodInfo>, List<AbilityDef>>>()
+
     /** `recv.m { args }`: the receiver's own field; else the inherent method of its type; else the one ability operation named so. */
     private fun methodCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, env: Env): D {
         val m = ma.member
         val recv = infer(ma.receiver, env, null)
         val rt = s.prune(recv.ty)
         if (rt is RecordType && s.record(rt).fields.containsKey(m)) return fieldCall(e, ma, recv, env)
-        val inherent = context.findAnonymousMethodsByName(m)
-        val able = context.findAbilitiesByMethodName(m).mapNotNull { abilities.named(it.first) }.distinct()
+        val (inherent, able) = methodsNamed.getOrPut(m) {
+            context.findAnonymousMethodsByName(m) to context.findAbilitiesByMethodName(m).mapNotNull { abilities.named(it.first) }.distinct()
+        }
         if (inherent.isEmpty() && able.isEmpty()) return fieldCall(e, ma, recv, env)
         if (inherent.isNotEmpty()) {
             if (!s.isUnbound(rt)) {
@@ -862,15 +945,24 @@ class Checker(internal val input: CoreInput) {
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(receiver), null), false, e.loc, fn.returnType).also { it.open = true }
     }
 
+    /** The type a method of this module has before its body is typed: its registered one, each written variable one variable for every use. */
+    private fun early(mi: TypingContext.InherentMethodInfo): FunctionType {
+        val at = s.level
+        s.level = 0
+        try { return s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function") }
+        finally { s.level = at }
+    }
+
     private fun inherentCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, mi: TypingContext.InherentMethodInfo, env: Env): D {
         val (arg, at) = arguments(e, env)
         val local = localMethods[mi.implContentHash]
         // This module's own method has one type for every use here, as the current core gives it.
         val fn = if (local != null) {
-            local[ma.member] as? FunctionType ?: throw Unsupported("an inherent method used before its body is typed")
+            val known = local[ma.member] as? FunctionType ?: early(mi).also { local[ma.member] = it }
+            known
         } else {
             requireFirstOrder(mi.methodType)
-            if (context.getAllAbilityImpls()[mi.implContentHash]?.operationConstraints?.isNotEmpty() == true) throw Unsupported("an inherent method with constraints")
+            if (allImpls[mi.implContentHash]?.operationConstraints?.isNotEmpty() == true) throw Unsupported("an inherent method with constraints")
             s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
         }
         if (fn.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent method with constraints")
@@ -1032,8 +1124,24 @@ class Checker(internal val input: CoreInput) {
             com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
         val body = s.expand(app) as? VariantType ?: throw Unsupported("a variant that does not expand")
         if (constructor !in body.constructors) throw Unsupported("a constructor its declared type does not list")
-        val payload = body.constructors[constructor]
+        // The payload as its annotation converts: the types it names opened once, as the current core's generator has them.
+        val data = (decl.definition as? ParsedVariantDef)?.constructors?.firstOrNull { it.name == constructor }?.dataType
+        val payload = if (data == null) body.constructors[constructor]
+            else folded(TypeAnnotationConverter.convertWith(data, config, vars), app.identity, decl.name)
+                .let { if (fresh.isEmpty()) it else com.mezze.language.typechecker.solving.substituteTypeVars(it, fresh) }
         return Triple(type, payload, payload != null)
+    }
+
+    /** [t] with the declared type of [identity] left as its name wherever it occurs: a type is not opened inside itself. */
+    private fun folded(t: MezzeType, identity: com.mezze.language.ast.TypeIdentity, name: String): MezzeType = when (t) {
+        IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType, is EffectRow -> t
+        is VariantType -> if (t.identity == identity) TypeApplication(name, t.typeArgs, identity)
+            else VariantType(t.constructors.mapValues { it.value?.let { x -> folded(x, identity, name) } }, t.rowVar, t.typeArgs.map { folded(it, identity, name) }, t.identity, t.ascriptionWall)
+        is RecordType -> if (t.identity == identity) TypeApplication(name, t.typeArgs, identity)
+            else RecordType(t.fields.mapValues { folded(it.value, identity, name) }, t.rowVar, t.identity, t.typeArgs.map { folded(it, identity, name) })
+        is NewtypeType -> t.copy(wrappedType = folded(t.wrappedType, identity, name))
+        is TypeApplication -> TypeApplication(t.constructor, t.args.map { folded(it, identity, name) }, t.identity)
+        is FunctionType -> t.copy(paramType = folded(t.paramType, identity, name), returnType = folded(t.returnType, identity, name))
     }
 
     private fun match(e: ParsedMatch, env: Env, expected: MezzeType?): D {
@@ -1056,7 +1164,13 @@ class Checker(internal val input: CoreInput) {
             val since = useCount
             var scope = env.with(bindings.mapValues { Local(it.value, false) })
             tail = false
-            val guard = c.guard?.let { g -> infer(g, scope, PrimitiveTypes.BOOL_TYPE).also { s.unify(it.ty, PrimitiveTypes.BOOL_TYPE) } }
+            val guard = c.guard?.let { g ->
+                infer(g, scope, PrimitiveTypes.BOOL_TYPE).also {
+                    // A guard that is all that says what its value is makes it the two constructors, not the declared Bool.
+                    if (s.isUnbound(s.prune(it.ty))) s.unify(it.ty, VariantType(linkedMapOf(BuiltinTypes.TRUE to null, BuiltinTypes.FALSE to null)))
+                    else s.unify(it.ty, PrimitiveTypes.BOOL_TYPE)
+                }
+            }
             val ifLets = c.ifLetBindings.map { g ->
                 val d = infer(g.expr, scope, null)
                 val more = LinkedHashMap<String, MezzeType>()
