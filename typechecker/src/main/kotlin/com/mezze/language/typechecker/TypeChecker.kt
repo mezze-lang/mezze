@@ -1095,6 +1095,9 @@ class TypeChecker(
                         },
                     )
                 }
+                if (com.mezze.language.typechecker.infer.Differential.on) {
+                    com.mezze.language.typechecker.infer.Differential.compare(module, context, registry, emitResult.typedModule, currentModulePath, buildResult.performerToEffect)
+                }
                 return TypeCheckResult.Success(
                     substitution = substitution, importContext = importContext,
                     warnings = warnings + validationWarnings + deprecationWarnings,

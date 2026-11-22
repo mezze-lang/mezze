@@ -69,32 +69,7 @@ class ConstraintGenerator(
     private val typeVarCache = mutableMapOf<String, TypeVar>()
     private val sharedRowVar = TypeAnnotationConverter.SharedRowVar()
 
-    private val constraintConversionConfig = TypeAnnotationConverter.ConversionConfig(
-        resolveTypeHash = { registry.typeDeclarations[it]?.let { d -> d.identity } },
-        resolveAbilityHash = { registry.abilityDeclarations[it]?.contentHash },
-        validateEffects = { effectRow ->
-            TypeAnnotationConverter.validateUnknownEffects(
-                effectRow, registry.effectDeclarations.keys
-            )
-        },
-        resolveEffectHashes = { names ->
-            names.mapNotNull { name ->
-                registry.effectDeclarations[name]?.contentHash?.let { name to it }
-            }.toMap()
-        },
-        honorOpenRowVars = true,
-        inlineVariantNaming = true,
-        convertEffectAnnotations = true,
-        resolveTypeAlias = { name ->
-            registry.lookupType(name)?.let { decl ->
-                com.mezze.language.typechecker.context.ContextBuilder
-                    .aliasedAnnotationForTypeDecl(decl)?.let { ann -> ann to decl.typeParams }
-            }
-        },
-        associatedTypesForEffect = { name ->
-            registry.effectDeclarations[name]?.associatedTypes ?: emptyList()
-        },
-    )
+    private val constraintConversionConfig = constraintConversionConfigFor(registry)
 
     private val implValidator = ImplValidator(
         expressionGenerator, registry, performerToEffect, performerAddedEffects,
@@ -2273,7 +2248,7 @@ data class PatternConstraintResult(
  * field the wrapper does not have a parameter for — is skipped, because then the
  * wrapper's type is not the native's.
  */
-private fun collectNativeDeclaredTypes(
+internal fun collectNativeDeclaredTypes(
     decls: List<ParsedDecl>,
     annotationTypes: Map<ParsedLetDecl, MezzeType>,
     out: MutableMap<String, MezzeType>,
@@ -2342,3 +2317,31 @@ private fun rowVarsInNonFunction(type: MezzeType): Set<RowVar> = when (type) {
     is MezzeType.FunctionType -> emptySet()
     else -> emptySet()
 }
+
+internal fun constraintConversionConfigFor(registry: DeclarationRegistry): TypeAnnotationConverter.ConversionConfig =
+    TypeAnnotationConverter.ConversionConfig(
+        resolveTypeHash = { registry.typeDeclarations[it]?.let { d -> d.identity } },
+        resolveAbilityHash = { registry.abilityDeclarations[it]?.contentHash },
+        validateEffects = { effectRow ->
+            TypeAnnotationConverter.validateUnknownEffects(
+                effectRow, registry.effectDeclarations.keys
+            )
+        },
+        resolveEffectHashes = { names ->
+            names.mapNotNull { name ->
+                registry.effectDeclarations[name]?.contentHash?.let { name to it }
+            }.toMap()
+        },
+        honorOpenRowVars = true,
+        inlineVariantNaming = true,
+        convertEffectAnnotations = true,
+        resolveTypeAlias = { name ->
+            registry.lookupType(name)?.let { decl ->
+                com.mezze.language.typechecker.context.ContextBuilder
+                    .aliasedAnnotationForTypeDecl(decl)?.let { ann -> ann to decl.typeParams }
+            }
+        },
+        associatedTypesForEffect = { name ->
+            registry.effectDeclarations[name]?.associatedTypes ?: emptyList()
+        },
+    )
