@@ -26,6 +26,8 @@ class CoreOutput(
     val typed: TypedModule,
     val types: Map<String, MezzeType>,
     val callArrows: Map<Loc, MezzeType>,
+    /** Names bound and never used, each where it was bound. */
+    val unused: List<Pair<String, Loc>>,
 )
 
 /** Runs the new core beside or instead of the current one, as [CoreSwitch] says. */
@@ -42,6 +44,9 @@ object CoreRun {
             // The program is at fault: the current core words the diagnostic.
             CoreSwitch.fellBack(input.path, "a rejected program (${e.kind})")
             null
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            CoreSwitch.fellBack(input.path, "a rejected program (a diagnostic of the shared front end)")
+            null
         }
     }
 
@@ -56,7 +61,9 @@ object CoreRun {
             CoreSwitch.fellBack(input.path, e.reason); return
         } catch (e: TypeError) {
             CoreSwitch.dump(input.path, "old", old, norm)
-            CoreSwitch.rejectedByNew(input.path, e); return
+            CoreSwitch.rejectedByNew(input.path, e.kind, e.message ?: ""); return
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            CoreSwitch.rejectedByNew(input.path, "diagnostic", e.message ?: ""); return
         } catch (e: Throwable) {
             CoreSwitch.dump(input.path, "old", old, norm)
             CoreSwitch.crash(input.path, e); return
@@ -69,17 +76,22 @@ object CoreRun {
         }
     }
 
-    /** A module the current core rejected: the new core must not accept it. */
-    fun diffRejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput) {
-        val out = try {
-            scope { Checker(input).check() }
+    /**
+     * A module the current core rejected with [why]: the new core must not accept
+     * it — neither its inference nor what [finish] runs after it.
+     */
+    fun diffRejected(input: CoreInput, why: String, scope: (() -> CoreOutput) -> CoreOutput, finish: (CoreOutput) -> Boolean) {
+        val accepted = try {
+            finish(scope { Checker(input).check() })
         } catch (e: Unsupported) {
-            null
+            false
         } catch (e: TypeError) {
-            null
+            false
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            false
         } catch (e: Throwable) {
             CoreSwitch.crash(input.path, e); return
         }
-        CoreSwitch.rejectedByOld(input.path, out?.typed)
+        CoreSwitch.rejectedByOld(input.path, accepted, why)
     }
 }

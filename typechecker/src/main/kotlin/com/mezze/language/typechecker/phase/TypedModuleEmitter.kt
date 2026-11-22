@@ -54,11 +54,13 @@ internal fun emitTypedModuleAndLower(
     buildResult: ContextBuilder.BuildResult,
     importContext: ModuleImportContext?,
     registry: DeclarationRegistry,
-    solver: ConstraintSolver,
+    solver: ConstraintSolver?,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     isStdlibModule: Boolean,
     currentModulePath: String?,
     identityNames: com.mezze.language.parsedast.DeclIdentity.NameResolver,
+    /** The new core's typed module: built already, so only what follows the build runs. */
+    prebuilt: TypedModule? = null,
 ): EmitResult {
     val substitution = solved.substitution
     var emittedTypedModule: TypedModule? = null
@@ -71,7 +73,9 @@ internal fun emitTypedModuleAndLower(
         }
     }
 
-    try {
+    if (prebuilt != null) {
+        emittedTypedModule = markBuildTimeUnits(prebuilt, importContext)
+    } else try {
         val builder = TypedAstBuilder(
             solved = solved,
             constraintResults = constraintResults,
@@ -85,7 +89,7 @@ internal fun emitTypedModuleAndLower(
         )
         val typed = builder.build(parsedModule)
 
-        val codecImpls = solver.getGeneratedCodecImpls()
+        val codecImpls = solver!!.getGeneratedCodecImpls()
         // Pass the solver's impl-presence predicate so the generator can route a
         // scalar-element sequence through the bulk ScalarSequence fast path when the
         // format implements it, and fall back to the generic Sequence walk otherwise.

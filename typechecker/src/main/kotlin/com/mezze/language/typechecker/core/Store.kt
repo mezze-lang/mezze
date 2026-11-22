@@ -180,21 +180,28 @@ class Store(private val registry: DeclarationRegistry) {
 
     fun rowIsUnbound(r: RowVar?): Boolean = r != null && isMeta(r) && rowBound[index(r)] == null
 
+    /** Two effect row tails made one: what either stands for, both do. */
+    fun joinTails(a: RowVar, b: RowVar) {
+        if (a == b) return
+        when {
+            isMeta(a) -> bindRow(a, EffectRow(emptySet(), rowVar = b))
+            isMeta(b) -> bindRow(b, EffectRow(emptySet(), rowVar = a))
+            else -> throw Unsupported("two written effect row variables in one function")
+        }
+    }
+
     private fun bindRow(r: RowVar, ext: MezzeType) {
         val k = index(r)
+        // A row is never bound to a row that ends in itself.
+        var tail = when (ext) { is RecordType -> ext.rowVar; is VariantType -> ext.rowVar; is EffectRow -> ext.rowVar; else -> null }
+        while (tail != null && isMeta(tail)) {
+            if (tail == r) throw Unsupported("a row that contains itself")
+            tail = when (val b = rowBound[index(tail)]) { is RecordType -> b.rowVar; is VariantType -> b.rowVar; is EffectRow -> b.rowVar; else -> null }
+        }
         adjust(ext, null, rowLevels[k])
         rowBound[k] = ext
     }
 
-    /** Every record or variant row variable still unbound, made since [fromRow], closed: an inferred row is not polymorphic. */
-    fun closeRows(fromRow: Int) {
-        for (k in fromRow until rows) if (rowBound[k] == null && rowLevels[k] != GENERIC) when (rowKinds[k]) {
-            RECORD -> rowBound[k] = RecordType(emptyMap())
-            VARIANT -> rowBound[k] = VariantType(emptyMap())
-        }
-    }
-
-    val rowCount: Int get() = rows
 
     // ---- unification -----------------------------------------------------------
 
@@ -302,6 +309,9 @@ class Store(private val registry: DeclarationRegistry) {
         if (a.identity != TypeIdentity.Anonymous && b.identity != TypeIdentity.Anonymous) {
             if (a.identity != b.identity) mismatch(a, b)
             if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) unify(a.typeArgs[i], b.typeArgs[i])
+            // One declaration: its constructors are the same, whichever written row each side carries.
+            for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) unify(x, y) }
+            return
         }
         var onlyA: LinkedHashMap<String, MezzeType?>? = null
         var onlyB: LinkedHashMap<String, MezzeType?>? = null
@@ -540,11 +550,14 @@ class Store(private val registry: DeclarationRegistry) {
     fun zonkEffects(e: EffectRow): EffectRow? {
         val r = effects(e)
         val tail = r.rowVar
-        if (tail != null && isMeta(tail)) throw Unsupported("an effect row nothing determines")
+        if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { RowVar.userOpen() })
         if (r === e) return e
         if (r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null && !r.performed && !e.declaredOnCallback) return null
         return r
     }
+
+    /** The row variable a still-unbound effect row is written as. */
+    private val namedRows = HashMap<RowVar, RowVar>()
 
     private fun zonkRow(r: RowVar?): RowVar? = if (r != null && isMeta(r)) null else r
 

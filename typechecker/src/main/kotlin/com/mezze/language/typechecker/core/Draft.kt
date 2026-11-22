@@ -62,3 +62,4 @@ class DBlock(val statements: List<DStmt>, val result: D, loc: Loc, ty: MezzeType
 
 class DSeq(val elements: List<Pair<Boolean, D>>, loc: Loc, ty: MezzeType) : D(loc, ty)
 class DVariant(val tag: String, val payload: D?, loc: Loc, ty: MezzeType) : D(loc, ty)
+class DNewtype(val value: D, loc: Loc, ty: MezzeType) : D(loc, ty)

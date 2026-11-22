@@ -70,24 +70,26 @@ object CoreSwitch {
 
     /** The new core rejected a module the current one accepts. */
     @Synchronized
-    fun rejectedByNew(path: String?, e: TypeError) {
+    fun rejectedByNew(path: String?, why: String, message: String) {
         modules++; handled++; differing++
-        val kind = "rejects-what-old-accepts (${e.kind})"
+        val kind = "rejects-what-old-accepts ($why)"
         kinds.merge(kind, 1, Int::plus)
         kindModules.merge(kind, 1, Int::plus)
-        kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "accepted", e.message ?: ""))
-        if (verbose) System.err.println("CORE diff $kind at $path: ${e.message}")
+        kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "accepted", message))
+        if (verbose) System.err.println("CORE diff $kind at $path: $message")
     }
 
-    /** The old core rejected the module; [new] is what the new core made of it, or null when it rejected it too. */
+    /** The old core rejected the module with [why]; [accepted] says the new core let it through. */
     @Synchronized
-    fun rejectedByOld(path: String?, new: TypedModule?) {
+    fun rejectedByOld(path: String?, accepted: Boolean, why: String) {
         modules++; oldRejected++
-        if (new != null) {
+        if (accepted) {
             newOnlyAccepts++
-            kinds.merge("accepts-what-old-rejects", 1, Int::plus)
-            kindModules.merge("accepts-what-old-rejects", 1, Int::plus)
-            kindExample.putIfAbsent("accepts-what-old-rejects", Difference("accepts-what-old-rejects", path ?: "?", "rejected", "accepted"))
+            val kind = "accepts-what-old-rejects (${why.substringBefore(':')})"
+            kinds.merge(kind, 1, Int::plus)
+            kindModules.merge(kind, 1, Int::plus)
+            kindExample.putIfAbsent(kind, Difference(kind, path ?: "?", "rejected: $why", "accepted"))
+            if (verbose) System.err.println("CORE diff $kind at $path")
         }
     }
 

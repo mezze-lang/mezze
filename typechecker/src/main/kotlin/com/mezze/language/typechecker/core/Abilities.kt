@@ -176,8 +176,8 @@ class Abilities(
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
         if (matches == 0) {
             // Rigid variables only a given could have answered, or types no impl is for.
-            if (o.args.none { s.mentionsMeta(it) }) throw TypeError("no-impl", "no impl of ${o.ability.name} for ${o.args.map { TypeText.of(s.prune(it)) }}")
-            throw Unsupported("an ability use no impl matches while its types are partly unknown")
+            // No impl written for these types — one may be derived for them, which is not handled yet.
+            throw Unsupported("an ability use no written impl matches")
         }
         if (matches != 1) throw Unsupported("an ability use several impls match")
         val impl = chosen!!

@@ -19,6 +19,7 @@ import com.mezze.language.typechecker.emit.TypedAstBuilder
 import com.mezze.language.typechecker.emit.buildPattern
 import com.mezze.language.typechecker.emit.declaredShape
 import com.mezze.language.typechecker.emit.patternBindingTypes
+import com.mezze.language.typechecker.emit.refsName
 import com.mezze.language.typechecker.phase.SolvedModule
 import com.mezze.language.typechecker.solving.substituteTypeVars
 import com.mezze.language.typedast.*
@@ -32,7 +33,10 @@ import com.mezze.language.typedast.*
  * binding references, captures and local identities are the tree builder's
  * own ([TypedAstBuilder]), which also builds everything that is not a `let`.
  */
-class Resolve(private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>) {
+class Resolve(
+    private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>,
+    private val unused: List<Pair<String, Loc>>, private val expression: D?,
+) {
     private val registry = input.registry
     private val imports = input.imports
     private val file = input.module.path
@@ -54,8 +58,9 @@ class Resolve(private val input: CoreInput, private val s: Store, private val to
 
     fun module(): CoreOutput {
         b.letBuilder = ::let
+        b.expressionBuilder = expression?.let { d -> { decl, n -> expression(d, decl, n) } }
         val typed = b.build(input.module)
-        return CoreOutput(typed, types, arrows)
+        return CoreOutput(typed, types, arrows, unused)
     }
 
     private fun z(t: MezzeType): MezzeType = s.zonk(t)
@@ -77,6 +82,11 @@ class Resolve(private val input: CoreInput, private val s: Store, private val to
         val constraints = (type as? FunctionType)?.abilityConstraints
             ?.mapNotNull { c -> c.abilityHash?.let { h -> TypedAbilityConstraint(h, c.typeArgs) } } ?: emptyList()
         return TypedLetDecl(decl.identity, name, free, value, TypeScheme(free, constraints, type), decl.visibility == Visibility.PUBLIC, decl.loc)
+    }
+
+    private fun expression(d: D, decl: ParsedTopLevelExpr, n: Int): TypedLetDecl {
+        val type = z(d.ty)
+        return TypedLetDecl(decl.identity, "__toplevel_expr_$n", emptyList(), expr(d, type), TypeScheme(emptyList(), emptyList(), type), false, decl.loc)
     }
 
     private fun identifierType(name: String, qualifier: ParsedModulePath?, expected: MezzeType?): MezzeType {
@@ -147,6 +157,7 @@ class Resolve(private val input: CoreInput, private val s: Store, private val to
             val first = (elements.firstOrNull() as? TypedSeqElement.Regular)?.expr?.type ?: elem
             TypedSeq(elements, BuiltinTypes.seqApp(first), d.loc)
         }
+        is DNewtype -> expr(d.value, ctx).withType(z(d.ty))
         is DVariant -> {
             val payload = d.payload?.let { expr(it, null) }
             val solved = z(d.ty)
@@ -353,7 +364,7 @@ class Resolve(private val input: CoreInput, private val s: Store, private val to
                 if (st.lambda) { names[st.name] = valueType; declare(st.name) }
                 val value = expr(st.value, valueType)
                 val type = z(st.solved)
-                val recursive = st.lambda && value is TypedLambda && b.refsName(value.body, st.name)
+                val recursive = st.lambda && value is TypedLambda && refsName(value.body, st.name)
                 names[st.name] = type
                 declare(st.name)
                 statements += TypedStatement.Let(st.name, b.localIdentity(st.name, block, i), type, value, st.loc, recursive)

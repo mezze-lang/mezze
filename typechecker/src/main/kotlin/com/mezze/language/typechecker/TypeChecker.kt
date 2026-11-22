@@ -603,6 +603,28 @@ class TypeChecker(
         val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
             withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) { body() }
         }
+        val coreRejected: (List<TypeCheckError>) -> Unit = { errors ->
+            val first = errors.firstOrNull()
+            CoreRun.diffRejected(coreInput!!, "${first?.code}: ${first?.message?.take(160)} @${first?.loc?.startLine}", coreScope) { out ->
+                finishNewCore(
+                    out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
+                    currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
+                ) != null
+            }
+        }
+        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty()) {
+            val out = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }
+            if (out != null) {
+                val done = PhaseTiming.phase(currentModulePath, "core-finish") {
+                    finishNewCore(
+                        out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
+                        currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
+                    )
+                }
+                if (done != null) { CoreSwitch.handledNew(currentModulePath); return done }
+                CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
+            }
+        }
         val programConstraintResult = PhaseTiming.phase(currentModulePath, "constraints") { withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
             constraintGenerator.generateProgram(parsedModule, context)
         } }
@@ -690,7 +712,7 @@ class TypeChecker(
                     buildResult = buildResult, importContext = importContext,
                     registry = registry,
                 )
-                if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
+                if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) coreRejected(collectedErrors)
                 val partialExpectedTypeAt = constraintResults.values
                     .fold(emptyMap<Loc, MezzeType>()) { acc, r ->
                         acc + r.expectedTypeAt
@@ -990,7 +1012,7 @@ class TypeChecker(
                     // T0215 then threw first and replaced "does not implement" — the
                     // cause — with a consequence of it.
                     if (collectedErrors.isEmpty()) throw e
-                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
+                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) coreRejected(collectedErrors)
                     val seen = mutableSetOf<Pair<Loc?, String>>()
                     return TypeCheckResult.Failure(
                         errors = collapseInherentMethodErrors(collectedErrors)
@@ -1064,7 +1086,7 @@ class TypeChecker(
                 } }
 
                 if (collectedErrors.isNotEmpty()) {
-                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) CoreRun.diffRejected(coreInput!!, coreScope)
+                    if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) coreRejected(collectedErrors)
                     val seen = mutableSetOf<Pair<Loc?, String>>()
                     val deduped = collapseInherentMethodErrors(collectedErrors)
                         .filter { e -> seen.add(e.loc to e.message) }
@@ -1131,6 +1153,86 @@ class TypeChecker(
             }
         }
         } // end withHashResolver
+    }
+
+    /**
+     * What follows inference for a module the new core checked: the same lints,
+     * validators and lowering the current core's tree goes through. Null when one
+     * of them finds a fault — the current core then checks the module and words it.
+     */
+    private fun finishNewCore(
+        out: CoreOutput,
+        parsedModule: ParsedModule,
+        module: ParsedModule,
+        context: TypingContext,
+        buildResult: ContextBuilder.BuildResult,
+        importContext: ModuleImportContext?,
+        registry: DeclarationRegistry,
+        loadedModules: Map<ModulePath, TypedModuleResult>,
+        currentModulePath: String?,
+        identityNames: com.mezze.language.parsedast.DeclIdentity.NameResolver,
+        importsBuildTime: com.mezze.language.typechecker.comptime.BuildTimeSummary,
+        importsPerformerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary,
+    ): TypeCheckResult? {
+        val substitution = Substitution.empty
+        val results = out.types.mapValues { (_, t) -> ConstraintResult(type = t, constraints = emptyList()) }
+        val solved = com.mezze.language.typechecker.phase.SolvedModule(
+            substitution, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), out.callArrows, emptyMap(), emptyMap(),
+        )
+        val emitResult = try {
+            emitTypedModuleAndLower(
+                parsedModule = parsedModule, module = module, solved = solved, constraintResults = results,
+                context = context, buildResult = buildResult, importContext = importContext, registry = registry,
+                solver = null, loadedModules = loadedModules,
+                isStdlibModule = ModulePathConventions.isStdlib(currentModulePath),
+                currentModulePath = currentModulePath, identityNames = identityNames, prebuilt = out.typed,
+            )
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            return null
+        }
+        emitResult.internalFailure?.let { throw it }
+        val typed = emitResult.typedModule ?: return null
+        InvariantChecker.checkEffectConservation(typed)
+        if (InvariantChecker.findEffectConservationViolations(typed).isNotEmpty()) return null
+        val errors = mutableListOf<TypeCheckError>()
+        val validationWarnings = mutableListOf<TypeCheckWarning>()
+        val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
+        collectValidationResult(validator.validate(parsedModule, results, substitution, typed), errors, validationWarnings)
+        if (errors.isNotEmpty()) return null
+
+        val warnings = out.unused.mapTo(mutableListOf()) { (name, loc) ->
+            TypeCheckWarning(
+                message = "Unused variable '$name'. Prefix with '_' to suppress this warning.",
+                loc = loc,
+                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0101_UNUSED_VARIABLE,
+            )
+        }
+        DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        val abilityOps: Map<String, Set<String>> =
+            ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
+                .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
+        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules))
+            .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        val deprecationWarnings = com.mezze.language.typechecker.validation.DeprecationLinter.lint(
+            typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
+            effectName = { h ->
+                importContext?.effectsByHash?.get(h)?.name
+                    ?: parsedModule.decls.filterIsInstance<ParsedEffectDecl>().firstOrNull { it.contentHash == h }?.name
+            },
+        ).map { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        return TypeCheckResult.Success(
+            substitution = substitution, importContext = importContext,
+            warnings = warnings + validationWarnings + deprecationWarnings,
+            loadedModules = loadedModules,
+            abilityImpls = context.getAllAbilityImpls(),
+            typedModule = typed,
+            loweredFunctions = emitResult.loweredFunctions,
+            loweredPerformers = emitResult.loweredPerformers,
+            buildTimeSummary = com.mezze.language.typechecker.comptime.BuildTimeSummary.of(typed, importsBuildTime),
+            performerEffects = com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.of(typed, importsPerformerEffects),
+            typeContext = out.types,
+            resolvedParsedModule = parsedModule,
+        )
     }
 
     private class AggregatedConstraintResults(
