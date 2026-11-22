@@ -4,6 +4,7 @@ import com.mezze.language.parsedast.ParsedImplAbilityDecl
 import com.mezze.language.parsedast.ParsedModule
 import com.mezze.language.parsedast.identity
 import com.mezze.language.typedast.Hash
+import com.mezze.language.store.MezzeStore
 import com.mezze.language.store.StoreSerialization
 
 /**
@@ -19,12 +20,41 @@ internal object StampRecords {
         MezzeExecutors.newPool("stamp-record-writer", maxOf(1, Runtime.getRuntime().availableProcessors() / 2), 0L)
     }
 
-    /** The record kept for [modulePath], when this compiler wrote it; null for none, or a record that cannot be read. */
-    fun load(modulePath: String): StampRecord? = PhaseTiming.phase(modulePath, "record-read") {
-        val store = ModuleResolver.cacheStore?.value
-        val bytes = store?.getStampRecord(modulePath)
-        if (bytes == null) null else StampRecord.decode(bytes, ModuleResolver.compilerTag)
+    /**
+     * Every record the store held at the start of a check, read in ONE query: the
+     * store is read once per check ([ModuleResolver.checkEpoch]), not once per
+     * module — a check that restores a project's modules asks for all of them.
+     * What this process saves meanwhile ([save]) replaces the row here.
+     */
+    private class Batch(val store: MezzeStore, val epoch: Long, val rows: Map<String, ByteArray>) {
+        val decoded = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<StampRecord>>()
     }
+
+    @Volatile
+    private var batch: Batch? = null
+
+    private fun batchNow(): Batch? {
+        val store = ModuleResolver.cacheStore?.value ?: return null
+        val epoch = ModuleResolver.checkEpoch(World.DEFAULT)
+        batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
+        synchronized(this) {
+            batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
+            val rows = PhaseTiming.phase("<records>", "record-read") { store.getStampRecords() }
+            ResolverStats.recordBatches.incrementAndGet()
+            return Batch(store, epoch, rows).also { batch = it }
+        }
+    }
+
+    /** The record kept for [modulePath], when this compiler wrote it; null for none, or a record that cannot be read. */
+    fun load(modulePath: String): StampRecord? {
+        val b = batchNow() ?: return null
+        return b.decoded.getOrPut(modulePath) {
+            java.util.Optional.ofNullable(b.rows[modulePath]?.let { StampRecord.decode(it, ModuleResolver.compilerTag) })
+        }.orElse(null)
+    }
+
+    /** The paths of the modules the store holds a record for. */
+    fun paths(): Set<String> = batchNow()?.rows?.keys.orEmpty()
 
     /** The stamped tree kept under [key]. A record that was valid with no tree behind it is a broken store. */
     fun loadTree(modulePath: String, key: String): ParsedModule = PhaseTiming.phase(modulePath, "tree-read") {
@@ -56,6 +86,8 @@ internal object StampRecords {
 
     fun save(modulePath: String, record: StampRecord, tree: ParsedModule) {
         val store = ModuleResolver.cacheStore ?: return
+        // What the store will hold: a later ask in this check gets the new record, as a read of the store would.
+        batch?.decoded?.put(modulePath, java.util.Optional.of(record))
         pending.add(writers.submit {
             val bytes = record.bytes()
             val impls = ParsedModule(tree.path, tree.decls.filterIsInstance<ParsedImplAbilityDecl>())

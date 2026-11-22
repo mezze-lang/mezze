@@ -19,6 +19,12 @@ object ResolverStats {
     /** Modules whose tree was then read from the store, because something needed it. */
     val treesRead = ConcurrentLinkedQueue<String>()
 
+    /** The project modules whose kept interface was decoded (a module read back from the store is decoded only when something reads it). */
+    val interfacesDecoded = ConcurrentLinkedQueue<String>()
+
+    /** How many times the store was asked for the stamp records (one query for all of them). */
+    val recordBatches = AtomicInteger()
+
     /** The project modules type-checked (not read back from a cache), one entry per check. */
     val checked = ConcurrentLinkedQueue<String>()
 
@@ -29,5 +35,5 @@ object ResolverStats {
      */
     val reusedByInterface = ConcurrentLinkedQueue<String>()
 
-    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear() }
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear(); recordBatches.set(0); interfacesDecoded.clear() }
 }

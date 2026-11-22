@@ -2391,6 +2391,25 @@ class SQLiteMezzeStore private constructor(
         return packed?.let { StoredBytes.unpack(it) }
     }
 
+    private val getStampRecordsStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT module_path, record FROM stamped_modules")
+    }
+
+    override fun getStampRecords(): Map<String, ByteArray> {
+        val packed = synchronized(this) {
+            val rows = ArrayList<Pair<String, ByteArray>>()
+            getStampRecordsStmt.executeQuery().use { rs -> while (rs.next()) rows += rs.getString(1) to rs.getBytes(2) }
+            rows
+        }
+        // Unpacked outside the lock; a row that is not a valid blob is left out.
+        val out = LinkedHashMap<String, ByteArray>(packed.size * 2)
+        for ((path, bytes) in packed) {
+            val record = try { StoredBytes.unpack(bytes) } catch (_: Exception) { null }
+            if (record != null) out[path] = record
+        }
+        return out
+    }
+
     private val getStampedTreeStmt: PreparedStatement by lazy {
         conn.prepareStatement("SELECT tree FROM stamped_modules WHERE module_path = ? AND key = ?")
     }

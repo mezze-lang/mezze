@@ -51,7 +51,7 @@ internal class StampRecord(
     val decls: Map<String, Hash> = emptyMap(),
 ) {
     /** What a module that imports this one is stamped with, as one string. */
-    val token: String get() = token(identity, surface)
+    val token: String by lazy { token(identity, surface) }
 
     /**
      * The key its tree is kept under: what the tree was built from — the source,

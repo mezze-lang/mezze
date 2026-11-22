@@ -348,6 +348,8 @@ class InMemoryMezzeStore : MezzeStore {
 
     override fun getStampRecord(modulePath: String): ByteArray? = stamped[modulePath]?.record
 
+    override fun getStampRecords(): Map<String, ByteArray> = stamped.mapValues { it.value.record }
+
     override fun getStampedTree(modulePath: String, key: String): ByteArray? =
         stamped[modulePath]?.takeIf { it.key == key }?.tree
 

@@ -409,6 +409,8 @@ class ModuleResolver(
             val restoring = HashSet<String>()
             /** Modules found, in this check, to have no record that can be restored — forgotten with [current]. */
             val restoreFailed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+            /** The [epoch] whose records have been read and whose sources read ahead ([warmRecords]); 0 for none. */
+            @Volatile var warmedEpoch: Long = 0
             /** Which view of the sources this is: a new one wherever [current] is forgotten. */
             @Volatile var epoch: Long = epochs.incrementAndGet()
 
@@ -1080,7 +1082,7 @@ class ModuleResolver(
             s.module, allStdlibAbilityNames, allStdlibEffectNames,
         )
         StdlibIdentities.register(module)
-        return Module(
+        return PhaseTiming.phase(modulePath, "snapshot-module") { Module(
             path = ModulePath.parse(modulePath),
             filePath = s.filePath,
             exports = extractExportsFromParsedModule(module, modulePath),
@@ -1090,7 +1092,7 @@ class ModuleResolver(
             parsedModule = module,
             source = module,
             identity = ModuleIdentity.fingerprint(module),
-        ).also { putInCache(world, modulePath, it) }
+        ) }.also { putInCache(world, modulePath, it) }
     }
 
     /** [modulePath]'s text as this check reads it — the file, or this world's overlay; null when there is none. */
@@ -1186,8 +1188,50 @@ class ModuleResolver(
         return restored
     }
 
+    /**
+     * Once per check: read every record in one query, and — beside it, in parallel —
+     * decode each, and read and hash the source of its module. Restoring a module
+     * then asks only the maps. The sources read are the ones [readSource] would read
+     * for the same question later in this check, kept as it keeps them; a module
+     * that cannot be read now is left for that later question to answer, and to fail.
+     */
+    private fun warmRecords() {
+        val c = caches(world)
+        val epoch = c.epoch
+        if (c.warmedEpoch == epoch) return
+        c.warmedEpoch = epoch
+        PhaseTiming.phase("<records>", "record-warm") {
+            val paths = StampRecords.paths().filter { p -> !ModulePathConventions.isStdlib(p) && overlayFor(world, p) == null }
+            val pool = ModuleParsePool.executor
+            // The stdlib modules they import are read from the snapshot beside it: the restore asks for each in turn.
+            val readSnapshot = System.getProperty("mezze.stdlib.force-recompile") != "1" &&
+                com.mezze.language.stdlib.StdlibSnapshotFile.bundled
+            val stdlib = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            val tasks = java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.Future<*>>()
+            for (p in paths) tasks.add(pool.submit {
+                val record = StampRecords.load(p)
+                // The token an importer is stamped against is a hash of the surface: worked out here, once.
+                record?.token
+                if (readSnapshot) record?.against?.keys?.forEach { dep ->
+                    if (ModulePathConventions.isStdlib(dep) && stdlib.add(dep))
+                        tasks.add(pool.submit { try { StdlibSnapshotData.stamped[dep] } catch (_: Throwable) { } })
+                }
+                // Whatever goes wrong reading or parsing here goes wrong again where the module is wanted, and is reported there.
+                val src = try { readSource(p) } catch (_: Exception) { null }
+                // A module whose source is not the one its record was stamped from will be parsed and stamped: parse it now.
+                // (Only one of this project's: a dependency's file is read by its own project's resolver.)
+                if (src != null && record != null && record.sourceHash != src.hash.hex && resolverFor(src.filePath) === this) {
+                    val module = try { parse(src) } catch (_: Exception) { null }
+                    if (module != null) prefetched.putIfAbsent(p, Raw(src, module, this))
+                }
+            })
+            while (true) (tasks.poll() ?: break).get()
+        }
+    }
+
     private fun restoreNow(modulePath: String, memo: MutableMap<String, Boolean>): Module? {
         if (!recordsOn() || overlayFor(world, modulePath) != null) return null
+        warmRecords()
         val c = caches(world)
         if (!c.restoring.add(modulePath)) return null    // a cycle back to a restore in progress
         val held = mutableListOf(modulePath)

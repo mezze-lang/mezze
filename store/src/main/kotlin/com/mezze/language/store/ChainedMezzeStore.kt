@@ -273,6 +273,8 @@ class ChainedMezzeStore(
         primary.getStampedImpls(modulePath, key)
     override fun getStampRecord(modulePath: String): ByteArray? =
         primary.getStampRecord(modulePath)
+    override fun getStampRecords(): Map<String, ByteArray> =
+        primary.getStampRecords()
     override fun getStampedTree(modulePath: String, key: String): ByteArray? =
         primary.getStampedTree(modulePath, key)
     override fun findOccurrences(kind: String, symbol: String?): List<OccurrenceRow> =

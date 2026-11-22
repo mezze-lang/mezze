@@ -377,6 +377,13 @@ interface MezzeStore : AutoCloseable {
     /** The record [putStampedModule] last kept for [modulePath], whatever its key; null if none. */
     fun getStampRecord(modulePath: String): ByteArray?
 
+    /**
+     * Every module's record, as [getStampRecord] would give it, in one read — what a
+     * check that asks for them all costs once, not once per module. A row that
+     * cannot be read is left out, as if the module had none: it is stamped again.
+     */
+    fun getStampRecords(): Map<String, ByteArray>
+
     /** The tree [putStampedModule] kept for [modulePath] under [key]; null if none. */
     fun getStampedTree(modulePath: String, key: String): ByteArray?
 

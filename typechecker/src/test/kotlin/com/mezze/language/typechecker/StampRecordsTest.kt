@@ -185,9 +185,84 @@ class StampRecordsTest {
             assertEquals(emptySet<String>(), parsed())
             assertTrue(second.treesRead.all { it in setOf("top", "other") }, "trees read: ${second.treesRead}")
             assertEquals(first.outcome, second.outcome)
+
+            // And on an edit run: the trees of the app's imports are read while the workers check, nothing else.
+            edit("base", "x + 100", "x + 101")
+            newProcess()
+            val edited = run()
+            assertEquals(setOf("top", "other"), edited.treesRead, "trees read on an edit run: ${edited.treesRead}")
+            assertEquals(setOf("base"), stamped())
+            assertSameAsCold(edited)
         } finally {
             com.mezze.language.typechecker.module.ParallelModuleChecker.threads = threads
         }
+    }
+
+    // 1b ---------------------------------------------------------------------
+    // The records are read in one query per check, and validated from sources read
+    // beside it; none of that changes what a module is restored as.
+
+    @Test
+    fun `restoring a project asks the store for its records once, not once per module`() {
+        run()
+        assertEquals(1, ResolverStats.recordBatches.get(), "a cold run reads the (empty) store once")
+
+        newProcess()
+        run()
+        assertEquals(setOf("base", "mid", "other", "top"), ResolverStats.recordHits.toSet())
+        assertEquals(1, ResolverStats.recordBatches.get(), "four modules restored from one read of the store")
+
+        edit("base", "x + 100", "x + 101")
+        newProcess()
+        run()
+        assertEquals(1, ResolverStats.recordBatches.get(), "and so is a check that stamps one of them")
+    }
+
+    @Test
+    fun `an edited module is parsed once, though its source was read ahead`() {
+        run()
+        edit("base", "x + 100", "x + 101")
+        newProcess()
+        val after = run()
+        assertEquals(listOf("base"), ResolverStats.parsed.toList(), "the module is parsed once, not again where it is stamped")
+        assertEquals(setOf("base"), stamped())
+        assertSameAsCold(after)
+    }
+
+    @Test
+    fun `a record row that cannot be read costs that module its record and no other`() {
+        val first = run()
+        // `mid` has a row that is not a record: it is stamped again, and everything else restores.
+        store.putStampedModule("mid", "garbage", ByteArray(40) { 7 }, ByteArray(1), ByteArray(1))
+        newProcess()
+        val after = run()
+        assertEquals(setOf("mid"), parsed(), "only the module with no readable record is parsed")
+        assertEquals(setOf("mid"), stamped())
+        assertEquals(setOf("base", "other", "top"), ResolverStats.recordHits.toSet())
+        assertEquals(first.fingerprints, after.fingerprints)
+        assertSameAsCold(after)
+    }
+
+    @Test
+    fun `a record saved in a check is the one a later read in that check gets`() {
+        run()
+        edit("base", "x + 100", "x + 101")
+        newProcess()
+        run()
+        val newHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(Files.readString(project.resolve("base.mz")).toByteArray()).joinToString("") { "%02x".format(it) }
+        // The batch was read before base was stamped; what the stamping saved replaces its row there.
+        assertEquals(newHash, StampRecords.load("base")?.sourceHash)
+    }
+
+    @Test
+    fun `an edit run reads the tree of each module the app imports, and of no other`() {
+        run()
+        edit("base", "x + 100", "x + 101")
+        newProcess()
+        val after = run()
+        assertEquals(setOf("top", "other"), after.treesRead, "the app's own imports are read; base was stamped, mid is not needed")
+        assertSameAsCold(after)
     }
 
     // 2 ----------------------------------------------------------------------

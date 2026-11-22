@@ -4,6 +4,7 @@ import com.mezze.language.store.InMemoryMezzeStore
 import com.mezze.language.store.MezzeStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -47,9 +48,24 @@ abstract class StampedModulesContract {
     }
 
     @Test
+    fun `every record is read in one call, as the record by module reads it`() {
+        val a = ByteArray(300) { (it % 5).toByte() }
+        store.putStampedModule("app::a", "k1", a, tree, impls)
+        store.putStampedModule("app::b", "k2", record, tree, impls)
+        store.putStampedModule("app::b", "k3", tree, record, impls)
+        val all = store.getStampRecords()
+        assertEquals(setOf("app::a", "app::b"), all.keys)
+        assertArrayEquals(a, all.getValue("app::a"))
+        assertArrayEquals(tree, all.getValue("app::b"), "the newer record replaced the older")
+        for ((path, bytes) in all) assertArrayEquals(store.getStampRecord(path), bytes)
+        assertEquals(emptyMap<String, ByteArray>(), InMemoryMezzeStore().getStampRecords())
+    }
+
+    @Test
     fun `a new compiler wipes them`() {
         store.putStampedModule("app::lib", "k1", record, tree, impls)
         store.wipeTypecheckCaches()
+        assertEquals(emptyMap<String, ByteArray>(), store.getStampRecords())
         assertNull(store.getStampRecord("app::lib"))
         assertNull(store.getStampedTree("app::lib", "k1"))
     }
@@ -61,4 +77,29 @@ class SQLiteStampedModulesTest : StampedModulesContract() {
 
 class InMemoryStampedModulesTest : StampedModulesContract() {
     override fun open(): MezzeStore = InMemoryMezzeStore()
+}
+
+/** A record row that is not a valid blob is left out of the batch; every other record is still read. */
+class SQLiteStampRecordBatchCorruptRowTest {
+    @org.junit.jupiter.api.io.TempDir
+    lateinit var root: java.io.File
+
+    @Test
+    fun `one unreadable row costs that module its record, not the project`() {
+        val good = ByteArray(200) { (it % 11).toByte() }
+        SQLiteMezzeStore.forProject(root).use { s ->
+            s.putStampedModule("app::good", "k", good, ByteArray(10), ByteArray(10))
+            s.putStampedModule("app::bad", "k", ByteArray(50), ByteArray(10), ByteArray(10))
+        }
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${SQLiteMezzeStore.resolveSrcFile(root).absolutePath}").use { c ->
+            c.prepareStatement("UPDATE stamped_modules SET record = ? WHERE module_path = 'app::bad'").use {
+                it.setBytes(1, byteArrayOf(1, 2, 3, 4, 5)); it.executeUpdate()
+            }
+        }
+        SQLiteMezzeStore.forProject(root).use { s ->
+            val all = s.getStampRecords()
+            assertEquals(setOf("app::good"), all.keys, "the unreadable row is left out")
+            assertArrayEquals(good, all.getValue("app::good"))
+        }
+    }
 }
