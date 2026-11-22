@@ -346,8 +346,15 @@ class TypedASTCompiler(
         val captureKinds: List<SlotKind>
     )
 
-    /** File table for source info */
-    private val files = mutableSetOf<String>()
+    /** File table for source info: each file's index, in order of first mention. */
+    private val files = HashMap<String, Int>()
+
+    /** The impl and operation name each operation hash names; the first impl to declare it wins, as a scan of [abilityImpls] would find it. */
+    internal val implOpByHash: Map<Hash, Pair<TypedAbilityImpl, String>> by lazy(LazyThreadSafetyMode.NONE) {
+        val m = HashMap<Hash, Pair<TypedAbilityImpl, String>>()
+        for (impl in abilityImpls) for (opName in impl.operations.keys) m.putIfAbsent(computeOpHash(impl.hash, opName), impl to opName)
+        m
+    }
 
     /**
      * Pre-scanned: function hash → set of ability method names that need dictionary params.
@@ -774,7 +781,7 @@ class TypedASTCompiler(
     }
 
     private fun compileLetDecl(decl: TypedLetDecl): FunctionIR {
-        files.add(decl.loc.file)
+        files.getOrPut(decl.loc.file) { files.size }
         // Top-level functions don't have captures — reset capture context
         currentCaptureNames = emptyMap()
 
@@ -4478,7 +4485,7 @@ class TypedASTCompiler(
     }
 
     internal fun locToSourceInfo(loc: Loc): SourceInfo {
-        val fileIndex = files.indexOf(loc.file).let { if (it >= 0) it else { files.add(loc.file); files.size - 1 } }
+        val fileIndex = files.getOrPut(loc.file) { files.size }
         return SourceInfo(fileIndex, loc.startLine, loc.startCol, loc.endLine, loc.endCol)
     }
 

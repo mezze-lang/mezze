@@ -1505,17 +1505,7 @@ data class PerformerRecord(
      */
 internal fun TypedASTCompiler.structuralConstraintTypesFor(calleeHash: Hash, expr: TypedCall): List<MezzeType> {
     // Locate the op and its impl by HASH.
-    var found: Pair<TypedAbilityImpl, String>? = null
-    for (impl in abilityImpls) {
-        for (opName in impl.operations.keys) {
-            if (TypedASTCompiler.computeOpHash(impl.hash, opName) == calleeHash) {
-                found = impl to opName
-                break
-            }
-        }
-        if (found != null) break
-    }
-    val (impl, opName) = found ?: return emptyList()
+    val (impl, opName) = implOpByHash[calleeHash] ?: return emptyList()
     // EVERY type parameter, in order — `Result 'a 'e` as readily as
     // `['a]`. `singleOrNull` before left a two-parameter impl with NO
     // binding, so a derived `Arbitrary for Result` hit an unfilled
