@@ -44,9 +44,23 @@ class SQLiteMezzeStore private constructor(
         val stamped = LinkedHashSet<String>()
         val expansions = LinkedHashSet<Pair<String, String>>()
         val metadata = LinkedHashSet<String>()
+        val parsed = LinkedHashSet<Pair<String, String>>()
         var changes = 0
     }
     private val written: Written? = if (flushTo != null) Written() else null
+
+    /**
+     * The changes opening made — the schema laid over a store read in, which the
+     * file it was read from already holds. Counted apart, or every write-back
+     * found changes it had not tracked and wrote the whole store back.
+     */
+    private var openedWith = 0
+
+    /** Whether opening laid a new schema down: the file it was read from then holds nothing that is kept. */
+    private var schemaRebuilt = false
+
+    private fun totalChanges(): Int =
+        conn.createStatement().use { s -> s.executeQuery("SELECT total_changes()").use { it.next(); it.getInt(1) } }
 
     // ====================================================================
     // L1 IN-MEMORY CACHES — sit in front of every SQLite read.
@@ -299,6 +313,7 @@ class SQLiteMezzeStore private constructor(
                 store.attachAuxDb(DB_DEPS, depsFile)
                 store.applyBaselineSchemaTo(DB_STDLIB)
                 store.applyBaselineSchemaTo(DB_DEPS)
+                if (srcFile.isFile && !store.schemaRebuilt) store.openedWith = store.totalChanges()
                 store
             } catch (e: Throwable) {
                 runCatching { conn.close() }
@@ -536,6 +551,7 @@ class SQLiteMezzeStore private constructor(
         }
 
         val currentVersion = readSchemaVersion()
+        schemaRebuilt = currentVersion != SCHEMA_VERSION
         when {
             currentVersion == 0 -> applyBaselineSchema()
             currentVersion != SCHEMA_VERSION -> {
@@ -3550,7 +3566,8 @@ class SQLiteMezzeStore private constructor(
             setString(2, sourceHash)
             setBytes(3, StoredBytes.pack(parsedBlob))
             setLong(4, System.currentTimeMillis())
-            executeUpdate()
+            val n = executeUpdate()
+            written?.let { it.parsed += modulePath to sourceHash; it.changes += n }
         }
         l1ParsedModules[cacheKey(modulePath, sourceHash)] = parsedBlob
     }
@@ -3831,7 +3848,7 @@ class SQLiteMezzeStore private constructor(
      * follows and the file held this store; otherwise the whole store.
      */
     private fun writeBack(file: File) {
-        val total = conn.createStatement().use { s -> s.executeQuery("SELECT total_changes()").use { it.next(); it.getInt(1) } }
+        val total = totalChanges() - openedWith
         if (total == 0) return
         val w = written ?: return
         val path = file.absolutePath.replace("'", "''")
@@ -3840,6 +3857,7 @@ class SQLiteMezzeStore private constructor(
             return
         }
         conn.createStatement().use { it.executeUpdate("ATTACH DATABASE '$path' AS disk") }
+        var whole = false
         try {
             conn.autoCommit = false
             conn.prepareStatement("INSERT OR REPLACE INTO disk.checked_modules SELECT * FROM main.checked_modules WHERE module_path = ?").use { st ->
@@ -3854,11 +3872,20 @@ class SQLiteMezzeStore private constructor(
             conn.prepareStatement("INSERT OR REPLACE INTO disk.metadata SELECT * FROM main.metadata WHERE key = ?").use { st ->
                 for (k in w.metadata) { st.setString(1, k); st.executeUpdate() }
             }
+            conn.prepareStatement("INSERT OR REPLACE INTO disk.parsed_modules SELECT * FROM main.parsed_modules WHERE module_path = ? AND source_hash = ?").use { st ->
+                for ((m, h) in w.parsed) { st.setString(1, m); st.setString(2, h); st.executeUpdate() }
+            }
             conn.commit()
+        } catch (e: java.sql.SQLException) {
+            // A row the file cannot take alone (a constraint it holds another way):
+            // nothing of this attempt is kept, and the whole store is written instead.
+            conn.rollback()
+            whole = true
         } finally {
             conn.autoCommit = true
             conn.createStatement().use { it.executeUpdate("DETACH DATABASE disk") }
         }
+        if (whole) conn.createStatement().use { it.executeUpdate("backup to '$path'") }
     }
 
     // ====================================================================

@@ -305,7 +305,7 @@ class CheckCommand {
         Runtime.getRuntime().addShutdownHook(Thread {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
                 com.mezze.language.typechecker.module.CheckedModuleCache.flush()
-                if (cacheStore.isInitialized()) cacheStore.value.close()
+                if (cacheStore.isInitialized()) com.mezze.language.typechecker.PhaseTiming.phase("app", "store-close") { cacheStore.value.close() }
             }
         })
 
