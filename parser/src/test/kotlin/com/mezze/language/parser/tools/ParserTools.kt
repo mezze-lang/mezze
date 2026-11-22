@@ -206,7 +206,7 @@ object ParserTools {
         val src = all.joinToString("\n") { it.source }
         val lines = src.count { it == '\n' } + 1L
         val parser = MezzeParser()
-        val minTokens = System.getProperty("minTokens", "20000").toInt()
+        val minTokens = System.getProperty("minTokens", "5000").toInt()
         val passes = System.getProperty("passes", "15").toInt()
         val which = System.getProperty("threads", "1,2,4,8").split(",").map { it.toInt() }
         for (th in which) {

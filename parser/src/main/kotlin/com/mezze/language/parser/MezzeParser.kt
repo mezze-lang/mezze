@@ -1488,6 +1488,6 @@ class MezzeParser {
         file: String = "<unknown>",
         executor: java.util.concurrent.Executor,
         parallelism: Int,
-        minTokens: Int = 20_000,
+        minTokens: Int = 5_000,
     ): ParsedModule = ParseSession().parseParsedModuleParallel(source, file, executor, parallelism, minTokens)
 }
