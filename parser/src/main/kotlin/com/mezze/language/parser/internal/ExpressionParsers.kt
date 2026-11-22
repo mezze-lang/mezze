@@ -765,7 +765,9 @@ internal class PrimaryTable(
         val r = chosen(stream)
         if (r is ParseResult.Success || r.let { it is ParseResult.Failure && it.isFatal }) return r
         r as ParseResult.Failure
-        if (r.position > stream.getSourcePosition() || chosen === first) return r
+        val start = stream.getSourcePosition()
+        if (r.position < start) return all(stream)
+        if (r.position > start || chosen === first) return r
         val f = first(stream)
         return if (f is ParseResult.Failure && f.position <= r.position) f else all(stream)
     }

@@ -31,11 +31,6 @@ tasks.test {
     systemProperty("junit.jupiter.execution.timeout.mode", "disabled_on_debug")
 }
 
-tasks.register("printTestClasspath") {
-    val cp = sourceSets["test"].runtimeClasspath
-    doLast { println("CP=" + cp.asPath) }
-}
-
 kotlin {
     compilerOptions {
         // Lambdas as classes: an invokedynamic lambda links on first use, which dominates a short-lived process.

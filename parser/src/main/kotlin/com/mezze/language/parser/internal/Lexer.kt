@@ -166,6 +166,12 @@ class Lexer(
             InternedTokens.HAVING to TokenType.HAVING
             // Note: Booleans are True/False (uppercase variant constructors), not keywords
         )
+
+        // Bounds of the lookups in lexIdentifierOrKeyword, derived so a new keyword cannot fall outside them.
+        private val keywordMaxLength = keywords.keys.maxOf { it.length }
+        private val keywordFirstChars: Set<Char> = keywords.keys.map { it[0] }.toSet()
+        private val internedMaxLength = InternedTokens.canonicalById.keys.maxOf { it.length }
+        private val internedFirstChars: Set<Char> = InternedTokens.canonicalById.keys.map { it[0] }.toSet()
     }
 
     fun tokenize(): List<Token> {
@@ -519,7 +525,7 @@ class Lexer(
         }
 
         val first = text[0]
-        val keywordType = if (first in 'a'..'z' && text.length <= 7) keywords[text] else null
+        val keywordType = if (text.length <= keywordMaxLength && first in keywordFirstChars) keywords[text] else null
         if (keywordType != null) {
             val internedText = when (keywordType) {
                 TokenType.LET -> InternedTokens.LET
@@ -549,7 +555,7 @@ class Lexer(
 
         // Reuse the canonical interned instance for a common builtin-ctor identifier
         // (single-sourced from BuiltinTypes via InternedTokens), else keep the lexed text.
-        val internedText = if (first in 'A'..'Z' && text.length <= 5) InternedTokens.canonicalById[text] ?: text else text
+        val internedText = if (text.length <= internedMaxLength && first in internedFirstChars) InternedTokens.canonicalById[text] ?: text else text
 
         return Token(TokenType.IDENTIFIER, internedText, start, startLine, startColumn)
     }

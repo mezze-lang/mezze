@@ -897,7 +897,7 @@ class MezzeParser {
         return Pair(current, AnnotationBlock(regularComments, docComment, metadata, firstDetachedDoc))
     }
 
-    internal val primaryTable: PrimaryTable by lazy(LazyThreadSafetyMode.NONE) { buildPrimaryTable() }
+    internal val primaryTable: PrimaryTable by lazy(LazyThreadSafetyMode.PUBLICATION) { buildPrimaryTable() }
 
     private val memoSlots = arrayOfNulls<Any>(8)
 

@@ -66,7 +66,7 @@ object ParserTools {
                     out.add(Input("cap#${i++}", jsonString(line)))
                 }
             } else {
-                f.walkTopDown().filter { it.isFile && it.name.endsWith(".mz") }.sortedBy { it.path }
+                f.walkTopDown().filter { it.isFile && it.name.endsWith(".mz") && "/build/" !in it.path }.sortedBy { it.path }
                     .forEach { out.add(Input(it.path.removePrefix(f.path).ifEmpty { it.name } + "@" + f.name, it.readText())) }
             }
         }
