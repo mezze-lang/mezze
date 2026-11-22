@@ -406,6 +406,8 @@ class ModuleResolver(
             val restoring = HashSet<String>()
             /** Modules found, in this check, to have no record that can be restored — forgotten with [current]. */
             val restoreFailed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+            /** Which view of the sources this is: a new one wherever [current] is forgotten. */
+            @Volatile var epoch: Long = epochs.incrementAndGet()
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -518,7 +520,7 @@ class ModuleResolver(
                 c.modules.keys.removeIf(::drop)
                 c.exportsDerivedFrom.keys.removeIf(::drop)
                 c.current.keys.removeIf(::drop)
-                c.restoreFailed.clear()
+                c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
                 c.sources.keys.removeIf { drop(it.second) }
             }
         }
@@ -530,6 +532,17 @@ class ModuleResolver(
             synchronized(c.lock) { return c.sourceOverlay.keys.any { ModulePathConventions.isStdlib(it) } }
         }
 
+        /** Unique across worlds and clears, so an answer kept for one view of the sources never matches another. */
+        private val epochs = java.util.concurrent.atomic.AtomicLong()
+
+        /**
+         * The view of [world]'s sources the current check reads: it changes with
+         * every new check, invalidation and overlay. An answer about a module that
+         * holds only while the sources do is kept with it ([ModuleTypeChecker]'s
+         * verdicts).
+         */
+        internal fun checkEpoch(world: World): Long = caches(world).epoch
+
         /**
          * A new top-level check starts: files may have changed since the last one,
          * so every module's currency is re-read once.
@@ -538,7 +551,7 @@ class ModuleResolver(
         @JvmOverloads
         fun beginCheck(world: World = World.DEFAULT) {
             val c = caches(world)
-            synchronized(c.lock) { c.current.clear(); c.sources.clear(); c.restoreFailed.clear() }
+            synchronized(c.lock) { c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet() }
         }
 
         /**
@@ -556,7 +569,7 @@ class ModuleResolver(
                 c.sourceOverlay[modulePath] = source
                 c.modules.remove(modulePath)
                 c.exportsDerivedFrom.remove(modulePath)
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 
@@ -576,7 +589,7 @@ class ModuleResolver(
                     c.exportsDerivedFrom.remove(path)
                 }
                 c.sourceOverlay.clear()
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 
@@ -605,7 +618,7 @@ class ModuleResolver(
                     c.modules.remove(path)
                     c.exportsDerivedFrom.remove(path)
                 }
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 

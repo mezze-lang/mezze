@@ -19,5 +19,8 @@ object ResolverStats {
     /** Modules whose tree was then read from the store, because something needed it. */
     val treesRead = ConcurrentLinkedQueue<String>()
 
-    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear() }
+    /** The project modules type-checked (not read back from a cache), one entry per check. */
+    val checked = ConcurrentLinkedQueue<String>()
+
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear() }
 }

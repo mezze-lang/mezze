@@ -70,7 +70,25 @@ class ModuleTypeChecker(
              * checks that both reach a module as each other's import cycle.
              */
             val checking: ThreadLocal<LinkedHashSet<String>> = ThreadLocal.withInitial { LinkedHashSet() }
+
+            /**
+             * What this view of the sources ([ModuleResolver.checkEpoch]) found of
+             * each module: whether it, and every project module it imports, checks;
+             * and how it failed, if it did. Kept with its epoch, so an answer from
+             * an earlier check is never read as this one's.
+             */
+            val verdicts = java.util.concurrent.ConcurrentHashMap<String, Verdict>()
+
+            /** The modules THIS THREAD is confirming, innermost last — revisiting one is an import cycle. */
+            val confirming: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
         }
+
+        /** See [Caches.verdicts]. [failure] is how it failed — null when it checks. */
+        private class Verdict(
+            val epoch: Long,
+            val identity: com.mezze.language.typedast.Hash?,
+            val failure: ModuleTypeCheckResult.Failure?,
+        )
 
         private val worlds = java.util.concurrent.ConcurrentHashMap<World, Caches>()
 
@@ -104,6 +122,7 @@ class ModuleTypeChecker(
         fun clearCache(world: World = World.DEFAULT) {
             val c = caches(world)
             synchronized(c.modulesLock) { c.modules.clear(); c.effects.clear(); c.abilities.clear(); c.headersStale = false }
+            c.verdicts.clear()
             // The catch here read "PrecompiledStdlib not initialized yet". It is an
             // object: touching it initialises it. Swallowing the failure left the
             // global cache empty after a clear, so the next check re-typechecked the
@@ -257,6 +276,8 @@ class ModuleTypeChecker(
                 for (path in modulePaths) c.modules.remove(path)
                 c.headersStale = true
             }
+            // What imports them was confirmed against what they were.
+            c.verdicts.clear()
             c.checking.get().removeAll(modulePaths.toSet())
         }
 
@@ -298,48 +319,30 @@ class ModuleTypeChecker(
      * [module] with no tree and no exports serves: nothing here reads either.
      * The cache-hit half of [typeCheckModule], without its exports update.
      */
-    fun alreadyChecked(module: LoadedModule): Boolean {
-        getFromGlobalCache(world, module.modulePath)
-            ?.takeIf { cached ->
-                if (cached.identity != null) cached.identity == module.identity
-                else ModulePathConventions.isStdlib(module.modulePath)
-            }
-            ?.let { return true }
-        if (world == World.DEFAULT) CheckedModuleCache.load(module)
-            ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.loweredFunctions.isNotEmpty() }
-            ?.let { cached ->
-                putInGlobalCache(world, module.modulePath, cached)
-                return true
-            }
-        return false
-    }
+    fun alreadyChecked(module: LoadedModule): Boolean = checkedBefore(module) != null
 
-    fun typeCheckModule(
-        module: LoadedModule,
-        importContext: ModuleImportContext = ModuleImportContext.empty()
-    ): ModuleTypeCheckResult {
-        // Reused only while it was checked against what the module is NOW: a
-        // dependency's change re-stamps this module without touching its source.
-        // The precompiled stdlib carries no fingerprint and never changes.
+    /**
+     * [module] as checked before — in this world, or in an earlier run — when that
+     * answer still holds; null when it must be checked. In the world's cache once
+     * this returns it.
+     *
+     * A cached result is keyed by the module's identity, which covers what its
+     * declarations REFERENCE, not everything it imports: an import that no longer
+     * checks — broken in a declaration this module never names — leaves it
+     * unchanged. Checked cold, the module reports that import's errors. So a
+     * result is taken only when every project module it imports is itself
+     * confirmed to check in this run ([importsCheck]); otherwise the module is
+     * checked, and the broken import reports through the import path as it does
+     * cold.
+     */
+    private fun checkedBefore(module: LoadedModule): TypedModuleResult? {
         getFromGlobalCache(world, module.modulePath)
             ?.takeIf { cached ->
                 if (cached.identity != null) cached.identity == module.identity
                 // No fingerprint: only the precompiled stdlib, which never changes.
                 else ModulePathConventions.isStdlib(module.modulePath)
             }
-            ?.let { cached ->
-            val typeContext = cached.typeContext
-            // A result read back from the checked-module cache keeps its body
-            // unread: the parse the resolver already has serves, as on that path.
-            val cachedParsedModule = (if (cached.bodyRead) cached.parsedModule else null) ?: module.parsedModule
-            if (cachedParsedModule != null) {
-                moduleResolver?.updateModuleExports(
-                    cached.modulePath, cachedParsedModule, typeContext
-                )
-            }
-            return ModuleTypeCheckResult.Success(cached)
-        }
-
+            ?.let { cached -> return cached.takeIf { importsCheck(module) } }
         // Checked in an earlier run and unchanged since: read back, not checked.
         // Only the default world — a speculative one (the editor's unsaved text)
         // is never what was checked before.
@@ -347,12 +350,97 @@ class ModuleTypeChecker(
         // wanted — a macro's module, about to run — it is checked instead.
         if (world == World.DEFAULT) CheckedModuleCache.load(module)
             ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.loweredFunctions.isNotEmpty() }
+            ?.takeIf { importsCheck(module) }
             ?.let { cached ->
-            putInGlobalCache(world, module.modulePath, cached)
-            // The parse the resolver already has, not the kept one: reading that
-            // would read the whole body for the exports' sake.
-            module.parsedModule?.let { moduleResolver?.updateModuleExports(cached.modulePath, it, cached.typeContext) }
-            if (com.mezze.language.typechecker.Lowering.wanted()) bringInDependencies(module)
+                putInGlobalCache(world, module.modulePath, cached)
+                return cached
+            }
+        return null
+    }
+
+    /**
+     * Whether every project module [module] imports checks, in this view of the
+     * sources — each found so from its own cache entry under the same rule, or by
+     * checking it. Read from the resolver's record of what the module was stamped
+     * against, so no tree is read; each answer is kept for the rest of the check.
+     */
+    private fun importsCheck(module: LoadedModule): Boolean {
+        val path = module.modulePath
+        // The stdlib imports nothing of a project's, and never changes.
+        if (ModulePathConventions.isStdlib(path)) return true
+        val c = caches(world)
+        val epoch = ModuleResolver.checkEpoch(world)
+        c.verdicts[path]?.takeIf { it.epoch == epoch && it.identity == module.identity }?.let { return it.failure == null }
+        val imports = ModuleResolver.peekFromCache(world, path)?.takeIf { it.identity == module.identity }?.stampedAgainst?.keys
+            ?: module.dependencies.map { it.fullPath }
+        val confirming = c.confirming.get()
+        if (!confirming.add(path)) return false
+        try {
+            for (dep in imports) {
+                if (dep == path || ModulePathConventions.isStdlib(dep)) continue
+                if (!checks(dep, epoch)) return false
+            }
+        } finally {
+            confirming.remove(path)
+        }
+        c.verdicts[path] = Verdict(epoch, module.identity, null)
+        return true
+    }
+
+    /** Whether the project module at [path] checks in this view of the sources ([epoch]). */
+    private fun checks(path: String, epoch: Long): Boolean {
+        val c = caches(world)
+        // Answered in this check — by a check of it, or an earlier question.
+        c.verdicts[path]?.takeIf { it.epoch == epoch }?.let { v ->
+            val identity = ModuleResolver.peekFromCache(world, path)?.identity
+            if (v.identity == identity) return v.failure == null
+        }
+        if (path in c.confirming.get() || isTypeChecking(world, path)) return false
+        // Its cache entry, if that holds — answered from its record, its tree unread.
+        ModuleResolver.peekFromCache(world, path)?.takeIf { it.identity != null }?.let { raw ->
+            val stub = LoadedModule(
+                path = com.mezze.language.ast.ModulePath.parse(path), filePath = raw.filePath,
+                exports = emptyMap(), dependencies = emptyList(),
+                sourceHash = raw.sourceHash, identity = raw.identity,
+            )
+            if (checkedBefore(stub) != null) return true
+        }
+        // Checked now, as an import checks it: its errors are then this check's
+        // answer for it, and its importers report them when they import it.
+        val resolver = moduleResolver ?: return false
+        val loaded = (ModuleLoader(resolver).loadModule(path) as? ModuleLoadResult.Success)?.module ?: return false
+        return try {
+            typeCheckModule(loaded) is ModuleTypeCheckResult.Success
+        } catch (e: ModuleError) {
+            false
+        }
+    }
+
+    fun typeCheckModule(
+        module: LoadedModule,
+        importContext: ModuleImportContext = ModuleImportContext.empty()
+    ): ModuleTypeCheckResult {
+        val c = caches(world)
+        val epoch = ModuleResolver.checkEpoch(world)
+        // Checked in this view of the sources already, and failed: it fails the same
+        // way again. Checking it once per importer re-checked a module once per
+        // import PATH to it — exponential in the depth of a broken project.
+        val asImported = importContext.importedBindings.isEmpty()
+        if (asImported) c.verdicts[module.modulePath]
+            ?.takeIf { it.epoch == epoch && it.identity == module.identity }
+            ?.failure?.let { return it }
+
+        // Reused only while it was checked against what the module is NOW: a
+        // dependency's change re-stamps this module without touching its source.
+        // The precompiled stdlib carries no fingerprint and never changes.
+        checkedBefore(module)?.let { cached ->
+            // A result read back from the checked-module cache keeps its body
+            // unread: the parse the resolver already has serves — reading the kept
+            // one would read the whole body for the exports' sake.
+            val cachedParsedModule = (if (cached.bodyRead) cached.parsedModule else null) ?: module.parsedModule
+            if (cachedParsedModule != null) {
+                moduleResolver?.updateModuleExports(cached.modulePath, cachedParsedModule, cached.typeContext)
+            }
             return ModuleTypeCheckResult.Success(cached)
         }
 
@@ -362,6 +450,7 @@ class ModuleTypeChecker(
         }
 
         startTypeChecking(world, module.modulePath)
+        if (!ModulePathConventions.isStdlib(module.modulePath)) com.mezze.language.typechecker.ResolverStats.checked.add(module.modulePath)
 
         try {
             val moduleContext = buildModuleContext(importContext)
@@ -402,6 +491,8 @@ class ModuleTypeChecker(
                     )
 
                     putInGlobalCache(world, module.modulePath, typedModule)
+                    // Its imports checked, or it would not have.
+                    if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
                     if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule)
 
                     moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
@@ -418,31 +509,13 @@ class ModuleTypeChecker(
                             code = error.code
                         )
                     }
-                    ModuleTypeCheckResult.Failure(errors)
+                    ModuleTypeCheckResult.Failure(errors).also {
+                        if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
+                    }
                 }
             }
         } finally {
             finishTypeChecking(world, module.modulePath)
-        }
-    }
-
-    /**
-     * A module read back from the cache never resolves its own imports — checking
-     * is what does that — so the modules under it never reached this run's module
-     * cache, and lowering, which compiles what that cache holds, left them out: a
-     * performer from another module was "Handler not found" (and a dependency's
-     * `CallDirectIR:target-not-compiled`) on every warm `mez dev`, never cold.
-     * When code is to be compiled, each module it was stamped against is checked
-     * too, as its import would have — read back from the cache in turn.
-     */
-    private fun bringInDependencies(module: LoadedModule) {
-        val resolver = moduleResolver ?: return
-        val stamped = ModuleResolver.snapshot(world)[module.modulePath]?.stampedAgainst ?: return
-        val loader = ModuleLoader(resolver)
-        for (dep in stamped.keys) {
-            if (ModulePathConventions.isStdlib(dep) || getFromGlobalCache(world, dep) != null) continue
-            val loaded = (loader.loadModule(dep) as? ModuleLoadResult.Success)?.module ?: continue
-            typeCheckModule(loaded)
         }
     }
 
