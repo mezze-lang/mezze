@@ -729,7 +729,7 @@ class ImportResolver(
             // Coherent impls reachable transitively (see transitiveAbilityImpls):
             // a constraint on an imported fn may be discharged by an impl a hop
             // past the module it was imported from.
-            abilityImpls.putAll(transitiveAbilityImpls(module, mutableSetOf()))
+            abilityImpls.putAll(transitiveAbilityImpls(module))
         }
 
         return ModuleImportContext(
@@ -901,7 +901,7 @@ class ImportResolver(
             // …and the coherent impls reachable through its transitive imports,
             // so a constraint on an imported fn whose discharging impl lives a
             // hop past the imported module still resolves. See transitiveAbilityImpls.
-            module?.let { abilityImpls.putAll(transitiveAbilityImpls(it, mutableSetOf())) }
+            module?.let { abilityImpls.putAll(transitiveAbilityImpls(it)) }
 
             // #183 follow-up: also collect from inherent impl op annotations
             // (param + return + impl target) so chain expressions like
@@ -1067,10 +1067,11 @@ class ImportResolver(
      * chosen or create ambiguity. Only DEFINING an impl is scope-gated;
      * discharging one is global. [visited] breaks import cycles.
      */
-    private fun transitiveAbilityImpls(
-        module: LoadedModule,
-        visited: MutableSet<String>,
-    ): Map<Hash, ParsedImplAbilityDecl> = transitiveAbilityImpls(module.modulePath, module.dependencies, visited)
+    private fun transitiveAbilityImpls(module: LoadedModule): Map<Hash, ParsedImplAbilityDecl> =
+        // Every importer of a module asks for the same closure: worked out once per view of the sources.
+        loader.getResolver().closureImplsOf(module.modulePath) {
+            transitiveAbilityImpls(module.modulePath, module.dependencies, mutableSetOf())
+        }
 
     // Walks the closure through [ModuleLoader.closureInfo], which reads only what
     // the walk needs of each module: its impls and its imports, not its tree.

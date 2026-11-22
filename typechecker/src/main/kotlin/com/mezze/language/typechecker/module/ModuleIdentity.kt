@@ -31,6 +31,9 @@ internal object ModuleIdentity {
         constructor(module: ParsedModule, member: Int?) : this(module, member, null)
         val module: ParsedModule get() = tree ?: error("internal: a recorded module has no tree")
 
+        /** What a stamped module with no re-exports offers: a function of its tree alone, worked out once. */
+        @Volatile internal var plainSurface: Surface? = null
+
         companion object {
             /** A stamped module that is not loaded: only its [surface] is known. */
             fun recorded(surface: Surface) = Visible(null, null, surface)
@@ -64,6 +67,9 @@ internal object ModuleIdentity {
 
     private fun surface(v: Visible, loader: Loader, group: IdentityGroup?, visiting: MutableSet<String>): Surface {
         v.recorded?.let { return it }
+        // Without re-exports the surface reads nothing but the module's own stamped tree.
+        val plain = v.member == null && v.module.decls.none { it is ParsedPubUseDecl }
+        if (plain) v.plainSurface?.let { return it }
         val names = LinkedHashMap<Pair<RefKind, String>, Referent>()
         val brought = LinkedHashMap<Pair<RefKind, String>, Referent>()
         val provides = HashMap<String, MutableSet<Referent>>()
@@ -117,7 +123,7 @@ internal object ModuleIdentity {
                 }
             }
         }
-        return Surface(names, brought, provides)
+        return Surface(names, brought, provides).also { if (plain) v.plainSurface = it }
     }
 
     /**

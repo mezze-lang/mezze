@@ -150,6 +150,9 @@ data class Module(
 
     /** Whether it was stamped (or restored as stamped), as against a built-in placeholder. */
     val isStamped: Boolean get() = source != null || deferred != null
+
+    /** What a module that imports this one sees of its tree; one per module, so what it works out is kept. */
+    internal val visible: ModuleIdentity.Visible? by lazy { source?.let { ModuleIdentity.Visible(it, null) } }
 }
 
 /** See [Module.stamp]. */
@@ -413,6 +416,9 @@ class ModuleResolver(
             @Volatile var warmedEpoch: Long = 0
             /** Which view of the sources this is: a new one wherever [current] is forgotten. */
             @Volatile var epoch: Long = epochs.incrementAndGet()
+            /** The ability impls reachable through each module's imports, as of [closureEpoch]. */
+            val closureImpls = HashMap<String, Map<Hash, ParsedImplAbilityDecl>>()
+            var closureEpoch: Long = 0
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -1011,6 +1017,19 @@ class ModuleResolver(
      * What a walk over [modulePath]'s imports needs of it — see [ClosureInfo] — or
      * null for a module that cannot be loaded. Reads no tree of a restored module.
      */
+    internal fun closureImplsOf(modulePath: String, compute: () -> Map<Hash, ParsedImplAbilityDecl>): Map<Hash, ParsedImplAbilityDecl> {
+        val c = caches(world)
+        val epoch = c.epoch
+        synchronized(c.closureImpls) {
+            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureEpoch = epoch }
+            c.closureImpls[modulePath]?.let { return it }
+        }
+        val impls = compute()
+        // Kept only if the sources it was worked out from are still the ones being read.
+        synchronized(c.closureImpls) { if (c.closureEpoch == epoch && c.epoch == epoch) c.closureImpls.putIfAbsent(modulePath, impls) }
+        return impls
+    }
+
     fun closureInfo(modulePath: String): ClosureInfo? {
         val m = try { resolveUnread(modulePath) } catch (_: ModuleError) { return null }
         m.deferred?.let { return it.closure.value }
@@ -1331,7 +1350,7 @@ class ModuleResolver(
     /** What a module that imports [m] sees of it: what its record holds if its tree is unread, else its tree. */
     private fun visibleOf(m: Module): ModuleIdentity.Visible? =
         if (m.deferred != null) m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) }
-        else m.source?.let { ModuleIdentity.Visible(it, null) }
+        else m.visible
 
     /** [path], current: known and unchanged, or stamped now. Null when it cannot be loaded. */
     private fun current(path: String, memo: MutableMap<String, Boolean>): Module? {
