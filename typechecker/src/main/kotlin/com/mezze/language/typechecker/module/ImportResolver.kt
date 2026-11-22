@@ -1070,16 +1070,21 @@ class ImportResolver(
     private fun transitiveAbilityImpls(
         module: LoadedModule,
         visited: MutableSet<String>,
+    ): Map<Hash, ParsedImplAbilityDecl> = transitiveAbilityImpls(module.modulePath, module.dependencies, visited)
+
+    // Walks the closure through [ModuleLoader.closureInfo], which reads only what
+    // the walk needs of each module: its impls and its imports, not its tree.
+    private fun transitiveAbilityImpls(
+        modulePath: String,
+        dependencies: List<ModulePath>,
+        visited: MutableSet<String>,
     ): Map<Hash, ParsedImplAbilityDecl> {
-        if (!visited.add("timpls:${module.modulePath}")) return emptyMap()
+        if (!visited.add("timpls:$modulePath")) return emptyMap()
         val out = mutableMapOf<Hash, ParsedImplAbilityDecl>()
-        for (dep in module.dependencies) {
-            val depModule = when (val r = loader.loadModule(dep)) {
-                is ModuleLoadResult.Success -> r.module
-                is ModuleLoadResult.Failure -> continue
-            }
-            out.putAll(depModule.index.abilityImplsByHash)
-            out.putAll(transitiveAbilityImpls(depModule, visited))
+        for (dep in dependencies) {
+            val info = loader.closureInfo(dep) ?: continue
+            out.putAll(info.impls)
+            out.putAll(transitiveAbilityImpls(dep.fullPath, info.dependencies, visited))
         }
         return out
     }

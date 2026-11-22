@@ -134,9 +134,33 @@ data class Module(
     val source: ParsedModule? = null,
     /** Modules stamped together with this one (they import each other), with their source hashes. */
     val groupSources: Map<String, Hash> = emptyMap(),
+    /** What a module that imports this one is stamped with; null for the stdlib's, which no record covers. */
+    val stamp: StampInfo? = null,
+    /**
+     * Set on a module restored from a [StampRecord]: its tree is not read, and
+     * [exports], [index], [parsedModule] and [source] are empty until it is. Only
+     * the resolver holds one — what it hands out has been read ([ModuleResolver.getFromCache]).
+     */
+    val deferred: DeferredTree? = null,
 ) {
     val name: String get() = path.fullPath
+
+    /** Whether it was stamped (or restored as stamped), as against a built-in placeholder. */
+    val isStamped: Boolean get() = source != null || deferred != null
 }
+
+/** See [Module.stamp]. */
+class StampInfo internal constructor(internal val surface: ModuleIdentity.Surface, val token: String)
+
+/** See [Module.deferred]. */
+class DeferredTree internal constructor(internal val tree: Lazy<ParsedModule>, internal val closure: Lazy<ClosureInfo>)
+
+/**
+ * What walking a module's imports for the ability impls they bring needs of it:
+ * the impls it declares, by identity, and the modules it imports. A module
+ * restored from its record answers without its tree being read.
+ */
+class ClosureInfo(val impls: Map<Hash, ParsedImplAbilityDecl>, val dependencies: List<com.mezze.language.ast.ModulePath>)
 
 data class ExportedItem(
     val name: String,
@@ -378,6 +402,10 @@ class ModuleResolver(
              */
             val sources = java.util.concurrent.ConcurrentHashMap<Pair<Path, String>, java.util.Optional<Any>>()
             val lock = Any()
+            /** Modules being restored from a record right now — held under [stampLock]; a restore reaching one again is a cycle. */
+            val restoring = HashSet<String>()
+            /** Modules found, in this check, to have no record that can be restored — forgotten with [current]. */
+            val restoreFailed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -414,6 +442,15 @@ class ModuleResolver(
          */
         @Volatile
         var cacheStore: Lazy<MezzeStore>? = null
+
+        /**
+         * Which compiler wrote a [StampRecord]: one written under another tag is
+         * not read. The CLI sets its binary's identity; a store is also wiped when
+         * a different binary opens it, so this is the second guard, not the only one.
+         */
+        @Volatile
+        @JvmStatic
+        var compilerTag: String = ""
 
         /**
          * SHA-256 hex of source text — MUST match the scheme StorePopulator /
@@ -481,6 +518,7 @@ class ModuleResolver(
                 c.modules.keys.removeIf(::drop)
                 c.exportsDerivedFrom.keys.removeIf(::drop)
                 c.current.keys.removeIf(::drop)
+                c.restoreFailed.clear()
                 c.sources.keys.removeIf { drop(it.second) }
             }
         }
@@ -500,7 +538,7 @@ class ModuleResolver(
         @JvmOverloads
         fun beginCheck(world: World = World.DEFAULT) {
             val c = caches(world)
-            synchronized(c.lock) { c.current.clear(); c.sources.clear() }
+            synchronized(c.lock) { c.current.clear(); c.sources.clear(); c.restoreFailed.clear() }
         }
 
         /**
@@ -518,7 +556,7 @@ class ModuleResolver(
                 c.sourceOverlay[modulePath] = source
                 c.modules.remove(modulePath)
                 c.exportsDerivedFrom.remove(modulePath)
-                c.current.clear(); c.sources.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
             }
         }
 
@@ -538,7 +576,7 @@ class ModuleResolver(
                     c.exportsDerivedFrom.remove(path)
                 }
                 c.sourceOverlay.clear()
-                c.current.clear(); c.sources.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
             }
         }
 
@@ -567,7 +605,7 @@ class ModuleResolver(
                     c.modules.remove(path)
                     c.exportsDerivedFrom.remove(path)
                 }
-                c.current.clear(); c.sources.clear()
+                c.current.clear(); c.sources.clear(); c.restoreFailed.clear()
             }
         }
 
@@ -576,17 +614,68 @@ class ModuleResolver(
                 /** This check's currency answers — held under [stampLock]. */
                 private fun currency(world: World): MutableMap<String, Boolean> = caches(world).current
 
-                internal fun getFromCache(world: World, modulePath: String): Module? {
+        /** [modulePath] as cached, its tree read if it was restored from a record without one. */
+        internal fun getFromCache(world: World, modulePath: String): Module? {
+            val raw = peekFromCache(world, modulePath) ?: return null
+            return if (raw.deferred == null) raw else materialize(world, modulePath, raw)
+        }
+
+        /** [modulePath] as cached, a restored module's tree left unread: for what only its record answers. */
+        internal fun peekFromCache(world: World, modulePath: String): Module? {
             val c = caches(world)
             synchronized(c.lock) { return c.modules[modulePath] }
         }
 
+        /** Every cached module, restored ones read. */
+        private fun materializedModules(world: World): List<Pair<String, Module>> {
+            val c = caches(world)
+            val raw = synchronized(c.lock) { c.modules.toMap() }
+            return raw.map { (path, m) -> path to if (m.deferred == null) m else materialize(world, path, m) }
+        }
+
+        /**
+         * Read the tree of a module restored from a record, once: the module as
+         * stamping would have built it. Read outside the cache's lock — decoding
+         * takes a while — and put back only if nothing replaced it meanwhile.
+         */
+        private fun materialize(world: World, modulePath: String, raw: Module): Module {
+            val tree = raw.deferred!!.tree.value
+            if (!ModulePathConventions.isStdlib(modulePath)) ResolverStats.treesRead.add(modulePath)
+            val full = raw.copy(
+                exports = extractExportsFromParsedModule(tree, modulePath),
+                dependencies = extractDependenciesFromParsedModule(tree),
+                index = ProgramIndex.build(tree),
+                parsedModule = tree,
+                source = tree,
+                deferred = null,
+            )
+            val c = caches(world)
+            synchronized(c.lock) {
+                val now = c.modules[modulePath]
+                if (now === raw) c.modules[modulePath] = full else if (now != null && now.deferred == null) return now
+            }
+            return full
+        }
+
                 @JvmStatic
         @JvmOverloads
-        fun snapshot(world: World = World.DEFAULT): Map<String, Module> {
+        fun snapshot(world: World = World.DEFAULT): Map<String, Module> = materializedModules(world).toMap()
+
+        /**
+         * Every cached module without reading any tree: what only a module's own
+         * fields answer (its file, what it was stamped against) is there; its
+         * exports, index and trees may not be.
+         */
+        internal fun snapshotUnread(world: World): Map<String, Module> {
             val c = caches(world)
             return synchronized(c.lock) { c.modules.toMap() }
         }
+
+        /** The files of every project module [world] has loaded — read from the record or not. */
+        @JvmStatic
+        @JvmOverloads
+        fun loadedFiles(world: World = World.DEFAULT): List<String> =
+            snapshotUnread(world).filterKeys { !ModulePathConventions.isStdlib(it) }.values.map { it.filePath }
 
                 internal fun putInCache(world: World, modulePath: String, module: Module) {
             val c = caches(world)
@@ -599,27 +688,21 @@ class ModuleResolver(
         @JvmOverloads
         /** Every cached module as STAMPED ([Module.source]), with its file and source hash. */
         fun getAllStampedSources(world: World = World.DEFAULT): List<StampedModule> {
-            val c = caches(world)
-            synchronized(c.lock) {
-                return c.modules.mapNotNull { (key, m) ->
-                    m.source?.let { StampedModule(key, m.filePath, m.sourceHash, it) }
-                }
+            return materializedModules(world).mapNotNull { (key, m) ->
+                m.source?.let { StampedModule(key, m.filePath, m.sourceHash, it) }
             }
         }
 
         fun getAllParsedModules(world: World = World.DEFAULT): Map<String, ParsedModule> {
-            val c = caches(world)
-            synchronized(c.lock) {
-                return c.modules.mapNotNull { (key, module) ->
-                    module.parsedModule?.let { key to it }
-                }.toMap()
-            }
+            return materializedModules(world).mapNotNull { (key, module) ->
+                module.parsedModule?.let { key to it }
+            }.toMap()
         }
 
                 @JvmStatic
         @JvmOverloads
         fun isModuleStale(modulePath: String, sourceContent: String, world: World = World.DEFAULT): Boolean {
-            val cachedModule = getFromCache(world, modulePath) ?: return true  // Not cached = stale
+            val cachedModule = peekFromCache(world, modulePath) ?: return true  // Not cached = stale
             val cachedHash = cachedModule.sourceHash ?: return true     // No hash = stale
             val currentHash = Hash(sha256Hex(sourceContent))
             return cachedHash != currentHash
@@ -628,22 +711,220 @@ class ModuleResolver(
                         @JvmStatic
         @JvmOverloads
         fun lookupTypeDeclaration(typeName: String, world: World = World.DEFAULT): ParsedTypeDecl? {
-            val c = caches(world)
-            synchronized(c.lock) {
-                for ((_, module) in c.modules) {
-                    val typeDecl = module.index.typeDeclarations[typeName]
-                    if (typeDecl != null) {
-                        return typeDecl
-                    }
+            // In cache order, reading a restored module's tree only when the search reaches it.
+            for ((path, raw) in snapshotUnread(world)) {
+                val module = if (raw.deferred == null) raw else materialize(world, path, raw)
+                val typeDecl = module.index.typeDeclarations[typeName]
+                if (typeDecl != null) {
+                    return typeDecl
                 }
-                return null
             }
+            return null
         }
 
                 @JvmStatic
         fun create(): ModuleResolver {
             return ModuleResolver()
         }
+
+    private fun extractExportsFromParsedModule(
+        module: ParsedModule,
+        modulePath: String? = null,
+        typeContext: Map<String, MezzeType>? = null
+    ): Map<String, ExportedItem> {
+        val exports = mutableMapOf<String, ExportedItem>()
+        val file = module.path
+
+        for (decl in module.decls) {
+            when (decl) {
+
+                is ParsedLetDecl -> {
+                    if (decl.visibility != Visibility.PUBLIC) continue
+                    if (!decl.isSimpleBinding) continue
+                    val name = decl.variableName
+
+                    val fromContext = typeContext?.get(name)
+                    val fromAnnotation = decl.typeAnnotation
+                        ?.let { TypeAnnotationConverter.convert(it) }
+                    // #213: the solver-inferred `fromContext` type does NOT carry the
+                    // written `with Ord 'a` ability constraints, so exporting it drops
+                    // them — importers then see a constraint-free scheme and accept
+                    // `SortedSet Color` (no `Ord Color` obligation) → runtime crash.
+                    // When the annotation declares ability constraints, that annotation
+                    // is the authoritative signature (its type-vars are self-consistent),
+                    // so export the annotation-derived type instead of the inferred one.
+                    val annotationHasAbilityConstraints =
+                        (fromAnnotation as? MezzeType.FunctionType)
+                            ?.abilityConstraints?.isNotEmpty() == true
+                    val mezzeType: MezzeType =
+                        if (annotationHasAbilityConstraints) fromAnnotation!!
+                        else fromContext
+                            ?: fromAnnotation
+                            ?: MezzeType.VarType(TypeVar.fresh())
+                    val contentHash = decl.identity
+
+                    exports[name] = ExportedItem(
+                        name = name,
+                        type = ExportedItemType.FUNCTION,
+                        mezzeType = mezzeType,
+                        originalName = name,
+                        contentHash = contentHash
+                    )
+                    val qualifiedName = if (modulePath != null) "$modulePath::$name" else name
+                    ContentHashRegistry.register(
+                        hash = contentHash,
+                        qualifiedName = qualifiedName,
+                        modulePath = modulePath,
+                        kind = if (mezzeType is MezzeType.FunctionType) DeclarationKind.FUNCTION
+                               else DeclarationKind.CONSTANT
+                    )
+                }
+
+                is ParsedTypeDecl -> {
+                    if (decl.visibility != Visibility.PUBLIC) continue
+                    val contentHash = decl.identity
+                    val fromContext = typeContext?.get(decl.name)
+                    val typeMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
+
+                    exports[decl.name] = ExportedItem(
+                        name = decl.name,
+                        type = ExportedItemType.TYPE,
+                        mezzeType = typeMezzeType,
+                        originalName = decl.name,
+                        contentHash = contentHash
+                    )
+                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
+                    ContentHashRegistry.register(
+                        hash = contentHash,
+                        qualifiedName = qualifiedName,
+                        modulePath = modulePath,
+                        kind = DeclarationKind.TYPE
+                    )
+
+                    if (decl.definition is ParsedVariantDef) {
+                        for (ctor in (decl.definition as ParsedVariantDef).constructors) {
+                            exports[ctor.name] = ExportedItem(
+                                name = ctor.name,
+                                type = ExportedItemType.CONSTRUCTOR,
+                                mezzeType = MezzeType.VarType(TypeVar.fresh()),
+                                originalName = ctor.name,
+                                contentHash = contentHash
+                            )
+                        }
+                    }
+                }
+
+                is ParsedEffectDecl -> {
+                    val contentHash = decl.identity
+                    val fromContext = typeContext?.get(decl.name)
+                    val mezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
+
+                    exports[decl.name] = ExportedItem(
+                        name = decl.name,
+                        type = ExportedItemType.EFFECT,
+                        mezzeType = mezzeType,
+                        originalName = decl.name,
+                        contentHash = contentHash
+                    )
+                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
+                    ContentHashRegistry.register(
+                        hash = contentHash,
+                        qualifiedName = qualifiedName,
+                        modulePath = modulePath,
+                        kind = DeclarationKind.EFFECT
+                    )
+
+                    // Effect operations are NOT exported as standalone functions.
+                    // They are only callable through their effect: `Environment.process_args {}`.
+                    // Importing `process_args` standalone was a footgun — the call
+                    // didn't go through ability-method dispatch and crashed at runtime.
+                }
+
+                is ParsedAbilityDecl -> {
+                    val contentHash = decl.identity
+                    val fromContext = typeContext?.get(decl.name)
+                    val abilityMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
+
+                    exports[decl.name] = ExportedItem(
+                        name = decl.name,
+                        type = ExportedItemType.ABILITY,
+                        mezzeType = abilityMezzeType,
+                        originalName = decl.name,
+                        contentHash = contentHash
+                    )
+                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
+                    ContentHashRegistry.register(
+                        hash = contentHash,
+                        qualifiedName = qualifiedName,
+                        modulePath = modulePath,
+                        kind = DeclarationKind.ABILITY
+                    )
+                }
+
+                is ParsedPerformerDecl -> {
+                    val contentHash = decl.identity
+                    val existingExport = exports[decl.performerName]
+                    // Don't overwrite a TYPE export with a HANDLER export
+                    if (existingExport?.type != ExportedItemType.TYPE) {
+                        val fromContext = typeContext?.get(decl.performerName)
+                        val performerMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
+
+                        exports[decl.performerName] = ExportedItem(
+                            name = decl.performerName,
+                            type = ExportedItemType.FUNCTION, // handlers are treated as values
+                            mezzeType = performerMezzeType,
+                            originalName = decl.performerName,
+                            contentHash = contentHash
+                        )
+                        val qualifiedName = if (modulePath != null) "$modulePath::${decl.performerName}" else decl.performerName
+                        ContentHashRegistry.register(
+                            hash = contentHash,
+                            qualifiedName = qualifiedName,
+                            modulePath = modulePath,
+                            kind = DeclarationKind.EFFECT_HANDLER
+                        )
+                    }
+                }
+
+                // Ability impls imported via ProgramIndex.abilityImplsByHash, not exports map
+                is ParsedImplAbilityDecl -> {}
+
+                is ParsedPubUseDecl -> {
+                    // Re-exported items are not surfaced into this exports map, so a
+                    // glob `use mid` can't see what `mid` re-exports. The consumer-side
+                    // resolver (ImportResolver.resolvePubUseReexport) handles only
+                    // selective imports of re-exported *functions*; types/abilities/
+                    // effects/impls stay invisible downstream. Tracked as task #275.
+                }
+
+                else -> {}
+            }
+        }
+
+        return exports
+    }
+
+    private fun extractDependenciesFromParsedModule(module: ParsedModule): List<ModuleDependency> =
+        buildList {
+            for (decl in module.decls) {
+                val (path, alias) = when (decl) {
+                    is ParsedUseDecl -> decl.path to decl.alias
+                    is ParsedPubUseDecl -> decl.path to decl.alias
+                    else -> continue
+                }
+                val corePath = parsedUsePathToCore(path)
+                add(ModuleDependency(
+                    modulePath = pathToString(corePath),
+                    usePath = corePath,
+                    alias = alias
+                ))
+            }
+        }
+
+    private fun pathToString(path: UsePath): String = when (path) {
+        is ModulePath -> path.fullPath
+        is SelectivePath -> ModulePath(path.module).fullPath
+    }
 
         /** The modules every non-stdlib module sees implicitly, from `_prelude.mz`. */
         private val PRELUDE_MODULES: List<List<String>> by lazy {
@@ -705,7 +986,24 @@ class ModuleResolver(
         return resolveModuleInternal(modulePath, fromModule)
     }
 
-        private fun resolveModuleInternal(modulePath: String, fromModule: String? = null): Module {
+        /**
+     * What a walk over [modulePath]'s imports needs of it — see [ClosureInfo] — or
+     * null for a module that cannot be loaded. Reads no tree of a restored module.
+     */
+    fun closureInfo(modulePath: String): ClosureInfo? {
+        val m = try { resolveUnread(modulePath) } catch (_: ModuleError) { return null }
+        m.deferred?.let { return it.closure.value }
+        return ClosureInfo(m.index.abilityImplsByHash, m.dependencies.map { ModulePath.parse(it.modulePath) })
+    }
+
+    private fun resolveModuleInternal(modulePath: String, fromModule: String? = null): Module =
+            resolveUnread(modulePath, fromModule).let { if (it.deferred == null) it else getFromCache(world, modulePath) ?: it }
+
+    /**
+     * [modulePath], stamped or restored and current — without reading the tree of
+     * one that was restored: for a caller that needs only what its record holds.
+     */
+    private fun resolveUnread(modulePath: String, fromModule: String? = null): Module {
         if (modulePath in coreTypeModules) {
             return createEmptyModule(modulePath, "Core module skipped - types are now built-in")
         }
@@ -719,20 +1017,20 @@ class ModuleResolver(
             // import of every module comes through here, under this lock, and
             // reading and hashing the source each time made checking modules in
             // parallel wait on it.
-            if (currency(world)[modulePath] == true) getFromCache(world, modulePath)?.let { return it }
+            if (currency(world)[modulePath] == true) peekFromCache(world, modulePath)?.let { return it }
             readSource(modulePath) ?: throw ModuleError.ModuleNotFound(
                 modulePath,
                 getSearchPaths(modulePath),
                 suggestion = suggestModulePath(modulePath),
             )
-            getFromCache(world, modulePath)?.let { cached ->
+            (peekFromCache(world, modulePath) ?: restore(modulePath, currency(world)))?.let { cached ->
                 if (isCurrent(modulePath, currency(world))) return cached
                 DebugLogger.debug(Category.ModuleResolver) {
                     "$modulePath or something it was stamped against changed; re-stamping"
                 }
             }
             stampFrom(modulePath)
-            return getFromCache(world, modulePath)
+            return peekFromCache(world, modulePath)
                 ?: error("internal: stamping $modulePath did not cache it")
         }
     }
@@ -749,8 +1047,8 @@ class ModuleResolver(
         // Precompiling the stdlib reads its source: the snapshot on the class
         // path then is the PREVIOUS build's, and stamps from it would be stale.
         if (System.getProperty("mezze.stdlib.force-recompile") == "1") return null
-        getFromCache(world, modulePath)?.let { return it }
-        val s = StdlibSnapshotData.stamped[modulePath] ?: return null
+        peekFromCache(world, modulePath)?.let { return it }
+        val s = PhaseTiming.phase(modulePath, "snapshot-decode") { StdlibSnapshotData.stamped }[modulePath] ?: return null
         // #3b: the snapshot stores each stdlib module as RE-PARSED FROM SOURCE, so
         // an impl of an IMPORTED ability is still a performer (the parser post-pass
         // reclassifies only LOCAL abilities). Reclassify them here — exactly as
@@ -835,6 +1133,147 @@ class ModuleResolver(
     }
 
     /**
+     * [path] as already known — cached, in the stdlib snapshot, or restored from
+     * its [StampRecord] — whether or not it is current.
+     */
+    private fun known(path: String, memo: MutableMap<String, Boolean>): Module? =
+        peekFromCache(world, path) ?: fromSnapshot(path) ?: restore(path, memo)
+
+    /** What a [StampRecord] names a module by: its fingerprint, and what importers are stamped with. */
+    private fun tokenOf(m: Module): String? = m.stamp?.token ?: m.identity?.let { StampRecord.token(it) }
+
+    /** Whether this world reads and writes stamp records at all. */
+    private fun recordsOn(): Boolean = world == World.DEFAULT && cacheStore != null
+
+    /**
+     * Put the module [modulePath] — and the modules stamped with it — in the cache
+     * from their records, when stamping them now would read what those were
+     * stamped from: the same source, the same sources for the rest of the group,
+     * and every module stamped against still having the token it had. A module
+     * stamped against that is itself changed is stamped here, bottom-up, so one
+     * whose changed import came out the same is still restored. Null when it
+     * cannot be: the caller stamps it as before.
+     */
+    private fun restore(modulePath: String, memo: MutableMap<String, Boolean>): Module? {
+        val c = caches(world)
+        if (modulePath in c.restoreFailed) return null
+        val restored = PhaseTiming.phase(modulePath, "restore") { restoreNow(modulePath, memo) }
+        // Asked again within a check, it would answer the same — unless it was only
+        // being restored already (a cycle), which says nothing about the module.
+        if (restored == null && modulePath !in c.restoring) c.restoreFailed.add(modulePath)
+        return restored
+    }
+
+    private fun restoreNow(modulePath: String, memo: MutableMap<String, Boolean>): Module? {
+        if (!recordsOn() || overlayFor(world, modulePath) != null) return null
+        val c = caches(world)
+        if (!c.restoring.add(modulePath)) return null    // a cycle back to a restore in progress
+        val held = mutableListOf(modulePath)
+        try {
+            val src = readSource(modulePath) ?: return null
+            val rec = StampRecords.load(modulePath) ?: return null
+            if (rec.sourceHash != src.hash.hex || rec.filePath != src.filePath) return null
+            val own = resolverFor(src.filePath)
+
+            val members = LinkedHashMap<String, StampRecord>().apply { put(modulePath, rec) }
+            for ((mate, hash) in rec.groupSources) {
+                if (overlayFor(world, mate) != null || !c.restoring.add(mate)) return null
+                held += mate
+                val mateSource = own.readSource(mate) ?: return null
+                val mateRec = StampRecords.load(mate) ?: return null
+                if (mateSource.hash.hex != hash || mateRec.sourceHash != hash || mateRec.filePath != mateSource.filePath) return null
+                members[mate] = mateRec
+            }
+            // Every member names the same group, and each other's sources as they are.
+            for ((m, r) in members) {
+                if (r.groupSources.keys != members.keys - m) return null
+                for ((other, hash) in r.groupSources) if (members.getValue(other).sourceHash != hash) return null
+            }
+
+            val answered = HashMap<String, Map<String, Hash?>>()
+            for ((m, r) in members) {
+                val via = resolverFor(r.filePath)
+                var same = true
+                for ((dep, was) in r.against) {
+                    if (dep in members) return null
+                    if (was == null) {
+                        // A module that would not load: it must still be absent.
+                        if (dep !in coreTypeModules && via.readSource(dep) != null) same = false
+                        continue
+                    }
+                    val depModule = via.current(dep, memo)
+                    // Stamping the dependency may have stamped this group (an import cycle formed).
+                    peekFromCache(world, modulePath)?.let { return it }
+                    if (depModule == null || tokenOf(depModule) != was) same = false
+                }
+                if (!same) {
+                    // Something it was stamped against changed. Stamping reads only what the
+                    // module's names mean, so it is valid still when each answer is the same.
+                    // Only a module stamped alone remembers its questions.
+                    if (members.size != 1) return null
+                    answered[m] = via.replay(m, r, memo) ?: return null
+                    peekFromCache(world, modulePath)?.let { return it }
+                }
+            }
+
+            for ((m, r) in members) {
+                val tree = lazy { StampRecords.loadTree(m, r.treeKey) }
+                val closure = lazy { ClosureInfo(StampRecords.loadImpls(m, r.treeKey), r.dependencies.map { ModulePath.parse(it) }) }
+                putInCache(world, m, Module(
+                    path = ModulePath.parse(m),
+                    filePath = r.filePath,
+                    exports = emptyMap(),
+                    dependencies = emptyList(),
+                    sourceHash = Hash(r.sourceHash),
+                    identity = r.identity,
+                    stampedAgainst = answered[m] ?: r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } },
+                    groupSources = r.groupSources.mapValues { Hash(it.value) },
+                    stamp = StampInfo(r.surface, r.token),
+                    deferred = DeferredTree(tree, closure),
+                ))
+                memo[m] = true
+                ResolverStats.recordHits.add(m)
+            }
+            return peekFromCache(world, modulePath)
+        } finally {
+            c.restoring.removeAll(held.toSet())
+        }
+    }
+
+    /**
+     * Whether stamping [path] now would ask its imports the questions [r] records
+     * and be answered as it was: the module's scope rebuilt from what its imports
+     * offer now. What it was then stamped against, as it is now; null when any
+     * answer differs.
+     */
+    private fun replay(path: String, r: StampRecord, memo: MutableMap<String, Boolean>): Map<String, Hash?>? {
+        val lookups = r.lookups ?: return null
+        val uses = try { StoreSerialization.deserializeParsedModule(r.uses ?: return null) } catch (_: Exception) { return null }
+        val seen = LinkedHashMap<String, Hash?>()
+        val loader = ModuleIdentity.Loader { segments ->
+            val dep = segments.joinToString("::")
+            val module = if (dep in coreTypeModules) null else current(dep, memo)
+            seen[dep] = module?.identity
+            module?.let(::visibleOf)
+        }
+        val prelude = if (ModulePathConventions.isStdlib(path)) emptyList() else PRELUDE_MODULES.mapNotNull { loader.load(it) }
+        return if (lookups.hold(ModuleIdentity.scope(uses, loader, prelude, null))) seen else null
+    }
+
+    /** What a module that imports [m] sees of it: what its record holds if its tree is unread, else its tree. */
+    private fun visibleOf(m: Module): ModuleIdentity.Visible? =
+        if (m.deferred != null) m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) }
+        else m.source?.let { ModuleIdentity.Visible(it, null) }
+
+    /** [path], current: known and unchanged, or stamped now. Null when it cannot be loaded. */
+    private fun current(path: String, memo: MutableMap<String, Boolean>): Module? {
+        known(path, memo)?.let { m -> if (isCurrent(path, memo)) return m }
+        if (readSource(path) == null) return null
+        try { stampFrom(path) } catch (_: ModuleError) { return null }
+        return peekFromCache(world, path)?.takeIf { memo[path] == true }
+    }
+
+    /**
      * Whether the cached [modulePath] still has the identities it would get now:
      * its source and its group-mates' are unchanged, and so is everything it was
      * stamped against. Reads, never loads — so checking cannot start a stamping
@@ -845,19 +1284,19 @@ class ModuleResolver(
         // A stamped stdlib module is current: its sources cannot change while a
         // process runs, unless this world overlays it.
         if (ModulePathConventions.isStdlib(modulePath) && overlayFor(world, modulePath) == null &&
-            getFromCache(world, modulePath)?.source != null) {
+            peekFromCache(world, modulePath)?.isStamped == true) {
             memo[modulePath] = true
             return true
         }
         memo[modulePath] = true   // a group-mate checking back; the group is judged as a whole below
-        val cached = getFromCache(world, modulePath)
-        val current = cached?.source != null && run {
+        val cached = peekFromCache(world, modulePath)
+        val current = cached?.isStamped == true && run {
             val via = resolverFor(cached.filePath)
             via.readSource(modulePath)?.hash == cached.sourceHash &&
                 cached.groupSources.all { (mate, hash) -> via.readSource(mate)?.hash == hash } &&
                 cached.stampedAgainst.all { (dep, was) ->
                     if (was == null) via.readSource(dep) == null      // still absent
-                    else getFromCache(world, dep)?.identity == was && via.isCurrent(dep, memo)
+                    else peekFromCache(world, dep)?.identity == was && via.isCurrent(dep, memo)
                 }
         }
         memo[modulePath] = current
@@ -903,7 +1342,7 @@ class ModuleResolver(
             return Raw(src, parsed, via.resolverFor(src.filePath)).also { raws[path] = it }
         }
         fun needsStamp(path: String, via: ModuleResolver): Boolean =
-            PhaseTiming.phase(path, "needs-stamp") { (getFromCache(world, path) ?: fromSnapshot(path)) == null || !via.isCurrent(path, memo) }
+            PhaseTiming.phase(path, "needs-stamp") { via.known(path, memo) == null || !via.isCurrent(path, memo) }
 
         load(root, this, isRoot = true)?.let { prefetch(listOf(Triple(it.parsed, root, it.resolver)), raws, memo) }
         val index = HashMap<String, Int>()
@@ -965,7 +1404,7 @@ class ModuleResolver(
             val wanted = frontier.flatMap { (parsed, path, resolver) ->
                 dependencyPaths(parsed, path)
                     .filter { dep -> dep !in raws && seen.add(dep) }
-                    .filter { dep -> (getFromCache(world, dep) ?: fromSnapshot(dep)) == null || !resolver.isCurrent(dep, memo) }
+                    .filter { dep -> resolver.known(dep, memo) == null || !resolver.isCurrent(dep, memo) }
                     .map { dep -> dep to resolver }
             }
             if (wanted.isEmpty()) return
@@ -1005,6 +1444,7 @@ class ModuleResolver(
     ) {
         // Macros first: identities are taken of what the code compiles to. Every
         // module outside the group is stamped by now, so a macro from one can run.
+        val expandedHere = HashSet<String>()
         for (path in members) {
             val raw = raws.getValue(path)
             // A `.mz` file holds a macro call only where its text has `!(`, and a
@@ -1015,28 +1455,52 @@ class ModuleResolver(
             val expanded = PhaseTiming.phase(path, "expand") {
                 com.mezze.language.typechecker.macro.MacroExpander(raw.resolver, members.toSet()).expand(raw.parsed, path)
             }
-            if (expanded !== raw.parsed) raws[path] = Raw(raw.source, expanded, raw.resolver)
+            if (expanded !== raw.parsed) { raws[path] = Raw(raw.source, expanded, raw.resolver); expandedHere.add(path) }
         }
         val group = IdentityGroup(members.map { raws.getValue(it).parsed })
         val memberIndex = members.withIndex().associate { it.value to it.index }
         val against = LinkedHashMap<String, Hash?>()
+        val againstTokens = LinkedHashMap<String, String?>()
         val loader = ModuleIdentity.Loader { segments ->
             val path = segments.joinToString("::")
             memberIndex[path]?.let { return@Loader ModuleIdentity.Visible(raws.getValue(path).parsed, it) }
             // Outside the group: stamped earlier in this pass, or found current.
-            val module = getFromCache(world, path)
+            val module = peekFromCache(world, path)
                 ?.takeIf { path in stampedNow || memo[path] == true }
                 ?.takeIf { path !in coreTypeModules }
             against[path] = module?.identity
-            module?.source?.let { ModuleIdentity.Visible(it, null) }
+            againstTokens[path] = module?.let(::tokenOf)
+            // A module restored from its record offers what the record holds: its tree is not read.
+            module?.let(::visibleOf)
         }
+        var recorder: RecordingScope? = null
         val scopes = PhaseTiming.phase(members.first(), "scopes") { members.map { path ->
             val prelude = if (ModulePathConventions.isStdlib(path)) emptyList()
                 else PRELUDE_MODULES.mapNotNull { loader.load(it) }
-            ModuleIdentity.scope(raws.getValue(path).parsed, loader, prelude, group)
+            val real = ModuleIdentity.scope(raws.getValue(path).parsed, loader, prelude, group)
+            // A module stamped alone is stamped from its source and the answers its scope gave:
+            // remembered, a changed import that still answers the same leaves it valid.
+            if (members.size == 1) RecordingScope(real).also { recorder = it } else real
         } }
+        for (path in members) if (!ModulePathConventions.isStdlib(path)) {
+            ResolverStats.stamped.add(path)
+            ResolverStats.stampedDecls.addAndGet(raws.getValue(path).parsed.decls.size)
+        }
         val stamped = PhaseTiming.phase(members.first(), "stamp") { group.stamp(scopes, members) }
         val sources = members.associateWith { raws.getValue(it).source.hash }
+
+        // What a module that imports each member is stamped with: its surface, as stamped.
+        val stampedByPath = members.withIndex().associate { it.value to stamped[it.index] }
+        val afterLoader = ModuleIdentity.Loader { segments ->
+            stampedByPath[segments.joinToString("::")]?.let { ModuleIdentity.Visible(it, null) } ?: loader.load(segments)
+        }
+        val surfaces = members.mapIndexed { i, _ ->
+            ModuleIdentity.surface(ModuleIdentity.Visible(stamped[i], null), afterLoader, null)
+        }
+        // A macro's output depends on modules this does not follow, and a frontend's file on its tool:
+        // such a module is stamped each time, never recorded.
+        val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
+            members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null }
 
         members.forEachIndexed { i, path ->
             val stampedModule = stamped[i]
@@ -1069,10 +1533,25 @@ class ModuleResolver(
                 identity = ModuleIdentity.fingerprint(stampedModule),
                 stampedAgainst = against.toMap(),
                 groupSources = sources - path,
+                stamp = StampInfo(surfaces[i], StampRecord.token(ModuleIdentity.fingerprint(module), surfaces[i])),
             ) }
             putInCache(world, path, built)
             stampedNow.add(path)
             memo[path] = true
+            if (recordable) StampRecords.save(path, StampRecord(
+                compiler = compilerTag,
+                filePath = built.filePath,
+                sourceHash = built.sourceHash!!.hex,
+                groupSources = (sources - path).mapValues { it.value.hex },
+                against = againstTokens.toMap(),
+                dependencies = built.dependencies.map { it.modulePath },
+                identity = built.identity!!,
+                surface = surfaces[i],
+                uses = recorder?.lookups()?.let {
+                    StoreSerialization.serializeParsedModule(ParsedModule(path, module.decls.filter { d -> d is ParsedUseDecl || d is ParsedPubUseDecl }))
+                },
+                lookups = recorder?.lookups(),
+            ), module)
         }
     }
 
@@ -1137,8 +1616,8 @@ class ModuleResolver(
         val loader = ModuleIdentity.Loader { segments ->
             // A module that will not load contributes no names; the typechecker
             // reports it when it processes the import.
-            val module = try { resolveModuleInternal(segments.joinToString("::")) } catch (_: ModuleError) { null }
-            module?.source?.let { ModuleIdentity.Visible(it, null) }
+            val module = try { resolveUnread(segments.joinToString("::")) } catch (_: ModuleError) { null }
+            module?.let(::visibleOf)
         }
         val prelude = if (ModulePathConventions.isStdlib(modulePath)) emptyList()
             else PRELUDE_MODULES.mapNotNull { loader.load(it) }
@@ -1403,204 +1882,6 @@ class ModuleResolver(
         )
     }
     
-    private fun extractExportsFromParsedModule(
-        module: ParsedModule,
-        modulePath: String? = null,
-        typeContext: Map<String, MezzeType>? = null
-    ): Map<String, ExportedItem> {
-        val exports = mutableMapOf<String, ExportedItem>()
-        val file = module.path
-
-        for (decl in module.decls) {
-            when (decl) {
-
-                is ParsedLetDecl -> {
-                    if (decl.visibility != Visibility.PUBLIC) continue
-                    if (!decl.isSimpleBinding) continue
-                    val name = decl.variableName
-
-                    val fromContext = typeContext?.get(name)
-                    val fromAnnotation = decl.typeAnnotation
-                        ?.let { TypeAnnotationConverter.convert(it) }
-                    // #213: the solver-inferred `fromContext` type does NOT carry the
-                    // written `with Ord 'a` ability constraints, so exporting it drops
-                    // them — importers then see a constraint-free scheme and accept
-                    // `SortedSet Color` (no `Ord Color` obligation) → runtime crash.
-                    // When the annotation declares ability constraints, that annotation
-                    // is the authoritative signature (its type-vars are self-consistent),
-                    // so export the annotation-derived type instead of the inferred one.
-                    val annotationHasAbilityConstraints =
-                        (fromAnnotation as? MezzeType.FunctionType)
-                            ?.abilityConstraints?.isNotEmpty() == true
-                    val mezzeType: MezzeType =
-                        if (annotationHasAbilityConstraints) fromAnnotation!!
-                        else fromContext
-                            ?: fromAnnotation
-                            ?: MezzeType.VarType(TypeVar.fresh())
-                    val contentHash = decl.identity
-
-                    exports[name] = ExportedItem(
-                        name = name,
-                        type = ExportedItemType.FUNCTION,
-                        mezzeType = mezzeType,
-                        originalName = name,
-                        contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::$name" else name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = if (mezzeType is MezzeType.FunctionType) DeclarationKind.FUNCTION
-                               else DeclarationKind.CONSTANT
-                    )
-                }
-
-                is ParsedTypeDecl -> {
-                    if (decl.visibility != Visibility.PUBLIC) continue
-                    val contentHash = decl.identity
-                    val fromContext = typeContext?.get(decl.name)
-                    val typeMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
-
-                    exports[decl.name] = ExportedItem(
-                        name = decl.name,
-                        type = ExportedItemType.TYPE,
-                        mezzeType = typeMezzeType,
-                        originalName = decl.name,
-                        contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.TYPE
-                    )
-
-                    if (decl.definition is ParsedVariantDef) {
-                        for (ctor in (decl.definition as ParsedVariantDef).constructors) {
-                            exports[ctor.name] = ExportedItem(
-                                name = ctor.name,
-                                type = ExportedItemType.CONSTRUCTOR,
-                                mezzeType = MezzeType.VarType(TypeVar.fresh()),
-                                originalName = ctor.name,
-                                contentHash = contentHash
-                            )
-                        }
-                    }
-                }
-
-                is ParsedEffectDecl -> {
-                    val contentHash = decl.identity
-                    val fromContext = typeContext?.get(decl.name)
-                    val mezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
-
-                    exports[decl.name] = ExportedItem(
-                        name = decl.name,
-                        type = ExportedItemType.EFFECT,
-                        mezzeType = mezzeType,
-                        originalName = decl.name,
-                        contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.EFFECT
-                    )
-
-                    // Effect operations are NOT exported as standalone functions.
-                    // They are only callable through their effect: `Environment.process_args {}`.
-                    // Importing `process_args` standalone was a footgun — the call
-                    // didn't go through ability-method dispatch and crashed at runtime.
-                }
-
-                is ParsedAbilityDecl -> {
-                    val contentHash = decl.identity
-                    val fromContext = typeContext?.get(decl.name)
-                    val abilityMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
-
-                    exports[decl.name] = ExportedItem(
-                        name = decl.name,
-                        type = ExportedItemType.ABILITY,
-                        mezzeType = abilityMezzeType,
-                        originalName = decl.name,
-                        contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.ABILITY
-                    )
-                }
-
-                is ParsedPerformerDecl -> {
-                    val contentHash = decl.identity
-                    val existingExport = exports[decl.performerName]
-                    // Don't overwrite a TYPE export with a HANDLER export
-                    if (existingExport?.type != ExportedItemType.TYPE) {
-                        val fromContext = typeContext?.get(decl.performerName)
-                        val performerMezzeType = fromContext ?: MezzeType.VarType(TypeVar.fresh())
-
-                        exports[decl.performerName] = ExportedItem(
-                            name = decl.performerName,
-                            type = ExportedItemType.FUNCTION, // handlers are treated as values
-                            mezzeType = performerMezzeType,
-                            originalName = decl.performerName,
-                            contentHash = contentHash
-                        )
-                        val qualifiedName = if (modulePath != null) "$modulePath::${decl.performerName}" else decl.performerName
-                        ContentHashRegistry.register(
-                            hash = contentHash,
-                            qualifiedName = qualifiedName,
-                            modulePath = modulePath,
-                            kind = DeclarationKind.EFFECT_HANDLER
-                        )
-                    }
-                }
-
-                // Ability impls imported via ProgramIndex.abilityImplsByHash, not exports map
-                is ParsedImplAbilityDecl -> {}
-
-                is ParsedPubUseDecl -> {
-                    // Re-exported items are not surfaced into this exports map, so a
-                    // glob `use mid` can't see what `mid` re-exports. The consumer-side
-                    // resolver (ImportResolver.resolvePubUseReexport) handles only
-                    // selective imports of re-exported *functions*; types/abilities/
-                    // effects/impls stay invisible downstream. Tracked as task #275.
-                }
-
-                else -> {}
-            }
-        }
-
-        return exports
-    }
-
-    private fun extractDependenciesFromParsedModule(module: ParsedModule): List<ModuleDependency> =
-        buildList {
-            for (decl in module.decls) {
-                val (path, alias) = when (decl) {
-                    is ParsedUseDecl -> decl.path to decl.alias
-                    is ParsedPubUseDecl -> decl.path to decl.alias
-                    else -> continue
-                }
-                val corePath = parsedUsePathToCore(path)
-                add(ModuleDependency(
-                    modulePath = pathToString(corePath),
-                    usePath = corePath,
-                    alias = alias
-                ))
-            }
-        }
-
-    private fun pathToString(path: UsePath): String = when (path) {
-        is ModulePath -> path.fullPath
-        is SelectivePath -> ModulePath(path.module).fullPath
-    }
     
     
         fun canAccessInternal(fromModule: String, toModule: String): Boolean {

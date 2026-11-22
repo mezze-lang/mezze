@@ -38,7 +38,8 @@ object ParallelModuleChecker {
         val n = threads
         lastCheckedAhead = 0
         if (n <= 1) return
-        val modules = ModuleResolver.snapshot(world)
+        // Only each module's own fields are read, so no restored tree need be.
+        val modules = ModuleResolver.snapshotUnread(world)
 
         // The project modules the entry reaches, each with the project modules it
         // imports. The stdlib is precompiled, and a dependency package resolves
@@ -114,6 +115,18 @@ object ParallelModuleChecker {
 
     private fun checkOne(path: String, loader: ModuleLoader, checker: () -> ModuleTypeChecker): Boolean =
         TypeChecker.asPartOfCheck {
+            // A module restored from its stamp record and checked before needs neither
+            // its tree nor a check: its cache entry answers by its identity and source.
+            // (Loading it would read the tree of every module of the project.)
+            val world = loader.getResolver().world
+            ModuleResolver.peekFromCache(world, path)?.takeIf { it.deferred != null }?.let { raw ->
+                val stub = LoadedModule(
+                    path = com.mezze.language.ast.ModulePath.parse(path), filePath = raw.filePath,
+                    exports = emptyMap(), dependencies = emptyList(),
+                    sourceHash = raw.sourceHash, identity = raw.identity,
+                )
+                if (checker().alreadyChecked(stub)) return@asPartOfCheck true
+            }
             val loaded = (loader.loadModule(path) as? ModuleLoadResult.Success)?.module ?: return@asPartOfCheck false
             checker().typeCheckModule(loaded) is ModuleTypeCheckResult.Success
         }

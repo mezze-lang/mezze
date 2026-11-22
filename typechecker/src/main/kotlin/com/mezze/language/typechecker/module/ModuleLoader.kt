@@ -29,6 +29,13 @@ class ModuleLoader(
 
     fun loadModule(modulePath: String): ModuleLoadResult = loadModule(ModulePath.parse(modulePath))
 
+    /** What walking imports for ability impls needs of [path] — null when it cannot be loaded, as [loadModule] says. */
+    fun closureInfo(path: ModulePath): com.mezze.language.typechecker.ClosureInfo? = try {
+        resolver.closureInfo(path.fullPath)
+    } catch (_: Exception) {
+        null
+    }
+
     fun getResolver(): ModuleResolver = resolver
 
     /**

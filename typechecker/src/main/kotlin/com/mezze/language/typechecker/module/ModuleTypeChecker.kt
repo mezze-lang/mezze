@@ -291,6 +291,29 @@ class ModuleTypeChecker(
         ) = ModuleTypeChecker(context, resolver, world = world)
     }
 
+    /**
+     * Whether [module] is already checked — in this world, or kept from an earlier
+     * run — and so needs no check; if so it is in the world's cache now. Asks of
+     * the module only what keys the caches (its path, identity and source), so a
+     * [module] with no tree and no exports serves: nothing here reads either.
+     * The cache-hit half of [typeCheckModule], without its exports update.
+     */
+    fun alreadyChecked(module: LoadedModule): Boolean {
+        getFromGlobalCache(world, module.modulePath)
+            ?.takeIf { cached ->
+                if (cached.identity != null) cached.identity == module.identity
+                else ModulePathConventions.isStdlib(module.modulePath)
+            }
+            ?.let { return true }
+        if (world == World.DEFAULT) CheckedModuleCache.load(module)
+            ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.loweredFunctions.isNotEmpty() }
+            ?.let { cached ->
+                putInGlobalCache(world, module.modulePath, cached)
+                return true
+            }
+        return false
+    }
+
     fun typeCheckModule(
         module: LoadedModule,
         importContext: ModuleImportContext = ModuleImportContext.empty()

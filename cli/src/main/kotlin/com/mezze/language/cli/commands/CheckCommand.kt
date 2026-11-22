@@ -300,6 +300,7 @@ class CheckCommand {
             System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
         val cacheStore = lazy { ProjectStore.openInMemory(root) }
         com.mezze.language.typechecker.ModuleResolver.cacheStore = cacheStore
+        com.mezze.language.typechecker.ModuleResolver.compilerTag = ProjectStore.binaryIdentity
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
         Runtime.getRuntime().addShutdownHook(Thread {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
@@ -324,9 +325,7 @@ class CheckCommand {
         /** What a passing check printed, kept for [CheckReplay] where there is a store. */
         fun remember(output: String) {
             if (!cacheStore.isInitialized()) return
-            val read = com.mezze.language.typechecker.ModuleResolver.snapshot()
-                .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
-                .values.map { File(it.filePath) }
+            val read = com.mezze.language.typechecker.ModuleResolver.loadedFiles().map { File(it) }
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") { CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output) }
         }
 

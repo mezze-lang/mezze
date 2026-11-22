@@ -22,7 +22,20 @@ internal object ModuleIdentity {
      * A module a scope can see: one already stamped ([member] null), or a member
      * of the [IdentityGroup] being stamped, whose declarations have no identity yet.
      */
-    class Visible(val module: ParsedModule, val member: Int?)
+    class Visible private constructor(
+        private val tree: ParsedModule?,
+        val member: Int?,
+        /** Set for a module that is not loaded: what it offered when it was stamped. */
+        val recorded: Surface?,
+    ) {
+        constructor(module: ParsedModule, member: Int?) : this(module, member, null)
+        val module: ParsedModule get() = tree ?: error("internal: a recorded module has no tree")
+
+        companion object {
+            /** A stamped module that is not loaded: only its [surface] is known. */
+            fun recorded(surface: Surface) = Visible(null, null, surface)
+        }
+    }
 
     /** The module at a path, or null when it cannot be loaded. */
     fun interface Loader {
@@ -50,6 +63,7 @@ internal object ModuleIdentity {
     fun surface(v: Visible, loader: Loader, group: IdentityGroup?): Surface = surface(v, loader, group, mutableSetOf())
 
     private fun surface(v: Visible, loader: Loader, group: IdentityGroup?, visiting: MutableSet<String>): Surface {
+        v.recorded?.let { return it }
         val names = LinkedHashMap<Pair<RefKind, String>, Referent>()
         val brought = LinkedHashMap<Pair<RefKind, String>, Referent>()
         val provides = HashMap<String, MutableSet<Referent>>()
