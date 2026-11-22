@@ -166,34 +166,38 @@ internal fun emitTypedModuleAndLower(
         validateAnonymousConstructorShapes(module, importContext, emittedTypedModule!!)
     }
 
-    if (!isStdlibModule && emittedTypedModule != null && com.mezze.language.typechecker.Lowering.wanted()) try {
+    if (!isStdlibModule && emittedTypedModule != null && com.mezze.language.typechecker.Lowering.builds()) try {
         // Per-call-site decoder wiring: `from_json` keeps a bare-var target through
         // solving, so codegen can't tell two different-shape decodes apart. Recover
         // each call's concrete target structurally (from usage) and map it to the
         // matching derived decoder's op hash.
         // Entry-point ops (from_json etc.) are DERIVED from impls/lets carrying
         // decode-flavored ability-constraint hashes — those live in imports.
+        // The stamped module is what the entry's lowering compiles, so a module
+        // checked as an import is stamped too.
         val importedModulesForDecode = loadedModules.values.mapNotNull { it.typedModule }
         val decodeResult = com.mezze.language.typechecker.emit.DecodeTargetResolver
             .process(emittedTypedModule!!, importedModulesForDecode)
         emittedTypedModule = decodeResult.module
-        // Cross-module from_json wrapper: also wire `from_json` calls that live in
-        // IMPORTED module bodies (a generic wrapper compiled here as an additional
-        // module) to THIS module's derived decoder. Keyed by the derived decode
-        // impls on the emitted module; a no-op when nothing was derived.
-        val derivedDecodeImpls = emittedTypedModule!!.abilityImpls
-            .filter(com.mezze.language.typechecker.emit.DecodeTargetResolver::isCodecDecodeImpl)
-        val importedForDecode = loadedModules.values.mapNotNull { it.typedModule }
-        val importedDecodeOps = com.mezze.language.typechecker.emit.DecodeTargetResolver
-            .processImportedCalls(importedForDecode, derivedDecodeImpls)
-        val mergedDecodeOpBySite = if (importedDecodeOps.isEmpty()) decodeResult.decodeOpBySite
-            else decodeResult.decodeOpBySite + importedDecodeOps
-        val compileResult = compileModule(
-            emittedTypedModule!!, loadedModules, substitution, mergedDecodeOpBySite,
-            solved.callFunctionTypes,
-        )
-        loweredFns = compileResult.functions
-        loweredPerformers = compileResult.performerRecords
+        if (com.mezze.language.typechecker.Lowering.wanted()) {
+            // Cross-module from_json wrapper: also wire `from_json` calls that live in
+            // IMPORTED module bodies (a generic wrapper compiled here as an additional
+            // module) to THIS module's derived decoder. Keyed by the derived decode
+            // impls on the emitted module; a no-op when nothing was derived.
+            val derivedDecodeImpls = emittedTypedModule!!.abilityImpls
+                .filter(com.mezze.language.typechecker.emit.DecodeTargetResolver::isCodecDecodeImpl)
+            val importedForDecode = loadedModules.values.mapNotNull { it.typedModule }
+            val importedDecodeOps = com.mezze.language.typechecker.emit.DecodeTargetResolver
+                .processImportedCalls(importedForDecode, derivedDecodeImpls)
+            val mergedDecodeOpBySite = if (importedDecodeOps.isEmpty()) decodeResult.decodeOpBySite
+                else decodeResult.decodeOpBySite + importedDecodeOps
+            val compileResult = compileModule(
+                emittedTypedModule!!, loadedModules, substitution, mergedDecodeOpBySite,
+                solved.callFunctionTypes,
+            )
+            loweredFns = compileResult.functions
+            loweredPerformers = compileResult.performerRecords
+        }
     } catch (e: com.mezze.language.typechecker.TypeCheckError) {
         // As above: a diagnostic propagates unchanged.
         throw e

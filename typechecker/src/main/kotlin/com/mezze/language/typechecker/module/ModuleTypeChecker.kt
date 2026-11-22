@@ -385,13 +385,13 @@ class ModuleTypeChecker(
             val same = if (cached.identity != null) cached.identity == module.identity
                 // No fingerprint: only the precompiled stdlib, which never changes.
                 else ModulePathConventions.isStdlib(module.modulePath)
-            // Reused by its interface, its body never read: where IR is wanted it is
-            // checked anew — lowering reads bodies, and lowered code is keyed by identity.
-            val bodiless = cached.reusedByInterface && !cached.bodyRead && com.mezze.language.typechecker.Lowering.wanted()
+            // Reused by its interface, its body never read: where the program is lowered
+            // it is checked anew — lowering reads bodies, and lowered code is keyed by identity.
+            val bodiless = cached.reusedByInterface && !cached.bodyRead && com.mezze.language.typechecker.Lowering.builds()
             if (same && !bodiless) return cached.takeIf { importsCheck(module) }
             // Checked in this process under other identities: taken while its trace holds.
             if (!same) cached.cutoff?.value?.let { cutoff ->
-                byInterface(module, cutoff, identityUnchanged = false, lowered = false) { null }?.let {
+                byInterface(module, cutoff, identityUnchanged = false, built = false, lowered = false) { null }?.let {
                     putInGlobalCache(world, module.modulePath, it)
                     return it
                 }
@@ -404,14 +404,16 @@ class ModuleTypeChecker(
             val identityUnchanged = stored.identity == module.identity
             val result = if (stored.cutoff.trace == null) {
                 // Its trace cannot speak for it: taken while its identity is unchanged.
-                // A kept module carries no IR (checking does not lower), so where IR is
-                // wanted — a macro's module, about to run — it is checked instead.
+                // Where the program is lowered, only a module checked as a build checks
+                // it is taken; where its IR is wanted — a macro's module, about to run —
+                // only one that carries it.
                 stored.takeIf { identityUnchanged }
-                    ?.takeIf { !com.mezze.language.typechecker.Lowering.wanted() || it.lowered }
+                    ?.takeIf { !com.mezze.language.typechecker.Lowering.builds() || it.built }
+                    ?.takeIf { !com.mezze.language.typechecker.Lowering.isForced() || it.lowered }
                     ?.takeIf { importsCheck(module) }
                     ?.result()
             } else {
-                byInterface(module, stored.cutoff, identityUnchanged, stored.lowered) { stored.result() }
+                byInterface(module, stored.cutoff, identityUnchanged, stored.built, stored.lowered) { stored.result() }
             }
             result?.let {
                 putInGlobalCache(world, module.modulePath, it)
@@ -428,20 +430,23 @@ class ModuleTypeChecker(
      * then re-pointed to what stamping gives them now; when none moved, [asKept]
      * is taken as it is. Null when it must be checked.
      *
-     * Lowered code is keyed by identity: where IR is wanted, only a result whose
-     * identity is unchanged, that carries IR ([lowered]) and needs no
+     * Lowered code is keyed by identity: where the program is lowered, only a
+     * result whose identity is unchanged, that was checked as a build checks it
+     * ([built]) — and carries IR ([lowered]) where that is wanted — and needs no
      * re-pointing is taken.
      */
     private fun byInterface(
         module: LoadedModule,
         cutoff: Cutoff,
         identityUnchanged: Boolean,
+        built: Boolean,
         lowered: Boolean,
         asKept: () -> TypedModuleResult?,
     ): TypedModuleResult? {
         val trace = cutoff.trace ?: return null
-        val lowering = com.mezze.language.typechecker.Lowering.wanted()
-        if (lowering && !(identityUnchanged && lowered)) return null
+        val lowering = com.mezze.language.typechecker.Lowering.builds()
+        if (lowering && !(identityUnchanged && built)) return null
+        if (com.mezze.language.typechecker.Lowering.isForced() && !lowered) return null
         if (!traceHolds(trace, module, importsChecked = false)) return null
         if (!importsCheck(module)) return null
         if (!traceHolds(trace, module, importsChecked = true)) return null
@@ -741,7 +746,7 @@ class ModuleTypeChecker(
                     putInGlobalCache(world, module.modulePath, typedModule)
                     // Its imports checked, or it would not have.
                     if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
-                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule)
+                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule, built = com.mezze.language.typechecker.Lowering.builds())
 
                     moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
 
@@ -779,7 +784,9 @@ class ModuleTypeChecker(
             val modulePath = java.nio.file.Paths.get(module.filePath).parent ?: java.nio.file.Paths.get(".")
             val parsedModule = module.parsedModule
                 ?: throw IllegalStateException("LoadedModule for '${module.modulePath}' has no parsedModule")
-            return typeChecker.checkParsedModule(parsedModule, modulePath, module.modulePath) to moduleContext
+            return com.mezze.language.typechecker.Lowering.asImport {
+                typeChecker.checkParsedModule(parsedModule, modulePath, module.modulePath)
+            } to moduleContext
         } finally {
             finishTypeChecking(world, module.modulePath)
         }
