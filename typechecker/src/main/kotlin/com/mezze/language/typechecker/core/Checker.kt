@@ -412,7 +412,13 @@ class Checker(private val input: CoreInput) {
                 return variable(name, null, e.loc, if (l.poly) use(l.type, all = false, quirk = false) else l.type)
             }
             tops[name]?.let { t ->
-                if (!t.done) t.self?.used = true
+                if (!t.done) {
+                    // Only a function may be used while it is being defined.
+                    var v = t.decl.value
+                    while (v is ParsedParens) v = v.expr
+                    if (v !is ParsedLambda) throw TypeError("unknown-name", "'$name' is used in its own definition")
+                    t.self?.used = true
+                }
                 return variable(name, null, e.loc, if (t.done) use(t.scheme, quirk = false) else t.type)
             }
         }

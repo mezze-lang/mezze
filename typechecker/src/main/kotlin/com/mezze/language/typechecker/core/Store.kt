@@ -562,7 +562,11 @@ class Store(private val registry: DeclarationRegistry) {
         val tail = r.rowVar
         if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { RowVar.userOpen() })
         if (r === e) return e
-        if (r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null && !r.performed && !e.declaredOnCallback) return null
+        val nothing = r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null
+        // A declared callback's row that a pure callback met is still written open, as the current core leaves it.
+        val written = e.rowVar
+        if (nothing && e.declaredOnCallback && written != null && isMeta(written)) return e.copy(rowVar = namedRows.getOrPut(written) { RowVar.userOpen() })
+        if (nothing && !r.performed && !e.declaredOnCallback) return null
         return r
     }
 
