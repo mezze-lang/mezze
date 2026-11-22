@@ -41,13 +41,15 @@ internal fun mergeImportContext(
     // expansion) so the stripper can resolve any TypeApplication it sees.
     val typeDeclMap = importContext.importedTypes
 
+    // One registry for every binding: it is a function of the imported types alone, and
+    // building it indexes every one of them — once per binding, that was most of this function.
+    val aliasRegistry = if (inScopeAliasNames.isNotEmpty()) DeclarationRegistry.from(typeDeclMap, emptyMap(), emptyMap()) else null
+
     for ((name, binding) in importContext.importedBindings) {
         val bindingKey = BindingKey.parse(name)
         // #148: strip alias labels not in scope before registering.
-        val bindingType = if (inScopeAliasNames.isNotEmpty()) {
-            AliasStripper.strip(
-                binding.type, inScopeAliasNames, DeclarationRegistry.from(typeDeclMap, emptyMap(), emptyMap())
-            )
+        val bindingType = if (aliasRegistry != null) {
+            AliasStripper.strip(binding.type, inScopeAliasNames, aliasRegistry)
         } else binding.type
         val freeVars = collectFreeTypeVars(bindingType)
         if (freeVars.isEmpty()) {
