@@ -1312,34 +1312,45 @@ class ContextBuilder {
     }
 
     private fun addBuiltInParsedTypes(typeDecls: MutableMap<String, ParsedTypeDecl>) {
-        val loc = Loc(file = "<builtin>", startLine = 0, startCol = 0, endLine = 0, endCol = 0)
-        fun payloadField(fieldName: String, typeParam: String) =
-            ParsedRecordType(listOf(ParsedRecordTypeEntry(fieldName, ParsedNamedType(typeParam, loc), loc)), false, loc)
-        fun syntheticVariant(name: String, typeParams: List<String>, ctors: List<ParsedVariantCtorDef>) {
-            if (!typeDecls.containsKey(name)) {
-                typeDecls[name] = DeclIdentity.stampSynthetic(
-                    ParsedTypeDecl(name, typeParams,
-                        ParsedVariantDef(ctors, isOpen = false, loc = loc),
-                        visibility = ParsedVisibility.PUBLIC, loc = loc),
-                    IdentityScope.NONE, "<builtin>")
-            }
-        }
-        // Bool's declaration is what makes `True` and `False` RESOLVE — as
-        // constructors, in an expression and in a pattern. It is not what decides
-        // Bool's type: an annotation `Bool` is answered by `PrimitiveTypes.fromName`
-        // with the canonical `BOOL_TYPE`, never by expanding this declaration.
-        syntheticVariant(PrimitiveTypes.BOOL, emptyList(), listOf(
-            ParsedVariantCtorDef(BuiltinTypes.TRUE, null, loc = loc),
-            ParsedVariantCtorDef(BuiltinTypes.FALSE, null, loc = loc)))
-        syntheticVariant(BuiltinTypes.OPTION, listOf("a"), listOf(
-            ParsedVariantCtorDef(BuiltinTypes.SOME, payloadField(BuiltinTypes.VAL_FIELD, "a"), loc = loc),
-            ParsedVariantCtorDef(BuiltinTypes.NONE, null, loc = loc)))
-        syntheticVariant(BuiltinTypes.RESULT, listOf("a", "e"), listOf(
-            ParsedVariantCtorDef(BuiltinTypes.OK, payloadField(BuiltinTypes.VAL_FIELD, "a"), loc = loc),
-            ParsedVariantCtorDef(BuiltinTypes.ERR, payloadField(BuiltinTypes.ERROR_FIELD, "e"), loc = loc)))
+        for (decl in BUILTIN_TYPE_DECLS) typeDecls.putIfAbsent(decl.name, decl)
     }
 
     companion object {
+        /**
+         * The declarations that make `Bool`, `Option` and `Result` constructors resolve. Stamped once: they
+         * are the same for every module.
+         */
+        private val BUILTIN_TYPE_DECLS: List<ParsedTypeDecl> = run {
+            val typeDecls = LinkedHashMap<String, ParsedTypeDecl>()
+            val loc = Loc(file = "<builtin>", startLine = 0, startCol = 0, endLine = 0, endCol = 0)
+            fun payloadField(fieldName: String, typeParam: String) =
+                ParsedRecordType(listOf(ParsedRecordTypeEntry(fieldName, ParsedNamedType(typeParam, loc), loc)), false, loc)
+            fun syntheticVariant(name: String, typeParams: List<String>, ctors: List<ParsedVariantCtorDef>) {
+                if (!typeDecls.containsKey(name)) {
+                    typeDecls[name] = DeclIdentity.stampSynthetic(
+                        ParsedTypeDecl(name, typeParams,
+                            ParsedVariantDef(ctors, isOpen = false, loc = loc),
+                            visibility = ParsedVisibility.PUBLIC, loc = loc),
+                        IdentityScope.NONE, "<builtin>")
+                }
+            }
+            // Bool's declaration is what makes `True` and `False` RESOLVE — as
+            // constructors, in an expression and in a pattern. It is not what decides
+            // Bool's type: an annotation `Bool` is answered by `PrimitiveTypes.fromName`
+            // with the canonical `BOOL_TYPE`, never by expanding this declaration.
+            syntheticVariant(PrimitiveTypes.BOOL, emptyList(), listOf(
+                ParsedVariantCtorDef(BuiltinTypes.TRUE, null, loc = loc),
+                ParsedVariantCtorDef(BuiltinTypes.FALSE, null, loc = loc)))
+            syntheticVariant(BuiltinTypes.OPTION, listOf("a"), listOf(
+                ParsedVariantCtorDef(BuiltinTypes.SOME, payloadField(BuiltinTypes.VAL_FIELD, "a"), loc = loc),
+                ParsedVariantCtorDef(BuiltinTypes.NONE, null, loc = loc)))
+            syntheticVariant(BuiltinTypes.RESULT, listOf("a", "e"), listOf(
+                ParsedVariantCtorDef(BuiltinTypes.OK, payloadField(BuiltinTypes.VAL_FIELD, "a"), loc = loc),
+                ParsedVariantCtorDef(BuiltinTypes.ERR, payloadField(BuiltinTypes.ERROR_FIELD, "e"), loc = loc)))
+
+            typeDecls.values.toList()
+        }
+
         /**
          * `type X = <shape>` → parsed annotation for the RHS shape.
          * Newtypes and built-ins return null.

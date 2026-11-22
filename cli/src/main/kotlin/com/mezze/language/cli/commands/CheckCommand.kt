@@ -268,10 +268,12 @@ class CheckCommand {
         val cacheStore = lazy { ProjectStore.openInMemory(root) }
         // A project that was checked before has a store, and this check will read it: open it beside
         // reading the manifest, not after. (Whoever needs it first waits for the one opening.)
-        if (com.mezze.language.store.ProjectLayout.storeDir(root).exists()) {
+        fun openStoreAhead() {
             Thread({ try { cacheStore.value } catch (_: Throwable) { /* whoever asks for it meets it again, and says */ } }, "store-open")
                 .also { it.isDaemon = true; it.start() }
         }
+        val hadStore = com.mezze.language.store.ProjectLayout.storeDir(root).exists()
+        if (hadStore) openStoreAhead()
         val mezzeToml = File(root, "Mezze.toml")
         if (!mezzeToml.exists()) {
             bail("No Mezze.toml in ${currentDir.absolutePath} or any parent. " +
@@ -301,6 +303,9 @@ class CheckCommand {
         }
 
         val source = appFile.readText()
+        // A first check of a program that imports project modules creates the store at once (the stdlib index
+        // is copied into it): start while the program is being read. A guess about timing only.
+        if (!hadStore && importsProjectModule(source)) openStoreAhead()
         // Project modules that do not import each other are checked at once.
         // MEZZE_CHECK_THREADS=1 checks them one at a time.
         com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
@@ -606,3 +611,9 @@ class CheckCommand {
         return digest.digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
+
+private val useLine = Regex("""^\s*(?:pub\s+)?use\s+([A-Za-z_][\w:]*)""", RegexOption.MULTILINE)
+
+/** Whether [source] has a `use` of something other than the standard library: a hint, not a parse. */
+internal fun importsProjectModule(source: String): Boolean =
+    useLine.findAll(source).any { !com.mezze.language.ast.ModulePathConventions.isStdlib(it.groupValues[1]) }

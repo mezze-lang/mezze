@@ -75,19 +75,19 @@ class IdentityGroup(val modules: List<ParsedModule>) {
         val owner = IntArray(size)
         modules.forEachIndexed { m, mod -> for (i in mod.decls.indices) owner[offsets[m] + i] = m }
         fun declOf(node: Int): ParsedDecl = modules[owner[node]].decls[node - offsets[owner[node]]]
-        fun walk(node: Int, ref: (Int) -> Ref): MezzeHashBuilder {
+        fun walkWith(node: Int, discard: Boolean, ref: (Int) -> Ref): MezzeHashBuilder {
             val m = owner[node]
-            val b = MezzeHashBuilder()
+            val b = MezzeHashBuilder(discard)
             Walker(b, locals[m], scopes[m], ref, modulePaths[m]).decl(declOf(node))
             return b
         }
-        fun hash(node: Int, ref: (Int) -> Ref): Hash = walk(node, ref).buildHash()
+        fun hash(node: Int, ref: (Int) -> Ref): Hash = walkWith(node, false, ref).buildHash()
 
         // Pass 1: which declarations of the group each declaration uses — a walk
         // for its references only, never digested.
         val uses = (0 until size).map { n ->
             val found = sortedSetOf<Int>()
-            walk(n) { j -> found.add(j); Ref.InGroup }
+            walkWith(n, true) { j -> found.add(j); Ref.InGroup }
             found
         }
 

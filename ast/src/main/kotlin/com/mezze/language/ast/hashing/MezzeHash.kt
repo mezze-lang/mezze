@@ -95,11 +95,14 @@ object HashScheme {
  * the security providers for every builder — was most of the cost of stamping
  * a module's identities.
  */
-class MezzeHashBuilder {
+class MezzeHashBuilder(
+    /** Appends are ignored: a walk run only for what it visits, never digested. */
+    private val discard: Boolean = false,
+) {
     // This thread's spare buffer when it is free — a builder lives for one hash,
     // and growing a fresh one for each was a tenth of what stamping allocated —
     // or a new one when another builder on this thread holds it.
-    private var buf: ByteArray = SPARE.get()?.also { SPARE.set(null) } ?: ByteArray(1024)
+    private var buf: ByteArray = if (discard) EMPTY else SPARE.get()?.also { SPARE.set(null) } ?: ByteArray(1024)
     private var len = 0
 
     private fun room(n: Int) {
@@ -107,11 +110,13 @@ class MezzeHashBuilder {
     }
 
     private fun put(b: Byte) {
+        if (discard) return
         room(1)
         buf[len++] = b
     }
 
     fun append(bytes: ByteArray): MezzeHashBuilder {
+        if (discard) return this
         room(bytes.size)
         System.arraycopy(bytes, 0, buf, len, bytes.size)
         len += bytes.size
@@ -119,11 +124,13 @@ class MezzeHashBuilder {
     }
 
     fun append(str: String): MezzeHashBuilder {
+        if (discard) return this
         appendInt(str.length)
         return append(str.toByteArray(Charsets.UTF_8))
     }
 
     fun appendInt(value: Int): MezzeHashBuilder {
+        if (discard) return this
         room(4)
         buf[len++] = (value shr 24).toByte(); buf[len++] = (value shr 16).toByte()
         buf[len++] = (value shr 8).toByte(); buf[len++] = value.toByte()
@@ -131,16 +138,18 @@ class MezzeHashBuilder {
     }
 
     fun appendLong(value: Long): MezzeHashBuilder {
+        if (discard) return this
         appendInt((value shr 32).toInt())
         return appendInt(value.toInt())
     }
 
     fun appendBoolean(value: Boolean): MezzeHashBuilder { put(if (value) 1 else 0); return this }
 
-    fun append(hash: MezzeHash): MezzeHashBuilder = append(hash.toByteArray())
+    fun append(hash: MezzeHash): MezzeHashBuilder = if (discard) this else append(hash.toByteArray())
 
     /** The hash of everything appended since the last build; the builder starts empty again. */
     fun build(): MezzeHash {
+        check(!discard) { "a discarding builder has nothing to digest" }
         val d = DIGEST.get()
         d.update(SCHEME)
         d.update(buf, 0, len)
