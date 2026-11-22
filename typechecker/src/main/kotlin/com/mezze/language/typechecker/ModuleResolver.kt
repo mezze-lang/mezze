@@ -34,18 +34,10 @@ import kotlin.io.path.isRegularFile
 // Every ability / effect name declared ANYWHERE in the stdlib. The stdlib is a
 // closed set, so an impl in one module of an ability imported from another is
 // recognised against this union — which is what lets `fromSnapshot` reclassify
-// imported-ability-impl performers it can't otherwise see (#3b). Computed once
-// from the snapshot; thread-safe via lazy.
-private val allStdlibAbilityNames: Set<String> by lazy {
-    StdlibSnapshotData.stamped.values.flatMap { sm ->
-        sm.module.decls.filterIsInstance<ParsedAbilityDecl>().map { it.name }
-    }.toSet()
-}
-private val allStdlibEffectNames: Set<String> by lazy {
-    StdlibSnapshotData.stamped.values.flatMap { sm ->
-        sm.module.decls.filterIsInstance<ParsedEffectDecl>().map { it.name }
-    }.toSet()
-}
+// imported-ability-impl performers it can't otherwise see (#3b). The snapshot
+// carries both sets, so no module has to be read to answer.
+private val allStdlibAbilityNames: Set<String> get() = StdlibSnapshotData.abilityNames
+private val allStdlibEffectNames: Set<String> get() = StdlibSnapshotData.effectNames
 
 data class ProgramIndex(
     val typeDeclarations: Map<String, ParsedTypeDecl>,

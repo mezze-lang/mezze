@@ -322,6 +322,9 @@ class CheckCommand {
                 return
             }
         }
+        // Not replayed, so this check will read the precompiled stdlib: have its index and core
+        // arriving while the rest of start-up (parsing, the cache) runs.
+        com.mezze.language.typechecker.StdlibSnapshotPreload.start()
         /** What a passing check printed, kept for [CheckReplay] where there is a store. */
         fun remember(output: String) {
             if (!cacheStore.isInitialized()) return

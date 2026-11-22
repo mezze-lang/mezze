@@ -110,6 +110,17 @@ class ModuleTypeChecker(
         private val sharedBaseLock = Any()
 
         /**
+         * Stdlib modules of the precompiled snapshot that are known but not yet
+         * read: each is built the first time something asks for its path, so a run
+         * that imports ten of the stdlib's modules reads ten and not all of them
+         * (see [preloadLazily]). Consulted after [sharedBase].
+         */
+        private val sharedLazy = LinkedHashMap<String, Lazy<TypedModuleResult>>()
+        /** The effects and abilities of those modules, by name, that a header index needs without reading any of them. */
+        private val lazyEffects = LinkedHashMap<String, com.mezze.language.parsedast.ParsedEffectDecl>()
+        private val lazyAbilities = LinkedHashMap<String, com.mezze.language.parsedast.ParsedAbilityDecl>()
+
+        /**
          * Forget everything [world] has checked.
          *
          * The shared base is left alone — it holds the stdlib, which a clear was
@@ -152,7 +163,13 @@ class ModuleTypeChecker(
         private fun getFromGlobalCache(world: World, modulePath: String): TypedModuleResult? {
             val c = caches(world)
             synchronized(c.modulesLock) { c.modules[modulePath] }?.let { return it }
-            synchronized(sharedBaseLock) { return sharedBase[modulePath] }
+            val lazy = synchronized(sharedBaseLock) {
+                sharedBase[modulePath]?.let { return it }
+                sharedLazy[modulePath]
+            }
+            // Outside the lock: building the module reads the snapshot, and two threads
+            // asking for the same one share the Lazy's single build.
+            return lazy?.value
         }
 
         private fun putInGlobalCache(world: World, modulePath: String, module: TypedModuleResult) {
@@ -193,6 +210,7 @@ class ModuleTypeChecker(
         private fun baseHeaders(): Caches {
             if (sharedHeaders.headersStale) {
                 sharedHeaders.effects.clear(); sharedHeaders.abilities.clear()
+                sharedHeaders.effects.putAll(lazyEffects); sharedHeaders.abilities.putAll(lazyAbilities)
                 sharedBase.values.forEach { addHeaders(sharedHeaders, it) }
                 sharedHeaders.headersStale = false
             }
@@ -204,9 +222,10 @@ class ModuleTypeChecker(
         @JvmOverloads
         fun getAllCachedModules(world: World = World.DEFAULT): Map<String, TypedModuleResult> {
             val c = caches(world)
-            val base = synchronized(sharedBaseLock) { sharedBase.toMap() }
+            val (base, lazies) = synchronized(sharedBaseLock) { sharedBase.toMap() to sharedLazy.toMap() }
             val own = synchronized(c.modulesLock) { c.modules.toMap() }
-            return base + own
+            // Every module, so every lazy one is built: the caller asked for all of them.
+            return lazies.mapValues { it.value.value } + base + own
         }
 
         /**
@@ -221,6 +240,32 @@ class ModuleTypeChecker(
             synchronized(sharedBaseLock) {
                 if (sharedBase.put(modulePath, module) != null) sharedHeaders.headersStale = true
                 else addHeaders(sharedHeaders, module)
+            }
+        }
+
+/**
+         * As [preloadIntoGlobalCache], for a module read when first asked for: [build]
+         * runs once, on the first [modulePath] lookup, however many threads ask.
+         * [headers] are its effect and ability declarations, which the header index
+         * reads without building it.
+         */
+        @JvmStatic
+        fun preloadLazily(modulePath: String, build: () -> TypedModuleResult) {
+            synchronized(sharedBaseLock) {
+                sharedLazy[modulePath] = lazy(LazyThreadSafetyMode.SYNCHRONIZED, build)
+            }
+        }
+
+        /** The effect and ability declarations of the modules given to [preloadLazily], in module order. */
+        @JvmStatic
+        fun preloadLazyHeaders(headers: List<com.mezze.language.parsedast.ParsedDecl>) {
+            synchronized(sharedBaseLock) {
+                for (d in headers) when (d) {
+                    is com.mezze.language.parsedast.ParsedEffectDecl -> lazyEffects[d.name] = d
+                    is com.mezze.language.parsedast.ParsedAbilityDecl -> lazyAbilities[d.name] = d
+                    else -> {}
+                }
+                sharedHeaders.headersStale = true
             }
         }
 

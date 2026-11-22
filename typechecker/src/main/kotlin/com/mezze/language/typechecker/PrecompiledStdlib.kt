@@ -68,6 +68,27 @@ object PrecompiledStdlib {
     var stdlibDeclHashes: Set<Hash> = emptySet()
         private set
 
+    /**
+     * Every constructor of a stdlib variant or newtype — what an anonymous
+     * constructor is checked against. From the snapshot's core; computed from the
+     * typed modules where there is no snapshot.
+     */
+    val stdlibConstructorNames: Set<String> by lazy {
+        if (snapshotBacked) StdlibSnapshotData.constructorNames
+        else {
+            val names = HashSet<String>()
+            for ((_, m) in stdlibTypedModules) for (d in m.decls) {
+                if (d is com.mezze.language.typedast.TypedTypeDecl) when (val def = d.definition) {
+                    is com.mezze.language.typedast.TypedVariantDef -> names.addAll(def.constructors.keys)
+                    is com.mezze.language.typedast.TypedNewtypeDef -> names.add(def.constructor)
+                    else -> {}
+                }
+            }
+            names
+        }
+    }
+    private var snapshotBacked = false
+
     var stdlibModuleHashes: Set<Hash> = emptySet()
         private set
 
@@ -184,7 +205,7 @@ object PrecompiledStdlib {
             // stdlib decls in the fast-load path. Old snapshots default
             // to an empty map, preserving the pre-#415 behavior.
             stdlibTypedModules = fullCache.typedModules
-            stdlibTypedModules.values.forEach { StdlibIdentities.register(it) }
+            snapshotBacked = fullCache.typedModules === StdlibSnapshotData.typedModules
             loadedModules = emptyMap()
             // Every stdlib module, checked: an import of one is a cache hit
             // (its identity still has to match) rather than a check from source.
@@ -192,8 +213,15 @@ object PrecompiledStdlib {
                 val typed = stdlibTypedModules[m.typedModule] ?: continue
                 ModuleTypeChecker.preloadIntoGlobalCache(m.modulePath, m.toResult(typed))
             }
-            // Re-derive dict methods — the snapshot format doesn't store them.
-            preloweredDictMethods = fullCache.dictMethods.ifEmpty { prescanDictMethodsFromModules(stdlibTypedModules) }
+            // The snapshot's modules are known by path and read when an import asks
+            // for one — not all of them at start, which was most of a check's start-up.
+            for (e in fullCache.snapshotModules) {
+                ModuleTypeChecker.preloadLazily(e.path) { StdlibSnapshotData.moduleResult(e) }
+            }
+            ModuleTypeChecker.preloadLazyHeaders(fullCache.snapshotHeaders)
+            // Re-derive dict methods where the source does not store them; read on first use.
+            val dictSource = fullCache.dictMethods
+            preloweredDictMethods = DeferredMap(lazy { dictSource.ifEmpty { prescanDictMethodsFromModules(stdlibTypedModules) } })
 
             moduleLoader = ModuleLoader.fromPath(projectRoot.toString())
             val tc = TypeChecker()
@@ -578,8 +606,7 @@ object PrecompiledStdlib {
         StdlibSnapshotData.identities?.let { StdlibIdentities.restore(it) }
         DebugLogger.debug(DebugLogger.Category.Stdlib) {
             "[PrecompiledStdlib] Loaded from StdlibSnapshotData (image heap): " +
-            "${StdlibSnapshotData.functions.size} functions, " +
-            "${StdlibSnapshotData.abilityImpls.size} impls"
+            "${StdlibSnapshotData.functions.size} functions"
         }
         return FullCacheData(
             importContext = ic,
@@ -590,8 +617,9 @@ object PrecompiledStdlib {
             declHashes = StdlibSnapshotData.declHashes,
             moduleHashes = StdlibSnapshotData.moduleHashes,
             typedModules = StdlibSnapshotData.typedModules,
-            modules = StdlibSnapshotData.modules,
             dictMethods = StdlibSnapshotData.dictMethods,
+            snapshotModules = StdlibSnapshotData.modules,
+            snapshotHeaders = StdlibSnapshotData.headers,
         )
     }
 
@@ -799,6 +827,9 @@ object PrecompiledStdlib {
         val modules: List<com.mezze.language.typechecker.module.CachedModule> = emptyList(),
         /** Precomputed dictionary methods; empty where the source does not carry them. */
         val dictMethods: Map<Hash, Set<String>> = emptyMap(),
+        /** The snapshot's modules, read when first imported (see [ModuleTypeChecker.preloadLazily]). */
+        val snapshotModules: List<SnapshotModuleEntry> = emptyList(),
+        val snapshotHeaders: List<com.mezze.language.parsedast.ParsedDecl> = emptyList(),
     )
 
     private data class PreloweredData(

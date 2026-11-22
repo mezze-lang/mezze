@@ -269,19 +269,7 @@ private fun validateAnonymousConstructorShapes(
         if (decl is ParsedTypeDecl) collectFromTypeDecl(decl)
     }
     importContext?.importedTypes?.values?.forEach { collectFromTypeDecl(it) }
-    for ((_, stdMod) in PrecompiledStdlib.stdlibTypedModules) {
-        for (d in stdMod.decls) {
-            if (d is TypedTypeDecl) {
-                when (val def = d.definition) {
-                    is TypedVariantDef ->
-                        def.constructors.keys.forEach { declaredCtors.add(it) }
-                    is TypedNewtypeDef ->
-                        declaredCtors.add(def.constructor)
-                    else -> {}
-                }
-            }
-        }
-    }
+    declaredCtors.addAll(PrecompiledStdlib.stdlibConstructorNames)
     AnonymousConstructorShapeValidator
         .validate(typedModule, declaredCtors)
 }

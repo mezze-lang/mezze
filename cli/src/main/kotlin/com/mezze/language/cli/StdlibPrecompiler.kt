@@ -324,7 +324,15 @@ fun main(args: Array<String>) {
         stamped = com.mezze.language.typechecker.ModuleResolver.getAllStampedSources()
             .filter { it.modulePath.startsWith(STDLIB_NAMESPACE_PREFIX) },
     )
-    snapshotFile.writeBytes(com.mezze.language.typechecker.StdlibSnapshot.encode(snapshot))
+    val snapshotBytes = com.mezze.language.typechecker.StdlibSnapshot.encode(snapshot)
+    snapshotFile.writeBytes(snapshotBytes)
+    run {
+        // What each part of the file weighs: the sections a run reads by module, and the ones it may never read.
+        val sizes = com.mezze.language.typechecker.StdlibSnapshot.sectionSizes(snapshotBytes)
+        fun total(prefix: String) = sizes.filter { it.first == prefix || it.first.startsWith("$prefix/") }.sumOf { it.second }
+        println("Snapshot sections (bytes): " + listOf("core", "runtime", "module", "stamped", "parsed", "typed",
+            "abilityImpls", "dictMethods", "functions", "dependencyGraph").joinToString(", ") { "$it=${total(it)}" })
+    }
     // Sibling fingerprint of THIS build's serialization schema, checked at load
     // before decode so a schema-skewed snapshot is rejected cleanly (see
     // StdlibSnapshotData / StdlibSnapshot.schemaFingerprint).
