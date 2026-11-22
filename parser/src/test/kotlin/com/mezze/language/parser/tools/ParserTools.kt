@@ -78,6 +78,7 @@ object ParserTools {
                 var bad = 0
                 for ((k, v) in golden) if (now[k] != v) { bad++; if (bad <= 20) println("DIFF $k") }
                 for (k in now.keys) if (k !in golden) { bad++; if (bad <= 20) println("EXTRA $k") }
+                if (com.mezze.language.parser.internal.FastStats.ON) println(com.mezze.language.parser.internal.FastStats.report().lines().joinToString("\n") { "FAST $it" })
                 println("checked ${golden.size} digests, $bad differ $kinds")
                 if (bad != 0) System.exit(1)
             }
@@ -249,6 +250,14 @@ object ParserTools {
         println("parse passes ms: " + parsePass.joinToString(" ") { (it / 1_000_000).toString() })
     }
 
+    /** HotSpot class loading, initialization and verification time in ms, when sun.management is exported. */
+    private fun classLoadTimes(): LongArray? = try {
+        val b = Class.forName("sun.management.ManagementFactoryHelper").getMethod("getHotspotClassLoadingMBean").invoke(null)
+        val c = Class.forName("sun.management.HotspotClassLoadingMBean")
+        longArrayOf(c.getMethod("getClassLoadingTime").invoke(b) as Long, c.getMethod("getClassInitializationTime").invoke(b) as Long,
+            c.getMethod("getClassVerificationTime").invoke(b) as Long)
+    } catch (_: Throwable) { null }
+
     /** Cold: one lex and one parse of each input in a fresh JVM, nothing warmed. */
     private fun cold(roots: List<String>) {
         val inputs = load(roots)
@@ -260,16 +269,28 @@ object ParserTools {
             for (i in inputs) n += Lexer(i.source).tokenize().size
             println("cold lex: ${(System.nanoTime() - tl) / 1_000_000} ms ($n tokens)")
         }
+        System.getProperty("warm")?.let { w -> for (i in load(listOf(w))) try { parser.parseParsedModule(i.source, "w.mz") } catch (_: Throwable) {} }
+        val cl = java.lang.management.ManagementFactory.getClassLoadingMXBean()
+        val k0 = cl.totalLoadedClassCount
+        val clTimes = classLoadTimes()
         val mx = java.lang.management.ManagementFactory.getThreadMXBean()
         val c0 = mx.currentThreadCpuTime
         val t0 = System.nanoTime()
         var firstMs = 0L
+        val curve = if (System.getProperty("curve") != null) LongArray(inputs.size) else null
         for ((k, i) in inputs.withIndex()) {
             n += parser.parseParsedModule(i.source, "f.mz").decls.size
             if (k == 0) firstMs = (System.nanoTime() - t0) / 1_000_000
+            if (curve != null) curve[k] = System.nanoTime() - t0
         }
+        if (curve != null) println("curve ms at files " + listOf(1, 2, 3, 5, 10, 20, 40, 60, 80, 101).filter { it <= curve.size }
+            .joinToString(" ") { "$it:${curve[it - 1] / 100_000 / 10.0}" })
         val t1 = System.nanoTime()
         println("first file: $firstMs ms")
+        val clAfter = classLoadTimes()
+        println("classes loaded during parse: ${cl.totalLoadedClassCount - k0}" +
+            (if (clTimes != null && clAfter != null) ", load ${(clAfter[0] - clTimes[0])} ms, init ${(clAfter[1] - clTimes[1])} ms, verify ${(clAfter[2] - clTimes[2])} ms" else ""))
+        if (com.mezze.language.parser.internal.FastStats.ON) println(com.mezze.language.parser.internal.FastStats.report().lines().joinToString("\n") { "FAST $it" })
         println("cold parse: ${inputs.size} files, $lines lines, ${(t1 - t0) / 1_000_000} ms (thread cpu ${(mx.currentThreadCpuTime - c0) / 1_000_000} ms), ${(lines * 1e9 / (t1 - t0)).toLong()} l/s ($n decls)")
     }
 }

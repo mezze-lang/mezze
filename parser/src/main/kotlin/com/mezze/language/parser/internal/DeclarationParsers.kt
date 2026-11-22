@@ -151,7 +151,7 @@ internal fun ParseSession.parseLetBindingWithVisibility(stream: TokenStream, vis
                         when (assign) {
                             is ParseResult.Success -> {
                                 val stream5 = skipNewlines(assign.remaining)
-                                val expr = expression(stream5)
+                                val expr = expressionFast(stream5)
 
                                 when (expr) {
                                     is ParseResult.Success -> {

@@ -87,6 +87,16 @@ internal class ParseSession {
         }
     }
 
+    /** The steps spent so far, read and restored around a hand-written parse that gives up. */
+    internal var stepsSpent: Long
+        get() = parseSteps
+        set(v) { parseSteps = v }
+
+    /** [parseTick] at token [pos] of [buffer], making a stream only when the budget trips. */
+    internal fun parseTickAt(buffer: TokenBuffer, pos: Int) {
+        if (parseSteps + 1 > parseStepCeiling) parseTick(TokenStream(buffer, pos)) else parseSteps++
+    }
+
     fun parseParsedModule(source: String, file: String = "<unknown>"): ParsedModule {
         // Corpus capture (opt-in, off by default): when MEZZE_CORPUS_CAPTURE is
         // set, record every (source, accepted|rejected) pair so the parser test
