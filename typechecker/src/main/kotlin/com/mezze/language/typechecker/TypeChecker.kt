@@ -612,7 +612,8 @@ class TypeChecker(
                 ) != null
             }
         }
-        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty()) {
+        // A dump of the current core's constraints is asked for: only that core has them.
+        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty() && !ConstraintDumper.isEnabled) {
             val out = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }
             if (out != null) {
                 val done = PhaseTiming.phase(currentModulePath, "core-finish") {

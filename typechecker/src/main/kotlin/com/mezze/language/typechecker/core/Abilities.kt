@@ -50,6 +50,8 @@ class Abilities(
     private val context: TypingContext,
     private val registry: DeclarationRegistry,
     private val config: TypeAnnotationConverter.ConversionConfig,
+    /** Which ability each imported impl is of, by the impl's hash. */
+    private val implAbility: Map<Hash, Hash>,
 ) {
     private val byDecl = java.util.IdentityHashMap<ParsedAbilityDecl, AbilityDef>()
     private val implsOf = java.util.IdentityHashMap<AbilityDef, List<ImplDef>>()
@@ -60,8 +62,10 @@ class Abilities(
     /** The constraints of the annotated declaration being checked: an obligation on its rigid variables is one of them. */
     var givens: List<FunctionAbilityConstraint> = emptyList()
 
+    /** The ability a hash identifies; by name only where no hash was given. */
     fun named(name: String, hash: Hash? = null): AbilityDef? {
-        val decl = (if (hash != null) registry.lookupAbility(name, hash) else null) ?: registry.lookupAbility(name) ?: return null
+        val decl = registry.lookupAbility(name, hash) ?: return null
+        if (hash != null && decl.contentHash != hash) return null
         return byDecl.getOrPut(decl) { build(decl) }
     }
 
@@ -92,7 +96,11 @@ class Abilities(
 
     fun impls(a: AbilityDef): List<ImplDef> = implsOf.getOrPut(a) {
         context.getAbilityImpls(a.name)
-            .filter { a.hash == null || it.abilityDeclHash == null || it.abilityDeclHash == a.hash }
+            .filter { info ->
+                // By the ability's identity wherever the impl records one; an impl that records none is known by name only.
+                val of = info.abilityDeclHash ?: implAbility[info.contentHash]
+                a.hash == null || of == null || of == a.hash
+            }
             .mapNotNull { implOf(a, it) }
     }
 
@@ -104,9 +112,9 @@ class Abilities(
         val assoc = HashMap<String, MezzeType>()
         for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = convert(ann, cache)
         val where = info.operationConstraints.mapNotNull { c ->
-            val wa = named(c.abilityName) ?: return@mapNotNull null
+            val wa = named(c.abilityName) ?: throw Unsupported("an impl that requires an ability not in scope")
             val args = c.typeArgs.map { convert(it, cache) }
-            if (args.size != wa.params.size) return@mapNotNull null
+            if (args.size != wa.params.size) throw Unsupported("an impl's requirement that does not fill its ability's parameters")
             wa to args
         }
         return ImplDef(info, patterns, assoc, where, patterns.all { it is VarType })

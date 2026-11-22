@@ -316,7 +316,9 @@ class Resolve(
         val shape = scrutinee.type
         val cases = d.cases.map { c -> case(c, ctx, shape) }
         val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
-        return TypedMatch(scrutinee, cases, result, d.loc, z(d.scrutinee.ty))
+        // A name's type at a use has rows of its own, as the current core's generator gives it.
+        val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.solving.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }
+        return TypedMatch(scrutinee, cases, result, d.loc, source)
     }
 
     private fun case(c: DCase, ctx: MezzeType?, scrutinee: MezzeType): TypedCase {

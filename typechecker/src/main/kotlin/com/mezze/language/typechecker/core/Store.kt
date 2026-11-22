@@ -36,6 +36,7 @@ class Store(private val registry: DeclarationRegistry) {
     private var rowBound = arrayOfNulls<MezzeType>(256)
     private var rowLevels = IntArray(256)
     private var rowKinds = ByteArray(256)
+    private var rowWritten = BooleanArray(256)
     private var rows = 0
 
     var level = 0
@@ -53,7 +54,10 @@ class Store(private val registry: DeclarationRegistry) {
     }
 
     fun freshRow(kind: Byte = RECORD): RowVar {
-        if (rows == rowBound.size) { rowBound = rowBound.copyOf(rows * 2); rowLevels = rowLevels.copyOf(rows * 2); rowKinds = rowKinds.copyOf(rows * 2) }
+        if (rows == rowBound.size) {
+            rowBound = rowBound.copyOf(rows * 2); rowLevels = rowLevels.copyOf(rows * 2)
+            rowKinds = rowKinds.copyOf(rows * 2); rowWritten = rowWritten.copyOf(rows * 2)
+        }
         val k = rows++
         rowLevels[k] = level
         rowKinds[k] = kind
@@ -273,6 +277,8 @@ class Store(private val registry: DeclarationRegistry) {
     private fun unifyRecords(a0: RecordType, b0: RecordType) {
         val a = record(a0)
         val b = record(b0)
+        // A declared record's name is its identity: two names are two types, whatever their fields.
+        if (a.identity != b.identity && a.identity != TypeIdentity.Anonymous && b.identity != TypeIdentity.Anonymous) mismatch(a, b)
         var onlyA: LinkedHashMap<String, MezzeType>? = null
         var onlyB: LinkedHashMap<String, MezzeType>? = null
         for ((k, x) in a.fields) {
@@ -291,6 +297,9 @@ class Store(private val registry: DeclarationRegistry) {
             metaA && metaB -> {
                 if (ta == tb) { if (onlyA != null || onlyB != null) differ(); return }
                 if (onlyA == null && onlyB == null) { bindRow(ta!!, RecordType(emptyMap(), tb)); return }
+                if ((onlyB != null && rowWritten[index(ta!!)]) || (onlyA != null && rowWritten[index(tb!!)])) {
+                    throw Unsupported("a field asked of an open record whose annotation does not list it")
+                }
                 val tail = freshRowAt(minOf(rowLevels[index(ta!!)], rowLevels[index(tb!!)]), RECORD)
                 bindRow(ta, RecordType(onlyB ?: emptyMap(), tail))
                 bindRow(tb, RecordType(onlyA ?: emptyMap(), tail))
@@ -483,7 +492,8 @@ class Store(private val registry: DeclarationRegistry) {
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
         isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind) } as RowVar else r
-        all -> map.getOrPut(r) { freshRow(kind) } as RowVar
+        // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
+        all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true } } as RowVar
         else -> r
     }
 

@@ -20,6 +20,7 @@ import com.mezze.language.typedast.*
 class Top(val decl: ParsedLetDecl) {
     val name: String get() = decl.variableName
     lateinit var type: MezzeType
+    var self: Self? = null
     var annotated = false
     var done = false
 
@@ -27,6 +28,11 @@ class Top(val decl: ParsedLetDecl) {
     lateinit var scheme: MezzeType
     lateinit var draft: D
     val unused = ArrayList<Pair<String, Loc>>()
+}
+
+/** A binding as its own value sees it while that value is typed: what a recursive use gets. */
+class Self(val type: MezzeType, val row: RowVar?) {
+    var used = false
 }
 
 /**
@@ -39,9 +45,9 @@ class Checker(private val input: CoreInput) {
     private val context = input.context
     private val s = Store(registry)
     private val config = constraintConversionConfigFor(registry)
-    private val abilities = Abilities(s, context, registry, config)
+    private val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
 
-    private class Local(val type: MezzeType, val poly: Boolean)
+    private class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null)
 
     private class Env(private val names: Map<String, Local>, private val parent: Env?) {
         fun lookup(name: String): Local? = names[name] ?: parent?.lookup(name)
@@ -118,7 +124,7 @@ class Checker(private val input: CoreInput) {
             annotationVars = HashMap()
             val ann = t.decl.typeAnnotation
             t.annotated = ann != null
-            t.type = if (ann != null) convert(ann) else s.fresh()
+            if (ann != null) t.type = convert(ann) else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
         }
         for (t in members) {
             annotationVars = HashMap()
@@ -129,10 +135,11 @@ class Checker(private val input: CoreInput) {
             ambient = null
             unused = t.unused
             val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
-            if (t.annotated) checkAgainst(draft.ty, t.type) else s.unify(t.type, draft.ty)
+            if (t.annotated) checkAgainst(draft.ty, t.type) else t.type = settle(t.self!!, draft.ty)
             s.drain()
             t.draft = draft
         }
+        for (t in members) t.self?.row?.let { selfRows.remove(it) }
         abilities.givens = emptyList()
         s.level--
         for (t in members) {
@@ -143,6 +150,31 @@ class Checker(private val input: CoreInput) {
             } else t.scheme = t.type
             t.done = true
         }
+    }
+
+    private val selfRows = HashSet<RowVar>()
+
+    /** What [value] is to itself: a function of a row of its own when it is a lambda, else nothing known. */
+    private fun selfOf(value: ParsedExpr): Self {
+        var v = value
+        while (v is ParsedParens) v = v.expr
+        if (v !is ParsedLambda) return Self(s.fresh(), null)
+        val row = s.freshRow(Store.EFFECT)
+        selfRows += row
+        return Self(FunctionType(s.fresh(), s.fresh(), EffectRow(emptySet(), rowVar = row)), row)
+    }
+
+    /**
+     * The binding's type once its value is typed: the value's own. A function
+     * that calls itself and performs nothing carries the empty row, as the
+     * current core writes it.
+     */
+    private fun settle(self: Self, own: MezzeType): MezzeType {
+        s.unify(self.type, own)
+        val fn = s.prune(own) as? FunctionType ?: return own
+        if (!self.used) return own
+        val row = fn.effects?.let(s::effects)
+        return if (row == null || (row.effects.isEmpty() && row.rowVar == null)) fn.copy(effects = EffectRow(emptySet())) else own
     }
 
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
@@ -166,6 +198,9 @@ class Checker(private val input: CoreInput) {
         // not the variable reaches its type.
         val mine = abilities.open.filter { o -> o.args.any { s.mentionsDeeper(it) } }
         if (mine.isEmpty()) return ty
+        // An associated type already known says which impl it was, and so what the operands are:
+        // the current core reads that back, and this core does not yet.
+        for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) }) throw Unsupported("an ability use whose result is known before its operands")
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
         if (groupSize > 1) throw Unsupported("constrained mutually recursive functions")
@@ -198,6 +233,10 @@ class Checker(private val input: CoreInput) {
         fun go(x: MezzeType, top: Boolean) {
             if (x is FunctionType) {
                 if (!top && x.abilityConstraints.isNotEmpty()) throw Unsupported("a callback with ability constraints")
+                for (c in x.abilityConstraints) {
+                    val a = abilities.named(c.abilityName, c.abilityHash) ?: throw Unsupported("a constraint on an ability not in scope")
+                    if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
+                }
                 go(x.paramType, false); go(x.returnType, false)
             } else x.anyChild { go(it, false); false }
         }
@@ -366,8 +405,14 @@ class Checker(private val input: CoreInput) {
         val q = e.qualifier
         used(if (q == null) name else "${q.segments.joinToString("::")}::$name")
         if (q == null) {
-            env.lookup(name)?.let { l -> return variable(name, null, e.loc, if (l.poly) use(l.type, false) else l.type) }
-            tops[name]?.let { t -> return variable(name, null, e.loc, if (t.done) use(t.scheme) else t.type) }
+            env.lookup(name)?.let { l ->
+                l.self?.used = true
+                return variable(name, null, e.loc, if (l.poly) use(l.type, all = false, quirk = false) else l.type)
+            }
+            tops[name]?.let { t ->
+                if (!t.done) t.self?.used = true
+                return variable(name, null, e.loc, if (t.done) use(t.scheme, quirk = false) else t.type)
+            }
         }
         val key = if (q == null) BindingKey.unqualified(name) else BindingKey.qualified(q.segments.joinToString("::"), name)
         val found = context.lookup(key) as? TypingContext.LookupResult.Found
@@ -396,18 +441,20 @@ class Checker(private val input: CoreInput) {
     }
 
     /** A finished binding's type for one use: fresh variables, and an obligation per constraint. */
-    private fun use(scheme: MezzeType, all: Boolean = true): MezzeType {
+    private fun use(scheme: MezzeType, all: Boolean = true, quirk: Boolean = true): MezzeType {
         if (scheme.isGround && (scheme !is FunctionType || scheme.abilityConstraints.isEmpty())) return scheme
         val t = s.instantiate(scheme, all)
         if (t is FunctionType && t.abilityConstraints.isNotEmpty()) {
             val written = (s.prune(scheme) as FunctionType).abilityConstraints
             for ((i, c) in t.abilityConstraints.withIndex()) {
-                // As the current core: a use resolves a constraint's associated types only
-                // when the constraint's first argument is a variable of the scheme, and
-                // only those the scheme binds to variables.
+                // As the current core: a use of an IMPORTED binding resolves a constraint's
+                // associated types only when the constraint's first argument is a variable
+                // of the scheme, and only those the scheme binds to variables.
                 val w = written[i]
                 val first = w.typeArgs.firstOrNull()?.let { s.prune(it) }
-                val kept = if (first is VarType) c.associatedTypeBindings.filterKeys { k -> s.prune(w.associatedTypeBindings.getValue(k)) is VarType } else emptyMap()
+                val kept = if (!quirk) c.associatedTypeBindings
+                    else if (first is VarType) c.associatedTypeBindings.filterKeys { k -> s.prune(w.associatedTypeBindings.getValue(k)) is VarType }
+                    else emptyMap()
                 abilities.require(if (kept.size == c.associatedTypeBindings.size) c else c.copy(associatedTypeBindings = kept))
             }
         }
@@ -457,6 +504,7 @@ class Checker(private val input: CoreInput) {
         val a = ambient ?: throw Unsupported("an effect performed outside any function")
         a.names += r.effects; a.hashes += r.effectHashes
         val t = r.rowVar ?: return
+        if (t in selfRows) return
         val had = a.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)) }
         if (had != null) { a.names += had.effects; a.hashes += had.effectHashes }
         val open = had?.rowVar
@@ -521,6 +569,8 @@ class Checker(private val input: CoreInput) {
             val access = ParsedMemberAccess(e.left, op.method, e.loc)
             val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field("r", e.right, e.loc)), e.loc), e.loc)
             val a = abilities.named(op.ability.name) ?: throw Unsupported("an operator whose ability is not in scope")
+            // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
+            if (!com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(a.hash)) throw Unsupported("an operator whose ability is not the standard one")
             val recv = infer(e.left, env, null)
             return abilityCall(call, access, recv, a, env)
         } finally { tail = wasTail }
@@ -655,7 +705,11 @@ class Checker(private val input: CoreInput) {
                 if (explicit.put(entry.name, d.ty) != null) throw TypeError("duplicate", "a field given twice")
                 entries += DFieldEntry(entry.name, d, v == null, entry.loc)
             }
-            is ParsedRecordEntry.Spread -> { spreads = true; entries += DSpread(infer(entry.expr, env, null), entry.loc) }
+            is ParsedRecordEntry.Spread -> {
+                if (spreads) throw TypeError("spread", "two spreads in one record")
+                spreads = true
+                entries += DSpread(infer(entry.expr, env, null), entry.loc)
+            }
         }
         tail = wasTail
         if (!spreads) {
@@ -745,6 +799,7 @@ class Checker(private val input: CoreInput) {
         val result = s.fresh()
         val cases = e.cases.map { c ->
             if (c.altGuards.isNotEmpty()) throw Unsupported("a case with a guard per alternative")
+            if (c.patterns.size > 1) throw Unsupported("an or-pattern")
             val bindings = LinkedHashMap<String, MezzeType>()
             for (p in c.patterns) pattern(p, scrutinee.ty, bindings)
             val bound = bindings.keys.toList()
@@ -784,7 +839,7 @@ class Checker(private val input: CoreInput) {
             is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
             is ParsedLiteralPattern -> s.unify(ty, when (p.value) {
                 is ParsedLiteralValue.IntValue -> IntType
-                is ParsedLiteralValue.FloatValue -> FloatType
+                is ParsedLiteralValue.FloatValue -> throw Unsupported("a float literal pattern")
                 is ParsedLiteralValue.StringValue -> StringType
                 is ParsedLiteralValue.BoolValue -> PrimitiveTypes.BOOL_TYPE
                 is ParsedLiteralValue.NatValue -> throw Unsupported("a Nat literal")
@@ -802,10 +857,8 @@ class Checker(private val input: CoreInput) {
                 val (type, payload, has) = declaredVariant(p.constructor)
                 s.unify(ty, type)
                 val sub = p.payload
-                if (sub != null) {
-                    if (!has) throw TypeError("payload", "constructor '${p.constructor}' carries no payload")
-                    pattern(sub, payload!!, bindings)
-                }
+                if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")
+                if (sub != null) pattern(sub, payload!!, bindings)
             }
             is ParsedSeqPattern -> {
                 val elem = s.fresh()
@@ -848,18 +901,26 @@ class Checker(private val input: CoreInput) {
                     val isLambda = st.value is ParsedLambda
                     val outerFn = enclosingFn
                     if (isLambda) enclosingFn = name
+                    if (scope.lookup(name) != null) throw Unsupported("a let that rebinds a local name")
                     s.level++
-                    val self = if (isLambda) (ann ?: s.fresh()) else null
-                    val inner = if (self != null) scope.with(mapOf(name to Local(self, false))) else scope
+                    val self = if (isLambda && ann == null) selfOf(st.value) else null
+                    val inner = when {
+                        self != null -> scope.with(mapOf(name to Local(self.type, false, self)))
+                        isLambda -> scope.with(mapOf(name to Local(ann!!, false)))
+                        else -> scope
+                    }
+                    val opened = abilities.open.size
                     val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn }
                     if (ann != null) checkAgainst(value.ty, ann)
-                    if (self != null && ann == null) s.unify(self, value.ty)
+                    var ty = ann ?: if (self != null) settle(self, value.ty) else value.ty
+                    self?.row?.let { selfRows.remove(it) }
                     s.drain()
-                    var ty = ann ?: value.ty
                     var poly = false
-                    if (ann == null && generalizes(st.value, ty) && !capturesLocal(st.value, scope)) {
+                    if (ann == null && generalizes(st.value, ty)) {
+                        if (abilities.open.size > opened && abilities.open.any { o -> o.args.any { s.mentionsDeeper(it) } }) {
+                            throw Unsupported("a local function with ability constraints")
+                        }
                         s.generalize(ty)
-                        ty = withConstraints(ty, 1)
                         poly = true
                     }
                     scope = scope.with(mapOf(name to Local(ty, poly)))
@@ -875,9 +936,4 @@ class Checker(private val input: CoreInput) {
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }
     }
 
-    private fun capturesLocal(value: ParsedExpr, scope: Env): Boolean {
-        var captures = false
-        references(value, emptySet()) { if (scope.lookup(it) != null) captures = true }
-        return captures
-    }
 }
