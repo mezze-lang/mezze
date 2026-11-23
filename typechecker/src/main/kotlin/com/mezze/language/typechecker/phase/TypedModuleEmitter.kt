@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.phase
 
+import com.mezze.language.typechecker.PhaseTiming
 import com.mezze.language.ast.*
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.parsedast.*
@@ -402,14 +403,14 @@ private fun compileModule(
                 !applied.holdsTypeVar()
             ) loc to applied else null
         }.toMap()
-    val monoResult = MonoDriver.run(
+    val monoResult = PhaseTiming.phase(null, "lower-mono") { MonoDriver.run(
         entry = wrapped,
         imported = importedModules,
         resolutionOnly = stdlibModulesForMono,
         recordShapes = recordShapesForMono,
         callSiteArrows = resolvedCallSiteArrows,
         declShapes = declShapesForMono,
-    )
+    ) }
 
     // Neither table is wrapped in a catch that substitutes an empty map: an empty
     // stdlib table does not degrade, it silently re-lowers the whole prelude and
@@ -455,12 +456,12 @@ private fun compileModule(
     val moduleToCompile = monoResult.entryDecls
         ?.let { wrapped.copy(decls = it) } ?: wrapped
 
-    val result = compiler.compile(
+    val result = PhaseTiming.phase(null, "lower-compile") { compiler.compile(
         module = moduleToCompile,
         additionalModules = importedModules,
         additionalPerformers = importedPerformers,
         monoSpecializations = monoResult.specializations.values.toList()
-    )
+    ) }
 
     val performerRecords = result.performerRecords.map { pr ->
         val arr = mutableListOf(pr.performerHash, pr.effectHash)

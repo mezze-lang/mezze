@@ -168,6 +168,15 @@ class TypedASTCompiler(
     internal val declaredDictMethodsForHash = mutableMapOf<Hash, Set<String>>()
     internal val abilityOpIndex = mutableMapOf<String, MutableList<AbilityOp>>()
 
+    /** Each operation hash's first entry in [abilityOpIndex], in its iteration order —
+     *  what a scan of the flattened index finds first. The index is complete once
+     *  `init` has run and never changes after, so this is built on first use. */
+    internal val abilityOpByHash: Map<Hash, AbilityOp> by lazy(LazyThreadSafetyMode.NONE) {
+        val m = HashMap<Hash, AbilityOp>()
+        for (ops in abilityOpIndex.values) for (op in ops) m.putIfAbsent(op.opHash, op)
+        m
+    }
+
     /** Extracted lambda functions */
     private val extractedFunctions = mutableListOf<FunctionIR>()
 
@@ -484,7 +493,7 @@ class TypedASTCompiler(
         // Pre-scan all modules to discover which functions need dictionary params.
         // This must happen before compilation so call sites can inject dict fields.
         isStdlibMode = isStdlibCompilation
-        prescanForDictMethods(listOf(module) + additionalModules)
+        com.mezze.language.typechecker.PhaseTiming.phase(null, "lc-prescan") { prescanForDictMethods(listOf(module) + additionalModules) }
         // Keep isStdlibMode set during compilation so compileLambda's dict-capture
         // scan (which calls scanExprForVarTypeMethods → shouldDictDispatchVarTypeOp)
         // sees the same flag that prescan used.
@@ -492,7 +501,7 @@ class TypedASTCompiler(
         // Populate the hash → paramNames map used for scalar-ABI decisions at
         // direct-call sites (see emitCallDirect). Must run AFTER dict prescan
         // so we can include the synthetic __dict_<method> params each callee needs.
-        populateHashToParamNames(listOf(module) + additionalModules)
+        com.mezze.language.typechecker.PhaseTiming.phase(null, "lc-params") { populateHashToParamNames(listOf(module) + additionalModules) }
 
         // Register mono spec paramNames so scalar-ABI callers in USER decls
         // that route to a specialized hash see the specialized signature
@@ -512,6 +521,7 @@ class TypedASTCompiler(
         val functions = mutableListOf<FunctionIR>()
         val compiledHashes = mutableSetOf<Hash>()
 
+        val tDecls = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
         // Compile entry module declarations
         for (decl in module.decls) {
             if (decl is TypedLetDecl && decl.hash !in stdlibHashes) {
@@ -534,6 +544,8 @@ class TypedASTCompiler(
             }
         }
 
+        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-decls", tDecls)
+        val tRest = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
         // Compile performer declarations from entry module + imports
         val allPerformers = module.performerDecls + additionalPerformers
         for (pd in allPerformers) {
@@ -608,6 +620,8 @@ class TypedASTCompiler(
         // bodies share a hash, so the duplicate rows are semantically the
         // same function, just compiled more than once.
         functions.addAll(extractedFunctions)
+        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-ops-specs", tRest)
+        val tPasses = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
 
         DebugLogger.debug(DebugLogger.Category.Compiler) {
             val t = census.total()
@@ -666,7 +680,7 @@ class TypedASTCompiler(
         val erasureMap = HashMap<Hash, FunctionIR>(deduped.size + 1200)
         for ((h, fnIR) in preloweredFunctions) erasureMap[h] = fnIR
         for (fn in deduped) erasureMap[fn.hash] = fn
-        val erasedMap = com.mezze.language.truffleir.MutEraser.erase(erasureMap)
+        val erasedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-muterase") { com.mezze.language.truffleir.MutEraser.erase(erasureMap) }
         // Trivial-wrapper inlining for user code. Stdlib already
         // inlined its own intra-stdlib calls at precompile time; this
         // pass picks up user-side calls into stdlib wrappers. Disable
@@ -675,7 +689,7 @@ class TypedASTCompiler(
             // No `doNotInline` any more: that existed to stop the inliner deleting
             // `comptime`'s `{ eval } -> eval {}` body, which is a textbook trivial
             // wrapper. As an effect operation there is no wrapper to delete.
-            else com.mezze.language.truffleir.TrivialWrapperInliner.inline(erasedMap)
+            else com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-inline") { com.mezze.language.truffleir.TrivialWrapperInliner.inline(erasedMap) }
         // A record that never escapes its binding is not built: its fields
         // become locals. AFTER the inliner, because the shape it matches —
         // `let p = { … }` with every use a field read — is what a helper
@@ -687,8 +701,8 @@ class TypedASTCompiler(
         // record scalarizer, because the fold's result is ordinary `let`s that
         // the passes below then handle — and in a loop branch that is exactly
         // what LetCopyPropagation collapses, after which the tier fuses.
-        val variantFoldedMap = com.mezze.language.truffleir.VariantMatchFolder.fold(inlinedMap)
-        val scalarizedMap = com.mezze.language.truffleir.RecordScalarizer.scalarize(variantFoldedMap)
+        val variantFoldedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-vfold") { com.mezze.language.truffleir.VariantMatchFolder.fold(inlinedMap) }
+        val scalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-rscalar") { com.mezze.language.truffleir.RecordScalarizer.scalarize(variantFoldedMap) }
         // A binding read once, holding a value that can be recomputed at the
         // read, is substituted and dropped. AFTER the scalarizer, whose
         // per-field locals are exactly that shape, and before canonicalization
@@ -701,8 +715,8 @@ class TypedASTCompiler(
         // NAME is not yet adjacent to its match when the folder first looks, and
         // propagation is what makes it so. Worth 5.9x and 10.4x — the
         // measurement is in LetCopyPropagation's note on constructions.
-        val p0 = com.mezze.language.truffleir.LetCopyPropagation.propagate(scalarizedMap)
-        val refolded = com.mezze.language.truffleir.VariantMatchFolder.fold(p0)
+        val p0 = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-prop") { com.mezze.language.truffleir.LetCopyPropagation.propagate(scalarizedMap) }
+        val refolded = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-vfold2") { com.mezze.language.truffleir.VariantMatchFolder.fold(p0) }
         val propagatedMap = if (refolded !== p0)
             com.mezze.language.truffleir.LetCopyPropagation.propagate(refolded) else p0
         // A parameter only ever FIELD-READ becomes one parameter per field, and
@@ -711,11 +725,11 @@ class TypedASTCompiler(
         // and costs 12x. Changing a function's arity is sound only if every
         // caller is rewritten with it, so this one takes the WHOLE map and
         // refuses any candidate whose references it cannot classify.
-        val paramScalarizedMap = com.mezze.language.truffleir.ParamScalarizer.scalarize(propagatedMap)
+        val paramScalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-pscalar") { com.mezze.language.truffleir.ParamScalarizer.scalarize(propagatedMap) }
 
         // A pipeline step bound to a `let` is still a pipeline step. Must run
         // BEFORE the canonicalizer; see ChainLetInliner.
-        val chainInlinedMap = com.mezze.language.truffleir.ChainLetInliner.inline(paramScalarizedMap)
+        val chainInlinedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-chaininl") { com.mezze.language.truffleir.ChainLetInliner.inline(paramScalarizedMap) }
 
         // #446 — canonicalize iter chains into FusedChainIR so the BDSL
         // fusion peel matches one shape. Only user-compiled functions
@@ -747,8 +761,8 @@ class TypedASTCompiler(
             if (nb !== fn.body) userFunctions[h] = fn.copy(body = nb)
         }
 
-        val canonicalizedUser = com.mezze.language.truffleir.ChainCanonicalizer
-            .canonicalize(userFunctions, chainInlinedMap)
+        val canonicalizedUser = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-canon") { com.mezze.language.truffleir.ChainCanonicalizer
+            .canonicalize(userFunctions, chainInlinedMap) }
         // Merge back: canonicalized user functions over the full inlined map.
         val canonicalizedMap = HashMap(chainInlinedMap)
         canonicalizedMap.putAll(canonicalizedUser)
@@ -759,6 +773,7 @@ class TypedASTCompiler(
             com.mezze.language.truffleir.DeadLetEliminator.eliminate(canonicalizedMap)
             else canonicalizedMap
         val final = deduped.map { cleanedMap[it.hash] ?: it }
+        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-passes", tPasses)
 
         // Rule 1 — `comptime` applied, never referenced. Decided here rather than
         // during expression lowering because only the lowered form distinguishes

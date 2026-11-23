@@ -823,18 +823,13 @@ internal fun TypedASTCompiler.resolveOpFromObligation(method: String, abilityHas
  * through the impl table, the same lookup `structuralConstraintTypesFor` does.
  */
 internal fun TypedASTCompiler.implOpLambdaForHash(opHash: Hash): TypedLambda? {
-    for (impl in abilityImpls) {
-        for ((opName, body) in impl.operations) {
-            if (TypedASTCompiler.computeOpHash(impl.hash, opName) == opHash) {
-                return body as? TypedLambda
-            }
-        }
-    }
-    return null
+    // The first impl operation with this hash, as a scan of abilityImpls finds it.
+    val (impl, opName) = implOpByHash[opHash] ?: return null
+    return impl.operations[opName] as? TypedLambda
 }
 
 internal fun TypedASTCompiler.bindImplVarsForOp(opHash: Hash, types: List<MezzeType>): Map<String, MezzeType> {
-    val op = abilityOpIndex.values.asSequence().flatten().firstOrNull { it.opHash == opHash } ?: return emptyMap()
+    val op = abilityOpByHash[opHash] ?: return emptyMap()
     val pattern = op.targetTypes.lastOrNull() ?: return emptyMap()
     val bindings = HashMap<String, MezzeType>()
     for (t in types) harvestVarBindings(pattern, substitution.apply(t), bindings)
