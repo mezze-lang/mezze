@@ -83,35 +83,49 @@ class IdentityGroup(val modules: List<ParsedModule>) {
         }
         fun hash(node: Int, ref: (Int) -> Ref): Hash = walkWith(node, false, ref).buildHash()
 
-        // Pass 1: which declarations of the group each declaration uses — a walk
-        // for its references only, never digested.
-        val uses = (0 until size).map { n ->
-            val found = sortedSetOf<Int>()
-            walkWith(n, true) { j -> found.add(j); Ref.InGroup }
-            found
+        /** Identifies every declaration [identity] has none for, by the recursive groups they form. */
+        fun identifyByGroups(identity: Array<Hash?>) {
+            // Pass 1: which declarations of the group each declaration uses — a walk
+            // for its references only, never digested.
+            val uses = (0 until size).map { n ->
+                val found = sortedSetOf<Int>()
+                if (identity[n] == null) walkWith(n, true) { j -> found.add(j); Ref.InGroup }
+                found
+            }
+            for (group in recursiveGroups(size, uses)) {
+                // Identified already: a group of its own, using nothing still to identify.
+                if (identity[group.first()] != null) continue
+                val members = group.toSet()
+                val partials = group.associateWith { n ->
+                    hash(n) { j ->
+                        if (j in members) Ref.InGroup
+                        else Ref.Known(identity[j] ?: error("internal: declaration $j was used before it had an identity"))
+                    }
+                }
+                for ((n, id) in memberIdentities(partials)) identity[n] = id
+            }
         }
 
         val identity = arrayOfNulls<Hash>(size)
-        for (group in recursiveGroups(size, uses)) {
-            val members = group.toSet()
-            val partials = group.associateWith { n ->
-                hash(n) { j ->
-                    if (j in members) Ref.InGroup
-                    else Ref.Known(identity[j] ?: error("internal: declaration $j was used before it had an identity"))
-                }
+        // A declaration that uses only declarations already identified is a group of
+        // its own, and the one walk that hashes it says so: it never meets one that
+        // is not. Most are written after what they use, most of the rest before it —
+        // so in the order written, then the reverse; what neither identifies
+        // (recursion, a use in each direction) is grouped as all once were.
+        fun alone(n: Int): Boolean {
+            val partial = try {
+                hash(n) { j -> Ref.Known(identity[j] ?: throw NotIdentified) }
+            } catch (e: NotIdentified) {
+                return false
             }
-            val groupHash = MezzeHashBuilder().apply {
-                append(byteArrayOf(HashTags.RECURSIVE_GROUP))
-                appendInt(partials.size)
-                for (p in partials.values.map { it.hex }.sorted()) append(p)
-            }.buildHash()
-            for ((n, partial) in partials) {
-                identity[n] = MezzeHashBuilder().apply {
-                    append(byteArrayOf(HashTags.GROUP_MEMBER))
-                    append(groupHash.hex)
-                    append(partial.hex)
-                }.buildHash()
-            }
+            identity[n] = memberIdentities(mapOf(n to partial)).getValue(n)
+            return true
+        }
+        val rest = (0 until size).filterNot(::alone).asReversed().filterNot(::alone)
+        if (rest.isNotEmpty()) identifyByGroups(identity)
+        if (CHECKED) {
+            val grouped = arrayOfNulls<Hash>(size).also(::identifyByGroups)
+            check(identity.contentEquals(grouped)) { "internal: a declaration identified alone differs from the one identified by its group" }
         }
 
         // A type declaration's effect rows record what their names mean HERE, so
@@ -172,6 +186,30 @@ class IdentityGroup(val modules: List<ParsedModule>) {
     }
 
     private companion object {
+        /** Thrown out of a walk that meets a declaration with no identity yet. */
+        object NotIdentified : RuntimeException(null, null, false, false) {
+            private fun readResolve(): Any = NotIdentified
+        }
+
+        /** Under `-Dmezze.invariants=true` every stamp is compared with the one grouping alone gives. */
+        val CHECKED = java.lang.Boolean.getBoolean("mezze.invariants")
+
+        /** The identity of each member of one recursive group, from its hash with the group's own members left out. */
+        fun memberIdentities(partials: Map<Int, Hash>): Map<Int, Hash> {
+            val groupHash = MezzeHashBuilder().apply {
+                append(byteArrayOf(HashTags.RECURSIVE_GROUP))
+                appendInt(partials.size)
+                for (p in partials.values.map { it.hex }.sorted()) append(p)
+            }.buildHash()
+            return partials.mapValues { (_, partial) ->
+                MezzeHashBuilder().apply {
+                    append(byteArrayOf(HashTags.GROUP_MEMBER))
+                    append(groupHash.hex)
+                    append(partial.hex)
+                }.buildHash()
+            }
+        }
+
         fun withIdentity(decl: ParsedDecl, id: Hash?): ParsedDecl = when (decl) {
             is ParsedLetDecl -> decl.copy(contentHash = id)
             is ParsedTypeDecl -> decl.copy(contentHash = id)
