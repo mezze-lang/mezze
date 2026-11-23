@@ -1612,7 +1612,9 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
     ) {
-        val ahead = readAhead(roots, raws)
+        val decodes = SnapshotReadAhead()
+        for ((parsed, path, _) in roots) for (dep in dependencyPaths(parsed, path)) if (dep !in raws) decodes.start(dep)
+        val ahead = readAhead(roots, raws, decodes)
         var frontier = roots
         val seen = HashSet<String>().apply { roots.forEach { add(it.second) } }
         while (frontier.isNotEmpty()) {
@@ -1660,12 +1662,31 @@ class ModuleResolver(
      * so parsed exactly once either way; null otherwise. Only this project's modules,
      * read as this resolver reads them.
      */
-    private inner class ReadAhead(private val have: Set<String>) {
+    /**
+     * Decodes, on the parse pool, of the stdlib modules a prefetch will read from the
+     * snapshot: each one it asks about that is not cached, which it would decode one
+     * after another as it met them.
+     */
+    private inner class SnapshotReadAhead {
+        private val on = MezzeExecutors.platformThreadsAvailable &&
+            System.getProperty("mezze.stdlib.force-recompile") != "1" && com.mezze.language.stdlib.StdlibSnapshotFile.bundled
+        private val started = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        fun start(path: String) {
+            if (!on || !ModulePathConventions.isStdlib(path) || path in coreTypeModules) return
+            if (overlayFor(world, path) != null || peekFromCache(world, path) != null || !started.add(path)) return
+            // Whatever goes wrong goes wrong again where the module is read, and is reported there.
+            ModuleParsePool.executor.execute { try { StdlibSnapshotData.stamped[path] } catch (_: Throwable) { } }
+        }
+    }
+
+    private inner class ReadAhead(private val have: Set<String>, private val decodes: SnapshotReadAhead) {
         private val started = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<Any?>>()
 
         /** Claim [path] and start parsing it, unless something already has. */
         fun start(path: String) {
-            if (ModulePathConventions.isStdlib(path) || path in have || started.containsKey(path)) return
+            if (ModulePathConventions.isStdlib(path)) return decodes.start(path)
+            if (path in have || started.containsKey(path)) return
             val task = java.util.concurrent.FutureTask<Any?> {
                 try {
                     val src = readSource(path) ?: return@FutureTask null
@@ -1695,13 +1716,17 @@ class ModuleResolver(
     /** A read-ahead that left a module for the pass to read itself. */
     private object Unread
 
-    private fun readAhead(roots: List<Triple<ParsedModule, String, ModuleResolver>>, raws: Map<String, Raw>): ReadAhead? {
+    private fun readAhead(
+        roots: List<Triple<ParsedModule, String, ModuleResolver>>,
+        raws: Map<String, Raw>,
+        decodes: SnapshotReadAhead,
+    ): ReadAhead? {
         if (!MezzeExecutors.platformThreadsAvailable) return null
         if (recordsOn() && StampRecords.paths().isNotEmpty()) return null
         if (snapshotUnread(world).keys.any { !ModulePathConventions.isStdlib(it) }) return null
         if (prefetched.isNotEmpty()) return null
         // Never the modules this pass starts from or has: the pass does not ask for those.
-        val ahead = ReadAhead(raws.keys + roots.map { it.second })
+        val ahead = ReadAhead(raws.keys + roots.map { it.second }, decodes)
         for ((parsed, path, resolver) in roots) if (resolver === this) {
             for (dep in dependencyPaths(parsed, path)) ahead.start(dep)
         }
