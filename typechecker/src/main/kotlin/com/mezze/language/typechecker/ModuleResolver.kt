@@ -1428,8 +1428,8 @@ class ModuleResolver(
      */
     private fun stampFrom(root: String) {
         val memo = currency(world)
-        val raws = HashMap<String, Raw>()
-        val stampedNow = HashSet<String>()
+        val raws = java.util.concurrent.ConcurrentHashMap<String, Raw>()
+        val stampedNow: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
         fun load(path: String, via: ModuleResolver, isRoot: Boolean): Raw? {
             raws[path]?.let { return it }
@@ -1442,15 +1442,51 @@ class ModuleResolver(
             PhaseTiming.phase(path, "needs-stamp") { via.known(path, memo) == null || !via.isCurrent(path, memo) }
 
         load(root, this, isRoot = true)?.let { prefetch(listOf(Triple(it.parsed, root, it.resolver)), raws, memo) }
+        fun succ(path: String): List<String> {
+            val raw = raws.getValue(path)
+            return dependencyPaths(raw).filter { dep -> needsStamp(dep, raw.resolver) && load(dep, raw.resolver, false) != null }
+        }
+
+        // Where nothing this pass asks depends on what it has stamped so far, its groups are
+        // stamped many at a time, each once the groups it imports are. Found by walking it
+        // without stamping; a question whose answer would depend on the order sends the pass
+        // back to stamping each group as the walk meets it.
+        if (MezzeExecutors.platformThreadsAvailable) {
+            val successors = HashMap<String, List<String>>()
+            val groups = ArrayList<List<String>>()
+            val walked = try {
+                components(root, { path ->
+                    successors.getOrPut(path) {
+                        val raw = raws.getValue(path)
+                        if (dependencyPaths(raw).any { dep -> answerDependsOnOrder(dep, memo) }) throw OrderMatters
+                        succ(path)
+                    }
+                }) { groups.add(it.sorted()) }
+                true
+            } catch (_: OrderMatters) {
+                false
+            }
+            if (walked && groups.all { g -> g.all { stampsAlone(raws.getValue(it)) } }) {
+                if (groups.size == 1) stampGroup(groups.single(), raws, memo, stampedNow)
+                else stampConcurrently(groups, successors, raws, memo, stampedNow)
+                return
+            }
+        }
+        val successors = HashMap<String, List<String>>()
+        components(root, { path -> successors.getOrPut(path) { succ(path) } }) { group ->
+            stampGroup(group.sorted(), raws, memo, stampedNow)
+        }
+    }
+
+    /**
+     * The modules that import each other, reached from [root] through [succ]: Tarjan,
+     * each group handed to [emit] after every group it imports.
+     */
+    private fun components(root: String, succ: (String) -> List<String>, emit: (List<String>) -> Unit) {
         val index = HashMap<String, Int>()
         val low = HashMap<String, Int>()
         val onStack = HashSet<String>()
         val stack = ArrayDeque<String>()
-        val successors = HashMap<String, List<String>>()
-        fun succ(path: String): List<String> = successors.getOrPut(path) {
-            val raw = raws.getValue(path)
-            dependencyPaths(raw).filter { dep -> needsStamp(dep, raw.resolver) && load(dep, raw.resolver, false) != null }
-        }
 
         // Iterative, so a deep import chain cannot overflow the stack.
         val frames = ArrayDeque<Pair<String, Int>>()
@@ -1478,7 +1514,88 @@ class ModuleResolver(
                     onStack.remove(w)
                     group.add(w)
                 } while (w != v)
-                stampGroup(group.sorted(), raws, memo, stampedNow)
+                emit(group)
+            }
+        }
+    }
+
+    /** Thrown out of a walk that found its answers would depend on the order it stamps in. */
+    private object OrderMatters : RuntimeException(null, null, false, false) {
+        private fun readResolve(): Any = OrderMatters
+    }
+
+    /**
+     * Whether asking if [dep] needs stamping could be answered differently once some of
+     * this pass is stamped: a module found current, or one with nothing cached and no
+     * record, is answered the same either way. One cached or recorded is judged against
+     * what it was stamped against — which this pass may be about to stamp.
+     */
+    private fun answerDependsOnOrder(dep: String, memo: Map<String, Boolean>): Boolean {
+        if (memo[dep] == true) return false
+        return peekFromCache(world, dep) != null ||
+            (recordsOn() && overlayFor(world, dep) == null && StampRecords.load(dep) != null)
+    }
+
+    /**
+     * Whether stamping [raw] reads nothing but its tree and what is already stamped: no
+     * macro to expand (which may resolve modules), no frontend, and not the stdlib's.
+     */
+    private fun stampsAlone(raw: Raw): Boolean =
+        !ModulePathConventions.isStdlib(raw.source.modulePath) &&
+            raw.resolver.frontends.forFile(raw.source.filePath) == null &&
+            "!(" !in raw.source.text && '`' !in raw.source.text
+
+    /**
+     * Stamp [groups] — in an order where each comes after those it imports, by
+     * [successors] — their trees on the parse pool, each once every group it imports
+     * is stamped, and cache them here, in that order: what caching a module does
+     * (its exports name type variables, its record is kept) happens as it would
+     * stamping one group after another. A failure is thrown where that would have
+     * met it, once the groups already started have finished.
+     */
+    private fun stampConcurrently(
+        groups: List<List<String>>,
+        successors: Map<String, List<String>>,
+        raws: MutableMap<String, Raw>,
+        memo: MutableMap<String, Boolean>,
+        stampedNow: MutableSet<String>,
+    ) {
+        val groupOf = HashMap<String, Int>()
+        groups.forEachIndexed { i, g -> g.forEach { groupOf[it] = i } }
+        val waiting = IntArray(groups.size)
+        val importers = Array(groups.size) { ArrayList<Int>() }
+        groups.forEachIndexed { i, g ->
+            val imports = g.flatMapTo(HashSet()) { successors.getValue(it).map(groupOf::getValue) } - i
+            waiting[i] = imports.size
+            for (d in imports) importers[d].add(i)
+        }
+        val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
+        val trees = Array(groups.size) { java.util.concurrent.CompletableFuture<StampedGroup>() }
+        val lock = Object()
+        var inFlight = 0
+        var stopped = false
+        fun start(i: Int) {
+            inFlight++
+            ModuleParsePool.executor.execute {
+                val done = try { stampTrees(groups[i], raws, memo, stampedNow, peers) } catch (t: Throwable) { trees[i].completeExceptionally(t); null }
+                done?.let { it.peers(peers); trees[i].complete(it) }
+                synchronized(lock) {
+                    inFlight--
+                    if (done != null && !stopped) for (d in importers[i]) if (--waiting[d] == 0) start(d)
+                    lock.notifyAll()
+                }
+            }
+        }
+        try {
+            synchronized(lock) { for (i in groups.indices) if (waiting[i] == 0) start(i) }
+            for (i in groups.indices) {
+                val group = try { trees[i].get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+                cacheGroup(group, raws, memo, stampedNow)
+            }
+        } finally {
+            synchronized(lock) {
+                stopped = true
+                while (inFlight > 0) lock.wait()
             }
         }
     }
@@ -1538,7 +1655,39 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
         stampedNow: MutableSet<String>,
+    ) = cacheGroup(stampTrees(members, raws, memo, stampedNow, null), raws, memo, stampedNow)
+
+    /** What a module that imports a group's member sees of it, once the group is stamped and before it is cached. */
+    private class Peer(val identity: Hash, val token: String, val visible: ModuleIdentity.Visible)
+
+    /** A group whose trees are stamped: what [cacheGroup] caches. */
+    private class StampedGroup(
+        val members: List<String>,
+        val trees: List<ParsedModule>,
+        val surfaces: List<ModuleIdentity.Surface>,
+        val against: Map<String, Hash?>,
+        val againstTokens: Map<String, String?>,
+        val expandedHere: Set<String>,
+        val recorder: RecordingScope?,
     ) {
+        fun peers(into: MutableMap<String, Peer>) = members.forEachIndexed { i, path ->
+            val identity = ModuleIdentity.fingerprint(trees[i])
+            into[path] = Peer(identity, StampRecord.token(identity, surfaces[i]), ModuleIdentity.Visible(trees[i], null))
+        }
+    }
+
+    /**
+     * Stamp the trees of modules that import each other. A module outside the group is
+     * one stamped earlier in this pass — in [peers] where the pass stamps many groups at
+     * once — or found current.
+     */
+    private fun stampTrees(
+        members: List<String>,
+        raws: MutableMap<String, Raw>,
+        memo: MutableMap<String, Boolean>,
+        stampedNow: MutableSet<String>,
+        peers: Map<String, Peer>?,
+    ): StampedGroup {
         // Macros first: identities are taken of what the code compiles to. Every
         // module outside the group is stamped by now, so a macro from one can run.
         val expandedHere = HashSet<String>()
@@ -1561,6 +1710,11 @@ class ModuleResolver(
         val loader = ModuleIdentity.Loader { segments ->
             val path = segments.joinToString("::")
             memberIndex[path]?.let { return@Loader ModuleIdentity.Visible(raws.getValue(path).parsed, it) }
+            peers?.get(path)?.let { peer ->
+                against[path] = peer.identity
+                againstTokens[path] = peer.token
+                return@Loader peer.visible
+            }
             // Outside the group: stamped earlier in this pass, or found current.
             val module = peekFromCache(world, path)
                 ?.takeIf { path in stampedNow || memo[path] == true }
@@ -1584,7 +1738,6 @@ class ModuleResolver(
             ResolverStats.stampedDecls.addAndGet(raws.getValue(path).parsed.decls.size)
         }
         val stamped = PhaseTiming.phase(members.first(), "stamp") { group.stamp(scopes, members) }
-        val sources = members.associateWith { raws.getValue(it).source.hash }
 
         // What a module that imports each member is stamped with: its surface, as stamped.
         val stampedByPath = members.withIndex().associate { it.value to stamped[it.index] }
@@ -1594,6 +1747,24 @@ class ModuleResolver(
         val surfaces = members.mapIndexed { i, _ ->
             ModuleIdentity.surface(ModuleIdentity.Visible(stamped[i], null), afterLoader, null)
         }
+        return StampedGroup(members, stamped, surfaces, against, againstTokens, expandedHere, recorder)
+    }
+
+    /** Make modules of a stamped group, cache them, and keep their records. */
+    private fun cacheGroup(
+        g: StampedGroup,
+        raws: MutableMap<String, Raw>,
+        memo: MutableMap<String, Boolean>,
+        stampedNow: MutableSet<String>,
+    ) {
+        val members = g.members
+        val stamped = g.trees
+        val surfaces = g.surfaces
+        val against = g.against
+        val againstTokens = g.againstTokens
+        val expandedHere = g.expandedHere
+        val recorder = g.recorder
+        val sources = members.associateWith { raws.getValue(it).source.hash }
         // A macro's output depends on modules this does not follow, and a frontend's file on its tool:
         // such a module is stamped each time, never recorded.
         val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
