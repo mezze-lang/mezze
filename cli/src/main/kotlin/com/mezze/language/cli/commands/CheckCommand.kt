@@ -266,7 +266,7 @@ class CheckCommand {
         // Opening it (SQLite, the native library, schema checks) costs more than
         // checking a small module, so a check that keeps nothing never does.
         val cacheStore = lazy {
-            com.mezze.language.typechecker.PhaseTiming.phase("app", "store-open") { ProjectStore.openInMemory(root) }
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "store-open") { ProjectStore.open(root, parseCache = false) }
         }
         // A project that was checked before has a store, and this check will read it: open it beside
         // reading the manifest, not after. (Whoever needs it first waits for the one opening.)

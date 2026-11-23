@@ -28,8 +28,6 @@ import java.sql.ResultSet
 class SQLiteMezzeStore private constructor(
     private val conn: Connection,
     private val readOnly: Boolean = false,
-    /** In-memory mode over the project's file (see openProjectInMemory); [conn] is then its connection. */
-    private val overlay: StoreOverlay? = null,
 ) : MezzeStore {
 
     /** Whether opening laid a new schema down (a new store, or one of another schema). */
@@ -57,11 +55,6 @@ class SQLiteMezzeStore private constructor(
      */
     @Synchronized
     internal fun <T> executeRaw(block: (Connection) -> T): T = block(conn)
-
-    /** Test seam: how many rows of [table] an in-memory store holds in memory (without copying any in to count them). */
-    @Synchronized
-    internal fun rowsInMemory(table: String): Int =
-        overlay!!.raw.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM main.\"$table\"").use { it.next(); it.getInt(1) } }
 
     /**
      * Build a UNION ALL across all three attached databases for a single
@@ -231,9 +224,9 @@ class SQLiteMezzeStore private constructor(
          *  6. Install the parser-cache hook so ModuleResolver consults
          *     parsed_modules before invoking the parser (slice A).
          */
-        fun openProject(projectRoot: File): SQLiteMezzeStore =
+        fun openProject(projectRoot: File, parseCache: Boolean = true): SQLiteMezzeStore =
             try {
-                openProjectOnce(projectRoot)
+                openProjectOnce(projectRoot, parseCache)
             } catch (e: java.sql.SQLException) {
                 // A cache file is corrupt/malformed ("database disk image is
                 // malformed", "file is not a database", truncated -wal, …). `.mez/`
@@ -244,59 +237,10 @@ class SQLiteMezzeStore private constructor(
                         "was unreadable (${e.message?.take(80)}); rebuilding it from source.",
                 )
                 wipeProjectFiles(projectRoot)
-                openProjectOnce(projectRoot) // if THIS fails it's a real problem — let it surface
+                openProjectOnce(projectRoot, parseCache) // if THIS fails it's a real problem — let it surface
             }
 
-        /**
-         * The project store, worked on in memory over its file ([StoreOverlay]):
-         * nothing read in at open, a table copied in when first named, the
-         * per-module rows read from the file one by one; on [close], only the rows
-         * this run changed are written to the file, in one transaction. A run killed
-         * before that commits leaves the file as it was — the next run checks again.
-         * The stdlib and deps stores stay attached from their files.
-         */
-        fun openProjectInMemory(projectRoot: File): SQLiteMezzeStore =
-            try {
-                openProjectInMemoryOnce(projectRoot)
-            } catch (e: java.sql.SQLException) {
-                System.err.println(
-                    "mez: cache at ${com.mezze.language.store.ProjectLayout.storeDir(projectRoot)} " +
-                        "was unreadable (${e.message?.take(80)}); rebuilding it from source.",
-                )
-                wipeProjectFiles(projectRoot)
-                openProjectInMemoryOnce(projectRoot)
-            }
-
-        /** Test seam: runs inside the write-back transaction, before it commits. */
-        @Volatile internal var beforeWriteBackCommit: (() -> Unit)? = null
-
-        private fun openProjectInMemoryOnce(projectRoot: File): SQLiteMezzeStore {
-            val srcFile = resolveSrcFile(projectRoot)
-            val stdlibFile = resolveStdlibFile(projectRoot)
-            val depsFile = resolveDepsFile(projectRoot)
-
-            srcFile.parentFile?.mkdirs()
-            ensureStdlibFile(stdlibFile)
-            ensureDepsFile(depsFile)
-
-            val raw = DriverManager.getConnection("jdbc:sqlite::memory:")
-            return try {
-                val overlay = StoreOverlay(raw)
-                val store = SQLiteMezzeStore(overlay.connection(), readOnly = false, overlay = overlay)
-                store.configurePragmas()
-                store.initSchema()
-                store.attachAuxDb(DB_STDLIB, stdlibFile)
-                store.attachAuxDb(DB_DEPS, depsFile)
-                store.attachDisk(srcFile)
-                overlay.start()
-                store
-            } catch (e: Throwable) {
-                runCatching { raw.close() }
-                throw e
-            }
-        }
-
-        private fun openProjectOnce(projectRoot: File): SQLiteMezzeStore {
+        private fun openProjectOnce(projectRoot: File, parseCache: Boolean): SQLiteMezzeStore {
             val srcFile = resolveSrcFile(projectRoot)
             val stdlibFile = resolveStdlibFile(projectRoot)
             val depsFile = resolveDepsFile(projectRoot)
@@ -316,7 +260,7 @@ class SQLiteMezzeStore private constructor(
                 store.attachAuxDb(DB_STDLIB, stdlibFile)
                 store.attachAuxDb(DB_DEPS, depsFile)
 
-                com.mezze.language.parser.ParsedModuleCacheHolder.set(
+                if (parseCache) com.mezze.language.parser.ParsedModuleCacheHolder.set(
                     StoreParsedModuleCache(store)
                 )
                 store
@@ -561,31 +505,6 @@ class SQLiteMezzeStore private constructor(
         // Laying the tables over a current file still writes it (the text index's
         // settings), and an open that only reads must write nothing.
         if (schemaVersionOf(alias) != SCHEMA_VERSION) applyBaselineSchemaTo(alias)
-    }
-
-    /**
-     * Attach the project's file as `disk`, for an overlay: of this build's schema
-     * (made, or rebuilt as the file-backed open would, when it is not), in WAL mode
-     * so that others read it while this run writes back.
-     */
-    private fun attachDisk(file: File) {
-        fun attach() = conn.createStatement().use { s ->
-            s.executeUpdate("ATTACH DATABASE '${file.absolutePath.replace("'", "''")}' AS disk")
-            // A file an older build wrote whole may be in rollback-journal mode; WAL lets
-            // readers in other processes on while this run writes back (once per file).
-            val mode = s.executeQuery("PRAGMA disk.journal_mode").use { rs -> rs.next(); rs.getString(1) }
-            if (!mode.equals("wal", ignoreCase = true)) s.executeQuery("PRAGMA disk.journal_mode=WAL").close()
-            s.executeUpdate("PRAGMA disk.synchronous=NORMAL")
-        }
-        if (file.isFile) {
-            attach()
-            if (schemaVersionOf("disk") == SCHEMA_VERSION) return
-            conn.createStatement().use { it.executeUpdate("DETACH DATABASE disk") }
-        }
-        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
-            SQLiteMezzeStore(c).apply { configurePragmas(); initSchema() }
-        }
-        attach()
     }
 
     private fun schemaVersionOf(alias: String): Int = try {
@@ -2332,7 +2251,7 @@ class SQLiteMezzeStore private constructor(
     }
 
     private val putCheckedStmt: PreparedStatement by lazy {
-        (overlay?.raw ?: conn).prepareStatement("INSERT OR REPLACE INTO main.checked_modules (module_path, key, interface, body) VALUES (?, ?, ?, ?)")
+        conn.prepareStatement("INSERT OR REPLACE INTO checked_modules (module_path, key, interface, body) VALUES (?, ?, ?, ?)")
     }
 
     // Compressed and decompressed OUTSIDE the connection's lock: modules are
@@ -2354,14 +2273,11 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("SELECT interface FROM checked_modules WHERE module_path = ? AND key = ?")
     }
 
-    private val getCheckedInterfaceStmtThrough: PreparedStatement by lazy { throughStatement("checked_modules", "interface", "module_path = ?1 AND key = ?2") }
-
     override fun getCheckedInterface(modulePath: String, key: String): ByteArray? {
         val packed = synchronized(this) {
-            val st = keyed("checked_modules", ::getCheckedInterfaceStmt, ::getCheckedInterfaceStmtThrough)
-            st.setString(1, modulePath)
-            st.setString(2, key)
-            st.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+            getCheckedInterfaceStmt.setString(1, modulePath)
+            getCheckedInterfaceStmt.setString(2, key)
+            getCheckedInterfaceStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
@@ -2370,20 +2286,17 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("SELECT body FROM checked_modules WHERE module_path = ? AND key = ?")
     }
 
-    private val getCheckedBodyStmtThrough: PreparedStatement by lazy { throughStatement("checked_modules", "body", "module_path = ?1 AND key = ?2") }
-
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? {
         val packed = synchronized(this) {
-            val st = keyed("checked_modules", ::getCheckedBodyStmt, ::getCheckedBodyStmtThrough)
-            st.setString(1, modulePath)
-            st.setString(2, key)
-            st.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+            getCheckedBodyStmt.setString(1, modulePath)
+            getCheckedBodyStmt.setString(2, key)
+            getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
 
     private val putStampedStmt: PreparedStatement by lazy {
-        (overlay?.raw ?: conn).prepareStatement("INSERT OR REPLACE INTO main.stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
+        conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
     }
 
     // Packed outside the lock, as putCheckedModule is.
@@ -2405,13 +2318,10 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("SELECT record FROM stamped_modules WHERE module_path = ?")
     }
 
-    private val getStampRecordStmtThrough: PreparedStatement by lazy { throughStatement("stamped_modules", "record", "module_path = ?1") }
-
     override fun getStampRecord(modulePath: String): ByteArray? {
         val packed = synchronized(this) {
-            val st = keyed("stamped_modules", ::getStampRecordStmt, ::getStampRecordStmtThrough)
-            st.setString(1, modulePath)
-            st.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+            getStampRecordStmt.setString(1, modulePath)
+            getStampRecordStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
@@ -2420,33 +2330,10 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("SELECT module_path, record FROM stamped_modules")
     }
 
-    private val getStampRecordsThrough: PreparedStatement by lazy {
-        overlay!!.raw.prepareStatement(
-            "SELECT module_path, record FROM main.stamped_modules UNION ALL " +
-                "SELECT module_path, record FROM disk.stamped_modules WHERE module_path NOT IN (SELECT module_path FROM main.stamped_modules)"
-        )
-    }
-
-    /**
-     * The statement for a per-module table: in an overlay ([StoreOverlay]) whose
-     * file it is still read through to, the one that looks in memory and then the
-     * file; otherwise the plain one.
-     */
-    private fun keyed(table: String, plain: () -> PreparedStatement, through: () -> PreparedStatement): PreparedStatement =
-        if (overlay != null && overlay.readsThrough(table)) through() else plain()
-
-    /** [cols] of the row of [table] matching [where] (`?1` the module): this run's row, else the file's — unless this run wrote that module. */
-    private fun throughStatement(table: String, cols: String, where: String): PreparedStatement =
-        overlay!!.raw.prepareStatement(
-            "SELECT $cols FROM main.$table WHERE $where UNION ALL " +
-                "SELECT $cols FROM disk.$table WHERE $where AND NOT EXISTS (SELECT 1 FROM main.$table m WHERE m.module_path = ?1)"
-        )
-
     override fun getStampRecords(): Map<String, ByteArray> {
         val packed = synchronized(this) {
             val rows = ArrayList<Pair<String, ByteArray>>()
-            val st = keyed("stamped_modules", ::getStampRecordsStmt, ::getStampRecordsThrough)
-            st.executeQuery().use { rs -> while (rs.next()) rows += rs.getString(1) to rs.getBytes(2) }
+            getStampRecordsStmt.executeQuery().use { rs -> while (rs.next()) rows += rs.getString(1) to rs.getBytes(2) }
             rows
         }
         // Unpacked outside the lock; a row that is not a valid blob is left out.
@@ -2462,30 +2349,24 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("SELECT tree FROM stamped_modules WHERE module_path = ? AND key = ?")
     }
 
-    private val getStampedTreeStmtThrough: PreparedStatement by lazy { throughStatement("stamped_modules", "tree", "module_path = ?1 AND key = ?2") }
-
     private val getStampedImplsStmt: PreparedStatement by lazy {
         conn.prepareStatement("SELECT impls FROM stamped_modules WHERE module_path = ? AND key = ?")
     }
 
-    private val getStampedImplsStmtThrough: PreparedStatement by lazy { throughStatement("stamped_modules", "impls", "module_path = ?1 AND key = ?2") }
-
     override fun getStampedImpls(modulePath: String, key: String): ByteArray? {
         val packed = synchronized(this) {
-            val st = keyed("stamped_modules", ::getStampedImplsStmt, ::getStampedImplsStmtThrough)
-            st.setString(1, modulePath)
-            st.setString(2, key)
-            st.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+            getStampedImplsStmt.setString(1, modulePath)
+            getStampedImplsStmt.setString(2, key)
+            getStampedImplsStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
 
     override fun getStampedTree(modulePath: String, key: String): ByteArray? {
         val packed = synchronized(this) {
-            val st = keyed("stamped_modules", ::getStampedTreeStmt, ::getStampedTreeStmtThrough)
-            st.setString(1, modulePath)
-            st.setString(2, key)
-            st.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+            getStampedTreeStmt.setString(1, modulePath)
+            getStampedTreeStmt.setString(2, key)
+            getStampedTreeStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed?.let { StoredBytes.unpack(it) }
     }
@@ -3854,8 +3735,6 @@ class SQLiteMezzeStore private constructor(
      */
     @Synchronized
     override fun wipeTypecheckCaches() {
-        // Every row goes, so every table is copied in first: the wipe is then written back row by row.
-        overlay?.loadAll()
         val preserved = setOf("modules", "parsed_modules", "metadata", "schema_version", "sqlite_sequence")
         transaction {
             // Virtual tables and their SHADOW tables have to be told apart here.
@@ -3907,20 +3786,7 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun close() {
-        if (conn.isClosed) return
-        try {
-            // A write-back that fails (another process held the file past the busy
-            // timeout, a full disk) is rolled back whole: the next run checks again.
-            overlay?.let { o ->
-                try {
-                    o.writeBack(beforeWriteBackCommit)
-                } catch (e: java.sql.SQLException) {
-                    if (System.getenv("MEZZE_DEBUG") != null) System.err.println("mez: store write-back failed, nothing kept: ${e.message}")
-                }
-            }
-        } finally {
-            conn.close()
-        }
+        conn.close()
     }
 
     // ====================================================================

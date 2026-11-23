@@ -30,22 +30,13 @@ object ProjectStore {
     /** VERSION+GIT_SHA — the binary-identity stamp the cache is keyed against. */
     val binaryIdentity: String get() = "${BuildInfo.VERSION}+${BuildInfo.GIT_SHA}"
 
-    /** Open [projectRoot]'s store, wiping cache left by another mez version. */
-    fun open(projectRoot: File): SQLiteMezzeStore {
-        val store = SQLiteMezzeStore.openProject(projectRoot)
-        store.transaction {
-            StoreHydration.invalidateOnVersionShift(store, binaryIdentity)
-        }
-        return store
-    }
-
     /**
-     * [projectRoot]'s store worked on in memory and written back on close
-     * (SQLiteMezzeStore.openProjectInMemory) — for a command that reads and
-     * keeps a lot in one run, as `mez check` does per module.
+     * Open [projectRoot]'s store, wiping cache left by another mez version.
+     * [parseCache]: whether the parser consults the store's parsed trees (`mez
+     * check` keeps its own, and opens without).
      */
-    fun openInMemory(projectRoot: File): SQLiteMezzeStore {
-        val store = SQLiteMezzeStore.openProjectInMemory(projectRoot)
+    fun open(projectRoot: File, parseCache: Boolean = true): SQLiteMezzeStore {
+        val store = SQLiteMezzeStore.openProject(projectRoot, parseCache)
         store.transaction {
             StoreHydration.invalidateOnVersionShift(store, binaryIdentity)
         }
