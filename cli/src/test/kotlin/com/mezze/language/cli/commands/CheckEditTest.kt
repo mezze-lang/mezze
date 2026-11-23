@@ -100,16 +100,14 @@ class CheckEditTest {
         """)
     }
 
-    /**
-     * The project checked until a check that passed is on record: a small
-     * project's first check is over before its store is open, and keeps none.
-     */
+    /** The project checked, and said again by the check after it: its first check is on record. */
     private fun passing(): Ran {
         val first = check()
         assertEquals(0, first.code, first.printed)
         assertTrue("check-total" in first.phases)
         val second = check()
         assertEquals(first.printed, second.printed)
+        assertFalse("check-total" in second.phases, "a first check keeps what it printed, however soon it is over: ${second.phases}")
         return second
     }
 

@@ -270,7 +270,9 @@ class CheckCommand {
         }
         // A project that was checked before has a store, and this check will read it: open it beside
         // reading the manifest, not after. (Whoever needs it first waits for the one opening.)
+        var storeOpening = false
         fun openStoreAhead() {
+            storeOpening = true
             Thread({ try { cacheStore.value } catch (_: Throwable) { /* whoever asks for it meets it again, and says */ } }, "store-open")
                 .also { it.isDaemon = true; it.start() }
         }
@@ -364,7 +366,10 @@ class CheckCommand {
         preload()
         /** What a passing check printed, kept for [CheckReplay] where there is a store — with the project's modules, for checking an edit. */
         fun remember(output: String) {
-            if (!cacheStore.isInitialized()) return
+            // A store still being opened is waited for: the result is printed, and the modules checked are
+            // kept in it before the process ends. Checked on many threads, a project was done before its
+            // new store was open, and its first check kept nothing to say again or to check an edit from.
+            if (!cacheStore.isInitialized() && !storeOpening) return
             val read = com.mezze.language.typechecker.ModuleResolver.loadedFiles().map { File(it) }
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
                 val rootAbs = root.absoluteFile
