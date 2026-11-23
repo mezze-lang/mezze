@@ -304,6 +304,32 @@ class InterfaceCutoffTest {
         assertSameAsCold(warm, app)
     }
 
+    @ParameterizedTest(name = "on {0} thread(s)")
+    @ValueSource(ints = [1, 4])
+    fun `a value added that is not pub checks that module alone`(threads: Int) = onThreads(threads) {
+        writeChain()
+        assertTrue(run(chainApp).outcome.startsWith("OK"))
+        edit("base", "pub let twice", "let hidden = { x: Int } -> x - 1\npub let twice")
+        newProcess()
+        val warm = run(chainApp)
+        assertEquals(setOf("base"), warm.checked, "nothing that imports `base` can see `hidden`")
+        assertSameAsCold(warm, chainApp)
+    }
+
+    @Test
+    fun `a module that names in a use a value added that is not pub is told what cold tells it`() {
+        writeChain()
+        edit("mid", "use low", "use low\nuse base::{ hidden }")
+        val missing = run(chainApp)
+        assertTrue(missing.outcome.startsWith("ERR"), missing.outcome)
+        edit("base", "pub let twice", "let hidden = { x: Int } -> x - 1\npub let twice")
+        newProcess()
+        val private = run(chainApp)
+        assertTrue(private.outcome.startsWith("ERR"), private.outcome)
+        assertNotEquals(missing.outcome, private.outcome)
+        assertSameAsCold(private, chainApp)
+    }
+
     @Test
     fun `a changed type that breaks a module two imports above is reported as cold reports it`() {
         writeChain()

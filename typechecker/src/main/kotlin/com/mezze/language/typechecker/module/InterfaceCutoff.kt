@@ -338,7 +338,7 @@ data class CheckTrace(
 
     companion object {
         /** Bump when what a trace covers, or how an interface is hashed, changes. */
-        const val FORMAT = 1
+        const val FORMAT = 2
     }
 }
 
@@ -387,11 +387,15 @@ internal object Interfaces {
         val letNames = HashSet<String>()
         val lets = LinkedHashMap<String, String>()
         for (d in tree.decls) when (d) {
-            is ParsedLetDecl -> if (d.isSimpleBinding) {
+            // A value that is not `pub` is nothing an importer whose check holds can see:
+            // naming it in a `use` is an error, and a module that fails keeps no trace.
+            is ParsedLetDecl -> if (!d.isSimpleBinding) {
+                if (d.visibility == Visibility.PUBLIC) lines += "let-pattern ${d.visibility}"
+            } else {
                 letNames += d.variableName
-                lines += "let ${d.variableName} ${d.visibility}"
                 if (d.visibility == Visibility.PUBLIC) {
                     val name = d.variableName
+                    lines += "let $name ${d.visibility}"
                     lets[name] = Canon.sha256(listOf(
                         name, d.visibility.name,
                         d.typeAnnotation?.let { Canon.of(ParsedTypeAnnotation.serializer(), it, n) } ?: "-",
@@ -400,7 +404,7 @@ internal object Interfaces {
                         Canon.type(result.typeContext[name], n),
                     ).joinToString("\n"))
                 }
-            } else lines += "let-pattern ${d.visibility}"
+            }
             is ParsedTypeDecl -> lines += "type ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedAbilityDecl -> lines += "ability ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedEffectDecl -> lines += "effect ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
