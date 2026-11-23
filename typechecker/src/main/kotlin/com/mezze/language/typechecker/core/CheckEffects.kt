@@ -157,7 +157,8 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     for (n in added) if (n !in handled) left += n
     val instances = inner.instances.values.filter { it.name !in handled }
     if (outer == null) {
-        if (!inExpression) throw TypeError("top-level-perform", "a top-level binding performs an effect")
+        // Which of these the current core lets stand is its own rule.
+        if (!inExpression) throw Unsupported("a perform in a top-level binding")
         if (left.isNotEmpty() || instances.isNotEmpty() || open != null) throw Unsupported("an effect performed outside any function")
     } else {
         for (n in left) { outer.names += n; outer.log += n; (inner.hashes[n] ?: registry.resolveEffectHash(n))?.let { outer.hashes[n] = it } }

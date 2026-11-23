@@ -341,9 +341,9 @@ class Store(private val registry: DeclarationRegistry) {
             metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)) }
             metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
-                // A record with no row where the other's annotation leaves its row open, and nothing the open one names is missing:
-                // the current core lets the closed one through where it is the value, which this core cannot tell from here.
-                if ((ta == null && tb != null && onlyB == null) || (tb == null && ta != null && onlyA == null)) throw Unsupported("a closed record met by a record whose annotation leaves it open")
+                // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
+                // the other where it is the value, or the pattern, which this core cannot tell from here.
+                if ((ta == null) != (tb == null)) throw Unsupported("a closed record met by a record whose annotation leaves it open")
                 differ()
             }
         }
@@ -425,7 +425,11 @@ class Store(private val registry: DeclarationRegistry) {
             }
             metaA -> { if (onlyA.isNotEmpty()) differ(); bindRow(ta!!, ext(onlyB, b, tb)) }
             metaB -> { if (onlyB.isNotEmpty()) differ(); bindRow(tb!!, ext(onlyA, a, ta)) }
-            else -> if (onlyA.isNotEmpty() || onlyB.isNotEmpty() || ta != tb) differ()
+            else -> if (onlyA.isNotEmpty() || onlyB.isNotEmpty() || ta != tb) {
+                // A row with no tail where the other's annotation leaves its row open, and names nothing more.
+                if ((ta == null && tb != null && onlyB.isEmpty()) || (tb == null && ta != null && onlyA.isEmpty())) throw Unsupported("a closed row met by a row whose annotation leaves it open")
+                differ()
+            }
         }
     }
 

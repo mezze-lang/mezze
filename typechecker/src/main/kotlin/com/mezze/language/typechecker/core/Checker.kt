@@ -990,7 +990,17 @@ class Checker(internal val input: CoreInput) {
         return abilityCall(e, ma, recv, able[0], env)
     }
 
+    /** A member read off a value known not to be a record: what that means, if anything, is the current core's rule. */
+    private fun notARecord(t: MezzeType) {
+        when (val x = s.prune(t)) {
+            is RecordType, is VarType -> Unit
+            is TypeApplication -> if (s.expand(x) !is RecordType) throw Unsupported("a member read off a value that is not a record")
+            else -> throw Unsupported("a member read off a value that is not a record")
+        }
+    }
+
     private fun fieldCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, env: Env): D {
+        notARecord(recv.ty)
         val field = s.fresh()
         s.unify(recv.ty, RecordType(mapOf(ma.member to field), s.freshRow()))
         return apply(e, DField(recv, ma.member, ma.loc, field), env, false)
@@ -1098,6 +1108,7 @@ class Checker(internal val input: CoreInput) {
         tail = wasTail
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
+        notARecord(recv.ty)
         s.unify(recv.ty, RecordType(mapOf(e.member to field), s.freshRow()))
         s.drain()
         return DField(recv, e.member, e.loc, field).also { it.open = !known || s.isUnbound(s.prune(field)) }
