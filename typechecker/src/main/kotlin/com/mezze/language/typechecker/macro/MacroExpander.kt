@@ -204,7 +204,7 @@ internal class MacroExpander(
     }
 
     private fun sha256(s: String): String =
-        java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
 
     /** [call]'s expansion with the names its macro wrote meaning what they meant there (see [Hygiene]). */
     private fun hygienic(call: ParsedMacroCall, macro: Source.Found): ParsedMacroCall {

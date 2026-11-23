@@ -58,11 +58,11 @@ internal class StampRecord(
      * and what its names meant — so a record rewritten for other tokens of the
      * same answers still finds it.
      */
-    val treeKey: String get() = sha256(
+    val treeKey: String by lazy { sha256(
         sourceHash + ":" + identity.hex + ":" +
             (lookups?.let { l -> ByteArrayOutputStream().also { o -> DataOutputStream(o).use { writeLookups(it, l) } }.toByteArray() }
                 ?.let { sha256(it) } ?: against.entries.joinToString(",") { it.key + "=" + it.value })
-    )
+    ) }
 
     fun bytes(): ByteArray {
         val out = ByteArrayOutputStream()
@@ -202,7 +202,7 @@ internal class StampRecord(
         }
 
         fun sha256(bytes: ByteArray): String =
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
         private fun sha256(s: String): String = sha256(s.toByteArray())
     }
