@@ -394,6 +394,16 @@ class ModuleResolver(
             /** Held for a whole stamping pass, which may stamp many modules at once. */
             val stampLock = Any()
             /**
+             * The cached modules that are what stamping gives them in this check, for
+             * good: stamped or restored in it, or found current by a question that ran
+             * to its end. Unlike [current] it holds no answer still being worked out,
+             * so a module in it is read without [stampLock] — by a module being
+             * checked while others are still being stamped. Forgotten with [current].
+             */
+            val settled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+            /** Held while a stdlib module is built from the snapshot and cached: one thread builds each. Taken inside [stampLock], never around it. */
+            val snapshotLock = Any()
+            /**
              * Which cached modules are known current, for the rest of this check.
              * Sources are read once per check, not once per import resolution;
              * anything that can change one (a new check, an invalidation, an
@@ -476,6 +486,9 @@ class ModuleResolver(
         @Volatile
         var preRead: Map<String, Pair<String, String>>? = null
 
+        /** Who is told, on this thread, of each module a stamping pass caches — see [stampEntry]. */
+        private val stampedEarly = ThreadLocal<((String) -> Unit)?>()
+
         /** What a module importing [m] is stamped with ([StampRecord.token]); null for a module with no identity. */
         internal fun stampToken(m: Module): String? = m.stamp?.token ?: m.identity?.let { StampRecord.token(it) }
 
@@ -557,6 +570,7 @@ class ModuleResolver(
                 c.modules.keys.removeIf(::drop)
                 c.exportsDerivedFrom.keys.removeIf(::drop)
                 c.current.keys.removeIf(::drop)
+                c.settled.removeIf(::drop)
                 c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
                 c.sources.keys.removeIf { drop(it.second) }
             }
@@ -599,7 +613,7 @@ class ModuleResolver(
         @JvmOverloads
         fun beginCheck(world: World = World.DEFAULT) {
             val c = caches(world)
-            synchronized(c.lock) { c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet() }
+            synchronized(c.lock) { c.current.clear(); c.settled.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet() }
         }
 
         /**
@@ -617,7 +631,7 @@ class ModuleResolver(
                 c.sourceOverlay[modulePath] = source
                 c.modules.remove(modulePath)
                 c.exportsDerivedFrom.remove(modulePath)
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
+                c.current.clear(); c.settled.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 
@@ -637,7 +651,7 @@ class ModuleResolver(
                     c.exportsDerivedFrom.remove(path)
                 }
                 c.sourceOverlay.clear()
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
+                c.current.clear(); c.settled.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 
@@ -666,7 +680,7 @@ class ModuleResolver(
                     c.modules.remove(path)
                     c.exportsDerivedFrom.remove(path)
                 }
-                c.current.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
+                c.current.clear(); c.settled.clear(); c.sources.clear(); c.restoreFailed.clear(); c.epoch = epochs.incrementAndGet()
             }
         }
 
@@ -1140,22 +1154,25 @@ class ModuleResolver(
         }
         checkForDeprecatedCoreModule(modulePath)
 
+        // A module this check has stamped, restored or found current for good is read as it
+        // is cached: no pass will stamp it again, and one running now is not waited for —
+        // modules are checked while others are still being stamped.
+        val c = caches(world)
+        if (modulePath in c.settled) peekFromCache(world, modulePath)?.let { return it }
+        fromSnapshot(modulePath)?.let { return it }
+        // Nothing to read is no module, whatever is being stamped.
+        if (c.current[modulePath] != true && readSource(modulePath) == null) throw notFound(modulePath)
+
         // One stamping pass at a time per world: a pass stamps whole groups of
         // modules, so per-module locks could not keep two passes apart.
         synchronized(stampLock(world)) {
-            fromSnapshot(modulePath)?.let { return it }
             // Already found current in this check: no file to read again. Every
-            // import of every module comes through here, under this lock, and
-            // reading and hashing the source each time made checking modules in
-            // parallel wait on it.
-            if (currency(world)[modulePath] == true) peekFromCache(world, modulePath)?.let { return it }
-            readSource(modulePath) ?: throw ModuleError.ModuleNotFound(
-                modulePath,
-                getSearchPaths(modulePath),
-                suggestion = suggestModulePath(modulePath),
-            )
+            // import of every module comes through here, and reading and hashing
+            // the source each time made checking modules in parallel wait on it.
+            if (currency(world)[modulePath] == true) peekFromCache(world, modulePath)?.let { c.settled.add(modulePath); return it }
+            readSource(modulePath) ?: throw notFound(modulePath)
             (peekFromCache(world, modulePath) ?: restore(modulePath, currency(world)))?.let { cached ->
-                if (isCurrent(modulePath, currency(world))) return cached
+                if (isCurrent(modulePath, currency(world))) { c.settled.add(modulePath); return cached }
                 DebugLogger.debug(Category.ModuleResolver) {
                     "$modulePath or something it was stamped against changed; re-stamping"
                 }
@@ -1165,6 +1182,12 @@ class ModuleResolver(
                 ?: error("internal: stamping $modulePath did not cache it")
         }
     }
+
+    private fun notFound(modulePath: String) = ModuleError.ModuleNotFound(
+        modulePath,
+        getSearchPaths(modulePath),
+        suggestion = suggestModulePath(modulePath),
+    )
 
     /**
      * A stdlib module as the precompiled snapshot carries it, stamped, put in the
@@ -1179,30 +1202,34 @@ class ModuleResolver(
         // path then is the PREVIOUS build's, and stamps from it would be stale.
         if (System.getProperty("mezze.stdlib.force-recompile") == "1") return null
         peekFromCache(world, modulePath)?.let { return it }
-        val s = PhaseTiming.phase(modulePath, "snapshot-decode") { StdlibSnapshotData.stamped }[modulePath] ?: return null
-        // #3b: the snapshot stores each stdlib module as RE-PARSED FROM SOURCE, so
-        // an impl of an IMPORTED ability is still a performer (the parser post-pass
-        // reclassifies only LOCAL abilities). Reclassify them here — exactly as
-        // ContextBuilder does once imports are known — using the whole stdlib's
-        // ability/effect names, so `std::codec::query`'s `impl EncodeRecord for
-        // QueryC` (and its 12 siblings) land in the ability-impl index and
-        // `Encode QueryC` derives through `with_query`. contentHash is preserved,
-        // so the module's identity/fingerprint is unchanged.
-        val module = ImplClassifier.reclassifyImportedAbilityImpls(
-            s.module, allStdlibAbilityNames, allStdlibEffectNames,
-        )
-        StdlibIdentities.register(module)
-        return PhaseTiming.phase(modulePath, "snapshot-module") { Module(
-            path = ModulePath.parse(modulePath),
-            filePath = s.filePath,
-            exports = extractExportsFromParsedModule(module, modulePath),
-            dependencies = extractDependenciesFromParsedModule(module),
-            sourceHash = s.sourceHash,
-            index = ProgramIndex.build(module),
-            parsedModule = module,
-            source = module,
-            identity = ModuleIdentity.fingerprint(module),
-        ) }.also { putInCache(world, modulePath, it) }
+        // Asked for by a stamping pass and by modules being checked beside it: one of them builds it.
+        synchronized(caches(world).snapshotLock) {
+            peekFromCache(world, modulePath)?.let { return it }
+            val s = PhaseTiming.phase(modulePath, "snapshot-decode") { StdlibSnapshotData.stamped }[modulePath] ?: return null
+            // #3b: the snapshot stores each stdlib module as RE-PARSED FROM SOURCE, so
+            // an impl of an IMPORTED ability is still a performer (the parser post-pass
+            // reclassifies only LOCAL abilities). Reclassify them here — exactly as
+            // ContextBuilder does once imports are known — using the whole stdlib's
+            // ability/effect names, so `std::codec::query`'s `impl EncodeRecord for
+            // QueryC` (and its 12 siblings) land in the ability-impl index and
+            // `Encode QueryC` derives through `with_query`. contentHash is preserved,
+            // so the module's identity/fingerprint is unchanged.
+            val module = ImplClassifier.reclassifyImportedAbilityImpls(
+                s.module, allStdlibAbilityNames, allStdlibEffectNames,
+            )
+            StdlibIdentities.register(module)
+            return PhaseTiming.phase(modulePath, "snapshot-module") { Module(
+                path = ModulePath.parse(modulePath),
+                filePath = s.filePath,
+                exports = extractExportsFromParsedModule(module, modulePath),
+                dependencies = extractDependenciesFromParsedModule(module),
+                sourceHash = s.sourceHash,
+                index = ProgramIndex.build(module),
+                parsedModule = module,
+                source = module,
+                identity = ModuleIdentity.fingerprint(module),
+            ) }.also { putInCache(world, modulePath, it) }
+        }
     }
 
     /** [modulePath]'s text as this check reads it — the file, or this world's overlay; null when there is none. */
@@ -1415,6 +1442,7 @@ class ModuleResolver(
                     keyable = r.groupSources.isEmpty() && r.lookups != null,
                 ))
                 memo[m] = true
+                c.settled.add(m)
                 ResolverStats.recordHits.add(m)
             }
             return peekFromCache(world, modulePath)
@@ -1553,8 +1581,11 @@ class ModuleResolver(
                 false
             }
             if (walked && groups.all { g -> g.all { stampsAlone(raws.getValue(it)) } }) {
-                if (groups.size == 1) stampGroup(groups.single(), raws, memo, stampedNow)
-                else stampConcurrently(groups, successors, raws, memo, stampedNow)
+                // Such a pass reads nothing but trees and what is stamped: each module is told of as
+                // it is cached, to whoever checks modules while the rest are stamped ([stampEntry]).
+                val announce = stampedEarly.get()
+                if (groups.size == 1) stampGroup(groups.single(), raws, memo, stampedNow, announce)
+                else stampConcurrently(groups, successors, raws, memo, stampedNow, announce)
                 return
             }
         }
@@ -1645,6 +1676,7 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
         stampedNow: MutableSet<String>,
+        announce: ((String) -> Unit)?,
     ) {
         val groupOf = HashMap<String, Int>()
         groups.forEachIndexed { i, g -> g.forEach { groupOf[it] = i } }
@@ -1676,7 +1708,7 @@ class ModuleResolver(
             synchronized(lock) { for (i in groups.indices) if (waiting[i] == 0) start(i) }
             for (i in groups.indices) {
                 val group = try { trees[i].get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
-                cacheGroup(group, raws, memo, stampedNow)
+                cacheGroup(group, raws, memo, stampedNow, announce)
             }
         } finally {
             synchronized(lock) {
@@ -1825,7 +1857,8 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
         stampedNow: MutableSet<String>,
-    ) = cacheGroup(stampTrees(members, raws, memo, stampedNow, null), raws, memo, stampedNow)
+        announce: ((String) -> Unit)? = null,
+    ) = cacheGroup(stampTrees(members, raws, memo, stampedNow, null), raws, memo, stampedNow, announce)
 
     /** What a module that imports a group's member sees of it, once the group is stamped and before it is cached. */
     private class Peer(val identity: Hash, val token: String, val visible: ModuleIdentity.Visible)
@@ -1926,6 +1959,7 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
         stampedNow: MutableSet<String>,
+        announce: ((String) -> Unit)? = null,
     ) {
         val members = g.members
         val stamped = g.trees
@@ -1979,6 +2013,8 @@ class ModuleResolver(
             putInCache(world, path, built)
             stampedNow.add(path)
             memo[path] = true
+            caches(world).settled.add(path)
+            announce?.invoke(path)
             if (recordable) StampRecords.save(path, StampRecord(
                 compiler = compilerTag,
                 filePath = built.filePath,
@@ -2032,8 +2068,14 @@ class ModuleResolver(
      * loaded through an import. A module that arrives stamped came through this
      * resolver, stamped together with any module it imports back, and is kept.
      * [modulePath] salts its nominal types; an entry with none is the program.
+     *
+     * [stamped] is told, on this thread, of each module cached by a pass that
+     * stamps from trees alone, as it is cached and before the next is: stamped,
+     * current, and — with everything it imports — readable without waiting for
+     * the pass ([Caches.settled]). It must not wait for anything itself.
      */
-    fun stampEntry(parsed: ParsedModule, modulePath: String?): ParsedModule {
+    @JvmOverloads
+    fun stampEntry(parsed: ParsedModule, modulePath: String?, stamped: ((String) -> Unit)? = null): ParsedModule {
         if (ModuleIdentity.isStamped(parsed)) return parsed
         // Everything the entry reaches, parsed at once before its imports are
         // stamped one by one as its scope asks for them.
@@ -2045,7 +2087,16 @@ class ModuleResolver(
         val expanded = PhaseTiming.phase(modulePath, "macro-expand") {
             com.mezze.language.typechecker.macro.MacroExpander(this, setOfNotNull(modulePath)).expand(parsed, modulePath)
         }
-        val scope = PhaseTiming.phase(modulePath, "entry-scope") { scopeOf(expanded, modulePath) }
+        // An entry with no macro stamps its imports from their trees alone: each is told of as it
+        // is cached. One with macros has run code to be stamped, and its imports are told of later.
+        val tell = stamped.takeIf { expanded === parsed }
+        val scope = PhaseTiming.phase(modulePath, "entry-scope") {
+            if (tell == null) scopeOf(expanded, modulePath)
+            else {
+                stampedEarly.set(tell)
+                try { scopeOf(expanded, modulePath) } finally { stampedEarly.remove() }
+            }
+        }
         return PhaseTiming.phase(modulePath, "entry-stamp") { DeclIdentity.stamp(expanded, scope, modulePath ?: "") }
     }
 

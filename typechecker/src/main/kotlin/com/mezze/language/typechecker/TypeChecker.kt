@@ -337,11 +337,36 @@ class TypeChecker(
         currentModulePath: String?,
         pass: ImportsPass,
     ): TypeCheckResult {
+        // The program's own check, on many threads: its project modules are checked as they
+        // are stamped, beside the stamping of the rest, and not only once all of them are.
+        val early = if (checkDepth.get() == 1 && !com.mezze.language.typechecker.module.ModuleIdentity.isStamped(module)) {
+            com.mezze.language.typechecker.module.ParallelModuleChecker.early(world, { ModuleLoader.fromPath(currentPath.toString(), world) }) { loader ->
+                ModuleTypeChecker.withContextAndResolver(parentContext, loader.getResolver(), world)
+            }
+        } else null
+        // The precompiled stdlib is read here, as this thread reads it once the program is stamped —
+        // not first by a module's check while this thread, stamping, may come to need it.
+        if (early != null) PhaseTiming.phase(currentModulePath, "stdlib-init") { PrecompiledStdlib }
+        try {
+            return checkModulePass(module, currentPath, currentModulePath, pass, early)
+        } finally {
+            // Whatever the pass came to, nothing is left being checked behind it.
+            early?.finish()
+        }
+    }
+
+    private fun checkModulePass(
+        module: ParsedModule,
+        currentPath: Path,
+        currentModulePath: String?,
+        pass: ImportsPass,
+        early: com.mezze.language.typechecker.module.ParallelModuleChecker.Early?,
+    ): TypeCheckResult {
         // Identities first: everything below keys declarations by them. A module
         // imported through the resolver arrives stamped; stamping again from the
         // same resolver gives the same answer, and an entry module arrives bare.
         val identityResolver = ModuleResolver(currentPath, world)
-        val stamped = PhaseTiming.phase(currentModulePath, "stamp+expand") { identityResolver.stampEntry(module, currentModulePath) }
+        val stamped = PhaseTiming.phase(currentModulePath, "stamp+expand") { identityResolver.stampEntry(module, currentModulePath, early?.let { it::stamped }) }
         // What each name was resolved to when the identities were computed; emit
         // checks its own bindings against it.
         // A macro that could not be expanded, or that reported mistakes in its
@@ -415,6 +440,7 @@ class TypeChecker(
             val importResult = if (hasUserImports) {
                 // The program's own check: its project modules first, in parallel.
                 if (checkDepth.get() == 1) PhaseTiming.phase(currentModulePath, "check-ahead") {
+                    early?.finish()
                     com.mezze.language.typechecker.module.ParallelModuleChecker.checkAhead(module, world, moduleLoader) {
                         ModuleTypeChecker.withContextAndResolver(parentContext, moduleLoader.getResolver(), world)
                     }

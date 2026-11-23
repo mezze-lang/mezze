@@ -47,8 +47,7 @@ object ParallelModuleChecker {
         fun isProject(path: String): Boolean {
             val m = modules[path] ?: return false
             // A member of an import cycle is an error the entry's pass reports.
-            return !ModulePathConventions.isStdlib(path) && "/.deps/" !in m.filePath.replace('\\', '/') &&
-                m.groupSources.isEmpty()
+            return eligible(path, m)
         }
         val imports = LinkedHashMap<String, Set<String>>()
         val entryImports = ModuleIdentity.dependencies(entry).map { it.joinToString("::") }.filter(::isProject)
@@ -166,6 +165,103 @@ object ParallelModuleChecker {
             pool.shutdown()
         }
     }
+
+    /**
+     * Checks project modules while the rest of the program is still being
+     * stamped: told of each module as it is stamped ([stamped]), it checks one
+     * once every project module that one imports has passed here. What it has
+     * not checked by [finish] — a module that failed and what imports it, one
+     * not told of, one in an import cycle — is left to [checkAhead], which finds
+     * the rest checked.
+     *
+     * [lock] guards everything below it; nothing is waited for under it but by
+     * [finish], which the stamping thread calls only once stamping is over, and
+     * holding no lock of the resolver's.
+     */
+    internal class Early(private val world: World, private val n: Int, private val loader: ModuleLoader, private val checker: () -> ModuleTypeChecker) {
+        private val pool by lazy { com.mezze.language.typechecker.MezzeExecutors.newPool("module-checker", n, STACK_BYTES) }
+        private val lock = Object()
+        private val told = HashSet<String>()
+        private val passed = HashSet<String>()
+        /** Told of, not started: the project modules each still waits for. */
+        private val waiting = HashMap<String, MutableSet<String>>()
+        private val importers = HashMap<String, MutableList<String>>()
+        private var inFlight = 0
+        private var started = 0
+        private var finished = false
+
+        /** [path] is stamped, cached and current, as is every module it imports. Never waits. */
+        fun stamped(path: String) {
+            val module = ModuleResolver.peekFromCache(world, path) ?: return
+            if (!eligible(path, module)) return
+            val imports = module.stampedAgainst.filter { (dep, was) -> was != null && dep != path && !ModulePathConventions.isStdlib(dep) }.keys
+            synchronized(lock) {
+                if (finished || !told.add(path)) return
+                val left = imports.filterTo(HashSet()) { it !in passed }
+                if (left.isEmpty()) return start(path)
+                waiting[path] = left
+                for (d in left) importers.getOrPut(d) { ArrayList() } += path
+            }
+        }
+
+        private fun start(path: String) {
+            inFlight++
+            started++
+            pool.execute {
+                val ok = try {
+                    checkOne(path, loader, checker)
+                } catch (e: Throwable) {
+                    // Left to the entry's pass, which reports it where it belongs.
+                    false
+                }
+                synchronized(lock) {
+                    if (ok) {
+                        passed.add(path)
+                        for (importer in importers.remove(path).orEmpty()) {
+                            val left = waiting[importer] ?: continue
+                            left.remove(path)
+                            if (left.isEmpty()) {
+                                waiting.remove(importer)
+                                if (!finished) start(importer)
+                            }
+                        }
+                    }
+                    inFlight--
+                    lock.notifyAll()
+                }
+            }
+        }
+
+        /** Start nothing more, and wait for what is being checked. Safe to call again. */
+        fun finish() {
+            synchronized(lock) {
+                if (!finished) lastStartedEarly = started
+                finished = true
+                while (inFlight > 0) lock.wait()
+                if (started > 0) pool.shutdown()
+            }
+        }
+    }
+
+    /** How many modules the last [Early] started checking before the program's stamping was over. */
+    @Volatile
+    var lastStartedEarly: Int = 0
+        private set
+
+    /** An [Early] for a program checked on [threads] threads; null where modules are checked one at a time. */
+    internal fun early(world: World, loader: () -> ModuleLoader, checker: (ModuleLoader) -> ModuleTypeChecker): Early? {
+        val n = threads
+        if (n <= 1 || !com.mezze.language.typechecker.MezzeExecutors.platformThreadsAvailable) return null
+        // Only where the stdlib is read from the snapshot: stamped from source, a stdlib module a check
+        // asks for is stamped by a pass, and the check would wait for the one under way.
+        if (System.getProperty("mezze.stdlib.force-recompile") == "1" || !com.mezze.language.stdlib.StdlibSnapshotFile.bundled) return null
+        val l = loader()
+        return Early(world, n, l) { checker(l) }
+    }
+
+    /** A project module that is checked ahead of the entry: not the stdlib's, a dependency package's, or one of an import cycle. */
+    private fun eligible(path: String, m: com.mezze.language.typechecker.Module): Boolean =
+        !ModulePathConventions.isStdlib(path) && "/.deps/" !in m.filePath.replace('\\', '/') && m.groupSources.isEmpty()
 
     private fun checkOne(path: String, loader: ModuleLoader, checker: () -> ModuleTypeChecker): Boolean =
         TypeChecker.asPartOfCheck {
