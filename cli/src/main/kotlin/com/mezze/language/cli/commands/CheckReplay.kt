@@ -114,7 +114,7 @@ internal object CheckReplay {
      * one recorded, and [Stat.settled] before that record was begun, is taken to
      * be unchanged without being read — unless [full].
      */
-    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll): Last? {
+    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll, scan: Scan? = null): Last? {
         val record = store.getMetadata(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
@@ -125,7 +125,8 @@ internal object CheckReplay {
         if (lines[1] != ProjectStore.binaryIdentity) return null
         if (lines[2] != sha256(manifest)) return null
         val since = lines[3].toLongOrNull() ?: return null
-        if (lines[4] != listing(root)) return null
+        val found = scan ?: scan(root)
+        if (lines[4] != found.listing) return null
         class Entry(val hash: String, val stat: Stat?, val name: String, val file: File)
         val recorded = lines.drop(5).map { line ->
             val f = line.split('\t', limit = 3)
@@ -137,7 +138,7 @@ internal object CheckReplay {
         // Each is looked at before it is read, so a write between the two is a [Stat] the next record will not vouch for.
         val seen = recorded.parallelStream().map { e ->
             val path = e.file.toPath()
-            val stat = Stat.of(path) ?: return@map Seen(null, null)   // gone, or no file now: the check runs, and says why
+            val stat = (found.stats[sourceKey(e.file)] ?: Stat.of(path)) ?: return@map Seen(null, null)   // gone, or no file now: the check runs, and says why
             if (!full && stat == e.stat && stat.settled(since)) return@map Seen(stat, com.mezze.language.typechecker.KnownSource.unread(path, e.hash))
             try {
                 val text = Files.readString(path)
@@ -221,13 +222,50 @@ internal object CheckReplay {
         if (store.getMetadata(key(app, quiet)) != null) store.setMetadata(key(app, quiet), "")
     }
 
-    /** Whether a manifest or source file of the project was written after [since] (a time in epoch milliseconds). */
-    fun touchedSince(root: File, since: Long): Boolean = walk(root).any { it.lastModified() > since }
+    /**
+     * The project's `.mz` files and manifest as they are now, short of their content: which `.mz` files there
+     * are ([listing]), and each one's [Stat] by absolute normalized path — one look at each, walking the project
+     * once. Taken before any of them is read for the check.
+     */
+    class Scan(val listing: String, val stats: Map<String, Stat>) {
+        /** Whether any of them was written after [since] (a time in epoch milliseconds). */
+        fun touchedSince(since: Long): Boolean = stats.values.any { it.modified / 1_000_000 > since }
+    }
+
+    /** [root] as a [Scan] sees it. */
+    fun scan(root: File): Scan {
+        val base = root.toPath()
+        val names = ArrayList<String>()
+        val stats = HashMap<String, Stat>()
+        fun visit(dir: java.nio.file.Path) {
+            val entries = try {
+                Files.newDirectoryStream(dir).use { it.toList() }
+            } catch (_: java.io.IOException) {
+                return   // unreadable: as a walk that cannot list it, nothing under it
+            }
+            for (entry in entries) {
+                val name = entry.fileName.toString()
+                val mz = name.endsWith(".mz")
+                if (Files.isDirectory(entry)) {
+                    if (name !in SKIP) visit(entry)
+                } else if (mz || name == "Mezze.toml") {
+                    val stat = Stat.of(entry) ?: continue
+                    stats[entry.toAbsolutePath().normalize().toString()] = stat
+                    if (mz) names += base.relativize(entry).toString()
+                }
+            }
+        }
+        visit(base)
+        names.sort()
+        return Scan(sha256(names.joinToString("\n")), stats)
+    }
+
+    private val SKIP = setOf(".mez", ".git", "build", "node_modules", "target")
 
     private fun key(app: String, quiet: Boolean) = "$KEY$app:${if (quiet) "quiet" else "text"}"
 
     /** Every `.mz` file the project has, as one hash. */
-    private fun listing(root: File): String {
+    internal fun listing(root: File): String {
         val names = walk(root)
             .filter { it.name.endsWith(".mz") }
             .map { it.relativeTo(root).path }
@@ -238,9 +276,8 @@ internal object CheckReplay {
 
     /** The project's `.mz` files and manifest. */
     private fun walk(root: File): Sequence<File> {
-        val skip = setOf(".mez", ".git", "build", "node_modules", "target")
         return root.walkTopDown()
-            .onEnter { it == root || it.name !in skip }
+            .onEnter { it == root || it.name !in SKIP }
             .filter { it.isFile && (it.name.endsWith(".mz") || it.name == "Mezze.toml") }
     }
 

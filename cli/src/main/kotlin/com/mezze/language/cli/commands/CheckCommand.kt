@@ -357,13 +357,15 @@ class CheckCommand {
         // Checking needs types, not IR: lowering is for build and dev. (Set before anything checks, the warm-up included.)
         com.mezze.language.typechecker.Lowering.enabled = false
         val storeWritten = com.mezze.language.codebase.SQLiteMezzeStore.resolveSrcFile(root).lastModified()
-        if (jsonMode || storeWritten == 0L || CheckReplay.touchedSince(root, storeWritten)) preload()
+        // The project's files are looked at once, while the store opens: for this guess, and for the replay.
+        val scan = if (jsonMode || storeWritten == 0L) null else CheckReplay.scan(root)
+        if (scan == null || scan.touchedSince(storeWritten)) preload()
         // A store this run is only now creating holds no earlier check: asking it waits for it to open.
         com.mezze.language.typechecker.ModuleResolver.preRead = null
         var last: CheckReplay.Last? = null
         if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
-            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(cacheStore.value, root, appConfig.name, quiet, manifestText) }
+            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(cacheStore.value, root, appConfig.name, quiet, manifestText, scan = scan) }
             last?.takeIf { it.changed.isEmpty() }?.let {
                 print(it.output)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)

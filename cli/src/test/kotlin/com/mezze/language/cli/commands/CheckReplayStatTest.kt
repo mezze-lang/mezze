@@ -156,6 +156,24 @@ class CheckReplayStatTest {
     }
 
     @Test
+    fun `one scan of the project lists what the record's walk lists, and is what the replay compares`() {
+        val (a, _) = project(since = CheckReplay.now() + TimeUnit.SECONDS.toNanos(3))
+        write("src/deep/c.mz", "pub let c = 3\n")
+        write("build/skipped.mz", "x\n")
+        write(".mez/skipped.mz", "x\n")
+        write("src/notes.txt", "x\n")
+        val scan = CheckReplay.scan(root)
+        assertEquals(CheckReplay.listing(root), scan.listing)
+        assertEquals(setOf("Mezze.toml", "src/a.mz", "src/b.mz", "src/deep/c.mz"),
+            scan.stats.keys.map { dir.relativize(Path.of(it)).toString() }.toSet())
+        assertNull(CheckReplay.last(store, root, "t", false, manifest, scan = scan), "a file added since the record: the listing differs")
+        Files.delete(dir.resolve("src/deep/c.mz"))
+        val again = CheckReplay.scan(root)
+        assertFalse(known(CheckReplay.last(store, root, "t", false, manifest, scan = again)!!, a).isRead)
+        assertTrue(again.touchedSince(0) && !again.touchedSince(System.currentTimeMillis() + 60_000))
+    }
+
+    @Test
     fun `a record of the earlier format is not replayed`() {
         project()
         val key = store.getMetadataByPrefix("check-replay:").keys.single()
