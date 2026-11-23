@@ -75,10 +75,11 @@ class IdentityGroup(val modules: List<ParsedModule>) {
         val owner = IntArray(size)
         modules.forEachIndexed { m, mod -> for (i in mod.decls.indices) owner[offsets[m] + i] = m }
         fun declOf(node: Int): ParsedDecl = modules[owner[node]].decls[node - offsets[owner[node]]]
+        val members = List(modules.size) { MemberProviders() }
         fun walkWith(node: Int, discard: Boolean, ref: (Int) -> Ref): MezzeHashBuilder {
             val m = owner[node]
             val b = MezzeHashBuilder(discard)
-            Walker(b, locals[m], scopes[m], ref, modulePaths[m]).decl(declOf(node))
+            Walker(b, locals[m], scopes[m], ref, modulePaths[m], members[m], settled = !discard).decl(declOf(node))
             return b
         }
         fun hash(node: Int, ref: (Int) -> Ref): Hash = walkWith(node, false, ref).buildHash()
@@ -88,8 +89,10 @@ class IdentityGroup(val modules: List<ParsedModule>) {
             // Pass 1: which declarations of the group each declaration uses — a walk
             // for its references only, never digested.
             val uses = (0 until size).map { n ->
-                val found = sortedSetOf<Int>()
-                if (identity[n] == null) walkWith(n, true) { j -> found.add(j); Ref.InGroup }
+                // In ascending order, as a sorted set gave them; a declaration that uses a member name
+                // with many providers uses every one of them.
+                val found = java.util.BitSet()
+                if (identity[n] == null) walkWith(n, true) { j -> found.set(j); Ref.InGroup }
                 found
             }
             for (group in recursiveGroups(size, uses)) {
@@ -124,6 +127,8 @@ class IdentityGroup(val modules: List<ParsedModule>) {
         val rest = (0 until size).filterNot(::alone).asReversed().filterNot(::alone)
         if (rest.isNotEmpty()) identifyByGroups(identity)
         if (CHECKED) {
+            // Identified again from nothing: no provider is settled yet.
+            members.forEach { it.settled.clear() }
             val grouped = arrayOfNulls<Hash>(size).also(::identifyByGroups)
             check(identity.contentEquals(grouped)) { "internal: a declaration identified alone differs from the one identified by its group" }
         }
@@ -223,14 +228,14 @@ class IdentityGroup(val modules: List<ParsedModule>) {
 
         /** Strongly connected components, every group after the groups it uses.
          *  Tarjan, iterative, so a long chain cannot overflow the stack. */
-        fun recursiveGroups(n: Int, uses: List<Set<Int>>): List<List<Int>> {
+        fun recursiveGroups(n: Int, uses: List<java.util.BitSet>): List<List<Int>> {
             val index = IntArray(n) { -1 }
             val low = IntArray(n)
             val onStack = BooleanArray(n)
             val stack = ArrayDeque<Int>()
             val groups = ArrayList<List<Int>>()
             var next = 0
-            val succ = uses.map { it.toIntArray() }
+            val succ = uses.map { it.stream().toArray() }
 
             for (root in 0 until n) {
                 if (index[root] != -1) continue
@@ -396,12 +401,27 @@ private sealed interface Ref {
 // Hashing one declaration
 // ----------------------------------------------------------------------------
 
+/**
+ * What answers each member name in one module, kept across the walks of one stamp:
+ * a name with many providers is asked about once per use, and every use hashes the
+ * same list once each provider has its identity.
+ */
+private class MemberProviders {
+    val targets = HashMap<String, Set<Referent>>()
+
+    /** Per name, every provider's identity in order — there once all of them have one. */
+    val settled = HashMap<String, List<String>>()
+}
+
 private class Walker(
     private val b: MezzeHashBuilder,
     private val local: LocalNames,
     private val scope: IdentityScope,
     private val nodeRef: (Int) -> Ref,
     private val modulePath: String,
+    private val members: MemberProviders,
+    /** Whether a name's providers, once all identified, are hashed from the list kept; a walk for references asks each. */
+    private val settled: Boolean,
 ) {
     /** Type-level names a declaration binds itself: parameters, associated types. */
     private var typeLocals: Set<String> = emptySet()
@@ -565,10 +585,16 @@ private class Walker(
     private fun member(name: String) {
         b.append(byteArrayOf(HashTags.MEMBER_PROVIDERS))
         b.append(name)
+        if (settled) members.settled[name]?.let { all ->
+            b.appendInt(all.size)
+            all.forEach { b.append(it) }
+            b.appendInt(0)
+            return
+        }
         val known = sortedSetOf<String>()
         var inGroup = 0
-        val targets = local.providers[name].orEmpty().map { Referent.Pending(it) } + scope.providers(name)
-        for (t in targets.toSet()) {
+        val targets = members.targets.getOrPut(name) { (local.providers[name].orEmpty().map { Referent.Pending(it) } + scope.providers(name)).toSet() }
+        for (t in targets) {
             val r = when (t) {
                 is Referent.Known -> Ref.Known(t.hash)
                 is Referent.Pending -> nodeRef(t.node)
@@ -578,6 +604,7 @@ private class Walker(
                 Ref.InGroup -> inGroup++
             }
         }
+        if (settled && inGroup == 0) members.settled[name] = known.toList()
         b.appendInt(known.size)
         known.forEach { b.append(it) }
         b.appendInt(inGroup)
@@ -705,7 +732,10 @@ private class Walker(
                 b.append(byteArrayOf(HashTags.BLOCK))
                 b.appendInt(expr.statements.size)
                 // A `let` scopes over the statements after it, not over its own value.
+                // One set for the block, grown as it goes — what was walked before a name
+                // was added is done with the set. A copy per `let` made a long block quadratic.
                 var scope = bound
+                var own: HashSet<String>? = null
                 for (stmt in expr.statements) when (stmt) {
                     is ParsedStatement.Expr -> { b.appendBoolean(false); expr(stmt.expr, scope) }
                     is ParsedStatement.Let -> {
@@ -713,7 +743,8 @@ private class Walker(
                         pattern(stmt.pattern)
                         optional(stmt.typeAnnotation) { type(it) }
                         expr(stmt.value, scope)
-                        scope = scope + stmt.pattern.extractBindings()
+                        val names = stmt.pattern.extractBindings()
+                        if (names.isNotEmpty()) (own ?: HashSet(bound).also { own = it; scope = it }).addAll(names)
                     }
                 }
                 expr(expr.result, scope)
