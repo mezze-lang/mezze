@@ -477,6 +477,69 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a spread of a parameter whose fields only its uses name is the parameter's own type`() {
+        same(
+            """
+            let mk = { x: Int } -> { v = 3, next = { v = 2, next = { v = x } } }
+            let bump = { r } -> { ...r, v = r.v + 1 }
+            let get = { r } -> r.next.next.v
+            let top = {} -> get { r = bump { r = bump { r = mk { x = 1 } } } }
+            let wide = {} -> (bump { r = { v = 1, w = "s" } }).w
+            """,
+        )
+        // The parameter is read before the spread, in a statement and in a field beside it.
+        same(
+            """
+            let before = { r } -> do
+              let was = r.n
+              { ...r, n = was + 1 }
+            let beside = { r } -> { name = r.name, rest = { ...r, n = 0 } }
+            let top = {} -> do
+              let a = before { r = { n = 1, tag = "t" } }
+              let b = beside { r = { n = 1, name = "n" } }
+              a.n + b.rest.n
+            """,
+        )
+        // Spread with no field read off it, or used again once spread: the current core's own rules, and its trees.
+        assertEquals("a spread of a record whose type is not known yet", fallback("let whole = { r } -> { ...r, v = 1 }"))
+        assertEquals("a parameter used again after it is spread", fallback("let f = { r } -> { a = { ...r, v = r.v + 1 }, b = r.w }"))
+        // Bound by a `let`, the current core closes the spread's record over the fields named so far.
+        assertEquals(
+            "a spread of an open record",
+            fallback(
+                """
+                let f = { r } -> do
+                  let x = { ...r, v = r.v + 1 }
+                  x
+                """,
+            ),
+        )
+        // Called before its argument says what the other fields are, the current core keeps a row on the call that this core would not.
+        assertEquals(
+            "a record's unnamed fields handed back by a call before its argument says what they are",
+            fallback(
+                """
+                let bump = { r } -> { ...r, v = r.v + 1 }
+                let twice = { r } -> bump { r = bump { r = r } }
+                let get = { r } -> r.n.v
+                let top = {} -> get { r = twice { r = { v = 3, n = { v = 2 } } } }
+                """,
+            ),
+        )
+        // A row the program wrote open is not carried forward: the current core's rule, and its diagnostic.
+        assertTrue(fallback("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }") != null)
+        // A field the record turns out not to have.
+        assertTrue(
+            fallback(
+                """
+                let bump = { r } -> { ...r, v = r.v + 1 }
+                let top = {} -> bump { r = { w = 1 } }
+                """,
+            ) != null,
+        )
+    }
+
+    @Test
     fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
         assertEquals(
             "a group of constructors met by another group",

@@ -110,39 +110,79 @@ class Store(private val registry: DeclarationRegistry) {
         } else woken.addAll(ws)
     }
 
-    /** The occurs check, and every variable in [t0] brought up to [lvl]: it is now reachable from a variable of that level. */
-    private fun adjust(t0: MezzeType, v: VarType?, lvl: Int) {
-        val t = prune(t0)
-        when (t) {
-            IntType, FloatType, StringType, FracType, CharType, BytesType -> Unit
-            is VarType -> {
-                if (t === v || (v != null && t.variable.id == v.variable.id)) throw TypeError("infinite", "an infinite type")
-                if (t.variable.id < 0) { val k = -t.variable.id - 1; if (levels[k] > lvl && levels[k] != GENERIC) levels[k] = lvl }
-            }
-            is RecordType -> { t.fields.values.forEach { adjust(it, v, lvl) }; adjustRow(t.rowVar, v, lvl) }
-            is VariantType -> {
-                t.constructors.values.forEach { if (it != null) adjust(it, v, lvl) }
-                t.typeArgs.forEach { adjust(it, v, lvl) }
-                adjustRow(t.rowVar, v, lvl)
-            }
-            is NewtypeType -> adjust(t.wrappedType, v, lvl)
-            is TypeApplication -> t.args.forEach { adjust(it, v, lvl) }
-            is FunctionType -> {
-                adjust(t.paramType, v, lvl); adjust(t.returnType, v, lvl)
-                t.effects?.let { adjust(it, v, lvl) }
-            }
-            is EffectRow -> {
-                t.effectInstances.forEach { i -> i.associatedTypes.values.forEach { adjust(it, v, lvl) } }
-                adjustRow(t.rowVar, v, lvl)
-            }
+    /**
+     * One walk over a type. A type is a graph — a variable bound once is reached from
+     * every place it is written — and a tree only when written out, so a walk that has
+     * proved long remembers each node it finishes, by identity, and does not walk it again.
+     */
+    private class Walk {
+        var visits = 0
+        var done: java.util.IdentityHashMap<MezzeType, Any>? = null
+
+        fun keep(x: MezzeType, result: Any) {
+            if (visits > LONG) (done ?: java.util.IdentityHashMap<MezzeType, Any>().also { done = it })[x] = result
         }
     }
 
-    private fun adjustRow(r: RowVar?, v: VarType?, lvl: Int) {
+    private var spare: Walk? = null
+
+    /** The nodes walks have visited, and unifications begun: what a test of how inference scales counts. */
+    var steps = 0L
+        private set
+
+    /** One more thing tried on inference's behalf, outside a walk: an impl against an obligation. */
+    fun step() { steps++ }
+
+    private inline fun <T> walking(body: (Walk) -> T): T {
+        val w = spare ?: Walk()
+        spare = null
+        try { return body(w) } finally { steps += w.visits; w.visits = 0; w.done = null; spare = w }
+    }
+
+    /** The occurs check, and every variable in [t0] brought up to [lvl]: it is now reachable from a variable of that level. */
+    private fun adjust(t0: MezzeType, v: VarType?, lvl: Int) {
+        val t = prune(t0)
+        if (t is VarType) adjustVar(t, v, lvl) else if (!t.isGround) walking { adjust(t, v, lvl, it) }
+    }
+
+    private fun adjustVar(t: VarType, v: VarType?, lvl: Int) {
+        if (t === v || (v != null && t.variable.id == v.variable.id)) throw TypeError("infinite", "an infinite type")
+        if (t.variable.id < 0) { val k = -t.variable.id - 1; if (levels[k] > lvl && levels[k] != GENERIC) levels[k] = lvl }
+    }
+
+    private fun adjust(t0: MezzeType, v: VarType?, lvl: Int, w: Walk) {
+        val t = prune(t0)
+        if (t is VarType) { adjustVar(t, v, lvl); return }
+        // A ground type holds no variable of either kind.
+        if (t.isGround || w.done?.containsKey(t) == true) return
+        w.visits++
+        when (t) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> Unit
+            is RecordType -> { for (x in t.fields.values) adjust(x, v, lvl, w); adjustRow(t.rowVar, v, lvl, w) }
+            is VariantType -> {
+                for (x in t.constructors.values) if (x != null) adjust(x, v, lvl, w)
+                for (x in t.typeArgs) adjust(x, v, lvl, w)
+                adjustRow(t.rowVar, v, lvl, w)
+            }
+            is NewtypeType -> adjust(t.wrappedType, v, lvl, w)
+            is TypeApplication -> for (x in t.args) adjust(x, v, lvl, w)
+            is FunctionType -> {
+                adjust(t.paramType, v, lvl, w); adjust(t.returnType, v, lvl, w)
+                t.effects?.let { adjust(it, v, lvl, w) }
+            }
+            is EffectRow -> {
+                for (i in t.effectInstances) for (x in i.associatedTypes.values) adjust(x, v, lvl, w)
+                adjustRow(t.rowVar, v, lvl, w)
+            }
+        }
+        w.keep(t, t)
+    }
+
+    private fun adjustRow(r: RowVar?, v: VarType?, lvl: Int, w: Walk) {
         if (r == null || !isMeta(r)) return
         val k = index(r)
         val b = rowBound[k]
-        if (b != null) adjust(b, v, lvl) else if (rowLevels[k] > lvl && rowLevels[k] != GENERIC) rowLevels[k] = lvl
+        if (b != null) adjust(b, v, lvl, w) else if (rowLevels[k] > lvl && rowLevels[k] != GENERIC) rowLevels[k] = lvl
     }
 
     // ---- rows ------------------------------------------------------------------
@@ -194,6 +234,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     fun rowIsUnbound(r: RowVar?): Boolean = r != null && isMeta(r) && rowBound[index(r)] == null
 
+    /** Whether [r] is an unbound row inference made for itself, not a use's copy of a row the program wrote. */
+    fun rowIsInferred(r: RowVar?): Boolean = r != null && isMeta(r) && rowBound[index(r)] == null && !rowWritten[index(r)]
+
     /** Two effect row tails made one: what either stands for, both do. */
     fun joinTails(a: RowVar, b: RowVar) {
         if (a == b) return
@@ -220,6 +263,7 @@ class Store(private val registry: DeclarationRegistry) {
     // ---- unification -----------------------------------------------------------
 
     fun unify(a0: MezzeType, b0: MezzeType) {
+        steps++
         val a = prune(a0)
         val b = prune(b0)
         if (a === b) return
@@ -349,6 +393,11 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
+    /** Each pair of wide declared variants already unified, by identity. */
+    private val unified = java.util.IdentityHashMap<VariantType, java.util.IdentityHashMap<VariantType, Boolean>>()
+
+    private fun met(a: VariantType, b: VariantType): Boolean = unified[a]?.containsKey(b) == true
+
     private fun freshRowAt(lvl: Int, kind: Byte): RowVar = freshRow(kind).also { rowLevels[index(it)] = lvl }
 
     private fun unifyVariants(a0: VariantType, b0: VariantType) {
@@ -356,9 +405,13 @@ class Store(private val registry: DeclarationRegistry) {
         val b = variant(b0)
         if (a.identity != TypeIdentity.Anonymous && b.identity != TypeIdentity.Anonymous) {
             if (a.identity != b.identity && !sameDeclaration(a.identity, b.identity)) mismatch(a, b)
+            // Two types made equal stay equal: a wide declaration met again by the same two types has nothing left to do.
+            val wide = a.constructors.size >= WIDE
+            if (wide && met(a0, b0)) return
             if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) unify(a.typeArgs[i], b.typeArgs[i])
             // One declaration: its constructors are the same, whichever written row each side carries.
             for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) unify(x, y) }
+            if (wide) unified.getOrPut(a0) { java.util.IdentityHashMap() }[b0] = true
             return
         }
         var onlyA: LinkedHashMap<String, MezzeType?>? = null
@@ -441,65 +494,97 @@ class Store(private val registry: DeclarationRegistry) {
     // ---- generalisation --------------------------------------------------------
 
     /** Every unbound meta variable in [t0] deeper than the current level becomes generic. */
-    fun generalize(t0: MezzeType) {
+    fun generalize(t0: MezzeType) { walking { generalize(t0, it) } }
+
+    private fun generalize(t0: MezzeType, w: Walk) {
         val t = prune(t0)
+        if (t is VarType) {
+            if (t.variable.id < 0) { val k = -t.variable.id - 1; if (levels[k] > level) levels[k] = GENERIC }
+            return
+        }
+        if (t.isGround || w.done?.containsKey(t) == true) return
+        w.visits++
         when (t) {
-            IntType, FloatType, StringType, FracType, CharType, BytesType -> Unit
-            is VarType -> if (t.variable.id < 0) { val k = -t.variable.id - 1; if (levels[k] > level) levels[k] = GENERIC }
-            is RecordType -> { t.fields.values.forEach(::generalize); generalizeRow(t.rowVar) }
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> Unit
+            is RecordType -> { for (x in t.fields.values) generalize(x, w); generalizeRow(t.rowVar, w) }
             is VariantType -> {
-                t.constructors.values.forEach { if (it != null) generalize(it) }
-                t.typeArgs.forEach(::generalize); generalizeRow(t.rowVar)
+                for (x in t.constructors.values) if (x != null) generalize(x, w)
+                for (x in t.typeArgs) generalize(x, w)
+                generalizeRow(t.rowVar, w)
             }
-            is NewtypeType -> generalize(t.wrappedType)
-            is TypeApplication -> t.args.forEach(::generalize)
-            is FunctionType -> { generalize(t.paramType); generalize(t.returnType); t.effects?.let(::generalize) }
+            is NewtypeType -> generalize(t.wrappedType, w)
+            is TypeApplication -> for (x in t.args) generalize(x, w)
+            is FunctionType -> { generalize(t.paramType, w); generalize(t.returnType, w); t.effects?.let { generalize(it, w) } }
             is EffectRow -> {
-                t.effectInstances.forEach { i -> i.associatedTypes.values.forEach(::generalize) }
-                generalizeRow(t.rowVar)
+                for (i in t.effectInstances) for (x in i.associatedTypes.values) generalize(x, w)
+                generalizeRow(t.rowVar, w)
             }
         }
+        w.keep(t, t)
     }
 
-    private fun generalizeRow(r: RowVar?) {
+    private fun generalizeRow(r: RowVar?, w: Walk) {
         if (r == null || !isMeta(r)) return
         val k = index(r)
         val b = rowBound[k]
-        if (b != null) generalize(b) else if (rowLevels[k] > level) rowLevels[k] = GENERIC
+        if (b != null) generalize(b, w) else if (rowLevels[k] > level) rowLevels[k] = GENERIC
     }
 
     fun isGeneric(t: MezzeType): Boolean = t is VarType && t.variable.id < 0 && levels[-t.variable.id - 1] == GENERIC
 
     /** Whether [t0] mentions a variable that [generalize] made generic. */
-    fun mentionsGeneric(t0: MezzeType): Boolean {
-        val t = prune(t0)
-        if (t is VarType) return isGeneric(t)
-        if (t.isGround) return false
-        return resolveShallow(t).anyChild { mentionsGeneric(it) }
-    }
+    fun mentionsGeneric(t0: MezzeType): Boolean = mentions(t0, IS_GENERIC)
 
     /** Whether [t0] mentions a variable [generalize] would make generic, or has. */
-    fun mentionsDeeper(t0: MezzeType): Boolean {
-        val t = prune(t0)
-        if (t is VarType) return t.variable.id < 0 && levels[-t.variable.id - 1] > level
-        if (t.isGround) return false
-        return resolveShallow(t).anyChild { mentionsDeeper(it) }
-    }
+    fun mentionsDeeper(t0: MezzeType): Boolean = mentions(t0, IS_DEEPER)
 
     /** Whether [t0] mentions a variable the program wrote. */
-    fun mentionsWritten(t0: MezzeType): Boolean {
-        val t = prune(t0)
-        if (t is VarType) return t.variable.id >= 0
-        if (t.isGround) return false
-        return resolveShallow(t).anyChild { mentionsWritten(it) }
-    }
+    fun mentionsWritten(t0: MezzeType): Boolean = mentions(t0, IS_WRITTEN)
 
     /** Whether [t0] mentions any unbound meta variable. */
-    fun mentionsMeta(t0: MezzeType): Boolean {
+    fun mentionsMeta(t0: MezzeType): Boolean = mentions(t0, IS_META)
+
+    private fun mentions(t0: MezzeType, which: Int): Boolean {
         val t = prune(t0)
-        if (t is VarType) return t.variable.id < 0
+        if (t is VarType) return asked(t, which)
         if (t.isGround) return false
-        return resolveShallow(t).anyChild { mentionsMeta(it) }
+        return walking { mentions(t, which, it) }
+    }
+
+    private fun asked(t: VarType, which: Int): Boolean = when (which) {
+        IS_GENERIC -> isGeneric(t)
+        IS_DEEPER -> t.variable.id < 0 && levels[-t.variable.id - 1] > level
+        IS_WRITTEN -> t.variable.id >= 0
+        else -> t.variable.id < 0
+    }
+
+    private fun mentions(t0: MezzeType, which: Int, w: Walk): Boolean {
+        val t = prune(t0)
+        if (t is VarType) return asked(t, which)
+        // Only a subterm that mentions none is finished and remembered: one that does ends the walk.
+        if (t.isGround || w.done?.containsKey(t) == true) return false
+        w.visits++
+        if (resolveShallow(t).anyChild { mentions(it, which, w) }) return true
+        w.keep(t, t)
+        return false
+    }
+
+    /** Whether [t0] holds a record whose unnamed fields are still a row inference made for itself: one nothing has said the fields of. */
+    fun mentionsOpenRecord(t0: MezzeType): Boolean {
+        val t = prune(t0)
+        if (t is VarType || t.isGround) return false
+        return walking { mentionsOpenRecord(t, it) }
+    }
+
+    private fun mentionsOpenRecord(t0: MezzeType, w: Walk): Boolean {
+        val t = prune(t0)
+        if (t is VarType || t.isGround || w.done?.containsKey(t) == true) return false
+        w.visits++
+        val shallow = resolveShallow(t)
+        if (shallow is RecordType && rowIsInferred(shallow.rowVar)) return true
+        if (shallow.anyChild { mentionsOpenRecord(it, w) }) return true
+        w.keep(t, t)
+        return false
     }
 
     private fun resolveShallow(t: MezzeType): MezzeType = when (t) {
@@ -513,44 +598,53 @@ class Store(private val registry: DeclarationRegistry) {
      * variable the program wrote in it: a finished declaration's or an import's
      * type, used from outside.
      */
-    fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any> = HashMap()): MezzeType {
+    fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any> = HashMap()): MezzeType = walking { instantiate(t, all, map, it) }
+
+    private fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any>, w: Walk): MezzeType {
         val x = prune(t)
-        return when (x) {
-            IntType, FloatType, StringType, FracType, CharType, BytesType -> x
-            is VarType -> when {
+        when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType -> return x
+            is VarType -> return when {
                 x.variable.id < 0 -> if (levels[-x.variable.id - 1] == GENERIC) map.getOrPut(x.variable.id) { fresh() } as MezzeType else x
                 all -> map.getOrPut(x.variable.id) { fresh() } as MezzeType
                 else -> x
             }
+            is FunctionType -> if (x.isGround && x.abilityConstraints.isEmpty()) return x
+            is EffectRow -> Unit
+            is RecordType, is VariantType, is NewtypeType, is TypeApplication -> if (x.isGround) return x
+        }
+        w.done?.get(x)?.let { return it as MezzeType }
+        w.visits++
+        val copy: MezzeType = when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
             is RecordType -> {
-                if (x.isGround) return x
                 val r = record(x)
-                RecordType(r.fields.mapValues { (_, v) -> instantiate(v, all, map) }, instRow(r.rowVar, all, map, RECORD), r.identity, r.typeArgs.map { instantiate(it, all, map) })
+                RecordType(r.fields.mapValues { (_, v) -> instantiate(v, all, map, w) }, instRow(r.rowVar, all, map, RECORD), r.identity, r.typeArgs.map { instantiate(it, all, map, w) })
             }
             is VariantType -> {
-                if (x.isGround) return x
                 val r = variant(x)
-                VariantType(r.constructors.mapValues { (_, v) -> v?.let { instantiate(it, all, map) } }, instRow(r.rowVar, all, map, VARIANT),
-                    r.typeArgs.map { instantiate(it, all, map) }, r.identity, r.ascriptionWall)
+                VariantType(r.constructors.mapValues { (_, v) -> v?.let { instantiate(it, all, map, w) } }, instRow(r.rowVar, all, map, VARIANT),
+                    r.typeArgs.map { instantiate(it, all, map, w) }, r.identity, r.ascriptionWall)
             }
-            is NewtypeType -> if (x.isGround) x else x.copy(wrappedType = instantiate(x.wrappedType, all, map))
-            is TypeApplication -> if (x.isGround) x else TypeApplication(x.constructor, x.args.map { instantiate(it, all, map) }, x.identity)
+            is NewtypeType -> x.copy(wrappedType = instantiate(x.wrappedType, all, map, w))
+            is TypeApplication -> TypeApplication(x.constructor, x.args.map { instantiate(it, all, map, w) }, x.identity)
             is FunctionType -> {
-                if (x.isGround && x.abilityConstraints.isEmpty()) return x
-                FunctionType(instantiate(x.paramType, all, map), instantiate(x.returnType, all, map),
-                    x.effects?.let { instantiate(it, all, map) as EffectRow },
+                FunctionType(instantiate(x.paramType, all, map, w), instantiate(x.returnType, all, map, w),
+                    x.effects?.let { instantiate(it, all, map, w) as EffectRow },
                     x.abilityConstraints.map { c ->
-                        c.copy(typeArgs = c.typeArgs.map { instantiate(it, all, map) },
-                            associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> instantiate(v, all, map) })
+                        c.copy(typeArgs = c.typeArgs.map { instantiate(it, all, map, w) },
+                            associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> instantiate(v, all, map, w) })
                     })
             }
             is EffectRow -> {
                 val r = effects(x)
-                if (r.rowVar == null && r.effectInstances.isEmpty()) return r
-                r.copy(rowVar = instRow(r.rowVar, all, map, EFFECT),
-                    effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> instantiate(v, all, map) }) })
+                if (r.rowVar == null && r.effectInstances.isEmpty()) r
+                else r.copy(rowVar = instRow(r.rowVar, all, map, EFFECT),
+                    effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> instantiate(v, all, map, w) }) })
             }
         }
+        w.keep(x, copy)
+        return copy
     }
 
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
@@ -559,6 +653,137 @@ class Store(private val registry: DeclarationRegistry) {
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
+    }
+
+    // ---- sharing ---------------------------------------------------------------
+
+    /** Each type [shared] has built, by what it is made of. */
+    private val built = HashMap<Shape, MezzeType>()
+
+    /**
+     * [t] with every bound variable read through and each subterm built once: two
+     * subterms made of the same parts are one object. A generalised type is kept so —
+     * two copies of a scheme that unification made equal again would otherwise double
+     * whatever they are put into, at every binding that does it. A type whose tree is
+     * small is left as it is.
+     */
+    fun shared(t: MezzeType): MezzeType {
+        val x = prune(t)
+        if (x is VarType || x.isGround || weigh(x, LONG) >= 0) return t
+        return walking { w -> w.visits = LONG + 1; share(x, w).also { w.visits -= LONG + 1 } }
+    }
+
+    /** What is left of [budget] once [t0] is walked as a tree: negative when the tree is larger. */
+    private fun weigh(t0: MezzeType, budget: Int): Int {
+        val t = prune(t0)
+        if (t is VarType || t.isGround) return budget
+        var left = budget - 1
+        fun child(x: MezzeType) { if (left >= 0) left = weigh(x, left) }
+        fun row(r: RowVar?) { if (r != null && isMeta(r)) rowBound[index(r)]?.let(::child) }
+        when (t) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> Unit
+            is RecordType -> { t.fields.values.forEach(::child); t.typeArgs.forEach(::child); row(t.rowVar) }
+            is VariantType -> { for (x in t.constructors.values) if (x != null) child(x); t.typeArgs.forEach(::child); row(t.rowVar) }
+            is NewtypeType -> child(t.wrappedType)
+            is TypeApplication -> t.args.forEach(::child)
+            is FunctionType -> {
+                child(t.paramType); child(t.returnType); t.effects?.let(::child)
+                for (c in t.abilityConstraints) { c.typeArgs.forEach(::child); c.associatedTypeBindings.values.forEach(::child) }
+            }
+            is EffectRow -> { for (i in t.effectInstances) i.associatedTypes.values.forEach(::child); row(t.rowVar) }
+        }
+        return left
+    }
+
+    private fun share(t: MezzeType, w: Walk): MezzeType {
+        val x = prune(t)
+        if (x is VarType || x.isGround) return x
+        w.done?.get(x)?.let { return it as MezzeType }
+        w.visits++
+        val made: MezzeType = when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
+            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> share(v, w) }, r.rowVar, r.identity, r.typeArgs.map { share(it, w) }) }
+            is VariantType -> variant(x).let { r ->
+                VariantType(r.constructors.mapValues { (_, v) -> v?.let { share(it, w) } }, r.rowVar, r.typeArgs.map { share(it, w) }, r.identity, r.ascriptionWall) }
+            is NewtypeType -> x.copy(wrappedType = share(x.wrappedType, w))
+            is TypeApplication -> TypeApplication(x.constructor, x.args.map { share(it, w) }, x.identity)
+            is FunctionType -> FunctionType(share(x.paramType, w), share(x.returnType, w), x.effects?.let { share(it, w) as EffectRow }, x.abilityConstraints)
+            is EffectRow -> effects(x).let { r ->
+                if (r.effectInstances.isEmpty()) r
+                else r.copy(effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> share(v, w) }) })
+            }
+        }
+        // A row is told apart by more than its parts' order: it is kept as it was built.
+        val one = if (made is EffectRow) made else built.getOrPut(Shape(made)) { made }
+        w.keep(x, one)
+        return one
+    }
+
+    /**
+     * A type by what it is made of, exactly: its own names in their order, and its parts —
+     * each the same object, or the same variable. Stricter than the type's own equality,
+     * which leaves out the order of fields and how a record's alias was applied.
+     */
+    private class Shape(val type: MezzeType) {
+        private val hash = shallowHash(type)
+        override fun hashCode(): Int = hash
+        override fun equals(other: Any?): Boolean = other is Shape && hash == other.hash && shallowSame(type, other.type)
+
+        private companion object {
+            fun part(t: MezzeType?): Int = when (t) {
+                null -> 0
+                is VarType -> t.variable.hashCode()
+                else -> System.identityHashCode(t)
+            }
+
+            fun same(a: MezzeType?, b: MezzeType?): Boolean = a === b || (a is VarType && b is VarType && a.variable == b.variable)
+
+            fun same(a: List<MezzeType>, b: List<MezzeType>): Boolean {
+                if (a.size != b.size) return false
+                for (i in a.indices) if (!same(a[i], b[i])) return false
+                return true
+            }
+
+            fun same(a: Map<String, MezzeType?>, b: Map<String, MezzeType?>): Boolean {
+                if (a.size != b.size) return false
+                val x = a.entries.iterator()
+                val y = b.entries.iterator()
+                while (x.hasNext()) {
+                    val p = x.next(); val q = y.next()
+                    if (p.key != q.key || !same(p.value, q.value)) return false
+                }
+                return true
+            }
+
+            fun sameRow(a: EffectRow?, b: EffectRow?): Boolean =
+                a === b || (a != null && b != null && a.effectInstances.isEmpty() && b.effectInstances.isEmpty() && a == b && a.effects.toList() == b.effects.toList())
+
+            fun shallowHash(t: MezzeType): Int {
+                var h = t.javaClass.hashCode()
+                fun add(x: Int) { h = h * 31 + x }
+                when (t) {
+                    is RecordType -> { for ((k, v) in t.fields) { add(k.hashCode()); add(part(v)) }; add(t.rowVar.hashCode()); add(t.identity.hashCode()); for (a in t.typeArgs) add(part(a)) }
+                    is VariantType -> { for ((k, v) in t.constructors) { add(k.hashCode()); add(part(v)) }; add(t.rowVar.hashCode()); add(t.identity.hashCode()); for (a in t.typeArgs) add(part(a)) }
+                    is NewtypeType -> { add(t.name.hashCode()); add(part(t.wrappedType)) }
+                    is TypeApplication -> { add(t.constructor.hashCode()); for (a in t.args) add(part(a)) }
+                    is FunctionType -> { add(part(t.paramType)); add(part(t.returnType)); add(t.effects?.effects?.size ?: -1) }
+                    else -> Unit
+                }
+                return h
+            }
+
+            fun shallowSame(a: MezzeType, b: MezzeType): Boolean = when (a) {
+                is RecordType -> b is RecordType && a.rowVar == b.rowVar && a.identity == b.identity && same(a.fields, b.fields) && same(a.typeArgs, b.typeArgs)
+                is VariantType -> b is VariantType && a.rowVar == b.rowVar && a.identity == b.identity && a.ascriptionWall == b.ascriptionWall &&
+                    same(a.constructors, b.constructors) && same(a.typeArgs, b.typeArgs)
+                is NewtypeType -> b is NewtypeType && a.name == b.name && a.constructor == b.constructor && a.identity == b.identity && same(a.wrappedType, b.wrappedType)
+                is TypeApplication -> b is TypeApplication && a.constructor == b.constructor && a.identity == b.identity && same(a.args, b.args)
+                // Constraints are a scheme's own: two functions that carry any are two functions.
+                is FunctionType -> b is FunctionType && same(a.paramType, b.paramType) && same(a.returnType, b.returnType) && sameRow(a.effects, b.effects) &&
+                    a.abilityConstraints.isEmpty() && b.abilityConstraints.isEmpty()
+                else -> a === b
+            }
+        }
     }
 
     // ---- reading out -----------------------------------------------------------
@@ -585,59 +810,79 @@ class Store(private val registry: DeclarationRegistry) {
     /** [t] with every bound variable read through, the unbound ones left as they are. */
     fun resolve(t: MezzeType): MezzeType {
         val x = prune(t)
-        return when (x) {
+        return if (x is VarType || x.isGround) x else walking { resolve(x, it) }
+    }
+
+    private fun resolve(t: MezzeType, w: Walk): MezzeType {
+        val x = prune(t)
+        if (x is VarType || (x.isGround && x !is EffectRow)) return x
+        w.done?.get(x)?.let { return it as MezzeType }
+        w.visits++
+        val out: MezzeType = when (x) {
             IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
-            is RecordType -> if (x.isGround) x else record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> resolve(v) }, r.rowVar, r.identity, r.typeArgs.map(::resolve)) }
-            is VariantType -> if (x.isGround) x else variant(x).let { r ->
-                VariantType(r.constructors.mapValues { (_, v) -> v?.let(::resolve) }, r.rowVar, r.typeArgs.map(::resolve), r.identity, r.ascriptionWall) }
-            is NewtypeType -> if (x.isGround) x else x.copy(wrappedType = resolve(x.wrappedType))
-            is TypeApplication -> if (x.isGround) x else TypeApplication(x.constructor, x.args.map(::resolve), x.identity)
-            is FunctionType -> if (x.isGround) x else FunctionType(resolve(x.paramType), resolve(x.returnType), x.effects?.let { resolve(it) as EffectRow }, x.abilityConstraints)
+            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> resolve(v, w) }, r.rowVar, r.identity, r.typeArgs.map { resolve(it, w) }) }
+            is VariantType -> variant(x).let { r ->
+                VariantType(r.constructors.mapValues { (_, v) -> v?.let { resolve(it, w) } }, r.rowVar, r.typeArgs.map { resolve(it, w) }, r.identity, r.ascriptionWall) }
+            is NewtypeType -> x.copy(wrappedType = resolve(x.wrappedType, w))
+            is TypeApplication -> TypeApplication(x.constructor, x.args.map { resolve(it, w) }, x.identity)
+            is FunctionType -> FunctionType(resolve(x.paramType, w), resolve(x.returnType, w), x.effects?.let { resolve(it, w) as EffectRow }, x.abilityConstraints)
             is EffectRow -> effects(x).let { r ->
                 if (r.effectInstances.isEmpty()) r
-                else r.copy(effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> resolve(v) }) })
+                else r.copy(effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> resolve(v, w) }) })
             }
         }
+        w.keep(x, out)
+        return out
     }
 
     /** [t] as it stands when inference is done: every bound variable replaced, every unbound one named, inferred rows closed. */
-    fun zonk(t: MezzeType): MezzeType {
+    fun zonk(t: MezzeType): MezzeType = walking { zonk(t, it) }
+
+    private fun zonk(t: MezzeType, w: Walk): MezzeType {
         val x = prune(t)
-        return when (x) {
-            IntType, FloatType, StringType, FracType, CharType, BytesType -> x
-            is VarType -> if (x.variable.id < 0) nameOf(x) else { written += x.variable.name; x }
+        when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType -> return x
+            is VarType -> return if (x.variable.id < 0) nameOf(x) else { written += x.variable.name; x }
+            is EffectRow -> Unit
+            is RecordType, is VariantType, is NewtypeType, is TypeApplication, is FunctionType -> if (x.isGround) return x
+        }
+        w.done?.get(x)?.let { return it as MezzeType }
+        w.visits++
+        val out: MezzeType = when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
             is RecordType -> {
-                if (x.isGround) return x
                 val r = record(x)
                 var same = r === x
                 val fields = LinkedHashMap<String, MezzeType>(r.fields.size * 2)
-                for ((k, v) in r.fields) { val z = zonk(v); if (z !== v) same = false; fields[k] = z }
+                for ((k, v) in r.fields) { val z = zonk(v, w); if (z !== v) same = false; fields[k] = z }
                 val tail = zonkRow(r.rowVar)
-                if (same && tail == r.rowVar) x else RecordType(fields, tail, r.identity, r.typeArgs.map(::zonk))
+                if (same && tail == r.rowVar) x else RecordType(fields, tail, r.identity, r.typeArgs.map { zonk(it, w) })
             }
             is VariantType -> {
-                if (x.isGround) return x
                 val r = variant(x)
-                VariantType(r.constructors.mapValues { (_, v) -> v?.let(::zonk) }, zonkRow(r.rowVar), r.typeArgs.map(::zonk), r.identity, r.ascriptionWall)
+                VariantType(r.constructors.mapValues { (_, v) -> v?.let { zonk(it, w) } }, zonkRow(r.rowVar), r.typeArgs.map { zonk(it, w) }, r.identity, r.ascriptionWall)
             }
-            is NewtypeType -> if (x.isGround) x else x.copy(wrappedType = zonk(x.wrappedType))
-            is TypeApplication -> if (x.isGround) x else TypeApplication(x.constructor, x.args.map(::zonk), x.identity)
+            is NewtypeType -> x.copy(wrappedType = zonk(x.wrappedType, w))
+            is TypeApplication -> TypeApplication(x.constructor, x.args.map { zonk(it, w) }, x.identity)
             is FunctionType -> {
-                if (x.isGround) return x
-                FunctionType(zonk(x.paramType), zonk(x.returnType), x.effects?.let { zonkEffects(it) },
+                FunctionType(zonk(x.paramType, w), zonk(x.returnType, w), x.effects?.let { zonkEffects(it, w) },
                     x.abilityConstraints.map { c ->
-                        c.copy(typeArgs = c.typeArgs.map(::zonk), associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> zonk(v) })
+                        c.copy(typeArgs = c.typeArgs.map { zonk(it, w) }, associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> zonk(v, w) })
                     })
             }
-            is EffectRow -> zonkEffects(x) ?: EffectRow(emptySet())
+            is EffectRow -> zonkEffects(x, w) ?: EffectRow(emptySet())
         }
+        w.keep(x, out)
+        return out
     }
 
     /** A function's row read out: null when it is closed and empty and nothing marks it. */
-    fun zonkEffects(e: EffectRow): EffectRow? {
+    fun zonkEffects(e: EffectRow): EffectRow? = walking { zonkEffects(e, it) }
+
+    private fun zonkEffects(e: EffectRow, w: Walk): EffectRow? {
         val r0 = effects(e)
         val r = if (r0.effectInstances.isEmpty()) r0
-            else r0.copy(effectInstances = r0.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> zonk(v) }) })
+            else r0.copy(effectInstances = r0.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> zonk(v, w) }) })
         val tail = r.rowVar
         // A use's copy of a declaration's written row that nothing bound is written as that row: the current core does not copy it.
         if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { rowOrigin[index(tail)] ?: RowVar.userOpen() })
@@ -664,5 +909,16 @@ class Store(private val registry: DeclarationRegistry) {
         const val RECORD: Byte = 0
         const val VARIANT: Byte = 1
         const val EFFECT: Byte = 2
+
+        /** The constructor count from which a pair of declared variants is remembered once unified. */
+        const val WIDE = 16
+
+        /** The visits after which a walk remembers the nodes it finishes. */
+        const val LONG = 48
+
+        private const val IS_GENERIC = 0
+        private const val IS_DEEPER = 1
+        private const val IS_WRITTEN = 2
+        private const val IS_META = 3
     }
 }

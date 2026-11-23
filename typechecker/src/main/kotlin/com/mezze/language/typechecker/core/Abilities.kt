@@ -220,7 +220,12 @@ class Abilities(
         var waitingMap: HashMap<TypeVar, MezzeType>? = null
         val heads = arrayOfNulls<MezzeType>(o.args.size)
         for (i in o.args.indices) heads[i] = s.prune(o.args[i])
-        for (impl in impls(o.ability)) {
+        val index = indexOf(o.ability)
+        // Nothing is known of any argument: which of them the impls wait on is the same every time.
+        val blind = index.all.size >= INDEXED && blind(heads)
+        if (blind && index.blind >= 0) { s.watch(heads[index.blind] as VarType, Retry(o)); return }
+        for (impl in if (blind) index.all else candidates(index, heads)) {
+            s.step()
             // A primitive against a different primitive never matches: most impls of an operator are told apart here.
             var ok = true
             for (i in heads.indices) { val p = impl.patterns[i]; val h = heads[i]!!; if (p !== h && p.isGround && p !is TypeApplication && h.isPrimitive()) { ok = false; break } }
@@ -237,6 +242,7 @@ class Abilities(
         if (wait != null && waiting == 1 && matches == 0 && !strict && o.args.size > 1 &&
             o.args.any { !s.isUnbound(s.prune(it)) } && o.args.all { val p = s.prune(it); s.isUnbound(p) || !s.mentionsMeta(p) }
         ) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
+        if (blind && index.blind == Index.UNASKED) index.blind = if (wait == null) Index.UNSETTLED else heads.indexOfFirst { it === wait }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) throw Unsupported("an ability asked of a function")
@@ -259,6 +265,98 @@ class Abilities(
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
         for ((k, v) in o.assoc) impl.assoc[k]?.let { s.unify(v, inst(it)) }
         for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap())
+    }
+
+    /**
+     * An ability's impls by what a type must be for each pattern to fit it: an obligation
+     * with an argument known is tried against the few impls that argument could match,
+     * not against every impl of the ability.
+     */
+    private class Index(val all: List<ImplDef>, params: Int) {
+        /** Per parameter: the impls whose pattern there fits any type, and the others under each key of the types they fit. */
+        val any = Array(params) { ArrayList<Int>() }
+        val by = Array(params) { HashMap<Any, ArrayList<Int>>() }
+
+        /** With no argument known: the argument waited on, or that this has not been asked, or is not settled by waiting. */
+        var blind = UNASKED
+
+        companion object {
+            const val UNASKED = -2
+            const val UNSETTLED = -1
+            val RECORD = Any()
+            val FUNCTION = Any()
+        }
+    }
+
+    private val indexes = java.util.IdentityHashMap<AbilityDef, Index>()
+
+    private fun indexOf(a: AbilityDef): Index = indexes.getOrPut(a) {
+        val all = impls(a)
+        Index(all, a.params.size).also { ix ->
+            if (all.size >= INDEXED) for ((n, impl) in all.withIndex()) for (i in impl.patterns.indices) {
+                var keyed = false
+                patternKeys(impl.patterns[i]) { k -> keyed = true; ix.by[i].getOrPut(k) { ArrayList() }.add(n) }
+                if (!keyed) ix.any[i].add(n)
+            }
+        }
+    }
+
+    /** Each key a type [p] fits has, as [match] decides fitting; none when [p] may fit a type of any key. */
+    private inline fun patternKeys(p: MezzeType, key: (Any) -> Unit) {
+        when (p) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType -> key(p)
+            is TypeApplication -> { key(p.constructor); (p.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
+            is NewtypeType -> { key(p.name); (p.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
+            is RecordType -> if (p.identity == TypeIdentity.Anonymous) key(Index.RECORD) else nominalKeys(p.identity, key)
+            is VariantType -> if (p.identity != TypeIdentity.Anonymous) nominalKeys(p.identity, key)
+            is FunctionType -> key(Index.FUNCTION)
+            is VarType, is EffectRow -> Unit
+        }
+    }
+
+    private inline fun nominalKeys(identity: TypeIdentity, key: (Any) -> Unit) {
+        identity.displayNameOrNull()?.let { key(it) }
+        if (identity is TypeIdentity.Declared) key(identity.hash)
+    }
+
+    /** Each key the known type [x] has: an impl's pattern fits it only if the pattern has one of them, or fits any type. */
+    private inline fun typeKeys(x: MezzeType, key: (Any) -> Unit) {
+        when (x) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType -> key(x)
+            is TypeApplication -> { key(x.constructor); (x.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
+            is NewtypeType -> { key(x.name); (x.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
+            is RecordType -> { key(Index.RECORD); nominalKeys(x.identity, key) }
+            is VariantType -> nominalKeys(x.identity, key)
+            is FunctionType -> key(Index.FUNCTION)
+            is VarType, is EffectRow -> Unit
+        }
+    }
+
+    private fun blind(heads: Array<MezzeType?>): Boolean {
+        for (i in heads.indices) {
+            val h = heads[i]!!
+            if (!s.isUnbound(h)) return false
+            for (j in 0 until i) if ((heads[j] as VarType).variable.id == (h as VarType).variable.id) return false
+        }
+        return true
+    }
+
+    /** The impls that could match [heads], in the order all of them are tried in: every impl left out fails on the argument chosen. */
+    private fun candidates(index: Index, heads: Array<MezzeType?>): List<ImplDef> {
+        if (index.all.size < INDEXED) return index.all
+        var best = -1
+        var least = index.all.size
+        for (i in heads.indices) {
+            val h = heads[i]!!
+            if (s.isUnbound(h)) continue
+            var n = index.any[i].size
+            typeKeys(h) { k -> n += index.by[i][k]?.size ?: 0 }
+            if (n < least) { least = n; best = i }
+        }
+        if (best < 0) return index.all
+        val picked = java.util.TreeSet<Int>(index.any[best])
+        typeKeys(heads[best]!!) { k -> index.by[best][k]?.let(picked::addAll) }
+        return picked.map { index.all[it] }
     }
 
     /** Whether [type] has [ability] by its structure alone, with no impl written: the rule the current core derives by. */
@@ -371,6 +469,9 @@ class Abilities(
         }
     }
 }
+
+/** The impls from which an ability's are looked up by their patterns' heads rather than tried in turn. */
+private const val INDEXED = 8
 
 private fun MezzeType.isPrimitive(): Boolean = when (this) {
     IntType, FloatType, StringType, FracType, CharType, BytesType -> true

@@ -48,7 +48,22 @@ class Checker(internal val input: CoreInput) {
     internal val config = constraintConversionConfigFor(registry)
     internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
 
-    internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null)
+    internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null) {
+        /** A parameter nothing said the type of: the current core's generator has only a type variable for it, whatever its uses decide. */
+        var bare = false
+
+        /** The lambdas around where it was bound; how often it was named, and how often for a field read off it by its own lambda. */
+        var depth = 0
+        var uses = 0
+        var reads = 0
+
+        /** It was the source of a spread: the current core has rules of its own for a use after that. */
+        var spread = false
+    }
+
+    /** The lambdas around the expression being typed, and the block `let`s whose value it lies in. */
+    private var lambdas = 0
+    private var letValues = 0
 
     internal class Env(private val names: Map<String, Local>, private val parent: Env?) {
         fun lookup(name: String): Local? = names[name] ?: parent?.lookup(name)
@@ -212,7 +227,7 @@ class Checker(internal val input: CoreInput) {
         val resolve = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build-init") {
             Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf)
         }
-        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") { resolve.module() }
+        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") { resolve.module() }.also { CoreSwitch.counted(s.steps) }
     }
 
     // ---- declarations ----------------------------------------------------------
@@ -264,6 +279,7 @@ class Checker(internal val input: CoreInput) {
             if (t.annotated) t.scheme = t.type
             else if (generalizes(t.decl.value, t.type)) {
                 s.generalize(t.type)
+                t.type = s.shared(t.type)
                 t.scheme = withConstraints(t.type, members.size)
             } else t.scheme = t.type
             t.done = true
@@ -572,9 +588,15 @@ class Checker(internal val input: CoreInput) {
                 references(e.body, if (params.isEmpty()) bound else bound + params, use)
             }
             is ParsedDo -> {
+                // One set for the block, each `let` adding its names: what was walked before a name was added has no further use for the set.
                 var scope = bound
+                var own: HashSet<String>? = null
                 for (st in e.statements) when (st) {
-                    is ParsedStatement.Let -> { references(st.value, scope, use); scope = scope + st.pattern.extractBindings() }
+                    is ParsedStatement.Let -> {
+                        references(st.value, scope, use)
+                        val names = st.pattern.extractBindings()
+                        if (names.isNotEmpty()) (own ?: HashSet(bound).also { own = it; scope = it }).addAll(names)
+                    }
                     is ParsedStatement.Expr -> references(st.expr, scope, use)
                 }
                 references(e.result, scope, use)
@@ -690,6 +712,8 @@ class Checker(internal val input: CoreInput) {
         used(if (q == null) name else "${q.segments.joinToString("::")}::$name")
         if (q == null) {
             env.lookup(name)?.let { l ->
+                if (l.spread) throw Unsupported("a parameter used again after it is spread")
+                l.uses++
                 l.self?.used = true
                 return variable(name, null, e.loc, if (l.poly) use(l.type, all = false, quirk = false) else l.type)
             }
@@ -802,8 +826,12 @@ class Checker(internal val input: CoreInput) {
         }
         val scope = LinkedHashMap<String, Local>()
         val fields = LinkedHashMap<String, MezzeType>()
+        val untyped = e.params is ParsedLambdaParams.Untyped
         for (p in params) {
-            if (scope.put(p.name, Local(p.solved, false)) != null) throw TypeError("duplicate", "a parameter named twice")
+            val local = Local(p.solved, false)
+            local.bare = untyped && expFields?.get(p.name) == null
+            local.depth = lambdas + 1
+            if (scope.put(p.name, local) != null) throw TypeError("duplicate", "a parameter named twice")
             fields[p.name] = p.solved
         }
         val outer = ambient
@@ -817,7 +845,8 @@ class Checker(internal val input: CoreInput) {
         ambient = mine
         tail = true
         val since = useCount
-        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        lambdas++
+        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { lambdas--; ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
         for (p in params) reportUnused(p.name, since, e.loc)
         var open = mine.tail
         if (open != null) {
@@ -908,6 +937,9 @@ class Checker(internal val input: CoreInput) {
             }
         }
         s.drain()
+        // A function that hands back its parameter's unnamed fields, called before anything says what they are: the
+        // current core keeps that row on the call's type, and closes it where this core would carry it on.
+        if (ft is FunctionType && s.mentionsOpenRecord(ret)) throw Unsupported("a record's unnamed fields handed back by a call before its argument says what they are")
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
     }
 
@@ -1106,6 +1138,7 @@ class Checker(internal val input: CoreInput) {
         tail = false
         val recv = infer(r, env, null)
         tail = wasTail
+        if (r is ParsedIdentifier && r.qualifier == null) env.lookup(r.localName)?.let { l -> if (l.depth == lambdas) l.reads++ }
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
         notARecord(recv.ty)
@@ -1121,6 +1154,7 @@ class Checker(internal val input: CoreInput) {
         val entries = ArrayList<DEntry>(e.entries.size)
         val explicit = LinkedHashMap<String, MezzeType>()
         var spreads = false
+        var bareSource: Local? = null
         for (entry in e.entries) when (entry) {
             is ParsedRecordEntry.Field -> {
                 val v = entry.value
@@ -1132,6 +1166,9 @@ class Checker(internal val input: CoreInput) {
                 if (spreads) throw TypeError("spread", "two spreads in one record")
                 spreads = true
                 entries += DSpread(infer(entry.expr, env, null), entry.loc)
+                var from = entry.expr
+                while (from is ParsedParens) from = from.expr
+                bareSource = (from as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.let { env.lookup(it.localName) }?.takeIf { it.bare && it.depth == lambdas }
             }
         }
         tail = wasTail
@@ -1145,6 +1182,17 @@ class Checker(internal val input: CoreInput) {
             is DSpread -> {
                 var base = s.prune(en.expr.ty)
                 if (base is TypeApplication) base = s.expand(base) ?: base
+                // A parameter whose fields only its uses name, and that its lambda has so far only read fields off: the
+                // result is the parameter's own type, and each field written over is one more read, at the new value's type.
+                // Spread with no field read, used any other way before or after, or spread in a `let`'s value — which the
+                // current core closes there — it has rules of its own for.
+                val source = bareSource
+                if (letValues == 0 && source != null && source.reads >= 1 && source.uses == source.reads + 1 && base is RecordType && s.rowIsInferred(s.record(base).rowVar)) {
+                    for ((k, v) in explicit) s.unify(en.expr.ty, RecordType(mapOf(k to v), s.freshRow()))
+                    s.drain()
+                    source.spread = true
+                    return DRecord(entries, e.loc, en.expr.ty).also { it.open = true }
+                }
                 if (s.isUnbound(base)) throw Unsupported("a spread of a record whose type is not known yet")
                 val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record")
                 if (r.rowVar != null) throw Unsupported("a spread of an open record")
@@ -1183,7 +1231,7 @@ class Checker(internal val input: CoreInput) {
     private fun variant(e: ParsedVariantConstruct, env: Env): D {
         if (e.value == null && e.constructor == BuiltinTypes.TRUE) return DLit(TypedBoolLit(true, PrimitiveTypes.BOOL_TYPE, e.loc))
         if (e.value == null && e.constructor == BuiltinTypes.FALSE) return DLit(TypedBoolLit(false, PrimitiveTypes.BOOL_TYPE, e.loc))
-        if (registry.typeDeclarations.values.any { (it.definition as? ParsedNewtypeDef)?.constructor == e.constructor }) {
+        if (e.constructor in newtypeConstructors) {
             throw TypeError("not-a-newtype", "newtype '${e.constructor}' built as a variant")
         }
         if (e.value == null && (registry.lookupAbility(e.constructor) != null || registry.lookupEffect(e.constructor) != null ||
@@ -1200,11 +1248,41 @@ class Checker(internal val input: CoreInput) {
         return DVariant(e.constructor, d, e.loc, type)
     }
 
+    private val newtypeConstructors: Set<String> by lazy {
+        registry.typeDeclarations.values.mapNotNullTo(HashSet()) { (it.definition as? ParsedNewtypeDef)?.constructor }
+    }
+
+    /** A declared variant with no parameters, as every use of a constructor of it has it: one type, and each constructor's payload once asked for. */
+    private class Plain(val type: MezzeType, val app: TypeApplication, val body: VariantType, val data: Map<String, ParsedTypeAnnotation?>?) {
+        val payloads = HashMap<String, MezzeType?>()
+    }
+
+    private val plain = java.util.IdentityHashMap<ParsedTypeDecl, Plain>()
+
     /** The declared type [constructor] belongs to, its parameters fresh, and that constructor's payload; [given] says whether the use has one. */
     private fun declaredVariant(constructor: String, given: Boolean): Triple<MezzeType, MezzeType?, Boolean> {
         val declaring = registry.variantConstructorIndex[constructor].orEmpty()
         if (declaring.isEmpty()) throw Unsupported("a constructor no type declares")
         val decl = declaring.singleOrNull()?.first ?: throw Unsupported("a constructor several types declare")
+        // Nothing in a declaration with no parameters differs from one use to the next: it is converted and opened once, not once per constructor met.
+        val known = if (decl.typeParams.isNotEmpty()) null else plain[decl] ?: run {
+            val written = TypeAnnotationConverter.convertWith(ParsedNamedType(decl.name, decl.loc), config, HashMap())
+            if (!written.isGround) return@run null
+            val app = TypeApplication(decl.name, emptyList(), com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
+            val body = s.expand(app) as? VariantType ?: throw Unsupported("a variant that does not expand")
+            val data = (decl.definition as? ParsedVariantDef)?.let { def -> HashMap<String, ParsedTypeAnnotation?>().also { m -> for (c in def.constructors) m.putIfAbsent(c.name, c.dataType) } }
+            Plain(written, app, body, data).also { plain[decl] = it }
+        }
+        if (known != null) {
+            if (constructor !in known.body.constructors) throw Unsupported("a constructor its declared type does not list")
+            if (known.payloads.containsKey(constructor)) return known.payloads[constructor].let { Triple(known.type, it, it != null) }
+            val data = known.data?.get(constructor)
+            val own = HashMap<String, TypeVar>()
+            val payload = if (data == null) known.body.constructors[constructor] else folded(TypeAnnotationConverter.convertWith(data, config, own), known.app.identity, decl.name)
+            // A payload that writes a variable the declaration does not take has that variable anew at each use.
+            if (own.isEmpty()) known.payloads[constructor] = payload
+            return Triple(known.type, payload, payload != null)
+        }
         val named: ParsedTypeAnnotation = if (decl.typeParams.isEmpty()) ParsedNamedType(decl.name, decl.loc)
             else ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc)
         val vars = HashMap<String, TypeVar>()
@@ -1369,7 +1447,9 @@ class Checker(internal val input: CoreInput) {
         val wasTail = tail
         val since = useCount
         val lets = ArrayList<Pair<String, Loc>>()
-        var scope = env
+        // The block's own names, each added once its value is typed: one scope for the block, not one per statement.
+        val frame = HashMap<String, Local>()
+        val scope = Env(frame, env)
         val statements = ArrayList<DStmt>(e.statements.size)
         val wasInResult = inResult
         for (st in e.statements) {
@@ -1382,14 +1462,15 @@ class Checker(internal val input: CoreInput) {
                         val ann = st.typeAnnotation?.let { convert(it) }
                         if (ann != null) requireFirstOrder(ann)
                         val mark = ambient?.log?.size ?: 0
-                        val value = infer(st.value, scope, ann)
+                        letValues++
+                        val value = try { infer(st.value, scope, ann) } finally { letValues-- }
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
                         if (ann != null) checkAgainst(value.ty, ann)
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
                         s.drain()
                         for (n in bound.keys) if (scope.lookup(n) != null) throw Unsupported("a let that rebinds a local name")
-                        scope = scope.with(bound.mapValues { Local(it.value, false) })
+                        for ((n, t) in bound) frame[n] = Local(t, false)
                         statements += DDestructure(shape, ann, value, st.loc)
                         val where = HashMap<String, Loc>()
                         bindingLocs(shape, where)
@@ -1416,7 +1497,8 @@ class Checker(internal val input: CoreInput) {
                     }
                     val opened = abilities.open.size
                     val mark = ambient?.log?.size ?: 0
-                    val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
+                    letValues++
+                    val value = try { infer(st.value, inner, ann) } finally { letValues--; s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
                     ambient?.let { a ->
                         if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
                     }
@@ -1431,6 +1513,7 @@ class Checker(internal val input: CoreInput) {
                             throw Unsupported("a local function with ability constraints")
                         }
                         s.generalize(ty)
+                        ty = s.shared(ty)
                         poly = true
                         // A variable the function's own parameters write is that function's: each use has its own.
                         val own = writtenBefore?.let { before -> annotationVars.filterKeys { it !in before } }.orEmpty()
@@ -1441,7 +1524,7 @@ class Checker(internal val input: CoreInput) {
                             val general = com.mezze.language.typechecker.solving.substituteTypeVars(s.resolve(ty), copies)
                             s.generalize(general)
                             for (n in own.keys) annotationVars.remove(n)
-                            scope = scope.with(mapOf(name to Local(general, true)))
+                            frame[name] = Local(general, true)
                             // The binding's type is written over variables of its own, named as the function wrote them.
                             val bound = com.mezze.language.typechecker.solving.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                             statements += DLet(name, ann, value, isLambda, bound, st.loc)
@@ -1449,7 +1532,7 @@ class Checker(internal val input: CoreInput) {
                             continue
                         }
                     }
-                    if (!discarded) scope = scope.with(mapOf(name to Local(ty, poly)))
+                    if (!discarded) frame[name] = Local(ty, poly)
                     statements += DLet(name, ann, value, isLambda, ty, st.loc)
                     lets += name to st.pattern.loc
                 }

@@ -26,9 +26,12 @@ object CoreSwitch {
     }
 
     /** One module's outcome, as [watching] hands it over: how it went, and each difference found. */
-    class Outcome(val path: String?, val fallback: String?, val differences: List<Difference>)
+    class Outcome(val path: String?, val fallback: String?, val differences: List<Difference>, val steps: Long = 0)
 
-    private class Watch(val mode: Mode, val seen: (Outcome) -> Unit)
+    private class Watch(val mode: Mode, val seen: (Outcome) -> Unit) { var steps = 0L }
+
+    /** The new core took [steps] unifications and node visits over a module it checked: handed over with that module's outcome. */
+    fun counted(steps: Long) { watch.get()?.let { it.steps += steps } }
     private val watch = ThreadLocal<Watch?>()
 
     val mode: Mode get() = watch.get()?.mode ?: asked
@@ -49,7 +52,7 @@ object CoreSwitch {
     }
 
     private fun tell(path: String?, fallback: String?, differences: List<Difference> = emptyList()) {
-        watch.get()?.seen?.invoke(Outcome(path, fallback, differences))
+        watch.get()?.let { w -> val steps = w.steps; w.steps = 0; w.seen(Outcome(path, fallback, differences, steps)) }
     }
     private val dumpDir: String? = System.getenv("MEZZE_CORE_DUMP")
     private val verbose: Boolean = System.getenv("MEZZE_CORE_VERBOSE") != null
