@@ -3597,6 +3597,42 @@ class LspFeaturesTest {
 
     // ===== Helpers =====================================================
 
+    // ===== Diagnostics of a failed import ================================
+
+    @Test
+    fun `a failed import is one diagnostic at the use, and the imported module's own stay in its file`() {
+        val ws = mkProject(
+            "app.mz" to "use util\nlet main = {} -> util::twice { n = 1 }\n",
+            "util.mz" to "pub let twice = { n: Int } -> nope\n",
+        )
+        openProject(ws)
+        val appUri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(appUri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(appUri, 10_000) { p -> p.diagnostics.any { it.code?.left == "M0804" } }
+            ?.diagnostics ?: emptyList()
+        val failed = diags.filter { it.code?.left == "M0804" }
+        assertEquals(listOf("Module 'util' has errors"), failed.map { it.message.lines().first() }, "one line for the failed import: ${diags.map { it.message }}")
+        assertEquals(0, failed.single().range.start.line, "at its `use`")
+        assertTrue(diags.none { "nope" in it.message }, "util's own error is util's, not app's: ${diags.map { it.message }}")
+    }
+
+    @Test
+    fun `an import cycle lands on the use in the open file`() {
+        val ws = mkProject(
+            "app.mz" to "let main = {} -> {}\n",
+            "a.mz" to "## a\nuse b\npub let f = { n: Int } -> n\n",
+            "b.mz" to "use a\npub let g = { n: Int } -> n\n",
+        )
+        openProject(ws)
+        val aUri = ws.resolve("src/a.mz").toUri().toString()
+        openFile(aUri, ws.resolve("src/a.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(aUri, 10_000) { p -> p.diagnostics.any { it.code?.left == "M0802" } }
+            ?.diagnostics ?: emptyList()
+        val cycle = diags.filter { it.code?.left == "M0802" }
+        assertEquals(listOf("Circular dependency detected: a -> b -> a"), cycle.map { it.message.lines().first() }, "${diags.map { it.message }}")
+        assertEquals(1, cycle.single().range.start.line, "at a's `use b`")
+    }
+
     private fun mkProject(vararg files: Pair<String, String>): Path {
         val ws = tempDir.resolve("ws").also { it.toFile().mkdirs() }
         ws.resolve("Mezze.toml").toFile().writeText("""

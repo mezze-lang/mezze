@@ -753,8 +753,15 @@ class MezzeTextDocumentService(
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> {
                     // Route through createDiagnosticFromRecoveryError so
                     // errorType + metadata reach the client (see #313).
+                    // Each diagnostic lands on the file it is in: this module's own
+                    // here, and one an import reported only where it points into
+                    // this file (an import cycle's `use`s) — the rest belong to the
+                    // files that have them, and this one has the line at its `use`.
                     result.errors.forEach { error ->
-                        diagnostics.add(createDiagnosticFromRecoveryError(error))
+                        if (error.origin == null) diagnostics.add(createDiagnosticFromRecoveryError(error))
+                        else (listOfNotNull(error.loc) + error.related).filter { isThisFile(it.file, filePath) }.forEach { at ->
+                            diagnostics.add(createDiagnosticFromRecoveryError(error.copy(loc = at, related = emptyList())))
+                        }
                     }
                     // Even on Failure, the typechecker may emit a partial
                     // typedModule for the decls that DID solve. Hand it to
@@ -925,6 +932,13 @@ class MezzeTextDocumentService(
      * "availableFields" / "field" let editors offer typo fixes without
      * re-deriving them from the message text. (#313 step 7.)
      */
+    /** Whether [file], as a diagnostic names it, is the document at [path]. */
+    private fun isThisFile(file: String, path: java.nio.file.Path?): Boolean = path != null && try {
+        Paths.get(file).toAbsolutePath().normalize() == path.toAbsolutePath().normalize()
+    } catch (_: Exception) {
+        false
+    }
+
     private fun createDiagnosticFromRecoveryError(error: TypeChecker.TypeCheckError): Diagnostic {
         // Route through the shared JsonDiagnosticFormatter so the editor squiggle
         // is derived exactly like `mez check --json`. Code-action payload
