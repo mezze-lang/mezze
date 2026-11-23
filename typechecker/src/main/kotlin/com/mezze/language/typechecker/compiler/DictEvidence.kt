@@ -828,6 +828,15 @@ internal fun TypedASTCompiler.implOpLambdaForHash(opHash: Hash): TypedLambda? {
     return impl.operations[opName] as? TypedLambda
 }
 
+/** Each operation hash's first entry in [index], in its iteration order — what a
+ *  scan of the flattened index finds first. The compiler's index is complete once
+ *  its `init` has run and never changes after, so this is built once, on first use. */
+internal fun firstOpByHash(index: Map<String, List<TypedASTCompiler.AbilityOp>>): Map<Hash, TypedASTCompiler.AbilityOp> {
+    val m = HashMap<Hash, TypedASTCompiler.AbilityOp>()
+    for (ops in index.values) for (op in ops) m.putIfAbsent(op.opHash, op)
+    return m
+}
+
 internal fun TypedASTCompiler.bindImplVarsForOp(opHash: Hash, types: List<MezzeType>): Map<String, MezzeType> {
     val op = abilityOpByHash[opHash] ?: return emptyMap()
     val pattern = op.targetTypes.lastOrNull() ?: return emptyMap()

@@ -168,15 +168,7 @@ class TypedASTCompiler(
     internal val declaredDictMethodsForHash = mutableMapOf<Hash, Set<String>>()
     internal val abilityOpIndex = mutableMapOf<String, MutableList<AbilityOp>>()
 
-    /** Each operation hash's first entry in [abilityOpIndex], in its iteration order —
-     *  what a scan of the flattened index finds first. The index is complete once
-     *  `init` has run and never changes after, so this is built on first use. */
-    internal val abilityOpByHash: Map<Hash, AbilityOp> by lazy(LazyThreadSafetyMode.NONE) {
-        val m = HashMap<Hash, AbilityOp>()
-        for (ops in abilityOpIndex.values) for (op in ops) m.putIfAbsent(op.opHash, op)
-        m
-    }
-
+    internal val abilityOpByHash: Map<Hash, AbilityOp> by lazy(LazyThreadSafetyMode.NONE) { firstOpByHash(abilityOpIndex) }
     /** Extracted lambda functions */
     private val extractedFunctions = mutableListOf<FunctionIR>()
 
@@ -521,7 +513,6 @@ class TypedASTCompiler(
         val functions = mutableListOf<FunctionIR>()
         val compiledHashes = mutableSetOf<Hash>()
 
-        val tDecls = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
         // Compile entry module declarations
         for (decl in module.decls) {
             if (decl is TypedLetDecl && decl.hash !in stdlibHashes) {
@@ -544,8 +535,6 @@ class TypedASTCompiler(
             }
         }
 
-        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-decls", tDecls)
-        val tRest = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
         // Compile performer declarations from entry module + imports
         val allPerformers = module.performerDecls + additionalPerformers
         for (pd in allPerformers) {
@@ -620,8 +609,6 @@ class TypedASTCompiler(
         // bodies share a hash, so the duplicate rows are semantically the
         // same function, just compiled more than once.
         functions.addAll(extractedFunctions)
-        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-ops-specs", tRest)
-        val tPasses = if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.begin() else 0L
 
         DebugLogger.debug(DebugLogger.Category.Compiler) {
             val t = census.total()
@@ -773,7 +760,6 @@ class TypedASTCompiler(
             com.mezze.language.truffleir.DeadLetEliminator.eliminate(canonicalizedMap)
             else canonicalizedMap
         val final = deduped.map { cleanedMap[it.hash] ?: it }
-        if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.PhaseTiming.end(null, "lc-passes", tPasses)
 
         // Rule 1 — `comptime` applied, never referenced. Decided here rather than
         // during expression lowering because only the lowered form distinguishes
