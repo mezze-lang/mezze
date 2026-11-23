@@ -108,11 +108,15 @@ object ParallelModuleChecker {
                 // other, and stay with the entry's pass.
                 for ((path, count) in waitingOn) if (count == 0) start(path)
             }
-            // The entry's pass loads each module it imports, tree and all: this thread
-            // would only wait for the workers, so it reads those trees meanwhile.
-            for (path in entryImports) {
-                try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
+            // The entry's pass loads each module it imports, tree and all: read those
+            // trees meanwhile, many at a time — after an edit the workers have little
+            // to do, and reading them one after another grew with the entry's imports.
+            val reads = entryImports.map { path ->
+                com.mezze.language.typechecker.ModuleParsePool.executor.submit {
+                    try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
+                }
             }
+            for (r in reads) try { r.get() } catch (_: Exception) { }
             synchronized(lock) {
                 while (inFlight > 0) lock.wait()
             }
