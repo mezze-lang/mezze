@@ -441,8 +441,30 @@ class TypedAstBuilder(
 
     private val lambdaScopeIsLambdaBoundary = ArrayDeque<Boolean>()
 
+    /**
+     * A scope's names in the order they were bound, each name's first position at
+     * hand: a block of many `let`s asks "is this name here, and where" once per
+     * identifier, and a list answered by reading all of it.
+     */
+    private class ScopeNames(names: List<String>) : AbstractMutableList<String>() {
+        private val list = ArrayList(names)
+        private val first = HashMap<String, Int>()
+        init { reindex() }
+        private fun reindex() { first.clear(); for (i in list.indices) first.putIfAbsent(list[i], i) }
+        override val size: Int get() = list.size
+        override fun get(index: Int): String = list[index]
+        override fun add(index: Int, element: String) {
+            list.add(index, element)
+            if (index == list.size - 1) first.putIfAbsent(element, index) else reindex()
+        }
+        override fun removeAt(index: Int): String = list.removeAt(index).also { reindex() }
+        override fun set(index: Int, element: String): String = list.set(index, element).also { reindex() }
+        override fun contains(element: String): Boolean = first.containsKey(element)
+        override fun indexOf(element: String): Int = first[element] ?: -1
+    }
+
     internal fun pushScope(names: MutableList<String>, isLambdaBoundary: Boolean) {
-        lambdaParamScopes.addLast(names)
+        lambdaParamScopes.addLast(ScopeNames(names))
         lambdaScopeIsLambdaBoundary.addLast(isLambdaBoundary)
     }
 

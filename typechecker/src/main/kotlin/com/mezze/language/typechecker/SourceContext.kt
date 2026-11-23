@@ -4,12 +4,20 @@ import com.mezze.language.parsedast.Loc
 
 object SourceContext {
 
+    /** The source last asked about, split once: every diagnostic of a module shows lines of the same text. */
+    @Volatile private var split: Pair<String, List<String>>? = null
+
+    private fun linesOf(sourceCode: String): List<String> {
+        split?.let { (source, lines) -> if (source === sourceCode) return lines }
+        return sourceCode.lines().also { split = sourceCode to it }
+    }
+
     fun formatCodeSnippet(
         sourceCode: String,
         location: Loc,
         contextLines: Int = 2
     ): String {
-        val lines = sourceCode.lines()
+        val lines = linesOf(sourceCode)
         val errorLine = location.startLine
         val errorColumn = location.startCol
 

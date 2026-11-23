@@ -589,8 +589,14 @@ class ContextBuilder {
         var result = ctx
         when (val definition = typeDecl.definition) {
             is ParsedVariantDef -> {
+                // A declaration with no parameters is one type whichever constructor builds it: converted once, not
+                // once per constructor (which made a wide variant quadratic).
+                val shared = if (typeDecl.typeParams.isEmpty() && definition.constructors.size > 1) {
+                    typeVarCache.clear()
+                    declaredResultType(typeDecl).takeIf { it.isGround }
+                } else null
                 for (constructor in definition.constructors) {
-                    result = result.extendPoly(constructor.name, constructorScheme(typeDecl, constructor))
+                    result = result.extendPoly(constructor.name, constructorScheme(typeDecl, constructor, shared))
                 }
             }
             is ParsedRecordDef -> { }
@@ -614,8 +620,8 @@ class ContextBuilder {
     }
 
     /** What a variant's [constructor] is bound to. */
-    internal fun constructorScheme(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef): TypeScheme {
-        val constructorType = buildParsedConstructorType(typeDecl, constructor)
+    internal fun constructorScheme(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef, result: MezzeType? = null): TypeScheme {
+        val constructorType = buildParsedConstructorType(typeDecl, constructor, result)
         val typeVars = mutableSetOf<TypeVar>()
         collectTypeVariables(constructorType, typeVars)
         return TypeScheme(typeVars.toList(), emptyList(), constructorType)
@@ -650,9 +656,25 @@ class ContextBuilder {
         )
     }
 
-    private fun buildParsedConstructorType(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef): MezzeType {
+    private fun buildParsedConstructorType(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef, result: MezzeType? = null): MezzeType {
         typeVarCache.clear()
-        val resultType = if (typeDecl.typeParams.isEmpty()) {
+        val resultType = result ?: declaredResultType(typeDecl)
+        val ctorType = when (val dataType = constructor.dataType) {
+            null -> resultType
+            else -> {
+                val paramType = convertParsedTypeAnnotationInternal(dataType)
+                MezzeType.FunctionType(
+                    paramType = paramType,
+                    returnType = resultType
+                )
+            }
+        }
+        return ctorType
+    }
+
+    /** The type a constructor of [typeDecl] builds, over the variables in [typeVarCache]. */
+    private fun declaredResultType(typeDecl: ParsedTypeDecl): MezzeType {
+        return if (typeDecl.typeParams.isEmpty()) {
             when (val def = typeDecl.definition) {
                 is ParsedNewtypeDef -> WellKnownTypeApp.of(
                     typeDecl.name, emptyList(),
@@ -685,17 +707,6 @@ class ContextBuilder {
                 typeHash = typeDecl.identity
             )
         }
-        val ctorType = when (val dataType = constructor.dataType) {
-            null -> resultType
-            else -> {
-                val paramType = convertParsedTypeAnnotationInternal(dataType)
-                MezzeType.FunctionType(
-                    paramType = paramType,
-                    returnType = resultType
-                )
-            }
-        }
-        return ctorType
     }
 
     private fun addAbilityMethods(ctx: TypingContext, abilityDecl: ParsedAbilityDecl): TypingContext {

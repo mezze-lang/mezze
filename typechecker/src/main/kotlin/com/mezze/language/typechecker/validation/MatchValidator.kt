@@ -635,21 +635,27 @@ class MatchValidator(
         outer: MezzeType.VariantType,
     ): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
+        // Each constructor's unguarded patterns, in arm order — gathered once: asking
+        // every arm about every constructor made a wide match quadratic.
+        val patternsOf = HashMap<String, MutableList<ParsedConstructorPattern>>()
+        for (case in matchExpr.cases) {
+            if (case.guard != null || case.ifLetBindings.isNotEmpty()) continue
+            for (pattern in case.patterns) {
+                if (pattern is ParsedConstructorPattern) patternsOf.getOrPut(pattern.constructor) { mutableListOf() }.add(pattern)
+            }
+        }
         for ((ctorName, payloadType) in outer.constructors) {
+            val patterns = patternsOf[ctorName] ?: continue
             val payloadRecord = resolveRecord(payloadType) ?: continue
 
             // The sub-patterns bound to this outer constructor's record payload,
             // one map (field -> sub-pattern) per unguarded arm that matches it.
             val armFieldPatterns = mutableListOf<Map<String, ParsedPattern?>>()
             var opaque = false  // an arm binds the whole payload (`Ctor x`) → all fields covered
-            for (case in matchExpr.cases) {
-                if (case.guard != null || case.ifLetBindings.isNotEmpty()) continue
-                for (pattern in case.patterns) {
-                    if (pattern !is ParsedConstructorPattern || pattern.constructor != ctorName) continue
-                    when (val rec = pattern.payload) {
-                        is ParsedRecordPattern -> armFieldPatterns.add(rec.entries.associate { it.name to it.pattern })
-                        else -> opaque = true
-                    }
+            for (pattern in patterns) {
+                when (val rec = pattern.payload) {
+                    is ParsedRecordPattern -> armFieldPatterns.add(rec.entries.associate { it.name to it.pattern })
+                    else -> opaque = true
                 }
             }
             if (opaque || armFieldPatterns.isEmpty()) continue
@@ -990,6 +996,9 @@ class MatchValidator(
         else -> null
     }
 
+    private var indexedDecls: Map<String, ParsedTypeDecl>? = null
+    private var variantsByConstructor: Map<String, List<Pair<ParsedTypeDecl, Set<String>>>> = emptyMap()
+
     fun inferParsedScrutineeTypeFromPatterns(
         matchExpr: ParsedMatch,
         typeDecls: Map<String, ParsedTypeDecl> = typeDeclarations
@@ -1002,10 +1011,22 @@ class MatchValidator(
         }
         if (constructorNames.isEmpty()) return null
 
-        for ((_, typeDecl) in typeDecls) {
+        // The first declaration, in the order they are held, that has every constructor
+        // matched on: only those with one of them are asked, not every type in scope.
+        if (typeDecls !== indexedDecls) {
+            val index = HashMap<String, MutableList<Pair<ParsedTypeDecl, Set<String>>>>()
+            for ((_, typeDecl) in typeDecls) {
+                val definition = typeDecl.definition as? ParsedVariantDef ?: continue
+                val names = definition.constructors.mapTo(HashSet()) { it.name }
+                val entry = typeDecl to names
+                for (n in names) index.getOrPut(n) { mutableListOf() }.add(entry)
+            }
+            variantsByConstructor = index
+            indexedDecls = typeDecls
+        }
+        for ((typeDecl, variantConstructors) in variantsByConstructor[constructorNames.first()].orEmpty()) {
             val definition = typeDecl.definition
             if (definition is ParsedVariantDef) {
-                val variantConstructors = definition.constructors.map { it.name }.toSet()
                 if (constructorNames.all { it in variantConstructors }) {
                     return MezzeType.VariantType(
                         constructors = definition.constructors.associate { ctor ->

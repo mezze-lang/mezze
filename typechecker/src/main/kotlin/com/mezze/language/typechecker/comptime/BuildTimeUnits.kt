@@ -240,19 +240,24 @@ object BuildTimeUnits {
             e: TypedBlock, ctx: Ctx, scope: Set<String>,
             child: (TypedExpr, Ctx, Set<String>, Set<String>) -> TypedExpr,
         ): TypedExpr {
+            // One growing set for the block: each statement is walked to its end before the
+            // next name is added, so nothing walked sees a name bound after it. A copy per
+            // statement made a long block quadratic.
             val seen = HashSet<String>()
+            val inner = HashSet(scope)
             val statements = e.statements.map { st ->
                 when (st) {
                     is TypedStatement.Let -> {
-                        val visible = if (st.isRecursive) seen + st.name else seen
-                        val value = child(st.value, ctx, scope + visible, visible)
+                        if (st.isRecursive) { seen += st.name; inner += st.name }
+                        val value = child(st.value, ctx, inner, seen)
                         seen += st.name
+                        inner += st.name
                         st.copy(value = value)
                     }
-                    is TypedStatement.Expr -> st.copy(expr = child(st.expr, ctx, scope + seen, seen.toSet()))
+                    is TypedStatement.Expr -> st.copy(expr = child(st.expr, ctx, inner, seen))
                 }
             }
-            val result = child(e.result, ctx, scope + seen, seen.toSet())
+            val result = child(e.result, ctx, inner, seen)
             return e.copy(statements = statements, result = result)
         }
 

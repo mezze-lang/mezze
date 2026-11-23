@@ -675,4 +675,5 @@ fun MezzeType.holdsUnknownPlaceholder(): Boolean =
     (this is MezzeType.VarType && variable.isPlaceholder) || anyChild { it.holdsUnknownPlaceholder() }
 
 fun MezzeType.holdsTypeVar(): Boolean =
-    this is MezzeType.VarType || anyChild { it.holdsTypeVar() }
+    // A ground type holds no variable, and says so in one read once it has been asked.
+    this is MezzeType.VarType || (!isGround && anyChild { it.holdsTypeVar() })
