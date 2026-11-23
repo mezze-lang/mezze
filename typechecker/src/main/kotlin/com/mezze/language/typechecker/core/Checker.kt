@@ -134,6 +134,12 @@ class Checker(internal val input: CoreInput) {
     internal var ambient: Ambient? = null
     internal var tail = false
     internal var enclosingFn: String? = null
+
+    /** The lambda that is [enclosingFn]'s value: a call inside a lambda nested in it is not that function calling itself in tail position. */
+    private var enclosingValue: ParsedExpr? = null
+
+    /** Whether the expression being typed lies in its function's result rather than in a statement before it. */
+    private var inResult = true
     internal var annotationVars = HashMap<String, TypeVar>()
     internal val empty = Env(emptyMap(), null)
 
@@ -207,6 +213,7 @@ class Checker(internal val input: CoreInput) {
         for (t in members) {
             annotationVars = HashMap()
             enclosingFn = if (t.decl.value is ParsedLambda) t.name else null
+            enclosingValue = t.decl.value
             currentAt = declAt[t.decl] ?: 0
             abilities.givens = emptyList()
             // A written constraint with no variable in it is asked at once: an impl answers it or the program is at fault.
@@ -735,11 +742,16 @@ class Checker(internal val input: CoreInput) {
         }
         val outer = ambient
         val wasTail = tail
+        val outerFn = enclosingFn
+        val wasInResult = inResult
+        // A lambda inside a statement is not part of what its function returns: a call of that function in it is no tail call.
+        if (e !== enclosingValue && !inResult) enclosingFn = null
+        if (e === enclosingValue) inResult = true
         val mine = Ambient()
         ambient = mine
         tail = true
         val since = useCount
-        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail }
+        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
         for (p in params) reportUnused(p.name, since, e.loc)
         var open = mine.tail
         if (open != null) {
@@ -845,8 +857,6 @@ class Checker(internal val input: CoreInput) {
             for (n in now.effects) if (n !in row.caughtByAncestor) { a.names += n; a.log += n; (now.effectHashes[n] ?: registry.resolveEffectHash(n))?.let { h -> a.hashes[n] = h } }
             for (i in now.effectInstances) if (i.name !in row.caughtByAncestor) instance(a, i)
             if (now.performed) a.performed = true
-            val tail = now.rowVar
-            if (tail != null) include(EffectRow(emptySet(), rowVar = tail))
         }
     }
 
@@ -860,6 +870,9 @@ class Checker(internal val input: CoreInput) {
             if (row.rowVar == null) continue
             val now = s.effects(row)
             if (now.allEffectNames.size == row.allEffectNames.size) continue
+            // What the function's own row names, a call of it performs already.
+            val own = fn.effects?.let(s::effects)?.allEffectNames ?: emptySet()
+            if (own.containsAll(now.allEffectNames)) continue
             if (carries ?: carriesRow(s.resolve(fn.returnType), HashSet()).also { carries = it }) return
             throw TypeError("callback-effects", "a callback performs effects its caller's row does not carry")
         }
@@ -1255,6 +1268,13 @@ class Checker(internal val input: CoreInput) {
         else NewtypeType("Nat", def.constructor, IntType, decl.contentHash?.let { com.mezze.language.ast.TypeIdentity.Declared(it, "Nat") } ?: com.mezze.language.ast.TypeIdentity.Anonymous)
     }
 
+    private fun unhashed(t: MezzeType): MezzeType = when (t) {
+        is FunctionType -> t.copy(paramType = unhashed(t.paramType), returnType = unhashed(t.returnType),
+            effects = t.effects?.let { if (it.effectHashes.isEmpty()) it else it.copy(effectHashes = emptyMap()) })
+        is RecordType -> if (t.fields.values.none { it is FunctionType }) t else RecordType(t.fields.mapValues { unhashed(it.value) }, t.rowVar, t.identity, t.typeArgs)
+        IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType, is VariantType, is NewtypeType, is TypeApplication, is EffectRow -> t
+    }
+
     private fun bindingLocs(p: ParsedPattern, out: MutableMap<String, Loc>) {
         when (p) {
             is ParsedVariablePattern -> out[p.name] = p.loc
@@ -1271,8 +1291,10 @@ class Checker(internal val input: CoreInput) {
         val lets = ArrayList<Pair<String, Loc>>()
         var scope = env
         val statements = ArrayList<DStmt>(e.statements.size)
+        val wasInResult = inResult
         for (st in e.statements) {
             tail = false
+            inResult = false
             when (st) {
                 is ParsedStatement.Let -> {
                     val name = (st.pattern as? ParsedVariablePattern)?.name ?: throw Unsupported("a destructuring local let")
@@ -1280,7 +1302,8 @@ class Checker(internal val input: CoreInput) {
                     if (ann != null) requireFirstOrder(ann)
                     val isLambda = st.value is ParsedLambda
                     val outerFn = enclosingFn
-                    if (isLambda) enclosingFn = name
+                    val outerValue = enclosingValue
+                    if (isLambda) { enclosingFn = name; enclosingValue = st.value }
                     if (scope.lookup(name) != null) throw Unsupported("a let that rebinds a local name")
                     s.level++
                     val self = if (isLambda && ann == null) selfOf(st.value) else null
@@ -1291,12 +1314,13 @@ class Checker(internal val input: CoreInput) {
                     }
                     val opened = abilities.open.size
                     val mark = ambient?.log?.size ?: 0
-                    val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn }
+                    val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
                     ambient?.let { a ->
                         if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
                     }
                     if (ann != null) checkAgainst(value.ty, ann)
-                    var ty = ann ?: if (self != null) settle(self, value.ty) else value.ty
+                    // Once bound, a local annotation's rows name their effects without the hashes its value's type carries.
+                    var ty = ann?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty
                     self?.row?.let { selfRows.remove(it) }
                     s.drain()
                     var poly = false
@@ -1315,6 +1339,7 @@ class Checker(internal val input: CoreInput) {
             }
         }
         tail = wasTail
+        inResult = wasInResult
         val result = infer(e.result, scope, expected)
         for ((n, loc) in lets) reportUnused(n, since, loc)
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }

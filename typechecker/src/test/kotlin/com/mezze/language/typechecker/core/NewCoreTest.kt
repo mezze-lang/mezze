@@ -60,9 +60,10 @@ class NewCoreTest {
     @Test
     fun `both cores build the same typed tree for the shapes the benchmark is made of`() {
         val seen = outcomes(CoreSwitch.Mode.DIFF, shapes)
-        assertEquals(1, seen.size, "one module was checked")
-        assertNull(seen[0].fallback, "the new core handles every shape here")
-        assertEquals(emptyList(), seen[0].differences.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
+        // The modules it imports are checked first when nothing has checked them yet; the program itself is the last.
+        assertTrue(seen.isNotEmpty(), "the module was checked")
+        assertNull(seen.last().fallback, "the new core handles every shape here")
+        assertEquals(emptyList(), seen.last().differences.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
     }
 
     @Test
@@ -366,4 +367,17 @@ class NewCoreTest {
         )
         assertEquals("an inherent operation the current core leaves partly untyped", seen.last().fallback)
     }
+
+    @Test
+    fun `a function called from a lambda in one of its statements is not calling itself in tail position`() = same(
+        """
+        let apply = { f } -> f {}
+        let outer = {} -> do
+          let down: { n: Int } -> Int = { n } -> if n <= 0 then 0 else apply { f = {} -> down { n = n - 1 } }
+          let later: { n: Int } -> Int = { n } -> do
+            let got = apply { f = {} -> later { n = n - 1 } }
+            got
+          down { n = 3 } + later { n = 0 }
+        """,
+    )
 }
