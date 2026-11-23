@@ -246,14 +246,15 @@ object CompactBinary {
 
     private class Case(val base: SealedClassSerializer<*>, val serializer: SerializationStrategy<*>, val name: String)
 
-    /** Each concrete class's serializer within the sealed hierarchy it was last written through. */
-    private val cases = java.util.concurrent.ConcurrentHashMap<Class<*>, Case>()
+    /** Each concrete class's serializer, by the sealed hierarchy it is written through (a class may be a case of several). */
+    private val cases = java.util.concurrent.ConcurrentHashMap<SealedClassSerializer<*>, java.util.concurrent.ConcurrentHashMap<Class<*>, Case>>()
 
     private fun caseOf(base: SealedClassSerializer<*>, value: Any): Case {
-        cases[value.javaClass]?.let { if (it.base === base) return it }
+        val byClass = cases[base] ?: cases.computeIfAbsent(base) { java.util.concurrent.ConcurrentHashMap() }
+        byClass[value.javaClass]?.let { return it }
         @Suppress("UNCHECKED_CAST")
         val actual = (base as SealedClassSerializer<Any>).findPolymorphicSerializer(NoEncoder, value)
-        return Case(base, actual, actual.descriptor.serialName).also { cases[value.javaClass] = it }
+        return Case(base, actual, actual.descriptor.serialName).also { byClass[value.javaClass] = it }
     }
 
     /** What finding a sealed case's serializer is given: a sealed serializer never asks it anything. */

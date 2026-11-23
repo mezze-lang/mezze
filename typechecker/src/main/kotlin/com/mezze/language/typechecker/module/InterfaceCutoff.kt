@@ -406,6 +406,10 @@ internal object Interfaces {
      */
     fun of(result: TypedModuleResult, tree: ParsedModule, n: Normalizer, inherent: InherentImplOps? = null): ModuleIface {
         val lines = ArrayList<String>()
+        // A type's text depends on the type alone: the same object, met again (an export's type is
+        // usually its context's), is printed once.
+        val texts = java.util.IdentityHashMap<MezzeType, String>()
+        fun type(t: MezzeType?): String = if (t == null) Canon.type(null, n) else texts.getOrPut(t) { Canon.type(t, n) }
         val letNames = HashSet<String>()
         val lets = LinkedHashMap<String, String>()
         for (d in tree.decls) when (d) {
@@ -422,8 +426,8 @@ internal object Interfaces {
                         name, d.visibility.name,
                         d.typeAnnotation?.let { Canon.of(ParsedTypeAnnotation.serializer(), it, n) } ?: "-",
                         d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-",
-                        result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${Canon.type(it.mezzeType, n)}" } ?: "-",
-                        Canon.type(result.typeContext[name], n),
+                        result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${type(it.mezzeType)}" } ?: "-",
+                        type(result.typeContext[name]),
                     ).joinToString("\n"))
                 }
             }
@@ -436,9 +440,9 @@ internal object Interfaces {
         }
         for ((key, e) in result.exports.entries.sortedBy { it.key }) {
             lines += "export $key ${e.name} ${e.type} ${e.originalName} ${e.visibility} ${n.norm(e.contentHash.hex)}" +
-                if (e.type == ExportedItemType.FUNCTION && e.originalName in letNames) "" else " " + Canon.type(e.mezzeType, n)
+                if (e.type == ExportedItemType.FUNCTION && e.originalName in letNames) "" else " " + type(e.mezzeType)
             if (!(e.type == ExportedItemType.FUNCTION && e.originalName in letNames))
-                lines += "context ${e.originalName} " + Canon.type(result.typeContext[e.originalName], n)
+                lines += "context ${e.originalName} " + type(result.typeContext[e.originalName])
         }
         val ops = inherent ?: result.inherentOps ?: result.typedModule?.let { harvestInherentImplOps(it, result.exports) }
         if (ops != null) {
@@ -446,9 +450,9 @@ internal object Interfaces {
                 for ((k, v) in m.entries.map { n.norm(it.key.hex) to it.value }.sortedBy { it.first })
                     for ((op, t) in v.entries.sortedBy { it.key }) lines += "$tag $k $op ${show(t)}"
             }
-            table("op-return", ops.returnTypes) { Canon.type(it, n) }
-            table("op-param", ops.paramTypes) { Canon.type(it, n) }
-            table("op-effects", ops.effects) { Canon.type(it, n) }
+            table("op-return", ops.returnTypes) { type(it) }
+            table("op-param", ops.paramTypes) { type(it) }
+            table("op-effects", ops.effects) { type(it) }
             table("op-constraints", ops.constraints) { cs -> cs.joinToString(";") { Canon.constraint(it, n) } }
         } else lines += "op-none"
         result.buildTimeSummary?.let { s ->
