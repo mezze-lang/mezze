@@ -274,6 +274,9 @@ class CheckCommand {
         }
         val hadStore = com.mezze.language.store.ProjectLayout.storeDir(root).exists()
         if (hadStore) openStoreAhead()
+        // A check with no store to replay reads the precompiled stdlib (see `preload` below): start
+        // reading it now, beside reading the manifest, rather than once that is read.
+        else com.mezze.language.typechecker.StdlibSnapshotPreload.start()
         val mezzeToml = File(root, "Mezze.toml")
         if (!mezzeToml.exists()) {
             bail("No Mezze.toml in ${currentDir.absolutePath} or any parent. " +

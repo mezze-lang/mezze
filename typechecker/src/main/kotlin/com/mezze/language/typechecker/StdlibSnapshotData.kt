@@ -277,10 +277,12 @@ object StdlibSnapshotData {
  * initialises it on the calling thread.
  */
 object StdlibSnapshotPreload {
-    /** Safe to call any number of times; whoever asks for the data first waits for the one initialisation. */
+    private val started = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Safe to call any number of times: the first starts it; whoever asks for the data first waits for the one initialisation. */
     @JvmStatic
     fun start() {
-        if (!StdlibSnapshotFile.bundled) return
+        if (!StdlibSnapshotFile.bundled || !started.compareAndSet(false, true)) return
         Thread({ try { StdlibSnapshotData.present } catch (_: Throwable) { /* the first real ask reports it */ } }, "stdlib-snapshot-preload")
             .also { it.isDaemon = true; it.start() }
     }
