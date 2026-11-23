@@ -509,7 +509,7 @@ class Lexer(
             advanceInLine()
         }
 
-        val text = source.substring(start, position)
+        val text = Names.intern(source.substring(start, position))
         return Token(TokenType.IDENTIFIER, text, start, startLine, startColumn)
     }
 
@@ -555,7 +555,7 @@ class Lexer(
 
         // Reuse the canonical interned instance for a common builtin-ctor identifier
         // (single-sourced from BuiltinTypes via InternedTokens), else keep the lexed text.
-        val internedText = if (text.length <= internedMaxLength && first in internedFirstChars) InternedTokens.canonicalById[text] ?: text else text
+        val internedText = if (text.length <= internedMaxLength && first in internedFirstChars) InternedTokens.canonicalById[text] ?: Names.intern(text) else Names.intern(text)
 
         return Token(TokenType.IDENTIFIER, internedText, start, startLine, startColumn)
     }
@@ -680,3 +680,20 @@ class Lexer(
 }
 
 class LexerException(message: String) : Exception(message)
+
+/**
+ * One instance of each identifier's text across every module lexed in the process. A project names
+ * the same few things (`a`, `id`, `xs`, its field names) in every module, and its parsed and typed
+ * trees keep the names: one copy per occurrence was a tenth of what a large check held. Bounded, so a
+ * long-lived process that lexes much text stops sharing rather than grows.
+ */
+internal object Names {
+    private const val MAX = 1 shl 20
+    private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun intern(text: String): String {
+        names[text]?.let { return it }
+        if (names.size >= MAX) return text
+        return names.putIfAbsent(text, text) ?: text
+    }
+}
