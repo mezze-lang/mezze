@@ -60,6 +60,7 @@ class ImportResolver(
 
     fun resolveImports(module: ParsedModule): ImportResolutionResult {
         val errors = mutableListOf<ModuleError>()
+        val seenOrigins = HashSet<ErrorOrigin>()
         var importContext = ModuleImportContext.empty()
         val loadedModules = mutableMapOf<ModulePath, TypedModuleResult>()
 
@@ -96,7 +97,12 @@ class ImportResolver(
                     importContext = importContext.merge(result.context)
                     result.modules.forEach { loadedModules[ModulePath.parse(it.modulePath)] = it }
                 }
-                is ProcessResult.Failure -> errors.addAll(result.errors)
+                is ProcessResult.Failure -> result.errors.filterTo(errors) { e ->
+                    // A diagnostic reached through two imports is reported once,
+                    // through the first: without this, once per import path.
+                    val origin = (e as? ModuleError.ImportError)?.origin
+                    origin == null || seenOrigins.add(origin)
+                }
             }
         }
 
@@ -161,7 +167,8 @@ class ImportResolver(
                                     ModuleError.ImportError(
                                         modulePath = modulePath,
                                         itemName = "*",
-                                        reason = error.message
+                                        reason = error.message,
+                                        origin = error.origin,
                                     )
                                 }
                             )
@@ -277,7 +284,8 @@ class ImportResolver(
                                     ModuleError.ImportError(
                                         modulePath = modulePath,
                                         itemName = path.items.joinToString(", ") { it.name },
-                                        reason = error.message
+                                        reason = error.message,
+                                        origin = error.origin,
                                     )
                                 }
                             )

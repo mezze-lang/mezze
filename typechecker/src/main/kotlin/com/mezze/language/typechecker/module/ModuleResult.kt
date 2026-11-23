@@ -135,7 +135,9 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     data class ImportError(
         val modulePath: String,
         val itemName: String,
-        val reason: String
+        val reason: String,
+        /** The diagnostic this one carries from [modulePath]'s failure, wherever it was first reported. */
+        val origin: ErrorOrigin? = null,
     ) : ModuleError("Cannot import '$itemName' from '$modulePath': $reason") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
@@ -224,8 +226,20 @@ sealed class ModuleTypeCheckResult {
          * nothing about crossing a module boundary changes what went wrong.
          */
         val code: ErrorCode = ErrorCode.UNCATEGORIZED,
+        /** Where this diagnostic was first reported: this module, or the import it came through. */
+        val origin: ErrorOrigin? = null,
     )
 }
+
+/**
+ * One diagnostic of a failed module: the [index]th error of [modulePath]'s failure.
+ *
+ * An importer reports what its failed imports report, so one error low in a
+ * project reaches the top once per import PATH to it — exponential in the depth
+ * of a diamond-shaped project. Carried with every copy, it lets each importer
+ * keep one copy of each diagnostic, the first it reaches.
+ */
+data class ErrorOrigin(val modulePath: String, val index: Int)
 
 class TypedModuleResult(
     val modulePath: String,

@@ -771,13 +771,14 @@ class ModuleTypeChecker(
                     ModuleTypeCheckResult.Success(typedModule)
                 }
                 is TypeChecker.TypeCheckResult.Failure -> {
-                    val errors = result.errors.map { error ->
+                    val errors = result.errors.mapIndexed { i, error ->
                         ModuleTypeCheckResult.TypeCheckError(
                             modulePath = module.modulePath,
                             phase = error.phase,
                             message = error.message,
                             loc = error.loc,
-                            code = error.code
+                            code = error.code,
+                            origin = error.origin ?: ErrorOrigin(module.modulePath, i),
                         )
                     }
                     ModuleTypeCheckResult.Failure(errors).also {

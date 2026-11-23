@@ -205,6 +205,8 @@ class TypeChecker(
          * the informative one instead.
          */
         val subjectTypeUnknown: Boolean = false,
+        /** Where an import failure's diagnostic was first reported (see [com.mezze.language.typechecker.module.ErrorOrigin]). */
+        val origin: com.mezze.language.typechecker.module.ErrorOrigin? = null,
     ) {
         /**
          * The same diagnostic as the exception the compiler throws.
@@ -1852,6 +1854,7 @@ class TypeChecker(
             code = code,
             hints = hints,
             fixHints = fixHints,
+            origin = (this as? com.mezze.language.typechecker.module.ModuleError.ImportError)?.origin,
         )
     }
 
