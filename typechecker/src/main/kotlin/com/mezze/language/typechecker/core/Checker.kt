@@ -1259,8 +1259,45 @@ class Checker(internal val input: CoreInput) {
 
     private val plain = java.util.IdentityHashMap<ParsedTypeDecl, Plain>()
 
+    /** A declared variant with parameters, converted once over variables of its own, which each use replaces with fresh ones. */
+    private class Generic(val vars: Map<String, TypeVar>, val written: MezzeType, val constructors: Set<String>, val data: Map<String, ParsedTypeAnnotation?>)
+
+    /** Each such declaration; null for one whose every use is worked out on its own. */
+    private val generic = java.util.IdentityHashMap<ParsedTypeDecl, Generic?>()
+
+    private fun genericOf(decl: ParsedTypeDecl): Generic? {
+        if (generic.containsKey(decl)) return generic[decl]
+        val made = run {
+            val def = decl.definition as? ParsedVariantDef ?: return@run null
+            if (decl.typeParams.isEmpty()) return@run null
+            val vars = HashMap<String, TypeVar>()
+            val written = TypeAnnotationConverter.convertWith(ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc), config, vars)
+            val own = vars.values.toHashSet()
+            // Every variable in it is one a use replaces: nothing of this conversion is left in a use's type.
+            val probe = com.mezze.language.typechecker.solving.substituteTypeVars(written, own.associateWith { IntType as MezzeType })
+            val left = HashSet<TypeVar>()
+            com.mezze.language.ast.collectTypeVariables(probe, left)
+            if (left.any { it in own }) return@run null
+            val args = decl.typeParams.map { p -> VarType(vars[p] ?: return@run null) as MezzeType }
+            val body = try { s.expand(TypeApplication(decl.name, args, com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))) } catch (e: Unsupported) { null } as? VariantType
+                ?: return@run null
+            val data = HashMap<String, ParsedTypeAnnotation?>()
+            for (c in def.constructors) data.putIfAbsent(c.name, c.dataType)
+            // A constructor written with no payload has none where the declaration is opened, and every one opened is one written.
+            if (body.constructors.keys.any { it !in data } || data.any { (n, d) -> d == null && body.constructors[n] != null }) return@run null
+            Generic(vars, written, body.constructors.keys.toHashSet(), data)
+        }
+        generic[decl] = made
+        return made
+    }
+
+    /** One use's copy of a declared variant with parameters: its type, and each parameter's variable for that use. */
+    internal class Instance(val type: MezzeType, val fresh: Map<TypeVar, MezzeType>, val identity: com.mezze.language.ast.TypeIdentity)
+
     /** The declared type [constructor] belongs to, its parameters fresh, and that constructor's payload; [given] says whether the use has one. */
-    private fun declaredVariant(constructor: String, given: Boolean): Triple<MezzeType, MezzeType?, Boolean> {
+    private fun declaredVariant(
+        constructor: String, given: Boolean, arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null,
+    ): Triple<MezzeType, MezzeType?, Boolean> {
         val declaring = registry.variantConstructorIndex[constructor].orEmpty()
         if (declaring.isEmpty()) throw Unsupported("a constructor no type declares")
         val decl = declaring.singleOrNull()?.first ?: throw Unsupported("a constructor several types declare")
@@ -1282,6 +1319,22 @@ class Checker(internal val input: CoreInput) {
             // A payload that writes a variable the declaration does not take has that variable anew at each use.
             if (own.isEmpty()) known.payloads[constructor] = payload
             return Triple(known.type, payload, payload != null)
+        }
+        val template = genericOf(decl)
+        if (template != null) {
+            if (constructor !in template.constructors) throw Unsupported("a constructor its declared type does not list")
+            // Every arm of one match is a constructor of the scrutinee's one type: one copy of the declaration serves them all.
+            val use = arms?.get(decl) ?: run {
+                val fresh = HashMap<TypeVar, MezzeType>()
+                for (v in template.vars.values) fresh[v] = s.fresh()
+                Instance(com.mezze.language.typechecker.solving.substituteTypeVars(template.written, fresh), fresh,
+                    com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity)).also { arms?.put(decl, it) }
+            }
+            val data = template.data[constructor] ?: return Triple(use.type, null, false)
+            // A variable the payload writes that the declaration does not take is that use's own.
+            val payload = com.mezze.language.typechecker.solving.substituteTypeVars(
+                folded(TypeAnnotationConverter.convertWith(data, config, HashMap(template.vars)), use.identity, decl.name), use.fresh)
+            return Triple(use.type, payload, true)
         }
         val named: ParsedTypeAnnotation = if (decl.typeParams.isEmpty()) ParsedNamedType(decl.name, decl.loc)
             else ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc)
@@ -1320,14 +1373,15 @@ class Checker(internal val input: CoreInput) {
         tail = false
         val scrutinee = infer(e.scrutinee, env, null)
         val result = s.fresh()
+        val arms = java.util.IdentityHashMap<ParsedTypeDecl, Instance>()
         val cases = e.cases.map { c ->
             if (c.altGuards.isNotEmpty()) throw Unsupported("a case with a guard per alternative")
             val bindings = LinkedHashMap<String, MezzeType>()
-            pattern(c.patterns[0], scrutinee.ty, bindings)
+            pattern(c.patterns[0], scrutinee.ty, bindings, arms)
             // Every alternative binds the same names, each at one type.
             for (i in 1 until c.patterns.size) {
                 val more = LinkedHashMap<String, MezzeType>()
-                pattern(c.patterns[i], scrutinee.ty, more)
+                pattern(c.patterns[i], scrutinee.ty, more, arms)
                 if (more.keys != bindings.keys) throw TypeError("or-pattern", "alternatives that bind different names")
                 for ((n, t) in more) s.unify(bindings.getValue(n), t)
             }
@@ -1368,7 +1422,8 @@ class Checker(internal val input: CoreInput) {
         return DMatch(scrutinee, cases, bool, e.loc, result).also { it.open = true }
     }
 
-    private fun pattern(p: ParsedPattern, ty: MezzeType, bindings: MutableMap<String, MezzeType>) {
+    /** [arms] is given for a match's own patterns, each against the scrutinee: the copies of declared variants they share. */
+    private fun pattern(p: ParsedPattern, ty: MezzeType, bindings: MutableMap<String, MezzeType>, arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null) {
         when (p) {
             is ParsedWildcardPattern -> Unit
             is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
@@ -1389,7 +1444,7 @@ class Checker(internal val input: CoreInput) {
                 if (p.payload == null && (p.constructor == BuiltinTypes.TRUE || p.constructor == BuiltinTypes.FALSE)) {
                     s.unify(ty, PrimitiveTypes.BOOL_TYPE); return
                 }
-                val (type, payload, has) = declaredVariant(p.constructor, p.payload != null)
+                val (type, payload, has) = declaredVariant(p.constructor, p.payload != null, arms)
                 s.unify(ty, type)
                 val sub = p.payload
                 if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")

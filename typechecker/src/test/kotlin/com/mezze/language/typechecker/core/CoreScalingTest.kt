@@ -80,6 +80,10 @@ class CoreScalingTest {
             val broad = steps(wide(320, payload))
             assertTrue(broad < narrow * 16, "40 constructors took $narrow steps, 320 took $broad (payload: $payload)")
         }
+        // With a parameter, every arm of a match shares the one copy of the declaration its scrutinee is.
+        val few = steps(wide(40, payload = true, parameter = true))
+        val many = steps(wide(320, payload = true, parameter = true))
+        assertTrue(many < few * 16, "40 constructors of a type with a parameter took $few steps, 320 took $many")
         val narrow = time(wide(100, true))
         val broad = time(wide(800, true))
         assertTrue(broad < narrow * 12, "100 constructors took ${narrow / 1_000_000} ms, 800 took ${broad / 1_000_000} ms")
