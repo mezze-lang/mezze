@@ -79,13 +79,17 @@ class InMemoryStampedModulesTest : StampedModulesContract() {
     override fun open(): MezzeStore = InMemoryMezzeStore()
 }
 
-/** A record row that is not a valid blob is left out of the batch; every other record is still read. */
+/**
+ * Records are kept as written (schema 26): a garbled row comes back as it is,
+ * and reading the record out of it is what refuses it — one module's record, not
+ * the project's (StampRecordsTest pins that).
+ */
 class SQLiteStampRecordBatchCorruptRowTest {
     @org.junit.jupiter.api.io.TempDir
     lateinit var root: java.io.File
 
     @Test
-    fun `one unreadable row costs that module its record, not the project`() {
+    fun `a garbled row comes back as it is, beside every other record`() {
         val good = ByteArray(200) { (it % 11).toByte() }
         SQLiteMezzeStore.forProject(root).use { s ->
             s.putStampedModule("app::good", "k", good, ByteArray(10), ByteArray(10))
@@ -98,8 +102,9 @@ class SQLiteStampRecordBatchCorruptRowTest {
         }
         SQLiteMezzeStore.forProject(root).use { s ->
             val all = s.getStampRecords()
-            assertEquals(setOf("app::good"), all.keys, "the unreadable row is left out")
+            assertEquals(setOf("app::good", "app::bad"), all.keys)
             assertArrayEquals(good, all.getValue("app::good"))
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), all.getValue("app::bad"))
         }
     }
 }

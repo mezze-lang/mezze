@@ -142,7 +142,10 @@ class SQLiteMezzeStore private constructor(
         // 24: code_hashes — what each stored function is as code (`CodeHash`).
         // 25: stamped_modules — a module as last stamped (record + stamped tree),
         //    so an unchanged module is neither parsed nor stamped again.
-        const val SCHEMA_VERSION = 25
+        // 26: checked_modules and stamped_modules hold their bytes as written,
+        //    not deflated: they are compact already, and deflating them was a
+        //    third of what keeping a check cost.
+        const val SCHEMA_VERSION = 26
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -2254,12 +2257,11 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("INSERT OR REPLACE INTO checked_modules (module_path, key, interface, body) VALUES (?, ?, ?, ?)")
     }
 
-    // Compressed and decompressed OUTSIDE the connection's lock: modules are
-    // checked in parallel, and every check looks itself up here while others
-    // are being kept — holding the lock to deflate a body made each wait on all.
+    // Kept as written, not deflated (schema 26): what is put here is compact
+    // already (CompactBinary), and deflating it cost more than encoding it.
     override fun putCheckedModule(modulePath: String, key: String, interfaceBytes: ByteArray, body: ByteArray) {
-        val packedInterface = StoredBytes.pack(interfaceBytes)
-        val packedBody = StoredBytes.pack(body)
+        val packedInterface = interfaceBytes
+        val packedBody = body
         synchronized(this) {
             putCheckedStmt.setString(1, modulePath)
             putCheckedStmt.setString(2, key)
@@ -2279,7 +2281,7 @@ class SQLiteMezzeStore private constructor(
             getCheckedInterfaceStmt.setString(2, key)
             getCheckedInterfaceStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
-        return packed?.let { StoredBytes.unpack(it) }
+        return packed
     }
 
     private val getCheckedBodyStmt: PreparedStatement by lazy {
@@ -2292,18 +2294,18 @@ class SQLiteMezzeStore private constructor(
             getCheckedBodyStmt.setString(2, key)
             getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
-        return packed?.let { StoredBytes.unpack(it) }
+        return packed
     }
 
     private val putStampedStmt: PreparedStatement by lazy {
         conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
     }
 
-    // Packed outside the lock, as putCheckedModule is.
+    // Kept as written, as putCheckedModule keeps its bytes.
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) {
-        val packedRecord = StoredBytes.pack(record)
-        val packedTree = StoredBytes.pack(tree)
-        val packedImpls = StoredBytes.pack(impls)
+        val packedRecord = record
+        val packedTree = tree
+        val packedImpls = impls
         synchronized(this) {
             putStampedStmt.setString(1, modulePath)
             putStampedStmt.setString(2, key)
@@ -2323,7 +2325,7 @@ class SQLiteMezzeStore private constructor(
             getStampRecordStmt.setString(1, modulePath)
             getStampRecordStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
-        return packed?.let { StoredBytes.unpack(it) }
+        return packed
     }
 
     private val getStampRecordsStmt: PreparedStatement by lazy {
@@ -2336,12 +2338,8 @@ class SQLiteMezzeStore private constructor(
             getStampRecordsStmt.executeQuery().use { rs -> while (rs.next()) rows += rs.getString(1) to rs.getBytes(2) }
             rows
         }
-        // Unpacked outside the lock; a row that is not a valid blob is left out.
         val out = LinkedHashMap<String, ByteArray>(packed.size * 2)
-        for ((path, bytes) in packed) {
-            val record = try { StoredBytes.unpack(bytes) } catch (_: Exception) { null }
-            if (record != null) out[path] = record
-        }
+        for ((path, bytes) in packed) out[path] = bytes
         return out
     }
 
@@ -2359,7 +2357,7 @@ class SQLiteMezzeStore private constructor(
             getStampedImplsStmt.setString(2, key)
             getStampedImplsStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
-        return packed?.let { StoredBytes.unpack(it) }
+        return packed
     }
 
     override fun getStampedTree(modulePath: String, key: String): ByteArray? {
@@ -2368,7 +2366,7 @@ class SQLiteMezzeStore private constructor(
             getStampedTreeStmt.setString(2, key)
             getStampedTreeStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
-        return packed?.let { StoredBytes.unpack(it) }
+        return packed
     }
 
     @Synchronized
