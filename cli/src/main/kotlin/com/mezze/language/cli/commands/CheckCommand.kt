@@ -347,21 +347,51 @@ class CheckCommand {
         val storeWritten = com.mezze.language.codebase.SQLiteMezzeStore.resolveSrcFile(root).lastModified()
         if (jsonMode || storeWritten == 0L || CheckReplay.touchedSince(root, storeWritten)) preload()
         // A store this run is only now creating holds no earlier check: asking it waits for it to open.
+        com.mezze.language.typechecker.ModuleResolver.preRead = null
+        var last: CheckReplay.Last? = null
         if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
-            CheckReplay.replay(cacheStore.value, root, appConfig.name, quiet, manifestText)?.let { output ->
-                print(output)
+            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(cacheStore.value, root, appConfig.name, quiet, manifestText) }
+            last?.takeIf { it.changed.isEmpty() }?.let {
+                print(it.output)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
                 println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
                 return
             }
+            // The check reads the sources the replay just read, as it read them.
+            com.mezze.language.typechecker.ModuleResolver.preRead = last?.sources
         }
         preload()
-        /** What a passing check printed, kept for [CheckReplay] where there is a store. */
+        /** What a passing check printed, kept for [CheckReplay] where there is a store — with the project's modules, for checking an edit. */
         fun remember(output: String) {
             if (!cacheStore.isInitialized()) return
             val read = com.mezze.language.typechecker.ModuleResolver.loadedFiles().map { File(it) }
-            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") { CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output) }
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
+                val rootAbs = root.absoluteFile
+                val project = com.mezze.language.typechecker.module.EditCheck.capture { file ->
+                    File(file).absoluteFile.takeIf { it.startsWith(rootAbs) }?.let { CheckReplay.name(root, it) }
+                }
+                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output,
+                    project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead)
+            }
+        }
+        val typeChecker = TypeChecker(strictTopLevel = true)
+        // Some of the modules the last passing check read have changed, and nothing else has: where each
+        // module the change reaches checks and offers what it offered, the program's result is what it was.
+        last?.let { was ->
+            val project = was.project?.let(com.mezze.language.typechecker.module.EditCheck.Project::decode) ?: return@let
+            if (CheckReplay.name(root, appFile) in was.changed) return@let
+            val byFile = project.nodes.values.associateBy { it.file }
+            val changed = was.changed.map { byFile[it]?.path ?: return@let }.toSet()
+            val editStart = System.nanoTime()
+            val now = com.mezze.language.typechecker.module.EditCheck.recheck(root.toPath(), project, changed, typeChecker) ?: return@let
+            print(was.output)
+            val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
+            println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
+                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, was.files.values, was.output, now.encode(), was.sources)
+            }
+            return
         }
 
         try {
@@ -379,7 +409,6 @@ class CheckCommand {
                 println(ParseErrorFormatter.formatAll(parseResult.errors))
             }
 
-            val typeChecker = TypeChecker(strictTopLevel = true)
             // Run via the result-returning lower-level API so we can show
             // ALL collected errors (#218), not just the first one — sibling
             // declarations with independent failures used to be hidden.

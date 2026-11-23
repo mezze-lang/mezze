@@ -27,12 +27,42 @@ internal object StampRecords {
      * module — a check that restores a project's modules asks for all of them.
      * What this process saves meanwhile ([save]) replaces the row here.
      */
-    private class Batch(val store: Lazy<MezzeStore>, val epoch: Long, val rows: Map<String, ByteArray>) {
+    private class Batch(val store: Lazy<MezzeStore>, val epoch: Long, rows: Map<String, ByteArray>?) {
+        /** Every row the store held; null while they are read one at a time ([readOneByOne]) and not all have been asked for. */
+        @Volatile var rows: Map<String, ByteArray>? = rows
         val decoded = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<StampRecord>>()
     }
 
     @Volatile
     private var batch: Batch? = null
+
+    /** The check ([ModuleResolver.checkEpoch]) whose records are read one at a time; 0 for none. */
+    @Volatile
+    private var oneByOne: Long = 0
+
+    /**
+     * Read the records of the check [epoch] one at a time, each when first asked
+     * for: a check that expects to ask for few of them ([com.mezze.language.typechecker.module.EditCheck]).
+     * Asking for all of them ([paths]) reads the rest in the one query, as always.
+     */
+    fun readOneByOne(epoch: Long) { oneByOne = epoch }
+
+    /** The records are read in one query again, when next all of them are wanted. */
+    fun readTogether() { oneByOne = 0 }
+
+    /** Whether this check's records are, for now, read one at a time. */
+    val readingOneByOne: Boolean
+        get() {
+            val epoch = oneByOne
+            if (epoch == 0L || epoch != ModuleResolver.checkEpoch(World.DEFAULT)) return false
+            return batch.let { it == null || it.epoch != epoch || it.rows == null }
+        }
+
+    /** Every row of [b], read now if they were being read one at a time. */
+    private fun all(b: Batch): Map<String, ByteArray> = b.rows ?: synchronized(b) {
+        b.rows ?: PhaseTiming.phase("<records>", "record-read") { b.store.value.getStampRecords() }
+            .also { ResolverStats.recordBatches.incrementAndGet(); b.rows = it }
+    }
 
     private fun batchNow(): Batch? {
         val store = ModuleResolver.cacheStore ?: return null
@@ -40,6 +70,7 @@ internal object StampRecords {
         batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
         synchronized(this) {
             batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
+            if (oneByOne == epoch && !ModuleResolver.cacheStoreIsNew) return Batch(store, epoch, null).also { batch = it }
             // A store this run creates has no record from before it, and the first batch is read before the first is kept.
             val rows = if (ModuleResolver.cacheStoreIsNew && batch == null) emptyMap()
                 else PhaseTiming.phase("<records>", "record-read") { store.value.getStampRecords() }
@@ -52,12 +83,17 @@ internal object StampRecords {
     fun load(modulePath: String): StampRecord? {
         val b = batchNow() ?: return null
         return b.decoded.getOrPut(modulePath) {
-            java.util.Optional.ofNullable(b.rows[modulePath]?.let { StampRecord.decode(it, ModuleResolver.compilerTag) })
+            val rows = b.rows
+            val bytes = if (rows != null) rows[modulePath] else b.store.value.getStampRecord(modulePath)
+            java.util.Optional.ofNullable(bytes?.let { StampRecord.decode(it, ModuleResolver.compilerTag) })
         }.orElse(null)
     }
 
     /** The paths of the modules the store holds a record for. */
-    fun paths(): Set<String> = batchNow()?.rows?.keys.orEmpty()
+    fun paths(): Set<String> = batchNow()?.let { all(it).keys }.orEmpty()
+
+    /** Whether the store holds any record — taken to, without asking it, while they are read one at a time. */
+    fun any(): Boolean = batchNow()?.let { it.rows?.isNotEmpty() ?: true } ?: false
 
     /** The stamped tree kept under [key]. A record that was valid with no tree behind it is a broken store. */
     fun loadTree(modulePath: String, key: String): ParsedModule = PhaseTiming.phase(modulePath, "tree-read") {

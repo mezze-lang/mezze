@@ -246,7 +246,10 @@ class TypeChecker(
     ): TypeCheckResult = try {
         // The outermost check on this thread starts a new view of the sources;
         // the checks it runs for its imports share it.
-        if (checkDepth.get() == 0) ModuleResolver.beginCheck(world)
+        // — unless one was begun on this thread for it to continue ([beginContinued]).
+        if (checkDepth.get() == 0) {
+            if (continued.get() == world) continued.remove() else ModuleResolver.beginCheck(world)
+        }
         checkDepth.set(checkDepth.get() + 1)
         try {
             when (val r = PhaseTiming.phase(currentModulePath, "check-module") { checkParsedModuleInner(module, currentPath, currentModulePath, enablePrelude) }) {
@@ -2038,6 +2041,23 @@ class TypeChecker(
                 checkDepth.set(checkDepth.get() - 1)
             }
         }
+
+        /** The world whose check, begun on this thread by [beginContinued], the next outermost check here continues. */
+        private val continued = ThreadLocal<World?>()
+
+        /**
+         * Start a new view of [world]'s sources that the next outermost
+         * [checkParsedModule] on this thread continues instead of starting its own:
+         * what was found current, read or checked in between — [asPartOfCheck] —
+         * is that check's too. [endContinued] gives the continuation up.
+         */
+        internal fun beginContinued(world: World) {
+            ModuleResolver.beginCheck(world)
+            continued.set(world)
+        }
+
+        /** No check on this thread continues the one [beginContinued] began. */
+        internal fun endContinued() = continued.remove()
 
         @Volatile
         private var cachedPreludeContext: ModuleImportContext? = null

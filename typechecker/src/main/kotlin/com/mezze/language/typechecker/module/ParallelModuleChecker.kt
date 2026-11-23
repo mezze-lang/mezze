@@ -70,6 +70,54 @@ object ParallelModuleChecker {
             else store.value
         }
 
+        val reads = lazy {
+            // The entry's pass loads each module it imports, tree and all: read those
+            // trees meanwhile, many at a time — after an edit the workers have little
+            // to do, and reading them one after another grew with the entry's imports.
+            entryImports.map { path ->
+                com.mezze.language.typechecker.ModuleParsePool.executor.submit {
+                    try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
+                }
+            }
+        }
+        lastCheckedAhead = inOrder(imports, n, { reads.value }) { path -> checkOne(path, loader, checker) }
+        for (r in reads.value) try { r.get() } catch (_: Exception) { }
+    }
+
+    /**
+     * Check exactly [paths] — project modules, stamped and current — each once
+     * those of them it imports are: [threads] at a time, or one after another on
+     * this thread. Whether every one of them checks; one that does not holds back
+     * what imports it, and is left unreported.
+     */
+    internal fun checkThese(paths: Set<String>, world: World, loader: ModuleLoader, checker: () -> ModuleTypeChecker): Boolean {
+        val modules = ModuleResolver.snapshotUnread(world)
+        val imports = LinkedHashMap<String, Set<String>>()
+        for (p in paths) imports[p] = (modules[p] ?: return false).stampedAgainst.keys.filterTo(LinkedHashSet()) { it in paths && it != p }
+        val n = threads
+        if (n > 1 && imports.size > 1 && com.mezze.language.typechecker.MezzeExecutors.platformThreadsAvailable)
+            return inOrder(imports, n, {}) { path -> checkOne(path, loader, checker) } == imports.size
+        // One after another, each after what it imports.
+        val done = HashSet<String>()
+        val entered = HashSet<String>()
+        fun visit(p: String): Boolean {
+            if (p in done) return true
+            if (!entered.add(p)) return false   // they import each other
+            for (d in imports.getValue(p)) if (!visit(d)) return false
+            val ok = try { checkOne(p, loader, checker) } catch (e: Throwable) { false }
+            if (ok) done.add(p)
+            return ok
+        }
+        return imports.keys.all(::visit)
+    }
+
+    /**
+     * Run [check] for every key of [imports], each once every module it [imports]
+     * has passed, [n] at a time; [started] runs on this thread once the first are
+     * under way. How many passed: one that fails, or throws, holds back everything
+     * importing it, as modules importing each other hold each other back.
+     */
+    private fun inOrder(imports: Map<String, Set<String>>, n: Int, started: () -> Unit, check: (String) -> Boolean): Int {
         val waitingOn = HashMap<String, Int>()
         val importers = HashMap<String, MutableList<String>>()
         for ((path, deps) in imports) {
@@ -80,18 +128,19 @@ object ParallelModuleChecker {
         val pool = com.mezze.language.typechecker.MezzeExecutors.newPool("module-checker", n, STACK_BYTES)
         val lock = Object()
         var inFlight = 0
+        var passed = 0
         fun start(path: String) {
             inFlight++
             pool.execute {
                 val ok = try {
-                    checkOne(path, loader, checker)
+                    check(path)
                 } catch (e: Throwable) {
                     // Left to the entry's pass, which reports it where it belongs.
                     false
                 }
                 synchronized(lock) {
                     // A module that failed holds back everything importing it.
-                    if (ok) lastCheckedAhead++
+                    if (ok) passed++
                     if (ok) for (importer in importers[path].orEmpty()) {
                         val left = waitingOn.getValue(importer) - 1
                         waitingOn[importer] = left
@@ -108,17 +157,10 @@ object ParallelModuleChecker {
                 // other, and stay with the entry's pass.
                 for ((path, count) in waitingOn) if (count == 0) start(path)
             }
-            // The entry's pass loads each module it imports, tree and all: read those
-            // trees meanwhile, many at a time — after an edit the workers have little
-            // to do, and reading them one after another grew with the entry's imports.
-            val reads = entryImports.map { path ->
-                com.mezze.language.typechecker.ModuleParsePool.executor.submit {
-                    try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
-                }
-            }
-            for (r in reads) try { r.get() } catch (_: Exception) { }
+            started()
             synchronized(lock) {
                 while (inFlight > 0) lock.wait()
+                return passed
             }
         } finally {
             pool.shutdown()

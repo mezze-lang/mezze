@@ -18,30 +18,77 @@ import java.security.MessageDigest
 internal object CheckReplay {
     private const val KEY = "check-replay:"
     private const val OUTPUT = "\u0000output"
+    private const val PROJECT = "\u0000project"
+
+    /**
+     * What the last passing check of this project left, held against the files
+     * as they are now: the same compiler, manifest and set of `.mz` files, and
+     * each source it read either as it was or in [changed].
+     */
+    class Last(
+        /** What that check printed. */
+        val output: String,
+        /** Every source it read, by the name it was recorded under ([name]). */
+        val files: Map<String, File>,
+        /** The names of those whose file is now other text, or cannot be read. */
+        val changed: Set<String>,
+        /** Each of those files as read just now, by absolute normalized path: its text, and the text's hash. */
+        val sources: Map<String, Pair<String, String>>,
+        /** What the check kept of the project's modules for checking an edit ([record]'s `project`), if anything. */
+        val project: String?,
+    )
 
     /** What a passing check printed, if nothing it read has changed since; null otherwise. */
-    fun replay(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): String? {
+    fun replay(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): String? =
+        last(store, root, app, quiet, manifest)?.takeIf { it.changed.isEmpty() }?.output
+
+    /** The last passing check, when the compiler, the manifest and the project's set of files are what they were; null otherwise. */
+    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): Last? {
         val record = store.getMetadata(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
-        val lines = record.substring(0, split).lines()
+        val projectAt = record.lastIndexOf("\n$PROJECT\n", split)
+        val lines = record.substring(0, if (projectAt < 0) split else projectAt).lines()
         if (lines.size < 3) return null
         if (lines[0] != ProjectStore.binaryIdentity) return null
         if (lines[1] != sha256(manifest)) return null
         if (lines[2] != listing(root)) return null
-        // Every file read and hashed at once: a project is many small files, and one after another they were most of the replay.
-        val unchanged = lines.drop(3).parallelStream().allMatch { line ->
+        val recorded = lines.drop(3).map { line ->
             val tab = line.indexOf('\t')
-            if (tab < 0) return@allMatch false
-            val file = File(line.substring(tab + 1)).let { if (it.isAbsolute) it else File(root, it.path) }
-            try {
-                file.isFile && sha256(Files.readString(file.toPath())) == line.substring(0, tab)
-            } catch (_: java.io.IOException) {
-                false   // unreadable now: the check runs, and says why
-            }
+            if (tab < 0) return null
+            line.substring(0, tab) to line.substring(tab + 1)
         }
-        if (!unchanged) return null
-        return record.substring(split + OUTPUT.length + 2)
+        // Every file read and hashed at once: a project is many small files, and one after another they were most of the replay.
+        val read = recorded.parallelStream().map { (_, name) ->
+            val file = File(name).let { if (it.isAbsolute) it else File(root, it.path) }
+            try {
+                if (file.isFile) Files.readString(file.toPath()).let { it to sha256(it) } else null
+            } catch (_: java.io.IOException) {
+                null   // unreadable now: the check runs, and says why
+            }
+        }.toList()
+        val files = LinkedHashMap<String, File>()
+        val changed = LinkedHashSet<String>()
+        val sources = HashMap<String, Pair<String, String>>()
+        recorded.forEachIndexed { i, (hash, name) ->
+            val file = File(name).let { if (it.isAbsolute) it else File(root, it.path) }
+            files[name] = file
+            val now = read[i]
+            if (now == null || now.second != hash) changed += name
+            if (now != null) sources[sourceKey(file)] = now
+        }
+        val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, split)
+        return Last(record.substring(split + OUTPUT.length + 2), files, changed, sources, project)
+    }
+
+    /** What a source file read for a check is kept under in [Last.sources]. */
+    fun sourceKey(file: File): String = file.toPath().toAbsolutePath().normalize().toString()
+
+    /** What [file] is recorded as: its path from [root], or — outside it — its absolute path. */
+    fun name(root: File, file: File): String {
+        val rootAbs = root.absoluteFile
+        val f = file.absoluteFile
+        return if (f.startsWith(rootAbs)) f.relativeTo(rootAbs).path else f.path
     }
 
     /** Record a passing check: [files] are the sources it read, [output] what it printed.
@@ -53,20 +100,24 @@ internal object CheckReplay {
      *  sources that said something else. MEASURED: a copied project whose
      *  `src/app.mz` had gained a V0406 error still printed "Check passed" until
      *  `.mez` was deleted. A file outside the root (none today) keeps its
-     *  absolute path, since no relative form names it. */
-    fun record(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String) {
-        val rootAbs = root.absoluteFile
+     *  absolute path, since no relative form names it.
+     *
+     *  [sources] are files already read for this check ([Last.sources]): one of
+     *  them is recorded as the text the check read, not read again. [project] is
+     *  kept as it is, for [Last.project]. */
+    fun record(
+        store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
+        project: String? = null, sources: Map<String, Pair<String, String>>? = null,
+    ) {
         val text = buildString {
             appendLine(ProjectStore.binaryIdentity)
             appendLine(sha256(manifest))
             appendLine(listing(root))
             // Hashed at once, as a replay compares them.
             val sorted = files.map { it.absoluteFile }.distinct().sortedBy { it.path }
-            val hashes = sorted.parallelStream().map { sha256(Files.readString(it.toPath())) }.toList()
-            for ((f, hash) in sorted.zip(hashes)) {
-                val recorded = if (f.startsWith(rootAbs)) f.relativeTo(rootAbs).path else f.path
-                appendLine("$hash\t$recorded")
-            }
+            val hashes = sorted.parallelStream().map { sources?.get(sourceKey(it))?.second ?: sha256(Files.readString(it.toPath())) }.toList()
+            for ((f, hash) in sorted.zip(hashes)) appendLine("$hash\t${name(root, f)}")
+            if (project != null) append(PROJECT).append('\n').append(project).append('\n')
             append(OUTPUT).append('\n').append(output)
         }
         store.setMetadata(key(app, quiet), text)
@@ -96,5 +147,5 @@ internal object CheckReplay {
     }
 
     private fun sha256(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 }

@@ -467,6 +467,18 @@ class ModuleResolver(
         @Volatile
         var createdStore: Lazy<MezzeStore>? = null
 
+        /**
+         * Source files a command has already read for this check, by absolute
+         * normalized path: the text, and its SHA-256 as hex. A module whose file is
+         * here is not read and hashed again — `mez check` reads every file the last
+         * check read to see whether anything changed. Null for none.
+         */
+        @Volatile
+        var preRead: Map<String, Pair<String, String>>? = null
+
+        /** What a module importing [m] is stamped with ([StampRecord.token]); null for a module with no identity. */
+        internal fun stampToken(m: Module): String? = m.stamp?.token ?: m.identity?.let { StampRecord.token(it) }
+
         /** Whether [cacheStore] is one this run creates. */
         internal val cacheStoreIsNew: Boolean get() = cacheStore.let { it != null && it === createdStore }
 
@@ -1078,6 +1090,43 @@ class ModuleResolver(
         return ClosureInfo(m.index.abilityImplsByHash, m.dependencies.map { ModulePath.parse(it.modulePath) })
     }
 
+    /** [modulePath] stamped or restored, and current, its tree unread if it was restored — see [resolveUnread]. */
+    internal fun resolveStamped(modulePath: String): Module = resolveUnread(modulePath)
+
+    /** Start decoding, beside this thread, each of the stdlib modules [paths] that the snapshot holds and nothing has read. */
+    internal fun decodeAhead(paths: Collection<String>) {
+        val decodes = SnapshotReadAhead()
+        for (p in paths) decodes.start(p)
+    }
+
+    /**
+     * Start reading and decoding, beside this thread, the records of [paths]: a
+     * caller that knows which modules it is about to ask for, where the records
+     * are read one at a time ([StampRecords.readOneByOne]). Only what asking for
+     * each would read is read; nothing waits for it.
+     */
+    internal fun recordsAhead(paths: Collection<String>) {
+        if (!recordsOn() || !MezzeExecutors.platformThreadsAvailable) return
+        for (p in paths) if (overlayFor(world, p) == null) ModuleParsePool.executor.execute {
+            // Whatever goes wrong goes wrong again where the module is asked for, and is reported there.
+            try { StampRecords.load(p)?.token } catch (_: Throwable) { }
+        }
+    }
+
+    /**
+     * The modules [modulePath]'s source names as imports now, with those every
+     * module is given — what stamping it would ask about — read from its source
+     * and nothing else: no module is loaded or stamped. Null when it has no
+     * source here. Its parse is kept for the stamping pass that asks for it.
+     */
+    internal fun importsNow(modulePath: String): List<String>? {
+        val src = readSource(modulePath) ?: return null
+        if (resolverFor(src.filePath) !== this) return null
+        val parsed = prefetched[modulePath]?.parsed
+            ?: PhaseTiming.phase(modulePath, "parse") { parse(src) }.also { prefetched.putIfAbsent(modulePath, Raw(src, it, this)) }
+        return dependencyPaths(parsed, modulePath)
+    }
+
     private fun resolveModuleInternal(modulePath: String, fromModule: String? = null): Module =
             resolveUnread(modulePath, fromModule).let { if (it.deferred == null) it else getFromCache(world, modulePath) ?: it }
 
@@ -1189,6 +1238,9 @@ class ModuleResolver(
         // somewhere a reader recognises rather than at a synthetic blank.
         val filePath = resolvedFile
             ?: Paths.get(projectRoot.toString(), "src", modulePath.replace("::", "/") + ".mz")
+        if (overlaid == null) preRead?.get(filePath.toAbsolutePath().normalize().toString())?.let { (text, hash) ->
+            return Source(modulePath, filePath.toString(), text, Hash(hash))
+        }
         val text = overlaid ?: Files.readString(filePath)
         return Source(modulePath, filePath.toString(), text, Hash(sha256Hex(text)))
     }
@@ -1225,7 +1277,7 @@ class ModuleResolver(
         peekFromCache(world, path) ?: fromSnapshot(path) ?: restore(path, memo)
 
     /** What a [StampRecord] names a module by: its fingerprint, and what importers are stamped with. */
-    private fun tokenOf(m: Module): String? = m.stamp?.token ?: m.identity?.let { StampRecord.token(it) }
+    private fun tokenOf(m: Module): String? = stampToken(m)
 
     /** Whether this world reads and writes stamp records at all. */
     private fun recordsOn(): Boolean = world == World.DEFAULT && cacheStore != null
@@ -1281,7 +1333,8 @@ class ModuleResolver(
                 val src = try { readSource(p) } catch (_: Exception) { null }
                 // A module whose source is not the one its record was stamped from will be parsed and stamped: parse it now.
                 // (Only one of this project's: a dependency's file is read by its own project's resolver.)
-                if (src != null && record != null && record.sourceHash != src.hash.hex && resolverFor(src.filePath) === this) {
+                // (Nor one already found current in this check: it is stamped, and nothing will ask for its parse.)
+                if (src != null && record != null && record.sourceHash != src.hash.hex && resolverFor(src.filePath) === this && c.current[p] != true) {
                     val module = try { parse(src) } catch (_: Exception) { null }
                     if (module != null) prefetched.putIfAbsent(p, Raw(src, module, this))
                 }
@@ -1292,7 +1345,8 @@ class ModuleResolver(
 
     private fun restoreNow(modulePath: String, memo: MutableMap<String, Boolean>): Module? {
         if (!recordsOn() || overlayFor(world, modulePath) != null) return null
-        warmRecords()
+        // A check that asks for few records reads each as it is asked for, and warms nothing.
+        if (!StampRecords.readingOneByOne) warmRecords()
         val c = caches(world)
         if (!c.restoring.add(modulePath)) return null    // a cycle back to a restore in progress
         val held = mutableListOf(modulePath)
@@ -1754,7 +1808,7 @@ class ModuleResolver(
         decodes: SnapshotReadAhead,
     ): ReadAhead? {
         if (!MezzeExecutors.platformThreadsAvailable) return null
-        if (recordsOn() && StampRecords.paths().isNotEmpty()) return null
+        if (recordsOn() && StampRecords.any()) return null
         if (snapshotUnread(world).keys.any { !ModulePathConventions.isStdlib(it) }) return null
         if (prefetched.isNotEmpty()) return null
         // Never the modules this pass starts from or has: the pass does not ask for those.

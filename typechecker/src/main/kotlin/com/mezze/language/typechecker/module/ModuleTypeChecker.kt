@@ -349,6 +349,15 @@ class ModuleTypeChecker(
             return c.checking.get().toList()
         }
 
+        /** The interface [path] has, checked in [world] under the identity stamping gives it now; null when it has none. */
+        internal fun interfaceOf(world: World, path: String): ModuleIface? {
+            val c = caches(world)
+            val r = synchronized(c.modulesLock) { c.modules[path] } ?: return null
+            // Only a result for the module as stamping has it now speaks for it.
+            if (r.identity == null || r.identity != ModuleResolver.peekFromCache(world, path)?.identity) return null
+            return r.cutoff?.value?.iface
+        }
+
         fun create() = ModuleTypeChecker()
         fun withContext(context: TypingContext) = ModuleTypeChecker(context)
         fun withResolver(resolver: ModuleResolver) = ModuleTypeChecker(moduleResolver = resolver)
