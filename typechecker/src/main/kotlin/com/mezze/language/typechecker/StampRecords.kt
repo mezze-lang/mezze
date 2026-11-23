@@ -97,7 +97,9 @@ internal object StampRecords {
             val (treeBytes, implBytes) = PhaseTiming.phase(modulePath, "record-encode") {
                 encodeTree(tree) to encodeTree(impls)
             }
-            PhaseTiming.phase(modulePath, "record-put") { store.value.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
+            // Apart from the put: on a first check the store is still being created while the first records are made.
+            val opened = PhaseTiming.phase(modulePath, "record-wait") { store.value }
+            PhaseTiming.phase(modulePath, "record-put") { opened.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
         })
     }
 

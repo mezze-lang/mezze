@@ -294,6 +294,13 @@ internal object Canon {
 
     fun sha256(s: String): String =
         java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
+
+    /** [sha256] of [lines] joined by newlines, without joining them. */
+    fun sha256(lines: List<String>): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        lines.forEachIndexed { i, l -> if (i > 0) md.update('\n'.code.toByte()); md.update(l.toByteArray()) }
+        return java.util.HexFormat.of().formatHex(md.digest())
+    }
 }
 
 /**
@@ -363,10 +370,25 @@ class Cutoff internal constructor(
 }
 
 internal object Interfaces {
-    private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
-
-    /** The words of a module's source — every value name its check can look up is one of them. */
-    fun words(text: String): Set<String> = identifier.findAll(text).mapTo(HashSet()) { it.value }
+    /** The words of a module's source — every value name its check can look up is one of them: each `[A-Za-z_][A-Za-z0-9_]*`. */
+    fun words(text: String): Set<String> {
+        val out = HashSet<String>()
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val c = text[i]
+            if (c == '_' || c in 'A'..'Z' || c in 'a'..'z') {
+                val start = i
+                i++
+                while (i < n) {
+                    val d = text[i]
+                    if (d == '_' || d in 'A'..'Z' || d in 'a'..'z' || d in '0'..'9') i++ else break
+                }
+                out.add(text.substring(start, i))
+            } else i++
+        }
+        return out
+    }
 
     /**
      * The interface of a checked module: [result] and its resolved [tree].
@@ -440,35 +462,47 @@ internal object Interfaces {
             lines += "by-name " + s.byName.entries.map { it.key + "=" + it.value.sorted() }.sorted()
         } ?: run { lines += "performer-effects-none" }
         for (h in result.declarationHeaders) lines += "header " + Canon.of(ParsedDecl.serializer(), h, n)
-        return ModuleIface(Canon.sha256(lines.joinToString("\n")), lets)
+        return ModuleIface(Canon.sha256(lines), lets)
     }
 
     private fun meta(d: ParsedDecl, n: Normalizer): String =
         d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-"
 
-    private val hexRun = Regex("[0-9a-f]{32,}")
+    private fun isHex(b: Byte): Boolean = b in '0'.code.toByte()..'9'.code.toByte() || b in 'a'.code.toByte()..'f'.code.toByte()
 
     /**
-     * Each occurrence in [text] of a key of [known] — looked for in every window
-     * of a run of hex digits, since a neighbouring byte of an encoding may itself
-     * read as one: (start, key).
+     * Each occurrence in [bytes] of a key of [known] — looked for in every window
+     * of a run of 32 or more hex digits, since a neighbouring byte of an encoding
+     * may itself read as one: (start, key).
      */
-    private fun occurrences(text: String, known: Map<String, *>): List<Pair<Int, String>> =
-        occurrences(text, known.keys.mapTo(HashSet()) { it.length }) { if (it in known) it else null }
+    private fun occurrences(bytes: ByteArray, known: Map<String, *>): List<Pair<Int, String>> =
+        occurrences(bytes, known.keys.mapTo(HashSet()) { it.length }) { if (it in known) it else null }
 
-    private fun occurrences(text: String, known: (String) -> String?): List<Pair<Int, String>> =
-        occurrences(text, setOf(HASH_LENGTH)) { known(it) }
+    private fun occurrences(bytes: ByteArray, known: (String) -> String?): List<Pair<Int, String>> =
+        occurrences(bytes, setOf(HASH_LENGTH)) { known(it) }
 
-    private fun occurrences(text: String, lengthSet: Set<Int>, known: (String) -> String?): List<Pair<Int, String>> {
+    private fun occurrences(bytes: ByteArray, lengthSet: Set<Int>, known: (String) -> String?): List<Pair<Int, String>> {
         val lengths = lengthSet.sortedDescending()
         val out = ArrayList<Pair<Int, String>>()
-        for (m in hexRun.findAll(text)) {
-            var i = m.range.first
-            val end = m.range.last + 1
-            while (i < end) {
-                val hit = lengths.firstOrNull { l -> i + l <= end && known(text.substring(i, i + l)) != null }
-                if (hit != null) { out += i to text.substring(i, i + hit); i += hit } else i++
+        val size = bytes.size
+        var at = 0
+        while (at < size) {
+            if (!isHex(bytes[at])) { at++; continue }
+            var end = at + 1
+            while (end < size && isHex(bytes[end])) end++
+            if (end - at >= 32) {
+                var i = at
+                while (i < end) {
+                    var hit: String? = null
+                    for (l in lengths) {
+                        if (i + l > end) continue
+                        val window = String(bytes, i, l, Charsets.ISO_8859_1)
+                        if (known(window) != null) { hit = window; break }
+                    }
+                    if (hit != null) { out += i to hit; i += hit.length } else i++
+                }
             }
+            at = end
         }
         return out
     }
@@ -483,7 +517,7 @@ internal object Interfaces {
     fun repoints(bytes: ByteArray, n: Normalizer): List<CheckTrace.Repoint> {
         if (n.isEmpty) return emptyList()
         val out = LinkedHashMap<String, CheckTrace.Repoint>()
-        for ((_, hex) in occurrences(String(bytes, Charsets.ISO_8859_1), n::name)) {
+        for ((_, hex) in occurrences(bytes, n::name)) {
             val name = n.name(hex)!!
             out.getOrPut(hex) { CheckTrace.Repoint(hex, name.substringBefore('|'), name.substringAfter('|')) }
         }
@@ -494,10 +528,12 @@ internal object Interfaces {
     fun replace(bytes: ByteArray, map: Map<String, String>): ByteArray {
         if (map.isEmpty()) return bytes
         require(map.all { (a, b) -> a.length == b.length }) { "internal: an identity re-pointed to one of another length" }
-        val text = String(bytes, Charsets.ISO_8859_1)
-        val sb = StringBuilder(text)
-        for ((at, hex) in occurrences(text, map)) sb.replace(at, at + hex.length, map.getValue(hex))
-        return sb.toString().toByteArray(Charsets.ISO_8859_1)
+        val out = bytes.copyOf()
+        for ((at, hex) in occurrences(bytes, map)) {
+            val to = map.getValue(hex)
+            for (k in to.indices) out[at + k] = to[k].code.toByte()
+        }
+        return out
     }
 
     /** The interface blob as kept: the [CachedModule]'s encoding, then the cutoff's. */
