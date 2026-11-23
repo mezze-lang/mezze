@@ -101,6 +101,9 @@ object WireProtocol {
 
         /** EVAL / EVAL_RESULT / EXPAND / EXPAND_RESULT / CANCEL flow. */
         const val EVAL = "eval"
+
+        /** A LOAD may carry only what changed since an earlier LOAD ([Load.deltaOf]). */
+        const val LOAD_DELTA = "load_delta"
     }
 }
 
@@ -304,6 +307,16 @@ data class Load(
      * capability; child uses JVM-inherited env.
      */
     val env: Map<String, String>? = null,
+    /**
+     * Null: the fns file is the whole closure. Otherwise the run id of an
+     * earlier LOAD on this connection, and the fns file holds only the functions
+     * that are new or different since it: the closure is that LOAD's, minus
+     * [drop], with these added or replaced. A child that no longer holds that
+     * LOAD's closure refuses the run rather than guess. Needs [WireProtocol.Capability.LOAD_DELTA].
+     */
+    @SerialName("delta_of") val deltaOf: Long? = null,
+    /** With [deltaOf]: the hashes (hex) of the base closure's functions that are no longer in it. */
+    val drop: List<String> = emptyList(),
 )
 
 @Serializable

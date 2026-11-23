@@ -102,6 +102,8 @@ object RuntimeServer {
         // answered "unsupported" would make a conforming client fail on the
         // first elided value.
         WireProtocol.Capability.EVAL,
+        // A reload ships only what changed; see Load.deltaOf.
+        WireProtocol.Capability.LOAD_DELTA,
     )
 
     @JvmStatic
@@ -789,6 +791,18 @@ object RuntimeServer {
         }
     }
 
+    /**
+     * The closure a delta LOAD stands for: [base] without [drop] (hashes, hex),
+     * with [shipped] added or replacing what has their hash — in hash order, the
+     * order the parent sends a whole closure in, so the two are the same list.
+     */
+    internal fun applyDelta(base: Map<Hash, FunctionIR>, drop: List<String>, shipped: List<FunctionIR>): List<FunctionIR> {
+        val merged = HashMap(base)
+        for (hex in drop) merged.remove(Hash(hex))
+        for (fn in shipped) merged[fn.hash] = fn
+        return merged.values.sortedBy { it.hash.hex }
+    }
+
     private fun handleLoad(load: Load, runId: Long, state: ServerState, send: (WireFrame) -> Unit) {
         val fnsFile = File(load.fnsCborPath)
         val metaFile = File(load.metaCborPath)
@@ -801,17 +815,32 @@ object RuntimeServer {
             return
         }
 
-        val functions: List<FunctionIR>
+        val shipped: List<FunctionIR>
         val meta: StoreSerialization.DeserializedEmbeddedAppMeta
         try {
-            functions = StoreSerialization.deserializeFunctionIRList(fnsFile.readBytes())
+            shipped = StoreSerialization.deserializeFunctionIRList(fnsFile.readBytes())
             meta = StoreSerialization.deserializeEmbeddedAppMeta(metaFile.readBytes())
         } catch (e: Exception) {
+            state.forgetLoadedClosure()
             sendExited(send, state, code = 1, reason = "error", detail = ExitDetail(
                 message = "decode failed: ${e.javaClass.simpleName}: ${e.message}"
             ))
             return
         }
+        // A delta names the LOAD it edits. The closure is rebuilt exactly as the
+        // parent would have sent it whole — its functions in hash order — and a
+        // base this child does not hold is refused, never guessed at.
+        val functions: List<FunctionIR> = if (load.deltaOf == null) shipped else {
+            val base = state.loadedClosure(load.deltaOf!!) ?: run {
+                state.forgetLoadedClosure()
+                sendExited(send, state, code = 1, reason = "error", detail = ExitDetail(
+                    message = "internal: this reload edits run ${load.deltaOf}, whose program the runtime no longer holds"
+                ))
+                return
+            }
+            applyDelta(base, load.drop, shipped)
+        }
+        state.rememberLoadedClosure(runId, functions)
         if (functions.isEmpty()) {
             sendExited(send, state, code = 1, reason = "error", detail = ExitDetail(message = "empty function closure"))
             return
@@ -1576,6 +1605,17 @@ private class ServerState(
      * native modules, and it no longer does. The macOS+GraalPy behaviour is
      * BYTE-IDENTICAL to what it was, and is the one case not reachable here.
      */
+    /** The closure the latest LOAD ran, and that LOAD's run id: what a delta LOAD edits. */
+    @Volatile private var loaded: Pair<Long, Map<Hash, FunctionIR>>? = null
+
+    fun loadedClosure(runId: Long): Map<Hash, FunctionIR>? = loaded?.takeIf { it.first == runId }?.second
+
+    fun rememberLoadedClosure(runId: Long, functions: List<FunctionIR>) {
+        loaded = runId to functions.associateBy { it.hash }
+    }
+
+    fun forgetLoadedClosure() { loaded = null }
+
     fun maybeResetContextForNewRun() {
         if (startupContextUnused) {
             startupContextUnused = false

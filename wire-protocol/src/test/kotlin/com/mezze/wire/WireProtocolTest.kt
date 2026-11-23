@@ -177,6 +177,17 @@ class WireProtocolTest {
     }
 
     @Test
+    fun `a delta Load round-trips its base and the hashes it drops`() {
+        val l = Load(
+            fnsCborPath = "/tmp/fns.cbor", metaCborPath = "/tmp/meta.cbor",
+            deltaOf = 7, drop = listOf("ab12", "cd34"),
+        )
+        val back = WireFrame.of(MessageType.LOAD, l).decode<Load>()
+        assertEquals(l, back)
+        assertEquals(7L, back.deltaOf)
+    }
+
+    @Test
     fun `Exited round-trips with detail`() {
         val e = Exited(
             runId = 42,

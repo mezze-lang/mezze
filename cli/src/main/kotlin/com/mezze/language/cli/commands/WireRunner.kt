@@ -70,14 +70,23 @@ object WireRunner {
         // so a client that does not claim it cannot use EVAL later even though
         // the server serves it.
         WireProtocol.Capability.EVAL,
+        // A reload ships only the functions that changed; see WireSession.pack.
+        WireProtocol.Capability.LOAD_DELTA,
     )
 
-    /** Per-compile output we need to ship to RuntimeServer. */
-    data class CompileResult(
-        val fnsFile: File,
-        val metaFile: File,
-        val hashes: Set<Hash>,
-    )
+    /**
+     * Per-compile output we need to ship to RuntimeServer: the closure in hash
+     * order and its packed metadata. The functions are packed when a session
+     * loads them — whole for a fresh child, or only what changed for one that
+     * still holds the previous closure (see [WireSession.runOnce]).
+     */
+    class CompileResult(
+        val closure: List<FunctionIR>,
+        val metaBytes: ByteArray,
+        val runDir: File,
+    ) {
+        val hashes: Set<Hash> = closure.mapTo(HashSet(closure.size)) { it.hash }
+    }
 
     /**
      * Compile + execute once via RuntimeServer. Returns process exit code.
@@ -408,6 +417,21 @@ object WireRunner {
         }
     }
 
+    /**
+     * What a child holding [held] needs to run [closure]: every function it does not
+     * hold exactly — new, or under a hash it holds with different IR — and the hashes
+     * (hex) it holds that [closure] no longer has. [byHash] is [closure] by hash.
+     */
+    internal fun closureDelta(
+        closure: List<FunctionIR>,
+        byHash: Map<Hash, FunctionIR>,
+        held: Map<Hash, FunctionIR>,
+    ): Pair<List<FunctionIR>, List<String>> {
+        val changed = closure.filter { fn -> val h = held[fn.hash]; h == null || (h !== fn && h != fn) }
+        val drop = held.keys.filter { it !in byHash }.map { it.hex }
+        return changed to drop
+    }
+
     private fun fmtSecs(s: Double): String =
         if (s < 1.0) "${(s * 1000).toInt()}ms" else "${"%.2f".format(s)}s"
 
@@ -578,7 +602,7 @@ object WireRunner {
 
         val typeChecker = TypeChecker(strictTopLevel = true)
         val rawResult = try {
-            typeChecker.checkParsedModule(ast, currentDir.toPath(), enablePrelude = true)
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-check") { typeChecker.checkParsedModule(ast, currentDir.toPath(), enablePrelude = true) }
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
             System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.format(e, source))
             return null
@@ -602,9 +626,9 @@ object WireRunner {
             System.err.println(TypeCheckRunner.formatErrors(rawResult, source))
             return null
         }
-        val result = TypeCheckRunner.wrapSuccess(
+        val result = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-wrap") { TypeCheckRunner.wrapSuccess(
             rawResult as com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success
-        )
+        ) }
         if (timing) System.err.println("[${ms()}ms] typechecked + lowered (${result.loweredFunctions.size} fns)")
 
         val decls = result.typedModule?.decls?.filterIsInstance<TypedLetDecl>().orEmpty()
@@ -627,8 +651,10 @@ object WireRunner {
                 prepare = { ProjectIndex.ensure(store, currentDir) },
             )
         }
+        val T = com.mezze.language.typechecker.PhaseTiming
         val rawClosure: List<FunctionIR> = try {
-            ComptimeHost.reduce(NativeBuildPath.computeReachableClosure(result.loweredFunctions), result.performerRecords, codebase)
+            val reach = T.phase(null, "dev-closure") { NativeBuildPath.computeReachableClosure(result.loweredFunctions) }
+            T.phase(null, "dev-comptime") { ComptimeHost.reduce(reach, result.performerRecords, codebase) }
         } catch (e: com.mezze.language.comptime.ComptimeReduction.ComptimeFailure) {
             System.err.println(e.message)
             return null
@@ -639,21 +665,20 @@ object WireRunner {
         // functions whose callers compose chains) so map+fold chains etc.
         // in user code get fused.
         val closureMap = rawClosure.associateBy { it.hash }
-        val canonicalized = com.mezze.language.truffleir.ChainCanonicalizer.canonicalize(closureMap)
-        val closure = rawClosure.map { canonicalized[it.hash] ?: it }
-        val (fnBytes, metaBytes) = NativeBuildPath.packEmbeddedAppCbor(
-            closure = closure,
+        val canonicalized = T.phase(null, "dev-canon") { com.mezze.language.truffleir.ChainCanonicalizer.canonicalize(closureMap) }
+        // In hash order, as the closure walk returns it: the order a delta LOAD's
+        // receiver rebuilds, so a closure sent in parts is the closure sent whole.
+        val closure = rawClosure.map { canonicalized[it.hash] ?: it }.sortedBy { it.hash.hex }
+        val metaBytes = NativeBuildPath.packEmbeddedAppMeta(
             appName = appName,
             entryHash = entryHash.hex,
             entryName = entryName,
             performerRecords = result.performerRecords,
         )
         val runDir = com.mezze.language.store.ProjectLayout.runDir(currentDir).apply { mkdirs() }
-        val fnsFile = File(runDir, "fns.cbor").apply { writeBytes(fnBytes) }
-        val metaFile = File(runDir, "meta.cbor").apply { writeBytes(metaBytes) }
-        if (timing) System.err.println("[${ms()}ms] packed (${fnBytes.size} + ${metaBytes.size} bytes)")
-        return CompileResult(fnsFile, metaFile, closure.map { it.hash }.toSet())
+        return CompileResult(closure, metaBytes, runDir)
     }
+
 }
 
 /**
@@ -797,17 +822,20 @@ internal class WireSession private constructor(
         if (evict != null && evict.isNotEmpty()) {
             send(WireFrame.of(MessageType.EVICT, Evict(hashes = evict.map { it.hex })))
         }
+        val shipment = pack(compile)
         // Ship per-run process surface so the child's process_args / env
         // / cwd reflect what the user passed to mez, not the JVM launcher.
         val env: Map<String, String>? = try { System.getenv() } catch (_: Exception) { null }
         val cwd: String? = try { File("").absoluteFile.path } catch (_: Exception) { null }
         send(WireFrame.of(MessageType.LOAD, Load(
-            fnsCborPath = compile.fnsFile.absolutePath,
-            metaCborPath = compile.metaFile.absolutePath,
+            fnsCborPath = shipment.fnsFile.absolutePath,
+            metaCborPath = shipment.metaFile.absolutePath,
             mode = "run",
             argv = appArgs,
             cwd = cwd,
             env = env,
+            deltaOf = shipment.deltaOf,
+            drop = shipment.drop,
         )))
         return when (val drained = drain()) {
             is Drained.Run -> drained.outcome
@@ -818,6 +846,46 @@ internal class WireSession private constructor(
                 RunOutcome(exitCode = 1, reason = "protocol_error")
             }
         }
+    }
+
+    /** What the HELLO/WELCOME handshake agreed; set once by [start]. */
+    internal var agreedCapabilities: List<String> = emptyList()
+
+    /**
+     * The closure the child has loaded — confirmed by its LOADED — and that
+     * LOAD's run id. A later LOAD ships only the functions that differ from it.
+     * Null until a LOAD is confirmed; a fresh child holds nothing.
+     */
+    @Volatile private var loadedClosure: Pair<Long, Map<Hash, FunctionIR>>? = null
+    /** The closure of the LOAD in flight, confirmed into [loadedClosure] by its LOADED. */
+    @Volatile private var pendingClosure: Map<Hash, FunctionIR>? = null
+
+    private class Shipment(val fnsFile: File, val metaFile: File, val deltaOf: Long?, val drop: List<String>)
+
+    /**
+     * Write [compile]'s closure for the child: whole, or — when the child holds an
+     * earlier closure and speaks [WireProtocol.Capability.LOAD_DELTA] — only the
+     * functions it does not hold exactly, plus the hashes it must drop. A function
+     * whose hash is unchanged but whose IR is not equal is shipped again, so the
+     * child's closure is always the one this compile produced.
+     */
+    private fun pack(compile: WireRunner.CompileResult): Shipment {
+        val closure = compile.closure
+        val byHash = closure.associateByTo(HashMap(closure.size)) { it.hash }
+        val base = loadedClosure?.takeIf { WireProtocol.Capability.LOAD_DELTA in agreedCapabilities }
+        loadedClosure = null
+        pendingClosure = byHash
+        val (fns, deltaOf, drop) = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-delta") {
+            if (base == null) Triple(closure, null, emptyList())
+            else WireRunner.closureDelta(closure, byHash, base.second).let { (changed, drop) -> Triple(changed, base.first, drop) }
+        }
+        val fnBytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-pack") {
+            com.mezze.language.store.StoreSerialization.serializeFunctionIRList(fns)
+        }
+        val fnsFile = File(compile.runDir, "fns.cbor").apply { writeBytes(fnBytes) }
+        val metaFile = File(compile.runDir, "meta.cbor").apply { writeBytes(compile.metaBytes) }
+        if (timing) System.err.println("[dev] shipped ${fns.size} of ${closure.size} functions (${fnBytes.size} bytes)${if (deltaOf != null) ", delta of run $deltaOf" else ""}")
+        return Shipment(fnsFile, metaFile, deltaOf, drop)
     }
 
     /**
@@ -956,7 +1024,13 @@ internal class WireSession private constructor(
                 }
             }
             when (frame.type) {
-                MessageType.LOADED -> { /* ignore — purely advisory */ }
+                MessageType.LOADED -> {
+                    // The child decoded this LOAD and holds its closure: the next
+                    // LOAD can be a delta of it.
+                    val l = frame.decode<Loaded>()
+                    pendingClosure?.let { loadedClosure = l.runId to it }
+                    pendingClosure = null
+                }
                 MessageType.STARTED -> { /* ignore */ }
                 MessageType.STDOUT_DATA -> {
                     val d = frame.decode<StdoutData>()
@@ -1275,7 +1349,7 @@ internal class WireSession private constructor(
             // message + the captured stderr (raw trace only under --verbose)
             // instead of silently returning null and leaving the user with
             // nothing to act on.
-            session.handshake() ?: run {
+            session.agreedCapabilities = session.handshake() ?: run {
                 // Give the child's exit + stderr drain a beat to settle so the
                 // captured message is complete before we report it.
                 try { process.onExit().get(500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}

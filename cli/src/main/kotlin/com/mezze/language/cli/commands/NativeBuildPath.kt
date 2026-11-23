@@ -562,17 +562,25 @@ object NativeBuildPath {
         resultPrintType: com.mezze.language.truffleir.PrintType? = null,
     ): Pair<ByteArray, ByteArray> {
         val fnBytes = StoreSerialization.serializeFunctionIRList(closure)
-        val metaBytes = StoreSerialization.serializeEmbeddedAppMeta(
-            StoreSerialization.EmbeddedAppMeta(
-                appName = appName,
-                entryHash = entryHash,
-                entryName = entryName,
-                performerRecords = performerRecords.map { it.toList() },
-                resultPrintType = resultPrintType,
-            )
-        )
-        return fnBytes to metaBytes
+        return fnBytes to packEmbeddedAppMeta(appName, entryHash, entryName, performerRecords, resultPrintType)
     }
+
+    /** The metadata half of [packEmbeddedAppCbor]: entry identity and performer records. */
+    fun packEmbeddedAppMeta(
+        appName: String,
+        entryHash: String,
+        entryName: String?,
+        performerRecords: List<Array<String>>,
+        resultPrintType: com.mezze.language.truffleir.PrintType? = null,
+    ): ByteArray = StoreSerialization.serializeEmbeddedAppMeta(
+        StoreSerialization.EmbeddedAppMeta(
+            appName = appName,
+            entryHash = entryHash,
+            entryName = entryName,
+            performerRecords = performerRecords.map { it.toList() },
+            resultPrintType = resultPrintType,
+        )
+    )
 
     /**
      * User code + every stdlib FunctionIR reachable from it.
