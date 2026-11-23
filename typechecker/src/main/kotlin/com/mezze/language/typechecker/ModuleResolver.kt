@@ -356,6 +356,22 @@ internal object ModuleParsePool {
     }
 }
 
+/**
+ * The pieces of ONE large file, parsed side by side. A pool of its own: a file is
+ * parsed on a [ModuleParsePool] thread, and a piece handed to that same pool
+ * would wait behind the files its threads are already parsing.
+ */
+internal object FilePiecePool {
+    val executor: java.util.concurrent.ExecutorService by lazy {
+        MezzeExecutors.newPool("file-piece-parser", Runtime.getRuntime().availableProcessors(), 1L shl 28)
+    }
+
+    /** One when the check was asked to use one thread, or there are no threads to start. */
+    val parallelism: Int
+        get() = if (!MezzeExecutors.platformThreadsAvailable || com.mezze.language.typechecker.module.ParallelModuleChecker.threads <= 1) 1
+        else Runtime.getRuntime().availableProcessors()
+}
+
 class ModuleResolver(
     currentPath: Path = Paths.get("."),
     /**
@@ -1284,7 +1300,9 @@ class ModuleResolver(
             ?: (if (ModulePathConventions.isStdlib(src.modulePath)) null else tryLoadParsedFromStore(src.modulePath, src.hash))
             // The parse cache is the store too (StoreParsedModuleCache): same rule.
             ?: (if (ModulePathConventions.isStdlib(src.modulePath)) null else ParsedModuleCacheHolder.get(src.filePath, src.hash.hex))
-            ?: MezzeParser().parseParsedModule(src.text, file = src.filePath)
+            // A large file is split at its declarations and the pieces parsed at once;
+            // the result, and every error, is the sequential parse's.
+            ?: MezzeParser().parseParsedModuleParallel(src.text, file = src.filePath, executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
     } catch (e: ParseException) {
         throw ModuleError.ParseError(src.modulePath, e.message ?: "Unknown parse error")
     } catch (e: Exception) {
