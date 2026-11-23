@@ -590,6 +590,13 @@ object WireRunner {
             // boundary, which reads as a raw one-liner in the dev console.
             System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(e))
             return null
+        } catch (e: com.mezze.language.typechecker.ModuleError) {
+            // The resolver's own ModuleError (an import cycle, an ambiguous path)
+            // escapes before the loader converts it. Rendered as `mez check` renders
+            // it; left uncaught it ended the whole watch loop on one bad save.
+            val converted = com.mezze.language.typechecker.module.ModuleLoader.toModuleError(e)
+            System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(converted))
+            return null
         }
         if (rawResult is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure) {
             System.err.println(TypeCheckRunner.formatErrors(rawResult, source))
