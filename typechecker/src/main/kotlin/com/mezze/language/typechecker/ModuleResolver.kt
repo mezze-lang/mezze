@@ -457,6 +457,16 @@ class ModuleResolver(
         var cacheStore: Lazy<MezzeStore>? = null
 
         /**
+         * The [cacheStore] this run creates, when it does: it held nothing when the run began, so a question
+         * about what an earlier run kept is answered without waiting for it to open.
+         */
+        @Volatile
+        var createdStore: Lazy<MezzeStore>? = null
+
+        /** Whether [cacheStore] is one this run creates. */
+        internal val cacheStoreIsNew: Boolean get() = cacheStore.let { it != null && it === createdStore }
+
+        /**
          * Which compiler wrote a [StampRecord]: one written under another tag is
          * not read. The CLI sets its binary's identity; a store is also wiped when
          * a different binary opens it, so this is the second guard, not the only one.

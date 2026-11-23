@@ -311,6 +311,7 @@ class CheckCommand {
         com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
             System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
         com.mezze.language.typechecker.ModuleResolver.cacheStore = cacheStore
+        com.mezze.language.typechecker.ModuleResolver.createdStore = if (hadStore) null else cacheStore
         com.mezze.language.typechecker.ModuleResolver.compilerTag = ProjectStore.binaryIdentity
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
         Runtime.getRuntime().addShutdownHook(Thread {
@@ -340,7 +341,8 @@ class CheckCommand {
         com.mezze.language.typechecker.Lowering.enabled = false
         val storeWritten = com.mezze.language.codebase.SQLiteMezzeStore.resolveSrcFile(root).lastModified()
         if (jsonMode || storeWritten == 0L || CheckReplay.touchedSince(root, storeWritten)) preload()
-        if (!jsonMode && com.mezze.language.store.ProjectLayout.storeDir(root).exists()) {
+        // A store this run is only now creating holds no earlier check: asking it waits for it to open.
+        if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
             CheckReplay.replay(cacheStore.value, root, appConfig.name, quiet, manifestText)?.let { output ->
                 print(output)

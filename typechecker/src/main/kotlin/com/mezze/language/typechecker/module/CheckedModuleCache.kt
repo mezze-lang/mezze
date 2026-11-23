@@ -85,6 +85,8 @@ object CheckedModuleCache {
 
     /** What is kept for [module], whatever it was checked against; null for nothing (or nothing readable). */
     fun read(module: LoadedModule): Stored? {
+        // A store this run creates holds only what this run has kept.
+        if (ModuleResolver.cacheStoreIsNew && module.modulePath !in kept) return null
         val (opened, key) = entryFor(module) ?: return null
         val store = opened ?: return null
         val raw = PhaseTiming.phase(module.modulePath, "cache-interface") {
@@ -133,6 +135,7 @@ object CheckedModuleCache {
     fun save(module: LoadedModule, result: TypedModuleResult, built: Boolean) {
         if (entryFor(module, open = false) == null) return
         val typed = result.typedModule ?: return
+        kept.add(module.modulePath)
         pending.add(writers.submit {
             val (opened, key) = entryFor(module) ?: return@submit
             val store = opened ?: return@submit
@@ -152,6 +155,9 @@ object CheckedModuleCache {
     }
 
     private val pending = java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.Future<*>>()
+
+    /** The modules [save] was asked to keep in this run. */
+    private val kept: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Daemon threads: a run that ends without [flush] keeps what it finished.
      *  Via [com.mezze.language.typechecker.MezzeExecutors] so the single-threaded

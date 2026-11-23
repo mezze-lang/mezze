@@ -26,7 +26,7 @@ internal object StampRecords {
      * module — a check that restores a project's modules asks for all of them.
      * What this process saves meanwhile ([save]) replaces the row here.
      */
-    private class Batch(val store: MezzeStore, val epoch: Long, val rows: Map<String, ByteArray>) {
+    private class Batch(val store: Lazy<MezzeStore>, val epoch: Long, val rows: Map<String, ByteArray>) {
         val decoded = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<StampRecord>>()
     }
 
@@ -34,12 +34,14 @@ internal object StampRecords {
     private var batch: Batch? = null
 
     private fun batchNow(): Batch? {
-        val store = ModuleResolver.cacheStore?.value ?: return null
+        val store = ModuleResolver.cacheStore ?: return null
         val epoch = ModuleResolver.checkEpoch(World.DEFAULT)
         batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
         synchronized(this) {
             batch?.takeIf { it.store === store && it.epoch == epoch }?.let { return it }
-            val rows = PhaseTiming.phase("<records>", "record-read") { store.getStampRecords() }
+            // A store this run creates has no record from before it, and the first batch is read before the first is kept.
+            val rows = if (ModuleResolver.cacheStoreIsNew && batch == null) emptyMap()
+                else PhaseTiming.phase("<records>", "record-read") { store.value.getStampRecords() }
             ResolverStats.recordBatches.incrementAndGet()
             return Batch(store, epoch, rows).also { batch = it }
         }
