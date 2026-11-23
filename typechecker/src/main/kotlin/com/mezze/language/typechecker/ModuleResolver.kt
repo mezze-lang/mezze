@@ -1612,6 +1612,7 @@ class ModuleResolver(
         raws: MutableMap<String, Raw>,
         memo: MutableMap<String, Boolean>,
     ) {
+        val ahead = readAhead(roots, raws)
         var frontier = roots
         val seen = HashSet<String>().apply { roots.forEach { add(it.second) } }
         while (frontier.isNotEmpty()) {
@@ -1631,7 +1632,9 @@ class ModuleResolver(
                 val module = try { PhaseTiming.phase(dep, "parse") { via.parse(src) } } catch (_: ModuleError.ParseError) { return null }
                 return Raw(src, module, via.resolverFor(src.filePath))
             }
-            val parsed = wanted.map { (dep, via) -> ModuleParsePool.executor.submit<Raw?> { parseOne(dep, via) } }
+            val parsed = wanted.map { (dep, via) ->
+                ahead?.take(dep, via) ?: ModuleParsePool.executor.submit<Raw?> { parseOne(dep, via) }
+            }
                 .mapNotNull {
                     // `Future.get` wraps anything parseOne throws in an
                     // ExecutionException, whose message is the cause's `toString`.
@@ -1647,6 +1650,62 @@ class ModuleResolver(
             for (raw in parsed) raws.putIfAbsent(raw.source.modulePath, raw)
             frontier = parsed.map { Triple(it.parsed, it.source.modulePath, it.resolver) }
         }
+    }
+
+    /**
+     * Parses started before [prefetch] asks for them: each module, once parsed, starts
+     * the parse of every module it imports, so the whole project is being parsed while
+     * the pass works out, level by level, what it wants. Only where every module the
+     * pass can ask for is wanted — nothing of the project cached, no record kept — and
+     * so parsed exactly once either way; null otherwise. Only this project's modules,
+     * read as this resolver reads them.
+     */
+    private inner class ReadAhead(private val have: Set<String>) {
+        private val started = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<Any?>>()
+
+        /** Claim [path] and start parsing it, unless something already has. */
+        fun start(path: String) {
+            if (ModulePathConventions.isStdlib(path) || path in have || started.containsKey(path)) return
+            val task = java.util.concurrent.FutureTask<Any?> {
+                try {
+                    val src = readSource(path) ?: return@FutureTask null
+                    if (resolverFor(src.filePath) !== this@ModuleResolver) return@FutureTask Unread
+                    val module = try { PhaseTiming.phase(path, "parse") { parse(src) } } catch (_: ModuleError.ParseError) { return@FutureTask null }
+                    for (dep in dependencyPaths(module, path)) start(dep)
+                    Raw(src, module, this@ModuleResolver)
+                } catch (_: Throwable) {
+                    // Whatever went wrong goes wrong again where the pass reads it, and is reported there.
+                    Unread
+                }
+            }
+            if (started.putIfAbsent(path, task) == null) ModuleParsePool.executor.execute(task)
+        }
+
+        /** What [prefetch] would parse of [path] through [via], if it was started here and read as [via] reads. */
+        fun take(path: String, via: ModuleResolver): java.util.concurrent.Future<Raw?>? {
+            if (via !== this@ModuleResolver) return null
+            // Left claimed: a module parsed later that imports [path] must not start it again.
+            val task = started[path] ?: return null
+            val got = try { task.get() } catch (_: java.util.concurrent.ExecutionException) { Unread }
+            if (got === Unread) return null
+            return java.util.concurrent.CompletableFuture.completedFuture(got as Raw?)
+        }
+    }
+
+    /** A read-ahead that left a module for the pass to read itself. */
+    private object Unread
+
+    private fun readAhead(roots: List<Triple<ParsedModule, String, ModuleResolver>>, raws: Map<String, Raw>): ReadAhead? {
+        if (!MezzeExecutors.platformThreadsAvailable) return null
+        if (recordsOn() && StampRecords.paths().isNotEmpty()) return null
+        if (snapshotUnread(world).keys.any { !ModulePathConventions.isStdlib(it) }) return null
+        if (prefetched.isNotEmpty()) return null
+        // Never the modules this pass starts from or has: the pass does not ask for those.
+        val ahead = ReadAhead(raws.keys + roots.map { it.second })
+        for ((parsed, path, resolver) in roots) if (resolver === this) {
+            for (dep in dependencyPaths(parsed, path)) ahead.start(dep)
+        }
+        return ahead
     }
 
     /** Stamp modules that import each other, as one group, and cache each. */
