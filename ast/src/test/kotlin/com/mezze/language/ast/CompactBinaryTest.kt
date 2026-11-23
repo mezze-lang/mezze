@@ -96,6 +96,23 @@ class CompactBinaryTest {
         assertSame(fields["f1"], fields["f2"])
     }
 
+    @Serializable
+    data class Located(val loc: com.mezze.language.parsedast.Loc, val at: com.mezze.language.parsedast.Loc?, val id: com.mezze.language.typedast.Hash, val of: com.mezze.language.typedast.Hash?, val types: List<MezzeType>, val node: Node)
+
+    @Test
+    fun `what every node carries reads back equal, and is written in a few bytes`() {
+        val h = com.mezze.language.typedast.Hash("ab".repeat(64))
+        val point = MezzeType.RecordType(mapOf("x" to MezzeType.IntType))
+        val values = (0 until 500).map { i ->
+            Located(com.mezze.language.parsedast.Loc("src/a.mz", i, 2, i + 1, -1), if (i % 2 == 0) null else com.mezze.language.parsedast.Loc("", 0, 0, 0, 0),
+                h, if (i % 3 == 0) null else h, listOf(point, MezzeType.TypeApplication("Seq", listOf(point))), if (i % 2 == 0) Leaf("x$i") else Empty)
+        }
+        val ser = ListSerializer(Located.serializer())
+        val bytes = TypeSharing.write { CompactBinary.encode(ser, values) }
+        assertEquals(values, TypeSharing.read { CompactBinary.decode(ser, bytes) })
+        assertTrue(bytes.size < 500 * 36, "${bytes.size} bytes for 500 nodes")
+    }
+
     /** Writes three elements and reads only the first two, never asking for the end. */
     private object Partial : KSerializer<Triple<Int, Int, Int>> {
         override val descriptor: SerialDescriptor = buildClassSerialDescriptor("Partial") {

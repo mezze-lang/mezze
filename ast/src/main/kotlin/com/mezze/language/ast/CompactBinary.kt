@@ -1,8 +1,14 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, kotlinx.serialization.InternalSerializationApi::class)
 
 package com.mezze.language.ast
 
+import com.mezze.language.parsedast.Loc
+import com.mezze.language.parsedast.LocSerializer
+import com.mezze.language.typedast.Hash
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SealedClassSerializer
+import kotlinx.serialization.findPolymorphicSerializer
 import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
@@ -29,15 +35,22 @@ import kotlinx.serialization.modules.SerializersModule
  * Every string is written in full the first time it occurs, as UTF-8, so a
  * hex identity in the value appears in the bytes as itself; rewriting it in
  * place to another of the same length rewrites every use of it.
+ *
+ * What every node carries is written directly rather than as a structure: a
+ * [Loc] as its file and four numbers, a [Hash] as its text, a type inside
+ * [TypeSharing] as its number (plus one), or 0 and the type, and a sealed
+ * case as its name and value, its serializer found once per class.
  */
 object CompactBinary {
     private const val MAGIC_0: Byte = 0x4D // 'M'
     private const val MAGIC_1: Byte = 0x42 // 'B'
-    private const val VERSION: Byte = 1
+    private const val VERSION: Byte = 2
 
     fun <T> encode(serializer: SerializationStrategy<T>, value: T): ByteArray {
         val out = Out(4096)
         out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte(VERSION.toInt())
+        out.types = TypeSharing.writing.get()
+        out.positions = Positions.writing.get() != null
         Writer(out).encodeSerializableValue(serializer, value)
         return out.bytes()
     }
@@ -45,7 +58,7 @@ object CompactBinary {
     fun <T> decode(deserializer: DeserializationStrategy<T>, bytes: ByteArray): T {
         require(bytes.size >= 3 && bytes[0] == MAGIC_0 && bytes[1] == MAGIC_1) { "not a compact binary value (${bytes.size} bytes)" }
         require(bytes[2] == VERSION) { "a compact binary value in version ${bytes[2]}; this build reads $VERSION" }
-        val input = In(bytes, 3)
+        val input = In(bytes, 3, TypeSharing.reading.get(), Positions.reading.get() != null)
         val value = Reader(input).decodeSerializableValue(deserializer)
         check(input.at == bytes.size) { "a compact binary value with ${bytes.size - input.at} bytes left over" }
         return value
@@ -55,6 +68,8 @@ object CompactBinary {
         var buf = ByteArray(size)
         var n = 0
         val strings = HashMap<String, Int>()
+        var types: TypeSharing.Table? = null
+        var positions = false
 
         fun room(k: Int) {
             if (n + k > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, n + k))
@@ -87,25 +102,16 @@ object CompactBinary {
             if (known != null) { varint(known + 1); return }
             strings[s] = strings.size
             byte(0)
-            val len = s.length
-            var ascii = true
-            for (i in 0 until len) if (s[i].code >= 0x80) { ascii = false; break }
-            if (ascii) {
-                varint(len); room(len)
-                for (i in 0 until len) buf[n + i] = s[i].code.toByte()
-                n += len
-            } else {
-                val b = s.toByteArray(Charsets.UTF_8)
-                varint(b.size); room(b.size)
-                System.arraycopy(b, 0, buf, n, b.size)
-                n += b.size
-            }
+            val b = s.toByteArray(Charsets.UTF_8)
+            varint(b.size); room(b.size)
+            System.arraycopy(b, 0, buf, n, b.size)
+            n += b.size
         }
 
         fun bytes(): ByteArray = buf.copyOf(n)
     }
 
-    private class In(val buf: ByteArray, var at: Int) {
+    private class In(val buf: ByteArray, var at: Int, val types: ArrayList<MezzeType>?, val positions: Boolean) {
         val strings = ArrayList<String>()
 
         fun byte(): Int {
@@ -185,7 +191,38 @@ object CompactBinary {
         }
 
         override fun endStructure(descriptor: SerialDescriptor) {
-            if (!isCollection(descriptor)) out.byte(0)
+            if (indexed) out.byte(0)
+        }
+
+        override fun <T> encodeSerializableValue(serializer: SerializationStrategy<T>, value: T) {
+            when {
+                serializer === LocSerializer && !out.positions -> {
+                    val l = value as Loc
+                    out.string(l.file)
+                    out.varint(zigzag(l.startLine)); out.varint(zigzag(l.startCol))
+                    out.varint(zigzag(l.endLine)); out.varint(zigzag(l.endCol))
+                }
+                serializer === HASH -> out.string((value as Hash).hex)
+                serializer === MezzeTypeSerializer && out.types != null -> {
+                    val table = out.types!!
+                    val t = value as MezzeType
+                    val number = table[t]
+                    if (number != null) out.varint(number + 1)
+                    else {
+                        out.byte(0)
+                        encodeSerializableValue(MezzeTypeSerializer.plain, t)
+                        table.add(t)
+                    }
+                }
+                serializer is SealedClassSerializer<*> -> {
+                    val case = caseOf(serializer, value!!)
+                    out.varint(1); out.string(case.name); out.varint(2)
+                    @Suppress("UNCHECKED_CAST")
+                    struct.encodeSerializableValue(case.serializer as SerializationStrategy<T>, value)
+                    out.byte(0)
+                }
+                else -> serializer.serialize(this, value)
+            }
         }
 
         override fun shouldEncodeElementDefault(descriptor: SerialDescriptor, index: Int): Boolean = false
@@ -205,6 +242,25 @@ object CompactBinary {
         override fun encodeInline(descriptor: SerialDescriptor): Encoder = this
     }
 
+    private val HASH: KSerializer<Hash> = Hash.serializer()
+
+    private class Case(val base: SealedClassSerializer<*>, val serializer: SerializationStrategy<*>, val name: String)
+
+    /** Each concrete class's serializer within the sealed hierarchy it was last written through. */
+    private val cases = java.util.concurrent.ConcurrentHashMap<Class<*>, Case>()
+
+    private fun caseOf(base: SealedClassSerializer<*>, value: Any): Case {
+        cases[value.javaClass]?.let { if (it.base === base) return it }
+        @Suppress("UNCHECKED_CAST")
+        val actual = (base as SealedClassSerializer<Any>).findPolymorphicSerializer(NoEncoder, value)
+        return Case(base, actual, actual.descriptor.serialName).also { cases[value.javaClass] = it }
+    }
+
+    /** What finding a sealed case's serializer is given: a sealed serializer never asks it anything. */
+    private object NoEncoder : AbstractEncoder() {
+        override val serializersModule: SerializersModule = EmptySerializersModule()
+    }
+
     /** Reads what [Writer] wrote: primitives, and structures by index. */
     private open class Reader(protected val input: In) : AbstractDecoder() {
         override val serializersModule: SerializersModule = EmptySerializersModule()
@@ -218,6 +274,31 @@ object CompactBinary {
             StructureKind.LIST -> input.varint().let { Collection(input, it, it) }
             StructureKind.MAP -> input.varint().let { Collection(input, it, it * 2) }
             else -> Struct(input)
+        }
+
+        override fun <T> decodeSerializableValue(deserializer: DeserializationStrategy<T>): T {
+            @Suppress("UNCHECKED_CAST")
+            return when {
+                deserializer === LocSerializer && !input.positions ->
+                    Loc(input.string(), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint())) as T
+                deserializer === HASH -> Hash(input.string()) as T
+                deserializer === MezzeTypeSerializer && input.types != null -> {
+                    val types = input.types
+                    val number = input.varint()
+                    if (number > 0) (types.getOrNull(number - 1) ?: throw IllegalStateException("a compact binary value names type ${number - 1} before writing it")) as T
+                    else decodeSerializableValue(MezzeTypeSerializer.plain).also { types.add(it) } as T
+                }
+                deserializer is SealedClassSerializer<*> -> {
+                    check(input.varint() == 1) { "a compact binary ${deserializer.descriptor.serialName} without its case" }
+                    val name = input.string()
+                    check(input.varint() == 2) { "a compact binary ${deserializer.descriptor.serialName} without its value" }
+                    val actual = deserializer.findPolymorphicSerializer(this, name)
+                    val value = decodeSerializableValue(actual)
+                    check(input.varint() == 0) { "a compact binary ${deserializer.descriptor.serialName} with more than its case and value" }
+                    value as T
+                }
+                else -> deserializer.deserialize(this)
+            }
         }
 
         override fun decodeNotNullMark(): Boolean = input.byte() != 0

@@ -82,7 +82,7 @@ object TypeSharing {
 object MezzeTypeSerializer : KSerializer<MezzeType> {
     // Nothing encodes a MezzeType as JSON (diagnostics print it), so the
     // `typeKind` discriminator the interface declares never applies.
-    private val plain: KSerializer<MezzeType> = SealedClassSerializer(
+    internal val plain: KSerializer<MezzeType> = SealedClassSerializer(
         "com.mezze.language.ast.MezzeType",
         MezzeType::class,
         arrayOf(
