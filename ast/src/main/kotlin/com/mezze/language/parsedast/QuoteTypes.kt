@@ -39,7 +39,7 @@ object QuoteTypes {
      * macro expansion's borrowed names (`~std~collections~seq~map`) — spelled as
      * the author would write it: what a diagnostic must show.
      */
-    fun readable(text: String): String = HIDDEN.replace(text) { m ->
+    fun readable(text: String): String = if ('~' !in text) text else HIDDEN.replace(text) { m ->
         m.groupValues[1].replace("~", MODULE_PATH_SEPARATOR)
     }
 
