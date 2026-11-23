@@ -157,11 +157,12 @@ object CheckedModuleCache {
     /** The modules [save] was asked to keep in this run. */
     private val kept: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    /** Daemon threads: a run that ends without [flush] keeps what it finished.
+    /** Daemon threads: a run that ends without [flush] keeps what it finished. One per core: what is
+     *  left when checking ends is what the run waits for, and then every core is free.
      *  Via [com.mezze.language.typechecker.MezzeExecutors] so the single-threaded
      *  WASM web image writes inline instead of crashing on Thread.start(). */
     private val writers = com.mezze.language.typechecker.MezzeExecutors.newPool(
-        "checked-module-writer", Runtime.getRuntime().availableProcessors() / 2, 0L)
+        "checked-module-writer", Runtime.getRuntime().availableProcessors(), 0L)
 
     private fun <T> read(bytes: ByteArray, serializer: KSerializer<T>): T? = try {
         TypeSharing.read { CompactBinary.decode(serializer, bytes) }

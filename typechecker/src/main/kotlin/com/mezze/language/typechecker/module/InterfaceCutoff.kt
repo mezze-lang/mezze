@@ -312,7 +312,10 @@ internal object Canon {
  * covers everything else an importer reads (see [Interfaces.of]).
  */
 @Serializable
-data class ModuleIface(val shape: String, val lets: Map<String, String>)
+data class ModuleIface(val shape: String, val lets: Map<String, String>) {
+    /** [lets] as a trace lists them, by name: sorted once, however many importers' traces take them. */
+    internal val sortedLets: List<CheckTrace.Let> by lazy { lets.map { (k, v) -> CheckTrace.Let(k, v) }.sortedBy { it.name } }
+}
 
 /** See the file comment. [deps] is the project import closure, by path. */
 @Serializable

@@ -616,8 +616,7 @@ class ModuleTypeChecker(
                     val words = text?.let(Interfaces::words)
                     val traced = deps.map { (p, d) ->
                         val di = d?.cutoff?.value?.iface ?: return@run null
-                        CheckTrace.Dep(p, di.shape, di.lets.filterKeys { words == null || it in words }
-                            .map { (k, v) -> CheckTrace.Let(k, v) }.sortedBy { it.name })
+                        CheckTrace.Dep(p, di.shape, if (words == null) di.sortedLets else di.sortedLets.filter { it.name in words })
                     }
                     CheckTrace(CheckTrace.FORMAT, compiler, com.mezze.language.ast.hashing.HashScheme.VERSION,
                         module.sourceHash!!.hex, traced, com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-repoints") { Interfaces.repoints(cached, n) })
