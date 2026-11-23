@@ -279,11 +279,60 @@ class TypeChecker(
         )))
     }
 
+    /**
+     * How one pass over a module reads its imports, and how far it got.
+     *
+     * The new core looks a small part of a module's imports up, so a pass for it
+     * leaves them unmerged ([deferImportContext]). That pass answers only with a
+     * module the new core checked: anything else — a module it leaves to the
+     * current core, a fault found on the way there — is checked again by a pass
+     * with the imports merged, which is what the current core has always read.
+     */
+    private class ImportsPass(val defer: Boolean, val newCore: Boolean = true) {
+        /** The imports were left unmerged. */
+        var deferred = false
+        /** The new core was run. */
+        var ranNewCore = false
+        /** The new core's result is this pass's answer. */
+        var byNewCore = false
+        /** The module with its identities, once it has them: a second pass starts from it. */
+        var stamped: ParsedModule? = null
+    }
+
+    /** Thrown out of a pass that left the imports unmerged, once the module turns out to be the current core's. */
+    private object NeedsMergedImports : RuntimeException(null, null, false, false) {
+        private fun readResolve(): Any = NeedsMergedImports
+    }
+
     private fun checkParsedModuleInner(
         module: ParsedModule,
         currentPath: Path = Paths.get("."),
         currentModulePath: String? = null,
         enablePrelude: Boolean = false
+    ): TypeCheckResult {
+        if (CoreSwitch.mode != CoreSwitch.Mode.NEW) {
+            return checkModulePass(module, currentPath, currentModulePath, ImportsPass(defer = false))
+        }
+        val first = ImportsPass(defer = true)
+        val result = try {
+            checkModulePass(module, currentPath, currentModulePath, first)
+        } catch (e: NeedsMergedImports) {
+            null
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            // A diagnostic met before inference is worded by the pass the current core
+            // has always run. One of the new core's own, past inference, is reported as it was.
+            if (!first.deferred || first.ranNewCore) throw e
+            null
+        }
+        if (result != null && (!first.deferred || first.byNewCore)) return result
+        return checkModulePass(first.stamped ?: module, currentPath, currentModulePath, ImportsPass(defer = false, newCore = !first.ranNewCore))
+    }
+
+    private fun checkModulePass(
+        module: ParsedModule,
+        currentPath: Path,
+        currentModulePath: String?,
+        pass: ImportsPass,
     ): TypeCheckResult {
         // Identities first: everything below keys declarations by them. A module
         // imported through the resolver arrives stamped; stamping again from the
@@ -301,6 +350,7 @@ class TypeChecker(
                 TypeCheckError(phase = "macro", message = d.message, loc = d.loc, code = d.code, hints = d.hints)
             })
         }
+        pass.stamped = stamped
         val identityNames = PhaseTiming.phase(currentModulePath, "identity-names") { identityResolver.nameResolver(stamped, currentModulePath) }
         @Suppress("NAME_SHADOWING")
         val module = PhaseTiming.phase(currentModulePath, "desugar-pipes") { desugarPipesInParsedModule(stamped) }
@@ -311,6 +361,8 @@ class TypeChecker(
         }
 
         var importContext: ModuleImportContext? = null
+        // Under `MEZZE_CORE=diff`, the context the new core is given: the imports unmerged, as when it runs alone.
+        var deferredImports: TypingContext? = null
         var loadedModules: Map<ModulePath, TypedModuleResult> = emptyMap()
         // Import-resolution errors from a module whose imports only partially
         // resolved. Folded into `collectedErrors` once it exists, so they are
@@ -372,7 +424,7 @@ class TypeChecker(
             // Apply a resolved import context: fold in the prelude + codec impls
             // and merge into the parent scope. Shared by both branches so the body
             // is built the same way whether every import resolved or only some did.
-            fun applyResolvedImports(resolved: ModuleImportContext): TypingContext {
+            fun applyResolvedImports(resolved: ModuleImportContext, complete: Boolean): TypingContext {
                 importContext = resolved
                 val localTypeNames = module.decls
                     .filterIsInstance<ParsedTypeDecl>()
@@ -403,13 +455,21 @@ class TypeChecker(
                     }
                 }
                 val inScopeNames = localTypeNames + importContext!!.explicitlyImportedTypeNames + builtinNames
+                // A module whose imports did not all resolve is not the new core's.
+                if (pass.defer && complete) {
+                    pass.deferred = true
+                    return PhaseTiming.phase(currentModulePath, "defer-imports") { deferImportContext(parentContext, importContext!!, inScopeNames) }
+                }
+                if (complete && CoreSwitch.mode == CoreSwitch.Mode.DIFF) {
+                    deferredImports = deferImportContext(parentContext, importContext!!, inScopeNames)
+                }
                 return PhaseTiming.phase(currentModulePath, "merge-imports") { mergeImportContext(parentContext, importContext!!, inScopeNames) }
             }
 
             when (importResult) {
                 is ImportResolutionResult.Success -> {
                     loadedModules = importResult.loadedModules
-                    applyResolvedImports(importResult.importContext)
+                    applyResolvedImports(importResult.importContext, complete = true)
                 }
                 is ImportResolutionResult.Failure -> {
                     // A module's imports did not fully resolve. Record the import
@@ -423,7 +483,7 @@ class TypeChecker(
                     // diagnostics instead of going dark on one bad import.
                     loadedModules = importResult.loadedModules
                     importFailureErrors.addAll(importResult.errors.map { it.toImportTypeCheckError() })
-                    applyResolvedImports(importResult.partialContext)
+                    applyResolvedImports(importResult.partialContext, complete = false)
                 }
             }
         } else {
@@ -597,8 +657,25 @@ class TypeChecker(
             .toSet() +
             (importContext?.explicitlyImportedTypeNames ?: emptySet()) +
             BuiltinTypes.allBuiltinTypeNames
+        // The new core's context: under `diff` this module's declarations over the unmerged imports, as when it runs alone.
+        val coreContext = deferredImports?.let { unmerged ->
+            try {
+                ContextBuilder().build(
+                    module = module, parentContext = unmerged,
+                    importedImpls = importContext?.importedImpls ?: emptyMap(),
+                    importedAbilities = importContext?.importedAbilities ?: emptyMap(),
+                    importedTypes = importContext?.importedTypes ?: emptyMap(),
+                    importedEffects = (importContext?.importedEffects ?: emptyMap()) +
+                        (importContext?.effectsByHash?.values?.associateBy { it.name } ?: emptyMap()),
+                    currentModulePath = currentModulePath,
+                ).context
+            } catch (e: Exception) {
+                CoreSwitch.crash(currentModulePath, e)
+                null
+            }
+        } ?: context
         val coreInput = if (CoreSwitch.mode == CoreSwitch.Mode.OLD) null else CoreInput(
-            parsedModule, context, registry, buildResult, importContext, identityNames, currentModulePath,
+            parsedModule, coreContext, registry, buildResult, importContext, identityNames, currentModulePath,
             importsPerformerEffects.byName + buildResult.performerAddedEffects,
         )
         val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
@@ -608,13 +685,14 @@ class TypeChecker(
             val first = errors.firstOrNull()
             CoreRun.diffRejected(coreInput!!, "${first?.code}: ${first?.message?.take(160)} @${first?.loc?.startLine}", coreScope) { out ->
                 finishNewCore(
-                    out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
+                    out, parsedModule, module, coreContext, buildResult, importContext, registry, loadedModules,
                     currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
                 ) != null
             }
         }
         // A dump of the current core's constraints is asked for: only that core has them.
-        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty() && !ConstraintDumper.isEnabled) {
+        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty() && !ConstraintDumper.isEnabled && pass.newCore) {
+            pass.ranNewCore = true
             val out = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }
             if (out != null) {
                 val done = PhaseTiming.phase(currentModulePath, "core-finish") {
@@ -623,10 +701,12 @@ class TypeChecker(
                         currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
                     )
                 }
-                if (done != null) { CoreSwitch.handledNew(currentModulePath); return done }
+                if (done != null) { CoreSwitch.handledNew(currentModulePath); pass.byNewCore = true; return done }
                 CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
             }
         }
+        // The current core reads its imports merged.
+        if (pass.deferred) throw NeedsMergedImports
         val programConstraintResult = PhaseTiming.phase(currentModulePath, "constraints") { withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
             constraintGenerator.generateProgram(parsedModule, context)
         } }

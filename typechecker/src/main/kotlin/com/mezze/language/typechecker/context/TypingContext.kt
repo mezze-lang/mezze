@@ -141,6 +141,59 @@ data class TypingContext(
         val isImported: Boolean = false
     )
 
+    /** The inherent methods by their operation's identity, which does not say whose it is: also answered by impl and name. */
+    internal abstract class ImplMethodSource : DeferredMap.Source<Hash, InherentMethodInfo>() {
+        /** What the merged map holds for [key], the identity of the operation [name] of the impl [implHash]. */
+        abstract fun of(implHash: Hash, name: String, key: Hash): InherentMethodInfo?
+    }
+
+    /** The maps of this level that a module's imports are merged into, each seen through [DeferredMap.Source]s. */
+    internal interface ImportSources {
+        fun bindings(base: Map<BindingKey, Binding>): DeferredMap.Source<BindingKey, Binding>
+        fun abilityImpls(base: Map<Hash, AbilityImplInfo>): DeferredMap.Source<Hash, AbilityImplInfo>
+        fun abilityImplsByName(base: Map<String?, List<Hash>>): DeferredMap.Source<String?, List<Hash>>
+        fun abilityImplsByAbilityHash(base: Map<Hash, List<Hash>>): DeferredMap.Source<Hash, List<Hash>>
+        fun abilityOperationTypes(base: Map<String, MezzeType>): DeferredMap.Source<String, MezzeType>
+        fun abilityOperationTypesByHash(base: Map<Hash, MezzeType>): DeferredMap.Source<Hash, MezzeType>
+        fun effectOperationTypes(base: Map<String, MezzeType>): DeferredMap.Source<String, MezzeType>
+        fun effectOperationTypesByHash(base: Map<Hash, MezzeType>): DeferredMap.Source<Hash, MezzeType>
+        fun inherentMethods(base: Map<String, InherentMethodInfo>): DeferredMap.Source<String, InherentMethodInfo>
+        fun inherentMethodsByType(base: Map<String, List<String>>): DeferredMap.Source<String, List<String>>
+        fun inherentMethodsByHash(base: Map<Hash, InherentMethodInfo>): ImplMethodSource
+        fun inherentMethodsByName(base: Map<String, List<InherentMethodInfo>>): DeferredMap.Source<String, List<InherentMethodInfo>>
+    }
+
+    /**
+     * This context with a module's imports merged in, none computed until asked
+     * for: what merging them one by one gives, read through [sources].
+     */
+    internal fun deferring(sources: ImportSources): TypingContext = copy(
+        bindings = DeferredMap(sources.bindings(bindings)),
+        abilityImpls = DeferredMap(sources.abilityImpls(abilityImpls)),
+        abilityImplsByName = DeferredMap(sources.abilityImplsByName(abilityImplsByName)),
+        abilityImplsByAbilityHash = DeferredMap(sources.abilityImplsByAbilityHash(abilityImplsByAbilityHash)),
+        abilityOperationTypes = DeferredMap(sources.abilityOperationTypes(abilityOperationTypes)),
+        abilityOperationTypesByHash = DeferredMap(sources.abilityOperationTypesByHash(abilityOperationTypesByHash)),
+        effectOperationTypes = DeferredMap(sources.effectOperationTypes(effectOperationTypes)),
+        effectOperationTypesByHash = DeferredMap(sources.effectOperationTypesByHash(effectOperationTypesByHash)),
+        anonymousImplMethods = DeferredMap(sources.inherentMethods(anonymousImplMethods)),
+        anonymousImplMethodsByType = DeferredMap(sources.inherentMethodsByType(anonymousImplMethodsByType)),
+        anonymousImplMethodsByHash = DeferredMap(sources.inherentMethodsByHash(anonymousImplMethodsByHash)),
+        anonymousImplMethodsByName = DeferredMap(sources.inherentMethodsByName(anonymousImplMethodsByName)),
+    )
+
+    /** This level's maps, by name: for comparing two contexts. */
+    internal fun levelMaps(): List<Pair<String, Map<*, *>>> = listOf(
+        "bindings" to bindings, "abilityImpls" to abilityImpls, "abilityImplsByName" to abilityImplsByName,
+        "abilityImplsByAbilityHash" to abilityImplsByAbilityHash, "abilityOperationTypes" to abilityOperationTypes,
+        "abilityOperationTypesByHash" to abilityOperationTypesByHash, "effectOperationTypes" to effectOperationTypes,
+        "effectOperationTypesByHash" to effectOperationTypesByHash,
+        "performerAssociatedTypes" to performerAssociatedTypes, "performerAssociatedTypesByName" to performerAssociatedTypesByName,
+        "anonymousImplMethods" to anonymousImplMethods, "anonymousImplMethodsByType" to anonymousImplMethodsByType,
+        "anonymousImplMethodsByHash" to anonymousImplMethodsByHash, "anonymousImplMethodsByName" to anonymousImplMethodsByName,
+        "openBindings" to openBindings,
+    )
+
     fun lookup(key: BindingKey): LookupResult {
         val localBinding = bindings[key]
         return when {
@@ -183,10 +236,10 @@ data class TypingContext(
     fun extendAll(newBindings: Map<BindingKey, Binding>): TypingContext {
         var open = openBindings
         for ((key, binding) in newBindings) openBinding(binding)?.let { open = open.with(key, it) }
-        return copy(
-            bindings = com.mezze.language.ast.solving.PersistentHashMap.of(bindings).plusAll(newBindings),
-            openBindings = open,
-        )
+        var all = bindings
+        if (all is DeferredMap) for ((key, binding) in newBindings) all = all.with(key, binding)
+        else all = com.mezze.language.ast.solving.PersistentHashMap.of(bindings).plusAll(newBindings)
+        return copy(bindings = all, openBindings = open)
     }
 
     /**
@@ -268,8 +321,18 @@ data class TypingContext(
     }
 
     fun getAllAbilityImpls(): Map<Hash, AbilityImplInfo> {
+        if (abilityImpls is DeferredMap) return ImplsInScope()
         val parentImpls = parent?.getAllAbilityImpls() ?: emptyMap()
         return parentImpls + abilityImpls
+    }
+
+    /** [getAllAbilityImpls] over deferred imports: one impl is looked up, and only walking them computes them all. */
+    private inner class ImplsInScope : AbstractMap<Hash, AbilityImplInfo>() {
+        private val whole: Map<Hash, AbilityImplInfo> by lazy { (parent?.getAllAbilityImpls() ?: emptyMap()) + abilityImpls }
+        override fun get(key: Hash): AbilityImplInfo? = getAbilityImpl(key)
+        override fun containsKey(key: Hash): Boolean = getAbilityImpl(key) != null
+        override val size: Int get() = whole.size
+        override val entries: Set<Map.Entry<Hash, AbilityImplInfo>> get() = whole.entries
     }
 
     fun getAbilityOperationType(abilityName: String): MezzeType? =
@@ -338,7 +401,9 @@ data class TypingContext(
      *  the other's signature. */
     fun findMethodOfImpl(implHash: Hash, methodName: String): InherentMethodInfo? {
         val key = Hash.computeOpHash(implHash, methodName)
-        return anonymousImplMethodsByHash[key] ?: parent?.findMethodOfImpl(implHash, methodName)
+        val own = anonymousImplMethodsByHash
+        val found = if (own is DeferredMap) own.added[key] ?: (own.imports as ImplMethodSource).of(implHash, methodName, key) else own[key]
+        return found ?: parent?.findMethodOfImpl(implHash, methodName)
     }
 
     fun findAnonymousMethodsByName(methodName: String): List<InherentMethodInfo> {
@@ -462,7 +527,7 @@ data class TypingContext(
  * building one quadratic in its size.
  */
 private fun <K, V> Map<K, V>.with(key: K, value: V): Map<K, V> =
-    com.mezze.language.ast.solving.PersistentHashMap.of(this).plus(key, value)
+    if (this is DeferredMap) plus(key, value) else com.mezze.language.ast.solving.PersistentHashMap.of(this).plus(key, value)
 
 /** [binding] with its free type variables, or null when it has none. */
 private fun openBinding(binding: TypingContext.Binding): TypingContext.OpenBinding? {

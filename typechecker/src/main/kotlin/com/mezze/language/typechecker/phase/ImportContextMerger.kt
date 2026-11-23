@@ -32,58 +32,17 @@ internal fun mergeImportContext(
 ): TypingContext {
     var context = baseContext
 
-    // #148: strip variant-alias labels from imported binding types when the
-    // alias name isn't in scope at this use site. The result is that values
-    // crossing the module boundary lose their nominal identity (becoming
-    // structural arm sets) for aliases the caller didn't `use foo::{Alias}`.
-    // Newtypes and records stay nominal (intentional barriers).
-    // typeDeclMap below merges importedTypes (which carries auto-imports for
-    // expansion) so the stripper can resolve any TypeApplication it sees.
-    val typeDeclMap = importContext.importedTypes
-
     // One registry for every binding: it is a function of the imported types alone, and
     // building it indexes every one of them — once per binding, that was most of this function.
-    val aliasRegistry = if (inScopeAliasNames.isNotEmpty()) DeclarationRegistry.from(typeDeclMap, emptyMap(), emptyMap()) else null
+    val aliasRegistry = aliasRegistryOf(importContext, inScopeAliasNames)
 
     for ((name, binding) in importContext.importedBindings) {
-        val bindingKey = BindingKey.parse(name)
-        // #148: strip alias labels not in scope before registering.
-        val bindingType = if (aliasRegistry != null) {
-            AliasStripper.strip(binding.type, inScopeAliasNames, aliasRegistry)
-        } else binding.type
-        val freeVars = collectFreeTypeVars(bindingType)
-        if (freeVars.isEmpty()) {
-            context = context.extendMono(bindingKey, bindingType, binding.modulePath, binding.contentHash)
-        } else {
-            val scheme = TypeScheme(
-                quantifiedVars = freeVars.toList(),
-                // #213: carry the imported function's ability constraints into its
-                // scheme. Without this the scheme is constraint-free, so instantiating
-                // an imported `with Ord 'a` function emits no `Ord 'a` obligation and
-                // `SortedSet Color` type-checks then crashes at runtime. `instantiate()`
-                // matches a scheme constraint to a fresh var BY NAME (constraint.typeParam
-                // vs. quantified-var name), so typeParam is the constrained var's name.
-                constraints = importedAbilityConstraints(bindingType),
-                type = bindingType
-            )
-            context = context.extendPoly(bindingKey, scheme, binding.modulePath, binding.contentHash)
-        }
+        context = context.extend(BindingKey.parse(name), importedBinding(binding, inScopeAliasNames, aliasRegistry))
     }
 
     val contextBuilder = ContextBuilder()
 
-    // Collect ALL effect decls transitively used by any imported effect/ability
-    // by walking their op signatures. Needed because a user may import effect X
-    // that transitively references effect Y in its op signatures — if the user
-    // doesn't ALSO import Y, we still need Y in scope while re-processing X.
-    val extendedEffects = mutableMapOf<String, ParsedEffectDecl>()
-    extendedEffects.putAll(importContext.importedEffects)
-    for ((_, effectDecl) in importContext.importedEffects) {
-        collectReferencedEffects(effectDecl, importContext, extendedEffects)
-    }
-    for ((_, abilityDecl) in importContext.importedAbilities) {
-        collectReferencedEffectsFromAbility(abilityDecl, importContext, extendedEffects)
-    }
+    val extendedEffects = effectsImportsReference(importContext)
 
     for ((effectName, effectDecl) in importContext.importedEffects) {
         val tempModule = ParsedModule("<import-effect>", listOf(effectDecl))
@@ -138,6 +97,59 @@ internal fun mergeImportContext(
     }
 
     return context
+}
+
+/**
+ * What an imported [binding] is bound to. Its variant-alias labels are stripped
+ * where the alias is not among [inScopeAliasNames] (#148): a value crossing a
+ * module boundary keeps the name of an alias only where the importer names it.
+ * Newtypes and records stay nominal.
+ */
+internal fun importedBinding(
+    binding: com.mezze.language.typechecker.module.ImportedBinding,
+    inScopeAliasNames: Set<String>,
+    aliasRegistry: DeclarationRegistry?,
+): TypingContext.Binding {
+    val bindingType = if (aliasRegistry != null) {
+        AliasStripper.strip(binding.type, inScopeAliasNames, aliasRegistry)
+    } else binding.type
+    val freeVars = collectFreeTypeVars(bindingType)
+    if (freeVars.isEmpty()) return TypingContext.Binding.Monomorphic(bindingType, binding.modulePath, binding.contentHash)
+    val scheme = TypeScheme(
+        quantifiedVars = freeVars.toList(),
+        // #213: carry the imported function's ability constraints into its
+        // scheme. Without this the scheme is constraint-free, so instantiating
+        // an imported `with Ord 'a` function emits no `Ord 'a` obligation and
+        // `SortedSet Color` type-checks then crashes at runtime. `instantiate()`
+        // matches a scheme constraint to a fresh var BY NAME (constraint.typeParam
+        // vs. quantified-var name), so typeParam is the constrained var's name.
+        constraints = importedAbilityConstraints(bindingType),
+        type = bindingType
+    )
+    return TypingContext.Binding.Polymorphic(scheme, binding.modulePath, binding.contentHash)
+}
+
+/** The registry [importedBinding] strips aliases against: null when no alias name is in scope. */
+internal fun aliasRegistryOf(importContext: ModuleImportContext, inScopeAliasNames: Set<String>): DeclarationRegistry? =
+    // typeDeclMap merges importedTypes (which carries auto-imports for
+    // expansion) so the stripper can resolve any TypeApplication it sees.
+    if (inScopeAliasNames.isNotEmpty()) DeclarationRegistry.from(importContext.importedTypes, emptyMap(), emptyMap()) else null
+
+/**
+ * Every effect the imported effects and abilities reference, with those imported:
+ * a user may import effect X whose operations name effect Y without importing Y,
+ * and Y must be in scope while X is read.
+ */
+internal fun effectsImportsReference(importContext: ModuleImportContext): Map<String, ParsedEffectDecl> {
+    val extendedEffects = mutableMapOf<String, ParsedEffectDecl>()
+    extendedEffects.putAll(importContext.importedEffects)
+    for ((_, effectDecl) in importContext.importedEffects) {
+        collectReferencedEffects(effectDecl, importContext, extendedEffects)
+    }
+    for ((_, abilityDecl) in importContext.importedAbilities) {
+        collectReferencedEffectsFromAbility(abilityDecl, importContext, extendedEffects)
+    }
+    return extendedEffects
 }
 
 // Walk an effect decl's op signatures and pull in any cross-module effect

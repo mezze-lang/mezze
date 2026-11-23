@@ -486,8 +486,7 @@ class ContextBuilder {
         // to import `std::effects::sample`, and `sample.mz` imports `std::int` for
         // its arithmetic — a cycle. The ability's own module already has both the
         // effect and the draw functions the generated impls forward to.
-        val arbitraryDeclaredHere = module.decls.filterIsInstance<ParsedAbilityDecl>()
-            .any { it.name == "Arbitrary" }
+        val arbitraryDeclaredHere = declaresArbitrary(module)
         val builtinArbitraryImpls =
             if (!arbitraryNameable || !arbitraryDeclaredHere) emptyList()
             else com.mezze.language.typechecker.derive.DerivedImplGenerator.builtinArbitraryNames
@@ -515,6 +514,9 @@ class ContextBuilder {
                 .map { DeclIdentity.stampSynthetic(it, derivedScope, derivedIn) }
         }
     }
+
+    private fun declaresArbitrary(module: ParsedModule): Boolean =
+        module.decls.filterIsInstance<ParsedAbilityDecl>().any { it.name == "Arbitrary" }
 
     /** The impl's receiver as a type, for the derivability question. */
     private fun receiverOf(decl: ParsedTypeDecl, generated: ParsedImplAbilityDecl): MezzeType =
@@ -588,11 +590,7 @@ class ContextBuilder {
         when (val definition = typeDecl.definition) {
             is ParsedVariantDef -> {
                 for (constructor in definition.constructors) {
-                    val constructorType = buildParsedConstructorType(typeDecl, constructor)
-                    val typeVars = mutableSetOf<TypeVar>()
-                    collectTypeVariables(constructorType, typeVars)
-                    val scheme = TypeScheme(typeVars.toList(), emptyList(), constructorType)
-                    result = result.extendPoly(constructor.name, scheme)
+                    result = result.extendPoly(constructor.name, constructorScheme(typeDecl, constructor))
                 }
             }
             is ParsedRecordDef -> { }
@@ -613,6 +611,43 @@ class ContextBuilder {
             is ParsedTypeAliasDef -> { /* transparent alias — no constructor to bind */ }
         }
         return result
+    }
+
+    /** What a variant's [constructor] is bound to. */
+    internal fun constructorScheme(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef): TypeScheme {
+        val constructorType = buildParsedConstructorType(typeDecl, constructor)
+        val typeVars = mutableSetOf<TypeVar>()
+        collectTypeVariables(constructorType, typeVars)
+        return TypeScheme(typeVars.toList(), emptyList(), constructorType)
+    }
+
+    /**
+     * The declarations in scope as [build] sets them for a module that is one
+     * imported [effect] or [ability] — what every conversion of an import reads.
+     */
+    internal fun scopeOfImported(effect: ParsedEffectDecl?, ability: ParsedAbilityDecl?, importedEffects: Map<String, ParsedEffectDecl>) {
+        currentEffectDecls = (if (effect != null) mapOf(effect.name to effect) else emptyMap()) + importedEffects
+        currentAbilityDecls = if (ability != null) mapOf(ability.name to ability) else emptyMap()
+        currentTypeDecls = BUILTIN_TYPES_BY_NAME
+    }
+
+    /** An ability's operations as the record [build] registers for it. */
+    internal fun abilityOperations(decl: ParsedAbilityDecl): MezzeType =
+        addAbilityMethods(TypingContext.empty, decl).getAbilityOperationType(decl.name)!!
+
+    /** An effect's operations as the record [build] registers for it. */
+    internal fun effectOperations(decl: ParsedEffectDecl): MezzeType =
+        addEffectOperations(TypingContext.empty, decl).getEffectOperationType(decl.name)!!
+
+    /** The impls [build] derives for a module that is the one imported [ability]. */
+    internal fun derivedForImported(ability: ParsedAbilityDecl): List<ParsedImplAbilityDecl> {
+        val module = ParsedModule("<import-ability>", listOf(ability))
+        // A module with no type of its own, and home to none, derives only the built-in types' `Arbitrary`.
+        if (!declaresArbitrary(module)) return emptyList()
+        return deriveAbilityImpls(
+            module, BUILTIN_TYPES_BY_NAME, emptyList(), emptyMap(),
+            mapOf(ability.name to ability), emptyMap(), null, TypingContext.empty,
+        )
     }
 
     private fun buildParsedConstructorType(typeDecl: ParsedTypeDecl, constructor: ParsedVariantCtorDef): MezzeType {
@@ -1093,18 +1128,18 @@ class ContextBuilder {
         }
     }
 
-    fun registerImportedInherentImpl(
-        ctx: TypingContext,
-        implDecl: ParsedImplAbilityDecl,
-        implKey: Hash,
-        @Suppress("UNUSED_PARAMETER") file: String = "<import>",
-        opReturnTypes: Map<String, MezzeType> = emptyMap(),
-        opParamTypes: Map<String, MezzeType> = emptyMap(),
-        opEffects: Map<String, MezzeType.EffectRow> = emptyMap(),
-        opConstraints: Map<String, List<MezzeType.FunctionAbilityConstraint>> = emptyMap()
-    ): TypingContext {
-        val targetTypeName = implDecl.targetTypes.map { getTypeName(it) }.firstOrNull() ?: return ctx
+    /** An imported inherent impl's target, as each of its methods reads it. */
+    internal class ImportedInherentTarget(
+        val name: String,
+        val type: MezzeType?,
+        val hash: Hash?,
+        val varsByName: Map<String, TypeVar>,
+        val varsInOrder: List<TypeVar>,
+    )
 
+    /** The target of the imported inherent impl [implDecl]; null when it names none. */
+    internal fun importedInherentTarget(implDecl: ParsedImplAbilityDecl): ImportedInherentTarget? {
+        val targetTypeName = implDecl.targetTypes.map { getTypeName(it) }.firstOrNull() ?: return null
         val implTargetType = implDecl.targetTypes.firstOrNull()?.let { convertParsedTypeAnnotation(it) }
         // Constructor-level declared hash (see the identical note + rationale in
         // addAnonymousImpl/implTargetDeclaredHash). Local decl hash first
@@ -1118,81 +1153,115 @@ class ContextBuilder {
         val targetTypeVarsByName = mutableMapOf<String, TypeVar>()
         if (implTargetType != null) collectVarTypesByName(implTargetType, targetTypeVarsByName)
         val targetVarsInOrder = if (implTargetType != null) collectVarTypesInOrder(implTargetType) else emptyList()
+        return ImportedInherentTarget(targetTypeName, implTargetType, targetTypeHash, targetTypeVarsByName, targetVarsInOrder)
+    }
 
-        var result = ctx
-        for (op in implDecl.operations) {
-            val paramType = opParamTypes[op.name]
-                ?: op.paramType?.let { convertParsedTypeAnnotation(it) }
-                ?: inferParamTypeFromLambda(op.implementation) { ann, name ->
-                    if (name == "it" && implTargetType != null) implTargetType
-                    else convertParsedTypeAnnotation(ann)
-                }
-            val rawReturnType = op.returnType?.let { convertParsedTypeAnnotation(it) }
-                ?: opReturnTypes[op.name] ?: MezzeType.VarType(TypeVar.fresh())
+    /** What the method [op] of the imported inherent impl [implDecl] is registered as. */
+    internal fun importedInherentMethod(
+        target: ImportedInherentTarget,
+        implDecl: ParsedImplAbilityDecl,
+        implKey: Hash,
+        op: ParsedImplOp,
+        opReturnTypes: Map<String, MezzeType>,
+        opParamTypes: Map<String, MezzeType>,
+        opEffects: Map<String, MezzeType.EffectRow>,
+        opConstraints: Map<String, List<MezzeType.FunctionAbilityConstraint>>,
+    ): TypingContext.InherentMethodInfo {
+        val targetTypeName = target.name
+        val implTargetType = target.type
+        val targetTypeHash = target.hash
+        val targetTypeVarsByName = target.varsByName
+        val targetVarsInOrder = target.varsInOrder
+        val paramType = opParamTypes[op.name]
+            ?: op.paramType?.let { convertParsedTypeAnnotation(it) }
+            ?: inferParamTypeFromLambda(op.implementation) { ann, name ->
+                if (name == "it" && implTargetType != null) implTargetType
+                else convertParsedTypeAnnotation(ann)
+            }
+        val rawReturnType = op.returnType?.let { convertParsedTypeAnnotation(it) }
+            ?: opReturnTypes[op.name] ?: MezzeType.VarType(TypeVar.fresh())
 
-            // Align the param record and the return TOGETHER, as one FunctionType,
-            // through a SINGLE alignToTarget pass. Aligning them separately runs two
-            // independent var-remaps, so a type var shared between a param and the
-            // return (e.g. `get_or: {…, def: 'a} -> 'a`) is re-split into two
-            // distinct instances — and `top.get_or{def=..}` then records `'a`
-            // instead of the pinned argument type. One pass preserves the sharing.
-            // Inferred ability constraints (`with FromJson 'a Str`, etc.) harvested
-            // from the imported op's post-solve type. Included IN the FunctionType so
-            // alignToTarget's var-remap keeps them consistent with param/return; the
-            // constraint's data var already equals the return var (the lambda body IS
-            // the return), so pinning the return at the call site pins the codec target.
-            // An inherent method's harvested constraints can include a PHANTOM: a
-            // `with C 'r` the author declared whose `'r` the home-module solve
-            // severed from the parameter it describes (the recurring
-            // one-written-typevar-two-typevars shape). For
-            // `{ make: {x}->'r } with Widen 'r` the post-solve type carries TWO
-            // Widen constraints — `Widen 'e5` (the body's `answered.widen{}`, with
-            // `'e5` = make's return, the obligation that is actually tied to a
-            // parameter) and `Widen 'r` (the declared one, now an orphan: `'r`
-            // occurs nowhere in the method's param or return). The orphan is a
-            // duplicate of the tied one, but at a call inside a lambda it is what
-            // generalizes onto the caller as `with Widen 'a` — a constraint over a
-            // variable absent from the caller's type, which can never discharge or
-            // be a type error (`RouteGroup.otherwise`; run_server / main in the
-            // showcase). A scheme constraint whose variables all occur nowhere in
-            // the signature is not a real quantified obligation, so drop it; ground
-            // constraints (no vars) and any constraint with a variable actually in
-            // the param/return are kept untouched.
-            val opConstraintsForOp = run {
-                val raw = opConstraints[op.name].orEmpty()
-                if (raw.isEmpty()) raw else {
-                    val sigVars = (collectVarTypesInOrder(paramType) +
-                        collectVarTypesInOrder(rawReturnType)).toSet()
-                    raw.filter { c ->
-                        val cVars = (c.typeArgs + c.associatedTypeBindings.values)
-                            .flatMap { collectVarTypesInOrder(it) }
-                        cVars.isEmpty() || cVars.any { it in sigVars }
-                    }
+        // Align the param record and the return TOGETHER, as one FunctionType,
+        // through a SINGLE alignToTarget pass. Aligning them separately runs two
+        // independent var-remaps, so a type var shared between a param and the
+        // return (e.g. `get_or: {…, def: 'a} -> 'a`) is re-split into two
+        // distinct instances — and `top.get_or{def=..}` then records `'a`
+        // instead of the pinned argument type. One pass preserves the sharing.
+        // Inferred ability constraints (`with FromJson 'a Str`, etc.) harvested
+        // from the imported op's post-solve type. Included IN the FunctionType so
+        // alignToTarget's var-remap keeps them consistent with param/return; the
+        // constraint's data var already equals the return var (the lambda body IS
+        // the return), so pinning the return at the call site pins the codec target.
+        // An inherent method's harvested constraints can include a PHANTOM: a
+        // `with C 'r` the author declared whose `'r` the home-module solve
+        // severed from the parameter it describes (the recurring
+        // one-written-typevar-two-typevars shape). For
+        // `{ make: {x}->'r } with Widen 'r` the post-solve type carries TWO
+        // Widen constraints — `Widen 'e5` (the body's `answered.widen{}`, with
+        // `'e5` = make's return, the obligation that is actually tied to a
+        // parameter) and `Widen 'r` (the declared one, now an orphan: `'r`
+        // occurs nowhere in the method's param or return). The orphan is a
+        // duplicate of the tied one, but at a call inside a lambda it is what
+        // generalizes onto the caller as `with Widen 'a` — a constraint over a
+        // variable absent from the caller's type, which can never discharge or
+        // be a type error (`RouteGroup.otherwise`; run_server / main in the
+        // showcase). A scheme constraint whose variables all occur nowhere in
+        // the signature is not a real quantified obligation, so drop it; ground
+        // constraints (no vars) and any constraint with a variable actually in
+        // the param/return are kept untouched.
+        val opConstraintsForOp = run {
+            val raw = opConstraints[op.name].orEmpty()
+            if (raw.isEmpty()) raw else {
+                val sigVars = (collectVarTypesInOrder(paramType) +
+                    collectVarTypesInOrder(rawReturnType)).toSet()
+                raw.filter { c ->
+                    val cVars = (c.typeArgs + c.associatedTypeBindings.values)
+                        .flatMap { collectVarTypesInOrder(it) }
+                    cVars.isEmpty() || cVars.any { it in sigVars }
                 }
             }
-            val methodType: MezzeType.FunctionType =
-                if (targetVarsInOrder.isNotEmpty() && paramType is MezzeType.RecordType) {
-                    val alignedWhole = alignToTarget(
-                        MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp),
-                        targetVarsInOrder, targetTypeVarsByName
-                    )
-                    alignedWhole as? MezzeType.FunctionType
-                        ?: MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp)
-                } else {
-                    MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp)
-                }
+        }
+        val methodType: MezzeType.FunctionType =
+            if (targetVarsInOrder.isNotEmpty() && paramType is MezzeType.RecordType) {
+                val alignedWhole = alignToTarget(
+                    MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp),
+                    targetVarsInOrder, targetTypeVarsByName
+                )
+                alignedWhole as? MezzeType.FunctionType
+                    ?: MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp)
+            } else {
+                MezzeType.FunctionType(paramType = paramType, returnType = rawReturnType, effects = opEffects[op.name], abilityConstraints = opConstraintsForOp)
+            }
 
-            result = result.extendWithAnonymousMethod(TypingContext.InherentMethodInfo(
-                targetTypeName = targetTypeName, methodName = op.name,
-                methodType = methodType,
-                implContentHash = implKey,
-                // See addAnonymousImpl — populate the target type's content hash for
-                // hash-preferring dispatch (currentTypeDecls covers imported types).
-                targetTypeHash = targetTypeHash,
-                targetType = implTargetType,
-                implStartLine = implDecl.loc.startLine, implStartCol = implDecl.loc.startCol,
-                implSourceFile = implDecl.loc.file, isImported = true
-            ))
+        return TypingContext.InherentMethodInfo(
+            targetTypeName = targetTypeName, methodName = op.name,
+            methodType = methodType,
+            implContentHash = implKey,
+            // See addAnonymousImpl — populate the target type's content hash for
+            // hash-preferring dispatch (currentTypeDecls covers imported types).
+            targetTypeHash = targetTypeHash,
+            targetType = implTargetType,
+            implStartLine = implDecl.loc.startLine, implStartCol = implDecl.loc.startCol,
+            implSourceFile = implDecl.loc.file, isImported = true
+        )
+    }
+
+    fun registerImportedInherentImpl(
+        ctx: TypingContext,
+        implDecl: ParsedImplAbilityDecl,
+        implKey: Hash,
+        @Suppress("UNUSED_PARAMETER") file: String = "<import>",
+        opReturnTypes: Map<String, MezzeType> = emptyMap(),
+        opParamTypes: Map<String, MezzeType> = emptyMap(),
+        opEffects: Map<String, MezzeType.EffectRow> = emptyMap(),
+        opConstraints: Map<String, List<MezzeType.FunctionAbilityConstraint>> = emptyMap()
+    ): TypingContext {
+        val target = importedInherentTarget(implDecl) ?: return ctx
+        var result = ctx
+        for (op in implDecl.operations) {
+            result = result.extendWithAnonymousMethod(
+                importedInherentMethod(target, implDecl, implKey, op, opReturnTypes, opParamTypes, opEffects, opConstraints),
+            )
         }
 
         result = result.extendWithImpl(implKey, AbilityImplFactory.build(implDecl, abilityDeclHash = null))
@@ -1350,6 +1419,10 @@ class ContextBuilder {
 
             typeDecls.values.toList()
         }
+
+        /** [BUILTIN_TYPE_DECLS] by name: every type a module of no type declarations has. */
+        internal val BUILTIN_TYPES_BY_NAME: Map<String, ParsedTypeDecl> =
+            LinkedHashMap<String, ParsedTypeDecl>().also { m -> for (d in BUILTIN_TYPE_DECLS) m[d.name] = d }
 
         /**
          * `type X = <shape>` → parsed annotation for the RHS shape.
