@@ -171,6 +171,13 @@ class ImportResolver(
 
                 val qualifierName = alias ?: path.segments.lastOrNull()
 
+                // Everything below is a function of the module as checked, its
+                // qualifier and the view of the sources: shared by its importers.
+                // (Not where it re-exports: that reads other modules' surfaces too.)
+                val shared = typedModule?.takeIf { module.index.pubUseDeclarations.isEmpty() }
+                val sharedKey = com.mezze.language.typechecker.ModuleResolver.checkEpoch(loader.getResolver().world) to qualifierName
+                shared?.importedWhole?.get(sharedKey)?.let { return ProcessResult.Success(context = it, module = typedModule) }
+
                 val ownExports = typedModule?.exports?.takeIf { it.isNotEmpty() } ?: module.exports
                 // What the module re-exports is part of its surface: `use mid` then
                 // `mid::greet` must see what `use mid::{ greet }` sees. The module's
@@ -221,6 +228,12 @@ class ImportResolver(
                     if (opConstraints.isNotEmpty()) {
                         context = context.copy(inherentImplOpConstraints = opConstraints)
                     }
+                }
+
+                if (shared != null) {
+                    // One view at a time is kept.
+                    if (shared.importedWhole.keys.any { it.first != sharedKey.first }) shared.importedWhole.keys.removeIf { it.first != sharedKey.first }
+                    context = shared.importedWhole.putIfAbsent(sharedKey, context) ?: context
                 }
 
                 ProcessResult.Success(
@@ -1070,24 +1083,68 @@ class ImportResolver(
     private fun transitiveAbilityImpls(module: LoadedModule): Map<Hash, ParsedImplAbilityDecl> =
         // Every importer of a module asks for the same closure: worked out once per view of the sources.
         loader.getResolver().closureImplsOf(module.modulePath) {
-            transitiveAbilityImpls(module.modulePath, module.dependencies, mutableSetOf())
+            walkOf(module.modulePath, module.dependencies)?.impls
+                ?: walk(module.modulePath, module.dependencies).impls
         }
 
-    // Walks the closure through [ModuleLoader.closureInfo], which reads only what
-    // the walk needs of each module: its impls and its imports, not its tree.
-    private fun transitiveAbilityImpls(
-        modulePath: String,
-        dependencies: List<ModulePath>,
-        visited: MutableSet<String>,
-    ): Map<Hash, ParsedImplAbilityDecl> {
-        if (!visited.add("timpls:$modulePath")) return emptyMap()
-        val out = mutableMapOf<Hash, ParsedImplAbilityDecl>()
-        for (dep in dependencies) {
-            val info = loader.closureInfo(dep) ?: continue
-            out.putAll(info.impls)
-            out.putAll(transitiveAbilityImpls(dep.fullPath, info.dependencies, visited))
+    /**
+     * A walk of [modulePath]'s imports for the impls they bring: the impls in the
+     * order met, first place and last value kept — what merging each module's own
+     * map into its importer's gives — and the modules it went through. [pure]
+     * when it met no module twice on one path: no import cycle.
+     */
+    private class Walk(val impls: Map<Hash, ParsedImplAbilityDecl>, val modules: Set<String>, val pure: Boolean)
+
+    /** [modulePath]'s walk, kept per view of the sources; null while this thread is working it out (a cycle). */
+    private fun walkOf(modulePath: String, dependencies: List<ModulePath>): Walk? {
+        val working = walking.get()
+        if (modulePath in working) return null
+        return loader.getResolver().closureWalkOf(modulePath) {
+            working.add(modulePath)
+            try { walk(modulePath, dependencies) } finally { working.remove(modulePath) }
         }
-        return out
+    }
+
+    /**
+     * Walks the closure through [ModuleLoader.closureInfo], which reads only what
+     * the walk needs of each module: its impls and its imports, not its tree. A
+     * module whose own walk met no cycle is taken whole from that walk: everything
+     * it meets that this walk has met already brought its impls before, so the
+     * order and the values come out as walking it here would give them.
+     */
+    private fun walk(root: String, rootDependencies: List<ModulePath>): Walk {
+        val out = LinkedHashMap<Hash, ParsedImplAbilityDecl>()
+        val visited = HashSet<String>()
+        val onPath = HashSet<String>()
+        var pure = true
+        fun go(modulePath: String, dependencies: List<ModulePath>) {
+            visited.add(modulePath)
+            onPath.add(modulePath)
+            for (dep in dependencies) {
+                val info = loader.closureInfo(dep) ?: continue
+                out.putAll(info.impls)
+                val path = dep.fullPath
+                if (path in visited) {
+                    if (path in onPath) pure = false
+                    continue
+                }
+                val whole = walkOf(path, info.dependencies)?.takeIf { it.pure }
+                if (whole != null) {
+                    out.putAll(whole.impls)
+                    visited.addAll(whole.modules)
+                } else {
+                    go(path, info.dependencies)
+                }
+            }
+            onPath.remove(modulePath)
+        }
+        go(root, rootDependencies)
+        return Walk(out, visited, pure)
+    }
+
+    private companion object {
+        /** The modules whose walks this thread is working out. */
+        val walking: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
     }
 
     private fun checkIfItemExistsButPrivate(module: LoadedModule, itemName: String): Boolean {

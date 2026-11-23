@@ -416,8 +416,12 @@ class ModuleResolver(
             @Volatile var warmedEpoch: Long = 0
             /** Which view of the sources this is: a new one wherever [current] is forgotten. */
             @Volatile var epoch: Long = epochs.incrementAndGet()
+            /** How many modules have been put in [modules] — held under [lock]; see [stampView]. */
+            var puts: Long = 0
             /** The ability impls reachable through each module's imports, as of [closureEpoch]. */
             val closureImpls = HashMap<String, Map<Hash, ParsedImplAbilityDecl>>()
+            /** Each module's walk over its imports for [closureImpls] ([com.mezze.language.typechecker.module.ImportResolver]), as of [closureEpoch]. */
+            val closureWalks = HashMap<String, Any>()
             var closureEpoch: Long = 0
 
             /**
@@ -487,7 +491,7 @@ class ModuleResolver(
          */
         private fun sha256Hex(source: String): String {
             val md = MessageDigest.getInstance("SHA-256")
-            return md.digest(source.toByteArray()).joinToString("") { "%02x".format(it) }
+            return java.util.HexFormat.of().formatHex(md.digest(source.toByteArray()))
         }
 
                 private fun tryLoadParsedFromStore(modulePath: String, sourceHash: Hash): ParsedModule? {
@@ -563,6 +567,17 @@ class ModuleResolver(
          * verdicts).
          */
         internal fun checkEpoch(world: World): Long = caches(world).epoch
+
+        /**
+         * What [world]'s cached modules are as of now, as a value equal to an
+         * earlier one exactly when no module has been put in or taken out since: an
+         * answer worked out from their records (what each was stamped against) holds
+         * while it is equal. Reading a restored module's tree does not change it.
+         */
+        internal fun stampView(world: World): Any {
+            val c = caches(world)
+            synchronized(c.lock) { return c.epoch to c.puts }
+        }
 
         /**
          * A new top-level check starts: files may have changed since the last one,
@@ -714,6 +729,7 @@ class ModuleResolver(
                 internal fun putInCache(world: World, modulePath: String, module: Module) {
             val c = caches(world)
             synchronized(c.lock) {
+                c.puts++
                 c.modules[modulePath] = module
             }
         }
@@ -1031,13 +1047,29 @@ class ModuleResolver(
         val c = caches(world)
         val epoch = c.epoch
         synchronized(c.closureImpls) {
-            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureEpoch = epoch }
+            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
             c.closureImpls[modulePath]?.let { return it }
         }
         val impls = compute()
         // Kept only if the sources it was worked out from are still the ones being read.
         synchronized(c.closureImpls) { if (c.closureEpoch == epoch && c.epoch == epoch) c.closureImpls.putIfAbsent(modulePath, impls) }
         return impls
+    }
+
+    /** As [closureImplsOf], for the walk that works those impls out: kept per module and view of the sources. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T : Any> closureWalkOf(modulePath: String, compute: () -> T): T {
+        val c = caches(world)
+        val epoch = c.epoch
+        synchronized(c.closureImpls) {
+            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
+            c.closureWalks[modulePath]?.let { return it as T }
+        }
+        val walk = compute()
+        synchronized(c.closureImpls) {
+            if (c.closureEpoch == epoch && c.epoch == epoch) c.closureWalks.putIfAbsent(modulePath, walk)?.let { return it as T }
+        }
+        return walk
     }
 
     fun closureInfo(modulePath: String): ClosureInfo? {

@@ -324,6 +324,14 @@ class TypedModuleResult(
 
     private val body: Lazy<Pair<TypedModule?, ParsedModule?>> = body ?: lazyOf(typedModule to parsedModule)
 
+    /**
+     * What `use` of this module whole gives, by the view of the sources it was
+     * worked out in ([com.mezze.language.typechecker.ModuleResolver.checkEpoch])
+     * and the qualifier it is imported under: the same for every importer, so
+     * worked out once ([ImportResolver]).
+     */
+    internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
+
     val typedModule: TypedModule? get() = body.value.first
     val parsedModule: ParsedModule? get() = body.value.second
 

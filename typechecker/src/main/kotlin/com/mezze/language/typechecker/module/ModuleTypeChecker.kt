@@ -81,6 +81,9 @@ class ModuleTypeChecker(
 
             /** The modules THIS THREAD is confirming, innermost last — revisiting one is an import cycle. */
             val confirming: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
+
+            /** Each module's import closure ([closureOf]), with the resolver's [ModuleResolver.stampView] it was worked out in. */
+            val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, List<String>?>>()
         }
 
         /** See [Caches.verdicts]. [failure] is how it failed — null when it checks. */
@@ -525,6 +528,13 @@ class ModuleTypeChecker(
      * tree read. Null when one is not known to the resolver.
      */
     private fun closureOf(path: String): List<String>? {
+        // Asked for each module three times a check, and by every importer's trace: kept while no module is stamped anew.
+        val view = ModuleResolver.stampView(world)
+        caches(world).closures[path]?.takeIf { it.first == view }?.let { return it.second }
+        return closureNow(path).also { caches(world).closures[path] = view to it }
+    }
+
+    private fun closureNow(path: String): List<String>? {
         val seen = HashSet<String>()
         val queue = ArrayDeque<String>()
         fun imports(p: String): Collection<String>? =
