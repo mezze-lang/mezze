@@ -2253,6 +2253,17 @@ class SQLiteMezzeStore private constructor(
         return getExpansionStmt.executeQuery().use { rs -> if (rs.next()) StoredBytes.unpack(rs.getBytes(1)) else null }
     }
 
+    /**
+     * For a run that writes much and reads little of what it writes (a cold `mez check` keeps every
+     * module it checks): checkpoint the WAL every 128 MB of pages rather than every 4 MB. Each
+     * checkpoint syncs the file; one every 4 MB made writing a large project's rows slower than
+     * checking its modules, and what waited to be written was held meanwhile.
+     */
+    @Synchronized
+    fun deferCheckpoints() {
+        conn.createStatement().use { it.execute("PRAGMA wal_autocheckpoint=32768") }
+    }
+
     private val putCheckedStmt: PreparedStatement by lazy {
         conn.prepareStatement("INSERT OR REPLACE INTO checked_modules (module_path, key, interface, body) VALUES (?, ?, ?, ?)")
     }

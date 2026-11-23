@@ -27,6 +27,22 @@ class ProjectStoreFileTest {
     private fun open() = SQLiteMezzeStore.openProject(root, parseCache = false)
 
     @Test
+    fun `a run that defers checkpoints keeps its rows in the log until close, and they reach the file`() {
+        val big = ByteArray(1 shl 20) { (it % 251).toByte() }
+        val wal = File(SQLiteMezzeStore.resolveSrcFile(root).path + "-wal")
+        fun write(defer: Boolean, prefix: String): Long = open().use { s ->
+            if (defer) s.deferCheckpoints()
+            repeat(16) { s.putCheckedModule("$prefix$it", "k", iface, big) }
+            wal.length()
+        }
+        val usual = write(defer = false, prefix = "app::u")
+        val deferred = write(defer = true, prefix = "app::d")
+        assertTrue(usual < (8 shl 20), "checkpointed every 4 MB, the log is reused: $usual")
+        assertTrue(deferred > (12 shl 20), "deferred, the log holds every row written: $deferred")
+        open().use { s -> repeat(16) { assertArrayEquals(big, s.getCheckedBody("app::d$it", "k"), "row $it reached the file") } }
+    }
+
+    @Test
     fun `what a run keeps is in the file after close`() {
         open().use { it.putCheckedModule("app::a", "k1", iface, body) }
         SQLiteMezzeStore.openProject(root).use { assertArrayEquals(iface, it.getCheckedInterface("app::a", "k1")) }
