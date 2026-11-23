@@ -8,7 +8,8 @@ package com.mezze.language.typechecker
  * phases nested inside, so the selfs of one run add up to the outermost phase. A `check-module`
  * line adds `own=<ms>ms`, the module's time without the modules it imported; its `self` is what
  * no inner phase covers. [acc] times something that runs many times inside a phase and prints
- * one line for it when the phase ends: `<phase>/<name> self=<ms>ms n=<count>`.
+ * one line for it when the phase ends: `<phase>/<name> self=<ms>ms n=<count>`. `end=` is when the
+ * phase ended, in epoch ms: a timeline across threads.
  */
 object PhaseTiming {
     @JvmStatic
@@ -40,7 +41,7 @@ object PhaseTiming {
         }
         val label = module ?: "<entry>"
         val own = if (name == "check-module") " own=${ms(dt - f.childModules)}ms" else ""
-        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own d=${s.size} t=${Thread.currentThread().name}")
+        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
         f.accNanos?.forEach { (k, v) -> System.err.println("[timing] $label $name/$k self=${ms(v[0])}ms n=${v[1]} t=${Thread.currentThread().name}") }
     }
 
