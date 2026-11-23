@@ -65,7 +65,12 @@ internal fun loadPreludeModules(
         //
         // Every error is carried, not just the first: the prelude is many modules
         // and one bad declaration can fail several imports at once.
-        is ImportResolutionResult.Failure -> throw preludeFailure(result.errors)
+        is ImportResolutionResult.Failure -> throw preludeFailure(result.errors.flatMap { e ->
+            // A failed module's own diagnostics name what is wrong; the line at the `use` only that it failed.
+            if (e is ModuleError.ImportedModuleFailed && e.diagnostics.isNotEmpty())
+                e.diagnostics.map { ModuleError.ImportError(e.modulePath, "*", it.message) }
+            else listOf(e)
+        })
     }
 
     return preludeContext

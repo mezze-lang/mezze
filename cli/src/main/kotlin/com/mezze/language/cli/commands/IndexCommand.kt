@@ -95,9 +95,10 @@ class IndexCommand {
                         totalErrors += rawResult.errors.size
                         // Same formatter `mez check` uses, so an error reads
                         // identically whichever command surfaced it.
+                        val files = HashMap<String, String?>()
                         for ((idx, err) in rawResult.errors.withIndex()) {
                             if (idx > 0) println()
-                            println(ErrorFormatter.format(err, source))
+                            println(if (err.origin == null) ErrorFormatter.format(err, source) else ErrorFormatter.formatReported(err, source, files))
                         }
                     }
                     is TypeChecker.TypeCheckResult.Success -> {

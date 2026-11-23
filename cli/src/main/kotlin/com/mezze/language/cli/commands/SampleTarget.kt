@@ -100,7 +100,8 @@ object SampleTarget {
             // own diagnostics beats a message about sampling.
             return Result.Refused(
                 raw.errors.joinToString("\n\n") {
-                    com.mezze.language.langservice.printing.ErrorFormatter.format(it, source)
+                    if (it.origin == null) com.mezze.language.langservice.printing.ErrorFormatter.format(it, source)
+                    else com.mezze.language.langservice.printing.ErrorFormatter.formatReported(it, source)
                 }
             )
         }

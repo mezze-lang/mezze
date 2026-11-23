@@ -70,10 +70,44 @@ object ErrorFormatter {
         }.trim()
     }
 
+    /**
+     * A diagnostic of a check's result, as the CLI prints it. The checked module's
+     * own is shown against [sourceCode]; one an import reported, against its own
+     * file — read here, once per file through [files] — and named from the working
+     * directory. An import cycle's further `use`s follow its first.
+     */
+    fun formatReported(
+        error: TypeChecker.TypeCheckError,
+        sourceCode: String?,
+        files: MutableMap<String, String?> = HashMap(),
+    ): String {
+        fun read(file: String): String? = files.getOrPut(file) {
+            try { java.io.File(file).takeIf { it.isFile }?.readText() } catch (_: Exception) { null }
+        }
+        val own = error.origin == null
+        val loc = error.loc
+        return format(
+            TypeCheckError(error.message, loc?.let { if (own) it else it.copy(file = displayPath(it.file)) }, error.errorType, error.metadata, error.code, error.hints),
+            if (own || loc == null) sourceCode else read(loc.file),
+            related = error.related.map { it.copy(file = displayPath(it.file)) to read(it.file) },
+        )
+    }
+
+    /** [file] from the working directory, where it is under it; as given otherwise. */
+    fun displayPath(file: String): String = try {
+        val path = java.nio.file.Paths.get(file)
+        val cwd = java.nio.file.Paths.get("").toAbsolutePath()
+        if (path.isAbsolute && path.startsWith(cwd)) cwd.relativize(path).toString() else file
+    } catch (_: Exception) {
+        file
+    }
+
         fun format(
         error: TypeCheckError,
         sourceCode: String? = null,
         colorize: Boolean = false,
+        /** Further places the diagnostic is about, each with its file's text when known. */
+        related: List<Pair<Loc, String?>> = emptyList(),
     ): String {
         return buildString {
             val migratedCode = error.code.takeIf {
@@ -99,6 +133,11 @@ object ErrorFormatter {
 
             if (sourceCode != null && location != null) {
                 append(SourceContext.formatCodeSnippet(sourceCode, location))
+            }
+
+            for ((at, text) in related) {
+                appendLine("  --> ${at.file.ifEmpty { "<input>" }}:${at.startLine}:${at.startCol}")
+                if (text != null) append(SourceContext.formatCodeSnippet(text, at))
             }
 
             for (hint in error.hints) {
@@ -149,6 +188,7 @@ object ErrorFormatter {
             // so the shared renderer carries it.
             is ModuleError.AmbiguousImportedName -> renderModuleError(error)
             is ModuleError.ImportError -> formatModuleImportError(error)
+            is ModuleError.ImportedModuleFailed -> renderModuleError(error)
             is ModuleError.ExportNotFound -> formatModuleExportNotFoundError(error)
             is ModuleError.PrivateExport -> formatModulePrivateExportError(error)
             is ModuleError.InternalModuleAccess -> formatModuleInternalModuleAccessError(error)
@@ -185,7 +225,7 @@ object ErrorFormatter {
         renderModuleError(error)
 
     private fun formatModuleCircularDependencyError(error: ModuleError.CircularDependency): String =
-        renderModuleError(error)
+        renderModuleError(error, error.uses.firstOrNull())
 
     private fun formatModuleParseError(error: ModuleError.ParseError): String =
         renderModuleError(error)

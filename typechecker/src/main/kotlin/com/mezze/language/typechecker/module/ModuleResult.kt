@@ -72,8 +72,13 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         )
     }
 
+    /**
+     * Modules that import each other: [cycle] names each once and ends where it
+     * began, and [uses] is each module's `use` of the next, in that order.
+     */
     data class CircularDependency(
-        val cycle: List<String>
+        val cycle: List<String>,
+        val uses: List<Loc> = emptyList(),
     ) : ModuleError("Circular dependency detected: ${cycle.joinToString(" -> ")}") {
         override val code = ErrorCode.M0802_CIRCULAR_DEPENDENCY
         override val hints: List<String> = listOf(
@@ -81,9 +86,14 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         )
     }
 
+    /** [modulePath] did not parse; where it is known, [loc] says where, [detail] what the parser said, with [parseCode] and [parseHints]. */
     data class ParseError(
         val modulePath: String,
-        val error: String
+        val error: String,
+        val loc: Loc? = null,
+        val detail: String? = null,
+        val parseCode: ErrorCode = ErrorCode.UNCATEGORIZED,
+        val parseHints: List<String> = emptyList(),
     ) : ModuleError("Failed to parse module $modulePath: ${error.removePrefix("Parse error: ")}") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
@@ -136,13 +146,24 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         val modulePath: String,
         val itemName: String,
         val reason: String,
-        /** The diagnostic this one carries from [modulePath]'s failure, wherever it was first reported. */
-        val origin: ErrorOrigin? = null,
     ) : ModuleError("Cannot import '$itemName' from '$modulePath': $reason") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
             "fix the underlying error in $modulePath, then re-import"
         )
+    }
+
+    /**
+     * The imported module [modulePath] failed: what it reported is [diagnostics],
+     * each as that module said it and where. The importer reports those once, and
+     * this — one line at its `use` — for itself.
+     */
+    data class ImportedModuleFailed(
+        val modulePath: String,
+        val diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
+    ) : ModuleError("Module '$modulePath' has errors") {
+        override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
+        override val hints: List<String> = listOf("fix the errors reported in $modulePath first")
     }
 
     data class ExportNotFound(
@@ -228,18 +249,26 @@ sealed class ModuleTypeCheckResult {
         val code: ErrorCode = ErrorCode.UNCATEGORIZED,
         /** Where this diagnostic was first reported: this module, or the import it came through. */
         val origin: ErrorOrigin? = null,
+        /** The diagnostic itself, whole: what an importer reports of it. */
+        val diagnostic: com.mezze.language.typechecker.TypeChecker.TypeCheckError? = null,
     )
 }
 
 /**
- * One diagnostic of a failed module: the [index]th error of [modulePath]'s failure.
+ * One diagnostic of a failed module: the [index]th error of [modulePath]'s failure
+ * — or, with [index] -1, the import cycle [modulePath] names.
  *
  * An importer reports what its failed imports report, so one error low in a
  * project reaches the top once per import PATH to it — exponential in the depth
  * of a diamond-shaped project. Carried with every copy, it lets each importer
  * keep one copy of each diagnostic, the first it reaches.
  */
-data class ErrorOrigin(val modulePath: String, val index: Int)
+data class ErrorOrigin(val modulePath: String, val index: Int) {
+    companion object {
+        /** An import cycle's: one per cycle, however many of its modules meet it. */
+        fun cycle(text: String) = ErrorOrigin(text, -1)
+    }
+}
 
 class TypedModuleResult(
     val modulePath: String,
@@ -418,6 +447,8 @@ sealed class ImportResolutionResult {
         // still check, like a plain type error elsewhere in the module.
         val partialContext: ModuleImportContext = ModuleImportContext.empty(),
         val loadedModules: Map<ModulePath, TypedModuleResult> = emptyMap(),
+        /** The `use` each of [errors] was met at, in the same order: null where none was. */
+        val at: List<Loc?> = emptyList(),
     ) : ImportResolutionResult()
 }
 

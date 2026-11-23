@@ -96,6 +96,7 @@ object JsonDiagnosticFormatter {
         hints = e.hints,
         fixHints = e.fixHints.map { it.toJson() },
         metadata = if (e.metadata.isEmpty()) null else coerceMetadata(e.metadata),
+        related = e.related.takeIf { it.isNotEmpty() }?.map { it.toJson() },
     )
 
     fun fromModuleError(e: ModuleError): DiagnosticJson = DiagnosticJson(
@@ -256,6 +257,9 @@ data class DiagnosticJson(
     /** Source-specific structured data (e.g. `field`, `availableFields`).
      *  Only populated for `TypeCheckError`s that attach metadata. */
     val metadata: Map<String, JsonElement>? = null,
+    /** Further places the diagnostic is about, after [location] — an import
+     *  cycle's other `use`s. Omitted when there are none. */
+    val related: List<SourceLocationJson>? = null,
 )
 
 @Serializable

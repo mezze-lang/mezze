@@ -698,6 +698,17 @@ class ModuleTypeChecker(
         }
     }
 
+    /**
+     * The import cycle a `use` of [modulePath] would close on this thread: the
+     * modules from it to the one importing it, each importing the next — or null,
+     * when [modulePath] is not being checked here.
+     */
+    fun cycleThrough(modulePath: String): List<String>? {
+        val stack = getTypeCheckingStack(world)
+        val i = stack.indexOf(modulePath)
+        return if (i < 0) null else stack.subList(i, stack.size)
+    }
+
     fun typeCheckModule(
         module: LoadedModule,
         importContext: ModuleImportContext = ModuleImportContext.empty()
@@ -772,13 +783,15 @@ class ModuleTypeChecker(
                 }
                 is TypeChecker.TypeCheckResult.Failure -> {
                     val errors = result.errors.mapIndexed { i, error ->
+                        val origin = error.origin ?: ErrorOrigin(module.modulePath, i)
                         ModuleTypeCheckResult.TypeCheckError(
                             modulePath = module.modulePath,
                             phase = error.phase,
                             message = error.message,
                             loc = error.loc,
                             code = error.code,
-                            origin = error.origin ?: ErrorOrigin(module.modulePath, i),
+                            origin = origin,
+                            diagnostic = if (error.origin == null) error.copy(origin = origin) else error,
                         )
                     }
                     ModuleTypeCheckResult.Failure(errors).also {

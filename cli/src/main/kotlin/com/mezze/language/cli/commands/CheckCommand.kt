@@ -152,9 +152,10 @@ class CheckCommand {
                             exitCode = if (parseResult.errors.isNotEmpty()) 3 else 4)
                     }
                     if (parseResult.errors.isNotEmpty()) println()
+                    val files = HashMap<String, String?>()
                     for ((idx, err) in result.errors.withIndex()) {
                         if (idx > 0) println()
-                        println(ErrorFormatter.format(err, source))
+                        println(if (err.origin == null) ErrorFormatter.format(err, source) else ErrorFormatter.formatReported(err, source, files))
                     }
                     val total = parseResult.errors.size + result.errors.size
                     if (total > 1) {
@@ -578,6 +579,12 @@ class CheckCommand {
         val jsonDiags = mutableListOf<DiagnosticJson>()
         val out = StringBuilder()
         var failed = 0
+        // Each diagnostic is listed under the module that has it, once: one an
+        // import reported only where it points, and only the first time.
+        val listed = HashSet<com.mezze.language.typechecker.module.ErrorOrigin>()
+        fun pointsInto(e: TypeChecker.TypeCheckError, file: File) = (listOfNotNull(e.loc) + e.related).any {
+            try { File(it.file).canonicalFile == file.canonicalFile } catch (_: Exception) { false }
+        }
 
         for (f in files) {
             val rel = f.relativeTo(root).path
@@ -592,8 +599,9 @@ class CheckCommand {
                     if (jsonMode) jsonDiags += parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) }
                 }
                 if (r is TypeChecker.TypeCheckResult.Failure) {
-                    errs.append(TypeCheckRunner.formatErrors(r, src))
-                    if (jsonMode) jsonDiags += r.errors.map { JsonDiagnosticFormatter.fromTypeCheckError(it) }
+                    val mine = r.errors.filter { e -> e.origin.let { it == null || pointsInto(e, f) && listed.add(it) } }
+                    if (mine.isNotEmpty()) errs.append(TypeCheckRunner.formatErrors(r.copy(errors = mine), src))
+                    if (jsonMode) jsonDiags += mine.map { JsonDiagnosticFormatter.fromTypeCheckError(it) }
                 }
             } catch (e: TypeCheckError) {
                 errs.append(ErrorFormatter.format(e, src))

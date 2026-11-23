@@ -60,6 +60,7 @@ class ImportResolver(
 
     fun resolveImports(module: ParsedModule): ImportResolutionResult {
         val errors = mutableListOf<ModuleError>()
+        val errorsAt = mutableListOf<Loc?>()
         val seenOrigins = HashSet<ErrorOrigin>()
         var importContext = ModuleImportContext.empty()
         val loadedModules = mutableMapOf<ModulePath, TypedModuleResult>()
@@ -93,15 +94,17 @@ class ImportResolver(
                     // `usePath` is a sealed UsePath whose Selective variant has no
                     // single rendered path, so the resolved module is the label.
                     val incomingLabel = result.modules.firstOrNull()?.modulePath ?: "another import"
-                    errors.addAll(ambiguousImportedNames(importContext, result.context, incomingLabel))
+                    ambiguousImportedNames(importContext, result.context, incomingLabel).forEach { errors += it; errorsAt += null }
                     importContext = importContext.merge(result.context)
                     result.modules.forEach { loadedModules[ModulePath.parse(it.modulePath)] = it }
                 }
-                is ProcessResult.Failure -> result.errors.filterTo(errors) { e ->
+                is ProcessResult.Failure -> for (e in result.errors) {
                     // A diagnostic reached through two imports is reported once,
                     // through the first: without this, once per import path.
-                    val origin = (e as? ModuleError.ImportError)?.origin
-                    origin == null || seenOrigins.add(origin)
+                    errors += if (e is ModuleError.ImportedModuleFailed) {
+                        e.copy(diagnostics = e.diagnostics.filter { d -> d.origin.let { it == null || seenOrigins.add(it) } })
+                    } else e
+                    errorsAt += loc
                 }
             }
         }
@@ -111,7 +114,7 @@ class ImportResolver(
         } else {
             // Carry the partial context + loaded modules so the caller can still
             // typecheck the body from the imports that resolved.
-            ImportResolutionResult.Failure(errors, importContext, loadedModules)
+            ImportResolutionResult.Failure(errors, importContext, loadedModules, errorsAt)
         }
     }
 
@@ -158,21 +161,11 @@ class ImportResolver(
                 val module = loadResult.module
 
                 val typedModule = typeChecker?.let { checker ->
+                    cycleClosedBy(module.modulePath, sourceLoc)?.let { return it }
                     val typeCheckResult = checker.typeCheckModule(module)
                     when (typeCheckResult) {
                         is ModuleTypeCheckResult.Success -> typeCheckResult.module
-                        is ModuleTypeCheckResult.Failure -> {
-                            return ProcessResult.Failure(
-                                typeCheckResult.errors.map { error ->
-                                    ModuleError.ImportError(
-                                        modulePath = modulePath,
-                                        itemName = "*",
-                                        reason = error.message,
-                                        origin = error.origin,
-                                    )
-                                }
-                            )
-                        }
+                        is ModuleTypeCheckResult.Failure -> return failedImport(modulePath, typeCheckResult.errors)
                     }
                 }
 
@@ -248,10 +241,73 @@ class ImportResolver(
                     module = typedModule
                 )
             }
-            is ModuleLoadResult.Failure -> {
-                ProcessResult.Failure(loadResult.errors)
-            }
+            is ModuleLoadResult.Failure -> failedLoad(modulePath, loadResult.errors)
         }
+    }
+
+    /**
+     * A `use` of [modulePath], which failed with [errors]: the module's own
+     * diagnostics, as it reported them, for the importer to report once each.
+     */
+    private fun failedImport(modulePath: String, errors: List<ModuleTypeCheckResult.TypeCheckError>) =
+        ProcessResult.Failure(listOf(ModuleError.ImportedModuleFailed(modulePath, errors.map { e ->
+            e.diagnostic ?: com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                phase = e.phase, message = e.message, loc = e.loc, code = e.code, origin = e.origin,
+            )
+        })))
+
+    /**
+     * A `use` of [modulePath], which could not be loaded. A module that does not
+     * parse has that as its own diagnostic, where the parser said it: reported once,
+     * like any other module's, and not again by each importer.
+     */
+    private fun failedLoad(modulePath: String, errors: List<ModuleError>) = ProcessResult.Failure(errors.map { e ->
+        val loc = (e as? ModuleError.ParseError)?.loc ?: return@map e
+        ModuleError.ImportedModuleFailed(modulePath, listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+            phase = "Parse",
+            message = e.detail ?: e.message,
+            loc = loc,
+            // As the parser says it of a file it is given: its code, where it has one.
+            code = e.parseCode,
+            hints = e.parseHints,
+            origin = ErrorOrigin(e.modulePath, 0),
+        )))
+    })
+
+    /**
+     * The import cycle a `use` of [modulePath] at [at] closes, or null when it
+     * closes none. Named from its least module, so every module of a cycle names
+     * it alike, with each module's `use` of the next.
+     */
+    private fun cycleClosedBy(modulePath: String, at: Loc?): ProcessResult.Failure? {
+        val members = typeChecker?.cycleThrough(modulePath) ?: return null
+        val importer = members.last()
+        val start = members.indices.minBy { members[it] }
+        val cycle = members.drop(start) + members.take(start)
+        val uses = cycle.indices.mapNotNull { i ->
+            val from = cycle[i]
+            val to = cycle[(i + 1) % cycle.size]
+            if (from == importer && to == modulePath) at else useOf(from, to)
+        }
+        return ProcessResult.Failure(listOf(ModuleError.CircularDependency(cycle + cycle.first(), uses)))
+    }
+
+    /** Where module [from] imports module [to]: its first `use` naming it. */
+    private fun useOf(from: String, to: String): Loc? {
+        val parsed = (loader.loadModule(from) as? ModuleLoadResult.Success)?.module?.parsedModule ?: return null
+        for (decl in parsed.decls) {
+            val (path, loc) = when (decl) {
+                is ParsedUseDecl -> decl.path to decl.loc
+                is ParsedPubUseDecl -> decl.path to decl.loc
+                else -> continue
+            }
+            val names = when (val p = parsedUsePathToCore(path)) {
+                is ModulePath -> p.fullPath == to
+                is SelectivePath -> ModulePath(p.module).fullPath == to || p.items.any { ModulePath(p.module + it.name).fullPath == to }
+            }
+            if (names) return loc
+        }
+        return null
     }
 
     private fun processSelectivePath(
@@ -275,21 +331,11 @@ class ImportResolver(
                 val module = loadResult.module
 
                 val typedModule = typeChecker?.let { checker ->
+                    cycleClosedBy(module.modulePath, sourceLoc)?.let { return it }
                     val typeCheckResult = checker.typeCheckModule(module)
                     when (typeCheckResult) {
                         is ModuleTypeCheckResult.Success -> typeCheckResult.module
-                        is ModuleTypeCheckResult.Failure -> {
-                            return ProcessResult.Failure(
-                                typeCheckResult.errors.map { error ->
-                                    ModuleError.ImportError(
-                                        modulePath = modulePath,
-                                        itemName = path.items.joinToString(", ") { it.name },
-                                        reason = error.message,
-                                        origin = error.origin,
-                                    )
-                                }
-                            )
-                        }
+                        is ModuleTypeCheckResult.Failure -> return failedImport(modulePath, typeCheckResult.errors)
                     }
                 }
 
@@ -558,7 +604,7 @@ class ImportResolver(
                             "group are submodules and resolve; these do not."
                     )))
                 }
-                ProcessResult.Failure(loadResult.errors)
+                failedLoad(modulePath, loadResult.errors)
             }
         }
     }

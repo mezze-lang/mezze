@@ -205,8 +205,13 @@ class TypeChecker(
          * the informative one instead.
          */
         val subjectTypeUnknown: Boolean = false,
-        /** Where an import failure's diagnostic was first reported (see [com.mezze.language.typechecker.module.ErrorOrigin]). */
+        /**
+         * Where this diagnostic was first reported (see [com.mezze.language.typechecker.module.ErrorOrigin]):
+         * null for the checked module's own, set for one an import reported.
+         */
         val origin: com.mezze.language.typechecker.module.ErrorOrigin? = null,
+        /** The other places it is about, after [loc]: an import cycle's further `use`s. */
+        val related: List<Loc> = emptyList(),
     ) {
         /**
          * The same diagnostic as the exception the compiler throws.
@@ -513,7 +518,16 @@ class TypeChecker(
                     // is what makes `mez check`/`dev`/the LSP report per-declaration
                     // diagnostics instead of going dark on one bad import.
                     loadedModules = importResult.loadedModules
-                    importFailureErrors.addAll(importResult.errors.map { it.toImportTypeCheckError() })
+                    // What the failed imports reported, each once and as said where
+                    // it is; then one line at each failed `use` — except a `use` that
+                    // is part of a cycle already reported there.
+                    val failed = importResult.errors
+                    failed.forEach { e -> if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleFailed) importFailureErrors.addAll(e.diagnostics) }
+                    failed.forEachIndexed { i, e ->
+                        if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleFailed &&
+                            e.diagnostics.any { d -> inOneCycle(d, currentModulePath, e.modulePath) }) return@forEachIndexed
+                        importFailureErrors.add(e.toImportTypeCheckError(importResult.at.getOrNull(i)))
+                    }
                     applyResolvedImports(importResult.partialContext, complete = false)
                 }
             }
@@ -1837,22 +1851,34 @@ class TypeChecker(
      * instead of aborting the check. Only the subtypes that carry a [Loc] anchor
      * the caret; the rest point at the module as a whole.
      */
-    private fun com.mezze.language.typechecker.module.ModuleError.toImportTypeCheckError(): TypeCheckError {
+    private fun com.mezze.language.typechecker.module.ModuleError.toImportTypeCheckError(at: Loc?): TypeCheckError {
         val loc = when (this) {
             is com.mezze.language.typechecker.module.ModuleError.ExportNotFound -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.PrivateExport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.InternalModuleAccess -> this.loc
+            is com.mezze.language.typechecker.module.ModuleError.CircularDependency -> uses.firstOrNull()
             else -> null
-        }
+        } ?: at
+        val cycle = this as? com.mezze.language.typechecker.module.ModuleError.CircularDependency
         return TypeCheckError(
             phase = "ImportResolution",
             message = message ?: "import failed",
             loc = loc,
+            errorType = if (cycle != null) ErrorType.MODULE_ERROR else ErrorType.GENERAL,
+            metadata = if (cycle != null) mapOf(IMPORT_CYCLE to cycle.cycle.dropLast(1)) else emptyMap(),
             code = code,
             hints = hints,
             fixHints = fixHints,
-            origin = (this as? com.mezze.language.typechecker.module.ModuleError.ImportError)?.origin,
+            // One cycle is one diagnostic, whichever of its modules meets it.
+            origin = cycle?.let { com.mezze.language.typechecker.module.ErrorOrigin.cycle(it.message) },
+            related = cycle?.uses?.drop(1).orEmpty(),
         )
+    }
+
+    /** Whether [d] is an import cycle that both [a] and [b] are in. */
+    private fun inOneCycle(d: TypeCheckError, a: String?, b: String): Boolean {
+        val members = d.metadata[IMPORT_CYCLE] as? List<*> ?: return false
+        return a != null && a in members && b in members
     }
 
     private var cachedCodecImplContext: ModuleImportContext? = null
@@ -2051,6 +2077,9 @@ class TypeChecker(
     }
 
     companion object {
+        /** An import cycle diagnostic's metadata: its modules, from the least, each importing the next. */
+        const val IMPORT_CYCLE = "importCycle"
+
         /** How many checks are running on this thread — imports are checked inside their importer's check. */
         private val checkDepth: ThreadLocal<Int> = ThreadLocal.withInitial { 0 }
 

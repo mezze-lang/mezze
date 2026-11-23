@@ -1,7 +1,6 @@
 package com.mezze.language.cli.commands
 
 import com.mezze.language.parsedast.diagnostics.display
-import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.TypeCheckResult
 import com.mezze.language.typechecker.TypeCheckWarning
 import com.mezze.language.typechecker.TypeChecker
@@ -28,13 +27,12 @@ object TypeCheckRunner {
      * "aborting due to N previous errors" line.
      */
     fun formatErrors(failure: TypeChecker.TypeCheckResult.Failure, source: String): String = buildString {
+        // A diagnostic an import reported is shown against its own file.
+        val files = HashMap<String, String?>()
         for ((idx, err) in failure.errors.withIndex()) {
             if (idx > 0) append("\n\n")
             val formatted = try {
-                ErrorFormatter.format(
-                    TypeCheckError(err.message, err.loc, err.errorType, err.metadata, err.code, err.hints),
-                    source,
-                )
+                ErrorFormatter.formatReported(err, source, files)
             } catch (_: Exception) {
                 err.message
             }

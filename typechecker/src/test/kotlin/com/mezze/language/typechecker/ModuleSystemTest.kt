@@ -359,15 +359,13 @@ class ModuleSystemTest {
 
         val parsedModule = parser.parseParsedModule(moduleA, "test.mz")
 
-        // Should throw CircularDependency since A -> B -> A forms a cycle
-        // Note: The exception comes from the top-level ModuleError (typechecker package)
-        val exception = assertThrows(com.mezze.language.typechecker.ModuleError.CircularDependency::class.java) {
+        // A -> B -> A is a cycle: reported as a diagnostic (M0802), not thrown,
+        // named from its least module.
+        val exception = assertThrows(TypeCheckError::class.java) {
             typeChecker.typeCheck(parsedModule, tempDir)
         }
-        assertNotNull(exception.message)
-        assertTrue(exception.message!!.contains("Circular"))
-        // The cycle should mention the involved modules
-        assertTrue(exception.cycle.contains("b") || exception.cycle.contains("a"))
+        assertEquals(ErrorCode.M0802_CIRCULAR_DEPENDENCY, exception.code)
+        assertEquals("Circular dependency detected: a -> b -> a", exception.message)
     }
 
     @Test

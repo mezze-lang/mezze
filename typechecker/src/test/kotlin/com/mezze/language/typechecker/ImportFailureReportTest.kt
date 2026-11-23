@@ -5,6 +5,7 @@ import com.mezze.language.store.InMemoryMezzeStore
 import com.mezze.language.typechecker.module.CheckedModuleCache
 import com.mezze.language.typechecker.module.ParallelModuleChecker
 import org.junit.jupiter.api.AfterEach
+import com.mezze.language.parsedast.diagnostics.ErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -18,11 +19,14 @@ import kotlin.io.path.writeText
 /**
  * What a check reports when a module it imports, directly or not, fails.
  *
- * An importer reports its failed imports' diagnostics, each prefixed with the
- * import it came through. One error low in a diamond-shaped project used to
- * reach the top once per import PATH to it — exponential in the depth, enough
- * to run `mez check` out of memory on 40 modules. Each diagnostic is now
- * reported once, through the first import (in `use` order) that reaches it.
+ * Each diagnostic is reported once, by the module that has it, as it said it and
+ * where; a module whose import failed says only that, at its `use`. One error low
+ * in a diamond-shaped project used to reach the top once per import PATH to it —
+ * exponential in the depth, enough to run `mez check` out of memory on 40 modules
+ * — and then once per import with every importer's prefix in front of it.
+ *
+ * An import cycle is one diagnostic: named from its least module, pointing at
+ * each module's `use` of the next.
  */
 class ImportFailureReportTest {
 
@@ -63,12 +67,16 @@ class ImportFailureReportTest {
         }
     }
 
-    /** The messages checking [appText] reports, in order: each one's first line. */
-    private fun errors(appText: String): List<String> {
+    /** What checking [appText] reports, in order: each diagnostic's file and the first line of its message. */
+    private fun errors(appText: String): List<String> = failure(appText).errors.map { e ->
+        "${e.loc?.file?.substringAfterLast('/') ?: "-"}: ${e.message.lines().first()}"
+    }
+
+    private fun failure(appText: String): TypeChecker.TypeCheckResult.Failure {
         val result = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(appText, "app.mz"), project, enablePrelude = true)
         CheckedModuleCache.flush()
         assertTrue(result is TypeChecker.TypeCheckResult.Failure, "the check fails")
-        return (result as TypeChecker.TypeCheckResult.Failure).errors.map { it.message.lines().first() }
+        return result as TypeChecker.TypeCheckResult.Failure
     }
 
     // A leaf with one error, and modules that use it.
@@ -77,50 +85,59 @@ class ImportFailureReportTest {
         "use $dep\n\npub let f = { x: Int } -> $dep::f { x = x } + 1\npub let g = { x: Int } -> $dep::g { x = x }\n$extra"
     private fun app(vararg deps: String) =
         deps.joinToString("") { "use $it\n" } + "let total = {} -> " + deps.joinToString(" + ") { "$it::f { x = 1 }" } + "\nlet main = {} -> {}\n"
+    // A module with nothing wrong but its one import.
+    private fun via(dep: String) = "use $dep\n\npub let f = { x: Int } -> $dep::f { x = x } + 1\n"
 
-    private val leafError = "Cannot use '-' with Str, Int. To enable this, implement: impl NumSub Int for Str having 'out = ... where { ... }"
-    private fun via(vararg modules: String) = modules.joinToString("") { "Cannot import '*' from '$it': " }
+    private val leafError = "l.mz: Cannot use '-' with Str, Int. To enable this, implement: impl NumSub Int for Str having 'out = ... where { ... }"
+    private fun hasErrors(at: String, module: String) = "$at.mz: Module '$module' has errors"
+    private fun undefined(at: String, name: String, suggestion: String = "") =
+        "$at.mz: Undefined variable or function: $name" + if (suggestion.isEmpty()) "" else ". Did you mean: $suggestion"
 
     @Test
     fun `a failing leaf imported by one module`() {
         write("l", leaf); write("m", mid("l"))
         assertEquals(listOf(
-            via("m", "l") + leafError,
-            via("m") + "Undefined variable or function: l::f. Did you mean: f",
-            via("m") + "Undefined variable or function: l::g. Did you mean: g",
-            "Undefined variable or function: m::f. Did you mean: main",
+            leafError,
+            hasErrors("m", "l"), undefined("m", "l::f", "f"), undefined("m", "l::g", "g"),
+            hasErrors("app", "m"), undefined("app", "m::f", "main"),
         ), errors(app("m")))
     }
 
     @Test
-    fun `a failing leaf under a diamond is reported once, through the first import that reaches it`() {
+    fun `a failing leaf under a diamond is reported once, by the leaf`() {
         write("l", leaf); write("b", mid("l")); write("c", mid("l"))
         assertEquals(listOf(
-            via("b", "l") + leafError,
-            via("b") + "Undefined variable or function: l::f. Did you mean: f",
-            via("b") + "Undefined variable or function: l::g. Did you mean: g",
-            // `c`'s own errors; the leaf's, reached again through `c`, is not repeated.
-            via("c") + "Undefined variable or function: l::f. Did you mean: f",
-            via("c") + "Undefined variable or function: l::g. Did you mean: g",
-            "Undefined variable or function: b::f",
-            "Undefined variable or function: c::f",
+            leafError,
+            hasErrors("b", "l"), undefined("b", "l::f", "f"), undefined("b", "l::g", "g"),
+            // `c`'s own; the leaf's, reached again through `c`, is not repeated.
+            hasErrors("c", "l"), undefined("c", "l::f", "f"), undefined("c", "l::g", "g"),
+            hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
         ), errors(app("b", "c")))
+    }
+
+    @Test
+    fun `a leaf that does not parse, under a diamond, is reported once where the parser stopped`() {
+        write("l", "pub let f = { x: Int } -> x +\n\npub let g = (\n"); write("b", mid("l")); write("c", mid("l"))
+        val reported = failure(app("b", "c")).errors
+        assertEquals(listOf(
+            "l.mz: Expected an expression, but got '{'",
+            hasErrors("b", "l"), undefined("b", "l::f", "f"), undefined("b", "l::g", "g"),
+            hasErrors("c", "l"), undefined("c", "l::f", "f"), undefined("c", "l::g", "g"),
+            hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
+        ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first()}" })
+        assertEquals(1 to 13, reported.first().loc!!.let { it.startLine to it.startCol }, "where the parser stopped")
     }
 
     @Test
     fun `a failing leaf at the bottom of a chain of five`() {
         write("l", leaf); write("m1", mid("l")); write("m2", mid("m1")); write("m3", mid("m2")); write("m4", mid("m3"))
         assertEquals(listOf(
-            via("m4", "m3", "m2", "m1", "l") + leafError,
-            via("m4", "m3", "m2", "m1") + "Undefined variable or function: l::f. Did you mean: f",
-            via("m4", "m3", "m2", "m1") + "Undefined variable or function: l::g. Did you mean: g",
-            via("m4", "m3", "m2") + "Undefined variable or function: m1::f",
-            via("m4", "m3", "m2") + "Undefined variable or function: m1::g",
-            via("m4", "m3") + "Undefined variable or function: m2::f",
-            via("m4", "m3") + "Undefined variable or function: m2::g",
-            via("m4") + "Undefined variable or function: m3::f",
-            via("m4") + "Undefined variable or function: m3::g",
-            "Undefined variable or function: m4::f",
+            leafError,
+            hasErrors("m1", "l"), undefined("m1", "l::f", "f"), undefined("m1", "l::g", "g"),
+            hasErrors("m2", "m1"), undefined("m2", "m1::f"), undefined("m2", "m1::g"),
+            hasErrors("m3", "m2"), undefined("m3", "m2::f"), undefined("m3", "m2::g"),
+            hasErrors("m4", "m3"), undefined("m4", "m3::f"), undefined("m4", "m3::g"),
+            hasErrors("app", "m4"), undefined("app", "m4::f"),
         ), errors(app("m4")))
     }
 
@@ -128,11 +145,10 @@ class ImportFailureReportTest {
     fun `two independent failing modules`() {
         write("x", leaf); write("y", "pub let f = { x: Int } -> x && true\n")
         assertEquals(listOf(
-            via("x") + leafError,
-            via("y") + "Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
-            via("y") + "Undefined variable or function: true. Did you mean: True, Err, Some",
-            "Undefined variable or function: x::f",
-            "Undefined variable or function: y::f",
+            leafError.replace("l.mz", "x.mz"),
+            "y.mz: Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
+            undefined("y", "true", "True, Err, Some"),
+            hasErrors("app", "x"), hasErrors("app", "y"), undefined("app", "x::f"), undefined("app", "y::f"),
         ), errors(app("x", "y")))
     }
 
@@ -140,13 +156,66 @@ class ImportFailureReportTest {
     fun `a failing module and an importer with an error of its own`() {
         write("l", leaf); write("m", mid("l", "pub let h = { x: Int } -> x && True\n"))
         assertEquals(listOf(
-            via("m", "l") + leafError,
-            via("m") + "Field 'r' type mismatch: expected Int, got Bool",
-            via("m") + "Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
-            via("m") + "Undefined variable or function: l::f. Did you mean: f",
-            via("m") + "Undefined variable or function: l::g. Did you mean: g",
-            "Undefined variable or function: m::f. Did you mean: main",
+            leafError,
+            hasErrors("m", "l"),
+            "m.mz: Field 'r' type mismatch: expected Int, got Bool",
+            "m.mz: Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
+            undefined("m", "l::f", "f"), undefined("m", "l::g", "g"),
+            hasErrors("app", "m"), undefined("app", "m::f", "main"),
         ), errors(app("m")))
+    }
+
+    @Test
+    fun `a selective import of a failing module`() {
+        write("l", leaf)
+        val reported = errors("use l::{ f }\nlet total = {} -> f { x = 1 }\nlet main = {} -> {}\n")
+        assertEquals(listOf(leafError, hasErrors("app", "l")), reported.take(2))
+        // What it suggests depends on what else this process has read.
+        assertTrue(reported.drop(2).single().startsWith(undefined("app", "f")), "$reported")
+    }
+
+    @Test
+    fun `an import cycle is one diagnostic, at each use that forms it, and not a module outside it's own`() {
+        write("a", via("b")); write("b", via("c")); write("c", via("a"))
+        val reported = failure(app("a")).errors
+        assertEquals(listOf(
+            "a.mz: Circular dependency detected: a -> b -> c -> a",
+            undefined("c", "a::f", "f"), undefined("b", "c::f", "f"), undefined("a", "b::f", "f"),
+            hasErrors("app", "a"), undefined("app", "a::f"),
+        ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first()}" })
+        val cycle = reported.first()
+        assertEquals(ErrorCode.M0802_CIRCULAR_DEPENDENCY, cycle.code)
+        assertEquals(listOf("a.mz:1", "b.mz:1", "c.mz:1"),
+            (listOf(cycle.loc!!) + cycle.related).map { "${it.file.substringAfterLast('/')}:${it.startLine}" }, "each module's `use` of the next")
+    }
+
+    @Test
+    fun `an import cycle is named the same way wherever it is entered`() {
+        write("a", via("b")); write("b", via("c")); write("c", via("a"))
+        val reported = errors(app("c"))
+        assertEquals(listOf("a.mz: Circular dependency detected: a -> b -> c -> a"), reported.filter { "Circular" in it })
+        assertEquals(listOf(hasErrors("app", "c")), reported.filter { "has errors" in it }, "only the module outside the cycle says its import failed")
+    }
+
+    @Test
+    fun `a module that imports itself is a cycle of one`() {
+        write("a", "use a\n\npub let f = { x: Int } -> x + 1\n"); write("c", via("a"))
+        assertEquals(listOf(
+            "a.mz: Circular dependency detected: a -> a",
+            hasErrors("c", "a"), undefined("c", "a::f", "f"),
+            hasErrors("app", "c"), undefined("app", "c::f"),
+        ), errors(app("c")))
+    }
+
+    @Test
+    fun `an import cycle beside an unrelated failure`() {
+        write("a", via("b")); write("b", via("a")); write("x", leaf)
+        assertEquals(listOf(
+            "a.mz: Circular dependency detected: a -> b -> a",
+            undefined("b", "a::f", "f"), undefined("a", "b::f", "f"),
+            leafError.replace("l.mz", "x.mz"),
+            hasErrors("app", "a"), hasErrors("app", "x"), undefined("app", "a::f"), undefined("app", "x::f"),
+        ), errors(app("a", "x")))
     }
 
     @ParameterizedTest(name = "on {0} thread(s)")
@@ -177,12 +246,12 @@ class ImportFailureReportTest {
         assertEquals(1, checks["g$broken"], "the broken module is checked once: $checks")
         assertTrue(checks.values.all { it == 1 }, "no module is checked twice: $checks")
 
-        // Every diagnostic once: the broken module's own error, two per failed
-        // import of every module above it (its `pick` and `same` are undefined),
-        // and the app's five.
-        val perModule = (broken + 1 until n).sumOf { i -> 2 * offsets.count { i - it >= broken } }
-        assertEquals(1 + perModule + top.size, reported.size, "diagnostics reported")
-        assertEquals(1, reported.count { it.endsWith(leafError) }, "the broken module's error, once")
+        // Every diagnostic once: the broken module's own error, three per failed
+        // import of every module above it (it has errors; its `pick` and `same`
+        // are undefined), and the app's five failed imports and five undefined names.
+        val failedImports = (broken + 1 until n).sumOf { i -> offsets.count { i - it >= broken } }
+        assertEquals(1 + 3 * failedImports + 2 * top.size, reported.size, "diagnostics reported")
+        assertEquals(1, reported.count { "Cannot use '-' with Str" in it }, "the broken module's error, once")
         assertEquals(reported.size, reported.toSet().size, "no diagnostic twice")
     }
 }

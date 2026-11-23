@@ -217,7 +217,15 @@ sealed class ModuleError(message: String) : Exception(message) {
         override val code = ErrorCode.M0802_CIRCULAR_DEPENDENCY
     }
 
-    data class ParseError(val modulePath: String, val error: String) :
+    /** Where the parser said what ([loc], [detail], [parseCode], [parseHints]), when it did. */
+    data class ParseError(
+        val modulePath: String,
+        val error: String,
+        val loc: Loc? = null,
+        val detail: String? = null,
+        val parseCode: ErrorCode = ErrorCode.UNCATEGORIZED,
+        val parseHints: List<String> = emptyList(),
+    ) :
         ModuleError("Failed to parse module $modulePath: ${error.removePrefix("Parse error: ")}") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
     }
@@ -1310,7 +1318,11 @@ class ModuleResolver(
             // the result, and every error, is the sequential parse's.
             ?: MezzeParser().parseParsedModuleParallel(src.text, file = src.filePath, executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
     } catch (e: ParseException) {
-        throw ModuleError.ParseError(src.modulePath, e.message ?: "Unknown parse error")
+        throw ModuleError.ParseError(
+            src.modulePath, e.message ?: "Unknown parse error",
+            loc = Loc(src.filePath, e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 },
+            detail = e.errorMessage, parseCode = e.code, parseHints = e.hints,
+        )
     } catch (e: Exception) {
         throw ModuleError.ParseError(
             src.modulePath,
