@@ -43,6 +43,25 @@ class ProjectStoreFileTest {
     }
 
     @Test
+    fun `when a deferring run's writes pause, what it wrote is checkpointed and the log is reused`() {
+        val big = ByteArray(1 shl 20) { (it % 251).toByte() }
+        val wal = File(SQLiteMezzeStore.resolveSrcFile(root).path + "-wal")
+        fun grows(pause: Boolean, prefix: String): Pair<Long, Long> = open().use { s ->
+            s.deferCheckpoints()
+            repeat(20) { s.putCheckedModule("${prefix}a$it", "k", iface, big) }
+            val first = wal.length()
+            if (pause) s.writesPaused()
+            repeat(20) { s.putCheckedModule("${prefix}b$it", "k", iface, big) }
+            first to wal.length()
+        }
+        val (kept1, kept2) = grows(pause = false, prefix = "app::k")
+        assertTrue(kept2 > kept1 * 3 / 2, "no pause, no checkpoint: the log grows ($kept1 -> $kept2)")
+        val (paused1, paused2) = grows(pause = true, prefix = "app::p")
+        assertTrue(paused2 < paused1 * 5 / 4, "checkpointed at the pause, the log is written again from its start ($paused1 -> $paused2)")
+        open().use { s -> repeat(20) { assertArrayEquals(big, s.getCheckedBody("app::pb$it", "k")) } }
+    }
+
+    @Test
     fun `what a run keeps is in the file after close`() {
         open().use { it.putCheckedModule("app::a", "k1", iface, body) }
         SQLiteMezzeStore.openProject(root).use { assertArrayEquals(iface, it.getCheckedInterface("app::a", "k1")) }

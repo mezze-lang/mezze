@@ -162,6 +162,7 @@ object CheckedModuleCache {
                     val kept = read(cutoffBytes, Kept.serializer()) ?: error("the checked interface of $path is unreadable; delete .mez/store")
                     cachedBytes to kept.trace
                 }
+                store
             })
         })
     }

@@ -374,6 +374,12 @@ interface MezzeStore : AutoCloseable {
      */
     fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray)
 
+    /**
+     * The run writing to this store has nothing more queued for now: a moment for work the
+     * writes deferred (a WAL checkpoint, where they were deferred). Nothing by default.
+     */
+    fun writesPaused() {}
+
     /** The record [putStampedModule] last kept for [modulePath], whatever its key; null if none. */
     fun getStampRecord(modulePath: String): ByteArray?
 

@@ -269,6 +269,7 @@ class ChainedMezzeStore(
         all.firstNotNullOfOrNull { it.getCheckedBody(modulePath, key) }
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
         primary.putStampedModule(modulePath, key, record, tree, impls)
+    override fun writesPaused() = primary.writesPaused()
     override fun getStampedImpls(modulePath: String, key: String): ByteArray? =
         primary.getStampedImpls(modulePath, key)
     override fun getStampRecord(modulePath: String): ByteArray? =

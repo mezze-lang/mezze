@@ -87,6 +87,9 @@ class SQLiteMezzeStore private constructor(
         raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     companion object {
+        /** What [writesPaused] lets build up in the WAL before it checkpoints. */
+        private const val PAUSE_CHECKPOINT_BYTES = 8L shl 20
+
         /**
          * Schema version. We've reset to baseline alongside the three-file
          * split — pre-1.0, the v0..v7 migration ladder doesn't carry users
@@ -2255,13 +2258,27 @@ class SQLiteMezzeStore private constructor(
 
     /**
      * For a run that writes much and reads little of what it writes (a cold `mez check` keeps every
-     * module it checks): checkpoint the WAL every 128 MB of pages rather than every 4 MB. Each
-     * checkpoint syncs the file; one every 4 MB made writing a large project's rows slower than
-     * checking its modules, and what waited to be written was held meanwhile.
+     * module it checks): checkpoint the WAL when the writes pause ([writesPaused]) and every 128 MB
+     * of pages, rather than every 4 MB. Each checkpoint syncs the file; one every 4 MB made writing a
+     * large project's rows slower than checking its modules, and what waited to be written was held
+     * meanwhile. Left all to [close], the checkpoint was paid when the run ended.
      */
     @Synchronized
     fun deferCheckpoints() {
         conn.createStatement().use { it.execute("PRAGMA wal_autocheckpoint=32768") }
+        checkpointsDeferred = true
+    }
+
+    private var checkpointsDeferred = false
+
+    /** Bytes of rows put since the last checkpoint this store asked for — held under its lock. */
+    private var putSinceCheckpoint = 0L
+
+    @Synchronized
+    override fun writesPaused() {
+        if (!checkpointsDeferred || putSinceCheckpoint < PAUSE_CHECKPOINT_BYTES) return
+        conn.createStatement().use { it.execute("PRAGMA wal_checkpoint(PASSIVE)") }
+        putSinceCheckpoint = 0
     }
 
     private val putCheckedStmt: PreparedStatement by lazy {
@@ -2279,6 +2296,7 @@ class SQLiteMezzeStore private constructor(
             putCheckedStmt.setBytes(3, packedInterface)
             putCheckedStmt.setBytes(4, packedBody)
             putCheckedStmt.executeUpdate()
+            putSinceCheckpoint += packedInterface.size + packedBody.size
         }
     }
 
@@ -2324,6 +2342,7 @@ class SQLiteMezzeStore private constructor(
             putStampedStmt.setBytes(4, packedTree)
             putStampedStmt.setBytes(5, packedImpls)
             putStampedStmt.executeUpdate()
+            putSinceCheckpoint += packedRecord.size + packedTree.size + packedImpls.size
         }
     }
 
