@@ -494,13 +494,14 @@ class ModuleResolver(
         var createdStore: Lazy<MezzeStore>? = null
 
         /**
-         * Source files a command has already read for this check, by absolute
-         * normalized path: the text, and its SHA-256 as hex. A module whose file is
-         * here is not read and hashed again — `mez check` reads every file the last
-         * check read to see whether anything changed. Null for none.
+         * Source files a command already knows for this check, by absolute
+         * normalized path: each one's hash, and its text — read, or read when first
+         * asked for ([KnownSource]). A module whose file is here is not read and
+         * hashed again — `mez check` knows every file the last check read, to see
+         * whether anything changed. Null for none.
          */
         @Volatile
-        var preRead: Map<String, Pair<String, String>>? = null
+        var preRead: Map<String, KnownSource>? = null
 
         /** Who is told, on this thread, of each module a stamping pass caches — see [stampEntry]. */
         private val stampedEarly = ThreadLocal<((String) -> Unit)?>()
@@ -1252,7 +1253,12 @@ class ModuleResolver(
     internal fun sourceTextOf(modulePath: String): String? = readSource(modulePath)?.text
 
     /** A module's text, wherever it comes from. */
-    private class Source(val modulePath: String, val filePath: String, val text: String, val hash: Hash)
+    private class Source(val modulePath: String, val filePath: String, private val read: () -> String, val hash: Hash) {
+        constructor(modulePath: String, filePath: String, text: String, hash: Hash) : this(modulePath, filePath, { text }, hash)
+
+        /** The text: for a file known ahead ([preRead]), read only when asked for. */
+        val text: String get() = read()
+    }
 
     /** Read [modulePath] without loading anything, or null when there is nothing to read. */
     private fun readSource(modulePath: String): Source? {
@@ -1281,8 +1287,8 @@ class ModuleResolver(
         // somewhere a reader recognises rather than at a synthetic blank.
         val filePath = resolvedFile
             ?: Paths.get(projectRoot.toString(), "src", modulePath.replace("::", "/") + ".mz")
-        if (overlaid == null) preRead?.get(filePath.toAbsolutePath().normalize().toString())?.let { (text, hash) ->
-            return Source(modulePath, filePath.toString(), text, Hash(hash))
+        if (overlaid == null) preRead?.get(filePath.toAbsolutePath().normalize().toString())?.let { known ->
+            return Source(modulePath, filePath.toString(), { known.text }, Hash(known.hash))
         }
         val text = overlaid ?: Files.readString(filePath)
         return Source(modulePath, filePath.toString(), text, Hash(sha256Hex(text)))

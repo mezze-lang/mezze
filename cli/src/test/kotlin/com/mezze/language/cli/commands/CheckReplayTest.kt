@@ -110,6 +110,54 @@ class CheckReplayTest {
     }
 
     /**
+     * Sources last written long ago are taken as unchanged by their size and
+     * times, unread: a source given other text keeps its modification time (as a
+     * restore or a checkout may) and is still checked, by its size.
+     */
+    @Test
+    fun `a source rewritten with its old modification time is checked, not replayed`() {
+        write("Mezze.toml", """
+            [package]
+            name = "replay"
+            version = "0.1.0"
+
+            [[app]]
+            name = "replay"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/lib.mz", """
+            pub let double = { n: Int } -> n * 2
+        """)
+        write("src/app.mz", """
+            use lib::{ double }
+
+            let four = double { n = 2 }
+
+            let main = {} -> {}
+        """)
+        val hourAgo = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 3_600_000)
+        for (f in listOf("Mezze.toml", "src/lib.mz", "src/app.mz")) java.nio.file.Files.setLastModifiedTime(project.resolve(f), hourAgo)
+        val (first, out1) = mez("check")
+        assertEquals(0, first, out1)
+        val (second, out2) = mez("check")
+        assertEquals(0, second, out2)
+        assertEquals(body(out1), body(out2), "the replay prints what the check printed")
+
+        val lib = project.resolve("src/lib.mz")
+        val before = java.nio.file.Files.readString(lib)
+        lib.writeText("pub let double = { n: Int } -> n * \"two\"\n")
+        java.nio.file.Files.setLastModifiedTime(lib, hourAgo)
+        val (third, out3) = mez("check")
+        assertNotEquals(0, third, "a source with other text and its old time is checked, not replayed: $out3")
+        lib.writeText(before)
+        java.nio.file.Files.setLastModifiedTime(lib, hourAgo)
+        val (fourth, out4) = mez("check")
+        assertEquals(0, fourth, out4)
+        assertEquals(body(out1), body(out4))
+    }
+
+    /**
      * The record travels with `.mez`. It used to list the files it read by
      * ABSOLUTE path, so a copy of the project re-verified the ORIGINAL's files —
      * which still matched themselves — and replayed the original's "Check passed"

@@ -245,6 +245,8 @@ class CheckCommand {
     }
 
     private fun checkPackage(currentDir: File, appName: String?, quiet: Boolean, jsonMode: Boolean) {
+        // When this check began reading the project: what a record of it vouches for is what was settled by then.
+        val began = CheckReplay.now()
         // Local helper for the setup-phase early exits (before we have an app context).
         fun bail(message: String, exitCode: Int): Nothing {
             if (jsonMode) {
@@ -326,6 +328,9 @@ class CheckCommand {
         Runtime.getRuntime().addShutdownHook(Thread {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
                 com.mezze.language.typechecker.module.CheckedModuleCache.flush()
+                // A source that was not what its record said, whatever the check made of it: the next check reads every file.
+                if (cacheStore.isInitialized() && com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty())
+                    CheckReplay.forget(cacheStore.value, appConfig.name, quiet)
                 if (cacheStore.isInitialized()) com.mezze.language.typechecker.PhaseTiming.phase("app", "store-close") { cacheStore.value.close() }
             }
             if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.module.CheckedModuleCache.let {
@@ -381,8 +386,8 @@ class CheckCommand {
                 val project = com.mezze.language.typechecker.module.EditCheck.capture { file ->
                     File(file).absoluteFile.takeIf { it.startsWith(rootAbs) }?.let { CheckReplay.name(root, it) }
                 }
-                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output,
-                    project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead)
+                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output, began,
+                    project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead, last?.stats)
             }
         }
         val typeChecker = TypeChecker(strictTopLevel = true)
@@ -399,7 +404,7 @@ class CheckCommand {
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
-                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, was.files.values, was.output, now.encode(), was.sources)
+                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, was.files.values, was.output, began, now.encode(), was.sources, was.stats)
             }
             return
         }

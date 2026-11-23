@@ -14,11 +14,75 @@ import java.security.MessageDigest
  * can change what an import resolves to. A passing check records them with
  * what it printed, in the project store; the next check compares them first.
  * Anything different and the check runs as always.
+ *
+ * A file is compared by content without being read when its [Stat] — size,
+ * modification and change times, which file it is — is what was recorded
+ * beside its hash, and was already so a while before the record was begun
+ * ([settled]): a file written within the times' granularity of being read may
+ * be written again without its times moving, so such a file is read and hashed
+ * until a later record finds it settled. `MEZZE_CHECK_HASH=full` reads and
+ * hashes every file ([hashAll]).
  */
 internal object CheckReplay {
     private const val KEY = "check-replay:"
+    private const val FORMAT = "check-replay 2"
     private const val OUTPUT = "\u0000output"
     private const val PROJECT = "\u0000project"
+
+    /** How long before a record was begun a file must have last been written for its [Stat] to vouch for it: a filesystem's times can be as coarse as 2 s. */
+    private const val SETTLE_NANOS = 2_000_000_000L
+
+    /** Whether every file is read and hashed, whatever its [Stat] says: `MEZZE_CHECK_HASH=full`. */
+    val hashAll: Boolean get() = System.getenv("MEZZE_CHECK_HASH") == "full"
+
+    /**
+     * What a file is, short of its content: size, modification and status-change
+     * times in nanoseconds, and which file it is (device and inode where the
+     * filesystem says). A file written, moved over, or given other times is
+     * another [Stat] — save for a write within the times' granularity, which
+     * [settled] answers for.
+     */
+    data class Stat(val size: Long, val modified: Long, val changed: Long, val key: String) {
+        /** Whether the file was last written at least [SETTLE_NANOS] before [since]: only then does an equal [Stat] say it is unchanged. */
+        fun settled(since: Long): Boolean = maxOf(modified, changed) < since - SETTLE_NANOS
+
+        fun encode(): String = "$size,$modified,$changed,$key"
+
+        companion object {
+            fun decode(text: String): Stat? {
+                val f = text.split(',', limit = 4)
+                if (f.size != 4) return null
+                return Stat(f[0].toLongOrNull() ?: return null, f[1].toLongOrNull() ?: return null, f[2].toLongOrNull() ?: return null, f[3])
+            }
+
+            /** [path]'s [Stat] (following a link to its target), or null for no regular file there. */
+            fun of(path: java.nio.file.Path): Stat? = try {
+                val a = Files.readAttributes(path, "unix:size,lastModifiedTime,ctime,dev,ino,isRegularFile")
+                if (a["isRegularFile"] != true) null
+                else Stat(a["size"] as Long, nanos(a["lastModifiedTime"]), nanos(a["ctime"]), "${a["dev"]}:${a["ino"]}")
+            } catch (_: UnsupportedOperationException) {
+                basic(path)
+            } catch (_: IllegalArgumentException) {
+                basic(path)
+            } catch (_: java.io.IOException) {
+                null
+            }
+
+            /** Where there is no unix view: no change time, and the key the filesystem gives, if any. */
+            private fun basic(path: java.nio.file.Path): Stat? = try {
+                val a = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+                if (!a.isRegularFile) null
+                else nanos(a.lastModifiedTime()).let { Stat(a.size(), it, it, a.fileKey()?.toString().orEmpty().replace('\t', ' ').replace('\n', ' ')) }
+            } catch (_: java.io.IOException) {
+                null
+            }
+
+            private fun nanos(time: Any?): Long = (time as java.nio.file.attribute.FileTime).to(java.util.concurrent.TimeUnit.NANOSECONDS)
+        }
+    }
+
+    /** Now, as a record is begun: in nanoseconds since the epoch, as [Stat] times are. */
+    fun now(): Long = java.time.Instant.now().let { it.epochSecond * 1_000_000_000L + it.nano }
 
     /**
      * What the last passing check of this project left, held against the files
@@ -32,8 +96,10 @@ internal object CheckReplay {
         val files: Map<String, File>,
         /** The names of those whose file is now other text, or cannot be read. */
         val changed: Set<String>,
-        /** Each of those files as read just now, by absolute normalized path: its text, and the text's hash. */
-        val sources: Map<String, Pair<String, String>>,
+        /** Each of those files that is there, by absolute normalized path: its hash, and its text — read only if its [Stat] did not vouch for it. */
+        val sources: Map<String, com.mezze.language.typechecker.KnownSource>,
+        /** Each of those files' [Stat], taken before it was read, by absolute normalized path. */
+        val stats: Map<String, Stat>,
         /** What the check kept of the project's modules for checking an edit ([record]'s `project`), if anything. */
         val project: String?,
     )
@@ -42,43 +108,57 @@ internal object CheckReplay {
     fun replay(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): String? =
         last(store, root, app, quiet, manifest)?.takeIf { it.changed.isEmpty() }?.output
 
-    /** The last passing check, when the compiler, the manifest and the project's set of files are what they were; null otherwise. */
-    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): Last? {
+    /**
+     * The last passing check, when the compiler, the manifest and the project's
+     * set of files are what they were; null otherwise. A file whose [Stat] is the
+     * one recorded, and [Stat.settled] before that record was begun, is taken to
+     * be unchanged without being read — unless [full].
+     */
+    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll): Last? {
         val record = store.getMetadata(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
         val projectAt = record.lastIndexOf("\n$PROJECT\n", split)
         val lines = record.substring(0, if (projectAt < 0) split else projectAt).lines()
-        if (lines.size < 3) return null
-        if (lines[0] != ProjectStore.binaryIdentity) return null
-        if (lines[1] != sha256(manifest)) return null
-        if (lines[2] != listing(root)) return null
-        val recorded = lines.drop(3).map { line ->
-            val tab = line.indexOf('\t')
-            if (tab < 0) return null
-            line.substring(0, tab) to line.substring(tab + 1)
+        if (lines.size < 5) return null
+        if (lines[0] != FORMAT) return null
+        if (lines[1] != ProjectStore.binaryIdentity) return null
+        if (lines[2] != sha256(manifest)) return null
+        val since = lines[3].toLongOrNull() ?: return null
+        if (lines[4] != listing(root)) return null
+        class Entry(val hash: String, val stat: Stat?, val name: String, val file: File)
+        val recorded = lines.drop(5).map { line ->
+            val f = line.split('\t', limit = 3)
+            if (f.size != 3) return null
+            Entry(f[0], Stat.decode(f[1]), f[2], File(f[2]).let { if (it.isAbsolute) it else File(root, it.path) })
         }
-        // Every file read and hashed at once: a project is many small files, and one after another they were most of the replay.
-        val read = recorded.parallelStream().map { (_, name) ->
-            val file = File(name).let { if (it.isAbsolute) it else File(root, it.path) }
+        class Seen(val stat: Stat?, val source: com.mezze.language.typechecker.KnownSource?)
+        // Every file at once: a project is many small files, and one after another they were most of the replay.
+        // Each is looked at before it is read, so a write between the two is a [Stat] the next record will not vouch for.
+        val seen = recorded.parallelStream().map { e ->
+            val path = e.file.toPath()
+            val stat = Stat.of(path) ?: return@map Seen(null, null)   // gone, or no file now: the check runs, and says why
+            if (!full && stat == e.stat && stat.settled(since)) return@map Seen(stat, com.mezze.language.typechecker.KnownSource.unread(path, e.hash))
             try {
-                if (file.isFile) Files.readString(file.toPath()).let { it to sha256(it) } else null
+                val text = Files.readString(path)
+                Seen(stat, com.mezze.language.typechecker.KnownSource.read(text, sha256(text)))
             } catch (_: java.io.IOException) {
-                null   // unreadable now: the check runs, and says why
+                Seen(null, null)   // unreadable now: the check runs, and says why
             }
         }.toList()
         val files = LinkedHashMap<String, File>()
         val changed = LinkedHashSet<String>()
-        val sources = HashMap<String, Pair<String, String>>()
-        recorded.forEachIndexed { i, (hash, name) ->
-            val file = File(name).let { if (it.isAbsolute) it else File(root, it.path) }
-            files[name] = file
-            val now = read[i]
-            if (now == null || now.second != hash) changed += name
-            if (now != null) sources[sourceKey(file)] = now
+        val sources = HashMap<String, com.mezze.language.typechecker.KnownSource>()
+        val stats = HashMap<String, Stat>()
+        recorded.forEachIndexed { i, e ->
+            files[e.name] = e.file
+            val now = seen[i]
+            if (now.source == null || now.source.hash != e.hash) changed += e.name
+            if (now.source != null) sources[sourceKey(e.file)] = now.source
+            if (now.source != null && now.stat != null) stats[sourceKey(e.file)] = now.stat
         }
         val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, split)
-        return Last(record.substring(split + OUTPUT.length + 2), files, changed, sources, project)
+        return Last(record.substring(split + OUTPUT.length + 2), files, changed, sources, stats, project)
     }
 
     /** What a source file read for a check is kept under in [Last.sources]. */
@@ -102,25 +182,43 @@ internal object CheckReplay {
      *  `.mez` was deleted. A file outside the root (none today) keeps its
      *  absolute path, since no relative form names it.
      *
-     *  [sources] are files already read for this check ([Last.sources]): one of
-     *  them is recorded as the text the check read, not read again. [project] is
-     *  kept as it is, for [Last.project]. */
+     *  [sources] are files already known to this check ([Last.sources]): one of
+     *  them is recorded by the hash it is known by, not read again, with its [Stat]
+     *  from [stats] — taken before it was read; without one, it has none, and the
+     *  next replay reads it. Any other file is looked at, then read. [since] is when
+     *  this check began looking at its files: a [Stat] vouches for a file next time
+     *  only if it was settled by then. [project] is kept as it is, for [Last.project]. */
     fun record(
         store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
-        project: String? = null, sources: Map<String, Pair<String, String>>? = null,
+        since: Long, project: String? = null, sources: Map<String, com.mezze.language.typechecker.KnownSource>? = null,
+        stats: Map<String, Stat>? = null,
     ) {
+        // A file found other than it was known to be during this check: no record, and none left from before to vouch for it.
+        if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty()) return forget(store, app, quiet)
         val text = buildString {
+            appendLine(FORMAT)
             appendLine(ProjectStore.binaryIdentity)
             appendLine(sha256(manifest))
+            appendLine(since)
             appendLine(listing(root))
             // Hashed at once, as a replay compares them.
             val sorted = files.map { it.absoluteFile }.distinct().sortedBy { it.path }
-            val hashes = sorted.parallelStream().map { sources?.get(sourceKey(it))?.second ?: sha256(Files.readString(it.toPath())) }.toList()
-            for ((f, hash) in sorted.zip(hashes)) appendLine("$hash\t${name(root, f)}")
+            val entries = sorted.parallelStream().map { f ->
+                val key = sourceKey(f)
+                sources?.get(key)?.let { known -> return@map known.hash to stats?.get(key) }
+                val stat = Stat.of(f.toPath())
+                sha256(Files.readString(f.toPath())) to stat
+            }.toList()
+            for ((f, e) in sorted.zip(entries)) appendLine("${e.first}\t${e.second?.encode() ?: "-"}\t${name(root, f)}")
             if (project != null) append(PROJECT).append('\n').append(project).append('\n')
             append(OUTPUT).append('\n').append(output)
         }
         store.setMetadata(key(app, quiet), text)
+    }
+
+    /** No record for this app: the next check runs. */
+    fun forget(store: MezzeStore, app: String, quiet: Boolean) {
+        if (store.getMetadata(key(app, quiet)) != null) store.setMetadata(key(app, quiet), "")
     }
 
     /** Whether a manifest or source file of the project was written after [since] (a time in epoch milliseconds). */
