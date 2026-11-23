@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.module
 
+import com.mezze.language.ast.CompactBinary
 import com.mezze.language.ast.ModulePathConventions
 import com.mezze.language.ast.TypeSharing
 import com.mezze.language.parsedast.ParsedModule
@@ -12,7 +13,6 @@ import com.mezze.language.typedast.TypedModule
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.cbor.Cbor
 
 /**
  * Checked project modules, kept across runs: a module unchanged since it was last
@@ -57,8 +57,6 @@ object CheckedModuleCache {
         /** Whether it was checked as a build checks it ([com.mezze.language.typechecker.Lowering.builds]). */
         val built: Boolean,
     )
-
-    private val cbor = Cbor { ignoreUnknownKeys = true }
 
     /** What is kept of a module: its interface, decoded, and its body, read when asked for. */
     class Stored internal constructor(
@@ -166,14 +164,14 @@ object CheckedModuleCache {
         "checked-module-writer", Runtime.getRuntime().availableProcessors() / 2, 0L)
 
     private fun <T> read(bytes: ByteArray, serializer: KSerializer<T>): T? = try {
-        TypeSharing.read { cbor.decodeFromByteArray(serializer, bytes) }
+        TypeSharing.read { CompactBinary.decode(serializer, bytes) }
     } catch (e: Exception) {
         // A schema this build cannot read: it is a cache — the module is checked instead.
         null
     }
 
     private fun <T> write(serializer: KSerializer<T>, value: T): ByteArray =
-        TypeSharing.write { cbor.encodeToByteArray(serializer, value) }
+        TypeSharing.write { CompactBinary.encode(serializer, value) }
 
     /** Where [module] is kept, and under what key; with [open] false, only whether it would be. */
     private fun entryFor(module: LoadedModule, open: Boolean = true): Pair<MezzeStore?, String>? {
@@ -185,5 +183,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v3"
+    private const val KEY_FORMAT = "v4"
 }

@@ -5,7 +5,8 @@ import com.mezze.language.parsedast.ParsedModule
 import com.mezze.language.parsedast.identity
 import com.mezze.language.typedast.Hash
 import com.mezze.language.store.MezzeStore
-import com.mezze.language.store.StoreSerialization
+import com.mezze.language.ast.CompactBinary
+import com.mezze.language.ast.TypeSharing
 
 /**
  * Where [StampRecord]s and their trees are kept: the project store
@@ -68,7 +69,7 @@ internal object StampRecords {
         val bytes = store?.getStampedTree(modulePath, key)
             ?: error("the stamped tree of $modulePath is missing; delete .mez/store")
         return try {
-            StoreSerialization.deserializeParsedModule(bytes)
+            decodeTree(bytes)
         } catch (e: Exception) {
             error("the stamped tree of $modulePath is unreadable (${e.message}); delete .mez/store")
         }
@@ -80,7 +81,7 @@ internal object StampRecords {
         val bytes = store?.getStampedImpls(modulePath, key)
             ?: error("the stamped impls of $modulePath are missing; delete .mez/store")
         return try {
-            StoreSerialization.deserializeParsedModule(bytes).decls.filterIsInstance<ParsedImplAbilityDecl>().associateBy { it.identity }
+            decodeTree(bytes).decls.filterIsInstance<ParsedImplAbilityDecl>().associateBy { it.identity }
         } catch (e: Exception) {
             error("the stamped impls of $modulePath are unreadable (${e.message}); delete .mez/store")
         }
@@ -94,11 +95,18 @@ internal object StampRecords {
             val bytes = record.bytes()
             val impls = ParsedModule(tree.path, tree.decls.filterIsInstance<ParsedImplAbilityDecl>())
             val (treeBytes, implBytes) = PhaseTiming.phase(modulePath, "record-encode") {
-                StoreSerialization.serializeParsedModule(tree) to StoreSerialization.serializeParsedModule(impls)
+                encodeTree(tree) to encodeTree(impls)
             }
             PhaseTiming.phase(modulePath, "record-put") { store.value.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
         })
     }
+
+    /** A stamped tree as kept ([com.mezze.language.ast.CompactBinary]); [StampRecord.FORMAT] covers it. */
+    private fun encodeTree(tree: ParsedModule): ByteArray =
+        TypeSharing.write { CompactBinary.encode(ParsedModule.serializer(), tree) }
+
+    private fun decodeTree(bytes: ByteArray): ParsedModule =
+        TypeSharing.read { CompactBinary.decode(ParsedModule.serializer(), bytes) }
 
     /** Wait until every [save] so far is kept; a failed one is rethrown. */
     fun flush() {

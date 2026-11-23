@@ -92,7 +92,7 @@ class CheckedModuleCacheTest {
     /** The key lib is kept under: the source it was last checked from (its trace says against what). */
     private fun key(): String {
         val lib = ModuleResolver(project).resolveModule("lib")
-        return "v3:${lib.sourceHash!!.hex}"
+        return "v4:${lib.sourceHash!!.hex}"
     }
 
     private fun lib(): TypedModuleResult =
@@ -117,6 +117,33 @@ class CheckedModuleCacheTest {
         TypeChecker.clearCache()
         assertEquals(fresh, check())
         assertFalse(lib().bodyRead)
+    }
+
+    @Test
+    fun `a module read back from the cache, body and all, is the module a cold check gives`() {
+        check()
+        val cold = lib()
+        val coldTyped = cold.typedModule!!
+        val coldParsed = cold.parsedModule!!
+
+        TypeChecker.clearCache()
+        check()
+        val kept = lib()
+        assertFalse(kept.bodyRead, "lib came from the cache")
+        assertEquals(cold.identity, kept.identity)
+        assertEquals(cold.exports, kept.exports)
+        assertEquals(cold.typeContext, kept.typeContext)
+        assertEquals(cold.declarationHeaders, kept.declarationHeaders)
+        assertEquals(cold.buildTimeSummary, kept.buildTimeSummary)
+        assertEquals(cold.performerEffects, kept.performerEffects)
+        // Compared as JSON too: a format that wrote and read a part the same wrong way would still be equal to itself.
+        val json = kotlinx.serialization.json.Json { allowStructuredMapKeys = true; classDiscriminator = "#k" }
+        assertEquals(json.encodeToString(com.mezze.language.typedast.TypedModule.serializer(), coldTyped),
+            json.encodeToString(com.mezze.language.typedast.TypedModule.serializer(), kept.typedModule!!))
+        assertEquals(json.encodeToString(com.mezze.language.parsedast.ParsedModule.serializer(), coldParsed),
+            json.encodeToString(com.mezze.language.parsedast.ParsedModule.serializer(), kept.parsedModule!!))
+        assertEquals(coldTyped, kept.typedModule)
+        assertEquals(coldParsed, kept.parsedModule)
     }
 
     @Test

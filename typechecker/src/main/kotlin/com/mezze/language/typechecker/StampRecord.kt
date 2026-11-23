@@ -92,8 +92,8 @@ internal class StampRecord(
     }
 
     companion object {
-        /** Bump when the layout of [bytes] changes. */
-        const val FORMAT = 2
+        /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
+        const val FORMAT = 3
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
