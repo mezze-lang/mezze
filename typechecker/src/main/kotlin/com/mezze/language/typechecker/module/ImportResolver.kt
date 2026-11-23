@@ -208,7 +208,7 @@ class ImportResolver(
                 // Kept with a cached module's interface; harvested from the typed
                 // AST otherwise. Either way the same facts.
                 val ops = typedModule?.inherentOps
-                    ?: typedModule?.typedModule?.let { harvestInherentImplOps(it, exportsToUse) }
+                    ?: typedModule?.typedShell?.let { harvestInherentImplOps(it, exportsToUse) }
                 if (ops != null) {
                     val opTypes = ops.returnTypes
                     if (opTypes.isNotEmpty()) {
@@ -306,7 +306,7 @@ class ImportResolver(
                 // Kept with a cached module's interface; harvested from the typed
                 // AST otherwise. Either way the same facts.
                 val ops = typedModule?.inherentOps
-                    ?: typedModule?.typedModule?.let { harvestInherentImplOps(it, exportsToUse) }
+                    ?: typedModule?.typedShell?.let { harvestInherentImplOps(it, exportsToUse) }
                 if (ops != null) {
                     val opTypes = ops.returnTypes
                     if (opTypes.isNotEmpty()) {

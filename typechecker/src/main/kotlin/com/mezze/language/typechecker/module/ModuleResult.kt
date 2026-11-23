@@ -336,7 +336,23 @@ class TypedModuleResult(
         keptHeaders ?: declarationHeaders.filter { it is com.mezze.language.parsedast.ParsedEffectDecl || it is com.mezze.language.parsedast.ParsedAbilityDecl }
     }
 
-    private val body: Lazy<Pair<TypedModule?, ParsedModule?>> = body ?: lazyOf(typedModule to parsedModule)
+    /**
+     * The body as held: in memory, or — once [releaseBody] let the typed half go — read back
+     * from where it was kept when something asks for it. One field, so a reader sees one or
+     * the other whole.
+     */
+    private class Held(val body: Lazy<Pair<TypedModule?, ParsedModule?>>, val released: Boolean, val parsed: ParsedModule? = null)
+
+    @Volatile
+    private var held = Held(body ?: lazyOf(typedModule to parsedModule), released = false)
+
+    /**
+     * What importers read of the typed module without its declarations' bodies: its ability
+     * declarations and impls (inherent ones too), effects, performers and exports. Kept when
+     * the body is released, so importing the module never reads the body back.
+     */
+    @Volatile
+    private var shell: TypedModule? = null
 
     /**
      * What `use` of this module whole gives, by the view of the sources it was
@@ -346,11 +362,40 @@ class TypedModuleResult(
      */
     internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
 
-    val typedModule: TypedModule? get() = body.value.first
-    val parsedModule: ParsedModule? get() = body.value.second
+    val typedModule: TypedModule? get() = held.body.value.first
+    val parsedModule: ParsedModule? get() = held.let { if (it.released) it.parsed else it.body.value.second }
 
-    /** Whether the body has been read — for measuring what forces it. */
-    val bodyRead: Boolean get() = body.isInitialized()
+    /**
+     * [typedModule] as importing reads it — its ability declarations and impls, effects,
+     * performers and exports, the same as the whole module's — without reading back a
+     * released body. Not for anything that reads declarations or the import list.
+     */
+    internal val typedShell: TypedModule? get() = shell ?: typedModule
+
+    /** Whether the body has been read — for measuring what forces it. False again once released. */
+    val bodyRead: Boolean get() = held.let { !it.released && it.body.isInitialized() }
+
+    /**
+     * Let go of the typed body held in memory: from now on [typedModule] reads it back with
+     * [reload] — what it was kept as — the first time something asks. The parsed module stays:
+     * the resolver holds the same tree. A body released already is released again with the
+     * new [reload] (kept somewhere cheaper to hold), whether or not it was read back meanwhile.
+     * Called by one thread at a time for a module: the one keeping it.
+     */
+    internal fun releaseBody(reload: () -> TypedModule?) {
+        val h = held
+        val parsed = if (h.released) h.parsed else {
+            if (!h.body.isInitialized()) return
+            val (typed, parsed) = h.body.value
+            typed ?: return
+            shell = typed.copy(imports = emptyList(), decls = emptyList())
+            parsed
+        }
+        held = Held(lazy { reload() to parsed }, released = true, parsed = parsed)
+    }
+
+    /** Whether [releaseBody] has let the typed body go. */
+    val bodyReleased: Boolean get() = held.released
 }
 /** A type, ability or effect declaration: what [TypedModuleResult.declarationHeaders] keeps. */
 internal fun com.mezze.language.parsedast.ParsedDecl.isHeader(): Boolean =

@@ -360,16 +360,34 @@ data class CheckTrace(
  */
 class Cutoff internal constructor(
     val iface: ModuleIface,
-    val trace: CheckTrace?,
-    private val cachedBytes: Lazy<ByteArray>,
+    trace: CheckTrace?,
+    cachedBytes: Lazy<ByteArray>,
     /** The module's effect and ability declarations, as its [cached] holds them. */
     internal val headers: List<ParsedDecl> = emptyList(),
 ) {
     internal constructor(iface: ModuleIface, trace: CheckTrace?, cached: ByteArray, headers: List<ParsedDecl> = emptyList()) :
         this(iface, trace, lazyOf(cached), headers)
 
+    /** The trace and the encoding, as held: in memory, or read back from where they were kept ([release]). One field, read whole. */
+    private class Held(val trace: Lazy<CheckTrace?>, val cached: Lazy<ByteArray>)
+
+    @Volatile
+    private var held = Held(lazyOf(trace), cachedBytes)
+
+    val trace: CheckTrace? get() = held.trace.value
+
     /** The module's [CachedModule] (no parsed tree), encoded: what is kept, and what a re-pointing rewrites. */
-    internal val cached: ByteArray get() = cachedBytes.value
+    internal val cached: ByteArray get() = held.cached.value
+
+    /**
+     * Let go of the trace and the encoding once they are kept: read back with [reload] — the
+     * encoding and the trace as kept — the first time something asks. The interface stays:
+     * importers read it.
+     */
+    internal fun release(reload: () -> Pair<ByteArray, CheckTrace?>) {
+        val both = lazy(reload)
+        held = Held(lazy { both.value.second }, lazy { both.value.first })
+    }
 }
 
 internal object Interfaces {

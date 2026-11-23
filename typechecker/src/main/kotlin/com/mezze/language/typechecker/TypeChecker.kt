@@ -2167,7 +2167,7 @@ class TypeChecker(
         return { decl ->
             val path = decl.path as? ParsedUsePath.Selective
             val loaded = path?.let { loadedModules[ModulePath(it.modulePath.segments)] }
-            loaded?.typedModule?.abilityImpls.orEmpty().filterNot { it.derived }
+            loaded?.typedShell?.abilityImpls.orEmpty().filterNot { it.derived }
                 .mapNotNullTo(HashSet()) { impl -> localAbilityName[impl.abilityHash] }
         }
     }

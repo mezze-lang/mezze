@@ -319,12 +319,17 @@ class CheckCommand {
             System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
         com.mezze.language.typechecker.ModuleResolver.cacheStore = cacheStore
         com.mezze.language.typechecker.ModuleResolver.createdStore = if (hadStore) null else cacheStore
+        // A check lowers nothing: a module's typed body, once kept, is not held for the rest of the run.
+        com.mezze.language.typechecker.module.CheckedModuleCache.releaseBodies = true
         com.mezze.language.typechecker.ModuleResolver.compilerTag = ProjectStore.binaryIdentity
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
         Runtime.getRuntime().addShutdownHook(Thread {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
                 com.mezze.language.typechecker.module.CheckedModuleCache.flush()
                 if (cacheStore.isInitialized()) com.mezze.language.typechecker.PhaseTiming.phase("app", "store-close") { cacheStore.value.close() }
+            }
+            if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.module.CheckedModuleCache.let {
+                System.err.println("[timing] bodies released: ${it.bodiesReleased.get()}, read back: ${it.bodiesReloaded.get()}; cutoffs read back: ${it.cutoffsReloaded.get()}")
             }
         })
 

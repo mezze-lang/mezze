@@ -133,9 +133,11 @@ internal object StampRecords {
             val (treeBytes, implBytes) = PhaseTiming.phase(modulePath, "record-encode") {
                 encodeTree(tree) to encodeTree(impls)
             }
-            // Apart from the put: on a first check the store is still being created while the first records are made.
-            val opened = PhaseTiming.phase(modulePath, "record-wait") { store.value }
-            PhaseTiming.phase(modulePath, "record-put") { opened.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
+            pending.add(StorePuts.submit {
+                // Apart from the put: on a first check the store is still being created while the first records are made.
+                val opened = PhaseTiming.phase(modulePath, "record-wait") { store.value }
+                PhaseTiming.phase(modulePath, "record-put") { opened.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
+            })
         })
     }
 
@@ -146,8 +148,20 @@ internal object StampRecords {
     private fun decodeTree(bytes: ByteArray): ParsedModule =
         TypeSharing.read { CompactBinary.decode(ParsedModule.serializer(), bytes) }
 
-    /** Wait until every [save] so far is kept; a failed one is rethrown. */
+    /** Wait until every [save] so far is kept; a failed one is rethrown. (A save's put is queued before the save is done.) */
     fun flush() {
         while (true) (pending.poll() ?: return).get()
     }
+}
+
+/**
+ * The one thread that puts what is kept ([StampRecords], [com.mezze.language.typechecker.module.CheckedModuleCache])
+ * into the store. The store takes one put at a time; encoding takes many cores. An encoder that waited
+ * its turn to put held its module's trees meanwhile, and on a large project most of them waited — so the
+ * encoders hand their bytes here and go on.
+ */
+internal object StorePuts {
+    private val putter by lazy { MezzeExecutors.newPool("store-putter", 1, 0L) }
+
+    fun submit(put: () -> Unit): java.util.concurrent.Future<*> = putter.submit(put)
 }

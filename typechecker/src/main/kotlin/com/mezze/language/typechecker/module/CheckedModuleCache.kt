@@ -134,6 +134,8 @@ object CheckedModuleCache {
         if (entryFor(module, open = false) == null) return
         val typed = result.typedModule ?: return
         kept.add(module.modulePath)
+        // Decided here, on the thread that checked it: a module checked as a build checks it is lowered.
+        val release = releaseBodies && !built
         pending.add(writers.submit {
             val (opened, key) = entryFor(module) ?: return@submit
             val store = opened ?: return@submit
@@ -142,11 +144,52 @@ object CheckedModuleCache {
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
             val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, built))) }
             val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed, result.parsedModule)) }
-            PhaseTiming.phase(module.modulePath, "save-put") { store.putCheckedModule(module.modulePath, key, iface, body) }
+            // A run that will not lower holds the typed body no longer than it takes to keep it: read
+            // back, if asked, from its encoding while that waits to be put, and from the store once it is.
+            val path = module.modulePath
+            if (release) {
+                result.releaseBody { readBackTyped(path) { body } }
+                if (result.bodyReleased) bodiesReleased.incrementAndGet()
+            }
+            pending.add(com.mezze.language.typechecker.StorePuts.submit {
+                PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
+                if (release && result.bodyReleased) result.releaseBody { readBackTyped(path) { store.getCheckedBody(path, key) } }
+                // Its own trace and encoding are what keeping it needed; importers read its interface.
+                if (release) cutoff.release {
+                    cutoffsReloaded.incrementAndGet()
+                    val (cachedBytes, cutoffBytes) = store.getCheckedInterface(path, key)?.let(Interfaces::open)
+                        ?: error("the checked interface of $path is missing or unreadable; delete .mez/store")
+                    val kept = read(cutoffBytes, Kept.serializer()) ?: error("the checked interface of $path is unreadable; delete .mez/store")
+                    cachedBytes to kept.trace
+                }
+            })
         })
     }
 
-    /** Wait until every [save] so far is kept; a failed one is rethrown. */
+    /** A released typed body read back, from [bytes] — its kept encoding. */
+    private fun readBackTyped(path: String, bytes: () -> ByteArray?): TypedModule? {
+        bodiesReloaded.incrementAndGet()
+        return PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }?.typed
+            ?: error("the checked body of $path is missing or unreadable; delete .mez/store")
+    }
+
+    /**
+     * Whether a module's typed body (and its trace) is let go once it is kept ([save]) — read back
+     * from the store if something asks for it again. A policy of the run, set by a command that
+     * checks without lowering (`mez check`): only lowering reads the bodies of the modules a check
+     * imports, and holding every one of them was most of what a cold check of a large project kept
+     * live. A module checked as a build checks it ([save]'s `built`) is never let go.
+     */
+    @Volatile
+    var releaseBodies: Boolean = false
+
+    /** Typed bodies let go by [releaseBodies], and read back since — for measuring. */
+    val bodiesReleased = java.util.concurrent.atomic.AtomicInteger()
+    val bodiesReloaded = java.util.concurrent.atomic.AtomicInteger()
+    /** Cutoffs whose trace or encoding was read back after [releaseBodies] let them go — for measuring. */
+    val cutoffsReloaded = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Wait until every [save] so far is kept; a failed one is rethrown. (A save's put is queued before the save is done.) */
     fun flush() {
         com.mezze.language.typechecker.StampRecords.flush()
         while (true) (pending.poll() ?: return).get()

@@ -65,6 +65,7 @@ class CheckedModuleCacheTest {
 
     @AfterEach
     fun tearDown() {
+        CheckedModuleCache.releaseBodies = false
         ModuleResolver.cacheStore = null
         Lowering.enabled = true
         TypeChecker.clearCache()
@@ -155,5 +156,61 @@ class CheckedModuleCacheTest {
         ModuleResolver.clearCache()
         check()
         assertTrue(lib().bodyRead, "lib changed, so it was checked, not read from the cache")
+    }
+
+    @Test
+    fun `a check that lowers nothing lets a kept module's typed body go, and reads back the one it kept`() {
+        val types = check()
+        val cold = lib()
+        val coldTyped = cold.typedModule!!
+        val coldTrace = cold.cutoff!!.value!!.trace
+
+        // Checked again from nothing, as a cold `mez check` does.
+        TypeChecker.clearCache()
+        ModuleResolver.cacheStore = lazyOf(InMemoryMezzeStore())
+        CheckedModuleCache.releaseBodies = true
+        val released = CheckedModuleCache.bodiesReleased.get()
+        val readBack = CheckedModuleCache.bodiesReloaded.get()
+        val cutoffsReadBack = CheckedModuleCache.cutoffsReloaded.get()
+        assertEquals(types, check(), "the importer's types are what they are when lib's body is held")
+        val now = lib()
+        assertTrue(now.bodyReleased, "lib was kept, so its typed body was let go")
+        assertFalse(now.bodyRead)
+        assertEquals(released + 1, CheckedModuleCache.bodiesReleased.get())
+        assertEquals(readBack, CheckedModuleCache.bodiesReloaded.get(), "checking the importer read no body back")
+        assertEquals(cutoffsReadBack, CheckedModuleCache.cutoffsReloaded.get(), "nor lib's trace")
+
+        // Asked for, the body is the one it kept: what checking gave (its fresh variables numbered as this check numbered them).
+        val json = kotlinx.serialization.json.Json { allowStructuredMapKeys = true; classDiscriminator = "#k" }
+        fun text(t: com.mezze.language.typedast.TypedModule?) =
+            json.encodeToString(com.mezze.language.typedast.TypedModule.serializer(), t!!).replace(Regex("\"id\":-?\\d+"), "\"id\":_")
+        assertEquals(text(coldTyped), text(now.typedModule))
+        assertEquals(readBack + 1, CheckedModuleCache.bodiesReloaded.get())
+        assertEquals(coldTrace, now.cutoff!!.value!!.trace)
+        assertEquals(cutoffsReadBack + 1, CheckedModuleCache.cutoffsReloaded.get())
+    }
+
+    @Test
+    fun `a released typed body is not held`() {
+        check()
+        val lib = lib()
+        var typed: com.mezze.language.typedast.TypedModule? = lib.typedModule!!
+        val weak = java.lang.ref.WeakReference(typed)
+        val hash = typed!!.hash
+        typed = null
+        lib.releaseBody { null }
+        // Nothing else holds the checked module's typed body: what checking it made is collectable.
+        repeat(50) { if (weak.get() != null) { System.gc(); Thread.sleep(10) } }
+        assertTrue(weak.get() == null, "the released body is still reachable")
+        assertTrue(lib.typedShell?.hash == hash, "what importing reads is kept")
+    }
+
+    @Test
+    fun `a module checked as a build checks it keeps its body, whatever the run's policy`() {
+        CheckedModuleCache.releaseBodies = true
+        Lowering.enabled = true
+        check()
+        assertFalse(lib().bodyReleased, "lowering reads the bodies of what it imports")
+        assertTrue(lib().bodyRead)
     }
 }
