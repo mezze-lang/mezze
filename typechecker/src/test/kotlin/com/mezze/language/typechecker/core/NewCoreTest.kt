@@ -380,4 +380,162 @@ class NewCoreTest {
           down { n = 3 } + later { n = 0 }
         """,
     )
+
+    private fun fallback(code: String): String? = outcomes(CoreSwitch.Mode.NEW, code).last().fallback
+
+    @Test
+    fun `a let that takes a record apart, and one that binds nothing`() = same(
+        """
+        let pair = { n: Int } -> { a = n, b = "x" }
+        let f = { n: Int } -> do
+          let { a, b = name } = pair { n = n }
+          let _ = a + 1
+          { a = a, name = name }
+        """,
+    )
+
+    @Test
+    fun `an inherent operation that hands its unannotated parameter to a function`() = same(
+        """
+        type Money = { cents: Int }
+        let add: { m: Money, n: Int } -> Money = { m, n } -> { cents = m.cents + n }
+        impl Money where {
+          plus = { it, n } -> add { m = it, n = n }
+        }
+        let twice = { m: Money } -> m.plus { n = 2 }
+        """,
+    )
+
+    @Test
+    fun `an inherent operation over a function that takes a callback's effects`() = same(
+        """
+        type Box = { v: Int }
+        let each: { b: Box, f: { x: Int } -> {} <...> } -> {} <...> = { b, f } -> f { x = b.v }
+        impl Box where {
+          each = { it, f } -> each { b = it, f = f }
+        }
+        """,
+    )
+
+    @Test
+    fun `an inherent operation written before the annotated function it calls`() = same(
+        """
+        type Box 'a = | Box { val: 'a } |
+        impl Box 'a where {
+          get = { it } -> unbox { b = it }
+        }
+        let unbox: { b: Box 'a } -> 'a = { b } -> match b is
+          Box { val } -> val
+        """,
+    )
+
+    @Test
+    fun `a function names fewer parameters than the open record its annotation writes`() {
+        same(
+            """
+            let my_func: {x: Int, y: Int, ...} -> Int = {x, y} -> x + y
+
+            my_func {x = 1, y = 0, z = ""}
+            """,
+        )
+        same(
+            """
+            let my_func: {a: {b: {c: Int, ...}, ...}, ...} -> Int = {a} -> a.b.c
+
+            my_func {a = {b = {c = 42, d = "extra"}, e = True}, f = 3.14}
+            """,
+        )
+    }
+
+    @Test
+    fun `a local function's own written type variable is each use's own`() {
+        same(
+            """
+            let f = {} -> do
+              let mk = { z: 'b } -> z
+              let mk2 = { w: 'b } -> w
+              let n: Int = mk { z = 1 }
+              let s: Str = mk2 { w = "q" }
+              let t: Str = mk { z = s }
+              n
+            """,
+        )
+        // A variable an enclosing function wrote is not the local function's to generalise.
+        val seen = outcomes(
+            CoreSwitch.Mode.NEW,
+            """
+            let f = { k: 'a } -> do
+              let mk = { z: 'b } -> do
+                let r: 'a = k
+                r
+              let n: Int = mk { z = 1 }
+              let s: Str = mk { z = "q" }
+              n
+            """,
+        )
+        assertTrue(seen.last().fallback != null, "the outer variable stays one type")
+    }
+
+    @Test
+    fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
+        assertEquals(
+            "a group of constructors met by another group",
+            fallback(
+                """
+                pub let f = { c: | Red, Pink | } -> 1
+                pub let u = { c: | Red | } -> f { c = c }
+                """,
+            ),
+        )
+        assertEquals(
+            "a use of this module's own generic inherent operation",
+            fallback(
+                """
+                type Box 'a = | Box { val: 'a } |
+                impl Box 'a where { get = { it } -> match it is Box { val = v } -> v }
+                let one = { b: Box Int } -> b.get {}
+                """,
+            ),
+        )
+        assertEquals(
+            "an impl operation that names a receiver its ability leaves unsaid",
+            fallback(
+                """
+                ability Hashable for 'a where {
+                    digest: {} -> Int
+                }
+                type MyRecord = {x: Int, y: Int}
+                impl Hashable for MyRecord where {
+                    digest = {it} -> it.x + it.y
+                }
+                """,
+            ),
+        )
+        assertEquals(
+            "branches whose functions perform different effects",
+            fallback(
+                """
+                effect Log where { log : {msg: Str} -> {} <Log> }
+                let a: {} -> Str <Log> = {} -> do
+                  Log.log { msg = "z" }
+                  "a"
+                let b: {} -> Str = {} -> "b"
+                let f = {} -> do
+                  let chosen = match True is
+                    True -> a
+                    False -> b
+                  chosen {}
+                """,
+            ),
+        )
+        assertEquals(
+            "a closed record met by a record whose annotation leaves it open",
+            fallback(
+                """
+                type Loose = { x: Int, ... }
+                let p: { inner: Loose } = { inner = { x = 1, y = 2 } }
+                """,
+            ),
+        )
+    }
 }

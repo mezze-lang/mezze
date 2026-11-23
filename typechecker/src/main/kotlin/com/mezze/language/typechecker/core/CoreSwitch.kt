@@ -67,6 +67,7 @@ object CoreSwitch {
     private var newOnlyAccepts = 0
     private val fallbacks = HashMap<String, Int>()
     private val fallbackExample = HashMap<String, String>()
+    private val fallbackAt = HashMap<String, HashMap<String, Int>>()
     private val kinds = HashMap<String, Int>()
     private val kindModules = HashMap<String, Int>()
     private val kindExample = HashMap<String, Difference>()
@@ -86,6 +87,7 @@ object CoreSwitch {
         modules++
         fallbacks.merge(reason, 1, Int::plus)
         fallbackExample.putIfAbsent(reason, origin(path))
+        if (origins) fallbackAt.getOrPut(reason) { HashMap() }.merge(origin(path).substringBefore('$'), 1, Int::plus)
         tell(path, reason)
         if (verbose) System.err.println("CORE fallback ${origin(path)}: $reason")
     }
@@ -172,6 +174,7 @@ object CoreSwitch {
         out.append("\n")
         for ((reason, n) in fallbacks.entries.sortedByDescending { it.value }.take(60)) {
             out.append("  fallback $n× $reason   (e.g. ${fallbackExample[reason]})\n")
+            fallbackAt[reason]?.let { at -> for ((o, k) in at.entries.sortedByDescending { it.value }.take(12)) out.append("    from $k× $o\n") }
         }
         for ((kind, n) in kinds.entries.sortedByDescending { kindModules[it.key] ?: 0 }.take(60)) {
             val ex = kindExample.getValue(kind)

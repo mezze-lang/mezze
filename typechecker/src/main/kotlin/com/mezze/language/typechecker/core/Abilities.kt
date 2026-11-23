@@ -44,6 +44,12 @@ class ImplDef(
  */
 class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: Map<String, MezzeType>) {
     var resolved = false
+
+    /** No impl fits what is known of the arguments, and one of them is not known yet. */
+    var unmatched = false
+
+    /** It has waited so at least once. */
+    var waited = false
     var site: com.mezze.language.parsedast.Loc? = null
 }
 
@@ -183,10 +189,13 @@ class Abilities(
 
     private fun attempt(o: Obligation) {
         if (o.resolved) return
+        o.unmatched = false
         for (g in givens) {
             val ga = named(g.abilityName, g.abilityHash) ?: continue
             if (ga !== o.ability || g.typeArgs.size != o.args.size) continue
             if (g.typeArgs.indices.all { s.prune(o.args[it]) == g.typeArgs[it] }) {
+                // The current core writes what such a use decides about an associated type back onto the declaration.
+                if (o.waited && g.associatedTypeBindings.size < o.ability.assoc.size) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
                 for ((k, v) in g.associatedTypeBindings) o.assoc[key(k)]?.let { s.unify(it, v) }
                 if (strict) {
                     val only = o.args.singleOrNull()?.let { s.prune(it) } as? VarType
@@ -234,6 +243,8 @@ class Abilities(
         if (matches == 0 && o.args.size == 1 && derives(o.ability.name, s.resolve(o.args[0]), o.ability.hash, HashSet())) {
             done(o); return
         }
+        // Nothing is known of the argument yet: what it turns out to be may have the ability by its structure.
+        if (matches == 0) for (x in o.args) (s.prune(x) as? VarType)?.takeIf { s.isUnbound(it) }?.let { o.unmatched = true; o.waited = true; s.watch(it, Retry(o)); return }
         if (matches == 0) {
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.

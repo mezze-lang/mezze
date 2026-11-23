@@ -40,6 +40,7 @@ class Resolve(
     private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
     private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
     impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,
+    private val early: Map<ParsedExpr, List<Pair<TypeVar, MezzeType>>> = emptyMap(),
 ) {
     /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
@@ -74,8 +75,15 @@ class Resolve(
             else t.copy(effectInstances = t.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { renamed(it.value, m) }) })
     }
 
+    /** An operation's variables as its tree writes them: what a use of a declaration written after it was unified with is that declaration's variable. */
+    private fun renamesOf(impl: ParsedExpr): HashMap<TypeVar, MezzeType> = opRenames.getOrPut(impl) {
+        HashMap<TypeVar, MezzeType>().also { m ->
+            early[impl]?.let { uses -> for ((theirs, copy) in uses) (s.zonk(copy) as? VarType)?.let { m[it.variable] = VarType(theirs) } }
+        }
+    }
+
     private fun inOp(impl: ParsedExpr, body: () -> MezzeType): MezzeType {
-        renames = opRenames.getOrPut(impl) { HashMap() }
+        renames = renamesOf(impl)
         try { return body() } finally { renames = null }
     }
 
@@ -107,7 +115,7 @@ class Resolve(
             ops[impl]?.let { d ->
                 val kind = kinds.getValue(impl)
                 if (kind != OpKind.INHERENT) bare = d as? DLambda
-                renames = opRenames.getOrPut(impl) { HashMap() }
+                renames = renamesOf(impl)
                 seed = seeded
                 try { expr(d, ctx) } finally { renames = null; seed = null; bare = null }
             }
@@ -128,8 +136,13 @@ class Resolve(
         })
     }
 
+    /** A declaration's type as its own tree writes it, wherever it is asked from. */
     private fun topType(name: String): MezzeType? =
-        topTypes[name] ?: tops[name]?.let { t -> z(t.scheme).also { topTypes[name] = it } }
+        topTypes[name] ?: tops[name]?.let { t ->
+            val within = renames
+            renames = null
+            try { z(t.scheme).also { topTypes[name] = it } } finally { renames = within }
+        }
 
     private fun unknown(reason: String): MezzeType = VarType(TypeVar.unknown(reason))
 
@@ -461,6 +474,16 @@ class Resolve(
                 names[st.name] = type
                 declare(st.name)
                 statements += TypedStatement.Let(st.name, b.localIdentity(st.name, block, i), type, value, st.loc, recursive)
+            }
+            is DDestructure -> {
+                val name = "${MagicParams.DESTRUCTURE_PREFIX}$i"
+                val hash = b.localIdentity(name, block, i)
+                val value = expr(st.value, st.annotated?.let(::z) ?: VarType(TypeVar.freshInternal("let_destr")))
+                val type = value.type
+                names[name] = type
+                declare(name)
+                statements += TypedStatement.Let(name, hash, type, value, st.loc)
+                b.emitRecordDestructureFields(st.pattern.entries, name, type, st.loc, statements)
             }
             is DExprStmt -> statements += TypedStatement.Expr(expr(st.expr, null), st.loc)
         }

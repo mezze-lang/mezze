@@ -2213,7 +2213,7 @@ class TypedAstBuilder(
         }
     }
 
-    private fun emitRecordDestructureFields(
+    internal fun emitRecordDestructureFields(
         entries: List<ParsedRecordPatternEntry>,
         parentVarName: String,
         parentType: MezzeType,

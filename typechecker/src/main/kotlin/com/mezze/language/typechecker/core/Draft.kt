@@ -60,6 +60,8 @@ class DMatch(val scrutinee: D, val cases: List<DCase>, val bool: Boolean, loc: L
 
 sealed class DStmt(val loc: Loc)
 class DLet(val name: String, val annotated: MezzeType?, val value: D, val lambda: Boolean, val solved: MezzeType, loc: Loc) : DStmt(loc)
+/** `let { a, b = c } = value`: the record [value] is bound under a name of its own, each field then read off it. */
+class DDestructure(val pattern: com.mezze.language.parsedast.ParsedRecordPattern, val annotated: MezzeType?, val value: D, loc: Loc) : DStmt(loc)
 class DExprStmt(val expr: D, loc: Loc) : DStmt(loc)
 class DBlock(val statements: List<DStmt>, val result: D, loc: Loc, ty: MezzeType) : D(loc, ty)
 

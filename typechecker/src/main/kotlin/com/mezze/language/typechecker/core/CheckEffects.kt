@@ -195,8 +195,13 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         val lam = op.implementation as? ParsedLambda ?: throw Unsupported("a performer operation that is not a lambda")
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validate(lam.body, op.name, "impl '${d.performerName}'")
         val cache = HashMap<String, TypeVar>()
-        val param = byName(TypeAnnotationConverter.convertWith(declared.paramType, config, cache), assoc)
-        val ret = byName(TypeAnnotationConverter.convertWith(declared.returnType, config, cache), assoc)
+        val param0 = byName(TypeAnnotationConverter.convertWith(declared.paramType, config, cache), assoc)
+        val ret0 = byName(TypeAnnotationConverter.convertWith(declared.returnType, config, cache), assoc)
+        // A variable the operation's declaration writes for itself — no associated type of the effect — is whatever the implementation makes it.
+        val free = HashMap<TypeVar, MezzeType>()
+        for (v in cache.values) if (v.name.removePrefix("'") !in assoc && effect.associatedTypes.none { it.removePrefix("'") == v.name.removePrefix("'") }) free[v] = s.fresh()
+        val param = if (free.isEmpty()) param0 else substituteTypeVars(param0, free)
+        val ret = if (free.isEmpty()) ret0 else substituteTypeVars(ret0, free)
         val cont = (EffectHandlerBindings.extendWithCont(context, ret, payload)
             .lookup(BindingKey.unqualified(ScopedEffectConstants.CONT)) as TypingContext.LookupResult.Found).binding
         val handle = (cont as? TypingContext.Binding.Monomorphic)?.type as? RecordType ?: throw Unsupported("a continuation handle that is not a record")
@@ -216,6 +221,12 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         try { s.unify(fn.paramType, param); s.unify(fn.returnType, ret) } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
+        // The operation's own variable stays a variable here; when an implementation may make it a type is the current core's to say.
+        for ((v, copy) in free) {
+            val made = s.prune(copy)
+            if (made !is VarType) throw Unsupported("a performer operation that makes its declaration's own variable a type")
+            if (s.isUnbound(made)) { s.recording = false; try { s.unify(made, VarType(v)) } finally { s.recording = true } }
+        }
         if (row?.rowVar != null) throw Unsupported("a performer operation whose row is open")
         if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
