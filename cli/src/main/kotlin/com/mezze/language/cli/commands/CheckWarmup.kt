@@ -22,7 +22,7 @@ internal object CheckWarmup {
           Circle { r } -> r * r
           Square { s } -> s * s
         let pick = { a: Int, b: Int } -> if a > b then a + 1 else b - 3
-        let rec = { x: Int } -> { v = x, w = [x, x + 1].length {} }
+        let rec = { x: Int } -> { v = x, w = [x, x + 1].size {} }
         let go = {} -> (rec { x = pick { a = 1, b = 2 } }).v + area { sh = Circle { r = 2 } }
     """.trimIndent() + "\n"
 
