@@ -293,6 +293,8 @@ object WireRunner {
             val watcher = java.nio.file.FileSystems.getDefault().newWatchService()
             val watchedDirs = HashMap<java.nio.file.Path, java.nio.file.WatchKey>()
             syncWatchedDirs(watcher, watchedDirs, appFile, currentDir)
+            val compiled = CompiledSources()
+            compiled.rememberAll(watchedDirs.keys)
 
             val events = java.util.concurrent.LinkedBlockingQueue<DevEvent>()
             startFileWatcherThread(watcher, events)
@@ -322,6 +324,7 @@ object WireRunner {
                             else { events.add(next); break }
                         }
                         invalidateChangedModules(coalesced, currentDir)
+                        compiled.remember(watchedDirs.keys, coalesced)
                         val tReload = System.nanoTime()
                         val changed = coalesced.firstOrNull() ?: appFile.name
                         // Clear the visible screen on EVERY reload (success OR
@@ -395,11 +398,20 @@ object WireRunner {
                             lastCompile = next
                         }
                         syncWatchedDirs(watcher, watchedDirs, appFile, currentDir)
-                        // Drain any duplicate FS events from the same save.
+                        compiled.rememberAll(watchedDirs.keys)
+                        // Drain the duplicate FS events of the save just compiled
+                        // (macOS sends several per save) — but only those: a file
+                        // that differs from what this compile was given was saved
+                        // again while it ran, and is compiled next. Dropping every
+                        // event here lost the last saves of a quick burst; the app
+                        // ran the first one until the next save.
+                        val savedSince = mutableSetOf<String>()
                         while (true) {
                             val n = events.poll() ?: break
                             if (n !is DevEvent.FilesChanged) { events.add(n); break }
+                            n.files.filterTo(savedSince) { compiled.changedSince(watchedDirs.keys, it) }
                         }
+                        if (savedSince.isNotEmpty()) events.add(DevEvent.FilesChanged(savedSince))
                     }
                 }
             }
@@ -439,6 +451,44 @@ object WireRunner {
 
     private sealed class DevEvent {
         data class FilesChanged(val files: Set<String>) : DevEvent()
+    }
+
+    /**
+     * Each watched source's content as the latest compile was given it: read when
+     * a save is taken for a compile, and for everything else when its directory
+     * is first watched. Tells a duplicate event of a compiled save from a save
+     * made while the compile ran.
+     */
+    internal class CompiledSources {
+        private val content = HashMap<java.nio.file.Path, ByteArray?>()
+
+        private fun read(p: java.nio.file.Path): ByteArray? =
+            try { java.nio.file.Files.readAllBytes(p) } catch (_: Exception) { null }
+
+        /** Record [names] (basenames, as events carry them) in every watched dir, as they are now. */
+        fun remember(dirs: Collection<java.nio.file.Path>, names: Collection<String>) {
+            for (dir in dirs) for (name in names) {
+                val p = dir.resolve(name)
+                if (java.nio.file.Files.exists(p)) content[p] = read(p)
+            }
+        }
+
+        /** Record every `.mz` file in [dirs] not recorded yet. */
+        fun rememberAll(dirs: Collection<java.nio.file.Path>) {
+            for (dir in dirs) {
+                val files = dir.toFile().listFiles { f -> f.isFile && f.name.endsWith(".mz") } ?: continue
+                for (f in files) {
+                    val p = f.toPath()
+                    if (p !in content) content[p] = read(p)
+                }
+            }
+        }
+
+        /** Whether [name] in any of [dirs] differs from what was recorded — or was never recorded. */
+        fun changedSince(dirs: Collection<java.nio.file.Path>, name: String): Boolean = dirs.any { dir ->
+            val p = dir.resolve(name)
+            java.nio.file.Files.exists(p) && (p !in content || !java.util.Arrays.equals(read(p), content[p]))
+        }
     }
 
     /**
