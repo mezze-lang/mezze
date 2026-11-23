@@ -68,10 +68,24 @@ object ParamScalarizer {
 
     fun scalarize(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
 
-        val plans = HashMap<Hash, Plan>()
+        // The per-function shape test first; the whole-program reference check
+        // only for what passes it, and only over the functions that mention the
+        // candidate at all — one that never names it can carry no stray mention,
+        // no mismatched call and no closure of it. Checking every function per
+        // candidate made this pass quadratic: 421 ms of a 101-module program's
+        // 1.2 s of lowering.
+        val shaped = LinkedHashMap<Hash, Pair<String, List<String>>>()
         for ((h, fn) in functions) {
-            val plan = planFor(h, fn, functions) ?: continue
-            plans[h] = plan
+            shapeFor(fn)?.let { shaped[h] = it }
+        }
+        if (shaped.isEmpty()) return functions
+        val mentionedBy = mentionsOf(shaped.keys, functions)
+        val plans = HashMap<Hash, Plan>()
+        for ((h, shape) in shaped) {
+            val (paramName, fields) = shape
+            val mentioning = mentionedBy[h].orEmpty()
+            if (!everyMentionIsRewritable(h, fields, functions, mentioning)) continue
+            plans[h] = Plan(h, paramName, fields)
         }
         if (plans.isEmpty()) return functions
 
@@ -108,7 +122,9 @@ object ParamScalarizer {
 
     // ── candidate selection ────────────────────────────────────────────────
 
-    private fun planFor(h: Hash, fn: FunctionIR, functions: Map<Hash, FunctionIR>): Plan? {
+    /** The candidate's parameter name and the fields read off it, when its own
+     *  body qualifies; the whole-program check is [everyMentionIsRewritable]. */
+    private fun shapeFor(fn: FunctionIR): Pair<String, List<String>>? {
         if (fn.name != LAMBDA) return null
         if (fn.paramSlots.size != 1) return null
         // A local would have to be renumbered past the parameters gained; no
@@ -120,8 +136,31 @@ object ParamScalarizer {
         // One field is a record that exists to hold one value: still a win, but
         // two is where the measured case is and where the shape is unambiguous.
         if (fields.size < 2) return null
-        if (!everyMentionIsRewritable(h, fields, functions)) return null
-        return Plan(h, paramName, fields)
+        return paramName to fields
+    }
+
+    /** For each of [targets], the functions whose body names it in any node —
+     *  a call, a closure, a global read, a partial application. One walk. */
+    private fun mentionsOf(targets: Set<Hash>, functions: Map<Hash, FunctionIR>): Map<Hash, List<Hash>> {
+        val out = HashMap<Hash, MutableList<Hash>>()
+        val seen = HashSet<Hash>()
+        for ((fh, fn) in functions) {
+            seen.clear()
+            forEachNode(fn.body) { node ->
+                val named = when (node) {
+                    is CallDirectIR -> node.targetHash
+                    is MakeLambdaIR -> node.functionHash
+                    is ReadGlobalByHashIR -> node.hash
+                    is ReadGlobalFnByHashIR -> node.hash
+                    is PartialApplyDirectIR -> node.targetHash
+                    else -> null
+                }
+                if (named != null && named in targets && seen.add(named)) {
+                    out.getOrPut(named) { ArrayList() }.add(fh)
+                }
+            }
+        }
+        return out
     }
 
     /**
@@ -202,10 +241,12 @@ object ParamScalarizer {
         h: Hash,
         fields: List<String>,
         functions: Map<Hash, FunctionIR>,
+        mentioning: List<Hash>,
     ): Boolean {
         val callee = functions[h] ?: return false
         val ownParamSlot = callee.captureSlots.size
-        for ((fh, fn) in functions) {
+        for (fh in mentioning) {
+            val fn = functions.getValue(fh)
             // Only the candidate's OWN body may carry a spread of its parameter.
             val spreadOk = if (fh == h) ownParamSlot else null
             if (!noStrayMention(fn.body, h)) return false
