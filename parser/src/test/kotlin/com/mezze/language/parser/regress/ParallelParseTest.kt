@@ -88,4 +88,14 @@ class ParallelParseTest {
         same("# only a comment\n")
         same("let a = 1")
     }
+
+    @Test
+    fun `declarations that together spend more than the file's budget fail as the sequential parse does`() {
+        // Each takes a few million steps of backtracking, under the budget alone, over it together.
+        val heavy = { k: Int -> "let x$k = " + "f {g = {a} -> ".repeat(142) + "a" + "}".repeat(142) }
+        val src = (0 until 4).joinToString("\n\n") { heavy(it) } + "\n"
+        val seq = render { MezzeParser().parseParsedModule(src, "f.mz") }
+        assertTrue("P0132" in seq, seq.take(200))
+        same(src)
+    }
 }

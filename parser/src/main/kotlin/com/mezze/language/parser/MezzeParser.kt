@@ -261,7 +261,7 @@ internal class ParseSession {
     }
 
     /** The declarations of [from] until the one at token [to] (the end when -1), or null if that is not where they stop. */
-    internal class DeclRange(val decls: List<ParsedDecl>, val endBlock: AnnotationBlock)
+    internal class DeclRange(val decls: List<ParsedDecl>, val endBlock: AnnotationBlock, val steps: Long)
 
     /**
      * Runs the top-level loop of [parsedModuleParser] over the tokens from [from], whose first
@@ -294,9 +294,9 @@ internal class ParseSession {
                 } else afterDecl
                 val (next, between) = skipNewlinesCollectAnnotations(stream)
                 if (next.current()?.type == TokenType.EOF) {
-                    return if (to < 0) DeclRange(decls, between) else null
+                    return if (to < 0) DeclRange(decls, between, stepsSpent) else null
                 }
-                if (to >= 0 && next.position == to) return DeclRange(decls, between)
+                if (to >= 0 && next.position == to) return DeclRange(decls, between, stepsSpent)
                 if (to >= 0 && next.position > to) return null
                 pending = between
                 stream = next
@@ -357,6 +357,8 @@ internal class ParseSession {
                 }, executor)
             }
             val ranges = futures.map { it.join() ?: return sequential() }
+            // Each run had the whole file's budget; the sequential loop spends one budget on them all.
+            if (ranges.sumOf { it.steps } > parseStepCeiling / 2) return sequential()
             val decls = ArrayList<ParsedDecl>()
             var block = leadingBlock
             for (r in ranges) {
