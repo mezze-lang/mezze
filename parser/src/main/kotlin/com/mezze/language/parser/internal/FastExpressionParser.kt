@@ -806,11 +806,11 @@ internal object FastStats {
 }
 
 /**
- * Whether `let` bodies are read by [FastExpressionParser]. Off unless `mezze.parser.fast=1` or
- * `MEZZE_PARSER_FAST=1`; a test may set it.
+ * Whether declaration bodies are read by [FastExpressionParser]. On unless `mezze.parser.fast=0`
+ * or `MEZZE_PARSER_FAST=0`; a test may set it.
  */
 internal object FastSwitch {
-    @JvmField var on: Boolean = System.getProperty("mezze.parser.fast") == "1" || System.getenv("MEZZE_PARSER_FAST") == "1"
+    @JvmField var on: Boolean = System.getProperty("mezze.parser.fast") != "0" && System.getenv("MEZZE_PARSER_FAST") != "0"
 }
 
 private val FAST_VERIFY = System.getProperty("mezze.parser.fastVerify") != null
