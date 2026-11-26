@@ -47,7 +47,9 @@ class Rejection(
     /** A fault this core has no wording for yet: the current core reports the module. */
     val unworded: String?,
     /** The module's tree as far as it could be built: what an editor reads types off while the module does not check. */
-    val partial: com.mezze.language.typedast.TypedModule? = null,
+    val partial: CoreOutput? = null,
+    /** What each expression was asked to be, where something asked: an editor offers what fits. */
+    val expectedTypeAt: Map<Loc, MezzeType> = emptyMap(),
     /** The kinds of place its faults were found at: what a comparison of the two cores' diagnostics is counted by. */
     val families: Set<String> = emptySet(),
 )
@@ -80,7 +82,11 @@ internal class Diagnosis(private val c: Checker) {
     var group = 0
     private var inLets = true
 
-    var partial: com.mezze.language.typedast.TypedModule? = null
+    var partial: CoreOutput? = null
+    private val expectedAt = HashMap<Loc, MezzeType>()
+
+    /** A block's statement is done: the current core settles what its impls gave there, so a later mismatch is that place's own. */
+    fun settle() { given.clear() }
 
     fun rejection(): Rejection = Rejection(
         typing.map { it.error },
@@ -89,7 +95,7 @@ internal class Diagnosis(private val c: Checker) {
         after,
         // A fault only the first walk meets — one found once inference is over — is not worded by this one.
         unworded ?: if (typing.isEmpty() && solving.isEmpty() && undefined.isEmpty() && after.isEmpty()) "a fault the second walk does not come to" else null,
-        partial, families,
+        partial, expectedAt.mapValues { shown(it.value) }, families,
     )
 
     private val families = LinkedHashSet<String>()
@@ -305,6 +311,9 @@ internal class Diagnosis(private val c: Checker) {
     fun infer(e: ParsedExpr, env: Checker.Env, expected: MezzeType?): D {
         val outer = current
         current = e
+        if (expected != null) expectedAt[e.loc] = expected
+        // A name's constraints are asked where the name is written.
+        if (e is ParsedIdentifier) c.abilities.site = e.loc
         try {
             return c.inferNode(e, env, expected)
         } catch (x: TypeError) {

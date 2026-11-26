@@ -240,6 +240,53 @@ class CoreDiagnosticsTest {
     }
 
     @Test
+    fun `an impl whose operation fixes the impl's own variable`() = reportedByNew(
+        """
+        type Box 'a = { v: 'a }
+        ability Weight for 'a where { weight: { it: 'a } -> Int }
+        impl Weight for Box 'a where { weight = { it } -> it.v }
+        """,
+        "T0210: Operation 'weight' in ability 'Weight' only works when 'a is Int, but the impl is written for every 'a.",
+    )
+
+    @Test
+    fun `a fault found by looking and a match that leaves cases out are both reported`() = reportedByNew(
+        """
+        type Color = | Red, Green, Blue |
+        let name = { c: Color } -> match c is
+          Red -> "red"
+        let n = nope
+        """,
+        "V0702: Undefined variable or function: nope",
+    )
+
+    @Test
+    fun `what a block's let was given by an operator is settled there, so a later misuse is reported where it is`() = reportedByNew(
+        """
+        let help = { a, b } -> a + b
+        let main = {} -> do
+          let x = help { a = 5, b = 6 }
+          "hi ${'$'}(x)"
+        """,
+        "T0201: String interpolation requires String type, but expression has type Int",
+    )
+
+    @Test
+    fun `a rejected module says what each expression was asked to be`() {
+        val new = check(CoreSwitch.Mode.NEW, """let f : {} -> Result Int Str = {} -> xR""")
+        assertEquals(true, new.outcome?.rejected)
+        val failure = new.result as TypeChecker.TypeCheckResult.Failure
+        assertTrue(failure.expectedTypeAt.values.any { com.mezze.language.ast.prettyPrintType(it) == "Result Int Str" }, "an editor offers `Ok` and `Err` there: ${failure.expectedTypeAt}")
+    }
+
+    @Test
+    fun `an ability asked of a variable the declaration writes is not taken as met`() {
+        // The current core adds `with Eq 'a` to the declaration; until this core does, the module is not its own.
+        val new = check(CoreSwitch.Mode.NEW, """let eq = { a: 'a, b: 'a } -> a == b""")
+        assertEquals("an ability asked of a variable the declaration writes, with no constraint for it", new.outcome?.fallback)
+    }
+
+    @Test
     fun `a fault this core has no wording for yet is the current core's to report`() {
         val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope {}""")
         assertTrue(new.errors.isNotEmpty())

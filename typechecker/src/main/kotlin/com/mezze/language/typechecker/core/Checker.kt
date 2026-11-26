@@ -291,9 +291,9 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A rejected module's tree as far as it has one: each declaration typed to its end as it is, the others a reference to themselves. */
-    internal fun partial(top: D?): TypedModule? = try {
+    internal fun partial(top: D?): CoreOutput? = try {
         for (t in tops.values) if (!t.drafted) t.draft = DVar(t.name, null, t.decl.value.loc, t.type)
-        Resolve(input, s, tops, emptyList(), top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf).module().typed
+        Resolve(input, s, tops, emptyList(), top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf).module()
     } catch (e: Exception) {
         null
     }
@@ -1516,6 +1516,7 @@ class Checker(internal val input: CoreInput) {
         val statements = ArrayList<DStmt>(e.statements.size)
         val wasInResult = inResult
         for (st in e.statements) {
+            diag?.settle()
             tail = false
             inResult = false
             when (st) {
@@ -1602,6 +1603,7 @@ class Checker(internal val input: CoreInput) {
         }
         tail = wasTail
         inResult = wasInResult
+        diag?.settle()
         val result = infer(e.result, scope, expected)
         for ((n, loc) in lets) reportUnused(n, since, loc)
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }

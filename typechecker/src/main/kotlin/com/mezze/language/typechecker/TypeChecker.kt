@@ -745,12 +745,22 @@ class TypeChecker(
         }
         // What the new core's inference found, as the module's diagnostics: in the order the current core lists its own.
         val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
-            distinctDiagnostics(
+            val found = (
                 r.typing + r.solving + checkUndefinedVariables(
                     undefinedVars = r.undefined, peerBindingNames = r.peers, context = context, registry = registry,
                     implDeclarations = buildResult.implDeclarations, loadedModules = loadedModules, importContext = importContext,
                 ) + r.after
-            )
+            ).toMutableList()
+            // With every type solved for, the validators still look at what was typed — as they do after the current core's solve.
+            val partial = r.partial
+            if (r.solving.isEmpty() && partial != null) try {
+                val results = partial.types.mapValues { (_, t) -> ConstraintResult(type = t, constraints = emptyList()) }
+                val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
+                collectValidationResult(validator.validate(parsedModule, results, Substitution.empty, partial.typed), found, mutableListOf())
+            } catch (e: Exception) {
+                // A tree with a fault in it may be one a validator cannot read: the faults found stand.
+            }
+            distinctDiagnostics(found)
         }
         val coreRejected: (List<TypeCheckError>) -> Unit = { errors ->
             pass.compared = true
@@ -784,7 +794,10 @@ class TypeChecker(
                 is CoreResult.Rejected -> {
                     CoreSwitch.rejectedNew(currentModulePath)
                     pass.byNewCore = true
-                    return TypeCheckResult.Failure(errors = coreWorded(core.rejection), typedModule = core.rejection.partial, importContext = importContext)
+                    return TypeCheckResult.Failure(
+                        errors = coreWorded(core.rejection), typedModule = core.rejection.partial?.typed,
+                        expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
+                    )
                 }
                 null -> Unit
             }
