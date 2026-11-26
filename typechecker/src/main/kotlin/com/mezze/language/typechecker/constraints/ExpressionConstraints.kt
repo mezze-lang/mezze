@@ -49,6 +49,20 @@ class ExpressionConstraintGenerator {
      */
     val nativeDeclaredTypes = mutableMapOf<String, MezzeType>()
 
+    /**
+     * This module's inherent operations that were called before their bodies were
+     * solved, by impl and name. Such a call shares the operation's variables, so
+     * the operation is not then given out by copy — see `processInherentImpl`.
+     */
+    val earlyInherentUses = HashSet<Pair<com.mezze.language.typedast.Hash, String>>()
+
+    /** [mi]'s type for one use: a copy where the method's type is finished, its own variables where it is still being solved. */
+    internal fun inherentMethodTypeForUse(mi: TypingContext.InherentMethodInfo): MezzeType {
+        if (mi.isImported || mi.generalized) return instantiateTypeWithFreshVars(mi.methodType)
+        earlyInherentUses.add(mi.implContentHash to mi.methodName)
+        return mi.methodType
+    }
+
     // S2.1 (#356): candidate-bucketing recording sink for Stage 2's single
     // post-solve dispatch. Constraint generation appends one MethodResolveBucket
     // per method/ability/builtin call site here (see tryGenerateMethodCall) — it

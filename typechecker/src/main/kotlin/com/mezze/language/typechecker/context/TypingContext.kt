@@ -140,7 +140,9 @@ data class TypingContext(
         val implStartLine: Int = 0,
         val implStartCol: Int = 0,
         val implSourceFile: String = "",
-        val isImported: Boolean = false
+        val isImported: Boolean = false,
+        /** This module's own operation whose body has been solved: [methodType] is its finished type, and each use takes a copy of it. */
+        val generalized: Boolean = false,
     )
 
     /** The inherent methods by their operation's identity, which does not say whose it is: also answered by impl and name. */

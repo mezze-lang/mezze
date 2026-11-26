@@ -394,18 +394,6 @@ class ConstraintGenerator(
                             //     so a user codec's own decode ability is covered and a
                             //     user ability that merely has a `decode`-shaped op is
                             //     not.
-                            val decodeTargetVars = result.abilityConstraints
-                                .filter {
-                                    val h = it.abilityHash ?: registry.resolveAbilityHash(it.abilityName)
-                                    WellKnownHashConstants.isDecodeFlavoredCodec(h) ||
-                                        WellKnownHashConstants.isDecodeEntryAbility(h)
-                                }
-                                .flatMap { c ->
-                                    c.typeArgs.flatMap {
-                                        com.mezze.language.ast.solving.collectFreeTypeVars(it)
-                                    } + c.typeVar
-                                }
-                                .toSet()
 
                             //     A METHOD-grown receiver is held back for a
                             //     sibling reason. A method call whose family has no
@@ -419,17 +407,7 @@ class ConstraintGenerator(
                             // usageInferredParamRowVars); otherwise the composed
                             // global solve re-closes what bindLet kept open and a
                             // helper passed into a function-typed slot loses it.
-                            val closeOpen = solver.getMustBeOpenRowVars() +
-                                usageInferredParamRowVars(substitution.apply(result.type))
-                            perBindingSubstitution = Substitution(
-                                mappings = substitution.mappings
-                                    .filterKeys {
-                                        it !in decodeTargetVars && it !in solver.methodGrownReceiverVars
-                                    }
-                                    .mapValues { closeGeneratedRowVars(it.value, closeOpen) },
-                                rowVarMappings = substitution.rowVarMappings,
-                                recordRowMappings = substitution.recordRowMappings,
-                            ).compose(perBindingSubstitution)
+                            perBindingSubstitution = publishedSolve(result, substitution, solver).compose(perBindingSubstitution)
 
                             // An obligation whose arguments came out CONCRETE and
                             // unsatisfied is an error, not something to carry on the
@@ -680,7 +658,9 @@ class ConstraintGenerator(
                 is ParsedImplAbilityDecl -> try {
                     implValidator.validateAbilityImplementation(item, currentContext)
                     if (item.isInherent) {
-                        currentContext = processInherentImpl(item, currentContext, results, inherentUndefined)
+                        currentContext = processInherentImpl(item, currentContext, results, inherentUndefined, solver, perBindingSolveErrors) {
+                            perBindingSubstitution = it.compose(perBindingSubstitution)
+                        }
                     }
                 } catch (e: TypeCheckError) {
                     collectedTypeCheckErrors.add(if (e.loc == null) TypeCheckError(e.message ?: "Type error", item.loc, e.errorType, e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints) else e)
@@ -1468,11 +1448,46 @@ class ConstraintGenerator(
         }
     }
 
+    /**
+     * What one declaration's own solve hands the module's substitution: every
+     * binding it made, its rows closed as the declaration's finished type closes
+     * them — less the variables of a decode target and of a method-grown receiver,
+     * which emit must still find bare (see the notes where a `let` publishes).
+     */
+    private fun publishedSolve(result: ConstraintResult, substitution: Substitution, solver: ConstraintSolver): Substitution {
+        val decodeTargetVars = result.abilityConstraints
+            .filter {
+                val h = it.abilityHash ?: registry.resolveAbilityHash(it.abilityName)
+                WellKnownHashConstants.isDecodeFlavoredCodec(h) ||
+                    WellKnownHashConstants.isDecodeEntryAbility(h)
+            }
+            .flatMap { c ->
+                c.typeArgs.flatMap {
+                    com.mezze.language.ast.solving.collectFreeTypeVars(it)
+                } + c.typeVar
+            }
+            .toSet()
+        val closeOpen = solver.getMustBeOpenRowVars() +
+            usageInferredParamRowVars(substitution.apply(result.type))
+        return Substitution(
+            mappings = substitution.mappings
+                .filterKeys {
+                    it !in decodeTargetVars && it !in solver.methodGrownReceiverVars
+                }
+                .mapValues { closeGeneratedRowVars(it.value, closeOpen) },
+            rowVarMappings = substitution.rowVarMappings,
+            recordRowMappings = substitution.recordRowMappings,
+        )
+    }
+
     private fun processInherentImpl(
         item: ParsedImplAbilityDecl,
         context: TypingContext,
         results: MutableMap<String, ConstraintResult>,
         inherentUndefined: MutableList<Triple<String, String, com.mezze.language.parsedast.Loc?>>,
+        solver: ConstraintSolver,
+        solveErrors: MutableList<ConstraintSolver.ConstraintError>,
+        publish: (Substitution) -> Unit,
     ): TypingContext {
         var currentContext = context
         for (op in item.operations) {
@@ -1507,8 +1522,14 @@ class ConstraintGenerator(
                 when (val params = lambda.params) {
                     // One scope for the whole parameter list — see
                     // TypeAnnotationConverter.convertSignature.
+                    // A receiver left untyped among typed parameters (`{ it, path: Str }`) is
+                    // the impl's target, as it is when no parameter is typed: read as a variable
+                    // of its own, it came out as whatever record the body's reads describe.
                     is ParsedLambdaParams.Typed ->
-                        convertSignatureAnnotations(params.fields.map { it.name to it.type }).toMap()
+                        convertSignatureAnnotations(params.fields.map { it.name to it.type }).toMap().let { converted ->
+                            val bare = params.fields.any { it.name == Keywords.IT && (it.type as? ParsedNamedType)?.name == "'" + Keywords.IT }
+                            if (bare) converted + (Keywords.IT to targetType) else converted
+                        }
                     else -> paramNames.associateWith { name ->
                         if (name == Keywords.IT) targetType
                         else MezzeType.VarType(TypeVar.fresh())
@@ -1628,8 +1649,46 @@ class ConstraintGenerator(
             // nothing had recorded. The body is the definition of an inherent
             // method, so the body-derived type is the better answer whether or
             // not the method's own row is empty.
+            //
+            // THE OPERATION IS SOLVED HERE, AS A `let` IS. Its constraints used to
+            // wait for the module's solve, which leaves constructors out: `kind =
+            // { it } -> Large` came out `{ it: Money } -> 'a`, and `implies = { it,
+            // r } -> if it then r else True` as `{ it: Bool, r: 'a } -> 'a` — the
+            // branch that says `r` is a Bool was never read. And the one registered
+            // type was every call's own, so `impl Box 'a where { get = … }` used at
+            // `Box Int` was `Box Int`'s for good and a use at `Box Str` was refused.
+            //
+            // Solved, the operation has its type; where no call came before it and
+            // nothing of the enclosing scope or an open ability use is left in that
+            // type, each later call takes a copy of it, as a call of an imported
+            // operation always has.
+            val opResult = bodyResult.copy(type = implFunctionType, constraints = constraints)
+            val opSolve = PhaseTiming.acc("solve-inherent-op") {
+                solver.solve(constraints + bodyResult.abilityConstraints + bodyResult.associatedTypeConstraints, surfaceType = implFunctionType)
+            }
+            var finished: MezzeType.FunctionType? = null
+            when (opSolve) {
+                is ConstraintSolver.SolveResult.Failure -> solveErrors.addAll(opSolve.errors)
+                is ConstraintSolver.SolveResult.Success -> {
+                    val substitution = opSolve.substitution
+                    publish(publishedSolve(opResult, substitution, solver))
+                    val raw = substitution.apply(implFunctionType)
+                    val keepOpen = solver.getMustBeOpenRowVars() + usageInferredParamRowVars(raw)
+                    val solved = pruneVacuousResultRow(closeGeneratedRowVars(raw, keepOpen), keepOpen) as? MezzeType.FunctionType
+                    val early = item.contentHash?.let { (it to op.name) in expressionGenerator.earlyInherentUses } ?: true
+                    val openUse = (bodyResult.abilityConstraints).any { c ->
+                        c.typeArgs.any { collectFreeTypeVars(substitution.apply(it)).isNotEmpty() } ||
+                            collectFreeTypeVars(substitution.apply(MezzeType.VarType(c.typeVar))).isNotEmpty()
+                    }
+                    if (solved != null && !early && !openUse && op.abilityConstraints.isEmpty()) {
+                        val enclosing = getContextFreeVars(currentContext)
+                        if (collectFreeTypeVars(solved).none { it in enclosing }) finished = solved
+                    }
+                }
+            }
             if (methodInfo != null) {
-                val refreshedInfo = methodInfo.copy(methodType = implFunctionType)
+                val refreshedInfo = finished?.let { methodInfo.copy(methodType = it, generalized = true) }
+                    ?: methodInfo.copy(methodType = implFunctionType)
                 currentContext = currentContext.extendWithAnonymousMethod(refreshedInfo)
             }
             // Built from the BODY's result rather than field-by-field. Listing the

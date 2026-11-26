@@ -1386,13 +1386,7 @@ internal fun ExpressionConstraintGenerator.generateInherentMethodCall(
     }
 
     // (after issue #213 pinned non-generic returns to e.g. `Int`) survive.
-    val freshMethodType: MezzeType? = if (methodInfo != null) {
-        if (methodInfo.isImported) {
-            instantiateTypeWithFreshVars(methodInfo.methodType)
-        } else {
-            methodInfo.methodType
-        }
-    } else null
+    val freshMethodType: MezzeType? = methodInfo?.let { inherentMethodTypeForUse(it) }
 
     if (methodInfo != null && freshMethodType != null) {
         if (freshMethodType is MezzeType.FunctionType) {
@@ -1613,8 +1607,7 @@ internal fun ExpressionConstraintGenerator.generateDeferredInherentMethodCall(
     // Fresh-instantiate imported method types so their type params don't clash
     // across candidates; local ones are used as-is (mirrors generateInherentMethodCall).
     val resolvedCandidates = candidates.map { mi ->
-        val fnType = if (mi.isImported) instantiateTypeWithFreshVars(mi.methodType) else mi.methodType
-        mi to fnType
+        mi to inherentMethodTypeForUse(mi)
     }
 
     val resultType = MezzeType.VarType(TypeVar.fresh())
