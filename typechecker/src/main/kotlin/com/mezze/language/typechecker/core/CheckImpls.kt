@@ -22,50 +22,6 @@ internal fun Checker.impl(d: ParsedImplAbilityDecl) {
     abilities.strict = false
 }
 
-/**
- * Whether the current core leaves part of an inherent operation's type undecided: it does not carry what a
- * constructor or a branch says into the operation's type, so a constructed variant stays a variable there —
- * and so does a parameter nothing annotates, unless the operation hands it as it is to a function whose
- * type the current core has by then.
- */
-private fun Checker.loose(op: ParsedImplOp, lam: ParsedLambda): Boolean {
-    val untyped = when (val p = lam.params) {
-        is ParsedLambdaParams.Untyped -> if (op.paramType != null) emptyList() else p.names.filter { it != Keywords.IT }
-        is ParsedLambdaParams.Typed -> p.fields.filter { (it.type as? ParsedNamedType)?.name == "'" + it.name }.map { it.name }
-    }
-    fun constructs(e: ParsedExpr): Boolean =
-        e is ParsedVariantConstruct || (if (e is ParsedMacroCall) constructs(e.compiled()) else e.children().any { constructs(it) })
-    if (constructs(lam.body)) return true
-    if (untyped.isEmpty()) return false
-    val params = when (val p = lam.params) {
-        is ParsedLambdaParams.Untyped -> p.names
-        is ParsedLambdaParams.Typed -> p.fields.map { it.name }
-    }
-    val handed = HashSet<String>()
-    fun walk(e: ParsedExpr) {
-        if (e is ParsedFunctionCall) {
-            val f = e.function
-            val args = e.arguments
-            if (f is ParsedIdentifier && args is ParsedRecordLit && f.localName !in params && typedByThen(f)) for (en in args.entries) if (en is ParsedRecordEntry.Field) {
-                val v = en.value
-                if (v == null) handed += en.name else if (v is ParsedIdentifier && v.qualifier == null) handed += v.localName
-            }
-        }
-        if (e is ParsedMacroCall) walk(e.compiled()) else for (c in e.children()) walk(c)
-    }
-    walk(lam.body)
-    return untyped.any { it !in handed }
-}
-
-/** Whether the current core has [f]'s type when it types an operation at [Checker.currentAt]: an import, a native, or a declaration annotated or written before it. */
-private fun Checker.typedByThen(f: ParsedIdentifier): Boolean {
-    if (f.qualifier != null) return true
-    val name = f.localName
-    tops[name]?.let { t -> return t.decl.typeAnnotation != null || (declAt[t.decl] ?: Int.MAX_VALUE) < currentAt }
-    if (name.startsWith(com.mezze.language.ast.MagicParams.NATIVE_PREFIX)) return true
-    return context.lookup(com.mezze.language.ast.BindingKey.unqualified(name)) is com.mezze.language.typechecker.context.TypingContext.LookupResult.Found
-}
-
 /** The constraints an operation writes after `with`, over the impl's variables. */
 private fun Checker.written(op: ParsedImplOp): List<FunctionAbilityConstraint> {
     if (op.abilityConstraints.isEmpty()) return emptyList()
@@ -150,7 +106,6 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     for (op in d.operations) {
         val lam = op.implementation as? ParsedLambda ?: continue
         if (op.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent operation with constraints")
-        if (loose(op, lam)) throw Unsupported("an inherent operation the current core leaves partly untyped")
         val opened = abilities.open.size
         annotationVars = HashMap()
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()
@@ -170,7 +125,12 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             if (lam.params is ParsedLambdaParams.Untyped) for (n in names) {
                 fields[n] = declared?.get(n) ?: if (declared == null && n == Keywords.IT) target else s.fresh()
             }
-            lambda(lam, empty, if (fields.isEmpty() && lam.params is ParsedLambdaParams.Typed) null else FunctionType(RecordType(fields), s.fresh()))
+            // A receiver left untyped among typed parameters is the impl's target too.
+            val p = lam.params
+            if (declared == null && p is ParsedLambdaParams.Typed && p.fields.any { it.name == Keywords.IT && (it.type as? ParsedNamedType)?.name == "'" + Keywords.IT }) {
+                fields[Keywords.IT] = target
+            }
+            lambda(lam, empty, if (fields.isEmpty()) null else FunctionType(RecordType(fields), s.fresh()))
         } finally { s.level--; earlyUses = null }
         if (forward.isNotEmpty()) earlyUsesOf[op.implementation] = forward
         val fn = s.prune(draft.ty) as FunctionType
@@ -183,7 +143,9 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))
         // A use met before this body gave the method a type of its own: the body's is that type.
         (own[op.name] as? FunctionType)?.let { early -> s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain() }
-        typedMethods += Hash.computeOpHash(hash, op.name)
+        val opHash = Hash.computeOpHash(hash, op.name)
+        // Not called before now, its type is finished: what its own level made is generic, and each use takes a copy.
+        if (opHash !in earlyMethods) { s.generalize(type); finishedMethods += opHash }
         own[op.name] = type
         inherentTypes["_inherent_${d.loc}_${op.name}"] = op.implementation to type
         opDrafts[op.implementation] = draft

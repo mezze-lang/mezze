@@ -54,22 +54,7 @@ class Checker(internal val input: CoreInput) {
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
 
-    internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null) {
-        /** A parameter nothing said the type of: the current core's generator has only a type variable for it, whatever its uses decide. */
-        var bare = false
-
-        /** The lambdas around where it was bound; how often it was named, and how often for a field read off it by its own lambda. */
-        var depth = 0
-        var uses = 0
-        var reads = 0
-
-        /** It was the source of a spread: the current core has rules of its own for a use after that. */
-        var spread = false
-    }
-
-    /** The lambdas around the expression being typed, and the block `let`s whose value it lies in. */
-    private var lambdas = 0
-    private var letValues = 0
+    internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null)
 
     internal class Env(private val names: Map<String, Local>, private val parent: Env?) {
         fun lookup(name: String): Local? = names[name] ?: parent?.lookup(name)
@@ -113,8 +98,9 @@ class Checker(internal val input: CoreInput) {
     /** Each inherent impl of this module, by its hash: its operations' types once their bodies are typed. */
     internal val localMethods = HashMap<Hash, HashMap<String, MezzeType>>()
 
-    /** The operations of [localMethods] whose bodies are typed, by operation hash. */
-    internal val typedMethods = HashSet<Hash>()
+    /** The operations of [localMethods], by operation hash: those called before their bodies were typed, and those whose finished type each later use copies. */
+    internal val earlyMethods = HashSet<Hash>()
+    internal val finishedMethods = HashSet<Hash>()
 
     /** Where each inherent impl and the declaration being typed stand in the module, in written order. */
     internal val implAt = HashMap<Hash, Int>()
@@ -297,7 +283,7 @@ class Checker(internal val input: CoreInput) {
 
     /** A group whose typing a fault ended: what it left half-done is dropped, and each of its bindings stands for a value of any type. */
     internal fun abandon(group: List<ParsedDecl>) {
-        lambdas = 0; letValues = 0; ambient = null; tail = false; inResult = true; performing = null
+        ambient = null; tail = false; inResult = true; performing = null
         abilities.givens = emptyList(); abilities.strict = false
         for (d in group) if (d is ParsedLetDecl) tops[d.variableName]?.let { t ->
             if (!t.done) { if (!t.annotated || !t.typed) t.type = s.fresh(); t.scheme = t.type; t.done = true }
@@ -740,8 +726,6 @@ class Checker(internal val input: CoreInput) {
         used(if (q == null) name else "${q.segments.joinToString("::")}::$name")
         if (q == null) {
             env.lookup(name)?.let { l ->
-                if (l.spread) throw Unsupported("a parameter used again after it is spread")
-                l.uses++
                 l.self?.used = true
                 return variable(name, null, e.loc, if (l.poly) use(l.type, all = false, quirk = false) else l.type)
             }
@@ -854,12 +838,8 @@ class Checker(internal val input: CoreInput) {
         }
         val scope = LinkedHashMap<String, Local>()
         val fields = LinkedHashMap<String, MezzeType>()
-        val untyped = e.params is ParsedLambdaParams.Untyped
         for (p in params) {
-            val local = Local(p.solved, false)
-            local.bare = untyped && expFields?.get(p.name) == null
-            local.depth = lambdas + 1
-            if (scope.put(p.name, local) != null) throw TypeError("duplicate", "a parameter named twice").worded { Faults.duplicateParam(e, p.name) }
+            if (scope.put(p.name, Local(p.solved, false)) != null) throw TypeError("duplicate", "a parameter named twice").worded { Faults.duplicateParam(e, p.name) }
             fields[p.name] = p.solved
         }
         val outer = ambient
@@ -873,8 +853,7 @@ class Checker(internal val input: CoreInput) {
         ambient = mine
         tail = true
         val since = useCount
-        lambdas++
-        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { lambdas--; ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
         for (p in params) reportUnused(p.name, since, e.loc)
         var open = mine.tail
         if (open != null) {
@@ -965,9 +944,6 @@ class Checker(internal val input: CoreInput) {
             }
         }
         s.drain()
-        // A function that hands back its parameter's unnamed fields, called before anything says what they are: the
-        // current core keeps that row on the call's type, and closes it where this core would carry it on.
-        if (ft is FunctionType && s.mentionsOpenRecord(ret)) throw Unsupported("a record's unnamed fields handed back by a call before its argument says what they are")
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
     }
 
@@ -1115,12 +1091,11 @@ class Checker(internal val input: CoreInput) {
     private fun inherentCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, mi: TypingContext.InherentMethodInfo, env: Env): D {
         val (arg, at) = arguments(e, env)
         val local = localMethods[mi.implContentHash]
-        // This module's own method has one type for every use here, as the current core gives it.
+        // This module's own method: once its body is typed and nothing called it before, each use has a copy of its type;
+        // called before that, every use shares the one type its body is then typed against.
         val fn = if (local != null) {
-            val known = local[ma.member] as? FunctionType ?: early(mi).also { local[ma.member] = it }
-            // The current core gives a generic impl's operation the type of its use here — one type, whatever the impl's variables stand for.
-            if (Hash.computeOpHash(mi.implContentHash, ma.member) in typedMethods && s.mentionsWritten(known)) throw Unsupported("a use of this module's own generic inherent operation")
-            known
+            val known = local[ma.member] as? FunctionType ?: early(mi).also { local[ma.member] = it; earlyMethods += Hash.computeOpHash(mi.implContentHash, ma.member) }
+            if (Hash.computeOpHash(mi.implContentHash, ma.member) in finishedMethods) s.instantiate(known, true) as FunctionType else known
         } else {
             requireFirstOrder(mi.methodType)
             if (allImpls[mi.implContentHash]?.operationConstraints?.isNotEmpty() == true) throw Unsupported("an inherent method with constraints")
@@ -1175,7 +1150,6 @@ class Checker(internal val input: CoreInput) {
         tail = false
         val recv = infer(r, env, null)
         tail = wasTail
-        if (r is ParsedIdentifier && r.qualifier == null) env.lookup(r.localName)?.let { l -> if (l.depth == lambdas) l.reads++ }
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
         diag?.member(e, recv)
@@ -1192,7 +1166,6 @@ class Checker(internal val input: CoreInput) {
         val entries = ArrayList<DEntry>(e.entries.size)
         val explicit = LinkedHashMap<String, MezzeType>()
         var spreads = false
-        var bareSource: Local? = null
         for (entry in e.entries) when (entry) {
             is ParsedRecordEntry.Field -> {
                 val v = entry.value
@@ -1204,9 +1177,6 @@ class Checker(internal val input: CoreInput) {
                 if (spreads) throw TypeError("spread", "two spreads in one record")
                 spreads = true
                 entries += DSpread(infer(entry.expr, env, null), entry.loc)
-                var from = entry.expr
-                while (from is ParsedParens) from = from.expr
-                bareSource = (from as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.let { env.lookup(it.localName) }?.takeIf { it.bare && it.depth == lambdas }
             }
         }
         tail = wasTail
@@ -1220,18 +1190,14 @@ class Checker(internal val input: CoreInput) {
             is DSpread -> {
                 var base = s.prune(en.expr.ty)
                 if (base is TypeApplication) base = s.expand(base) ?: base
-                // A parameter whose fields only its uses name, and that its lambda has so far only read fields off: the
-                // result is the parameter's own type, and each field written over is one more read, at the new value's type.
-                // Spread with no field read, used any other way before or after, or spread in a `let`'s value — which the
-                // current core closes there — it has rules of its own for.
-                val source = bareSource
-                if (letValues == 0 && source != null && source.reads >= 1 && source.uses == source.reads + 1 && base is RecordType && s.rowIsInferred(s.record(base).rowVar)) {
+                // A record whose fields are still being learned — a parameter only its uses describe, or what a function
+                // of such a parameter hands back: the result is that record's own type, and each field written over is
+                // one more field it has, at the new value's type. Its other fields are whatever the record turns out to hold.
+                if (s.isUnbound(base) || (base is RecordType && s.rowIsInferred(s.record(base).rowVar))) {
                     for ((k, v) in explicit) s.unify(en.expr.ty, RecordType(mapOf(k to v), s.freshRow()))
                     s.drain()
-                    source.spread = true
                     return DRecord(entries, e.loc, en.expr.ty).also { it.open = true }
                 }
-                if (s.isUnbound(base)) throw Unsupported("a spread of a record whose type is not known yet")
                 val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record").worded {
                     Faults.spreadOfNonRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(base))
                 }
@@ -1559,8 +1525,7 @@ class Checker(internal val input: CoreInput) {
                         val ann = st.typeAnnotation?.let { convert(it) }
                         if (ann != null) requireFirstOrder(ann)
                         val mark = ambient?.log?.size ?: 0
-                        letValues++
-                        val value = try { infer(st.value, scope, ann) } finally { letValues-- }
+                        val value = infer(st.value, scope, ann)
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
                         if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
                         val bound = LinkedHashMap<String, MezzeType>()
@@ -1594,8 +1559,7 @@ class Checker(internal val input: CoreInput) {
                     }
                     val opened = abilities.open.size
                     val mark = ambient?.log?.size ?: 0
-                    letValues++
-                    val value = try { infer(st.value, inner, ann) } finally { letValues--; s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
+                    val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
                     ambient?.let { a ->
                         if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
                     }

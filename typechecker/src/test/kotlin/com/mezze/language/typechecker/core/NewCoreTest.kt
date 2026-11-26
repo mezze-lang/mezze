@@ -354,18 +354,19 @@ class NewCoreTest {
     }
 
     @Test
-    fun `an inherent operation the current core leaves partly untyped stays the current core's`() {
+    fun `an inherent operation that builds a variant or branches on a parameter is typed by the new core`() {
         val seen = outcomes(
             CoreSwitch.Mode.NEW,
             """
             type Money = { cents: Int }
             type Kind = | Small, Large |
             impl Money where {
-              kind = { it } -> Large
+              kind = { it } -> Large,
+              pick = { it, r } -> if r then 1 else 2
             }
             """,
         )
-        assertEquals("an inherent operation the current core leaves partly untyped", seen.last().fallback)
+        assertNull(seen.last().fallback)
     }
 
     @Test
@@ -500,12 +501,11 @@ class NewCoreTest {
               a.n + b.rest.n
             """,
         )
-        // Spread with no field read off it, or used again once spread: the current core's own rules, and its trees.
-        assertEquals("a spread of a record whose type is not known yet", fallback("let whole = { r } -> { ...r, v = 1 }"))
-        assertEquals("a parameter used again after it is spread", fallback("let f = { r } -> { a = { ...r, v = r.v + 1 }, b = r.w }"))
-        // Bound by a `let`, the current core closes the spread's record over the fields named so far.
-        assertEquals(
-            "a spread of an open record",
+        // Spread with no field read off it, used again once spread, bound by a `let`, or handed on by a function that
+        // is called before its argument says what the other fields are: the record's own type each time.
+        assertNull(fallback("let whole = { r } -> { ...r, v = 1 }"))
+        assertNull(fallback("let f = { r } -> { a = { ...r, v = r.v + 1 }, b = r.w }"))
+        assertNull(
             fallback(
                 """
                 let f = { r } -> do
@@ -514,9 +514,7 @@ class NewCoreTest {
                 """,
             ),
         )
-        // Called before its argument says what the other fields are, the current core keeps a row on the call that this core would not.
-        assertEquals(
-            "a record's unnamed fields handed back by a call before its argument says what they are",
+        assertNull(
             fallback(
                 """
                 let bump = { r } -> { ...r, v = r.v + 1 }
@@ -540,6 +538,20 @@ class NewCoreTest {
     }
 
     @Test
+    fun `this module's own generic inherent operation is used at each type it is called at`() {
+        assertNull(
+            fallback(
+                """
+                type Box 'a = | Box { val: 'a } |
+                impl Box 'a where { get = { it } -> match it is Box { val = v } -> v }
+                let one = { b: Box Int } -> b.get {}
+                let two = { b: Box Str } -> b.get {}
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
         assertEquals(
             "a group of constructors met by another group",
@@ -547,16 +559,6 @@ class NewCoreTest {
                 """
                 pub let f = { c: | Red, Pink | } -> 1
                 pub let u = { c: | Red | } -> f { c = c }
-                """,
-            ),
-        )
-        assertEquals(
-            "a use of this module's own generic inherent operation",
-            fallback(
-                """
-                type Box 'a = | Box { val: 'a } |
-                impl Box 'a where { get = { it } -> match it is Box { val = v } -> v }
-                let one = { b: Box Int } -> b.get {}
                 """,
             ),
         )
