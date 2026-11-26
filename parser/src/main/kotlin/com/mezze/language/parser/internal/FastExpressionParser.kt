@@ -801,13 +801,21 @@ internal object FastStats {
 
     fun add(key: String, v: Long) = counts.computeIfAbsent(key) { java.util.concurrent.atomic.LongAdder() }.add(v)
     fun bail(where: String) = add("bail@$where", 1)
+    fun reset() = counts.clear()
     fun report(): String = counts.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${it.value.sum()}" }
 }
 
-private val FAST_ON = System.getProperty("mezze.parser.fast") == "1" || System.getenv("MEZZE_PARSER_FAST") == "1"
+/**
+ * Whether `let` bodies are read by [FastExpressionParser]. Off unless `mezze.parser.fast=1` or
+ * `MEZZE_PARSER_FAST=1`; a test may set it.
+ */
+internal object FastSwitch {
+    @JvmField var on: Boolean = System.getProperty("mezze.parser.fast") == "1" || System.getenv("MEZZE_PARSER_FAST") == "1"
+}
+
 private val FAST_VERIFY = System.getProperty("mezze.parser.fastVerify") != null
 
-/** [expression] at [stream], read by [FastExpressionParser] when it is switched on and can. */
+/** [expression] at [stream], read by [FastExpressionParser] when it is switched on ([FastSwitch]) and can. */
 internal fun ParseSession.expressionFast(stream: TokenStream): ParseResult<ParsedExpr> {
     if (!FastStats.ON) return expressionFastImpl(stream)
     val t0 = System.nanoTime()
@@ -818,44 +826,57 @@ internal fun ParseSession.expressionFast(stream: TokenStream): ParseResult<Parse
 }
 
 private fun ParseSession.expressionFastImpl(stream: TokenStream): ParseResult<ParsedExpr> {
-    if (!FAST_ON) return expression(stream)
+    if (!FastSwitch.on) return expression(stream)
     val steps = stepsSpent
     val depth = nestDepth
     val guard = inMatchGuard
     val start = stream.position
+    var e: ParsedExpr? = null
+    var end = start
     try {
         val p = FastExpressionParser(this, stream.buffer)
-        val e = p.expr(start)
+        e = p.expr(start)
+        end = p.pos
         if (FastStats.ON) {
             FastStats.add("fast.exprs", 1)
-            FastStats.add("fast.tokens", (p.pos - start).toLong())
+            FastStats.add("fast.tokens", (end - start).toLong())
         }
-        if (FAST_VERIFY) {
-            val fastSteps = stepsSpent
-            stepsSpent = steps
-            val slow = expression(stream)
-            if (slow !is ParseResult.Success || slow.value != e || slow.remaining.position != p.pos || stepsSpent != fastSteps) {
-                FastStats.add("verify.mismatch", 1)
-                System.err.println("FAST MISMATCH at ${stream.current()?.line}:${stream.current()?.column} " +
-                    "end ${p.pos} vs ${(slow as? ParseResult.Success)?.remaining?.position} steps $fastSteps vs $stepsSpent\n" +
-                    "  fast: $e\n  slow: ${(slow as? ParseResult.Success)?.value ?: slow}")
-            }
-            return slow
-        }
-        return ParseResult.Success(e, TokenStream(stream.buffer, p.pos))
-    } catch (e: FastBail) {
-    } catch (e: Exception) {
-        if (FastStats.ON) FastStats.add("bail.exception.${e.javaClass.simpleName}", 1)
-    } catch (e: StackOverflowError) {
+    } catch (x: FastBail) {
+    } catch (x: Exception) {
+        if (FastStats.ON) FastStats.add("bail.exception.${x.javaClass.simpleName}", 1)
+    } catch (x: StackOverflowError) {
         if (FastStats.ON) FastStats.add("bail.stackoverflow", 1)
     }
-    stepsSpent = steps
-    nestDepth = depth
-    inMatchGuard = guard
-    val r = expression(stream)
-    if (FastStats.ON) {
-        FastStats.add("slow.exprs", 1)
-        if (r is ParseResult.Success) FastStats.add("slow.tokens", (r.remaining.position - start).toLong())
+    if (e == null) {
+        stepsSpent = steps
+        nestDepth = depth
+        inMatchGuard = guard
+        val r = expression(stream)
+        if (FastStats.ON) {
+            FastStats.add("slow.exprs", 1)
+            if (r is ParseResult.Success) FastStats.add("slow.tokens", (r.remaining.position - start).toLong())
+        }
+        return r
     }
-    return r
+    if (FAST_VERIFY) {
+        val fastSteps = stepsSpent
+        stepsSpent = steps
+        val slow = try {
+            expression(stream)
+        } catch (x: Throwable) {
+            verifyMismatch(stream, "end $end, the combinators threw $x", e, x)
+            throw x
+        }
+        if (slow !is ParseResult.Success || slow.value != e || slow.remaining.position != end || stepsSpent != fastSteps) {
+            verifyMismatch(stream, "end $end vs ${(slow as? ParseResult.Success)?.remaining?.position} steps $fastSteps vs $stepsSpent",
+                e, (slow as? ParseResult.Success)?.value ?: slow)
+        }
+        return slow
+    }
+    return ParseResult.Success(e, TokenStream(stream.buffer, end))
+}
+
+private fun verifyMismatch(stream: TokenStream, what: String, fast: ParsedExpr, slow: Any) {
+    FastStats.add("verify.mismatch", 1)
+    System.err.println("FAST MISMATCH at ${stream.current()?.line}:${stream.current()?.column} $what\n  fast: $fast\n  slow: $slow")
 }
