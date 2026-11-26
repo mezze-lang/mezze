@@ -728,7 +728,8 @@ class Store(private val registry: DeclarationRegistry) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> return x
             is VarType -> return when {
                 x.variable.id < 0 -> if (levels[-x.variable.id - 1] == GENERIC) map.getOrPut(x.variable.id) { fresh() } as MezzeType else x
-                all -> map.getOrPut(x.variable.id) { fresh() } as MezzeType
+                // A polyglot foreign handle may be another handle and never a structure: the current core keeps that rule.
+                all -> if (x.variable.isForeignKinded) throw Unsupported("a polyglot foreign handle") else map.getOrPut(x.variable.id) { fresh() } as MezzeType
                 else -> x
             }
             is FunctionType -> if (x.isGround && x.abilityConstraints.isEmpty()) return x

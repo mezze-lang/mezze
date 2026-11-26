@@ -310,10 +310,9 @@ class Abilities(
             if (unmet?.invoke(o) == true) { done(o); return }
             throw Unsupported("an ability asked of a function")
         }
-        // A variable the declaration writes has an ability only where the declaration says so: nothing is derived for it here,
-        // and the constraint the current core adds for it on the declaration's behalf is not added by this core yet.
-        if (matches == 0 && o.args.size == 1) (s.prune(o.args[0]) as? VarType)?.let { v ->
-            if (v.variable.id >= 0) throw Unsupported("an ability asked of a variable the declaration writes, with no constraint for it")
+        // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the current core's to say.
+        if (matches == 0 && !strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
+            throw Unsupported("an ability asked of a written variable no requirement covers")
         }
         if (matches == 0 && o.args.size == 1 && derives(o.ability.name, s.resolve(o.args[0]), o.ability.hash, HashSet())) {
             done(o); return

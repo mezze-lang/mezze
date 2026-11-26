@@ -801,4 +801,21 @@ class NewCoreTest {
         assertTrue(old.second!!.contains("..."), "the parameter's record is written open: ${old.second}")
         assertNull(outcomes(CoreSwitch.Mode.NEW, lib).last().fallback, "the module itself goes through the new core")
     }
+
+    @Test
+    fun `an ability asked of a written variable nothing determines is left to the current core, which refuses it`() {
+        val code = """
+            ability Blank for 'a where {
+              blank: {} -> 'a
+            }
+            impl Blank for Int where {
+              blank = {} -> 0
+            }
+            let draw: {} -> Int = {} -> do
+              let x: 'a = Blank.blank {}
+              7
+        """
+        assertEquals("an ability asked of a written variable no requirement covers", fallback(code))
+        assertTrue(outcomes(CoreSwitch.Mode.DIFF, code).none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } })
+    }
 }

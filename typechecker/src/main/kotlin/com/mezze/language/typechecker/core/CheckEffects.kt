@@ -36,6 +36,8 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     val bound = handler?.let { context.getPerformerTypeInfosByName(it.performer.localName).firstOrNull() }
         ?.let { (it.associatedTypes as? RecordType)?.fields }?.let(::untick)
     var under: FunctionType = written
+    // A polyglot foreign handle may be another handle and never a structure: the current core keeps that rule, by the kind it gave the variable.
+    if (bound != null && bound.values.any { (it as? VarType)?.variable?.isForeignKinded == true }) throw Unsupported("a polyglot foreign handle")
     if (bound != null && bound.isNotEmpty()) {
         under = byName(written, bound) as FunctionType
         val kept = bound.values.mapNotNullTo(HashSet()) { (it as? VarType)?.variable?.name?.removePrefix("'") }
@@ -141,6 +143,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
             null
         }
         val assoc = (info.associatedTypes as? RecordType)?.fields
+        if (assoc != null && assoc.values.any { (it as? VarType)?.variable?.isForeignKinded == true }) throw Unsupported("a polyglot foreign handle")
         val bodyInstance = inner.instances.values.firstOrNull { it.name == info.effectName || it.name.endsWith("::" + info.effectName) }
         if (assoc != null && assoc.isNotEmpty() && bodyInstance != null) {
             for ((k, required) in bodyInstance.associatedTypes) {
