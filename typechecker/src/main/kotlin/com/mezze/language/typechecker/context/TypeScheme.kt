@@ -10,8 +10,13 @@ import com.mezze.language.ast.solving.Substitution
 data class TypeScheme(
     val quantifiedVars: List<TypeVar>,
     val constraints: List<AbilityConstraint>,
-    val type: MezzeType
+    val type: MezzeType,
+    /** Record rows of [type] that are the enclosing function's: an instantiation shares them, where it copies any other. */
+    val enclosingRows: Set<RowVar> = emptySet(),
 ) {
+    private fun rowCopies(): MutableMap<RowVar, RowVar> =
+        if (enclosingRows.isEmpty()) mutableMapOf() else enclosingRows.associateWithTo(mutableMapOf()) { it }
+
         val isMonomorphic: Boolean
         get() = quantifiedVars.isEmpty()
 
@@ -33,7 +38,7 @@ data class TypeScheme(
             // every other caller — see [refreshRowVars].
             return InstantiationResult(
                 type = com.mezze.language.typechecker.solving.refreshRowVars(
-                    type, mutableMapOf(), includeEffects = false,
+                    type, rowCopies(), includeEffects = false,
                 ),
                 substitution = emptyMap(),
                 freshConstraints = monoConstraints
@@ -74,7 +79,7 @@ data class TypeScheme(
         // variable. Record and variant rows only — effect rows have their own
         // instantiation path. See [refreshRowVars].
         val instantiatedType = com.mezze.language.typechecker.solving.refreshRowVars(
-            applySubstitutionToType(type, substitution), mutableMapOf(), includeEffects = false,
+            applySubstitutionToType(type, substitution), rowCopies(), includeEffects = false,
         )
 
         // L-08/L-09: a scheme constraint names its type variable by SPELLING

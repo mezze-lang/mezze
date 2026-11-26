@@ -1212,7 +1212,19 @@ class ConstraintGenerator(
         // display, so printed signatures stay closed. (NOT the covariant RETURN
         // direction — that remains the launder direction the close owns.)
         val paramRowVars = rawSolvedBindings.values.flatMap { usageInferredParamRowVars(it) }.toSet()
-        val closeOpenRowVars = solver.getMustBeOpenRowVars() + paramRowVars
+        // A row that belongs to the ENCLOSING scope is not this binding's to close.
+        // `{ r } -> do let a = r.port; let b = r; b` solved `b` on its own, read
+        // `{ port: 'a | row }` off `r`, and closed the row as if `b` had grown it —
+        // which closed `r` itself, so the function stopped taking the wider record
+        // the same body takes when `b` is not bound (`{ r } -> if r.port > 0 then r
+        // else r`). The same close made `let x = { ...r, port = 5 }` shut `r` and
+        // refuse a later `r.tls`. A variable free in the context is the enclosing
+        // function's: what this solve learned of its record is still being learned.
+        val enclosingRowVars = HashSet<RowVar>()
+        // (Not the binding's own placeholder: a recursive function's rows are its own.)
+        val ownNames = rawSolvedBindings.keys.mapTo(HashSet()) { BindingKey.unqualified(it) }
+        for (v in getContextFreeVars(currentContext, excludeBindings = ownNames)) recordRowVarsOf(substitution.apply(MezzeType.VarType(v)), enclosingRowVars)
+        val closeOpenRowVars = solver.getMustBeOpenRowVars() + paramRowVars + enclosingRowVars
         val solvedBindings = rawSolvedBindings.mapValues { (_, type) ->
             // …and drop a RESULT row variable that carries no effects and occurs
             // nowhere else in this binding's type. `run_async` inferred
@@ -1279,7 +1291,14 @@ class ConstraintGenerator(
                 solvedType, bindingKey, currentContext, item, result,
                 substitution, authoritativeType, suppressGeneralization
             )
-        }.toMap()
+        }.toMap().let { made ->
+            if (enclosingRowVars.isEmpty()) made else made.mapValues { (_, b) ->
+                when (b) {
+                    is TypingContext.Binding.Monomorphic -> b.copy(enclosingRows = enclosingRowVars)
+                    is TypingContext.Binding.Polymorphic -> b.copy(scheme = b.scheme.copy(enclosingRows = enclosingRowVars))
+                }
+            }
+        }
 
         return LetBindingResult(contextBindings, solvedBindingsWithEffects, absorbedUnsatisfiable)
     }
@@ -2302,6 +2321,12 @@ internal fun collectNativeDeclaredTypes(
  * `->` (variance flips) and never inspects the RETURN (the covariant
  * codec/launder direction the close owns).
  */
+/** Every record row variable in [type], however it is reached. */
+private fun recordRowVarsOf(type: MezzeType, out: MutableSet<RowVar>) {
+    if (type is MezzeType.RecordType) type.rowVar?.let { out.add(it) }
+    type.anyChild { recordRowVarsOf(it, out); false }
+}
+
 private fun usageInferredParamRowVars(type: MezzeType): Set<RowVar> =
     if (type is MezzeType.FunctionType) rowVarsInNonFunction(type.paramType) else emptySet()
 

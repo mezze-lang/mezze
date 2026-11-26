@@ -540,7 +540,9 @@ data class Substitution(
             if (applied !== ty && applied != ty) changed = true
             saturated[tv] = applied
         }
-        return if (changed) Substitution(saturated, rowVarMappings) else this
+        // The record-row bindings go with it: a type that is not a variable's value — a call's
+        // result read straight off its callee's arrow — reaches them only through this map.
+        return if (changed) Substitution(saturated, rowVarMappings, recordRowMappings) else this
     }
 
     val isEmpty: Boolean

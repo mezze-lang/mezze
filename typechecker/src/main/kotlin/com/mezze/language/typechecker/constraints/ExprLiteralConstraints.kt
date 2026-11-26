@@ -157,8 +157,12 @@ internal fun ExpressionConstraintGenerator.generateIdentifier(expr: ParsedIdenti
                     // against `{ tls, host, port }` — a type no one wrote. See
                     // [refreshRowVars]; `TypeScheme.instantiate` says the same
                     // thing about a `having` binding's variable.
+                    // A row that is the enclosing function's is that function's still: a `let`
+                    // that names its parameter does not hand out a copy of the parameter's row.
                     val type = com.mezze.language.typechecker.solving.refreshRowVars(
-                        binding.type, mutableMapOf(), includeEffects = false,
+                        binding.type,
+                        if (binding.enclosingRows.isEmpty()) mutableMapOf() else binding.enclosingRows.associateWithTo(mutableMapOf()) { it },
+                        includeEffects = false,
                     )
                     val referencedBinding = DefinitionRef.ByName(binding.sourceModule, lookupKeyString)
                     ConstraintResult(

@@ -72,6 +72,8 @@ data class TypingContext(
             val type: MezzeType,
             val sourceModule: String? = null,
             val contentHash: Hash? = null,
+            /** Record rows of [type] that are the enclosing function's: a reference shares them, where it copies any other. */
+            val enclosingRows: Set<com.mezze.language.ast.RowVar> = emptySet(),
         ) : Binding()
 
         data class Polymorphic(

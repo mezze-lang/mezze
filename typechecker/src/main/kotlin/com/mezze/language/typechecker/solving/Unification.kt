@@ -1050,6 +1050,34 @@ private fun unifyRecords(rec1: MezzeType.RecordType, rec2: MezzeType.RecordType,
                 )
             )
         }
+        // BOTH SIDES INFERRED OPEN: THE TWO ROWS ARE ONE RECORD'S REST. Left
+        // unrelated, each kept growing on its own — so a function that reads a
+        // field of its parameter and hands the parameter on, through a `let` or
+        // another function, returned a record whose row nothing tied to the
+        // argument's: `(f { r = { port = 1, host = "h" } }).host` read a fresh `'a`,
+        // and so did `.zzz`. Each row is bound to what the OTHER side names beyond
+        // it, over one shared tail, so whatever later says what either record holds
+        // says it of both.
+        //
+        // A row the program WROTE (`{ x: Int, ... }`) is not a variable to bind — it
+        // admits extra fields and carries none forward — so a written row on either
+        // side keeps the rule above.
+        val row1 = rec1.rowVar
+        val row2 = rec2.rowVar
+        if (row1 != null && row2 != null && row1 != row2 && !row1.isUserSpecified() && !row2.isUserSpecified()) {
+            val only1 = rec1.fields.filterKeys { it !in rec2.fields }
+            val only2 = rec2.fields.filterKeys { it !in rec1.fields }
+            val bound = if (only1.isEmpty() && only2.isEmpty()) {
+                mapOf(row1 to MezzeType.RecordType(fields = emptyMap(), rowVar = row2))
+            } else {
+                val tail = RowVar.fresh()
+                mapOf(
+                    row1 to MezzeType.RecordType(fields = only2, rowVar = tail),
+                    row2 to MezzeType.RecordType(fields = only1, rowVar = tail),
+                )
+            }
+            return UnificationResult.Success(payloads.substitution.compose(Substitution(recordRowMappings = bound)))
+        }
         return payloads
     }
 
