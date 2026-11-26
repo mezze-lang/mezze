@@ -32,27 +32,63 @@ class CoreOutput(
     val unused: List<Pair<String, Loc>>,
 )
 
+/** What the new core made of a module: its typed tree, or the faults it rejects it for. */
+sealed class CoreResult {
+    class Checked(val out: CoreOutput) : CoreResult()
+    class Rejected(val rejection: Rejection) : CoreResult()
+}
+
 /** Runs the new core beside or instead of the current one, as [CoreSwitch] says. */
 object CoreRun {
+    /** The module walked again to report it: what the new core rejects it for. */
+    private fun diagnose(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): Rejection {
+        var found: Rejection? = null
+        try {
+            scope {
+                val checker = Checker(input)
+                val diagnosis = Diagnosis(checker)
+                checker.diag = diagnosis
+                try {
+                    checker.check()
+                } catch (e: Diagnosed) {
+                } catch (e: TypeError) {
+                    diagnosis.outside(e)
+                } catch (e: Unsupported) {
+                    diagnosis.unworded("in a rejected program, ${e.reason}")
+                } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                    diagnosis.thrown(e)
+                }
+                found = diagnosis.rejection()
+                throw Diagnosed
+            }
+        } catch (e: Diagnosed) {
+        }
+        return found!!
+    }
+
     /** The new core's result for [input], or null when the module is the current core's: counted either way. */
-    fun tryNew(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): CoreOutput? {
+    fun tryNew(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): CoreResult? {
         val t0 = System.nanoTime()
         return try {
-            scope { Checker(input).check() }.also { CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0) }
+            CoreResult.Checked(scope { Checker(input).check() }).also { CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0) }
         } catch (e: Unsupported) {
             CoreSwitch.unsupportedNanos.addAndGet(System.nanoTime() - t0)
             CoreSwitch.fellBack(input.path, e.reason)
             null
         } catch (e: TypeError) {
-            // The program is at fault: the current core words the diagnostic.
-            CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
-            CoreSwitch.fellBack(input.path, "a rejected program (${e.kind})")
-            null
+            rejected(input, scope, t0, e.kind)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
-            CoreSwitch.fellBack(input.path, "a rejected program (a diagnostic of the shared front end)")
-            null
+            rejected(input, scope, t0, "a diagnostic of the shared front end")
         }
+    }
+
+    private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, t0: Long, kind: String): CoreResult? {
+        val rejection = diagnose(input, scope)
+        CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
+        if (rejection.unworded == null) return CoreResult.Rejected(rejection)
+        // A fault this core does not word yet: the current core reports the module.
+        CoreSwitch.fellBack(input.path, "a rejected program ($kind)")
+        return null
     }
 
     /** Both cores' trees for a module the current core accepted, compared. Nothing the new core does breaks the check. */
@@ -82,21 +118,36 @@ object CoreRun {
     }
 
     /**
-     * A module the current core rejected with [why]: the new core must not accept
-     * it — neither its inference nor what [finish] runs after it.
+     * A module the current core rejected with [old]: the new core must reject it
+     * too — by its inference, or by what [finish] runs after it — and with the
+     * same diagnostics, which [worded] makes of what its inference found.
      */
-    fun diffRejected(input: CoreInput, why: String, scope: (() -> CoreOutput) -> CoreOutput, finish: (CoreOutput) -> Boolean) {
-        val accepted = try {
-            finish(scope { Checker(input).check() })
+    fun diffRejected(
+        input: CoreInput, old: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>, scope: (() -> CoreOutput) -> CoreOutput,
+        worded: (Rejection) -> List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
+        finish: (CoreOutput) -> List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>?,
+    ) {
+        val first = old.firstOrNull()
+        val why = "${first?.code}: ${first?.message?.take(160)} @${first?.loc?.startLine}"
+        var new: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>? = null
+        var outcome: String
+        try {
+            new = finish(scope { Checker(input).check() })
+            outcome = if (new == null) "accepted" else "finish"
         } catch (e: Unsupported) {
-            false
+            outcome = "unsupported\t${e.reason}"
         } catch (e: TypeError) {
-            false
+            val rejection = try { diagnose(input, scope) } catch (x: Throwable) { CoreSwitch.crash(input.path, x); return }
+            if (rejection.unworded == null) { new = worded(rejection); outcome = "diagnosed\t${e.kind}\t${rejection.families.joinToString(",")}" }
+            else outcome = "unworded\t${e.kind}\t${rejection.unworded}\t${e.message}"
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            false
+            val rejection = try { diagnose(input, scope) } catch (x: Throwable) { CoreSwitch.crash(input.path, x); return }
+            if (rejection.unworded == null) { new = worded(rejection); outcome = "diagnosed\tthrown\t${rejection.families.joinToString(",")}" }
+            else outcome = "unworded\tthrown\t${rejection.unworded}\t${e.message}"
         } catch (e: Throwable) {
             CoreSwitch.crash(input.path, e); return
         }
-        CoreSwitch.rejectedByOld(input.path, accepted, why)
+        CoreSwitch.rejectedByOld(input.path, outcome == "accepted", why)
+        CoreSwitch.diagnostics(input.path, old, new, outcome)
     }
 }

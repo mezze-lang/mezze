@@ -766,26 +766,7 @@ class ExpressionConstraintGenerator {
     internal fun harvestCallbackEffectsWith(hasCallbackRowVar: Boolean, caughtByOp: Set<String>, argType: MezzeType): Set<String> =
         if (hasCallbackRowVar) collectClosureArgEffects(argType) - caughtByOp else emptySet()
 
-    internal fun extractArgumentName(expr: ParsedExpr): String? {
-        return when (expr) {
-            is ParsedRecordLit -> {
-                val fieldNames = expr.entries.mapNotNull { entry ->
-                    when (entry) {
-                        is ParsedRecordEntry.Field -> entry.name
-                        else -> null
-                    }
-                }
-                when {
-                    fieldNames.isEmpty() -> null
-                    fieldNames.size == 1 -> fieldNames.first()
-                    fieldNames.size <= 3 -> "{${fieldNames.joinToString(", ")}}"
-                    else -> "{${fieldNames.take(3).joinToString(", ")}, ...}"
-                }
-            }
-            is ParsedIdentifier -> expr.localName
-            else -> null
-        }
-    }
+    internal fun extractArgumentName(expr: ParsedExpr): String? = argumentNameOf(expr)
 
     private val exprConversionConfig = TypeAnnotationConverter.ConversionConfig(
         // Resolve a declared type's content hash so converted TypeApplications carry
@@ -814,4 +795,26 @@ class ExpressionConstraintGenerator {
         entries: List<Pair<String, ParsedTypeAnnotation>>,
     ): List<Pair<String, MezzeType>> =
         TypeAnnotationConverter.convertSignature(entries, exprConversionConfig)
+}
+
+/** How a call's argument is named in a diagnostic: its one field, its first few, or the name passed whole. */
+internal fun argumentNameOf(expr: ParsedExpr): String? {
+    return when (expr) {
+        is ParsedRecordLit -> {
+            val fieldNames = expr.entries.mapNotNull { entry ->
+                when (entry) {
+                    is ParsedRecordEntry.Field -> entry.name
+                    else -> null
+                }
+            }
+            when {
+                fieldNames.isEmpty() -> null
+                fieldNames.size == 1 -> fieldNames.first()
+                fieldNames.size <= 3 -> "{${fieldNames.joinToString(", ")}}"
+                else -> "{${fieldNames.take(3).joinToString(", ")}, ...}"
+            }
+        }
+        is ParsedIdentifier -> expr.localName
+        else -> null
+    }
 }

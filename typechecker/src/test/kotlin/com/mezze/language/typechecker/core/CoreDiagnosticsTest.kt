@@ -1,0 +1,249 @@
+package com.mezze.language.typechecker.core
+
+import com.mezze.language.parser.MezzeParser
+import com.mezze.language.typechecker.ModuleResolver
+import com.mezze.language.typechecker.TypeChecker
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.nio.file.Paths
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A program the new core rejects is reported by the new core: the diagnostics
+ * are the ones the current core gives — code, place, message, hints — and the
+ * current core is never asked.
+ */
+class CoreDiagnosticsTest {
+    @BeforeEach
+    fun setup() {
+        ModuleResolver.clearCache()
+        TypeChecker.clearCache()
+    }
+
+    private class Told(val errors: List<TypeChecker.TypeCheckError>, val outcome: CoreSwitch.Outcome?, val currentCoreChecked: List<String?>, val result: TypeChecker.TypeCheckResult)
+
+    private fun check(mode: CoreSwitch.Mode, code: String): Told {
+        val seen = ArrayList<CoreSwitch.Outcome>()
+        val (result, ran) = CoreSwitch.countingCurrentCore {
+            CoreSwitch.watching(mode, { seen += it }) {
+                TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
+            }
+        }
+        return Told((result as? TypeChecker.TypeCheckResult.Failure)?.errors.orEmpty(), seen.lastOrNull(), ran, result)
+    }
+
+    private fun shown(e: TypeChecker.TypeCheckError) = "${e.code} @${e.loc?.startLine}:${e.loc?.startCol}-${e.loc?.endLine}:${e.loc?.endCol} ${e.message} ${e.hints} ${e.fixHints}"
+
+    /** The new core rejects [code] with the current core's diagnostics, whose first is [first], and the current core does not check the module. */
+    private fun reportedByNew(code: String, first: String) {
+        val old = check(CoreSwitch.Mode.OLD, code)
+        setup()
+        val new = check(CoreSwitch.Mode.NEW, code)
+        assertTrue(old.errors.isNotEmpty(), "the current core rejects the program")
+        assertTrue(old.errors.first().let { "${it.code.name.substringBefore('_')}: ${it.message}" }.startsWith(first), "the current core says: ${old.errors.first().code} ${old.errors.first().message}")
+        assertNull(new.outcome?.fallback, "the module does not fall back")
+        assertEquals(true, new.outcome?.rejected, "the new core rejected the module itself")
+        // The module under test has no path; the modules it imports have theirs.
+        assertTrue(null !in new.currentCoreChecked, "the current core was not asked about the module")
+        assertEquals(old.errors.map(::shown), new.errors.map(::shown))
+    }
+
+    @Test
+    fun `an element of another type`() = reportedByNew(
+        """let xs = [1, "two", 3]""",
+        "T0201: Seq element at index 1 has type Str but seq expects Int",
+    )
+
+    @Test
+    fun `a value that is not what its annotation says`() = reportedByNew(
+        """
+        let n: Int = "five"
+        """,
+        "T0210: Type annotation mismatch for 'n': declared as Int but expression has type Str",
+    )
+
+    @Test
+    fun `a function whose body is not what its annotation returns`() = reportedByNew(
+        """
+        let size: { s: Str } -> Int = { s } -> s
+        """,
+        "T0210: Type annotation mismatch for 'size': declared as { s: Str } -> Int but expression has type { s: Str } -> Str",
+    )
+
+    @Test
+    fun `an argument of the wrong type`() = reportedByNew(
+        """
+        let add = { x: Int, y: Int } -> x
+        let n = add { x = 1, y = "two" }
+        """,
+        "T0201: Field `y` expects Int but got Str in call to `add`",
+    )
+
+    @Test
+    fun `an argument the function does not take`() = reportedByNew(
+        """
+        let add = { x: Int, y: Int } -> x
+        let n = add { x = 1, y = 2, z = 3 }
+        """,
+        "T0203: Extra field(s) 'z' in call to 'add'. Function expects fields: x, y",
+    )
+
+    @Test
+    fun `a name nothing defines, with what it may have been meant as`() = reportedByNew(
+        """
+        let total = 1
+        let n = totl
+        """,
+        "V0702: Undefined variable or function: totl. Did you mean: total",
+    )
+
+    @Test
+    fun `an interpolated value that is not a string`() = reportedByNew(
+        """
+        let n = 5
+        let s = "n is ${'$'}(n)"
+        """,
+        "T0201: String interpolation requires String type, but expression has type Int",
+    )
+
+    @Test
+    fun `branches of different types`() = reportedByNew(
+        """
+        let pick = { b: Bool } -> if b then 1 else "one"
+        """,
+        "T0201: Type mismatch",
+    )
+
+    @Test
+    fun `a local annotation its value does not meet`() = reportedByNew(
+        """
+        let f = {} -> do
+          let n: Int = "five"
+          n
+        """,
+        "T0201: Type annotation mismatch for 'let binding in do block': declared as Int but expression has type Str",
+    )
+
+    @Test
+    fun `an operator no impl is for, in a module with another fault`() = reportedByNew(
+        """
+        let a: Int = "x"
+        let n = 1 + "two"
+        """,
+        "T0210: Type annotation mismatch for 'a'",
+    )
+
+    @Test
+    fun `an operator's result used as another type is reported at the operator`() = reportedByNew(
+        """
+        let s: Str = 1 + 2
+        """,
+        "T0201: Type mismatch for associated type 'out': expected Int but got Str",
+    )
+
+    @Test
+    fun `a field given twice, a parameter named twice`() {
+        reportedByNew("""let r = { a = 1, a = 2 }""", "T0304: Duplicate field 'a' in record literal.")
+        setup()
+        reportedByNew("""let f = { x, x } -> x""", "T0305: Duplicate parameter 'x' in lambda.")
+    }
+
+    @Test
+    fun `a record update that adds a field`() = reportedByNew(
+        """
+        let p = { x = 1, y = 2 }
+        let q = { ...p, z = 3 }
+        """,
+        "T0203: Cannot add new field 'z' to record type.",
+    )
+
+    @Test
+    fun `alternatives that bind different names`() = reportedByNew(
+        """
+        type T = | A { n: Int }, B { m: Int } |
+        let f = { t: T } -> match t is
+          A { n } | B { m } -> 1
+        """,
+        "V0605: Or-pattern alternatives must bind the same variables.",
+    )
+
+    @Test
+    fun `a record literal that does not have its annotation's fields`() = reportedByNew(
+        """
+        type Person = { name: Str, age: Int }
+        let p: Person = { name = "a" }
+        """,
+        "T0202: Type annotation mismatch: record is missing field(s) age",
+    )
+
+    @Test
+    fun `a match that leaves cases out is rejected by the validators, with nothing for the current core to do`() = reportedByNew(
+        """
+        type Color = | Red, Green, Blue |
+        let name = { c: Color } -> match c is
+          Red -> "red"
+        """,
+        "V0601: ",
+    )
+
+    @Test
+    fun `every fault of a module is reported, each declaration after a faulty one still checked`() {
+        val code = """
+            let a: Int = "x"
+            let b = [1, "y"]
+            let c = a
+            let d: Str = 5
+        """
+        reportedByNew(code, "T0210: Type annotation mismatch for 'a'")
+        setup()
+        assertEquals(3, check(CoreSwitch.Mode.NEW, code).errors.size, "three declarations are at fault, and `c` — which only uses one of them — is not")
+    }
+
+    @Test
+    fun `a rejected module still has the tree of what did check`() {
+        val new = check(
+            CoreSwitch.Mode.NEW,
+            """
+            let good = { x: Int } -> x
+            let broken: { x: Int } -> Str = { x } -> x
+            """,
+        )
+        assertEquals(true, new.outcome?.rejected)
+        val typed = (new.result as TypeChecker.TypeCheckResult.Failure).typedModule
+        assertNotNull(typed, "an editor reads types off it")
+        assertTrue(typed.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().any { it.name == "good" })
+    }
+
+    private fun faults(n: Int): String = buildString {
+        for (k in 0 until n) append("let a$k: Int = \"x\"\nlet b$k = [1, \"y\", a$k]\n")
+    }
+
+    @Test
+    fun `reporting a module takes time that grows with its faults, not with their square`() {
+        fun time(n: Int): Long = (1..3).minOf {
+            setup()
+            val t0 = System.nanoTime()
+            val told = check(CoreSwitch.Mode.NEW, faults(n))
+            val t = System.nanoTime() - t0
+            assertEquals(true, told.outcome?.rejected)
+            assertEquals(2 * n, told.errors.size)
+            t
+        }
+        time(125)
+        val small = time(250)
+        val large = time(2000)
+        assertTrue(large < small * 24, "500 faults took ${small / 1_000_000} ms, 4000 took ${large / 1_000_000} ms")
+        println("CORE-DIAG-SCALING 500 faults ${small / 1_000_000} ms, 4000 faults ${large / 1_000_000} ms")
+    }
+
+    @Test
+    fun `a fault this core has no wording for yet is the current core's to report`() {
+        val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope {}""")
+        assertTrue(new.errors.isNotEmpty())
+        assertEquals(false, new.outcome?.rejected, "the current core reported it")
+        assertTrue(null in new.currentCoreChecked)
+    }
+}

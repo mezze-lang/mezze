@@ -99,21 +99,7 @@ internal fun ExpressionConstraintGenerator.generateMatch(expr: ParsedMatch, cont
 
             val orPatternBindings = orPatternResult.bindings.keys
             if (orPatternBindings != firstPatternBindings) {
-                val missingInOr = firstPatternBindings - orPatternBindings
-                val extraInOr = orPatternBindings - firstPatternBindings
-                val errorParts = mutableListOf<String>()
-                if (missingInOr.isNotEmpty()) {
-                    errorParts.add("missing bindings: ${missingInOr.joinToString()}")
-                }
-                if (extraInOr.isNotEmpty()) {
-                    errorParts.add("extra bindings: ${extraInOr.joinToString()}")
-                }
-                throw TypeCheckError(
-                    "Or-pattern alternatives must bind the same variables. ${errorParts.joinToString("; ")}",
-                    expr.loc,
-                    code = ErrorCode.V0605_OR_PATTERN_BINDS_DIFFERENT_VARS,
-                    hints = listOf("all alternatives in an or-pattern must bind the same variables"),
-                )
+                throw com.mezze.language.typechecker.printing.Faults.orPatternBindings(expr, firstPatternBindings, orPatternBindings)
             }
 
             for ((varName, varType) in orPatternResult.bindings) {

@@ -807,7 +807,7 @@ class AbilityChecker internal constructor(
                     }
                     is UnificationResult.Failure -> {
                         return ConstraintSolver.ConstraintResult.Failure(
-                            "Type mismatch for associated type '$assocTypeName': expected ${prettyPrintType(concreteType)} but got ${prettyPrintType(resolvedTypeVar)}",
+                            com.mezze.language.typechecker.printing.Faults.associatedType(assocTypeName, concreteType, resolvedTypeVar),
                             code = unifyResult.code,
                         )
                     }

@@ -1,0 +1,418 @@
+package com.mezze.language.typechecker.core
+
+import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.MezzeType.*
+import com.mezze.language.ast.ModulePath
+import com.mezze.language.ast.RowVar
+import com.mezze.language.ast.TypeVar
+import com.mezze.language.ast.holdsTypeVar
+import com.mezze.language.parsedast.*
+import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.typechecker.TypeChecker
+import com.mezze.language.typechecker.constraints.Constraint
+import com.mezze.language.typechecker.constraints.ConstraintResult
+import com.mezze.language.typechecker.constraints.ErrorContext
+import com.mezze.language.typechecker.phase.classifyConstraintError
+import com.mezze.language.typechecker.printing.ErrorMessageBuilder
+import com.mezze.language.typechecker.solving.ConstraintSolver
+import com.mezze.language.typechecker.solving.UnificationResult
+
+/**
+ * Where two types are made equal and why: what a mismatch there is reported
+ * with. [flip] says the types reach the unifier the other way round from how
+ * the diagnostic reads them — value first, then what was asked of it.
+ */
+internal class Site(
+    val loc: Loc?,
+    val context: String?,
+    val errorContext: ErrorContext? = null,
+    val flip: Boolean = false,
+    /** The two types the diagnostic shows, where they are more than the two being unified. */
+    val left: MezzeType? = null,
+    val right: MezzeType? = null,
+)
+
+/** What a rejected module is reported with, in the order its diagnostics are listed. */
+class Rejection(
+    /** Faults that end the typing of their declaration. */
+    val typing: List<TypeChecker.TypeCheckError>,
+    /** Types that do not meet, each where it was found; the rest of the declaration was typed on. */
+    val solving: List<TypeChecker.TypeCheckError>,
+    /** Names nothing defines: worded where the module's imports are known. */
+    val undefined: List<ConstraintResult.UndefinedVariable>,
+    /** Every top-level name of the module: what an undefined name may have been meant as. */
+    val peers: List<String>,
+    /** Faults found once every declaration is typed. */
+    val after: List<TypeChecker.TypeCheckError>,
+    /** A fault this core has no wording for yet: the current core reports the module. */
+    val unworded: String?,
+    /** The module's tree as far as it could be built: what an editor reads types off while the module does not check. */
+    val partial: com.mezze.language.typedast.TypedModule? = null,
+    /** The kinds of place its faults were found at: what a comparison of the two cores' diagnostics is counted by. */
+    val families: Set<String> = emptySet(),
+)
+
+/** Thrown out of a diagnosing check once every declaration is walked: what was found is the [Diagnosis]'s. */
+internal object Diagnosed : RuntimeException(null, null, false, false) {
+    private fun readResolve(): Any = Diagnosed
+}
+
+/**
+ * A second walk over a module the first walk rejected, made to report it. The
+ * first walk stops at the first fault and keeps nothing a diagnostic needs;
+ * this one notes every binding so that a unification that fails is taken back
+ * whole, carries on past each fault as the current core does, and words what
+ * it finds with the functions the current core words its own with.
+ */
+internal class Diagnosis(private val c: Checker) {
+    private val s get() = c.s
+
+    private class Entry(val group: Int, val rank: Int, val seq: Int, val error: TypeChecker.TypeCheckError)
+
+    private val typing = ArrayList<Entry>()
+    private val solving = ArrayList<Entry>()
+    private val undefined = ArrayList<ConstraintResult.UndefinedVariable>()
+    private val after = ArrayList<TypeChecker.TypeCheckError>()
+    private var unworded: String? = null
+    private var seq = 0
+
+    /** The group being typed, as a count of groups; and whether it is one of `let`s — an impl's or a performer's faults are worded as its own. */
+    var group = 0
+    private var inLets = true
+
+    var partial: com.mezze.language.typedast.TypedModule? = null
+
+    fun rejection(): Rejection = Rejection(
+        typing.map { it.error },
+        solving.sortedWith(compareBy<Entry> { it.group }.thenBy { it.rank }.thenBy { it.seq }).map { it.error },
+        undefined, c.tops.keys.filterNot { it.startsWith("_") },
+        after,
+        // A fault only the first walk meets — one found once inference is over — is not worded by this one.
+        unworded ?: if (typing.isEmpty() && solving.isEmpty() && undefined.isEmpty() && after.isEmpty()) "a fault the second walk does not come to" else null,
+        partial, families,
+    )
+
+    private val families = LinkedHashSet<String>()
+
+    /** Kinds of place whose wording is not the current core's yet: a module with a fault at one is left to it. */
+    private fun family(name: String) {
+        families += name
+        if (name in UNSETTLED) unworded("a fault at a place not worded yet ($name)")
+        // The current core words a fault in an impl's or a performer's operation as that operation's.
+        if (!inLets && name != "thrown") unworded("a fault in an operation ($name)")
+    }
+
+    fun unworded(why: String) { if (unworded == null) unworded = why }
+
+    // ---- types as a diagnostic shows them ---------------------------------------
+
+    private val shownVars = HashMap<Int, VarType>()
+    private val shownRows = HashMap<RowVar, RowVar>()
+
+    /**
+     * [t] as the printers read it: bound variables replaced, each unbound one a
+     * variable of its own, and a row inference made written as one the printers
+     * close — unless the program wrote it open.
+     */
+    fun shown(t: MezzeType): MezzeType = show(s.resolve(t))
+
+    private fun row(r: RowVar?): RowVar? {
+        if (r == null || !s.isMeta(r)) return r
+        return shownRows.getOrPut(r) { if (s.rowIsInferred(r)) RowVar.fresh() else RowVar.userOpen() }
+    }
+
+    private fun show(x: MezzeType): MezzeType = when (x) {
+        IntType, FloatType, StringType, FracType, CharType, BytesType -> x
+        is VarType -> if (x.variable.id < 0) shownVars.getOrPut(x.variable.id) { VarType(TypeVar.fresh()) } else x
+        is RecordType -> RecordType(x.fields.mapValues { show(it.value) }, row(x.rowVar), x.identity, x.typeArgs.map(::show))
+        is VariantType -> VariantType(x.constructors.mapValues { it.value?.let(::show) }, row(x.rowVar), x.typeArgs.map(::show), x.identity, x.ascriptionWall)
+        is NewtypeType -> x.copy(wrappedType = show(x.wrappedType))
+        is TypeApplication -> TypeApplication(x.constructor, x.args.map(::show), x.identity)
+        is FunctionType -> FunctionType(show(x.paramType), show(x.returnType), x.effects?.let { showRow(it) }, x.abilityConstraints.map { k ->
+            k.copy(typeArgs = k.typeArgs.map(::show), associatedTypeBindings = k.associatedTypeBindings.mapValues { show(it.value) })
+        })
+        is EffectRow -> showRow(x) ?: EffectRow(emptySet())
+    }
+
+    /** A function's row as it is written: none when it is closed and empty and nothing marks it. */
+    private fun showRow(e: EffectRow): EffectRow? {
+        val r = s.effects(e)
+        val tail = r.rowVar?.let { if (s.isMeta(it)) (if (s.rowIsInferred(it)) null else shownRows.getOrPut(it) { RowVar.userOpen() }) else it }
+        if (r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null && !r.performed && !e.declaredOnCallback) return null
+        return r.copy(
+            effectInstances = r.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { show(it.value) }) },
+            rowVar = tail,
+        )
+    }
+
+    // ---- unification ------------------------------------------------------------
+
+    /** [a] and [b] made equal; where they cannot be, nothing of the attempt is kept and the fault is noted at [site]. */
+    fun unify(a: MezzeType, b: MezzeType, site: Site) {
+        val mark = s.mark()
+        val woken = s.wokenCount
+        try { s.unify(a, b) } catch (x: TypeError) { s.rollback(mark, woken); mismatch(a, b, site, x) }
+    }
+
+    fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError) {
+        if (x.kind == "mismatch" && throughGiven(a, b)) return
+        val left = shown(site.left ?: if (site.flip) b else a)
+        val right = shown(site.right ?: if (site.flip) a else b)
+        val constraint = Constraint.Equality(left, right, site.context, site.loc, errorContext = site.errorContext)
+        // The current core's unifier says what about the two types differs: the wording is its own.
+        val failure = com.mezze.language.typechecker.solving.unify(left, right, c.registry) as? UnificationResult.Failure
+        if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none"); return }
+        family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
+        val message = ErrorMessageBuilder.generateBetterErrorMessage(constraint, failure)
+        solving += Entry(group, 0, seq++, classifyConstraintError(ConstraintSolver.ConstraintError(message, constraint, failure.code, site.context)))
+    }
+
+    // ---- abilities --------------------------------------------------------------
+
+    init {
+        c.abilities.decided = ::decided
+        c.abilities.unmet = ::unmet
+    }
+
+    /** An associated type an impl gave, and the variable that stood for it: the current core settles these after every equality. */
+    private class Given(val o: Obligation, val name: String, val v: VarType, val type: MezzeType)
+
+    private val given = HashMap<Int, Given>()
+
+    private fun decided(o: Obligation, name: String, v: MezzeType, type: MezzeType) {
+        val head = s.prune(v)
+        if (head is VarType && s.isUnbound(head)) { s.unify(head, type); given[head.variable.id] = Given(o, name, head, type); return }
+        // How the result is used has decided it already.
+        val mark = s.mark()
+        val woken = s.wokenCount
+        try { s.unify(v, type) } catch (x: TypeError) { s.rollback(mark, woken); associated(o, name, type, v) }
+    }
+
+    private fun associated(o: Obligation, name: String, expected: MezzeType, got: MezzeType) {
+        family("AssociatedType")
+        val e = shown(expected)
+        val g = shown(got)
+        val code = (com.mezze.language.typechecker.solving.unify(g, e, c.registry) as? UnificationResult.Failure)?.code ?: ErrorCode.T0201_TYPE_MISMATCH
+        solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = com.mezze.language.typechecker.printing.Faults.associatedType(name, e, g), loc = o.site, code = code,
+        ))
+    }
+
+    /** Every variable an impl decided that [t] reaches, through what each variable on the way was bound to. */
+    private fun reach(t: MezzeType, into: LinkedHashMap<Int, Given>, seen: HashSet<Int>) {
+        when (t) {
+            IntType, FloatType, StringType, FracType, CharType, BytesType, is EffectRow -> Unit
+            is VarType -> if (t.variable.id < 0 && seen.add(t.variable.id)) {
+                given[t.variable.id]?.let { into[t.variable.id] = it }
+                s.link(t)?.let { reach(it, into, seen) }
+            }
+            is RecordType -> for (x in t.fields.values) reach(x, into, seen)
+            is VariantType -> { for (x in t.constructors.values) if (x != null) reach(x, into, seen); for (x in t.typeArgs) reach(x, into, seen) }
+            is NewtypeType -> reach(t.wrappedType, into, seen)
+            is TypeApplication -> for (x in t.args) reach(x, into, seen)
+            is FunctionType -> { reach(t.paramType, into, seen); reach(t.returnType, into, seen) }
+        }
+    }
+
+    /**
+     * Two types that differ only by what impls decided: the current core makes
+     * the types equal first and finds each impl's associated type at odds with
+     * its use afterwards, so that is what is reported — at the use of the ability.
+     */
+    private fun throughGiven(a: MezzeType, b: MezzeType): Boolean {
+        if (given.isEmpty()) return false
+        val found = LinkedHashMap<Int, Given>()
+        val seen = HashSet<Int>()
+        reach(a, found, seen); reach(b, found, seen)
+        if (found.isEmpty()) return false
+        for (g in found.values) s.unbind(g.v)
+        val mark = s.mark()
+        val woken = s.wokenCount
+        val met = try { s.unify(a, b); true } catch (x: TypeError) { false }
+        if (!met) {
+            s.rollback(mark, woken)
+            for (g in found.values) s.unify(g.v, g.type)
+            return false
+        }
+        var reported = false
+        for (g in found.values) {
+            val m = s.mark()
+            val w = s.wokenCount
+            try { s.unify(g.v, g.type) } catch (x: TypeError) {
+                s.rollback(m, w)
+                given.remove(g.v.variable.id)
+                associated(g.o, g.name, g.type, g.v)
+                reported = true
+            }
+        }
+        if (!reported) unworded("types that differ until what impls decided is set aside")
+        return true
+    }
+
+    /**
+     * A use of an ability no impl fits: whether that is a fault, and its wording,
+     * are the current core's ability checker's — asked the one question.
+     */
+    private fun unmet(o: Obligation): Boolean {
+        val args = o.args.map { shown(it) }
+        if (args.none { it is FunctionType } && args.any { it.holdsTypeVar() }) return false
+        val vars = args.map { TypeVar.fresh() }
+        val asked = ArrayList<Constraint>()
+        for (i in args.indices) asked += Constraint.Equality(VarType(vars[i]), args[i], loc = o.site)
+        asked += Constraint.AbilityRequired(vars[0], o.ability.name, o.ability.hash, vars.drop(1).map { VarType(it) }, context = "Method call", loc = o.site)
+        val result = ConstraintSolver(c.context, c.registry).solve(asked)
+        val errors = (result as? ConstraintSolver.SolveResult.Failure)?.errors ?: return false
+        // Nothing but the ability unmet: a use it settles late is reported with no constraint of its own.
+        if (errors.isEmpty() || errors.any { it.constraint !is Constraint.AbilityRequired && it.code != ErrorCode.V0402_ABILITY_NOT_SATISFIED }) return false
+        family("Ability")
+        for (e in errors) solving += Entry(group, 3, seq++, classifyConstraintError(e))
+        return true
+    }
+
+    /** A declaration's value against what its annotation writes, by shape alone: the current core looks before it solves. */
+    fun annotation(d: ParsedLetDecl, written: MezzeType, inferred: MezzeType) {
+        val a = d.typeAnnotation ?: return
+        com.mezze.language.typechecker.constraints.AnnotationValidator(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
+    }
+
+    // ---- walking ----------------------------------------------------------------
+
+    /** [e] typed; a fault that ends only this expression is noted, and the expression stands for a value of any type. */
+    fun infer(e: ParsedExpr, env: Checker.Env, expected: MezzeType?): D {
+        val outer = current
+        current = e
+        try {
+            return c.inferNode(e, env, expected)
+        } catch (x: TypeError) {
+            if (x.node == null) x.node = e
+            if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && inLets) {
+                family("undefined")
+                val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
+                undefined += ConstraintResult.UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
+                return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true }
+            }
+            throw x
+        } finally {
+            current = outer
+        }
+    }
+
+    /** The innermost expression being typed. */
+    var current: ParsedExpr? = null
+        private set
+
+    /** A fresh variable as a diagnostic shows one. */
+    fun unknown(): MezzeType = VarType(TypeVar.fresh())
+
+    /** One group typed; a fault that ends it is noted, and its bindings stand for values of any type from then on. */
+    fun group(members: List<ParsedDecl>, type: () -> Unit) {
+        group++
+        inLets = members.all { it is ParsedLetDecl }
+        val level = s.level
+        val opened = c.abilities.open.size
+        val solved = solving.size
+        val named = undefined.size
+        try {
+            type()
+            return
+        } catch (x: TypeError) {
+            raised(x, members.firstOrNull())
+        } catch (x: com.mezze.language.typechecker.TypeCheckError) {
+            thrown(x, members.firstOrNull())
+        }
+        // The current core stops typing a declaration at such a fault: what it would have gone on to find there is not reported.
+        while (solving.size > solved) solving.removeAt(solving.size - 1)
+        while (undefined.size > named) undefined.removeAt(undefined.size - 1)
+        s.level = level
+        while (c.abilities.open.size > opened) c.abilities.open.removeAt(c.abilities.open.size - 1)
+        c.abandon(members)
+    }
+
+    /** A fault met outside any group: before the first, or in the module's own expression. */
+    fun outside(x: TypeError) { inLets = true; raised(x, null) }
+
+    /** A diagnostic thrown as one already: it is its declaration's, placed there when it names no place of its own. */
+    fun thrown(x: com.mezze.language.typechecker.TypeCheckError, decl: ParsedDecl? = null) {
+        family("thrown")
+        for (e in x.all()) typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
+            phase = "Type Checking", message = e.message, loc = e.loc ?: decl?.loc, errorType = e.errorType, metadata = e.metadata,
+            code = e.code, hints = e.hints, fixHints = e.fixHints,
+        ))
+    }
+
+    /** A fault that ended a declaration's typing: worded by its raise site, where that knows how. */
+    private fun raised(x: TypeError, decl: ParsedDecl?) {
+        val worded = x.worded
+        if (worded == null || !inLets) { unworded(x.kind); return }
+        thrown(worded(), decl)
+        family(x.kind)
+    }
+}
+
+// ---- where types meet, as the current core's generator names each place --------
+
+internal fun interpolated(e: ParsedStringLit, p: ParsedStringPart.Interpolation): Site {
+    val index = e.parts.filterIsInstance<ParsedStringPart.Interpolation>().indexOfFirst { it === p }
+    return Site(p.expr.loc, "String interpolation requires String type", ErrorContext.StringInterpolation(index))
+}
+
+internal fun element(e: ParsedSeqLit, el: ParsedSeqElement): Site {
+    val index = e.elements.indexOfFirst { it === el }
+    return when (el) {
+        is ParsedSeqElement.Regular -> Site(el.expr.loc, "Seq elements join into one element type", ErrorContext.SeqElement(index))
+        is ParsedSeqElement.Spread -> Site(el.expr.loc, "Spread element must be a seq", ErrorContext.SeqElement(index))
+    }
+}
+
+/** A call's argument against the function's parameters: by the whole function where it performs nothing, as the current core relates them. */
+internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType): Site {
+    val name = (e.function as? ParsedIdentifier)?.localName
+    val context = ErrorContext.FunctionArgument(name, com.mezze.language.typechecker.constraints.argumentNameOf(e.arguments), 0)
+    val ft = s.prune(fn)
+    val row = (ft as? FunctionType)?.effects
+    if (ft is FunctionType && row != null && (row.effects.isNotEmpty() || row.effectInstances.isNotEmpty() || row.rowVar != null || row.performed)) {
+        return Site(e.loc, "Function application argument", context, left = arg, right = ft.paramType)
+    }
+    val result = if (ft is FunctionType && !s.mentionsMeta(ft.returnType) && !s.resolve(ft.returnType).holdsTypeVar()) ft.returnType else diag!!.unknown()
+    val calleeRow = if (ft is FunctionType) null else EffectRow(emptySet(), rowVar = RowVar.userOpen())
+    return Site(e.loc, "Function application", context, left = FunctionType(arg, result, calleeRow), right = fn)
+}
+
+/** The branches of an `if` or a `match`, each against what the others gave. */
+internal fun arms(e: ParsedExpr): Site = Site(e.loc, "Match case must have same type as other cases", flip = true)
+
+internal fun guarded(g: ParsedExpr): Site = Site(
+    g.loc, "Match guard must be Bool",
+    right = VariantType(linkedMapOf(com.mezze.language.ast.BuiltinTypes.TRUE to null, com.mezze.language.ast.BuiltinTypes.FALSE to null)),
+)
+
+/** A pattern against what it is matched with, placed at the `match` it belongs to. */
+internal fun Checker.matched(p: ParsedPattern, context: String): Site = Site(diag?.current?.loc ?: p.loc, context)
+
+/** A value against its declaration's annotation: as the current core has it, the value's type carries the constraints the annotation writes. */
+internal fun Checker.annotated(d: ParsedLetDecl, inferred: MezzeType, written: MezzeType): Site {
+    val value = s.prune(inferred)
+    val left = if (value is FunctionType && written is FunctionType && written.abilityConstraints.isNotEmpty()) value.copy(abilityConstraints = written.abilityConstraints) else null
+    return Site(d.value.loc, "Type annotation on ${d.variableName}", ErrorContext.TypeAnnotation(bindingName = d.variableName), left = left)
+}
+
+/** [a] and [b] made equal, as [Store.unify] does; a diagnosis notes where and why, should they not be. */
+internal inline fun Checker.meet(a: MezzeType, b: MezzeType, site: () -> Site) {
+    val d = diag
+    if (d == null) s.unify(a, b) else d.unify(a, b, site())
+}
+
+/** [body] run; a diagnosis takes back what it bound should it fail, and notes [a] against [b] at [site]. */
+internal inline fun Checker.trying(a: MezzeType, b: MezzeType, site: () -> Site, body: () -> Unit) {
+    val d = diag
+    if (d == null) { body(); return }
+    val mark = s.mark()
+    val woken = s.wokenCount
+    try { body() } catch (x: TypeError) { s.rollback(mark, woken); d.mismatch(a, b, site(), x) }
+}
+
+/** Kinds of place where this core's diagnostics are not yet the current core's: see [Diagnosis.family]. */
+private val UNSETTLED: Set<String> = System.getenv("MEZZE_CORE_UNSETTLED")?.split(',')?.toSet() ?: setOf(
+    // A literal against a declared variant is a fault the current core finds by looking, with a message of its own.
+    "Literal pattern must match scrutinee type", "String interpolation pattern requires String type",
+)

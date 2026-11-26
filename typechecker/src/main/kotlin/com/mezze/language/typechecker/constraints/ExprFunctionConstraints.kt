@@ -431,12 +431,7 @@ internal fun ExpressionConstraintGenerator.generateLambda(expr: ParsedLambda, co
     val seenParams = HashSet<String>()
     for (name in paramNames) {
         if (!seenParams.add(name)) {
-            throw TypeCheckError(
-                message = "Duplicate parameter '$name' in lambda. Each parameter must have a distinct name.",
-                loc = expr.loc,
-                errorType = ErrorType.TYPE_MISMATCH,
-                code = ErrorCode.T0305_DUPLICATE_LAMBDA_PARAM,
-            )
+            throw com.mezze.language.typechecker.printing.Faults.duplicateParam(expr, name)
         }
     }
 
@@ -1063,17 +1058,7 @@ internal fun ExpressionConstraintGenerator.generateFunctionCall(expr: ParsedFunc
             val extraFields = providedFields - expectedFields
 
             if (extraFields.isNotEmpty() && funcParamType.rowVar == null) {
-                val functionName = when (expr.function) {
-                    is ParsedIdentifier -> (expr.function as ParsedIdentifier).localName
-                    else -> "function"
-                }
-                throw TypeCheckError(
-                    message = "Extra field(s) '${extraFields.joinToString(", ")}' in call to '$functionName'. " +
-                            "Function expects fields: ${expectedFields.sorted().joinToString(", ")}",
-                    loc = expr.loc,
-                    errorType = ErrorType.TYPE_MISMATCH,
-                    code = ErrorCode.T0203_RECORD_EXTRA_FIELDS,
-                )
+                throw com.mezze.language.typechecker.printing.Faults.extraCallFields(expr, extraFields, expectedFields)
             }
 
             if (missingFields.isNotEmpty()) {

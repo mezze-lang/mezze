@@ -11,6 +11,7 @@ import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.constraints.constraintConversionConfigFor
+import com.mezze.language.typechecker.printing.Faults
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typechecker.util.pickByReceiverHash
@@ -29,6 +30,8 @@ class Top(val decl: ParsedLetDecl) {
     lateinit var scheme: MezzeType
     lateinit var draft: D
     val unused = ArrayList<Pair<String, Loc>>()
+    val typed: Boolean get() = ::type.isInitialized
+    val drafted: Boolean get() = ::draft.isInitialized
 }
 
 /** A binding as its own value sees it while that value is typed: what a recursive use gets. */
@@ -47,6 +50,9 @@ class Checker(internal val input: CoreInput) {
     internal val s = Store(registry)
     internal val config = constraintConversionConfigFor(registry)
     internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
+
+    /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
+    internal var diag: Diagnosis? = null
 
     internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null) {
         /** A parameter nothing said the type of: the current core's generator has only a type variable for it, whatever its uses decide. */
@@ -185,7 +191,7 @@ class Checker(internal val input: CoreInput) {
         }
         eqHashPaired(module.decls)
         val order = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/groups") { groups(lets) }
-        com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in order) inferGroup(group) }
+        com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in order) { val d = diag; if (d == null) inferGroup(group) else d.group(group) { inferGroup(group) } } }
         var top: D? = null
         expression?.let { e ->
             annotationVars = HashMap()
@@ -197,6 +203,7 @@ class Checker(internal val input: CoreInput) {
         }
 
         s.drain()
+        diag?.let { it.partial = partial(top); throw Diagnosed }
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
         // The current core gives a native one type for the module: two declarations whose own variables meet it are made to share them.
         for (uses in nativeUses.values) if (uses.size > 1) {
@@ -268,7 +275,9 @@ class Checker(internal val input: CoreInput) {
             ambient = null
             unused = t.unused
             val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
-            if (t.annotated) t.type = checkAgainst(draft.ty, t.type, com.mezze.language.typechecker.constraints.bodyContainsNativeCall(t.decl.value)) else t.type = settle(t.self!!, draft.ty)
+            if (t.annotated) diag?.annotation(t.decl, t.type, draft.ty)
+            if (t.annotated) trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, com.mezze.language.typechecker.constraints.bodyContainsNativeCall(t.decl.value)) }
+            else t.type = settle(t.self!!, draft.ty)
             s.drain()
             t.draft = draft
         }
@@ -284,6 +293,23 @@ class Checker(internal val input: CoreInput) {
             } else t.scheme = t.type
             t.done = true
         }
+    }
+
+    /** A group whose typing a fault ended: what it left half-done is dropped, and each of its bindings stands for a value of any type. */
+    internal fun abandon(group: List<ParsedDecl>) {
+        lambdas = 0; letValues = 0; ambient = null; tail = false; inResult = true; performing = null
+        abilities.givens = emptyList(); abilities.strict = false
+        for (d in group) if (d is ParsedLetDecl) tops[d.variableName]?.let { t ->
+            if (!t.done) { if (!t.annotated || !t.typed) t.type = s.fresh(); t.scheme = t.type; t.done = true }
+        }
+    }
+
+    /** A rejected module's tree as far as it has one: each declaration typed to its end as it is, the others a reference to themselves. */
+    internal fun partial(top: D?): TypedModule? = try {
+        for (t in tops.values) if (!t.drafted) t.draft = DVar(t.name, null, t.decl.value.loc, t.type)
+        Resolve(input, s, tops, emptyList(), top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf).module().typed
+    } catch (e: Exception) {
+        null
     }
 
     private val selfRows = HashSet<RowVar>()
@@ -621,7 +647,9 @@ class Checker(internal val input: CoreInput) {
 
     // ---- expressions -----------------------------------------------------------
 
-    internal fun infer(e: ParsedExpr, env: Env, expected: MezzeType?): D = when (e) {
+    internal fun infer(e: ParsedExpr, env: Env, expected: MezzeType?): D = diag?.infer(e, env, expected) ?: inferNode(e, env, expected)
+
+    internal fun inferNode(e: ParsedExpr, env: Env, expected: MezzeType?): D = when (e) {
         is ParsedIntLit -> DLit(TypedIntLit(e.value, IntType, e.loc))
         is ParsedFloatLit -> DLit(TypedFloatLit(e.value, FloatType, e.loc))
         is ParsedFracLit -> DLit(TypedFracLit(e.numerator, e.denominator, FracType, e.loc))
@@ -633,7 +661,7 @@ class Checker(internal val input: CoreInput) {
             val parts = e.parts.map { p ->
                 when (p) {
                     is ParsedStringPart.Literal -> p.value
-                    is ParsedStringPart.Interpolation -> infer(p.expr, env, StringType).also { s.unify(it.ty, StringType); s.drain() }
+                    is ParsedStringPart.Interpolation -> infer(p.expr, env, StringType).also { meet(it.ty, StringType) { interpolated(e, p) }; s.drain() }
                 }
             }
             tail = wasTail
@@ -655,7 +683,7 @@ class Checker(internal val input: CoreInput) {
             val t = infer(e.thenBranch, env, expected)
             tail = wasTail
             val f = infer(e.elseBranch, env, expected)
-            joined { s.unify(t.ty, f.ty) }
+            joined { meet(t.ty, f.ty) { arms(e) } }
             s.drain()
             DIf(c, t, f, e.loc, t.ty).also { it.open = t.open }
         }
@@ -668,8 +696,8 @@ class Checker(internal val input: CoreInput) {
             val seq = BuiltinTypes.seqApp(elem)
             val elements = e.elements.map { el ->
                 when (el) {
-                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { s.unify(it.second.ty, elem) }
-                    is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { s.unify(it.second.ty, seq) }
+                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { meet(it.second.ty, elem) { element(e, el) } }
+                    is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { meet(it.second.ty, seq) { element(e, el) } }
                 }
             }
             s.drain()
@@ -687,7 +715,7 @@ class Checker(internal val input: CoreInput) {
             tail = false
             val value = infer(e.value, env, fn.paramType)
             tail = wasTail
-            s.unify(value.ty, fn.paramType)
+            meet(value.ty, fn.paramType) { Site(e.loc, "Newtype construction ${e.typeName}.(...)") }
             s.drain()
             DNewtype(value, e.loc, fn.returnType)
         }
@@ -831,7 +859,7 @@ class Checker(internal val input: CoreInput) {
             val local = Local(p.solved, false)
             local.bare = untyped && expFields?.get(p.name) == null
             local.depth = lambdas + 1
-            if (scope.put(p.name, local) != null) throw TypeError("duplicate", "a parameter named twice")
+            if (scope.put(p.name, local) != null) throw TypeError("duplicate", "a parameter named twice").worded { Faults.duplicateParam(e, p.name) }
             fields[p.name] = p.solved
         }
         val outer = ambient
@@ -920,19 +948,19 @@ class Checker(internal val input: CoreInput) {
         if (ft is FunctionType && param is RecordType && at is RecordType) {
             val p = s.record(param)
             val a = s.record(at)
-            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take")
+            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
-            s.unify(param, at)
+            meet(param, at) { called(e, fn.ty, arg.ty) }
             uncarried(ft, p)
             include(ft.effects)
             ret = ft.returnType
         } else {
-            if (ft is FunctionType) { s.unify(ft.paramType, at); include(ft.effects); ret = ft.returnType }
+            if (ft is FunctionType) { meet(ft.paramType, at) { called(e, fn.ty, arg.ty) }; include(ft.effects); ret = ft.returnType }
             else {
                 // A function not known yet performs what its row will say: a row of its own.
                 ret = s.fresh()
                 val row = if (ambient != null && (fn as? DVar)?.native != true) EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT)) else null
-                s.unify(ft, FunctionType(at, ret, row))
+                meet(ft, FunctionType(at, ret, row)) { called(e, fn.ty, arg.ty) }
                 include(row)
             }
         }
@@ -979,6 +1007,7 @@ class Checker(internal val input: CoreInput) {
 
     private fun binary(e: ParsedBinaryOp, env: Env): D {
         val op = e.op.resolved ?: throw Unsupported("an unknown operator")
+        if (diag != null) com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol)
         val wasTail = tail
         tail = false
         try {
@@ -1045,8 +1074,16 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
-    private fun passReceiver(fn: FunctionType, recvType: MezzeType, at: RecordType) {
+    private fun passReceiver(fn: FunctionType, recvType: MezzeType, at: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
         val p = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("a method whose parameters are not a record")
+        // A diagnosis says which did not fit: the receiver, or the arguments.
+        if (diag != null && call != null) s.record(p).let { r ->
+            val it = r.fields["it"] ?: return@let
+            if (r.rowVar != null) return@let
+            meet(recvType, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
+            meet(at, RecordType(r.fields - "it")) { Site(call.loc, if (inherent) "Inherent method call arguments for $method" else "Method call arguments for $method") }
+            return
+        }
         val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
         val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(at.fields) }, at.rowVar) else at
         s.unify(p, full)
@@ -1062,7 +1099,7 @@ class Checker(internal val input: CoreInput) {
         val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with effects or constraints of its own")
         val receiver = ob.args.last()
         s.unify(receiver, recv.ty)
-        passReceiver(fn, recv.ty, at)
+        passReceiver(fn, recv.ty, at, e, ma.member)
         s.drain()
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(receiver), null), false, e.loc, fn.returnType).also { it.open = true }
     }
@@ -1091,7 +1128,7 @@ class Checker(internal val input: CoreInput) {
         }
         if (fn.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent method with constraints")
         val open = s.mentionsMeta(fn.returnType)
-        passReceiver(fn, recv.ty, at)
+        passReceiver(fn, recv.ty, at, e, ma.member, true)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
         s.drain()
@@ -1159,7 +1196,7 @@ class Checker(internal val input: CoreInput) {
             is ParsedRecordEntry.Field -> {
                 val v = entry.value
                 val d = if (v != null) infer(v, env, expFields?.get(entry.name)) else identifier(ParsedIdentifier(entry.name, null, entry.loc), env)
-                if (explicit.put(entry.name, d.ty) != null) throw TypeError("duplicate", "a field given twice")
+                if (explicit.put(entry.name, d.ty) != null) throw TypeError("duplicate", "a field given twice").worded { Faults.duplicateField(entry) }
                 entries += DFieldEntry(entry.name, d, v == null, entry.loc)
             }
             is ParsedRecordEntry.Spread -> {
@@ -1194,9 +1231,13 @@ class Checker(internal val input: CoreInput) {
                     return DRecord(entries, e.loc, en.expr.ty).also { it.open = true }
                 }
                 if (s.isUnbound(base)) throw Unsupported("a spread of a record whose type is not known yet")
-                val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record")
+                val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record").worded {
+                    Faults.spreadOfNonRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(base))
+                }
                 if (r.rowVar != null) throw Unsupported("a spread of an open record")
-                for ((k, v) in explicit) s.unify(v, r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have"))
+                for ((k, v) in explicit) s.unify(v, r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
+                    Faults.fieldAddedBySpread(e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }, r.fields.keys.toList())
+                })
                 fields.putAll(r.fields)
             }
             is DFieldEntry -> Unit
@@ -1382,7 +1423,7 @@ class Checker(internal val input: CoreInput) {
             for (i in 1 until c.patterns.size) {
                 val more = LinkedHashMap<String, MezzeType>()
                 pattern(c.patterns[i], scrutinee.ty, more, arms)
-                if (more.keys != bindings.keys) throw TypeError("or-pattern", "alternatives that bind different names")
+                if (more.keys != bindings.keys) throw TypeError("or-pattern", "alternatives that bind different names").worded { Faults.orPatternBindings(e, bindings.keys, more.keys) }
                 for ((n, t) in more) s.unify(bindings.getValue(n), t)
             }
             val bound = bindings.keys.toList()
@@ -1393,7 +1434,7 @@ class Checker(internal val input: CoreInput) {
                 infer(g, scope, PrimitiveTypes.BOOL_TYPE).also {
                     // A guard that is all that says what its value is makes it the two constructors, not the declared Bool.
                     if (s.isUnbound(s.prune(it.ty))) s.unify(it.ty, VariantType(linkedMapOf(BuiltinTypes.TRUE to null, BuiltinTypes.FALSE to null)))
-                    else s.unify(it.ty, PrimitiveTypes.BOOL_TYPE)
+                    else meet(it.ty, PrimitiveTypes.BOOL_TYPE) { guarded(g) }
                 }
             }
             val ifLets = c.ifLetBindings.map { g ->
@@ -1406,7 +1447,7 @@ class Checker(internal val input: CoreInput) {
             }
             tail = wasTail
             val body = infer(c.body, scope, expected)
-            joined { s.unify(result, body.ty) }
+            joined { meet(result, body.ty) { arms(e) } }
             s.drain()
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
@@ -1427,13 +1468,13 @@ class Checker(internal val input: CoreInput) {
         when (p) {
             is ParsedWildcardPattern -> Unit
             is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
-            is ParsedLiteralPattern -> s.unify(ty, when (p.value) {
+            is ParsedLiteralPattern -> meet(ty, when (p.value) {
                 is ParsedLiteralValue.IntValue -> IntType
                 is ParsedLiteralValue.FloatValue -> throw Unsupported("a float literal pattern")
                 is ParsedLiteralValue.StringValue -> StringType
                 is ParsedLiteralValue.BoolValue -> PrimitiveTypes.BOOL_TYPE
                 is ParsedLiteralValue.NatValue -> nat
-            })
+            }) { matched(p, "Literal pattern must match scrutinee type") }
             is ParsedRecordPattern -> {
                 val fields = LinkedHashMap<String, MezzeType>()
                 for (en in p.entries) fields[en.name] = s.fresh()
@@ -1453,12 +1494,12 @@ class Checker(internal val input: CoreInput) {
             is ParsedSeqPattern -> {
                 val elem = s.fresh()
                 val seq = BuiltinTypes.seqApp(elem)
-                s.unify(ty, seq)
+                meet(ty, seq) { matched(p, "Seq pattern requires seq type") }
                 for (el in p.elements) pattern(el, elem, bindings)
                 p.restPattern?.let { bindings[it] = seq }
             }
             is ParsedStringInterpPattern -> {
-                s.unify(ty, StringType)
+                meet(ty, StringType) { matched(p, "String interpolation pattern requires String type") }
                 for (part in p.parts) if (part is ParsedStringPatternPart.Capture) bindings[part.variableName] = StringType
             }
             is ParsedNewtypePattern -> {
@@ -1467,7 +1508,7 @@ class Checker(internal val input: CoreInput) {
                 val found = context.lookup(BindingKey.unqualified(def.constructor)) as? TypingContext.LookupResult.Found
                     ?: throw TypeError("not-exported", "the constructor of '${p.typeName}' is not in scope")
                 val fn = use(importedType(found.binding)) as? FunctionType ?: throw Unsupported("a newtype whose constructor is not a function")
-                s.unify(ty, fn.returnType)
+                meet(ty, fn.returnType) { matched(p, "Newtype pattern '${p.typeName}' must match scrutinee type") }
                 pattern(p.inner, fn.paramType, bindings)
             }
         }
@@ -1520,7 +1561,7 @@ class Checker(internal val input: CoreInput) {
                         letValues++
                         val value = try { infer(st.value, scope, ann) } finally { letValues-- }
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
-                        if (ann != null) checkAgainst(value.ty, ann)
+                        if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
                         s.drain()
@@ -1557,7 +1598,7 @@ class Checker(internal val input: CoreInput) {
                     ambient?.let { a ->
                         if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
                     }
-                    if (ann != null) checkAgainst(value.ty, ann)
+                    if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
                     // Once bound, a local annotation's rows name their effects without the hashes its value's type carries.
                     var ty = ann?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty
                     self?.row?.let { selfRows.remove(it) }

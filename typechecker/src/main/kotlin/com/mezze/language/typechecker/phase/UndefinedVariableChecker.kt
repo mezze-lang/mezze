@@ -26,8 +26,23 @@ internal fun checkUndefinedVariables(
     implDeclarations: Map<String, ParsedPerformerDecl>,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     importContext: ModuleImportContext?,
+): List<TypeChecker.TypeCheckError> = checkUndefinedVariables(
+    undefinedVars = constraintResults.values.flatMap { it.undefinedVariables },
+    peerBindingNames = constraintResults.keys.filterNot { it.startsWith("_") },
+    context = context, registry = registry, implDeclarations = implDeclarations,
+    loadedModules = loadedModules, importContext = importContext,
+)
+
+/** Each of [undefinedVars] as its diagnostic; [peerBindingNames] are the module's own names it may have been meant as. */
+internal fun checkUndefinedVariables(
+    undefinedVars: List<ConstraintResult.UndefinedVariable>,
+    peerBindingNames: List<String>,
+    context: TypingContext,
+    registry: DeclarationRegistry,
+    implDeclarations: Map<String, ParsedPerformerDecl>,
+    loadedModules: Map<ModulePath, TypedModuleResult>,
+    importContext: ModuleImportContext?,
 ): List<TypeChecker.TypeCheckError> {
-    val undefinedVars = constraintResults.values.flatMap { it.undefinedVariables }
     if (undefinedVars.isEmpty()) return emptyList()
 
     val validator = TypeValidator(
@@ -36,7 +51,6 @@ internal fun checkUndefinedVariables(
         implDeclarations
     )
     val allVariables = context.getAllBindings()
-    val peerBindingNames = constraintResults.keys.filterNot { it.startsWith("_") }
 
     return undefinedVars.map { undefinedVar ->
         var privateItemForFix: PrivateItemResult? = null

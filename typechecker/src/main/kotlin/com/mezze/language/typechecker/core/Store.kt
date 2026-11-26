@@ -11,7 +11,15 @@ import com.mezze.language.typechecker.solving.expandTypeApplication
 import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
 
 /** Two types that cannot be made equal, or another fault in the program: the current core words the diagnostic. */
-class TypeError(val kind: String, message: String) : RuntimeException(message, null, false, false)
+class TypeError(val kind: String, message: String) : RuntimeException(message, null, false, false) {
+    /** The syntax it is about: what the raise site names, else the innermost expression being typed. Only a diagnosis reads it. */
+    var node: Any? = null
+    fun at(node: Any?): TypeError { this.node = node; return this }
+
+    /** The fault as the diagnostic its raise site knows the wording of: built only when a diagnosis asks. */
+    var worded: (() -> com.mezze.language.typechecker.TypeCheckError)? = null
+    fun worded(by: () -> com.mezze.language.typechecker.TypeCheckError): TypeError { worded = by; return this }
+}
 
 /** Something waiting on a variable: tried again when the variable is bound to a type. */
 interface Waiter { fun retry() }
@@ -97,10 +105,53 @@ class Store(private val registry: DeclarationRegistry) {
         while (woken.isNotEmpty()) woken.removeAt(woken.size - 1).retry()
     }
 
-    private fun bind(v: VarType, t: MezzeType) {
+    /** Set by a diagnosis: each binding made is noted in it, so that a unification that fails part-way can be taken back. */
+    private var trail: ArrayList<Any?>? = null
+
+    /** Where the bindings noted so far end: [rollback] takes back the ones made after. */
+    fun mark(): Int = (trail ?: ArrayList<Any?>().also { trail = it }).size
+
+    fun rollback(to: Int, wokenTo: Int) {
+        val made = trail ?: return
+        while (made.size > to) {
+            val ws = made.removeAt(made.size - 1)
+            when (val k = made.removeAt(made.size - 1)) {
+                is RowVar -> rowBound[index(k)] = null
+                is Int -> {
+                    val t = bound[k]?.let(::prune)
+                    bound[k] = null
+                    @Suppress("UNCHECKED_CAST") val mine = ws as ArrayList<Waiter>?
+                    watchers[k] = mine
+                    // The waiters went to the variable it was bound to: they come back.
+                    if (mine != null && t is VarType && t.variable.id < 0) {
+                        val j = -t.variable.id - 1
+                        val theirs = watchers[j]
+                        if (theirs === mine) watchers[j] = null else if (theirs != null) repeat(mine.size) { theirs.removeAt(theirs.size - 1) }
+                    }
+                }
+            }
+        }
+        while (woken.size > wokenTo) woken.removeAt(woken.size - 1)
+        unified.clear()
+    }
+
+    /** How many waiters stand woken and not yet retried. */
+    val wokenCount: Int get() = woken.size
+
+    /** While a diagnosis runs: [t0], a variable already bound, so that one bound to what it stands for is bound to it — and where a type came from can be read back. */
+    private fun via(t0: MezzeType): MezzeType? = if (trail != null && t0 is VarType && t0.variable.id < 0 && bound[-t0.variable.id - 1] != null) t0 else null
+
+    /** What the meta variable [v] is bound to, itself perhaps a bound variable; null when it is unbound. */
+    fun link(v: VarType): MezzeType? = if (v.variable.id < 0) bound[-v.variable.id - 1] else null
+
+    /** [v] made unbound again: a diagnosis asks what would follow had it not been decided yet. */
+    fun unbind(v: VarType) { bound[-v.variable.id - 1] = null }
+
+    private fun bind(v: VarType, t: MezzeType, through: MezzeType? = null) {
         val k = -v.variable.id - 1
         adjust(t, v, levels[k])
-        bound[k] = t
+        trail?.let { it.add(k); it.add(watchers[k]) }
+        bound[k] = through ?: t
         if (recording && t is VarType && t.variable.id >= 0) met += t.variable
         val ws = watchers[k] ?: return
         watchers[k] = null
@@ -256,6 +307,7 @@ class Store(private val registry: DeclarationRegistry) {
             tail = when (val b = rowBound[index(tail)]) { is RecordType -> b.rowVar; is VariantType -> b.rowVar; is EffectRow -> b.rowVar; else -> null }
         }
         adjust(ext, null, rowLevels[k])
+        trail?.let { it.add(r); it.add(null) }
         rowBound[k] = ext
     }
 
@@ -269,9 +321,9 @@ class Store(private val registry: DeclarationRegistry) {
         if (a === b) return
         if (a is VarType && a.variable.id < 0) {
             if (b is VarType && b.variable.id == a.variable.id) return
-            bind(a, b); return
+            bind(a, b, via(b0)); return
         }
-        if (b is VarType && b.variable.id < 0) { bind(b, a); return }
+        if (b is VarType && b.variable.id < 0) { bind(b, a, via(a0)); return }
         when (a) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> mismatch(a, b)
             is VarType -> if (b !is VarType || b.variable.id != a.variable.id) mismatch(a, b)

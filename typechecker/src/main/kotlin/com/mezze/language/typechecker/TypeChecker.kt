@@ -32,6 +32,8 @@ import com.mezze.language.typechecker.core.CoreInput
 import com.mezze.language.typechecker.core.CoreOutput
 import com.mezze.language.typechecker.core.CoreRun
 import com.mezze.language.typechecker.core.CoreSwitch
+import com.mezze.language.typechecker.core.CoreResult
+import com.mezze.language.typechecker.core.Rejection
 import com.mezze.language.typechecker.validation.TypeValidator
 import com.mezze.language.typechecker.validation.ValidationResult
 import com.mezze.language.typechecker.validation.DeadCodeLinter
@@ -307,6 +309,9 @@ class TypeChecker(
         var byNewCore = false
         /** The module with its identities, once it has them: a second pass starts from it. */
         var stamped: ParsedModule? = null
+        /** Under `diff`: hands the new core a module the current core rejected, once inference is reached; and whether it was. */
+        var rejected: ((List<TypeCheckError>) -> Unit)? = null
+        var compared = false
     }
 
     /** Thrown out of a pass that left the imports unmerged, once the module turns out to be the current core's. */
@@ -320,6 +325,18 @@ class TypeChecker(
         currentModulePath: String? = null,
         enablePrelude: Boolean = false
     ): TypeCheckResult {
+        if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) {
+            val pass = ImportsPass(defer = false)
+            try {
+                return checkModulePass(module, currentPath, currentModulePath, pass)
+            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                // A diagnostic the current core threw rather than collected: the new core must reject the module too.
+                val thrown = e.all().map { TypeCheckError(phase = "Thrown", message = it.message, loc = it.loc, code = it.code, hints = it.hints, fixHints = it.fixHints) }
+                val rejected = pass.rejected
+                if (rejected != null && !pass.compared) rejected(thrown)
+                throw e
+            }
+        }
         if (CoreSwitch.mode != CoreSwitch.Mode.NEW) {
             return checkModulePass(module, currentPath, currentModulePath, ImportsPass(defer = false))
         }
@@ -726,32 +743,53 @@ class TypeChecker(
         val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
             withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) { body() }
         }
+        // What the new core's inference found, as the module's diagnostics: in the order the current core lists its own.
+        val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
+            distinctDiagnostics(
+                r.typing + r.solving + checkUndefinedVariables(
+                    undefinedVars = r.undefined, peerBindingNames = r.peers, context = context, registry = registry,
+                    implDeclarations = buildResult.implDeclarations, loadedModules = loadedModules, importContext = importContext,
+                ) + r.after
+            )
+        }
         val coreRejected: (List<TypeCheckError>) -> Unit = { errors ->
-            val first = errors.firstOrNull()
-            CoreRun.diffRejected(coreInput!!, "${first?.code}: ${first?.message?.take(160)} @${first?.loc?.startLine}", coreScope) { out ->
-                finishNewCore(
+            pass.compared = true
+            CoreRun.diffRejected(coreInput!!, distinctDiagnostics(errors), coreScope, coreWorded) { out ->
+                val done = finishNewCore(
                     out, parsedModule, module, coreContext, buildResult, importContext, registry, loadedModules,
                     currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
-                ) != null
+                )
+                (done as? TypeCheckResult.Failure)?.errors
             }
         }
+        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.DIFF) pass.rejected = coreRejected
         // A dump of the current core's constraints is asked for: only that core has them.
         if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty() && !ConstraintDumper.isEnabled && pass.newCore) {
             pass.ranNewCore = true
-            val out = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }
-            if (out != null) {
-                val done = PhaseTiming.phase(currentModulePath, "core-finish") {
-                    finishNewCore(
-                        out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
-                        currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
-                    )
+            when (val core = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }) {
+                is CoreResult.Checked -> {
+                    val done = PhaseTiming.phase(currentModulePath, "core-finish") {
+                        finishNewCore(
+                            core.out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
+                            currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
+                        )
+                    }
+                    if (done is TypeCheckResult.Failure) CoreSwitch.rejectedNew(currentModulePath)
+                    if (done is TypeCheckResult.Success) CoreSwitch.handledNew(currentModulePath)
+                    if (done != null) { pass.byNewCore = true; return done }
+                    CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
                 }
-                if (done != null) { CoreSwitch.handledNew(currentModulePath); pass.byNewCore = true; return done }
-                CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
+                is CoreResult.Rejected -> {
+                    CoreSwitch.rejectedNew(currentModulePath)
+                    pass.byNewCore = true
+                    return TypeCheckResult.Failure(errors = coreWorded(core.rejection), typedModule = core.rejection.partial, importContext = importContext)
+                }
+                null -> Unit
             }
         }
         // The current core reads its imports merged.
         if (pass.deferred) throw NeedsMergedImports
+        CoreSwitch.currentCoreRan(currentModulePath)
         val programConstraintResult = PhaseTiming.phase(currentModulePath, "constraints") { withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
             constraintGenerator.generateProgram(parsedModule, context)
         } }
@@ -1180,29 +1218,7 @@ class TypeChecker(
                 // green, so across the stdlib and both suites this never fires on
                 // legitimate code. Handler-discharged effects are excluded by the
                 // walk, which is what keeps `reader.mz`'s `with_reader` legal.
-                emitResult.typedModule?.let { typed ->
-                    for (v in InvariantChecker.findEffectConservationViolations(typed)) {
-                        collectedErrors.add(
-                            TypeCheckError(
-                                phase = "EffectConservation",
-                                message = "'${v.declName}' performs " +
-                                    v.missing.joinToString(", ") { "`$it`" } +
-                                    " but its type does not say so" +
-                                    (if (v.emitted.isEmpty()) " — the declared row is empty"
-                                     else " — the declared row is only " +
-                                         v.emitted.joinToString(", ") { "`$it`" }) +
-                                    ".\nA bare `<...>` is a row VARIABLE standing for what a " +
-                                    "CALLER's callbacks bring; it cannot stand for an effect this " +
-                                    "body performs itself.\nName it: `<" +
-                                    (v.emitted + v.missing).joinToString(", ") +
-                                    ">`, or `<" + (v.emitted + v.missing).joinToString(", ") +
-                                    ", ...>` to stay open to a caller's.",
-                                loc = v.loc,
-                                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                            )
-                        )
-                    }
-                }
+                emitResult.typedModule?.let { collectedErrors.addAll(effectConservationErrors(it)) }
 
                 val validationResult = PhaseTiming.phase(currentModulePath, "validate") { validator.validate(parsedModule, globallyResolvedConstraintResults, substitution, emitResult.typedModule) }
                 val validationWarnings = mutableListOf<TypeCheckWarning>()
@@ -1258,6 +1274,7 @@ class TypeChecker(
                     )
                 }
                 if (CoreSwitch.mode == CoreSwitch.Mode.DIFF && emitResult.internalFailure == null) {
+                    pass.compared = true
                     CoreRun.diff(coreInput!!, emitResult.typedModule, substitution::apply, coreScope)
                 }
                 return TypeCheckResult.Success(
@@ -1279,10 +1296,39 @@ class TypeChecker(
         } // end withHashResolver
     }
 
+    /** A module's diagnostics as they are listed: one per place and message, and one per unresolved method call. */
+    private fun distinctDiagnostics(errors: List<TypeCheckError>): List<TypeCheckError> {
+        val seen = mutableSetOf<Pair<Loc?, String>>()
+        return collapseInherentMethodErrors(errors).filter { e -> seen.add(e.loc to e.message) }
+    }
+
+    /** Each declaration that performs an effect its type does not say, as the diagnostic its author reads. */
+    private fun effectConservationErrors(typed: TypedAstModule): List<TypeCheckError> =
+        InvariantChecker.findEffectConservationViolations(typed).map { v ->
+            TypeCheckError(
+                phase = "EffectConservation",
+                message = "'${v.declName}' performs " +
+                    v.missing.joinToString(", ") { "`$it`" } +
+                    " but its type does not say so" +
+                    (if (v.emitted.isEmpty()) " — the declared row is empty"
+                     else " — the declared row is only " +
+                         v.emitted.joinToString(", ") { "`$it`" }) +
+                    ".\nA bare `<...>` is a row VARIABLE standing for what a " +
+                    "CALLER's callbacks bring; it cannot stand for an effect this " +
+                    "body performs itself.\nName it: `<" +
+                    (v.emitted + v.missing).joinToString(", ") +
+                    ">`, or `<" + (v.emitted + v.missing).joinToString(", ") +
+                    ", ...>` to stay open to a caller's.",
+                loc = v.loc,
+                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+            )
+        }
+
     /**
      * What follows inference for a module the new core checked: the same lints,
-     * validators and lowering the current core's tree goes through. Null when one
-     * of them finds a fault — the current core then checks the module and words it.
+     * validators and lowering the current core's tree goes through. A fault one of
+     * them finds is the module's diagnostic, as it is the current core's. Null when
+     * lowering gave no tree.
      */
     private fun finishNewCore(
         out: CoreOutput,
@@ -1312,17 +1358,20 @@ class TypeChecker(
                 currentModulePath = currentModulePath, identityNames = identityNames, prebuilt = out.typed,
             )
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            return null
+            // Inference found nothing wrong, so this is the module's diagnostic: thrown, as the current core throws it.
+            throw e
         }
         emitResult.internalFailure?.let { throw it }
         val typed = emitResult.typedModule ?: return null
         InvariantChecker.checkEffectConservation(typed)
-        if (InvariantChecker.findEffectConservationViolations(typed).isNotEmpty()) return null
         val errors = mutableListOf<TypeCheckError>()
+        errors.addAll(effectConservationErrors(typed))
         val validationWarnings = mutableListOf<TypeCheckWarning>()
         val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
         collectValidationResult(validator.validate(parsedModule, results, substitution, typed), errors, validationWarnings)
-        if (errors.isNotEmpty()) return null
+        if (errors.isNotEmpty()) {
+            return TypeCheckResult.Failure(errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext)
+        }
 
         val warnings = out.unused.mapTo(mutableListOf()) { (name, loc) ->
             TypeCheckWarning(

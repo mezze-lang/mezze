@@ -172,6 +172,12 @@ class Abilities(
         return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) })
     }
 
+    /** Set by a diagnosis. [decided]: an impl gives an associated type — the diagnosis makes it so, and remembers where the type came from. */
+    var decided: ((Obligation, String, MezzeType, MezzeType) -> Unit)? = null
+
+    /** [unmet]: no impl fits a use. True when the diagnosis has reported it, and the use is to be taken as met. */
+    var unmet: ((Obligation) -> Boolean)? = null
+
     /** An impl's operation is being typed: an ability asked of one of its variables must be one its signature writes. */
     var strict = false
 
@@ -245,7 +251,10 @@ class Abilities(
         if (blind && index.blind == Index.UNASKED) index.blind = if (wait == null) Index.UNSETTLED else heads.indexOfFirst { it === wait }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
-        if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) throw Unsupported("an ability asked of a function")
+        if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
+            if (unmet?.invoke(o) == true) { done(o); return }
+            throw Unsupported("an ability asked of a function")
+        }
         if (matches == 0 && o.args.size == 1 && derives(o.ability.name, s.resolve(o.args[0]), o.ability.hash, HashSet())) {
             done(o); return
         }
@@ -255,6 +264,7 @@ class Abilities(
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
+            if (unmet?.invoke(o) == true) { done(o); return }
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         if (matches != 1) throw Unsupported("an ability use several impls match")
@@ -263,7 +273,7 @@ class Abilities(
         done(o)
         fun inst(t: MezzeType): MezzeType = substituteTypeVars(t, map.also { m -> freeVars(t) { v -> m.getOrPut(v) { s.fresh() } } })
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
-        for ((k, v) in o.assoc) impl.assoc[k]?.let { s.unify(v, inst(it)) }
+        for ((k, v) in o.assoc) impl.assoc[k]?.let { val t = inst(it); val d = decided; if (d == null) s.unify(v, t) else d(o, k, v, t) }
         for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap())
     }
 

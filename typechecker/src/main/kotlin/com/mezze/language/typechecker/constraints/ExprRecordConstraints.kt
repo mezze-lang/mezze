@@ -24,13 +24,7 @@ internal fun ExpressionConstraintGenerator.generateRecordLiteral(expr: ParsedRec
     val seenFieldNames = HashSet<String>()
     for (entry in explicitFieldEntries) {
         if (!seenFieldNames.add(entry.name)) {
-            throw TypeCheckError(
-                message = "Duplicate field '${entry.name}' in record literal. Each field may appear at most once.",
-                loc = entry.loc,
-                errorType = ErrorType.TYPE_MISMATCH,
-                code = ErrorCode.T0304_DUPLICATE_RECORD_FIELD,
-                fixHints = listOf(FixHint.RemoveRange(entry.loc, "Remove duplicate field `${entry.name}`")),
-            )
+            throw com.mezze.language.typechecker.printing.Faults.duplicateField(entry)
         }
     }
 
@@ -144,18 +138,7 @@ internal fun ExpressionConstraintGenerator.generateRecordLiteral(expr: ParsedRec
                         for (fieldEntry in explicitFieldEntries) {
                             val fieldName = fieldEntry.name
                             if (fieldName !in resolvedSpreadType.fields) {
-                                val available = resolvedSpreadType.fields.keys.toList()
-                                throw TypeCheckError(
-                                    message = "Cannot add new field '$fieldName' to record type. " +
-                                        "Only existing fields can be overridden. " +
-                                        "Available fields: ${available.joinToString(", ")}",
-                                    loc = fieldEntry.loc,
-                                    errorType = ErrorType.TYPE_MISMATCH,
-                                    code = ErrorCode.T0203_RECORD_EXTRA_FIELDS,
-                                    fixHints = listOf(
-                                        FixHint.RemoveRange(fieldEntry.loc, "Remove field `$fieldName`")
-                                    ),
-                                )
+                                throw com.mezze.language.typechecker.printing.Faults.fieldAddedBySpread(fieldEntry, resolvedSpreadType.fields.keys.toList())
                             }
                         }
 
@@ -180,12 +163,7 @@ internal fun ExpressionConstraintGenerator.generateRecordLiteral(expr: ParsedRec
                         varSpreadSources.add(spreadResult.type as MezzeType.VarType to RowVar.fresh())
                     }
                     else -> {
-                        throw TypeCheckError(
-                            message = "Cannot spread non-record value of type ${prettyPrintType(spreadResult.type)}",
-                            loc = entry.expr.loc,
-                            errorType = ErrorType.TYPE_MISMATCH,
-                            code = ErrorCode.V0708_SPREAD_ONLY_RECORD_FORBIDDEN,
-                        )
+                        throw com.mezze.language.typechecker.printing.Faults.spreadOfNonRecord(entry, spreadResult.type)
                     }
                 }
             }
