@@ -1178,6 +1178,7 @@ class Checker(internal val input: CoreInput) {
         if (r is ParsedIdentifier && r.qualifier == null) env.lookup(r.localName)?.let { l -> if (l.depth == lambdas) l.reads++ }
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
+        diag?.member(e, recv)
         notARecord(recv.ty)
         s.unify(recv.ty, RecordType(mapOf(e.member to field), s.freshRow()))
         s.drain()

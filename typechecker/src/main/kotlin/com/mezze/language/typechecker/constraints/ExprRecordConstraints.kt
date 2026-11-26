@@ -545,41 +545,7 @@ internal fun ExpressionConstraintGenerator.generateMemberAccess(expr: ParsedMemb
         // empty record (`{}`), where every access is undeclared. Don't short-
         // circuit on emptiness (the old `fieldNames.isNotEmpty()` gate let `{}`.a
         // and unknown fields on empty records slip through).
-        if (expr.member !in fieldNames) {
-            val suggestion = findClosestMatch(expr.member, fieldNames)
-            val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
-            val memberLoc = memberAccessFieldLoc(expr)
-            val renameHints: List<FixHint> =
-                if (suggestion != null) listOf(
-                    FixHint.Rename(memberLoc, listOf(suggestion))
-                ) else emptyList()
-
-            if (!isOpen) {
-                throw TypeCheckError(
-                    message = "Field '${expr.member}' not found in record.$didYouMean Available fields: ${fieldNames.joinToString()}",
-                    loc = expr.loc,
-                    errorType = ErrorType.MISSING_FIELD,
-                    metadata = mapOf(
-                        "field" to expr.member,
-                        "availableFields" to fieldNames.toList()
-                    ),
-                    code = ErrorCode.T0205_FIELD_NOT_FOUND,
-                    fixHints = renameHints,
-                )
-            } else {
-                throw TypeCheckError(
-                    message = "Field '${expr.member}' not found in open record.$didYouMean Explicitly declared fields: ${fieldNames.joinToString()}",
-                    loc = expr.loc,
-                    errorType = ErrorType.MISSING_FIELD,
-                    metadata = mapOf(
-                        "field" to expr.member,
-                        "availableFields" to fieldNames.toList()
-                    ),
-                    code = ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING,
-                    fixHints = renameHints,
-                )
-            }
-        }
+        if (expr.member !in fieldNames) throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(expr, fieldNames, isOpen)
     }
 
     val constraints = mutableListOf<Constraint>()

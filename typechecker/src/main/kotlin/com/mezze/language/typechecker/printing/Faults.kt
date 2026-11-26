@@ -37,6 +37,43 @@ internal object Faults {
         fixHints = listOf(FixHint.RemoveRange(entry.loc, "Remove duplicate field `${entry.name}`")),
     )
 
+    /** A field read off a record known not to have it; [fieldNames] are the ones it has, or — when [isOpen] — the ones it writes. */
+    fun fieldNotFound(expr: ParsedMemberAccess, fieldNames: Set<String>, isOpen: Boolean): TypeCheckError {
+        val suggestion = com.mezze.language.typechecker.util.StringDistance.findSimilar(expr.member, fieldNames.toList(), 3, maxResults = 1).firstOrNull()
+        val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
+        val len = expr.member.length
+        val memberLoc = Loc(
+            file = expr.loc.file,
+            startLine = expr.loc.endLine,
+            startCol = (expr.loc.endCol - len + 1).coerceAtLeast(1),
+            endLine = expr.loc.endLine,
+            endCol = expr.loc.endCol,
+        )
+        val renameHints: List<FixHint> =
+            if (suggestion != null) listOf(
+                FixHint.Rename(memberLoc, listOf(suggestion))
+            ) else emptyList()
+        val metadata = mapOf(
+            "field" to expr.member,
+            "availableFields" to fieldNames.toList()
+        )
+        return if (!isOpen) TypeCheckError(
+            message = "Field '${expr.member}' not found in record.$didYouMean Available fields: ${fieldNames.joinToString()}",
+            loc = expr.loc,
+            errorType = ErrorType.MISSING_FIELD,
+            metadata = metadata,
+            code = ErrorCode.T0205_FIELD_NOT_FOUND,
+            fixHints = renameHints,
+        ) else TypeCheckError(
+            message = "Field '${expr.member}' not found in open record.$didYouMean Explicitly declared fields: ${fieldNames.joinToString()}",
+            loc = expr.loc,
+            errorType = ErrorType.MISSING_FIELD,
+            metadata = metadata,
+            code = ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING,
+            fixHints = renameHints,
+        )
+    }
+
     fun duplicateParam(lambda: ParsedLambda, name: String): TypeCheckError = TypeCheckError(
         message = "Duplicate parameter '$name' in lambda. Each parameter must have a distinct name.",
         loc = lambda.loc,

@@ -269,6 +269,28 @@ internal class Diagnosis(private val c: Checker) {
         return true
     }
 
+    /**
+     * A field read off a record whose fields the current core has when it meets
+     * the read — a name's, or another field's — and that lacks it: found by looking.
+     */
+    fun member(e: ParsedMemberAccess, recv: D) {
+        if (recv.open || !inLets) return
+        val t = s.prune(recv.ty)
+        val (names, open) = when {
+            t is RecordType && (e.receiver is ParsedIdentifier || e.receiver is ParsedMemberAccess) -> s.record(t).let {
+                // Fields only its uses have named so far: the current core has a variable for it here, and leaves the read to its solver.
+                if (s.rowIsInferred(it.rowVar)) return
+                it.fields.keys to (it.rowVar != null)
+            }
+            t is TypeApplication && e.receiver is ParsedIdentifier ->
+                (c.registry.typeDeclarations[t.constructor]?.definition as? ParsedRecordDef)?.let { def -> def.fields.map { it.name }.toSet() to def.isOpen } ?: return
+            else -> return
+        }
+        if (e.member in names) return
+        family("member")
+        throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(e, names, open)
+    }
+
     /** A declaration's value against what its annotation writes, by shape alone: the current core looks before it solves. */
     fun annotation(d: ParsedLetDecl, written: MezzeType, inferred: MezzeType) {
         val a = d.typeAnnotation ?: return
@@ -290,6 +312,12 @@ internal class Diagnosis(private val c: Checker) {
                 val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
                 undefined += ConstraintResult.UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
                 return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true }
+            }
+            // An ability or an effect named where a value goes: reported with the names nothing defines.
+            if (x.kind == "unknown-name" && e is ParsedVariantConstruct && e.value == null && x.node === e && inLets) {
+                family("undefined")
+                undefined += ConstraintResult.UndefinedVariable(e.constructor, e.loc)
+                return DVar(e.constructor, null, e.loc, s.fresh()).also { it.open = true }
             }
             throw x
         } finally {
