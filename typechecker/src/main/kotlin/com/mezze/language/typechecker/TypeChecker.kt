@@ -754,7 +754,9 @@ class TypeChecker(
         }
         val coreRejected: (List<TypeCheckError>) -> Unit = { errors ->
             pass.compared = true
-            CoreRun.diffRejected(coreInput!!, distinctDiagnostics(errors), coreScope, coreWorded) { out ->
+            // A module whose imports did not all resolve is never the new core's (see the pass
+            // that runs it): what it would make of the rest says nothing about the two cores.
+            if (importFailureErrors.isEmpty()) CoreRun.diffRejected(coreInput!!, distinctDiagnostics(errors), coreScope, coreWorded) { out ->
                 val done = finishNewCore(
                     out, parsedModule, module, coreContext, buildResult, importContext, registry, loadedModules,
                     currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
