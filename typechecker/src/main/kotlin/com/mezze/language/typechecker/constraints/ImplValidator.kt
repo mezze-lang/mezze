@@ -785,6 +785,53 @@ internal class ImplValidator(
                     )
                 }
 
+                // An impl's own type variable is the USER's to choose, not the body's.
+                // `impl Weight for Box 'a where { weight = { it } -> it.v }` against
+                // `weight: { it: 'a } -> Int` unified `'a` with `Int` and passed, so
+                // the impl answered for every `Box` while only being right for
+                // `Box Int`: `({ v = "heavy" }).weight {}` typed `Int` and returned a
+                // Str. Each variable the impl writes must still be a variable once the
+                // body is solved, and two of them must not have become one.
+                if (implForallVars.isNotEmpty()) {
+                    val written = LinkedHashMap<String, MutableSet<TypeVar>>()
+                    fun walk(t: MezzeType) {
+                        if (t is MezzeType.VarType) {
+                            val n = t.variable.name.removePrefix("'")
+                            if (implForallVars.any { it.removePrefix("'") == n }) written.getOrPut(n) { LinkedHashSet() }.add(t.variable)
+                        }
+                        t.anyChild { walk(it); false }
+                    }
+                    walk(expectedParamType)
+                    walk(expectedReturnType)
+                    val owner = HashMap<Int, String>()
+                    for ((name, vars) in written) for (v in vars) {
+                        val resolved = substitution.apply(MezzeType.VarType(v))
+                        if (resolved !is MezzeType.VarType) {
+                            throw TypeCheckError(
+                                "Operation '$opName' in $implLabel only works when '$name is " +
+                                    "${prettyPrintType(resolved)}, but the impl is written for every '$name. " +
+                                    "Its operations must work for all of them.",
+                                opLoc,
+                                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                                hints = listOf(
+                                    "write the impl for the type the body needs, or change the body so it " +
+                                        "does not depend on what '$name is",
+                                ),
+                            )
+                        }
+                        val other = owner.putIfAbsent(resolved.variable.id, name)
+                        if (other != null && other != name) {
+                            throw TypeCheckError(
+                                "Operation '$opName' in $implLabel only works when '$other and '$name are " +
+                                    "the same type, but the impl is written for every '$other and '$name.",
+                                opLoc,
+                                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                                hints = listOf("use one variable in the impl's header if the two must agree"),
+                            )
+                        }
+                    }
+                }
+
                 // Harvest body-inferred ability preconditions on the impl's type
                 // params (the asymmetry fix). The body's `it.v < r.v` produces an
                 // `Ord <var>` obligation; if <var> resolves to one of the impl's
