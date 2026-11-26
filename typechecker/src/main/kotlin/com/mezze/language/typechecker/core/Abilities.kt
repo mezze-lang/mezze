@@ -50,6 +50,9 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
 
     /** It has waited so at least once. */
     var waited = false
+
+    /** Its place among the uses of its module, in the order they arose. */
+    var seq = 0
     var site: com.mezze.language.parsedast.Loc? = null
 
     /** The use whose impl asked for this one: what a fault in it is reported as. */
@@ -99,8 +102,9 @@ class Abilities(
         val assoc = decl.associatedTypes.map { key(it) to variable(it) }
         val ops = HashMap<String, FunctionType>()
         for (op in decl.operations) {
-            if (op.effects != null || op.abilityConstraints.isNotEmpty()) continue
-            ops[op.name] = FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
+            if (op.abilityConstraints.isNotEmpty()) continue
+            ops[op.name] = if (op.effects == null) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
+                else convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, emptyList(), op.loc), cache) as FunctionType
         }
         return AbilityDef(decl, decl.contentHash, params, assoc, ops)
     }
@@ -157,7 +161,9 @@ class Abilities(
         val args = a.params.map { p -> s.fresh().also { map[p] = it } }
         val assoc = LinkedHashMap<String, MezzeType>()
         for ((n, v) in a.assoc) assoc[n] = s.fresh().also { map[v] = it }
-        val fn = substituteTypeVars(type, map) as FunctionType
+        var fn = substituteTypeVars(type, map) as FunctionType
+        // A row the operation writes open is this use's own — one row wherever the operation writes it, on its result and on its callbacks.
+        if (fn.effects?.rowVar != null) fn = s.instantiate(fn, true) as FunctionType
         return fn to require(a, args, assoc)
     }
 
@@ -165,6 +171,7 @@ class Abilities(
     fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, written: Boolean = false, parent: Obligation? = null): Obligation {
         val full = if (assoc.size == a.assoc.size) assoc else LinkedHashMap(assoc).also { m -> for ((n, _) in a.assoc) m.getOrPut(n) { s.fresh() } }
         val o = Obligation(a, args, full)
+        o.seq = uses++
         o.site = site
         o.written = written
         o.parent = parent
@@ -186,8 +193,24 @@ class Abilities(
     /** [unmet]: no impl fits a use. True when the diagnosis has reported it, and the use is to be taken as met. */
     var unmet: ((Obligation) -> Boolean)? = null
 
-    /** An impl's operation is being typed: an ability asked of one of its variables must be one its signature writes. */
+    /** An impl's operation is being typed: an ability asked of one of its variables is a requirement of the operation. */
     var strict = false
+
+    /** While [strict]: the impl's own variables, named without their tick. */
+    var implVars: Set<String> = emptySet()
+
+    /** Each of [inherentNeeds] with when the use that brought it arose: they are written in that order. */
+    val needOrder = java.util.IdentityHashMap<FunctionAbilityConstraint, Int>()
+    private var uses = 0
+
+    /** While an inherent operation is typed: what its body needs of the impl's variables, as its type will say, in the order it arose. */
+    var inherentNeeds: ArrayList<FunctionAbilityConstraint>? = null
+
+    /** While [strict]: the body needed an ability of one of the impl's variables that its signature does not write. */
+    var unwritten = false
+
+    /** Each impl an obligation was answered by, by its hash. */
+    val answeredBy = HashSet<Hash>()
 
     /** Where the expression being typed is: an obligation is recorded as arising there. */
     var site: com.mezze.language.parsedast.Loc? = null
@@ -204,22 +227,46 @@ class Abilities(
     private fun attempt(o: Obligation) {
         if (o.resolved) return
         o.unmatched = false
+        // A written requirement of several arguments that fits what is known so far, with an argument still to come: it is waited for.
+        var later: VarType? = null
         for (g in givens) {
             val ga = named(g.abilityName, g.abilityHash) ?: continue
             if (ga !== o.ability || g.typeArgs.size != o.args.size) continue
-            if (g.typeArgs.indices.all { s.prune(o.args[it]) == g.typeArgs[it] }) {
+            if (o.args.size > 1) {
+                var fits = 0
+                var unknown: VarType? = null
+                for (i in o.args.indices) {
+                    val p = s.prune(o.args[i])
+                    if (written(p, g.typeArgs[i])) fits++ else if (s.isUnbound(p)) { if (unknown == null) unknown = p as VarType } else { fits = -1; break }
+                }
+                if (fits > 0 && unknown != null && later == null) later = unknown
+            }
+            if (g.typeArgs.indices.all { written(s.prune(o.args[it]), g.typeArgs[it]) }) {
                 // The current core writes what such a use decides about an associated type back onto the declaration.
-                if (o.waited && g.associatedTypeBindings.size < o.ability.assoc.size) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+                if (o.waited && !strict && g.associatedTypeBindings.size < o.ability.assoc.size) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
                 for ((k, v) in g.associatedTypeBindings) o.assoc[key(k)]?.let { s.unify(it, v) }
                 if (strict) {
-                    val only = o.args.singleOrNull()?.let { s.prune(it) } as? VarType
-                        ?: throw Unsupported("an impl operation's requirement with several arguments")
-                    used += Triple(o.ability.name, only.variable.name, o.site)
+                    // As the current core records it: the requirement's receiver, when that is one of the impl's variables.
+                    if (o.args.size == 1) {
+                        val only = s.prune(o.args[0]) as? VarType ?: throw Unsupported("an impl operation's requirement on a type that is no variable")
+                        used += Triple(o.ability.name, only.variable.name, o.site)
+                    }
                 }
                 done(o); return
             }
         }
+        if (later != null) { s.watch(later, Retry(o)); return }
         if (strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
+            // What a body needs of one of its impl's own variables is a requirement of the operation, written or not.
+            val only = o.args.singleOrNull()?.let { s.prune(it) } as? VarType
+            if (only != null && o.ability.assoc.isEmpty() && only.variable.name.removePrefix("'") in implVars) {
+                val needs = inherentNeeds
+                if (needs == null) { used += Triple(o.ability.name, only.variable.name, o.site); unwritten = true }
+                else if (needs.none { it.abilityName == o.ability.name && it.abilityHash == o.ability.hash && it.typeArgs[0] == only }) {
+                    needs += FunctionAbilityConstraint(o.ability.name, listOf(only), emptyMap(), o.ability.hash).also { needOrder[it] = o.seq }
+                }
+                done(o); return
+            }
             throw Unsupported("an impl operation that needs an ability its signature does not ask for")
         }
         var chosen: ImplDef? = null
@@ -284,10 +331,16 @@ class Abilities(
         if (matches != 1) throw Unsupported("an ability use several impls match")
         val impl = chosen!!
         val map = chosenMap!!
+        answeredBy += impl.info.contentHash
         done(o)
         fun inst(t: MezzeType): MezzeType = substituteTypeVars(t, map.also { m -> freeVars(t) { v -> m.getOrPut(v) { s.fresh() } } })
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
-        for ((k, v) in o.assoc) impl.assoc[k]?.let { val t = inst(it); val d = decided; if (d == null) s.unify(v, t) else d(o, k, v, t) }
+        for ((k, v) in o.assoc) impl.assoc[k]?.let { bound ->
+            val t = inst(bound)
+            if (t is TypeApplication && s.isUnbound(s.prune(v)) && registry.lookupType(t.constructor)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) s.namedByImpl[t] = true
+            val d = decided
+            if (d == null) s.unify(v, t) else d(o, k, v, t)
+        }
         for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap(), parent = o)
     }
 
@@ -428,6 +481,94 @@ class Abilities(
             if (expanded != null) return declaredLeaf(expanded, seen)
         }
         return type.anyChild { declaredLeaf(it, seen) }
+    }
+
+    /**
+     * The operands a use must have had for its result to be what it is known to be: the one impl that could have
+     * produced it — or, of several, the one whose operands are all one type, where no caller could choose them
+     * ([chosenElsewhere]). Null when nothing is known of the use, or nothing decides it.
+     */
+    fun determined(o: Obligation, chosenElsewhere: (VarType) -> Boolean): Pair<List<MezzeType?>, Map<String, MezzeType>>? {
+        if (o.args.size < 2 || o.ability.assoc.isEmpty()) return null
+        val heads = arrayOfNulls<MezzeType>(o.args.size)
+        var unknown = 0
+        for (i in o.args.indices) { heads[i] = s.prune(o.args[i]); if (s.isUnbound(heads[i]!!)) unknown++ }
+        if (unknown == 0) return null
+        var required = 0
+        for (v in o.assoc.values) if (!s.isUnbound(s.prune(v))) required++
+        if (unknown == heads.size && required == 0) return null
+        val found = ArrayList<Pair<List<MezzeType?>, Map<String, MezzeType>>>(2)
+        for (impl in candidates(indexOf(o.ability), heads)) {
+            s.step()
+            val map = HashMap<TypeVar, MezzeType>()
+            waitOn = null
+            var ok = true
+            for (i in heads.indices) if (!s.isUnbound(heads[i]!!) && !match(impl.patterns[i], heads[i]!!, map)) { ok = false; break }
+            if (ok) for ((k, v) in o.assoc) {
+                val want = s.prune(v)
+                if (s.isUnbound(want)) continue
+                val gives = impl.assoc[k]
+                if (gives == null || !match(gives, want, map)) { ok = false; break }
+            }
+            if (!ok) continue
+            // An impl that may or may not fit, by something still unknown inside a known operand: nothing is decided yet.
+            if (waitOn != null) return null
+            // Each operand not yet known must be one type in this impl, and the same variable the same type.
+            val tuple = ArrayList<MezzeType?>(heads.size)
+            val perVar = HashMap<Int, MezzeType>()
+            for (i in heads.indices) {
+                val h = heads[i]!!
+                if (!s.isUnbound(h)) { tuple += null; continue }
+                val p = impl.patterns[i]
+                if (!p.isGround) { ok = false; break }
+                val prior = perVar.put((h as VarType).variable.id, p)
+                if (prior != null && prior != p) { ok = false; break }
+                tuple += p
+            }
+            if (!ok) continue
+            val outs = HashMap<String, MezzeType>()
+            for ((k, v) in o.assoc) if (s.isUnbound(s.prune(v))) impl.assoc[k]?.let { if (it.isGround) outs[k] = it }
+            val answer = tuple to outs
+            if (found.none { it == answer }) found += answer
+        }
+        found.singleOrNull()?.let { return it }
+        if (found.isEmpty() || required == 0) return null
+        for (h in heads) if (s.isUnbound(h!!) && chosenElsewhere(h as VarType)) return null
+        for (v in o.assoc.values) { val p = s.prune(v); if (s.isUnbound(p) && chosenElsewhere(p as VarType)) return null }
+        // Of several, the one whose operands are all one type.
+        return found.filter { (tuple, _) ->
+            var first: MezzeType? = null
+            var same = true
+            for (i in heads.indices) { val t = tuple[i] ?: heads[i]!!; if (first == null) first = t else if (first != t) same = false }
+            same
+        }.singleOrNull()
+    }
+
+    /** Whether [x] is the type a requirement writes as [g]: the same type, or the same declaration at the same arguments however each spells it. */
+    private fun written(x: MezzeType, g: MezzeType): Boolean {
+        if (x == g) return true
+        val a = declared(x) ?: return false
+        val b = declared(g) ?: return false
+        if (a.hash != b.hash) return false
+        val xs = argsOf(x)
+        val gs = argsOf(g)
+        if (xs.size != gs.size) return xs.isEmpty() || gs.isEmpty()
+        return xs.indices.all { written(s.prune(xs[it]), gs[it]) }
+    }
+
+    private fun declared(t: MezzeType): TypeIdentity.Declared? = when (t) {
+        is TypeApplication -> t.identity
+        is RecordType -> t.identity
+        is VariantType -> t.identity
+        is NewtypeType -> t.identity
+        else -> null
+    } as? TypeIdentity.Declared
+
+    private fun argsOf(t: MezzeType): List<MezzeType> = when (t) {
+        is TypeApplication -> t.args
+        is RecordType -> t.typeArgs
+        is VariantType -> t.typeArgs
+        else -> emptyList()
     }
 
     private fun done(o: Obligation) { o.resolved = true; open.remove(o) }

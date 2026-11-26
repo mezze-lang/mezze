@@ -1360,7 +1360,10 @@ class TypeChecker(
         importsPerformerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary,
     ): TypeCheckResult? {
         val substitution = Substitution.empty
-        val results = out.types.mapValues { (_, t) -> ConstraintResult(type = t, constraints = emptyList()) }
+        val results = out.types.mapValues { (name, t) ->
+            val loads = out.loads[name] ?: return@mapValues ConstraintResult(type = t, constraints = emptyList())
+            ConstraintResult(type = t, constraints = emptyList(), effects = loads.effects, effectInstances = loads.instances, performed = loads.performed)
+        }
         val solved = com.mezze.language.typechecker.phase.SolvedModule(
             substitution, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), out.callArrows, emptyMap(), emptyMap(),
         )

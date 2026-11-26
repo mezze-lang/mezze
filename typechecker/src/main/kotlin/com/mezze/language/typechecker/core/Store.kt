@@ -45,6 +45,8 @@ class Store(private val registry: DeclarationRegistry) {
     private var rowLevels = IntArray(256)
     private var rowKinds = ByteArray(256)
     private var rowWritten = BooleanArray(256)
+    private var rowKept = BooleanArray(256)
+    private var rowCopied = BooleanArray(256)
     private var rowOrigin = arrayOfNulls<RowVar>(256)
     private var rows = 0
 
@@ -62,16 +64,27 @@ class Store(private val registry: DeclarationRegistry) {
         return VarType(TypeVar(name, 0, -(k + 1)))
     }
 
+    /** A fresh variable as one made at [lvl]: it is generalised by the binding that level belongs to, not a deeper one. */
+    fun freshAt(lvl: Int): VarType {
+        val at = level
+        level = minOf(at, lvl)
+        try { return fresh() } finally { level = at }
+    }
+
     fun freshRow(kind: Byte = RECORD): RowVar {
         if (rows == rowBound.size) {
             rowBound = rowBound.copyOf(rows * 2); rowLevels = rowLevels.copyOf(rows * 2)
             rowKinds = rowKinds.copyOf(rows * 2); rowWritten = rowWritten.copyOf(rows * 2); rowOrigin = rowOrigin.copyOf(rows * 2)
+            rowKept = rowKept.copyOf(rows * 2); rowCopied = rowCopied.copyOf(rows * 2)
         }
         val k = rows++
         rowLevels[k] = level
         rowKinds[k] = kind
         return RowVar("?$k")
     }
+
+    /** A row for one read of a value whose type is already a record: it names no order of its own. */
+    fun readRow(of: MezzeType): RowVar = freshRow().also { if (!isUnbound(prune(of))) rowCopied[index(it)] = true }
 
     fun isMeta(v: TypeVar): Boolean = v.id < 0
     fun isMeta(r: RowVar): Boolean = r.name[0] == '?'
@@ -259,13 +272,16 @@ class Store(private val registry: DeclarationRegistry) {
         var tail: RowVar? = r
         var identity = t.identity
         var args = t.typeArgs
+        // A variant met by one a written type closed is that written one, wall and all.
+        var wall = t.ascriptionWall
         while (tail != null && isMeta(tail)) {
             val ext = rowBound[index(tail)] as VariantType? ?: break
             for ((k, x) in ext.constructors) ctors.putIfAbsent(k, x)
             if (identity == TypeIdentity.Anonymous) { identity = ext.identity; args = ext.typeArgs }
+            if (ext.ascriptionWall) wall = true
             tail = ext.rowVar
         }
-        return VariantType(ctors, tail, args, identity, t.ascriptionWall)
+        return VariantType(ctors, tail, args, identity, wall)
     }
 
     fun effects(t: EffectRow): EffectRow {
@@ -287,6 +303,13 @@ class Store(private val registry: DeclarationRegistry) {
 
     /** Whether [r] is an unbound row inference made for itself, not a use's copy of a row the program wrote. */
     fun rowIsInferred(r: RowVar?): Boolean = r != null && isMeta(r) && rowBound[index(r)] == null && !rowWritten[index(r)]
+
+    /** Whether [t] is a variant no declaration names whose other constructors nothing has said. */
+    fun variantIsOpen(t: MezzeType): Boolean {
+        val v = prune(t) as? VariantType ?: return false
+        val r = variant(v)
+        return r.identity == TypeIdentity.Anonymous && rowIsUnbound(r.rowVar)
+    }
 
     /** Two effect row tails made one: what either stands for, both do. */
     fun joinTails(a: RowVar, b: RowVar) {
@@ -348,7 +371,8 @@ class Store(private val registry: DeclarationRegistry) {
                     if (a.name != b.name || !sameIdentity(a.identity, b.identity)) mismatch(a, b)
                     unify(a.wrappedType, b.wrappedType)
                 }
-                is TypeApplication -> unify(a, expand(b) ?: mismatch(a, b))
+                // A newtype by its name and by its declaration: one type when one declaration, with nothing more to make equal.
+                is TypeApplication -> if (!sameNominal(a.identity, a.name, b.identity, b.constructor)) mismatch(a, b) else byName(b)
                 else -> mismatch(a, b)
             }
             is TypeApplication -> when (b) {
@@ -361,6 +385,7 @@ class Store(private val registry: DeclarationRegistry) {
                         unify(x ?: a, y ?: b)
                     }
                 }
+                is NewtypeType -> if (!sameNominal(b.identity, b.name, a.identity, a.constructor)) mismatch(a, b) else byName(a)
                 else -> unify(expand(a) ?: mismatch(a, b), b)
             }
             is EffectRow -> { if (b !is EffectRow) mismatch(a, b); unifyEffects(a, b) }
@@ -387,10 +412,27 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
-    private fun mismatch(a: MezzeType, b: MezzeType): Nothing = throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}")
+    private fun mismatch(a: MezzeType, b: MezzeType): Nothing {
+        rigid?.let { if (a is VarType || b is VarType) throw Unsupported(it) }
+        throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}")
+    }
+
+    /** While set: a written variable that would have to be a type is not the program's fault but the current core's to judge, under this reason. */
+    var rigid: String? = null
+
+    /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written is the current core's order. */
+    val namedByImpl = java.util.IdentityHashMap<TypeApplication, Boolean>()
+
+    private fun byName(app: TypeApplication) {
+        if (namedByImpl.isNotEmpty() && namedByImpl.containsKey(app)) throw Unsupported("a newtype an impl's associated type names, met by the newtype itself")
+    }
 
     private fun sameIdentity(a: TypeIdentity, b: TypeIdentity): Boolean =
         a == b || a == TypeIdentity.Anonymous || b == TypeIdentity.Anonymous || sameDeclaration(a, b)
+
+    /** One declaration: equal hashes when both carry one; else the name is all there is. */
+    private fun sameNominal(a: TypeIdentity, an: String, b: TypeIdentity, bn: String): Boolean =
+        if (a is TypeIdentity.Declared && b is TypeIdentity.Declared) a.hash == b.hash else an == bn
 
     /** One declaration under two names: an import may rename it. */
     private fun sameDeclaration(a: TypeIdentity, b: TypeIdentity): Boolean =
@@ -434,8 +476,8 @@ class Store(private val registry: DeclarationRegistry) {
                 bindRow(ta, RecordType(onlyB ?: emptyMap(), tail))
                 bindRow(tb, RecordType(onlyA ?: emptyMap(), tail))
             }
-            metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)) }
-            metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)) }
+            metaA -> { if (onlyA != null) differ(); ordered(a, b, ta!!); bindRow(ta, RecordType(onlyB ?: emptyMap(), tb)) }
+            metaB -> { if (onlyB != null) differ(); ordered(b, a, tb!!); bindRow(tb, RecordType(onlyA ?: emptyMap(), ta)) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
@@ -443,6 +485,17 @@ class Store(private val registry: DeclarationRegistry) {
                 differ()
             }
         }
+    }
+
+    /**
+     * [read] is a record only its uses have named the fields of, met by [whole], which says them all: the current core
+     * writes the fields in [whole]'s order, and this core in the order they were read — the same only when the reads
+     * came in that order from the start.
+     */
+    private fun ordered(read: RecordType, whole: RecordType, tail: RowVar) {
+        if (rowWritten[index(tail)] || rowCopied[index(tail)] || read.fields.size < 1 || whole.fields.size < 2) return
+        val theirs = whole.fields.keys.iterator()
+        for (k in read.fields.keys) if (!theirs.hasNext() || theirs.next() != k) throw Unsupported("a record read by its fields before the record that orders them")
     }
 
     /** Each pair of wide declared variants already unified, by identity. */
@@ -621,6 +674,41 @@ class Store(private val registry: DeclarationRegistry) {
         return false
     }
 
+    /** Each unbound variable inference made that [t0] mentions, by id. */
+    fun metas(t0: MezzeType, into: MutableSet<Int>) {
+        val t = prune(t0)
+        if (t is VarType) { if (t.variable.id < 0) into += t.variable.id; return }
+        if (t.isGround) return
+        walking { metas(t, into, it) }
+    }
+
+    private fun metas(t0: MezzeType, into: MutableSet<Int>, w: Walk) {
+        val t = prune(t0)
+        if (t is VarType) { if (t.variable.id < 0) into += t.variable.id; return }
+        if (t.isGround || w.done?.containsKey(t) == true) return
+        w.visits++
+        resolveShallow(t).anyChild { metas(it, into, w); false }
+        w.keep(t, t)
+    }
+
+    /** Whether [t0] holds a record whose unnamed fields are still a row inference made for itself: one nothing has said the fields of. */
+    fun mentionsOpenRecord(t0: MezzeType): Boolean {
+        val t = prune(t0)
+        if (t is VarType || t.isGround) return false
+        return walking { mentionsOpenRecord(t, it) }
+    }
+
+    private fun mentionsOpenRecord(t0: MezzeType, w: Walk): Boolean {
+        val t = prune(t0)
+        if (t is VarType || t.isGround || w.done?.containsKey(t) == true) return false
+        w.visits++
+        val shallow = resolveShallow(t)
+        if (shallow is RecordType && rowIsInferred(shallow.rowVar)) return true
+        if (shallow.anyChild { mentionsOpenRecord(it, w) }) return true
+        w.keep(t, t)
+        return false
+    }
+
     private fun resolveShallow(t: MezzeType): MezzeType = when (t) {
         is RecordType -> record(t)
         is VariantType -> variant(t)
@@ -683,7 +771,7 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
-        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind) } as RowVar else r
+        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true } } as RowVar else r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
@@ -936,7 +1024,27 @@ class Store(private val registry: DeclarationRegistry) {
     /** The row variable a still-unbound effect row is written as. */
     private val namedRows = HashMap<RowVar, RowVar>()
 
-    private fun zonkRow(r: RowVar?): RowVar? = if (r != null && isMeta(r)) null else r
+    private fun zonkRow(r: RowVar?): RowVar? = when {
+        r == null || !isMeta(r) -> r
+        rowKept[index(r)] -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
+        else -> null
+    }
+
+    private val keptRows = HashMap<RowVar, RowVar>()
+    private val keptNames = HashSet<RowVar>()
+
+    /** The rows written open because a pattern only views part of its value: what closes generated rows leaves these. */
+    val kept: Set<RowVar> get() = keptNames
+
+    /** [t] is a value a pattern views part of: the fields or constructors nothing names stay unsaid, in its type as written and for whoever uses it. */
+    fun keepOpen(t: MezzeType) {
+        val tail = when (val x = prune(t)) {
+            is RecordType -> record(x).rowVar
+            is VariantType -> variant(x).rowVar
+            else -> null
+        } ?: return
+        if (isMeta(tail) && rowBound[index(tail)] == null && !rowWritten[index(tail)]) rowKept[index(tail)] = true
+    }
 
     companion object {
         const val GENERIC = Int.MAX_VALUE

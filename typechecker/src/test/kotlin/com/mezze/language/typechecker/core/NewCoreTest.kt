@@ -605,4 +605,200 @@ class NewCoreTest {
             ),
         )
     }
+
+    @Test
+    fun `a name written with its module's full path`() = same(
+        """
+        use std::collections::seq
+        pub let n = { xs: [Int] } -> std::collections::seq::size { xs = xs } + 1
+        """,
+    )
+
+    @Test
+    fun `a constructor no type declares is built into a variant of its own`() = same(
+        """
+        ability Narrow 'to 'e for 'a where {
+          narrow: { it: 'a } -> Result 'to 'e
+        }
+        impl Narrow Int | Negative { msg: Str } | for Int where {
+          narrow = { it } -> if it < 0 then Err { error = Negative { msg = "neg" } } else Ok { val = it }
+        }
+        """,
+    )
+
+    @Test
+    fun `constructors no type declares, in a variant only their uses list, stay the current core's`() {
+        assertEquals("a constructor no type declares", fallback("pub let why = { n: Int } -> if n > 1 then Big { n = n } else Small"))
+    }
+
+    @Test
+    fun `an ability operation that performs, its impl and its use`() = same(
+        """
+        effect Tick where {
+          tick: {} -> Int
+        }
+        ability Loud for 'a where {
+          shout: { it: 'a } -> Int <Tick>
+        }
+        impl Loud for Int where {
+          shout = { it } -> Tick.tick {} + it
+        }
+        pub let go = { n: Int } -> n.shout {} + 1
+        """,
+    )
+
+    @Test
+    fun `an impl operation that performs what its ability does not declare is the program's fault`() {
+        val seen = outcomes(
+            CoreSwitch.Mode.DIFF,
+            """
+            effect Tick where {
+              tick: {} -> Int
+            }
+            effect Tock where {
+              tock: {} -> Int
+            }
+            ability Loud for 'a where {
+              shout: { it: 'a } -> Int <Tick>
+            }
+            impl Loud for Int where {
+              shout = { it } -> Tock.tock {} + it
+            }
+            """,
+        )
+        // Refused by both, nothing is handed over: an outcome is only seen when the new core lets it through.
+        assertTrue(seen.none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } }, "both cores refuse it")
+    }
+
+    @Test
+    fun `a performer with scope hooks, and its scope read by an operation`() = same(
+        """
+        effect Counter where {
+          next: {} -> Int
+        }
+        impl Counter for Scoped { start: Int } where {
+          initialize_scope = {} -> { base = start, step = 2 },
+          finalize_scope = {} -> {},
+          next = {} -> scope.base + scope.step,
+        }
+        pub let run = { n: Int } -> perform Scoped { start = n } in Counter.next {} + 1
+        """,
+    )
+
+    @Test
+    fun `an operation with no receiver, called through its ability`() = same(
+        """
+        ability Blank for 'a where {
+          blank: {} -> 'a
+        }
+        impl Blank for Int where {
+          blank = {} -> 0
+        }
+        impl Blank for Str where {
+          blank = {} -> ""
+        }
+        pub let z: Int = Blank.blank {}
+        pub let both: {} with Blank 'a -> 'a = {} -> Blank.blank {}
+        pub let s = { x: Str } -> if x == "" then Blank.blank {} else x
+        """,
+    )
+
+    @Test
+    fun `an effect performed by the module's own expression, and a handled one in a binding's function`() = same(
+        """
+        effect Tick where {
+          tick: {} -> Int
+        }
+        impl Tick for One where {
+          tick = {} -> 1
+        }
+        let f = {} -> Tick.tick {} + 1
+        let g = {} -> perform One in f {}
+        Tick.tick {} + g {}
+        """,
+    )
+
+    @Test
+    fun `an impl operation's written requirement of two arguments`() = same(
+        """
+        ability Conv 'to for 'a where {
+          conv: { it: 'a } -> 'to
+        }
+        impl Conv Str for Int where {
+          conv = { it } -> "n"
+        }
+        impl Conv Str for Str where {
+          conv = { it } -> it
+        }
+        ability Wrap for 'a where {
+          wrap: { it: 'a } -> Str
+        }
+        impl Wrap for ['a] where {
+          wrap: { it: ['a] } with Conv Str 'a -> Str = { it } -> match it is
+            [] -> ""
+            [x, ...rest] -> x.conv {}
+        }
+        pub let w = {} -> [1].wrap {}
+        """,
+    )
+
+    @Test
+    fun `an impl operation whose body needs an ability of the impl's variable that it does not write`() = same(
+        """
+        type Wrap 'a = { v: 'a }
+        ability Same for 'a where {
+          same: { it: 'a, o: 'a } -> Bool
+        }
+        impl Same for Wrap 'a where {
+          same = { it, o } -> it.v == o.v
+        }
+        """,
+    )
+
+    /** [lib] and [app] in a directory of their own, checked under [mode]: whether `app` checks, and `lib`'s type for [name] as printed. */
+    private fun twoModules(mode: CoreSwitch.Mode, lib: String, app: String, name: String): Pair<Boolean, String?> {
+        val dir = java.nio.file.Files.createTempDirectory("core-two")
+        try {
+            val src = java.nio.file.Files.createDirectories(dir.resolve("src"))
+            java.nio.file.Files.writeString(src.resolve("lib.mz"), lib.trimIndent())
+            java.nio.file.Files.writeString(src.resolve("app.mz"), app.trimIndent())
+            com.mezze.language.typechecker.ModuleResolver.clearCache()
+            TypeChecker.clearCache()
+            com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
+            com.mezze.language.typechecker.module.ModuleTypeChecker.clearTypeCheckingStack()
+            return CoreSwitch.watching(mode, {}) {
+                val printed = runCatching {
+                    TypeChecker().typeCheck(MezzeParser().parseParsedModule(lib.trimIndent(), "lib.mz"), dir).getVariableType(name)
+                }.getOrNull()?.let { com.mezze.language.ast.prettyPrintType(it) }
+                val accepted = runCatching {
+                    TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir).getVariableType("r") != null
+                }.getOrDefault(false)
+                accepted to printed
+            }
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test
+    fun `a record pattern beside a case for anything else views part of its value, whichever core checked the module`() {
+        val lib = """
+            pub let is_valid = {rect} ->
+              match rect is
+                {width, height} if width > 0 && height > 0 -> True
+                _ -> False
+        """
+        // A top-level destructuring let is the current core's: this copy of the module does not go through the new one.
+        val poisoned = lib.trimIndent() + "\nlet { p, q } = { p = 1, q = 2 }\n"
+        val app = """
+            use lib::{ is_valid }
+            let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }
+        """
+        val old = twoModules(CoreSwitch.Mode.OLD, lib, app, "is_valid")
+        val new = twoModules(CoreSwitch.Mode.NEW, lib, app, "is_valid")
+        val back = twoModules(CoreSwitch.Mode.NEW, poisoned, app, "is_valid")
+        assertTrue(old.first, "the current core takes a record wider than the pattern")
+        assertEquals(old, new, "the new core's verdict and type are the current core's")
+        assertEquals(old, back, "and so are they when the module falls back")
+        assertTrue(old.second!!.contains("..."), "the parameter's record is written open: ${old.second}")
+        assertNull(outcomes(CoreSwitch.Mode.NEW, lib).last().fallback, "the module itself goes through the new core")
+    }
 }

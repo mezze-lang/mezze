@@ -20,6 +20,7 @@ internal fun Checker.impl(d: ParsedImplAbilityDecl) {
     }
     abilities.givens = emptyList()
     abilities.strict = false
+    abilities.implVars = emptySet()
 }
 
 /** The constraints an operation writes after `with`, over the impl's variables. */
@@ -27,9 +28,6 @@ private fun Checker.written(op: ParsedImplOp): List<FunctionAbilityConstraint> {
     if (op.abilityConstraints.isEmpty()) return emptyList()
     val unit = ParsedRecordType(emptyList(), false, op.loc)
     val fn = convert(ParsedFunctionType(unit, unit, null, op.abilityConstraints, op.loc)) as FunctionType
-    for (c in fn.abilityConstraints) {
-        if (WellKnownHashConstants.isCodecAbility(c.abilityHash)) throw Unsupported("an impl operation with a codec constraint")
-    }
     return fn.abilityConstraints
 }
 
@@ -37,6 +35,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
     val name = target.ability.localName
     val decl = registry.lookupAbility(name) ?: input.imports?.importedAbilities?.get(name)
         ?: throw TypeError("ability", "ability '$name' is not defined")
+    // A format's module: the current core writes the record literals of its operations by what its generator had seen of them, which this core does not follow yet.
     if (WellKnownHashConstants.isCodecAbility(decl.identity)) throw Unsupported("an impl of a codec ability")
     val a = abilities.of(decl)
     annotationVars = HashMap()
@@ -47,15 +46,18 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
     for (i in args.indices) map[a.params[i]] = args[i]
     val bound = d.associatedTypeBindings.entries.associate { (k, t) -> k.removePrefix("'") to convert(t) }
     for ((n, v) in a.assoc) map[v] = bound[n] ?: throw TypeError("impl-assoc", "an impl that does not bind '$n'")
+    for (t in bound.values) com.mezze.language.ast.collectTypeVariables(t, boundToAssociated)
     for (op in d.operations) {
         val declared = decl.operations.firstOrNull { it.name == op.name } ?: continue
         if (op.paramType != null || op.returnType != null) checkSignature(op)
-        val sig = a.ops[op.name] ?: throw Unsupported("an impl of an operation with effects or constraints of its own")
+        val sig = a.ops[op.name] ?: throw Unsupported("an impl of an operation with constraints of its own")
         val lam = op.implementation as? ParsedLambda ?: throw TypeError("impl-op", "an impl operation that is not a function")
         val expected = substituteTypeVars(sig, map) as FunctionType
         abilities.givens = written(op)
         abilities.strict = true
+        abilities.implVars = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
         abilities.used.clear()
+        abilities.unwritten = false
         val opened = abilities.open.size
         val names = when (val p = lam.params) {
             is ParsedLambdaParams.Untyped -> p.names
@@ -69,6 +71,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         }
         // The operation may leave parameters it does not use unbound.
         val taken = RecordType(names.associateWith { fields.getValue(it) })
+        declaration()
         s.level++
         val draft = try { lambda(lam, empty, FunctionType(taken, expected.returnType)) } finally { s.level-- }
         val fn = s.prune(draft.ty) as FunctionType
@@ -76,22 +79,50 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         try { s.unify(fn.paramType, taken); s.unify(fn.returnType, expected.returnType) } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
-        if (row != null && (row.allEffectNames.isNotEmpty() || row.rowVar != null) && declared.effects == null) {
-            throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
+        val performs = row?.allEffectNames ?: emptySet()
+        val says = declared.effects
+        when {
+            says == null -> if (performs.isNotEmpty() || row?.rowVar != null) throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
+            // `<...>` alone: whatever the implementation performs.
+            says.isPolymorphic && says.allEffectNames.isEmpty() -> Unit
+            // `<E, ...>`: at least what is named.
+            says.isPolymorphic -> if (!performs.containsAll(says.allEffectNames)) throw TypeError("impl-effects", "an impl operation that does not perform what its ability names")
+            else -> {
+                if (!says.allEffectNames.containsAll(performs)) throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
+                if (row?.rowVar != null) throw Unsupported("an impl operation whose row is open where its ability's is closed")
+            }
         }
         if (abilities.open.size > opened) throw Unsupported("an impl operation with an ability use its body leaves open")
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
+            // As the current core records them: on the impl's variables as the operation's own parameters mention them.
+            val mentioned = HashSet<TypeVar>()
+            com.mezze.language.ast.collectTypeVariables(expected.paramType, mentioned)
             val forall = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
+            forall.retainAll(mentioned.mapTo(HashSet()) { it.name.removePrefix("'") })
             val again = abilities.used.filter { it.second.removePrefix("'") in forall }.map { (ability, v, at) ->
                 val loc = at ?: op.loc
                 ParsedFnAbilityConstraint(ability, listOf(ParsedNamedType("'${v.removePrefix("'")}", loc)), loc = loc)
             }
             if (again.isNotEmpty()) usedRequirements.getOrPut(hash) { HashMap() }[op.name] = again
         }
+        // A use of this impl in its own module is asked for what its bodies turned out to need, which is the current core's to do.
+        if (abilities.unwritten) {
+            if (hash == null || abilities.used.any { it.second.removePrefix("'") !in mentionedBy(expected.paramType) }) {
+                throw Unsupported("an impl operation that needs an ability of a variable its parameters do not mention")
+            }
+            needy += hash
+        }
+        declared()
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.ABILITY
     }
+}
+
+private fun mentionedBy(t: MezzeType): Set<String> {
+    val vars = HashSet<TypeVar>()
+    com.mezze.language.ast.collectTypeVariables(t, vars)
+    return vars.mapTo(HashSet()) { it.name.removePrefix("'") }
 }
 
 /** An operation's own written signature is checked by the validator that follows inference; a variable in it is the impl's. */
@@ -111,6 +142,11 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()
         earlyUses = forward
         val target = d.targetTypes.firstOrNull()?.let { convert(it) } ?: s.fresh()
+        abilities.implVars = annotationVars.keys.mapTo(HashSet()) { it.removePrefix("'") }
+        val needs = ArrayList<FunctionAbilityConstraint>()
+        val order = abilities.needOrder
+        order.clear()
+        abilities.inherentNeeds = needs
         abilities.givens = written(op)
         abilities.strict = true
         val declared = (op.paramType?.let { convert(it) } as? RecordType)?.fields
@@ -119,6 +155,9 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             is ParsedLambdaParams.Typed -> p.fields.map { it.name }
         }
         if (op.paramType != null && declared == null) throw Unsupported("an inherent operation whose written parameters are not a record")
+        declaration()
+        // The current core lets an operation use its impl's variable as a type; whether it should is its own to say.
+        s.rigid = "an inherent operation that makes a written variable a type"
         s.level++
         val draft = try {
             val fields = LinkedHashMap<String, MezzeType>()
@@ -136,18 +175,36 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         val fn = s.prune(draft.ty) as FunctionType
         op.returnType?.let { s.unify(fn.returnType, convert(it)) }
         s.drain()
+        s.rigid = null
+        abilities.inherentNeeds = null
         val row = fn.effects?.let(s::effects)
-                if (abilities.open.size > opened) throw Unsupported("an inherent operation with an ability use its body leaves open")
+        // What the body needs of a variable of the operation's own is asked of whoever uses the operation, too.
+        while (abilities.open.size > opened) {
+            val o = abilities.open[abilities.open.size - 1]
+            val only = o.args.singleOrNull()?.let { s.prune(it) }
+            if (only == null || !s.isUnbound(only) || o.ability.assoc.isNotEmpty() || o.unmatched) throw Unsupported("an inherent operation with an ability use its body leaves open")
+            if (needs.none { it.abilityName == o.ability.name && it.abilityHash == o.ability.hash && (s.prune(it.typeArgs[0]) as? VarType)?.variable?.id == (only as VarType).variable.id }) {
+                needs += FunctionAbilityConstraint(o.ability.name, listOf(only), emptyMap(), o.ability.hash).also { abilities.needOrder[it] = o.seq }
+            }
+            o.resolved = true
+            abilities.open.removeAt(abilities.open.size - 1)
+        }
         // The row as the current core writes an inherent operation's: names only, and closed — what a callback adds is the call's.
-        val type = if (row == null) fn else if (row.rowVar != null && row.allEffectNames.isEmpty()) fn.copy(effects = null)
-            else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))
+        // What the body needs of the impl's variables, the operation's type asks of whoever uses it.
+        needs.sortBy { c -> order[c] ?: Int.MAX_VALUE }
+        val type = (if (row == null) fn else if (row.rowVar != null && row.allEffectNames.isEmpty()) fn.copy(effects = null)
+            else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))).let { if (needs.isEmpty()) it else it.copy(abilityConstraints = needs) }
         // A use met before this body gave the method a type of its own: the body's is that type.
-        (own[op.name] as? FunctionType)?.let { early -> s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain() }
+        (own[op.name] as? FunctionType)?.let { early ->
+            if (needs.isNotEmpty()) throw Unsupported("an inherent operation used before its body says what it requires")
+            s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain()
+        }
         val opHash = Hash.computeOpHash(hash, op.name)
         // Not called before now, its type is finished: what its own level made is generic, and each use takes a copy.
         if (opHash !in earlyMethods) { s.generalize(type); finishedMethods += opHash }
         own[op.name] = type
         inherentTypes["_inherent_${d.loc}_${op.name}"] = op.implementation to type
+        declared()
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.INHERENT
     }

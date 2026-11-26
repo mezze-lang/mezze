@@ -30,7 +30,13 @@ class CoreOutput(
     val callArrows: Map<Loc, MezzeType>,
     /** Names bound and never used, each where it was bound. */
     val unused: List<Pair<String, Loc>>,
-)
+) {
+    /** What each top-level binding's value performs as the module loads, for those that perform anything. */
+    var loads: Map<String, Loads> = emptyMap()
+}
+
+/** What evaluating a top-level value performs: the effects left unhandled, and whether a `perform` discharged any. */
+class Loads(val effects: Set<String>, val instances: Set<MezzeType.EffectInstance>, val performed: Boolean)
 
 /** What the new core made of a module: its typed tree, or the faults it rejects it for. */
 sealed class CoreResult {

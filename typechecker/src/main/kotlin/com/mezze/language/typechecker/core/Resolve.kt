@@ -38,23 +38,28 @@ class Resolve(
     private val unused: List<Pair<String, Loc>>, private val expression: D?,
     private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
     private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
-    impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,
+    private val impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,
     private val early: Map<ParsedExpr, List<Pair<TypeVar, MezzeType>>> = emptyMap(),
+    private val boundToAssociated: Set<TypeVar> = emptySet(),
 ) {
     /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
     private val opRenames = java.util.IdentityHashMap<ParsedExpr, HashMap<TypeVar, MezzeType>>()
     private val shared = HashMap<TypeVar, MezzeType>()
 
+    /** Inside a top-level binding: each variable its annotation writes that the current core writes as another, with that other. */
+    private var taken: Map<TypeVar, MezzeType>? = null
+
     private fun z(t: MezzeType): MezzeType {
-        val r = s.zonk(t)
+        val r = s.zonk(t).let { x -> taken?.let { renamed(x, it) } ?: x }
         val m = renames ?: return r
         if (r.isGround) return r
         val vars = HashSet<TypeVar>()
         collectTypeVariables(r, vars)
         for (v in vars) m.getOrPut(v) {
             // A written variable something was unified with is one variable for the whole declaration.
-            if (s.absorbed(v)) shared.getOrPut(v) { VarType(TypeVar.fresh()) }
+            // …under a name of its own, unless it is the variable an impl binds an associated type to: that one keeps its name.
+            if (s.absorbed(v)) shared.getOrPut(v) { VarType(if (v in boundToAssociated) TypeVar.freshWithName(v.name) else TypeVar.fresh()) }
             else VarType(if (s.named(v)) TypeVar.fresh() else TypeVar.freshWithName(v.name))
         }
         return renamed(r, m)
@@ -91,7 +96,7 @@ class Resolve(
     private val file = input.module.path
     private val b = TypedAstBuilder(
         solved = SolvedModule.EMPTY,
-        constraintTypes = inherent.mapValues { (_, t) -> inOp(t.first) { closeGeneratedRowVars(z(t.second)) } },
+        constraintTypes = inherent.mapValues { (_, t) -> inOp(t.first) { closeGeneratedRowVars(z(t.second), s.kept) } },
         abilityImpls = impls,
         registry = registry,
         performerToEffect = input.build.performerToEffect,
@@ -104,6 +109,7 @@ class Resolve(
     private val types = LinkedHashMap<String, MezzeType>()
     private val arrows = HashMap<Loc, MezzeType>()
     private val topTypes = HashMap<String, MezzeType>()
+    private val takenBy = HashMap<String, Map<TypeVar, MezzeType>>()
 
     fun module(): CoreOutput {
         b.letBuilder = ::let
@@ -137,8 +143,14 @@ class Resolve(
     private fun topType(name: String): MezzeType? =
         topTypes[name] ?: tops[name]?.let { t ->
             val within = renames
-            renames = null
-            try { z(t.scheme).also { topTypes[name] = it } } finally { renames = within }
+            val took = taken
+            renames = null; taken = null
+            try {
+                // A variable the annotation writes that an operation took as its own is written as another throughout the declaration.
+                val own = t.taken.takeIf { it.isNotEmpty() }?.associateWith { VarType(TypeVar.fresh()) as MezzeType }
+                if (own != null) takenBy[name] = own
+                z(t.scheme).let { if (own == null) it else renamed(it, own) }.also { topTypes[name] = it }
+            } finally { renames = within; taken = took }
         }
 
     private fun unknown(reason: String): MezzeType = VarType(TypeVar.unknown(reason))
@@ -146,9 +158,10 @@ class Resolve(
     private fun let(decl: ParsedLetDecl): TypedLetDecl {
         val name = decl.variableName
         val top = tops.getValue(name)
-        val closed = closeGeneratedRowVars(topType(name)!!)
+        val closed = closeGeneratedRowVars(topType(name)!!, s.kept)
         val type = (closed as? RecordType)?.let { adoptRecordAlias(it, b.closedRecordAliases) } ?: closed
-        val value = expr(top.draft, type)
+        taken = takenBy[name]
+        val value = try { expr(top.draft, type) } finally { taken = null }
         names[name] = type
         types[name] = type
         val free = collectTypeVarsInOrder(type, sortFields = false).distinctBy { it.name }.map { TypeParam(it.name, TypeKind.Star) }
@@ -183,19 +196,20 @@ class Resolve(
         is DStr -> TypedStringLit(d.parts.map { p ->
             if (p is String) TypedStringPart.Literal(p) else TypedStringPart.Interpolation(expr(p as D, StringType))
         }, StringType, d.loc)
-        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(identifierType(d.name, d.qualifier, ctx)), d.loc)
+        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(identifierType(d.name, d.qualifier, ctx), s.kept), d.loc)
         is DLambda -> lambda(d, ctx)
         is DCall -> call(d, ctx)
         is DMethod -> method(d, ctx)
+        is DStatic -> static(d)
         is DField -> {
             val receiver = expr(d.recv, null)
-            val receiverType = closeGeneratedRowVars(receiver.type)
+            val receiverType = closeGeneratedRowVars(receiver.type, s.kept)
             val type = when {
                 ctx != null && ctx !is VarType -> ctx
                 else -> (b.declaredShape(receiverType) as? RecordType)?.fields?.get(d.member) ?: ctx
                     ?: unknown("field read with no solved type and no declared shape")
             }
-            TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(type), d.loc)
+            TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(type, s.kept), d.loc)
         }
         is DRecord -> {
             val expected = (ctx as? RecordType)?.fields
@@ -352,6 +366,29 @@ class Resolve(
         return TypedCall(typedFn, arg, null, d.tail, callType, d.loc)
     }
 
+    /** The first impl of each ability for each target it is written for, by the ability's identity and the target's name. */
+    private val implFor: Map<Pair<Hash, String>, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo> by lazy {
+        HashMap<Pair<Hash, String>, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>().also { m ->
+            for (info in impls.values) info.abilityDeclHash?.let { h -> for (t in info.targetTypes) m.putIfAbsent(h to t, info) }
+        }
+    }
+
+    /** An operation with no receiver: the impl for the type its ability's parameter was solved to, or the enclosing function's own dictionary. */
+    private fun static(d: DStatic): TypedExpr {
+        val fnType = z(d.fnType)
+        val arg = expr(d.arg, (fnType as? FunctionType)?.paramType)
+        val produced = z(d.ty)
+        val chooses = z(d.chooses)
+        val ability = d.ability.decl.identity
+        val impl = com.mezze.language.typechecker.util.receiverTypeName(chooses)?.let { implFor[ability to it] }
+        val binding = when {
+            impl != null -> BindingRef.ByHash(Hash.computeOpHash(impl.contentHash, d.op))
+            chooses is VarType -> BindingRef.AbilityOp(abilityHash = ability, opName = d.op, typeVarName = chooses.variable.name)
+            else -> throw TypeError("no-impl", "no impl of '${d.ability.name}' for the type its operation produces")
+        }
+        return TypedCall(TypedVar(d.op, binding, fnType, d.opLoc), arg, null, false, produced, d.loc)
+    }
+
     /** Whether more than one ability in scope declares an operation of a name. */
     private val severalDeclare = HashMap<String, Boolean>()
 
@@ -376,7 +413,7 @@ class Resolve(
                 solvedFn ?: ctx ?: unknown("static ability op field access with no solved signature"), d.memberLoc, abilityHash = ambiguous)
             else -> {
                 val arrow = solvedFn ?: FunctionType(arg.type, z(d.ty))
-                TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(arrow), d.accessLoc,
+                TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(arrow, s.kept), d.accessLoc,
                     abilityHash = ambiguous, dispatchedAbility = info.ability!!.decl.identity)
             }
         }

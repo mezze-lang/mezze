@@ -233,7 +233,8 @@ object CoreSwitch {
 
     fun dump(path: String?, which: String, m: TypedModule, norm: (MezzeType) -> MezzeType) {
         val dir = dumpDir ?: return
-        val name = (path ?: "module").replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        // A module with no path is told from the next by the file it was read from.
+        val name = (path ?: "module-${m.path}").replace(Regex("[^A-Za-z0-9_.-]"), "_")
         java.io.File(dir).mkdirs()
         java.io.File(dir, "$name.$which.txt").writeText(TreeDump.of(m, norm))
     }

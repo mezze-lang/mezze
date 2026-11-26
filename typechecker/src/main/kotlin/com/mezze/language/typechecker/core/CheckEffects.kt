@@ -30,16 +30,22 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         ?: throw Unsupported("an effect whose declaration is not in scope")
     val ops = context.getEffectOperationType(effect) as? RecordType ?: throw Unsupported("an effect whose operations are not in scope")
     val written = ops.fields[ma.member] as? FunctionType ?: throw TypeError("no-method", "no operation '${ma.member}' in effect '$effect'")
-    // Under a handler whose performer fixes associated types, the current core shares that performer's variables between uses.
-    performing?.let { p ->
-        for (h in p.handlers) if (input.build.performerToEffect[h.performer.localName] == effect &&
-            context.getPerformerTypeInfosByName(h.performer.localName).isNotEmpty()
-        ) throw Unsupported("an effect operation under a handler that fixes associated types")
+    // Under a handler whose performer binds the effect's associated types, the operation is typed with those bindings;
+    // a variable the performer binds one to is one variable for every such use in the declaration being typed.
+    val handler = performing?.handlers?.firstOrNull { input.build.performerToEffect[it.performer.localName] == effect }
+    val bound = handler?.let { context.getPerformerTypeInfosByName(it.performer.localName).firstOrNull() }
+        ?.let { (it.associatedTypes as? RecordType)?.fields }?.let(::untick)
+    var under: FunctionType = written
+    if (bound != null && bound.isNotEmpty()) {
+        under = byName(written, bound) as FunctionType
+        val kept = bound.values.mapNotNullTo(HashSet()) { (it as? VarType)?.variable?.name?.removePrefix("'") }
+        if (kept.isNotEmpty()) under = substituteTypeVars(under, sharedBy(handler.performer.localName, under, kept)) as FunctionType
     }
     val map = HashMap<Any, Any>()
-    val fn = s.instantiate(written, true, map) as FunctionType
+    val fn = s.instantiate(under, true, map) as FunctionType
     val arg = infer(e.arguments, env, fn.paramType)
     s.unify(fn.paramType, arg.ty)
+    took(map.values, arg)
     val own = decl.operations.firstOrNull { it.name == ma.member }
     if (own != null && own.abilityConstraints.isNotEmpty()) throw Unsupported("an effect operation with ability constraints")
     val names = own?.effects?.toSet()?.takeIf { effect in it } ?: setOf(effect)
@@ -51,6 +57,12 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         val assoc = HashMap<String, MezzeType>()
         for (name in decl.associatedTypes) {
             val k = name.removePrefix("'")
+            val fixed = bound?.get(k)
+            if (fixed != null) {
+                val kept = (fixed as? VarType)?.variable?.name?.removePrefix("'")
+                assoc[k] = if (kept == null) fixed else sharedBy(handler!!.performer.localName, fixed, setOf(kept)).getValue(fixed.variable)
+                continue
+            }
             val v = vars.firstOrNull { it.name == k || it.name == "'$k" } ?: continue
             assoc[k] = map[v.id] as? MezzeType ?: VarType(v)
         }
@@ -60,6 +72,18 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     charge(fn.paramType)
     s.drain()
     return DEffectOp(effect, ma.member, arg, own?.returnType, e.loc, fn.returnType)
+}
+
+/** Each variable of [t] named in [kept], with the one variable that stands for it under [performer] in the declaration being typed. */
+private fun Checker.sharedBy(performer: String, t: MezzeType, kept: Set<String>): Map<TypeVar, MezzeType> {
+    val vars = HashSet<TypeVar>()
+    collectTypeVariables(t, vars)
+    val out = HashMap<TypeVar, MezzeType>()
+    for (v in vars) {
+        val name = v.name.removePrefix("'")
+        if (name in kept) out[v] = performerVars.getOrPut(performer to name) { s.freshAt(performerVarsLevel) }
+    }
+    return out
 }
 
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
@@ -176,9 +200,19 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     val effect = (q?.let { registry.effectDeclarations["${it.segments.last()}::${d.effect.localName}"] })
         ?: registry.effectDeclarations[d.effect.localName]
         ?: throw TypeError("effect", "effect '${d.effect.localName}' is not defined")
+    var initialize: ParsedPerformerOp? = null
+    var finalize: ParsedPerformerOp? = null
     for (op in d.operations) {
-        if (ScopedEffectConstants.isScopeHook(op.name)) throw Unsupported("a performer with scope or scheduler hooks")
-        if (op.effects?.effects?.contains(d.effect.localName) == true) throw TypeError("hermetic", "a performer operation that performs the effect it handles")
+        when {
+            op.name == ScopedEffectConstants.INITIALIZE_SCOPE -> initialize = op
+            op.name == ScopedEffectConstants.FINALIZE_SCOPE -> finalize = op
+            ScopedEffectConstants.isScopeHook(op.name) -> throw Unsupported("a performer with scheduler hooks")
+            op.effects?.effects?.contains(d.effect.localName) == true -> throw TypeError("hermetic", "a performer operation that performs the effect it handles")
+        }
+    }
+    if ((initialize == null) != (finalize == null)) throw TypeError("scope-hooks", "a performer with one scope hook and not the other")
+    for (hook in listOfNotNull(initialize, finalize)) {
+        if (hook.paramType != null || hook.returnType != null || hook.effects != null) throw Unsupported("a scope hook with a written signature")
     }
     annotationVars = HashMap()
     enclosingFn = null
@@ -191,7 +225,33 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     val payload = s.fresh()
     abortPayloads[d.performerName] = payload
     val added = LinkedHashSet(performerAdded[d.performerName].orEmpty())
+    // A scope hook's body is typed for what it makes and performs; `initialize_scope`'s value is `scope` to every operation and to `finalize_scope`.
+    fun hook(op: ParsedPerformerOp, names: Map<String, Checker.Local>): MezzeType? {
+        val lam = op.implementation as? ParsedLambda ?: return null
+        val none = when (val p = lam.params) {
+            is ParsedLambdaParams.Untyped -> p.names.isEmpty() && !p.isOpen
+            is ParsedLambdaParams.Typed -> p.fields.isEmpty()
+        }
+        if (!none || lam.returnType != null || lam.abilityConstraints.isNotEmpty()) throw Unsupported("a scope hook that takes parameters")
+        com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validateHook(lam.body, op.name, "impl '${d.performerName}'")
+        declaration()
+        val mine = Checker.Ambient()
+        val kept = unused
+        ambient = mine; tail = false; unused = ArrayList()
+        val body = try { infer(lam.body, empty.with(names), null) } finally { ambient = null; unused = kept }
+        s.drain()
+        if (mine.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)).rowVar } != null) throw Unsupported("a scope hook whose row is open")
+        for (n in mine.names + mine.instances.keys) if (n != d.effect.localName) added += n
+        mine.tail?.let { t -> for (n in s.effects(EffectRow(emptySet(), rowVar = t)).allEffectNames) if (n != d.effect.localName) added += n }
+        return body.ty
+    }
+    val scopeType = initialize?.let { hook(it, scope) }
+    if (scopeType != null) scope[ScopedEffectConstants.SCOPE] = Checker.Local(scopeType, false)
+    finalize?.let { hook(it, scope) }
     for (op in d.operations) {
+        if (ScopedEffectConstants.isScopeHook(op.name)) continue
+        // A scope nothing has said the type of is each operation's own to decide, as the current core solves each operation alone.
+        if (scopeType != null && s.isUnbound(s.prune(scopeType))) scope[ScopedEffectConstants.SCOPE] = Checker.Local(s.fresh(), false)
         val declared = effect.operations.firstOrNull { it.name == op.name } ?: continue
         val lam = op.implementation as? ParsedLambda ?: throw Unsupported("a performer operation that is not a lambda")
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validate(lam.body, op.name, "impl '${d.performerName}'")
@@ -216,6 +276,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         op.paramType?.takeIf { !placeholder(it) }?.let { s.unify(convert(it), param) }
         op.returnType?.takeIf { !placeholder(it) }?.let { s.unify(convert(it), ret) }
         val opened = abilities.open.size
+        declaration()
         val draft = lambda(lam, env, FunctionType(param, ret))
         val fn = s.prune(draft.ty) as FunctionType
         s.recording = false
@@ -228,9 +289,9 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             if (made !is VarType) throw Unsupported("a performer operation that makes its declaration's own variable a type")
             if (s.isUnbound(made)) { s.recording = false; try { s.unify(made, VarType(v)) } finally { s.recording = true } }
         }
-        if (row?.rowVar != null) throw Unsupported("a performer operation whose row is open")
         if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
+        declared()
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.PERFORMER
     }
