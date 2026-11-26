@@ -216,7 +216,7 @@ internal fun ParseSession.parseConstrainedLambda(stream: TokenStream): ParseResu
             is ParseResult.Success -> {
                 val stream2 = skipNewlines(assignToken.remaining)
 
-                val lambda = expression(stream2)
+                val lambda = expressionFast(stream2)
                 when (lambda) {
                     is ParseResult.Failure -> return lambda
                     is ParseResult.Success -> {
@@ -1001,7 +1001,7 @@ internal val ParseSession.performerOperationParser: Parser<ParsedPerformerOp> ge
                                 when (assign) {
                                     is ParseResult.Success -> {
                                         val stream4 = skipNewlines(assign.remaining)
-                                        val impl = expression(stream4)
+                                        val impl = expressionFast(stream4)
 
                                         when (impl) {
                                             is ParseResult.Success -> {
@@ -1034,7 +1034,7 @@ internal val ParseSession.performerOperationParser: Parser<ParsedPerformerOp> ge
                         when (assign) {
                             is ParseResult.Success -> {
                                 val stream2 = skipNewlines(assign.remaining)
-                                val impl = expression(stream2)
+                                val impl = expressionFast(stream2)
 
                                 when (impl) {
                                     is ParseResult.Success -> {
@@ -1785,7 +1785,7 @@ internal val ParseSession.implAbilityOperationParser: Parser<ParsedImplOp> get()
                                     when (assign) {
                                         is ParseResult.Success -> {
                                             val stream4 = skipNewlines(assign.remaining)
-                                            val impl = expression(stream4)
+                                            val impl = expressionFast(stream4)
 
                                             when (impl) {
                                                 is ParseResult.Success -> {
@@ -1820,7 +1820,7 @@ internal val ParseSession.implAbilityOperationParser: Parser<ParsedImplOp> get()
                         when (assign) {
                             is ParseResult.Success -> {
                                 val stream2 = skipNewlines(assign.remaining)
-                                val impl = expression(stream2)
+                                val impl = expressionFast(stream2)
 
                                 when (impl) {
                                     is ParseResult.Success -> {

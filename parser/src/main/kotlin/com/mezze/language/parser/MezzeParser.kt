@@ -238,7 +238,7 @@ internal class ParseSession {
                     )
                 }
             }
-            return when (val result = expression(skipNewlines(stream))) {
+            return when (val result = expressionFast(skipNewlines(stream))) {
                 is ParseResult.Success -> {
                     val rest = skipNewlines(result.remaining).current()
                     if (rest != null && rest.type != TokenType.EOF) {
@@ -755,7 +755,7 @@ internal class ParseSession {
         parsedUseDeclaration = { stream -> parseUseDeclaration(stream, Visibility.PRIVATE) }
         parsedLetDeclaration = { stream -> parseLetBinding(stream) }  // Lambda wrapper
         parsedTopLevelExpression = { stream ->
-            when (val result = expression(stream)) {
+            when (val result = expressionFast(stream)) {
                 is ParseResult.Success -> {
                     val file = currentFile ?: "<unknown>"
                     val loc = spanLocTo(stream.current() ?: stream.tokens.last(), result.remaining, file)
