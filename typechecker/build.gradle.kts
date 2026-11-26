@@ -5,7 +5,6 @@ plugins {
 
 dependencies {
     implementation(project(":ast"))
-    implementation(project(":front"))
     implementation(project(":store"))
     implementation(project(":parser"))
     implementation(project(":stdlib"))

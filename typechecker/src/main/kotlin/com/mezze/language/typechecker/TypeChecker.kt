@@ -1246,9 +1246,6 @@ class TypeChecker(
                 if (CoreSwitch.mode == CoreSwitch.Mode.DIFF && emitResult.internalFailure == null) {
                     CoreRun.diff(coreInput!!, emitResult.typedModule, substitution::apply, coreScope)
                 }
-                if (com.mezze.language.typechecker.infer.Differential.on) {
-                    com.mezze.language.typechecker.infer.Differential.compare(module, context, registry, emitResult.typedModule, currentModulePath, buildResult.performerToEffect)
-                }
                 return TypeCheckResult.Success(
                     substitution = substitution, importContext = importContext,
                     warnings = warnings + validationWarnings + deprecationWarnings,
