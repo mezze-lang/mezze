@@ -12,8 +12,8 @@ class Unsupported(val reason: String) : RuntimeException(reason, null, false, fa
  * (the new core, a module falling back to the old one on [Unsupported]) or
  * `diff` (both, their typed modules compared).
  *
- * A summary is printed when the process ends and appended to the file
- * `MEZZE_CORE_OUT` names. `MEZZE_CORE_DUMP` names a directory each module's
+ * A summary is appended to the file `MEZZE_CORE_OUT` names when the process
+ * ends, and printed when `MEZZE_CORE_SUMMARY` or `MEZZE_CORE_VERBOSE` asks. `MEZZE_CORE_DUMP` names a directory each module's
  * typed tree is written to, one file per core.
  */
 object CoreSwitch {
@@ -256,7 +256,8 @@ object CoreSwitch {
         for (x in accepts) out.append("  accepted $x\n")
         for ((at, n) in differingAt.entries.sortedByDescending { it.value }.take(80)) out.append("  differing $n× $at\n")
         for (c in crashes) out.append("  crash $c\n")
-        System.err.print(out)
+        // Asked for, never a side effect of the mode: what a check prints is the same under either core.
+        if (verbose || System.getenv("MEZZE_CORE_SUMMARY") != null) System.err.print(out)
         System.getenv("MEZZE_CORE_OUT")?.let { java.io.File(it).appendText(out.toString()) }
     }
 }
