@@ -323,7 +323,7 @@ class NewCoreTest {
             """,
         )
         assertTrue(seen.isNotEmpty(), "the module reached the cores")
-        assertTrue(seen.last().fallback?.startsWith("a rejected program") == true, "got: ${seen.last().fallback}")
+        assertTrue(seen.last().rejected, "the new core rejects it and reports it; it fell back for: ${seen.last().fallback}")
     }
 
     @Test
@@ -526,14 +526,15 @@ class NewCoreTest {
         )
         // A row the program wrote open is not carried forward: the current core's rule, and its diagnostic.
         assertTrue(fallback("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }") != null)
-        // A field the record turns out not to have.
+        // A field the record turns out not to have: the new core's own rejection.
         assertTrue(
-            fallback(
+            outcomes(
+                CoreSwitch.Mode.NEW,
                 """
                 let bump = { r } -> { ...r, v = r.v + 1 }
                 let top = {} -> bump { r = { w = 1 } }
                 """,
-            ) != null,
+            ).last().let { it.rejected || it.fallback != null },
         )
     }
 

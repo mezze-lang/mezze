@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * every binding at the same type.
  */
 class CoreAgreementTest {
-    private class Judged(val error: TypeCheckError?, val types: Map<String, String>, val tree: String, val fallback: String?) {
+    private class Judged(val error: TypeCheckError?, val types: Map<String, String>, val tree: String, val fallback: String?, val rejected: Boolean = false) {
         val accepted: Boolean get() = error == null
     }
 
@@ -47,7 +47,7 @@ class CoreAgreementTest {
         val typed = result.getOrNull()?.typedModule
         val types = typed?.decls.orEmpty().filterIsInstance<TypedLetDecl>().filter { it.name !in poisonNames && !it.name.startsWith("__") }
             .associate { it.name to normal(TypeText.of(it.scheme.type)) }
-        return Judged(failure as TypeCheckError?, types, typed?.let { TreeDump.of(it) } ?: "", seen.lastOrNull()?.fallback)
+        return Judged(failure as TypeCheckError?, types, typed?.let { TreeDump.of(it) } ?: "", seen.lastOrNull()?.fallback, seen.lastOrNull()?.rejected == true)
     }
 
     /** [code] judged by each route, which must agree; the new core's own judgement is handed back. */
@@ -57,7 +57,8 @@ class CoreAgreementTest {
         val current = judge(CoreSwitch.Mode.OLD, code)
         assertEquals("a destructuring top-level let", fellBack.fallback, "the poisoned module is the current core's")
         if (own.accepted) assertNull(own.fallback, "the new core judges the module itself")
-        else assertTrue(own.fallback?.startsWith("a rejected program") == true, "the new core refuses the module itself: ${own.fallback}")
+        // It reports the module itself, or — a fault it has no wording for yet — hands it back as one it rejected.
+        else assertTrue(own.rejected || own.fallback?.startsWith("a rejected program") == true, "the new core refuses the module itself: ${own.fallback}")
         assertEquals(own.accepted, fellBack.accepted, "new core: ${own.error?.message}; fallen back: ${fellBack.error?.message}")
         assertEquals(own.accepted, current.accepted, "new core: ${own.error?.message}; current core: ${current.error?.message}")
         assertEquals(own.types, fellBack.types, "the new core's types against the fallen-back module's")
