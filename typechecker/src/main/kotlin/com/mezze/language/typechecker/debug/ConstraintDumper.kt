@@ -11,6 +11,12 @@ object ConstraintDumper {
     private val enabled: Boolean
         get() = System.getProperty("mezze.dump.constraints", "false") == "true"
 
+    /** With `MEZZE_DUMP_IDS` set, types are printed with each variable's id and each row's name: two `'a` are then told apart. */
+    private val ids: Boolean = System.getenv("MEZZE_DUMP_IDS") != null
+
+    private fun show(t: com.mezze.language.ast.MezzeType): String =
+        if (ids) com.mezze.language.typechecker.core.TypeText.of(t) else prettyPrintType(t)
+
     /** True when dumping is on, for callers that would otherwise do work for it. */
     val isEnabled: Boolean get() = enabled
 
@@ -22,7 +28,7 @@ object ConstraintDumper {
         println("=== GENERATED CONSTRAINTS ===")
         for ((binding, result) in constraintResults) {
             println("  binding: $binding")
-            println("    type: ${prettyPrintType(result.type)}")
+            println("    type: ${show(result.type)}")
             for (constraint in result.constraints) {
                 println("    ${formatConstraint(constraint)}")
             }
@@ -52,8 +58,9 @@ object ConstraintDumper {
         if (!enabled) return
         println("=== PER-BINDING SOLVE: $binding (${substitution.mappings.size} mappings) ===")
         for ((typeVar, type) in substitution.mappings) {
-            println("  ${typeVar.name}#${typeVar.id} → ${prettyPrintType(type)}")
+            println("  ${typeVar.name}#${typeVar.id} → ${show(type)}")
         }
+        if (ids) for ((row, ext) in substitution.recordRowMappings) println("  ${row.name} → ${show(ext)}")
     }
 
     fun dumpSolverInput(constraints: List<Constraint>) {
@@ -71,7 +78,7 @@ object ConstraintDumper {
 
         println("=== SOLVER RESULT (${substitution.mappings.size} mappings) ===")
         for ((typeVar, type) in substitution.mappings) {
-            println("  $typeVar → ${prettyPrintType(type)}")
+            println("  $typeVar → ${show(type)}")
         }
         println("=== END SOLVER RESULT ===")
     }
@@ -82,26 +89,26 @@ object ConstraintDumper {
     private fun formatConstraint(constraint: Constraint): String = when (constraint) {
         is Constraint.Equality -> {
             val ctx = formatErrorContext(constraint.errorContext)
-            "Equality(${formatLoc(constraint)}): ${prettyPrintType(constraint.left)} ~ ${prettyPrintType(constraint.right)}$ctx"
+            "Equality(${formatLoc(constraint)}): ${show(constraint.left)} ~ ${show(constraint.right)}$ctx"
         }
         is Constraint.HasField ->
-            "HasField(${formatLoc(constraint)}): ${prettyPrintType(constraint.recordType)}.${constraint.fieldName} : ${prettyPrintType(constraint.fieldType)}"
+            "HasField(${formatLoc(constraint)}): ${show(constraint.recordType)}.${constraint.fieldName} : ${show(constraint.fieldType)}"
         is Constraint.HasConstructor ->
-            "HasConstructor(${formatLoc(constraint)}): ${constraint.constructorName} of ${prettyPrintType(constraint.variantType)}"
+            "HasConstructor(${formatLoc(constraint)}): ${constraint.constructorName} of ${show(constraint.variantType)}"
         is Constraint.Subsumes ->
-            "Subsumes(${formatLoc(constraint)}): ${prettyPrintType(constraint.specific)} <: ${prettyPrintType(constraint.general)}"
+            "Subsumes(${formatLoc(constraint)}): ${show(constraint.specific)} <: ${show(constraint.general)}"
         is Constraint.AbilityRequired ->
             "AbilityRequired(${formatLoc(constraint)}): ${constraint.typeVar} : ${constraint.abilityName}"
         is Constraint.AssociatedTypeResolution ->
             "AssociatedType(${formatLoc(constraint)}): ${constraint.abilityName} for ${constraint.primaryTypeVar} -> ${constraint.associatedTypeVars}"
         is Constraint.MustBeOpen ->
-            "MustBeOpen(${formatLoc(constraint)}): ${prettyPrintType(constraint.type)}"
+            "MustBeOpen(${formatLoc(constraint)}): ${show(constraint.type)}"
         is Constraint.RecordPatternExhaustive ->
-            "RecordPatternExhaustive(${formatLoc(constraint)}): ${prettyPrintType(constraint.recordType)}"
+            "RecordPatternExhaustive(${formatLoc(constraint)}): ${show(constraint.recordType)}"
         is Constraint.InherentMethodResolve ->
-            "InherentMethodResolve(${formatLoc(constraint)}): ${prettyPrintType(constraint.receiverType)}.${constraint.methodName} -> ${prettyPrintType(constraint.resultType)} [${constraint.candidates.joinToString(", ") { it.targetTypeName }}]"
+            "InherentMethodResolve(${formatLoc(constraint)}): ${show(constraint.receiverType)}.${constraint.methodName} -> ${show(constraint.resultType)} [${constraint.candidates.joinToString(", ") { it.targetTypeName }}]"
         is Constraint.DefaultAssociatedType ->
-            "DefaultAssociatedType(${formatLoc(constraint)}): ${prettyPrintType(constraint.bindingType)} ?~ ${prettyPrintType(constraint.shape)}"
+            "DefaultAssociatedType(${formatLoc(constraint)}): ${show(constraint.bindingType)} ?~ ${show(constraint.shape)}"
     }
 
     private fun formatErrorContext(ctx: ErrorContext?): String = when (ctx) {
