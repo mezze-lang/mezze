@@ -1051,10 +1051,11 @@ class Checker(internal val input: CoreInput) {
         var row = if (mine.names.isEmpty() && mine.instances.isEmpty() && open == null && !mine.performed) (if (mine.marked) EffectRow(emptySet()) else null)
             else EffectRow(mine.names, mine.instances.values.toCollection(LinkedHashSet()), mine.hashes, open, mine.performed)
         // Asked for a function whose closed row lists more than this one performs: it is such a function — a row is what it may perform.
-        val asked = exp?.effects?.let(s::effects)
+        // Not a declaration's own value: what its annotation lists, it performs.
+        val asked = if (e === enclosingValue) null else exp?.effects?.let(s::effects)
         if (asked != null && asked.rowVar == null && !asked.performed && open == null && !mine.performed && mine.instances.isEmpty() &&
             asked.allEffectNames.containsAll(mine.names) && asked.allEffectNames != mine.names.toSet()
-        ) row = exp.effects
+        ) row = exp!!.effects
         return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields), body.ty, row)).also { functions += it.ty }
     }
 
