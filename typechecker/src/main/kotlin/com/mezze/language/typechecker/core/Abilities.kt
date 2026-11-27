@@ -379,6 +379,8 @@ class Abilities(
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
+            // A record whose fields are still being found may yet be the shape an impl is for: not a fault yet.
+            if (o.args.any { growing(s.resolve(it)) }) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
@@ -524,6 +526,13 @@ class Abilities(
                 holds(wa.name, substituteTypeVars(arg, map), wa.hash, HashSet(onPath))
             }
         }
+    }
+
+    /** Whether [t] holds a record or variant whose row inference has not closed. */
+    private fun growing(t: MezzeType): Boolean = when (t) {
+        is RecordType -> s.rowIsInferred(t.rowVar) || t.fields.values.any(::growing)
+        is VariantType -> s.rowIsInferred(t.rowVar) || t.constructors.values.any { it != null && growing(it) }
+        else -> t.anyChild { growing(it) }
     }
 
     private fun declaredLeaf(type: MezzeType, seen: MutableSet<String>): Boolean {

@@ -486,4 +486,16 @@ class CoreDiagnosticsTest {
     @Test
     fun `a written impl for a receiver with a field that has no impl is its only instance`() =
         assertEquals(true, sameVerdict(eqAndHashFor("type P = { a: Int, f: {} -> Int }")))
+
+    @Test
+    fun `an ability asked of a record whose fields are still being found is not refused`() = assertEquals(true, sameVerdict(
+        """
+        type Item = { name: Str, price: Int, qty: Int }
+        ability Priced for 'a where { total: { it: 'a } -> Int }
+        impl Priced for Item where { total = { it } -> it.price * it.qty }
+        let main = {} -> do
+          let cart = [{ name = "olive oil", price = 899, qty = 2 }]
+          cart.map { f = { x } -> "${'$'}(x.name): ${'$'}(x.total {}.to_str {})" }
+        """,
+    ))
 }
