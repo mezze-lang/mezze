@@ -135,6 +135,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     val own = localMethods.getOrPut(hash) { HashMap() }
     for (op in d.operations) {
         val lam = op.implementation as? ParsedLambda ?: continue
+        diag?.inherent(op)
         if (op.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent operation with constraints")
         val opened = abilities.open.size
         annotationVars = HashMap()

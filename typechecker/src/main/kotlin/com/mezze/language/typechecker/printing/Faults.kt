@@ -68,6 +68,60 @@ internal object Faults {
         hints = hints,
     )
 
+    /** A name nothing defines, in [label]'s operation [opName]: the current core types an operation's body alone and reports it so. */
+    fun undefinedInOperation(label: String, opName: String, name: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Type error in $label operation '$opName' implementation: Undefined variable '$name'",
+        loc,
+        code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+    )
+
+    /** `receiver.member` where nothing defines [receiver]: an ability or an effect misspelled, as like as not. */
+    fun undefinedReceiver(expr: ParsedMemberAccess, receiver: String, abilityNames: Set<String>, effectNames: Set<String>): TypeCheckError {
+        fun closest(c: Set<String>) = if (c.isEmpty()) null else com.mezze.language.typechecker.util.StringDistance.findSimilar(receiver, c.toList(), 3, maxResults = 1).firstOrNull()
+        val similarAbility = closest(abilityNames)
+        val similarEffect = closest(effectNames)
+        val similarBuiltIn = closest(com.mezze.language.typechecker.abilities.BuiltInAbilities.getAllAbilityNames())
+        // The candidate NAME, kept apart from the sentence about it — the sentence is for a reader and the name is what a tool applies.
+        val candidate = similarAbility ?: similarEffect ?: similarBuiltIn
+        val suggestion = when {
+            similarAbility != null -> " Did you mean ability '$similarAbility'?"
+            similarEffect != null -> " Did you mean effect '$similarEffect'?"
+            similarBuiltIn != null -> " Did you mean built-in ability '$similarBuiltIn'?"
+            else -> ""
+        }
+        return TypeCheckError(
+            message = "'$receiver' is not defined. Cannot access method '${expr.member}' on undefined ability or effect.$suggestion",
+            loc = expr.loc,
+            errorType = ErrorType.UNDEFINED_VARIABLE,
+            code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+            // The RECEIVER's span, not the whole expression's: the name to replace is `Foo` in `Foo.bar`.
+            fixHints = candidate?.let { listOf(FixHint.Rename(expr.receiver.loc, listOf(it))) }.orEmpty(),
+        )
+    }
+
+    /** An inherent operation's body names the receiver `it` without taking it. */
+    fun undeclaredReceiver(opName: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Type error in inherent impl operation '$opName' implementation: " +
+            "Undefined variable 'it'. `it` is the receiver of an inherent method " +
+            "and must be declared as a parameter: write " +
+            "`$opName = { it } -> …` instead of `$opName = {} -> …`.",
+        loc,
+        code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+    )
+
+    /** `scope` named in a performer's operation [opName] where no scope is: why depends on where. */
+    fun scopeUnavailable(opName: String, initializing: Boolean, scoped: Boolean, loc: Loc?): TypeCheckError = TypeCheckError(
+        when {
+            initializing -> "The 'scope' variable is not available in initialize_scope. " +
+                "The scope is being created here and will only be available in operations and finalize_scope."
+            !scoped -> "The 'scope' variable is not available because this impl does not define initialize_scope. " +
+                "Add 'initialize_scope = {} -> { ... }' to create a scope."
+            else -> "Undefined variable 'scope' in operation '$opName'."
+        },
+        loc,
+        code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+    )
+
     /** [binding]'s annotation writes [variable] where its body needs [fixed]: the body works for that type only. */
     fun annotationVariableFixed(binding: String, variable: String, fixed: MezzeType, loc: Loc?): TypeCheckError = TypeCheckError(
         "Type annotation mismatch for '$binding': Annotation declares type variable '$variable' " +

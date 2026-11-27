@@ -1122,7 +1122,10 @@ class Checker(internal val input: CoreInput) {
                     if (input.build.performerToEffect.containsKey(named)) throw Unsupported("an operation called through its performer")
                     if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
                     if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
-                        throw TypeError("unknown-name", "'$named' is not defined")
+                        throw TypeError("unknown-name", "'$named' is not defined").worded {
+                            Faults.undefinedReceiver(f, named, registry.abilityNames + input.imports?.importedAbilities?.keys.orEmpty(),
+                                registry.effectNames + input.imports?.importedEffects?.keys.orEmpty())
+                        }
                     }
                 }
                 return methodCall(e, f, env)

@@ -469,33 +469,7 @@ internal fun ExpressionConstraintGenerator.generateMemberAccess(expr: ParsedMemb
         if (receiverName.first().isUpperCase()) {
             val contextLookup = context.typingContext.lookup(receiverName)
             if (contextLookup is TypingContext.LookupResult.NotFound) {
-                val similarAbility = findClosestMatch(receiverName, context.abilityNames)
-                val similarEffect = findClosestMatch(receiverName, context.effectNames)
-                val builtInAbilities = BuiltInAbilities.getAllAbilityNames()
-                val similarBuiltIn = findClosestMatch(receiverName, builtInAbilities)
-
-                // The candidate NAME, kept apart from the sentence about it — the
-                // sentence is for a reader and the name is what a tool applies.
-                val candidate = similarAbility ?: similarEffect ?: similarBuiltIn
-                val suggestion = when {
-                    similarAbility != null -> " Did you mean ability '$similarAbility'?"
-                    similarEffect != null -> " Did you mean effect '$similarEffect'?"
-                    similarBuiltIn != null -> " Did you mean built-in ability '$similarBuiltIn'?"
-                    else -> ""
-                }
-
-                throw TypeCheckError(
-                    message = "'$receiverName' is not defined. Cannot access method '${expr.member}' on undefined ability or effect.$suggestion",
-                    loc = expr.loc,
-                    errorType = ErrorType.UNDEFINED_VARIABLE,
-                    code = ErrorCode.V0702_UNDEFINED_VARIABLE,
-                    // The RECEIVER's span, not the whole expression's: the name to
-                    // replace is `Foo` in `Foo.bar`, and a fix spanning the entire
-                    // member access would delete the method call along with it.
-                    fixHints = candidate?.let {
-                        listOf(FixHint.Rename(expr.receiver.loc, listOf(it)))
-                    }.orEmpty(),
-                )
+                throw com.mezze.language.typechecker.printing.Faults.undefinedReceiver(expr, receiverName, context.abilityNames, context.effectNames)
             }
         }
     }

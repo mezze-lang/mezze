@@ -640,4 +640,53 @@ class CoreDiagnosticsTest {
         """,
         "T0201: Type mismatch for argument",
     )
+
+    @Test
+    fun `a name nothing defines in an ability impl's operation`() = reportedByNew(
+        """
+        ability Process for 'a where {
+          process: {it: 'a} -> Str
+        }
+
+        impl Process for Int where {
+          process = {it} -> undefinedFunction {x = it}
+        }
+
+        let p = {x} -> x.process {}
+
+        p {x = 5}
+        """,
+        "V0702: Type error in ability 'Process' operation 'process' implementation: Undefined variable 'undefinedFunction'",
+    )
+
+    @Test
+    fun `a name nothing defines in a performer's operation`() = reportedByNew(
+        """
+        effect Beep where { beep: {} -> Int <Beep> }
+        impl Beep for Beeper where { beep = {} -> nonexistent_thing }
+        """,
+        "V0702: Type error in impl 'Beeper' operation 'beep' implementation: Undefined variable 'nonexistent_thing'",
+    )
+
+    @Test
+    fun `an operation called on an ability or effect nothing defines`() = reportedByNew(
+        """
+        let x = UnknownEffect.operation {arg = 42}
+        """,
+        "V0702: 'UnknownEffect' is not defined. Cannot access method 'operation' on undefined ability or effect.",
+    )
+
+    @Test
+    fun `an inherent operation that names a receiver it does not take`() = reportedByNew(
+        """
+        type Box = { v: Int }
+        impl Box where {
+          get = {} -> it.v,
+        }
+        pub let main = {} -> do
+          let b = { v = 21 }
+          b.get {}
+        """,
+        "V0702: Type error in inherent impl operation 'get' implementation: Undefined variable 'it'.",
+    )
 }

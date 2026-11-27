@@ -419,8 +419,32 @@ internal class Diagnosis(private val c: Checker) {
     /** An ability impl's operation is about to be typed. */
     fun operation(d: ParsedImplAbilityDecl, o: ParsedImplOp, abilityName: String) { impl = d; op = o; ability = abilityName }
 
+    private var inherentOp: ParsedImplOp? = null
+    private var scoped = false
+
     /** A performer's operation is about to be typed. */
-    fun operation(d: ParsedPerformerDecl, o: ParsedPerformerOp) { performerOp = o; performerName = d.performerName }
+    fun operation(d: ParsedPerformerDecl, o: ParsedPerformerOp) {
+        performerOp = o; performerName = d.performerName
+        scoped = d.operations.any { it.name == com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE }
+    }
+
+    /** An inherent impl's operation is about to be typed. */
+    fun inherent(o: ParsedImplOp) { inherentOp = o }
+
+    /** A name nothing defines in an operation's body: the current core reports it as the operation's, and types no more of it. */
+    private fun undefinedInOperation(name: String, at: Loc?): com.mezze.language.typechecker.TypeCheckError? {
+        val o = op
+        if (impl != null && o != null) return com.mezze.language.typechecker.printing.Faults.undefinedInOperation("ability '$ability'", o.name, name, at)
+        inherentOp?.let { i ->
+            if (name == com.mezze.language.ast.Keywords.IT) return com.mezze.language.typechecker.printing.Faults.undeclaredReceiver(i.name, at)
+            return com.mezze.language.typechecker.printing.Faults.undefinedInOperation("inherent impl", i.name, name, at)
+        }
+        val p = performerOp ?: return null
+        if (name == com.mezze.language.ast.ScopedEffectConstants.SCOPE) {
+            return com.mezze.language.typechecker.printing.Faults.scopeUnavailable(p.name, p.name == com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE, scoped, at)
+        }
+        return com.mezze.language.typechecker.printing.Faults.undefinedInOperation("impl '$performerName'", p.name, name, at)
+    }
 
     /**
      * An impl's own variable met a type, or another of its variables, while one
@@ -457,6 +481,9 @@ internal class Diagnosis(private val c: Checker) {
             return c.inferNode(e, env, expected)
         } catch (x: TypeError) {
             if (x.node == null) x.node = e
+            if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && !inLets && e.qualifier == null) {
+                undefinedInOperation(e.localName, e.loc)?.let { throw it }
+            }
             if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && inLets) {
                 family("undefined")
                 val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
@@ -489,6 +516,7 @@ internal class Diagnosis(private val c: Checker) {
         impl = null
         op = null
         performerOp = null
+        inherentOp = null
         top = null
         val level = s.level
         val opened = c.abilities.open.size

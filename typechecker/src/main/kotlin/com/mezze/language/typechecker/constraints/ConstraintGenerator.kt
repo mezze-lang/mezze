@@ -1599,14 +1599,7 @@ class ConstraintGenerator(
                 inherentUndefined.add(Triple(op.name, u.name, u.loc))
             }
             bodyResult.undefinedVariables.firstOrNull { it.name == Keywords.IT }?.let { undefinedIt ->
-                throw TypeCheckError(
-                    "Type error in inherent impl operation '${op.name}' implementation: " +
-                        "Undefined variable 'it'. `it` is the receiver of an inherent method " +
-                        "and must be declared as a parameter: write " +
-                        "`${op.name} = { ${Keywords.IT} } -> …` instead of `${op.name} = {} -> …`.",
-                    undefinedIt.loc,
-                    code = ErrorCode.V0702_UNDEFINED_VARIABLE,
-                )
+                throw com.mezze.language.typechecker.printing.Faults.undeclaredReceiver(op.name, undefinedIt.loc)
             }
 
             val constraints = bodyResult.constraints.toMutableList()

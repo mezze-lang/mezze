@@ -234,6 +234,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             is ParsedLambdaParams.Typed -> p.fields.isEmpty()
         }
         if (!none || lam.returnType != null || lam.abilityConstraints.isNotEmpty()) throw Unsupported("a scope hook that takes parameters")
+        diag?.operation(d, op)
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validateHook(lam.body, op.name, "impl '${d.performerName}'")
         declaration()
         val mine = Checker.Ambient()

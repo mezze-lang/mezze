@@ -629,12 +629,7 @@ internal class ImplValidator(
             }
             if (realUndefined.isNotEmpty()) {
                 val undefinedVar = realUndefined.first()
-                throw TypeCheckError(
-                    "Type error in $implLabel operation '$opName' implementation: " +
-                    "Undefined variable '${undefinedVar.name}'",
-                    undefinedVar.loc,
-                    code = ErrorCode.V0702_UNDEFINED_VARIABLE,
-                )
+                throw com.mezze.language.typechecker.printing.Faults.undefinedInOperation(implLabel, opName, undefinedVar.name, undefinedVar.loc)
             }
         }
 
@@ -981,11 +976,8 @@ internal class ImplValidator(
 
                 val scopeUndefined = bodyResult.undefinedVariables.find { it.name == "scope" }
                 if (scopeUndefined != null) {
-                    throw TypeCheckError(
-                        "The 'scope' variable is not available in initialize_scope. " +
-                        "The scope is being created here and will only be available in operations and finalize_scope.",
-                        scopeUndefined.loc,
-                        code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+                    throw com.mezze.language.typechecker.printing.Faults.scopeUnavailable(
+                        ScopedEffectConstants.INITIALIZE_SCOPE, true, true, scopeUndefined.loc,
                     )
                 }
 
@@ -1433,19 +1425,8 @@ internal class ImplValidator(
                     onUndefinedVars = { bodyResult ->
                         val scopeUndefined = bodyResult.undefinedVariables.find { it.name == "scope" }
                         if (scopeUndefined != null) {
-                            val errorMessage = if (implOp.name == ScopedEffectConstants.INITIALIZE_SCOPE) {
-                                "The 'scope' variable is not available in initialize_scope. " +
-                                "The scope is being created here and will only be available in operations and finalize_scope."
-                            } else if (!isScopedEffect) {
-                                "The 'scope' variable is not available because this impl does not define initialize_scope. " +
-                                "Add 'initialize_scope = {} -> { ... }' to create a scope."
-                            } else {
-                                "Undefined variable 'scope' in operation '${implOp.name}'."
-                            }
-                            throw TypeCheckError(
-                                errorMessage,
-                                scopeUndefined.loc,
-                                code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+                            throw com.mezze.language.typechecker.printing.Faults.scopeUnavailable(
+                                implOp.name, implOp.name == ScopedEffectConstants.INITIALIZE_SCOPE, isScopedEffect, scopeUndefined.loc,
                             )
                         }
                         false
