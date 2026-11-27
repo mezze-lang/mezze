@@ -12,6 +12,11 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.util.StringDistance
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typechecker.util.WellKnownTypeApp
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.types.namedHereTypeNamesOrNull
+import com.mezze.language.typechecker.types.inScopeAliasNamesForSolverOrNull
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
 internal class VariantSolver(
     private val registry: DeclarationRegistry,

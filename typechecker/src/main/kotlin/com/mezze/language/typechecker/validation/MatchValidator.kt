@@ -3,8 +3,8 @@ package com.mezze.language.typechecker.validation
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
-import com.mezze.language.typechecker.solving.expandTypeApplicationToRecord
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 
 class MatchValidator(

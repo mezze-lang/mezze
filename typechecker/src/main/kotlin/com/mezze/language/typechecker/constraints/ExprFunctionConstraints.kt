@@ -13,6 +13,7 @@ import com.mezze.language.ast.solving.collectFreeTypeVars
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
+import com.mezze.language.typechecker.types.ErrorContext
 
 // ========================================================================
 // NEWTYPES — `Email.("foo")` syntax
@@ -188,7 +189,7 @@ internal fun ExpressionConstraintGenerator.generateVariantConstruction(expr: Par
             type = freshType,
             constraints = emptyList(),
             undefinedVariables = listOf(
-                ConstraintResult.UndefinedVariable(
+                com.mezze.language.typechecker.types.UndefinedVariable(
                     name = expr.constructor,
                     loc = expr.loc
                 )

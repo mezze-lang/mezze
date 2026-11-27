@@ -19,6 +19,7 @@ import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.ast.Keywords
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.typechecker.types.argumentNameOf
 
 class ExpressionConstraintGenerator {
 
@@ -145,7 +146,7 @@ class ExpressionConstraintGenerator {
 
     internal inner class ConstraintCollector {
         val constraints = mutableListOf<Constraint>()
-        val undefinedVars = mutableListOf<ConstraintResult.UndefinedVariable>()
+        val undefinedVars = mutableListOf<com.mezze.language.typechecker.types.UndefinedVariable>()
         val effects = mutableSetOf<String>()
         val effectInstances = mutableSetOf<MezzeType.EffectInstance>()
         // #256/#268: row vars that flow OUT of this expression's effect row —
@@ -304,7 +305,7 @@ class ExpressionConstraintGenerator {
 
     internal fun instantiateTypeWithFreshVars(type: MezzeType): MezzeType {
         val freeVars = getFreeTypeVariables(type)
-        val hasRowVars = com.mezze.language.typechecker.solving.anyRowVar(type, includeEffects = true)
+        val hasRowVars = com.mezze.language.typechecker.types.anyRowVar(type, includeEffects = true)
         if (freeVars.isEmpty() && !hasRowVars) return type
 
         // #183: Use freshWithName for associated type vars (starting with ') so each
@@ -319,7 +320,7 @@ class ExpressionConstraintGenerator {
         // polymorphic fn should get its OWN row var. Sharing the same row
         // var across call sites means binding one locks the other. This
         // walk gives every RowVar in `type` a fresh copy per instantiation.
-        return com.mezze.language.typechecker.solving.refreshRowVars(
+        return com.mezze.language.typechecker.types.refreshRowVars(
             afterTypeVars, mutableMapOf(), includeEffects = true,
         )
     }
@@ -809,26 +810,4 @@ class ExpressionConstraintGenerator {
         entries: List<Pair<String, ParsedTypeAnnotation>>,
     ): List<Pair<String, MezzeType>> =
         TypeAnnotationConverter.convertSignature(entries, exprConversionConfig)
-}
-
-/** How a call's argument is named in a diagnostic: its one field, its first few, or the name passed whole. */
-internal fun argumentNameOf(expr: ParsedExpr): String? {
-    return when (expr) {
-        is ParsedRecordLit -> {
-            val fieldNames = expr.entries.mapNotNull { entry ->
-                when (entry) {
-                    is ParsedRecordEntry.Field -> entry.name
-                    else -> null
-                }
-            }
-            when {
-                fieldNames.isEmpty() -> null
-                fieldNames.size == 1 -> fieldNames.first()
-                fieldNames.size <= 3 -> "{${fieldNames.joinToString(", ")}}"
-                else -> "{${fieldNames.take(3).joinToString(", ")}, ...}"
-            }
-        }
-        is ParsedIdentifier -> expr.localName
-        else -> null
-    }
 }

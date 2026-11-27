@@ -6,10 +6,10 @@ import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.typedast.Hash
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.identityVerdict
-import com.mezze.language.typechecker.solving.IdentityVerdict
-import com.mezze.language.typechecker.solving.unify
-import com.mezze.language.typechecker.solving.UnificationResult
+import com.mezze.language.typechecker.types.identityVerdict
+import com.mezze.language.typechecker.types.IdentityVerdict
+import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.types.UnificationResult
 import com.mezze.language.typechecker.mono.typeMatchesTarget as monoTypeMatchesTarget
 import com.mezze.language.typechecker.mono.unify as monoUnify
 import org.junit.jupiter.api.Test

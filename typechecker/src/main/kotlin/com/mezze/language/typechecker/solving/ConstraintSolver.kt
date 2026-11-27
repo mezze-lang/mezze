@@ -13,6 +13,13 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
 import com.mezze.language.typechecker.util.StringDistance
 import com.mezze.language.typechecker.util.receiverTypeName
+import com.mezze.language.typechecker.types.IdentityVerdict
+import com.mezze.language.typechecker.types.identityVerdict
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.types.unifyVariants
+import com.mezze.language.typechecker.types.TypeExpansionResult
+import com.mezze.language.typechecker.types.expandTypeApplication
 
 class ConstraintSolver(
     private val context: TypingContext,
@@ -1311,7 +1318,7 @@ class ConstraintSolver(
                 ConstraintResult.Success(result.substitution)
             }
             is UnificationResult.Failure -> {
-                val betterMessage = ErrorMessageBuilder.generateBetterErrorMessage(constraint, result)
+                val betterMessage = ErrorMessageBuilder.generateBetterErrorMessage(constraint.left, constraint.right, constraint.context, constraint.errorContext, result)
                 ConstraintResult.Failure(betterMessage, code = result.code)
             }
         }

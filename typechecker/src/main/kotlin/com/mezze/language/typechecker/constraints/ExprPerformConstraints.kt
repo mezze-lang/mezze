@@ -10,6 +10,7 @@ import com.mezze.language.typechecker.debug.DebugLogger.Category
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.FixHint
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
+import com.mezze.language.typechecker.types.bodyContainsNativeCall
 
 internal fun ExpressionConstraintGenerator.generatePerform(expr: ParsedPerform, context: ConstraintContext): ConstraintResult {
     val contextWithPerform = context.copy(performContext = expr)
@@ -697,7 +698,7 @@ internal fun ExpressionConstraintGenerator.generateEffectCall(expr: ParsedEffect
             type = MezzeType.VarType(TypeVar.fresh()),
             constraints = emptyList(),
             effects = setOf(effectName),
-            undefinedVariables = listOf(ConstraintResult.UndefinedVariable(effectName, expr.loc))
+            undefinedVariables = listOf(com.mezze.language.typechecker.types.UndefinedVariable(effectName, expr.loc))
         )
     }
 

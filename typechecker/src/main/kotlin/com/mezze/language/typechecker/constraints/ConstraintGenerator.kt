@@ -23,7 +23,12 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.solving.ConstraintSolver
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typechecker.util.WellKnownTypeApp
+import com.mezze.language.typechecker.validation.AnnotationValidator
 import com.mezze.language.typedast.Hash
+import com.mezze.language.typechecker.types.ErrorContext
+import com.mezze.language.typechecker.types.bodyContainsNativeCall
+import com.mezze.language.typechecker.types.collectNativeDeclaredTypes
+import com.mezze.language.typechecker.types.constraintConversionConfigFor
 
 
 data class ProgramConstraintResult(
@@ -2298,19 +2303,6 @@ class ConstraintGenerator(
 }
 
 
-internal fun bodyContainsNativeCall(expr: ParsedExpr): Boolean = when (expr) {
-    is ParsedIdentifier -> expr.localName.startsWith(com.mezze.language.ast.MagicParams.NATIVE_PREFIX)
-    is ParsedLambda -> bodyContainsNativeCall(expr.body)
-    is ParsedFunctionCall -> bodyContainsNativeCall(expr.function)
-    is ParsedDo -> bodyContainsNativeCall(expr.result) || expr.statements.any { stmt ->
-        when (stmt) {
-            is ParsedStatement.Let -> bodyContainsNativeCall(stmt.value)
-            is ParsedStatement.Expr -> bodyContainsNativeCall(stmt.expr)
-            else -> false
-        }
-    }
-    else -> false
-}
 
 data class PatternConstraintResult(
     val bindings: Map<String, MezzeType>,
@@ -2319,59 +2311,6 @@ data class PatternConstraintResult(
     val bindingLocations: Map<String, Loc> = emptyMap()
 )
 
-/**
- * Fill [out] with `nativeName -> { fields } -> return`, read off each `pub let`
- * that wraps exactly one native call.
- *
- * The wrapper states the native's type: `pub let clamp: { n: Int, min: Int, max:
- * Int } -> Int = { n, min, max } -> __native_int_clamp { n = n, min = min, max =
- * max }` maps each of the native's OWN field names to the declared type of the
- * parameter handed to it. Anything less direct than that — a computed argument, a
- * field the wrapper does not have a parameter for — is skipped, because then the
- * wrapper's type is not the native's.
- */
-internal fun collectNativeDeclaredTypes(
-    decls: List<ParsedDecl>,
-    annotationTypes: Map<ParsedLetDecl, MezzeType>,
-    out: MutableMap<String, MezzeType>,
-) {
-    val conflicting = HashSet<String>()
-    for (decl in decls) {
-        if (decl !is ParsedLetDecl) continue
-        val declType = annotationTypes[decl] as? MezzeType.FunctionType ?: continue
-        val wrapperParams = (declType.paramType as? MezzeType.RecordType)?.fields ?: continue
-        val lambda = decl.value as? ParsedLambda ?: continue
-        val call = lambda.body as? ParsedFunctionCall ?: continue
-        val callee = call.function as? ParsedIdentifier ?: continue
-        val nativeName = callee.localName
-        if (!nativeName.startsWith(MagicParams.NATIVE_PREFIX)) continue
-        val args = call.arguments as? ParsedRecordLit ?: continue
-
-        val fields = LinkedHashMap<String, MezzeType>()
-        var direct = true
-        for (entry in args.entries) {
-            val field = entry as? ParsedRecordEntry.Field
-            if (field == null) { direct = false; break }
-            val passed = field.value as? ParsedIdentifier
-            if (passed == null) { direct = false; break }
-            val paramType = wrapperParams[passed.localName]
-            if (paramType == null) { direct = false; break }
-            fields[field.name] = paramType
-        }
-        if (!direct || fields.isEmpty()) continue
-
-        val nativeType = MezzeType.FunctionType(
-            paramType = MezzeType.RecordType(fields),
-            returnType = declType.returnType,
-        )
-        val existing = out[nativeName]
-        when {
-            nativeName in conflicting -> Unit
-            existing == null -> out[nativeName] = nativeType
-            existing != nativeType -> { out.remove(nativeName); conflicting.add(nativeName) }
-        }
-    }
-}
 
 /**
  * Row vars grown by FIELD ACCESS on a binding's OUTERMOST parameter — the
@@ -2406,30 +2345,3 @@ private fun rowVarsInNonFunction(type: MezzeType): Set<RowVar> = when (type) {
     else -> emptySet()
 }
 
-internal fun constraintConversionConfigFor(registry: DeclarationRegistry): TypeAnnotationConverter.ConversionConfig =
-    TypeAnnotationConverter.ConversionConfig(
-        resolveTypeHash = { registry.typeDeclarations[it]?.let { d -> d.identity } },
-        resolveAbilityHash = { registry.abilityDeclarations[it]?.contentHash },
-        validateEffects = { effectRow ->
-            TypeAnnotationConverter.validateUnknownEffects(
-                effectRow, registry.effectDeclarations.keys
-            )
-        },
-        resolveEffectHashes = { names ->
-            names.mapNotNull { name ->
-                registry.effectDeclarations[name]?.contentHash?.let { name to it }
-            }.toMap()
-        },
-        honorOpenRowVars = true,
-        inlineVariantNaming = true,
-        convertEffectAnnotations = true,
-        resolveTypeAlias = { name ->
-            registry.lookupType(name)?.let { decl ->
-                com.mezze.language.typechecker.context.ContextBuilder
-                    .aliasedAnnotationForTypeDecl(decl)?.let { ann -> ann to decl.typeParams }
-            }
-        },
-        associatedTypesForEffect = { name ->
-            registry.effectDeclarations[name]?.associatedTypes ?: emptyList()
-        },
-    )

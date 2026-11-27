@@ -7,9 +7,9 @@ import com.mezze.language.ast.ScopedEffectConstants
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.collectTypeVariables
 import com.mezze.language.parsedast.*
-import com.mezze.language.typechecker.constraints.EffectHandlerBindings
+import com.mezze.language.typechecker.types.EffectHandlerBindings
 import com.mezze.language.typechecker.context.TypingContext
-import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 
 /** [t] with each variable named as a key of [by] (with or without its tick) replaced by that key's type. */

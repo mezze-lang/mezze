@@ -6,14 +6,21 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.prettyPrintTypePair
 import com.mezze.language.ast.solving.closeGeneratedRowVars
-import com.mezze.language.typechecker.constraints.Constraint
-import com.mezze.language.typechecker.constraints.ErrorContext
-import com.mezze.language.typechecker.solving.UnificationResult
+import com.mezze.language.typechecker.types.ErrorContext
+import com.mezze.language.typechecker.types.UnificationResult
 
 object ErrorMessageBuilder {
 
+    /**
+     * What is said of [left] and [right] not being one type: [context] and
+     * [errorContext] name the place they were made equal at, [failure] is what
+     * about them differs.
+     */
     fun generateBetterErrorMessage(
-        constraint: Constraint.Equality,
+        left: MezzeType,
+        right: MezzeType,
+        context: String?,
+        errorContext: ErrorContext?,
         failure: UnificationResult.Failure
     ): String {
         // Close inferred (non-user) generated row tails for DISPLAY only: an
@@ -22,10 +29,9 @@ object ErrorMessageBuilder {
         // `{ a: T, … }` — a user-written `{ a, ... }` keeps its `…`. This matches
         // the close emit already applies to signatures/hover; the error path builds
         // its message mid-solve, before that, so it closes here.
-        val type1 = closeGeneratedRowVars(constraint.left)
-        val type2 = closeGeneratedRowVars(constraint.right)
-        val errorContext = constraint.errorContext
-        val stringContext = constraint.context ?: ""
+        val type1 = closeGeneratedRowVars(left)
+        val type2 = closeGeneratedRowVars(right)
+        val stringContext = context ?: ""
 
         when (errorContext) {
             is ErrorContext.FunctionArgument -> {

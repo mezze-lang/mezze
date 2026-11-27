@@ -22,7 +22,7 @@ import com.mezze.language.typechecker.emit.declaredShape
 import com.mezze.language.typechecker.emit.patternBindingTypes
 import com.mezze.language.typechecker.emit.refsName
 import com.mezze.language.typechecker.phase.SolvedModule
-import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.typedast.*
 
 /**
@@ -421,7 +421,7 @@ class Resolve(
         val cases = d.cases.map { c -> case(c, ctx, shape) }
         val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
         // A name's type at a use has rows of its own, as the current core's generator gives it.
-        val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.solving.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }
+        val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.types.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }
         return TypedMatch(scrutinee, cases, result, d.loc, source)
     }
 

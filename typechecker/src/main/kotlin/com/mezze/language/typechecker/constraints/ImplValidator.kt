@@ -15,6 +15,7 @@ import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.validation.HandlerTailPositionValidator
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typedast.Hash
+import com.mezze.language.typechecker.types.EffectHandlerBindings
 
 /**
  * Task A.1 — one impl operation's body solve: the ConstraintResult its
@@ -1556,7 +1557,7 @@ internal class ImplValidator(
     // WellKnownTypeApp.of, the other tolerated the `'` prefix on lookup — so the
     // survivor does both and this is now a call.
     private fun substituteTypeParams(type: MezzeType, substitution: Map<String, MezzeType>): MezzeType =
-        com.mezze.language.typechecker.solving.substituteTypeParamsByName(type, substitution)
+        com.mezze.language.typechecker.types.substituteTypeParamsByName(type, substitution)
 
     private fun isFunctionLike(type: MezzeType): Boolean {
         return when (type) {

@@ -4,7 +4,7 @@ import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.constraints.Constraint
 import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.ErrorContext
+import com.mezze.language.typechecker.types.ErrorContext
 
 object ConstraintDumper {
 

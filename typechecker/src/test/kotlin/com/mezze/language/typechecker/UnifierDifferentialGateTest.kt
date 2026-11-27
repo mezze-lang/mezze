@@ -7,8 +7,8 @@ import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.typedast.Hash
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.UnificationResult
-import com.mezze.language.typechecker.solving.unify
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typechecker.mono.unify as monoUnify
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

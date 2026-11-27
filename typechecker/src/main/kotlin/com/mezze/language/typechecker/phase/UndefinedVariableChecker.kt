@@ -35,7 +35,7 @@ internal fun checkUndefinedVariables(
 
 /** Each of [undefinedVars] as its diagnostic; [peerBindingNames] are the module's own names it may have been meant as. */
 internal fun checkUndefinedVariables(
-    undefinedVars: List<ConstraintResult.UndefinedVariable>,
+    undefinedVars: List<com.mezze.language.typechecker.types.UndefinedVariable>,
     peerBindingNames: List<String>,
     context: TypingContext,
     registry: DeclarationRegistry,
@@ -154,7 +154,7 @@ internal data class PrivateItemResult(val message: String, val declModulePath: S
  * @return A [PrivateItemResult] if the item exists but isn't public, null otherwise.
  */
 internal fun checkIfPrivateQualifiedItem(
-    undefinedVar: ConstraintResult.UndefinedVariable,
+    undefinedVar: com.mezze.language.typechecker.types.UndefinedVariable,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     importContext: ModuleImportContext?
 ): PrivateItemResult? {

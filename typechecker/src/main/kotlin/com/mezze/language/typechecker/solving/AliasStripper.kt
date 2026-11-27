@@ -6,6 +6,7 @@ import com.mezze.language.parsedast.ParsedTypeDecl
 import com.mezze.language.parsedast.ParsedVariantDef
 import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.context.DeclarationRegistry
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
 /**
  * Strip variant-alias labels from a type when the alias name isn't in scope

@@ -6,9 +6,9 @@ import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.TypeExpansionResult
-import com.mezze.language.typechecker.solving.expandTypeApplication
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.TypeExpansionResult
+import com.mezze.language.typechecker.types.expandTypeApplication
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
 /** Two types that cannot be made equal, or another fault in the program: the current core words the diagnostic. */
 class TypeError(val kind: String, message: String) : RuntimeException(message, null, false, false) {

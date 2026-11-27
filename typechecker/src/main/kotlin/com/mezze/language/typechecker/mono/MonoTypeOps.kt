@@ -4,9 +4,9 @@ import com.mezze.language.ast.BuiltinTypes
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.VariantAliases
-import com.mezze.language.typechecker.solving.IdentityVerdict
-import com.mezze.language.typechecker.solving.identityVerdict
-import com.mezze.language.typechecker.solving.sameDeclaredIdentity
+import com.mezze.language.typechecker.types.IdentityVerdict
+import com.mezze.language.typechecker.types.identityVerdict
+import com.mezze.language.typechecker.types.sameDeclaredIdentity
 
 /**
  * Type-level helpers used by the mono pipeline. These are intentionally

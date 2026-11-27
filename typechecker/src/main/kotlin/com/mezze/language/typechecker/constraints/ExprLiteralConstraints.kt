@@ -8,6 +8,7 @@ import com.mezze.language.typechecker.dependencies.DefinitionRef
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.ast.SyntaxMetadata
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.typechecker.types.ErrorContext
 
 internal fun ExpressionConstraintGenerator.generateBinaryOp(expr: ParsedBinaryOp, context: ConstraintContext): ConstraintResult {
     val op = expr.op.resolved
@@ -159,7 +160,7 @@ internal fun ExpressionConstraintGenerator.generateIdentifier(expr: ParsedIdenti
                     // thing about a `having` binding's variable.
                     // A row that is the enclosing function's is that function's still: a `let`
                     // that names its parameter does not hand out a copy of the parameter's row.
-                    val type = com.mezze.language.typechecker.solving.refreshRowVars(
+                    val type = com.mezze.language.typechecker.types.refreshRowVars(
                         binding.type,
                         if (binding.enclosingRows.isEmpty()) mutableMapOf() else binding.enclosingRows.associateWithTo(mutableMapOf()) { it },
                         includeEffects = false,
@@ -297,7 +298,7 @@ internal fun ExpressionConstraintGenerator.generateIdentifier(expr: ParsedIdenti
                     type = freshType,
                     constraints = emptyList(),
                     undefinedVariables = listOf(
-                        ConstraintResult.UndefinedVariable(
+                        com.mezze.language.typechecker.types.UndefinedVariable(
                             name = lookupKeyString,
                             loc = expr.loc,
                             qualifier = expr.qualifier?.let { ModulePath(it.segments) },
@@ -328,7 +329,7 @@ internal fun ExpressionConstraintGenerator.generateIdentifier(expr: ParsedIdenti
                     type = freshType,
                     constraints = emptyList(),
                     undefinedVariables = listOf(
-                        ConstraintResult.UndefinedVariable(
+                        com.mezze.language.typechecker.types.UndefinedVariable(
                             name = lookupKeyString,
                             loc = expr.loc,
                             qualifier = expr.qualifier?.let { ModulePath(it.segments) },

@@ -7,8 +7,8 @@ import com.mezze.language.store.DeclKind
 import com.mezze.language.store.DeclRow
 import com.mezze.language.store.MezzeStore
 import com.mezze.language.store.SignatureIndex
-import com.mezze.language.typechecker.solving.UnificationResult
-import com.mezze.language.typechecker.solving.unify
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 
 /**

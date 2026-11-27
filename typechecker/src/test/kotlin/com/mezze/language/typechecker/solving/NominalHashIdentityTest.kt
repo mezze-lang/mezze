@@ -9,6 +9,9 @@ import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.typedast.Hash
 import org.junit.jupiter.api.Test
 import kotlin.test.assertIs
+import com.mezze.language.typechecker.types.isOpaqueWall
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 
 /**
  * #280/F8 + #278/F0 regression: nominal type identity in unification must key on

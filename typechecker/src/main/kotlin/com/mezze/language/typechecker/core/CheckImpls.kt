@@ -6,7 +6,7 @@ import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.WellKnownHashConstants
-import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.typedast.Hash
 
 /** An impl's operations: an ability's against that ability's declaration of each, an inherent one's against its own parameters. */

@@ -136,7 +136,7 @@ class BoolSingleRepresentationTest {
         // declaration's content hash — a second Bool, which is what unification's
         // name bridge existed to paper over. This is the route that produced 90 of
         // those bridges in a four-class sample before it was closed.
-        val expanded = com.mezze.language.typechecker.solving.expandTypeApplicationToVariant(
+        val expanded = com.mezze.language.typechecker.types.expandTypeApplicationToVariant(
             MezzeType.TypeApplication(PrimitiveTypes.BOOL, emptyList()),
             com.mezze.language.typechecker.context.DeclarationRegistry.EMPTY,
         )

@@ -91,7 +91,7 @@ object MonoDriver {
         val (params, shape) = currentDeclShapes.get()?.get(target.constructor) ?: return target
         if (params.size != target.args.size) return target
         val subst = params.zip(target.args).toMap()
-        return com.mezze.language.typechecker.solving.substituteTypeParamsByName(shape, subst)
+        return com.mezze.language.typechecker.types.substituteTypeParamsByName(shape, subst)
     }
 
     /**
@@ -1044,7 +1044,7 @@ object MonoDriver {
                 val subst = targetVars.zip(receiverVars)
                     .associate { (t, r) -> t.variable.name to (r as MezzeType) }
                 val renamedTarget =
-                    com.mezze.language.typechecker.solving.substituteTypeParamsByName(target, subst)
+                    com.mezze.language.typechecker.types.substituteTypeParamsByName(target, subst)
                 if (renamedTarget != opReceiver) continue
                 targetVars.zip(receiverVars).forEach { (t, r) ->
                     renamedTo[t.variable.name] = r.variable.name

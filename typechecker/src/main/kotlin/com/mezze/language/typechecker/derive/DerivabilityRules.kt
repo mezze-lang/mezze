@@ -8,8 +8,8 @@ import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.expandTypeApplicationToRecord
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 import com.mezze.language.typedast.Hash
 
 /**

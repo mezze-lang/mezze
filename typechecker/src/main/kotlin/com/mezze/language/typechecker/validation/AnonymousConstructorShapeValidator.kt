@@ -4,8 +4,8 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.parsedast.Loc
 import com.mezze.language.typechecker.TypeCheckError
-import com.mezze.language.typechecker.solving.UnificationResult
-import com.mezze.language.typechecker.solving.unify
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typedast.*
 

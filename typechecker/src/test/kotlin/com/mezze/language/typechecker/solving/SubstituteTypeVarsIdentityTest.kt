@@ -5,6 +5,8 @@ import com.mezze.language.ast.TypeVar
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import com.mezze.language.typechecker.types.substituteTypeVars
+import com.mezze.language.typechecker.types.substituteTypeParamsByName
 
 /**
  * Two type substitutions, and the difference between them is the point.

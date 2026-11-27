@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.constraints
+package com.mezze.language.typechecker.validation
 
 import com.mezze.language.parsedast.diagnostics.DiagnosticHints
 import com.mezze.language.ast.*
@@ -6,12 +6,19 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
-import com.mezze.language.typechecker.solving.ConstraintSolver
-import com.mezze.language.typechecker.solving.UnificationResult
+import com.mezze.language.typechecker.types.UnificationResult
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+
+/** An ability a body was found to ask of a variable: what an annotation's constraints are held against. */
+interface AbilityUse {
+    val typeVar: TypeVar
+    val abilityName: String
+    val abilityHash: com.mezze.language.typedast.Hash?
+    val context: String?
+}
 
 internal class AnnotationValidator(
     private val registry: DeclarationRegistry,
@@ -439,7 +446,7 @@ internal class AnnotationValidator(
 
     fun validateAbilityOnCorrectTypeVar(
         annotationType: MezzeType,
-        inferredAbilityConstraints: List<Constraint.AbilityRequired>,
+        inferredAbilityConstraints: List<AbilityUse>,
         varName: String,
         substitution: Substitution,
         sourceLoc: Loc? = null
@@ -450,7 +457,7 @@ internal class AnnotationValidator(
         val annotationTypeVars = collectTypeVars(annotationType)
 
         val actualUsageConstraints = inferredAbilityConstraints.filter { constraint ->
-            constraint.context == null || !constraint.context.startsWith("Type annotation on")
+            constraint.context?.startsWith("Type annotation on") != true
         }
 
         fun resolveToSameType(tv1: TypeVar, tv2: TypeVar): Boolean {
@@ -551,7 +558,7 @@ internal class AnnotationValidator(
     fun validateHavingAnnotations(
         annotationType: MezzeType,
         annotationConstraints: List<ParsedFnAbilityConstraint>,
-        inferredAbilityConstraints: List<Constraint.AbilityRequired>,
+        inferredAbilityConstraints: List<AbilityUse>,
         resolvedAssociatedBindings: Map<Pair<String, Int>, Map<String, MezzeType>>,
         implDeclaredHaving: Map<String, Map<String, Set<MezzeType>>>,
         varName: String,
@@ -632,7 +639,7 @@ internal class AnnotationValidator(
                 // for the human-readable error messages only.
                 val annotatedName = prettyPrintType(annotatedType)
                 fun sameType(a: MezzeType, b: MezzeType): Boolean =
-                    com.mezze.language.typechecker.solving.unify(a, b, registry) is UnificationResult.Success
+                    com.mezze.language.typechecker.types.unify(a, b, registry) is UnificationResult.Success
 
                 val resolved = resolvedForAbility[name]
                 if (resolved != null && resolved !is MezzeType.VarType && !sameType(annotatedType, resolved)) {

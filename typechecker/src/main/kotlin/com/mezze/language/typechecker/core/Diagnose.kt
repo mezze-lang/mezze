@@ -10,12 +10,17 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.constraints.Constraint
-import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.ErrorContext
 import com.mezze.language.typechecker.phase.classifyConstraintError
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
+import com.mezze.language.typechecker.printing.SolveFault
+import com.mezze.language.typechecker.printing.classifyFault
 import com.mezze.language.typechecker.solving.ConstraintSolver
-import com.mezze.language.typechecker.solving.UnificationResult
+import com.mezze.language.typechecker.types.ErrorContext
+import com.mezze.language.typechecker.types.UndefinedVariable
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.argumentNameOf
+import com.mezze.language.typechecker.types.unify as explain
+import com.mezze.language.typechecker.validation.AnnotationValidator
 
 /**
  * Where two types are made equal and why: what a mismatch there is reported
@@ -39,7 +44,7 @@ class Rejection(
     /** Types that do not meet, each where it was found; the rest of the declaration was typed on. */
     val solving: List<TypeChecker.TypeCheckError>,
     /** Names nothing defines: worded where the module's imports are known. */
-    val undefined: List<ConstraintResult.UndefinedVariable>,
+    val undefined: List<UndefinedVariable>,
     /** Every top-level name of the module: what an undefined name may have been meant as. */
     val peers: List<String>,
     /** Faults found once every declaration is typed. */
@@ -73,7 +78,7 @@ internal class Diagnosis(private val c: Checker) {
 
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
-    private val undefined = ArrayList<ConstraintResult.UndefinedVariable>()
+    private val undefined = ArrayList<UndefinedVariable>()
     private val after = ArrayList<TypeChecker.TypeCheckError>()
     private var unworded: String? = null
     private var seq = 0
@@ -167,13 +172,12 @@ internal class Diagnosis(private val c: Checker) {
         if (x.kind == "mismatch" && throughGiven(a, b)) return
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
-        val constraint = Constraint.Equality(left, right, site.context, site.loc, errorContext = site.errorContext)
-        // The current core's unifier says what about the two types differs: the wording is its own.
-        val failure = com.mezze.language.typechecker.solving.unify(left, right, c.registry) as? UnificationResult.Failure
+        // What about the two types differs is said by comparing them as they are written out.
+        val failure = explain(left, right, c.registry) as? UnificationResult.Failure
         if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none, at ${site.loc?.startLine}:${site.loc?.startCol} (${site.context})"); return }
         family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
-        val message = ErrorMessageBuilder.generateBetterErrorMessage(constraint, failure)
-        solving += Entry(group, 0, seq++, classifyConstraintError(ConstraintSolver.ConstraintError(message, constraint, failure.code, site.context)))
+        val message = ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
+        solving += Entry(group, 0, seq++, classifyFault(SolveFault(message, site.loc, failure.code, left = left, right = right, errorContext = site.errorContext)))
     }
 
     // ---- abilities --------------------------------------------------------------
@@ -201,7 +205,7 @@ internal class Diagnosis(private val c: Checker) {
         family("AssociatedType")
         val e = shown(expected)
         val g = shown(got)
-        val code = (com.mezze.language.typechecker.solving.unify(g, e, c.registry) as? UnificationResult.Failure)?.code ?: ErrorCode.T0201_TYPE_MISMATCH
+        val code = (explain(g, e, c.registry) as? UnificationResult.Failure)?.code ?: ErrorCode.T0201_TYPE_MISMATCH
         solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
             phase = "Constraint Solving", message = com.mezze.language.typechecker.printing.Faults.associatedType(name, e, g), loc = o.site, code = code,
         ))
@@ -303,7 +307,7 @@ internal class Diagnosis(private val c: Checker) {
     /** A declaration's value against what its annotation writes, by shape alone: the current core looks before it solves. */
     fun annotation(d: ParsedLetDecl, written: MezzeType, inferred: MezzeType) {
         val a = d.typeAnnotation ?: return
-        com.mezze.language.typechecker.constraints.AnnotationValidator(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
+        AnnotationValidator(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
     }
 
     // ---- walking ----------------------------------------------------------------
@@ -322,13 +326,13 @@ internal class Diagnosis(private val c: Checker) {
             if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && inLets) {
                 family("undefined")
                 val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
-                undefined += ConstraintResult.UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
+                undefined += UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
                 return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true }
             }
             // An ability or an effect named where a value goes: reported with the names nothing defines.
             if (x.kind == "unknown-name" && e is ParsedVariantConstruct && e.value == null && x.node === e && inLets) {
                 family("undefined")
-                undefined += ConstraintResult.UndefinedVariable(e.constructor, e.loc)
+                undefined += UndefinedVariable(e.constructor, e.loc)
                 return DVar(e.constructor, null, e.loc, s.fresh()).also { it.open = true }
             }
             throw x
@@ -407,7 +411,7 @@ internal fun element(e: ParsedSeqLit, el: ParsedSeqElement): Site {
 /** A call's argument against the function's parameters: by the whole function where it performs nothing, as the current core relates them. */
 internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType): Site {
     val name = (e.function as? ParsedIdentifier)?.localName
-    val context = ErrorContext.FunctionArgument(name, com.mezze.language.typechecker.constraints.argumentNameOf(e.arguments), 0)
+    val context = ErrorContext.FunctionArgument(name, argumentNameOf(e.arguments), 0)
     val ft = s.prune(fn)
     val row = (ft as? FunctionType)?.effects
     if (ft is FunctionType && row != null && (row.effects.isNotEmpty() || row.effectInstances.isNotEmpty() || row.rowVar != null || row.performed)) {

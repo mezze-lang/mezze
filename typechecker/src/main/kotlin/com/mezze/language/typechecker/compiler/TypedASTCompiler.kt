@@ -7,9 +7,9 @@ import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.ast.holdsUnknownPlaceholder
 import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.TypeIdentity
-import com.mezze.language.typechecker.solving.IdentityVerdict
-import com.mezze.language.typechecker.solving.identityVerdict
-import com.mezze.language.typechecker.solving.sameDeclaredIdentity
+import com.mezze.language.typechecker.types.IdentityVerdict
+import com.mezze.language.typechecker.types.identityVerdict
+import com.mezze.language.typechecker.types.sameDeclaredIdentity
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.VariantAliases
 import com.mezze.language.parsedast.Loc
@@ -4576,7 +4576,7 @@ class TypedASTCompiler(
             val bindings = HashMap<String, MezzeType>()
             harvestVarBindings(declaredPayload, payloadType, bindings)
             return if (bindings.isEmpty()) declared
-                else com.mezze.language.typechecker.solving.substituteTypeParamsByName(declared, bindings)
+                else com.mezze.language.typechecker.types.substituteTypeParamsByName(declared, bindings)
         }
         // Option / Result are compiler-known synthetic variants with no typed decl
         // behind printTypeDefs: rebuild the nominal application, binding the param

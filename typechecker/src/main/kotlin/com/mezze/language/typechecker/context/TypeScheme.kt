@@ -37,7 +37,7 @@ data class TypeScheme(
             // across call sites is what let a same-module caller's width reach
             // every other caller — see [refreshRowVars].
             return InstantiationResult(
-                type = com.mezze.language.typechecker.solving.refreshRowVars(
+                type = com.mezze.language.typechecker.types.refreshRowVars(
                     type, rowCopies(), includeEffects = false,
                 ),
                 substitution = emptyMap(),
@@ -78,7 +78,7 @@ data class TypeScheme(
         // same reason this function already gives for a `having` binding's
         // variable. Record and variant rows only — effect rows have their own
         // instantiation path. See [refreshRowVars].
-        val instantiatedType = com.mezze.language.typechecker.solving.refreshRowVars(
+        val instantiatedType = com.mezze.language.typechecker.types.refreshRowVars(
             applySubstitutionToType(type, substitution), rowCopies(), includeEffects = false,
         )
 

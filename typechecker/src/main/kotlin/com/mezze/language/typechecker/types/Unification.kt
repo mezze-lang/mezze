@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.solving
+package com.mezze.language.typechecker.types
 
 import com.mezze.language.ast.*
 import com.mezze.language.ast.solving.Substitution

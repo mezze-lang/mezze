@@ -7,6 +7,9 @@ import com.mezze.language.ast.solving.Substitution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import com.mezze.language.typechecker.types.clearUnificationCache
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 
 class UnificationPropertyTest {
 

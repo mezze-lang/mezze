@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.constraints
+package com.mezze.language.typechecker.types
 
 import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.MezzeType

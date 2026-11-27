@@ -1,9 +1,9 @@
 package com.mezze.language.typechecker.emit
 
-import com.mezze.language.typechecker.solving.expandTypeApplicationToRecord
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
-import com.mezze.language.typechecker.solving.substituteTypeParamsByName
-import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.substituteTypeParamsByName
+import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.ast.*
 import com.mezze.language.ast.hashing.MezzeHashBuilder
 import com.mezze.language.parser.MezzeParser as ParserBridge

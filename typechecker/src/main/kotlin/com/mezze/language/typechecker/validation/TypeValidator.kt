@@ -6,7 +6,7 @@ import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.constraints.Constraint
 import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.ast.solving.Substitution
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.typechecker.codec.CodecGenerator
 import com.mezze.language.typechecker.hashing.ContentHashComputer

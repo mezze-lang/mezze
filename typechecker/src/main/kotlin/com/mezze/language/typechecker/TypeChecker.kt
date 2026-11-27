@@ -26,8 +26,8 @@ import com.mezze.language.typechecker.hashing.ContentHashComputer
 import com.mezze.language.typechecker.module.*
 import com.mezze.language.typechecker.phase.*
 import com.mezze.language.typechecker.solving.ConstraintSolver
-import com.mezze.language.typechecker.solving.clearUnificationCache
-import com.mezze.language.typechecker.solving.withInScopeAliasNames
+import com.mezze.language.typechecker.types.clearUnificationCache
+import com.mezze.language.typechecker.types.withInScopeAliasNames
 import com.mezze.language.typechecker.core.CoreInput
 import com.mezze.language.typechecker.core.CoreOutput
 import com.mezze.language.typechecker.core.CoreRun
@@ -1806,15 +1806,15 @@ class TypeChecker(
                 val concrete = when (applied) {
                     is MezzeType.VariantType -> applied
                     is MezzeType.TypeApplication ->
-                        com.mezze.language.typechecker.solving.expandTypeApplicationToVariant(applied, registry)
+                        com.mezze.language.typechecker.types.expandTypeApplicationToVariant(applied, registry)
                     else -> null
                 } ?: continue
                 if (!concrete.constructors.containsKey(constraint.constructorName)) continue
                 val actual = concrete.constructors[constraint.constructorName] ?: continue
-                val unified = com.mezze.language.typechecker.solving.unify(
+                val unified = com.mezze.language.typechecker.types.unify(
                     substitution.apply(actual), substitution.apply(expected), registry,
                 )
-                if (unified is com.mezze.language.typechecker.solving.UnificationResult.Failure) {
+                if (unified is com.mezze.language.typechecker.types.UnificationResult.Failure) {
                     errors.add(
                         TypeChecker.TypeCheckError(
                             phase = "ConstructorPayload",

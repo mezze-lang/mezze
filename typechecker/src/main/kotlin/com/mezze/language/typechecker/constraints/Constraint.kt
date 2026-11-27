@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.types.UndefinedVariable
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.ModulePath
 import com.mezze.language.ast.RowVar
@@ -12,43 +13,8 @@ import com.mezze.language.typechecker.dependencies.DefinitionRef
 import com.mezze.language.typedast.AbilityImplRef
 import com.mezze.language.typedast.Hash
 import com.mezze.language.parsedast.*
+import com.mezze.language.typechecker.types.ErrorContext
 
-
-sealed class ErrorContext {
-    data class Simple(val message: String) : ErrorContext()
-
-    data class FunctionArgument(
-        val functionName: String?,
-        val argumentName: String?,
-        val parameterIndex: Int = 0     // 0-indexed position
-    ) : ErrorContext()
-
-    data class TypeAnnotation(
-        val bindingName: String,
-        val isReturnType: Boolean = false
-    ) : ErrorContext()
-
-    data class FieldAccess(
-        val fieldName: String,
-        val recordExpression: String? = null
-    ) : ErrorContext()
-
-    data class PatternMatch(
-        val patternDescription: String,
-        val constructorName: String? = null
-    ) : ErrorContext()
-
-    data class BinaryOperation(
-        val operator: String,
-        val isLeftOperand: Boolean
-    ) : ErrorContext()
-
-    data class SeqElement(val elementIndex: Int) : ErrorContext()
-
-    data class ReturnType(val functionName: String?) : ErrorContext()
-
-    data class StringInterpolation(val expressionIndex: Int) : ErrorContext()
-}
 
 /**
  * One handler at one `perform` site, with what that site resolved to.
@@ -107,9 +73,9 @@ sealed interface Constraint {
     }
 
     data class AbilityRequired(
-        val typeVar: TypeVar,
-        val abilityName: String,
-        val abilityHash: Hash? = null,
+        override val typeVar: TypeVar,
+        override val abilityName: String,
+        override val abilityHash: Hash? = null,
         val typeArgs: List<MezzeType> = emptyList(),
         /**
          * The index [typeVar] occupied in the obligation's ORIGINAL positional
@@ -121,7 +87,7 @@ sealed interface Constraint {
         val primaryIndex: Int? = null,
         override val context: String? = null,
         override val loc: Loc? = null
-    ) : Constraint {
+    ) : Constraint, com.mezze.language.typechecker.validation.AbilityUse {
         override fun mapTypes(f: (MezzeType) -> MezzeType) = copy(typeArgs = typeArgs.map(f))
     }
 
@@ -658,13 +624,6 @@ data class ConstraintResult(
         /** The impl's target as a type — decides between same-hash candidates. */
         val targetType: MezzeType? = null,
     )
-    data class UndefinedVariable(
-        val name: String,
-        val loc: Loc?,
-        val qualifier: ModulePath? = null,
-        val isQualified: Boolean = false
-    )
-
     data class DuplicateBinding(
         val name: String,
         val loc: Loc?

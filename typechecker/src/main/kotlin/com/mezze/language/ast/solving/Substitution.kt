@@ -3,8 +3,8 @@ package com.mezze.language.ast.solving
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeVar
-import com.mezze.language.typechecker.solving.UnificationResult
-import com.mezze.language.typechecker.solving.unify
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
 
 /** How many answers a substitution keeps (see Substitution.memo). */
 private const val MEMO_LIMIT = 4096

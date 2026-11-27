@@ -92,7 +92,7 @@ internal fun ExpressionConstraintGenerator.tryGenerateStaticAbilityOpCall(
         if (receiverFresh != null)
             applyTypeVarSubstitution(freshenedOpType, mapOf(receiverFresh to abilityVar.variable))
         else
-            com.mezze.language.typechecker.solving.substituteTypeParamsByName(
+            com.mezze.language.typechecker.types.substituteTypeParamsByName(
                 freshenedOpType,
                 mapOf(receiverParam to abilityVar),
             )

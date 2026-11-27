@@ -29,7 +29,7 @@ class ConstraintCollectorTest {
         effectRowVars = setOf(RowVar("r")),
         abilityConstraints = listOf(Constraint.AbilityRequired(com.mezze.language.ast.TypeVar("'a", 0, 1), "Show")),
         associatedTypeConstraints = listOf(Constraint.AssociatedTypeResolution("NumAdd", com.mezze.language.ast.TypeVar("'b", 0, 2), emptyMap())),
-        undefinedVariables = listOf(ConstraintResult.UndefinedVariable("x", loc)),
+        undefinedVariables = listOf(com.mezze.language.typechecker.types.UndefinedVariable("x", loc)),
         duplicateBindings = listOf(ConstraintResult.DuplicateBinding("y", loc)),
         tailCalls = setOf(loc),
         usedVariables = setOf("z"),

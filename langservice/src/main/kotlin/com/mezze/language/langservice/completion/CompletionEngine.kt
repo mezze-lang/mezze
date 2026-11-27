@@ -1365,8 +1365,8 @@ object CompletionEngine {
                 expectsStr && item.label in strRenderers -> true
                 candType == null -> false
                 candType is MezzeType.VarType -> false
-                else -> com.mezze.language.typechecker.solving.unify(candType, expected) is
-                    com.mezze.language.typechecker.solving.UnificationResult.Success
+                else -> com.mezze.language.typechecker.types.unify(candType, expected) is
+                    com.mezze.language.typechecker.types.UnificationResult.Success
             }
             item.apply { sortText = "${if (matches) "0" else "5"}_${label}" }
         }

@@ -9,7 +9,7 @@ import com.mezze.language.parsedast.ParsedAbilityDecl
 import com.mezze.language.parsedast.ParsedTypeAnnotation
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
-import com.mezze.language.typechecker.solving.substituteTypeVars
+import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typedast.Hash
 
@@ -391,8 +391,8 @@ class Abilities(
         if (type is TypeApplication) {
             if (registry.lookupType(type.constructor)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) return true
             if (!seen.add(type.constructor)) return false
-            val expanded = com.mezze.language.typechecker.solving.expandTypeApplicationToRecord(type, registry)
-                ?: com.mezze.language.typechecker.solving.expandTypeApplicationToVariant(type, registry)
+            val expanded = com.mezze.language.typechecker.types.expandTypeApplicationToRecord(type, registry)
+                ?: com.mezze.language.typechecker.types.expandTypeApplicationToVariant(type, registry)
             if (expanded != null) return declaredLeaf(expanded, seen)
         }
         return type.anyChild { declaredLeaf(it, seen) }

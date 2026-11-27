@@ -10,7 +10,7 @@ import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.*
-import com.mezze.language.typechecker.constraints.constraintConversionConfigFor
+import com.mezze.language.typechecker.types.constraintConversionConfigFor
 import com.mezze.language.typechecker.printing.Faults
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
@@ -262,7 +262,7 @@ class Checker(internal val input: CoreInput) {
             unused = t.unused
             val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
             if (t.annotated) diag?.annotation(t.decl, t.type, draft.ty)
-            if (t.annotated) trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, com.mezze.language.typechecker.constraints.bodyContainsNativeCall(t.decl.value)) }
+            if (t.annotated) trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, com.mezze.language.typechecker.types.bodyContainsNativeCall(t.decl.value)) }
             else t.type = settle(t.self!!, draft.ty)
             s.drain()
             t.draft = draft
@@ -782,7 +782,7 @@ class Checker(internal val input: CoreInput) {
         for (d in input.module.decls) if (d is ParsedLetDecl) d.typeAnnotation?.let { a ->
             annotated[d] = com.mezze.language.ast.solving.closeUncarriedCallbackTails(TypeAnnotationConverter.convertWith(a, config)) { carriesRow(it, HashSet()) }
         }
-        HashMap<String, MezzeType>().also { com.mezze.language.typechecker.constraints.collectNativeDeclaredTypes(input.module.decls, annotated, it) }
+        HashMap<String, MezzeType>().also { com.mezze.language.typechecker.types.collectNativeDeclaredTypes(input.module.decls, annotated, it) }
     }
 
     private val imported = java.util.IdentityHashMap<TypingContext.Binding, MezzeType>()
@@ -1317,7 +1317,7 @@ class Checker(internal val input: CoreInput) {
             val written = TypeAnnotationConverter.convertWith(ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc), config, vars)
             val own = vars.values.toHashSet()
             // Every variable in it is one a use replaces: nothing of this conversion is left in a use's type.
-            val probe = com.mezze.language.typechecker.solving.substituteTypeVars(written, own.associateWith { IntType as MezzeType })
+            val probe = com.mezze.language.typechecker.types.substituteTypeVars(written, own.associateWith { IntType as MezzeType })
             val left = HashSet<TypeVar>()
             com.mezze.language.ast.collectTypeVariables(probe, left)
             if (left.any { it in own }) return@run null
@@ -1370,12 +1370,12 @@ class Checker(internal val input: CoreInput) {
             val use = arms?.get(decl) ?: run {
                 val fresh = HashMap<TypeVar, MezzeType>()
                 for (v in template.vars.values) fresh[v] = s.fresh()
-                Instance(com.mezze.language.typechecker.solving.substituteTypeVars(template.written, fresh), fresh,
+                Instance(com.mezze.language.typechecker.types.substituteTypeVars(template.written, fresh), fresh,
                     com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity)).also { arms?.put(decl, it) }
             }
             val data = template.data[constructor] ?: return Triple(use.type, null, false)
             // A variable the payload writes that the declaration does not take is that use's own.
-            val payload = com.mezze.language.typechecker.solving.substituteTypeVars(
+            val payload = com.mezze.language.typechecker.types.substituteTypeVars(
                 folded(TypeAnnotationConverter.convertWith(data, config, HashMap(template.vars)), use.identity, decl.name), use.fresh)
             return Triple(use.type, payload, true)
         }
@@ -1385,7 +1385,7 @@ class Checker(internal val input: CoreInput) {
         val written = TypeAnnotationConverter.convertWith(named, config, vars)
         val fresh = HashMap<TypeVar, MezzeType>()
         for (v in vars.values) fresh[v] = s.fresh()
-        val type = if (fresh.isEmpty()) written else com.mezze.language.typechecker.solving.substituteTypeVars(written, fresh)
+        val type = if (fresh.isEmpty()) written else com.mezze.language.typechecker.types.substituteTypeVars(written, fresh)
         // The payload as the declaration writes it: a type it names stays a name.
         val app = TypeApplication(decl.name, decl.typeParams.map { p -> vars[p]?.let { fresh[it] } ?: throw Unsupported("a variant whose parameters the converter renames") },
             com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
@@ -1395,7 +1395,7 @@ class Checker(internal val input: CoreInput) {
         val data = (decl.definition as? ParsedVariantDef)?.constructors?.firstOrNull { it.name == constructor }?.dataType
         val payload = if (data == null) body.constructors[constructor]
             else folded(TypeAnnotationConverter.convertWith(data, config, vars), app.identity, decl.name)
-                .let { if (fresh.isEmpty()) it else com.mezze.language.typechecker.solving.substituteTypeVars(it, fresh) }
+                .let { if (fresh.isEmpty()) it else com.mezze.language.typechecker.types.substituteTypeVars(it, fresh) }
         return Triple(type, payload, payload != null)
     }
 
@@ -1618,12 +1618,12 @@ class Checker(internal val input: CoreInput) {
                             s.level++
                             val copies = own.values.associateWith { s.fresh() as MezzeType }
                             s.level--
-                            val general = com.mezze.language.typechecker.solving.substituteTypeVars(s.resolve(ty), copies)
+                            val general = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), copies)
                             s.generalize(general)
                             for (n in own.keys) annotationVars.remove(n)
                             frame[name] = Local(general, true)
                             // The binding's type is written over variables of its own, named as the function wrote them.
-                            val bound = com.mezze.language.typechecker.solving.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
+                            val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                             statements += DLet(name, ann, value, isLambda, bound, st.loc)
                             lets += name to st.pattern.loc
                             continue

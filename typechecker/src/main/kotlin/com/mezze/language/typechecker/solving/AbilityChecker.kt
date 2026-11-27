@@ -21,6 +21,10 @@ import com.mezze.language.typechecker.debug.DebugLogger.Category
 import com.mezze.language.typechecker.util.TypeAnnotationMatcher
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typedast.Hash
+import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
 class AbilityChecker internal constructor(
     private val context: TypingContext,

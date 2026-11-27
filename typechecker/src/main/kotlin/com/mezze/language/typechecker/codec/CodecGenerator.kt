@@ -7,8 +7,8 @@ import com.mezze.language.ast.PrimitiveTypes
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.expandTypeApplicationToRecord
-import com.mezze.language.typechecker.solving.expandTypeApplicationToVariant
+import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
+import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
 /**
  * Auto-derivation of the Tier-3 codec abilities (`Encode` and `Decode`).
