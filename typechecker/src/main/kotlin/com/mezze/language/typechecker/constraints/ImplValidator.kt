@@ -302,7 +302,7 @@ internal class ImplValidator(
             val coherenceAbility =
                 if (WellKnownHashConstants.isHash(abilityHash)) "Eq" else abilityName
             val coherenceHash = registry.resolveAbilityHash(coherenceAbility)
-            val derives = com.mezze.language.typechecker.solving.AbilityChecker(context, registry)
+            val derives = com.mezze.language.typechecker.derive.ImplDerivation(context, registry)
                 .canDeriveAbility(coherenceAbility, receiver, coherenceHash)
             if (derives) {
                 throw TypeCheckError(

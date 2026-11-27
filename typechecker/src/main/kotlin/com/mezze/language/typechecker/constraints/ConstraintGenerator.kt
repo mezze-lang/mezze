@@ -69,7 +69,7 @@ class ConstraintGenerator(
     // instances. See ConstraintSolver.sharedGeneratedCodecImpls / the
     // AbilityChecker field-level note. Null falls back to per-solver private
     // storage (safe for unit test callers that never emit).
-    private val sharedGeneratedCodecImpls: MutableMap<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl>? = null,
+    private val sharedGeneratedCodecImpls: MutableMap<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.derive.GeneratedCodecImpl>? = null,
 ) {
     private val performerAddedEffects: MutableMap<String, Set<String>> = initialPerformerAddedEffects.toMutableMap()
     private val typeVarCache = mutableMapOf<String, TypeVar>()
@@ -2255,7 +2255,7 @@ class ConstraintGenerator(
             abilityNames: Set<String> = emptySet(),
             effectNames: Set<String> = emptySet(),
             isStdlibModule: Boolean = false,
-            sharedGeneratedCodecImpls: MutableMap<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl>? = null,
+            sharedGeneratedCodecImpls: MutableMap<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.derive.GeneratedCodecImpl>? = null,
         ): ConstraintGenerator {
             val expressionGen = ExpressionConstraintGenerator()
             expressionGen.registry = registry

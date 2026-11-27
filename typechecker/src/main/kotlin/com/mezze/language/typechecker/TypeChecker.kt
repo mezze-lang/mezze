@@ -689,7 +689,7 @@ class TypeChecker(
         // solvers so `TypedModuleEmitter` can synthesize them into `abilityImpls`.
         // See AbilityChecker.generatedCodecImpls for the full rationale.
         val sharedGeneratedCodecImpls =
-            mutableMapOf<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl>()
+            mutableMapOf<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.derive.GeneratedCodecImpl>()
 
         val constraintGenerator = PhaseTiming.phase(currentModulePath, "generator-init") { ConstraintGenerator.create(
             registry = registry,

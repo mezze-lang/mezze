@@ -87,14 +87,18 @@ class Abilities(
      * the `Eq` of a record shape holding a newtype — by an impl generated for the use. One rule, the one the
      * generated impls are built by.
      */
-    private var deriver: com.mezze.language.typechecker.solving.AbilityChecker? = null
-    private fun deriving() = deriver ?: com.mezze.language.typechecker.solving.AbilityChecker(context, registry).also { deriver = it }
+    private var deriver: com.mezze.language.typechecker.derive.ImplDerivation? = null
+    private fun deriving() = deriver ?: com.mezze.language.typechecker.derive.ImplDerivation(context, registry).also { deriver = it }
 
     /** Each impl a use in this module had generated for it, in the order the uses arose. */
-    fun generated(): Collection<com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl> = deriver?.getGeneratedCodecImpls() ?: emptyList()
+    fun generated(): Collection<com.mezze.language.typechecker.derive.GeneratedCodecImpl> = deriver?.generated() ?: emptyList()
+
+    private val faults by lazy {
+        com.mezze.language.typechecker.printing.AbilityFaults(registry) { com.mezze.language.typechecker.printing.abilityImplsFor(context, registry, it, null) }
+    }
 
     /** Whether the format [config] has an impl of [ability]: the generator asks, to choose between two ways of writing a sequence. */
-    fun formatHas(ability: String, config: MezzeType): Boolean = deriving().implementsAbility(ability, config)
+    fun formatHas(ability: String, config: MezzeType): Boolean = faults.abilityImplExistsForType(ability, listOf(config))
 
     /** The constraints of the annotated declaration being checked: an obligation on its rigid variables is one of them. */
     var givens: List<FunctionAbilityConstraint> = emptyList()
@@ -349,6 +353,7 @@ class Abilities(
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
             if (unmet?.invoke(o) == true) { done(o); return }
+            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE ability of a function at ${o.site} (asked by ${o.parent?.ability?.name} at ${o.parent?.site}): ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
             throw Unsupported("an ability asked of a function")
         }
         // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the current core's to say.

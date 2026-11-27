@@ -422,7 +422,7 @@ class ContextBuilder {
         val homeHere = currentModulePath?.let { BuiltinTypeRegistry.getLocalTypesForModule(ModulePath.parse(it)) } ?: emptySet()
         val explicitEqTargets = explicitImplTargetNames(explicitImpls, "Eq")
         val registry = DeclarationRegistry.from(typeDecls + importedTypes, allAbilityDecls, effectDecls)
-        val checker = com.mezze.language.typechecker.solving.AbilityChecker(ctx, registry)
+        val checker = com.mezze.language.typechecker.derive.ImplDerivation(ctx, registry)
 
         // A generated impl's names resolve as the receiving module's do.
         val derivedIn = currentModulePath ?: ""
