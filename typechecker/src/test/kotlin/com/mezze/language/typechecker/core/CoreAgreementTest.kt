@@ -241,6 +241,23 @@ class CoreAgreementTest {
     """.trimIndent()
 
     @Test
+    fun `promise_from performs what its setup performs`() {
+        val j = agree(
+            """
+            use std::effects::async::{ Async, Promise, promise_from }
+            let mk: {} -> Promise Int <Async> = {} -> promise_from { setup = { complete, fail, on_cancel } -> do
+              Async.spawn { f = {} -> 1 }
+              {} }
+            let plain = {} -> promise_from { setup = { complete, fail, on_cancel } -> complete { val = 1 } }
+            let main = {} -> {}
+            """,
+        )
+        assertTrue(j.accepted, "a setup that performs Async: the call performs it: ${j.error?.message}")
+        assertTrue(j.types["mk"]!!.contains("<Async"), "${j.types["mk"]}")
+        assertTrue(!j.types["plain"]!!.contains("Async"), "a pure setup adds nothing: ${j.types["plain"]}")
+    }
+
+    @Test
     fun `a variable two parameters write is one type`() {
         val ok = agree(
             """
