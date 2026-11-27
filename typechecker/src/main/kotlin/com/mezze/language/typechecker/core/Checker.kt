@@ -158,22 +158,42 @@ class Checker(internal val input: CoreInput) {
     internal var performerVarsLevel = 0
 
     /** A new declaration is typed: what the last one shared under its handlers is its own. */
-    internal fun declaration() { performerVars.clear(); performerVarsLevel = s.level; nativeCalls.clear(); functions.clear() }
+    internal fun declaration() { performerVars.clear(); performerVarsLevel = s.level; nativeCalls.clear(); consumed.clear(); functions.clear() }
 
     /** The declaration just typed is settled: what only the current core writes its way sends the module back. */
     internal fun declared() {
         for (t in viewed) s.keepOpen(t)
         viewed.clear()
         // A native's type is what a declaration says: one its use alone made up is unchecked against what the host returns.
+        // What declared types say reaches it through any call; what reading its result says does not.
         for ((name, call, ty) in nativeCalls) {
             val r = s.resolve(ty)
-            if (s.mentionsMeta(r) || com.mezze.language.typechecker.types.closeGeneratedRowVars(r) != r) {
+            if (s.mentionsMeta(r) || com.mezze.language.typechecker.types.closeGeneratedRowVars(r) != r || readOff(name, ty)) {
                 throw TypeError("untyped-native", "the native '$name' has no declared type").worded {
                     Faults.untypedNative(name, com.mezze.language.ast.prettyPrintType(com.mezze.language.typechecker.types.closeGeneratedRowVars(r)), call.loc)
                 }
             }
         }
         nativeCalls.clear()
+        consumed.clear()
+    }
+
+    /** Whether a native no declaration types has a result some part of which only taking it apart said. */
+    private fun readOff(name: String, ty: MezzeType): Boolean {
+        if (consumed.isEmpty() || natives[name] != null) return false
+        val ret = (s.prune(ty) as? FunctionType)?.returnType ?: return false
+        val along = HashSet<Int>()
+        s.metasAlong(ret, along)
+        return along.any { it in consumed }
+    }
+
+    /** Variables of the declaration being typed that a field read, a method call, an operator or a match met before anything else said what they are. */
+    private val consumed = HashSet<Int>()
+
+    /** [t] is taken apart here: if nothing has said what it is yet, this says it. */
+    private fun consume(t: MezzeType) {
+        val p = s.prune(t)
+        if (p is VarType && p.variable.id < 0) consumed += p.variable.id
     }
 
     /** While a top-level binding is typed: its [Top.taken]. */
@@ -906,6 +926,7 @@ class Checker(internal val input: CoreInput) {
             val wasTail = tail
             tail = false
             val c = infer(e.condition, env, PrimitiveTypes.BOOL_TYPE)
+            consume(c.ty)
             if (diag?.notAVariant(BOOL_CTORS, c.ty, e.loc) != true) s.unify(c.ty, PrimitiveTypes.BOOL_TYPE)
             tail = wasTail
             val t = infer(e.thenBranch, env, expected)
@@ -1389,6 +1410,7 @@ class Checker(internal val input: CoreInput) {
             // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
             if (!com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(a.hash)) throw Unsupported("an operator whose ability is not the standard one")
             val recv = infer(e.left, env, null)
+            consume(recv.ty)
             return abilityCall(call, access, recv, a, env)
         } finally { tail = wasTail }
     }
@@ -1418,6 +1440,7 @@ class Checker(internal val input: CoreInput) {
     private fun methodCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, env: Env): D {
         val m = ma.member
         val recv = infer(ma.receiver, env, null)
+        consume(recv.ty)
         val rt = s.prune(recv.ty)
         if (rt is RecordType && s.record(rt).fields.containsKey(m)) return fieldCall(e, ma, recv, env)
         val (inherent, able) = methodsNamed.getOrPut(m) {
@@ -1605,6 +1628,7 @@ class Checker(internal val input: CoreInput) {
         val wasTail = tail
         tail = false
         val recv = infer(r, env, null)
+        consume(recv.ty)
         tail = wasTail
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
@@ -1873,6 +1897,7 @@ class Checker(internal val input: CoreInput) {
         val wasTail = tail
         tail = false
         val scrutinee = infer(e.scrutinee, env, null)
+        consume(scrutinee.ty)
         val wasMatched = matched
         val made = ArrayList<MezzeType>()
         matched = made
@@ -2054,6 +2079,7 @@ class Checker(internal val input: CoreInput) {
                         val value = infer(st.value, scope, ann)
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
                         if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
+                        else consume(value.ty)
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
                         s.drain()

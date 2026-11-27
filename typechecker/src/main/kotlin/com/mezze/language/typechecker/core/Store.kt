@@ -792,6 +792,14 @@ class Store(private val registry: DeclarationRegistry) {
         return false
     }
 
+    /** Each variable inference made that [t] passes through to what it stands for, bound or not, by id. */
+    fun metasAlong(t: MezzeType, into: MutableSet<Int>, seen: MutableSet<MezzeType> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())) {
+        var x = t
+        while (x is VarType && x.variable.id < 0) { into += x.variable.id; x = bound[-x.variable.id - 1] ?: return }
+        if (x is VarType || x.isGround || !seen.add(x)) return
+        resolveShallow(x).anyChild { metasAlong(it, into, seen); false }
+    }
+
     /** Each unbound variable inference made that [t0] mentions, by id. */
     fun metas(t0: MezzeType, into: MutableSet<Int>) {
         val t = prune(t0)

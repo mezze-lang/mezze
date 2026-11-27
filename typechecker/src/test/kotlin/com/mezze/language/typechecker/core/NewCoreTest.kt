@@ -436,6 +436,25 @@ class NewCoreTest {
         )
         assertNull(t.fallback, "the module is the new core's")
         assertNull(typed, "a typed wrapper gives the native its type")
+        // A declared signature reaches the native through a generic call: its type is declared.
+        val (through, th) = outcome(
+            """
+            let run: { act: {} -> 'a } -> 'a = { act } -> act {}
+            pub let size: { s: Str } -> Int = { s } -> run { act = {} -> __native_probe_size { s = s } }
+            """,
+        )
+        assertNull(th.fallback, "the module is the new core's")
+        assertNull(through, "the signature types the native through `run`")
+        // What an operator, an `if` or a field read makes of a result is not a declaration.
+        for (body in listOf(
+            "pub let before: { a: Char, b: Char } -> Bool = { a, b } -> __native_probe_compare { a = a, b = b } == 0",
+            "pub let differ: { a: Char, b: Char } -> Bool = { a, b } -> if __native_probe_same { a = a, b = b } then False else True",
+            "pub let width: { s: Str } -> Int = { s } -> __native_probe_shape { s = s }.width",
+        )) {
+            val (read, r) = outcome(body)
+            assertNull(r.fallback, "the module is the new core's: $body")
+            assertEquals("T0218_UNTYPED_NATIVE", read, body)
+        }
     }
 
     @Test

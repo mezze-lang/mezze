@@ -6,6 +6,7 @@
 # strictly simpler, so shrinking cannot cycle (and is capped at [max_shrinks] anyway).
 
 use std::int
+use std::collections::seq
 use std::nat::{ Nat }
 use std::nat
 use std::effects::sample::{ Sample, default_size }
@@ -85,7 +86,7 @@ pub let check_from: { first: ['a], gen: {} -> 'a <Sample>, holds: { x: 'a } -> B
 
 let first_then_draw: { first: ['a], gen: {} -> 'a <Sample>, holds: { x: 'a } -> Bool, runs: Int, seed: Int, i: Int } -> Verdict 'a <*> =
   { first, gen, holds, runs, seed, i } ->
-    match __native_seq_get { xs = first, i = i } is
+    match seq::get { xs = first, i = i } is
       Some { val } ->
         if holds { x = val } then first_then_draw { first = first, gen = gen, holds = holds, runs = runs, seed = seed, i = i + 1 }
         else PropFailed { input = val, original = val, shrinks = 0 }
@@ -111,16 +112,19 @@ let shrink: { gen: {} -> 'a <Sample>, holds: { x: 'a } -> Bool, size: Nat, draws
       Some { val } -> shrink { gen = gen, holds = holds, size = size, draws = val.draws, best = val.x, original = original, steps = steps + 1 }
       None -> PropFailed { input = best, original = original, shrinks = steps }
 
+# Whether draw sequence [a] is strictly simpler than [b]: shorter, or as long and smaller at the first difference.
+let draws_simpler: { a: [Int], b: [Int] } -> Bool = { a, b } -> __native_draws_simpler { a = a, b = b }
+
 ## The first candidate whose replay still fails AND is strictly simpler than `current`.
 ## Requiring "strictly simpler" is what makes shrinking terminate.
 let simpler_failure: { gen: {} -> 'a <Sample>, holds: { x: 'a } -> Bool, size: Nat, current: [Int], candidates: [[Int]], i: Int } -> Option { draws: [Int], x: 'a } <*> =
   { gen, holds, size, current, candidates, i } ->
-    match __native_seq_get { xs = candidates, i = i } is
+    match seq::get { xs = candidates, i = i } is
       None -> None
       Some { val = draws } -> do
         let x = perform Replay { draws = draws, key = 1, size = size } in gen {}
         let answered = __native_draw_log { key = 1 }
         let next = { } -> simpler_failure { gen = gen, holds = holds, size = size, current = current, candidates = candidates, i = i + 1 }
         if holds { x = x } then next {}
-        else if __native_draws_simpler { a = answered, b = current } then Some { val = { draws = answered, x = x } }
+        else if draws_simpler { a = answered, b = current } then Some { val = { draws = answered, x = x } }
         else next {}

@@ -6,11 +6,14 @@ use std::int
 # with equality makes a hash container keep a value twice.
 
 
+# -1, 0 or 1 as [a] is before, the same as, or after [b].
+let compare_int: { a: Char, b: Char } -> Int = { a, b } -> __native_char_compare_int { a = a, b = b }
+
 impl Ord for Char where {
-  lt = { it, r } -> __native_char_compare_int { a = it, b = r } == (0 - 1),
-  le = { it, r } -> __native_char_compare_int { a = it, b = r } != 1,
-  gt = { it, r } -> __native_char_compare_int { a = it, b = r } == 1,
-  ge = { it, r } -> __native_char_compare_int { a = it, b = r } != (0 - 1),
+  lt = { it, r } -> compare_int { a = it, b = r } == (0 - 1),
+  le = { it, r } -> compare_int { a = it, b = r } != 1,
+  gt = { it, r } -> compare_int { a = it, b = r } == 1,
+  ge = { it, r } -> compare_int { a = it, b = r } != (0 - 1),
 }
 
 impl Into Int for Char where {

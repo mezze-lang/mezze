@@ -121,11 +121,14 @@ impl STM for SequentialSTM where {
   atomically = { f } -> f {},
 }
 
+# Whether the transaction just run asked to retry; asking clears it.
+let retry_pending: {} -> Bool = {} -> __native_stm_check_and_clear_retry_flag {}
+
 ## Run a transaction atomically with OptimisticSTM.
 pub let atomically: { f: {} -> 'a <STM> } -> 'a <Async, ...> = { f } -> do
   # retry/check-false abort the perform and set a flag; park via Async, then re-run the transaction.
   let result = perform OptimisticSTM in __native_stm_atomic { f = f }
-  match __native_stm_check_and_clear_retry_flag {} is
+  match retry_pending {} is
     True -> do
       park { predicate = wait_on { on = stm_queue {}, test = {} -> __native_stm_read_set_changed {} } }
       atomically { f = f }

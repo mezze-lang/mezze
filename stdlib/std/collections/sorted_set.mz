@@ -31,15 +31,18 @@ impl Eq for SortedSet 'a where {
 }
 
 ## Lexicographic ordering for sorted sets.
+# -1, 0 or 1 as [s1] is before, the same as, or after [s2], element by element in order.
+let compare_sets: { s1: SortedSet 'a, s2: SortedSet 'a } -> Int = { s1, s2 } -> __native_sorted_set_compare { s1 = s1, s2 = s2 }
+
 impl Ord for SortedSet 'a where {
   lt: { it: SortedSet 'a, r: SortedSet 'a } with Ord 'a -> Bool = { it, r } ->
-    __native_sorted_set_compare { s1 = it, s2 = r } == (0 - 1),
+    compare_sets { s1 = it, s2 = r } == (0 - 1),
   le: { it: SortedSet 'a, r: SortedSet 'a } with Ord 'a -> Bool = { it, r } ->
-    __native_sorted_set_compare { s1 = it, s2 = r } != 1,
+    compare_sets { s1 = it, s2 = r } != 1,
   gt: { it: SortedSet 'a, r: SortedSet 'a } with Ord 'a -> Bool = { it, r } ->
-    __native_sorted_set_compare { s1 = it, s2 = r } == 1,
+    compare_sets { s1 = it, s2 = r } == 1,
   ge: { it: SortedSet 'a, r: SortedSet 'a } with Ord 'a -> Bool = { it, r } ->
-    __native_sorted_set_compare { s1 = it, s2 = r } != (0 - 1),
+    compare_sets { s1 = it, s2 = r } != (0 - 1),
 }
 
 ## Creates an empty sorted set.

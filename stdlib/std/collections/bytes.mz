@@ -13,12 +13,18 @@ impl Default for Bytes where {
 # `Eq` and `Hash` go together or not at all: a hash/equality mismatch silently keeps duplicates.
 
 
+## Whether two byte sequences hold the same bytes; what `==` on `Bytes` calls.
+pub let equals: { b1: Bytes, b2: Bytes } -> Bool = { b1, b2 } -> __native_bytes_equals { b1 = b1, b2 = b2 }
+
+# -1, 0 or 1 as [b1] is before, the same as, or after [b2], byte by byte.
+let compare_bytes: { b1: Bytes, b2: Bytes } -> Int = { b1, b2 } -> __native_bytes_compare { b1 = b1, b2 = b2 }
+
 ## Lexicographic ordering for byte sequences.
 impl Ord for Bytes where {
-  lt = { it, r } -> __native_bytes_compare { b1 = it, b2 = r } == (0 - 1),
-  le = { it, r } -> __native_bytes_compare { b1 = it, b2 = r } != 1,
-  gt = { it, r } -> __native_bytes_compare { b1 = it, b2 = r } == 1,
-  ge = { it, r } -> __native_bytes_compare { b1 = it, b2 = r } != (0 - 1),
+  lt = { it, r } -> compare_bytes { b1 = it, b2 = r } == (0 - 1),
+  le = { it, r } -> compare_bytes { b1 = it, b2 = r } != 1,
+  gt = { it, r } -> compare_bytes { b1 = it, b2 = r } == 1,
+  ge = { it, r } -> compare_bytes { b1 = it, b2 = r } != (0 - 1),
 }
 
 ## Creates an empty byte sequence.

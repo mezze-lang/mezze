@@ -36,9 +36,11 @@ impl Hash for Instant where {
   hash: { it: Instant } -> Int = { it } -> structural_hash { it = it }
 }
 
+let instant_equals: { a: Instant, b: Instant } -> Bool = { a, b } -> __native_instant_equals { a = a, b = b }
+
 impl Eq for Instant where {
-  eq = { it, r } -> __native_instant_equals { a = it, b = r },
-  neq = { it, r } -> if __native_instant_equals { a = it, b = r } then False else True,
+  eq = { it, r } -> instant_equals { a = it, b = r },
+  neq = { it, r } -> if instant_equals { a = it, b = r } then False else True,
 }
 
 # The host's three-way comparisons, typed: -1, 0 or 1.
@@ -72,9 +74,11 @@ impl Hash for Duration where {
   hash: { it: Duration } -> Int = { it } -> structural_hash { it = it }
 }
 
+let duration_equals: { a: Duration, b: Duration } -> Bool = { a, b } -> __native_duration_equals { a = a, b = b }
+
 impl Eq for Duration where {
-  eq = { it, r } -> __native_duration_equals { a = it, b = r },
-  neq = { it, r } -> if __native_duration_equals { a = it, b = r } then False else True,
+  eq = { it, r } -> duration_equals { a = it, b = r },
+  neq = { it, r } -> if duration_equals { a = it, b = r } then False else True,
 }
 
 # `__native_int_*` for the same reason as Ord for Instant.
@@ -104,9 +108,11 @@ impl Hash for Zone where {
   hash: { it: Zone } -> Int = { it } -> structural_hash { it = it }
 }
 
+let same_zone: { l: Zone, r: Zone } -> Bool = { l, r } -> __native_ref_eq { l = l, r = r }
+
 impl Eq for Zone where {
-  eq = { it, r } -> __native_ref_eq { l = it, r = r },
-  neq = { it, r } -> if __native_ref_eq { l = it, r = r } then False else True,
+  eq = { it, r } -> same_zone { l = it, r = r },
+  neq = { it, r } -> if same_zone { l = it, r = r } then False else True,
 }
 
 ## Default Instant is the Unix epoch (1970-01-01T00:00:00Z).
