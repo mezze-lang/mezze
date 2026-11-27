@@ -33,7 +33,13 @@ class CoreOutput(
 ) {
     /** What each top-level binding's value performs as the module loads, for those that perform anything. */
     var loads: Map<String, Loads> = emptyMap()
+
+    /** Each handler of a `perform` whose effect nothing in its body performs, beside handlers that do fire. */
+    var deadHandlers: List<DeadHandler> = emptyList()
 }
+
+/** A [performer] in a `perform` list at [loc] whose [effect] nothing in the body performs. */
+data class DeadHandler(val performer: String, val effect: String, val loc: com.mezze.language.parsedast.Loc?)
 
 /**
  * A name bound and never used, where it was bound. What bound it decides how the

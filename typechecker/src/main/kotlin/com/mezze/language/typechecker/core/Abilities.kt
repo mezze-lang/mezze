@@ -385,6 +385,9 @@ class Abilities(
                 // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
                 if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
             } else if (o.args.size == 1 && derives(o.ability.name, known[0], o.ability.hash, HashSet())) {
+                // A bare variable is not yet a type anything is derived for: whoever chooses it is asked.
+                val v = s.prune(o.args[0])
+                if (v is VarType && s.isUnbound(v)) { o.waited = true; s.watch(v, Retry(o)); return }
                 done(o); return
             }
         }

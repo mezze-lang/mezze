@@ -161,24 +161,24 @@ UNBOUND_TYPE_VAR	let:flatten
 UNBOUND_TYPE_VAR	let:fold_concurrent_ordered
 UNBOUND_TYPE_VAR	let:for_each_concurrent
 UNBOUND_TYPE_VAR	let:map_concurrent
-UNBOUND_TYPE_VAR	let:peek_tbqueue
-UNBOUND_TYPE_VAR	let:peek_tqueue
+current-core UNBOUND_TYPE_VAR	let:peek_tbqueue
+current-core UNBOUND_TYPE_VAR	let:peek_tqueue
 UNBOUND_TYPE_VAR	let:query_params
-UNBOUND_TYPE_VAR	let:read_tbqueue
-UNBOUND_TYPE_VAR	let:read_tmvar
-UNBOUND_TYPE_VAR	let:read_tqueue
+current-core UNBOUND_TYPE_VAR	let:read_tbqueue
+current-core UNBOUND_TYPE_VAR	let:read_tmvar
+current-core UNBOUND_TYPE_VAR	let:read_tqueue
 UNBOUND_TYPE_VAR	let:return_err
 UNBOUND_TYPE_VAR	let:return_none
 UNBOUND_TYPE_VAR	let:router
 current-core UNBOUND_TYPE_VAR	let:scoped_with
 UNBOUND_TYPE_VAR	let:start_socket
-UNBOUND_TYPE_VAR	let:take_tmvar
-UNBOUND_TYPE_VAR	let:tmvar
+current-core UNBOUND_TYPE_VAR	let:take_tmvar
+current-core UNBOUND_TYPE_VAR	let:tmvar
 UNBOUND_TYPE_VAR	let:to_immut
 UNBOUND_TYPE_VAR	let:to_mut
 current-core UNBOUND_TYPE_VAR	let:try_par_filter
-UNBOUND_TYPE_VAR	let:try_read_tbqueue
-UNBOUND_TYPE_VAR	let:try_read_tqueue
+current-core UNBOUND_TYPE_VAR	let:try_read_tbqueue
+current-core UNBOUND_TYPE_VAR	let:try_read_tqueue
 UNBOUND_TYPE_VAR	let:unwrap
 UNTYPED_PARAM	impl 9bcce119.from_jvm
 UNTYPED_PARAM	impl 9bcce119.from_jvm_with

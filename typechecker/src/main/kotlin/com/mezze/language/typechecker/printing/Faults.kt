@@ -308,6 +308,36 @@ internal object Faults {
     )
 
     /** A newtype built with a record after its name, as a variant's constructor is. */
+    /** `perform H in body` where the body performs no effect at all: the handler for [effect] can never fire. */
+    fun handlerUnnecessary(handlerName: String, effectName: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "Handler '$handlerName' handles '$effectName', but the `perform` " +
+            "body performs no effect — so the handler can never fire.",
+        loc = loc,
+        errorType = ErrorType.CONSTRAINT_VIOLATION,
+        code = ErrorCode.V0510_HANDLER_UNNECESSARY,
+        // Three hints, not four. The rule comes first because every other line is an instance of it; then the ONE
+        // shape that surprises people (a call bound to a variable has already left the body); then the deferral idiom
+        // for when the call genuinely cannot move. A hint to handle a different effect cannot help: this fires only
+        // when the body performs NO effect at all, so no handler would fire, whichever effect it named.
+        hints = listOf(
+            "`perform` handles effects performed INSIDE its body, and nothing else — " +
+                "put the call that performs '$effectName' in it: " +
+                "`perform $handlerName in <that call>`.",
+            "a call bound to a variable has already left the body: after " +
+                "`let x = <call>`, the effect rose to the enclosing function and the " +
+                "`perform` never sees it. Move the call in, or widen the body: " +
+                "`perform $handlerName in do …`.",
+            "if the call cannot move, defer it — `let x = {} -> <call>`, then " +
+                "`perform $handlerName in x {}` performs it inside the body.",
+        ),
+    )
+
+    /** W0401: a handler beside others whose effect nothing in the `perform` body performs. */
+    fun unusedHandler(performerName: String, effectName: String): String =
+        "Handler '$performerName' handles '$effectName', but nothing in " +
+            "the `perform` body performs a '$effectName' operation — the handler never fires. " +
+            "Remove '$performerName' from the `perform` list."
+
     fun newtypeBuiltAsVariant(constructor: String, loc: Loc?): TypeCheckError = TypeCheckError(
         message = "Newtype '$constructor' is not a record. Construct with '$constructor.(...)' — e.g., $constructor.(<value>). Field-record construction was replaced with the .() syntax.",
         loc = loc,

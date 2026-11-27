@@ -627,6 +627,96 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a match on constructors no type declares, closed by its cases or open by a case for anything else`() = same(
+        """
+        pub let opposite = {dir} -> match dir is
+          North -> South
+          South -> North
+        pub let r = opposite { dir = North }
+        pub let partial = {c} -> match c is
+          Red -> 1
+          _ -> 0
+        pub let p = partial { c = Green }
+        pub let nested = {v} -> match v is
+          Some { val = Red } -> 1
+          Some { val = Blue } -> 2
+          None -> 3
+        pub let x: | Red, Blue | = Red
+        """,
+    )
+
+    @Test
+    fun `a match with no case for anything else takes the constructors its cases name and no others`() {
+        val last = outcomes(
+            CoreSwitch.Mode.NEW,
+            """
+            let color_value = {c} -> match c is
+              Red -> 1
+              Blue -> 2
+            let x = color_value { c = Green }
+            """,
+        ).last()
+        // Rejected by the new core: worded by it, or — until its wording is the current core's — handed back as a rejected program.
+        assertTrue(last.rejected || last.fallback == "a rejected program (mismatch)", "`Green` is one constructor too many: ${last.fallback}")
+    }
+
+    @Test
+    fun `a bound value's group is fixed where it is bound`() {
+        for (code in listOf(
+            "pub let u = {} -> do\n  let v = Red\n  match v is\n    Red -> 1\n    Pink -> 2",
+            "pub let v = Some { val = Red }\npub let u = {} -> match v is\n  Some { val = Red } -> 1\n  Some { val = Pink } -> 2\n  None -> 3",
+        )) {
+            val last = outcomes(CoreSwitch.Mode.NEW, code).last()
+            assertTrue(last.rejected || last.fallback != null, "the new core does not accept the case for `Pink`: $code")
+        }
+    }
+
+    @Test
+    fun `a handler nothing in its perform's body performs is refused alone and warned of beside others`() {
+        val effects = """
+            effect Log where { info: { msg: Str } -> {} <Log> }
+            effect Metric where { count: { name: Str } -> {} <Metric> }
+            impl Log for ConsoleLog where { info = { msg } -> {} }
+            impl Metric for StatsD where { count = { name } -> {} }
+            let logOnly = {} -> Log.info { msg = "hi" }
+        """.trimIndent()
+        val pure = outcomes(CoreSwitch.Mode.NEW, "$effects\npub let main = {} -> perform StatsD in 1 + 2").last()
+        assertNull(pure.fallback, "the module is the new core's")
+        assertTrue(pure.rejected, "a handler over a body that performs nothing is V0510")
+        var warnings: List<String> = emptyList()
+        val seen = ArrayList<CoreSwitch.Outcome>()
+        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+            warnings = TypeChecker().typeCheck(MezzeParser().parseParsedModule("$effects\npub let main = {} -> perform ConsoleLog, StatsD in logOnly {}", "test.mz"), Paths.get("."))
+                .warnings.filter { it.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER }.map { it.message }
+        }
+        assertNull(seen.last().fallback, "the module is the new core's")
+        assertEquals(1, warnings.size, "one dead handler: $warnings")
+        assertTrue(warnings[0].contains("StatsD") && warnings[0].contains("Metric"), warnings[0])
+    }
+
+    @Test
+    fun `a newtype by its name is no other type, and an inherent operation's written 'it is its target`() {
+        same(
+            """
+            pub newtype Box = { n: Int }
+            pub let unbox = { b: Box } -> 1
+            impl Box where {
+              size: { it: 'it } -> Int = { it } -> unbox { b = it }
+            }
+            """,
+        )
+        val last = outcomes(
+            CoreSwitch.Mode.NEW,
+            """
+            pub newtype UserId = Str
+            pub let take = { u: UserId } -> 42
+            pub let f = {} -> take { u = "just a string" }
+            """,
+        ).last()
+        assertTrue(last.rejected || last.fallback == "a rejected program (mismatch)", "a Str is not a UserId: ${last.fallback}")
+    }
+
+    @Test
     fun `a name written with its module's full path`() = same(
         """
         use std::collections::seq

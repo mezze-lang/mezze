@@ -119,9 +119,18 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     if (s.prune(body.ty) is FunctionType) throw Unsupported("a perform whose body is a function")
     val added = LinkedHashSet<String>()
     for (h in e.handlers) added += performerAdded[h.performer.localName].orEmpty()
-    if (e.body !is ParsedPerform) {
-        val reached = inner.names + inner.instances.keys + added
-        for (effect in handled) if (effect !in reached) throw Unsupported("a handler nothing in the perform's body reaches")
+    // A handler for an effect nothing in the body performs never fires: when the body performs nothing at all that is
+    // a fault, beside handlers that do fire a warning. Asked only of a body whose row no call left open while it was
+    // typed: what a callback performs is not known there until the call is.
+    if (e.body !is ParsedPerform && inner.tail == null && !inner.polymorphic && !com.mezze.language.typechecker.types.bodyContainsNativeCall(e.body)) {
+        val performs = inner.names + inner.instances.keys
+        for (h in e.handlers) {
+            val effect = toEffect.getValue(h.performer.localName)
+            if (effect in performs || effect in added) continue
+            if (performs.isEmpty()) throw TypeError("handler", "a handler for '$effect' over a body that performs nothing")
+                .worded { com.mezze.language.typechecker.printing.Faults.handlerUnnecessary(h.performer.localName, effect, e.loc) }
+            deadHandlers += DeadHandler(h.performer.localName, effect, e.loc)
+        }
     }
     val result: MezzeType = body.ty
     val params = e.handlers.map { h ->

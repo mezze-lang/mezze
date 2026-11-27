@@ -92,6 +92,9 @@ class Checker(internal val input: CoreInput) {
         /** The function's row is written even when empty. */
         var marked = false
 
+        /** A call met here had a row its callee leaves open, whatever it came to: what it performs was not known at the call. */
+        var polymorphic = false
+
         /** Each `let` of the function's blocks whose value performed something: its type and those effects. */
         val bindings = ArrayList<Pair<MezzeType, Set<String>>>()
 
@@ -163,7 +166,6 @@ class Checker(internal val input: CoreInput) {
         viewed.clear()
         for (t in nativeResults) if (s.mentionsOpenRecord(t)) throw Unsupported("a native's result read as a record nothing declares")
         nativeResults.clear()
-        undeclared.clear()
     }
 
     /** While a top-level binding is typed: its [Top.taken]. */
@@ -222,6 +224,9 @@ class Checker(internal val input: CoreInput) {
 
     /** Each native's result in the declaration being typed: read as a record nothing declares, the current core leaves its row written open. */
     internal val nativeResults = ArrayList<MezzeType>()
+
+    /** Each handler met whose effect nothing in its `perform` body performs. */
+    internal val deadHandlers = ArrayList<DeadHandler>()
 
     /** The innermost `perform` around the expression being typed. */
     internal var performing: ParsedPerform? = null
@@ -340,6 +345,7 @@ class Checker(internal val input: CoreInput) {
             val loads = HashMap<String, Loads>()
             for (t in tops.values) t.loads?.let { loads[t.name] = it }
             out.loads = loads
+            out.deadHandlers = deadHandlers.distinct()
         }
     }
 
@@ -399,8 +405,7 @@ class Checker(internal val input: CoreInput) {
             ambient = outside
             unused = t.unused
             taken = t.taken
-            underAnnotation = t.annotated
-            val draft = try { infer(t.decl.value, empty, if (t.annotated) t.type else null) } finally { underAnnotation = false }
+            val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
             taken = null
             ambient = null
             t.loads = loaded(outside)
@@ -414,7 +419,11 @@ class Checker(internal val input: CoreInput) {
                     .nothingToCarryFrom(written, s.resolve(draft.ty), t.name, t.decl.value.loc)
                     ?.let { e -> throw TypeError("nothing-to-carry", e.message ?: "").worded { e } }
             }
-            else t.type = settle(t.self!!, draft.ty)
+            else {
+                // A bound value's group is fixed where it is bound, at the top level as in a block.
+                if (t.decl.value !is ParsedLambda) s.closeBuilt(draft.ty, built)
+                t.type = settle(t.self!!, draft.ty)
+            }
             if (!t.decl.isSimpleBinding) {
                 // The record taken apart: each name its pattern binds is that field of it.
                 val bound = LinkedHashMap<String, MezzeType>()
@@ -1093,6 +1102,8 @@ class Checker(internal val input: CoreInput) {
         tail = true
         val since = useCount
         val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        // What a lambda performs is the enclosing function's to know only once the lambda is called, if it is.
+        if (mine.tail != null || mine.names.isNotEmpty() || mine.instances.isNotEmpty() || mine.polymorphic) outer?.polymorphic = true
         // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
         if (exp == null) for (p in params) reportUnused(p.name, since, e.loc, Unused.Kind.PARAMETER)
         var open = mine.tail
@@ -1115,6 +1126,7 @@ class Checker(internal val input: CoreInput) {
 
     /** What a call performs, added to the enclosing function's row. */
     internal fun include(row: EffectRow?) {
+        if (row?.rowVar != null) ambient?.polymorphic = true
         val r = row?.let(s::effects) ?: return
         if (r.effects.isEmpty() && r.effectInstances.isEmpty() && r.rowVar == null) {
             if (r.performed) ambient?.performed = true
@@ -1207,6 +1219,7 @@ class Checker(internal val input: CoreInput) {
             val cb = s.prune(t) as? FunctionType ?: continue
             val row = cb.effects ?: continue
             if (row.rowVar == null) continue
+            ambient?.polymorphic = true
             val now = s.effects(row)
             val a = ambient ?: if (now.allEffectNames.isEmpty() && now.rowVar == null) continue else throw Unsupported("an effect performed outside any function")
             for (n in now.effects) if (n !in row.caughtByAncestor) { a.names += n; a.log += n; (now.effectHashes[n] ?: registry.resolveEffectHash(n))?.let { h -> a.hashes[n] = h } }
@@ -1693,20 +1706,18 @@ class Checker(internal val input: CoreInput) {
 
     /** A constructor no type declares: a variant of that one constructor, open to whatever others it meets. */
     private fun structural(e: ParsedVariantConstruct, env: Env): D {
-        // Under a binding's own annotation the current core writes the variant walled, which this core does not follow.
-        if (underAnnotation) throw Unsupported("a constructor no type declares")
         val wasTail = tail
         tail = false
         val d = e.value?.let { infer(it, env, null) }
         tail = wasTail
-        return DVariant(e.constructor, d, e.loc, VariantType(mapOf(e.constructor to d?.ty), s.freshRow(Store.VARIANT))).also { undeclared += it.ty }
+        val row = s.freshRow(Store.VARIANT)
+        built += row
+        return DVariant(e.constructor, d, e.loc, VariantType(mapOf(e.constructor to d?.ty), row))
     }
 
-    /** The top-level binding being typed has an annotation. */
-    private var underAnnotation = false
+    /** The row each group a constructor no type declares was built with, in the module being typed. */
+    private val built = HashSet<RowVar>()
 
-    /** Each variant built from a constructor no type declares, in the declaration being typed. */
-    private val undeclared = ArrayList<MezzeType>()
 
     private val newtypeConstructors: Set<String> by lazy {
         registry.typeDeclarations.values.mapNotNullTo(HashSet()) { (it.definition as? ParsedNewtypeDef)?.constructor }
@@ -1838,10 +1849,23 @@ class Checker(internal val input: CoreInput) {
         is FunctionType -> t.copy(paramType = folded(t.paramType, identity, name), returnType = folded(t.returnType, identity, name))
     }
 
+    /** In the cases of the match being typed: each group a constructor pattern no type declares stands for. */
+    private var matched: ArrayList<MezzeType>? = null
+
     private fun match(e: ParsedMatch, env: Env, expected: MezzeType?): D {
         val wasTail = tail
         tail = false
         val scrutinee = infer(e.scrutinee, env, null)
+        val wasMatched = matched
+        val made = ArrayList<MezzeType>()
+        matched = made
+        val d = try { matchCases(e, env, expected, scrutinee, wasTail) } finally { matched = wasMatched }
+        // Matching never widens: with no case for anything else, a group the cases name is those constructors alone.
+        if (made.isNotEmpty() && e.cases.none { c -> c.patterns.any { it is ParsedWildcardPattern || it is ParsedVariablePattern } }) for (t in made) s.closeMatched(t)
+        return d
+    }
+
+    private fun matchCases(e: ParsedMatch, env: Env, expected: MezzeType?, scrutinee: D, wasTail: Boolean): D {
         val result = s.fresh()
         val arms = java.util.IdentityHashMap<ParsedTypeDecl, Instance>()
         // A case for anything else, over a value nothing has said the type of: a record pattern beside it views part of the value.
@@ -1923,6 +1947,15 @@ class Checker(internal val input: CoreInput) {
             is ParsedConstructorPattern -> {
                 if (p.payload == null && (p.constructor == BuiltinTypes.TRUE || p.constructor == BuiltinTypes.FALSE)) {
                     if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, PrimitiveTypes.BOOL_TYPE)
+                    return
+                }
+                // A constructor no type declares: the value matched has it, among whatever others the other cases name.
+                if (registry.variantConstructorIndex[p.constructor].isNullOrEmpty() && !builtinList(p.constructor)) {
+                    val payload = p.payload?.let { s.fresh() }
+                    val made = VariantType(mapOf(p.constructor to payload), s.freshRow(Store.VARIANT))
+                    matched?.add(made)
+                    if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, made)
+                    p.payload?.let { pattern(it, payload!!, bindings) }
                     return
                 }
                 val (type, payload, has) = declaredVariant(p.constructor, p.payload != null, arms)
@@ -2044,6 +2077,8 @@ class Checker(internal val input: CoreInput) {
                     var ty = ann?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty
                     self?.row?.let { selfRows.remove(it) }
                     s.drain()
+                    // A bound value's group is fixed where it is bound: a case that names another constructor is one too many.
+                    if (ann == null && !isLambda) s.closeBuilt(ty, built)
                     var poly = false
                     // What the function's body asks of variables that are not its own stays the enclosing function's to answer; its type says it all the same.
                     var asked: List<FunctionAbilityConstraint> = emptyList()

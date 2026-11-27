@@ -967,9 +967,7 @@ private fun TypeChecker.collectConstraintWarnings(
     // more than one accumulated result.
     val unusedHandlerWarnings = constraintResults.values.flatMap { it.unusedHandlers }.distinct().map { dead ->
         TypeCheckWarning(
-            message = "Handler '${dead.performerName}' handles '${dead.effectName}', but nothing in " +
-                "the `perform` body performs a '${dead.effectName}' operation — the handler never fires. " +
-                "Remove '${dead.performerName}' from the `perform` list.",
+            message = com.mezze.language.typechecker.printing.Faults.unusedHandler(dead.performerName, dead.effectName),
             loc = dead.loc,
             code = com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER
         )

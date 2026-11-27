@@ -442,10 +442,40 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         val a = if (normalise) norm(a0) else a0
         // What a declaration or an export is known by keeps the name it was given; inside a body, which literal took an alias's name is not compared.
         adoption = !(kind.startsWith("scheme") || kind.startsWith("export") || kind.startsWith("import"))
+        source = kind.endsWith(".scrutineeSourceType") || kind == "case.binding.type"
+        built = kind == "TypedVariantConstruct.type" || kind == "TypedRecord.type"
         if (!sameType(a, b)) differ(kind, a, b)
     }
 
+    /**
+     * Also, inside a body: whether a closed group is under the ascription wall is not compared. Only the current
+     * core's unifier reads the wall, and of a body's types none reaches an importer; a declaration's and an export's
+     * type keep it compared.
+     */
     private var adoption = false
+
+    /**
+     * Equivalence (a match's source type only): what reads it — the exhaustiveness check, and hover's binding types —
+     * asks of a variant only whether it is open, and of a record nothing about its row. The current core gives this
+     * copy rows of its own, open or closed as its generator left them; a row here is compared by being there.
+     */
+    private var source = false
+
+    private fun sameSourceRow(a: RowVar?, b: RowVar?, record: Boolean): Boolean = record || (a == null) == (b == null)
+
+    /**
+     * Equivalence (a construction's own type, and a record literal holding one): a group no declaration names is,
+     * in the current core, the constructor alone or the group of the parameter it is passed to, rows open as that
+     * copy had them; in the new core it is the group the value ends in. The same when every constructor the old
+     * side names is there at the same payload, rows aside. Nothing but hover reads a construction's type.
+     */
+    private var built = false
+    private var inGroup = 0
+
+    private fun sameBuiltGroup(a: MezzeType.VariantType, b: MezzeType.VariantType): Boolean {
+        inGroup++
+        try { return a.constructors.all { (k, v) -> b.constructors.containsKey(k) && sameOpt(v, b.constructors[k]) } } finally { inGroup-- }
+    }
 
     /** Equivalence: a declared type written by its name, and what it declares carrying that declaration's identity, at the same arguments. */
     private fun sameDeclared(app: MezzeType.TypeApplication, identity: TypeIdentity, args: List<MezzeType>): Boolean {
@@ -559,10 +589,12 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         MezzeType.FracType, MezzeType.CharType, MezzeType.BytesType -> a === b
         is MezzeType.VarType -> b is MezzeType.VarType && sameVar(a.variable, b.variable)
         is MezzeType.RecordType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.RecordType && sameRecordIdentity(a.identity, b.identity) &&
-            sameMap(a.fields, b.fields) && sameRow(a.rowVar, b.rowVar) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs))
-        is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) || walledBuiltin(a, b) else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
-            a.ascriptionWall == b.ascriptionWall && sameConstructors(a, b) &&
-            sameRow(a.rowVar, b.rowVar) && sameTypes(a.typeArgs, b.typeArgs)
+            sameMap(a.fields, b.fields) && (if (source || inGroup > 0) sameSourceRow(a.rowVar, b.rowVar, true) else sameRow(a.rowVar, b.rowVar)) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs))
+        is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) || walledBuiltin(a, b)
+            else if (built && b is MezzeType.VariantType && a.identity == TypeIdentity.Anonymous && b.identity == TypeIdentity.Anonymous) sameBuiltGroup(a, b)
+            else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
+            (a.ascriptionWall == b.ascriptionWall || adoption) && sameConstructors(a, b) &&
+            (if (source) sameSourceRow(a.rowVar, b.rowVar, false) else sameRow(a.rowVar, b.rowVar)) && sameTypes(a.typeArgs, b.typeArgs)
         is MezzeType.NewtypeType -> if (b is MezzeType.TypeApplication) sameNewtype(a, b) else b is MezzeType.NewtypeType && a.name == b.name && a.constructor == b.constructor &&
             sameIdentity(a.identity, b.identity) && sameType(a.wrappedType, b.wrappedType)
         is MezzeType.TypeApplication -> if (b is MezzeType.NewtypeType) sameNewtype(b, a)

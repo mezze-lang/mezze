@@ -498,7 +498,8 @@ class Store(private val registry: DeclarationRegistry) {
     fun expand(app: TypeApplication): MezzeType? = when (val r = expandTypeApplication(app, registry)) {
         is TypeExpansionResult.Record -> r.recordType
         is TypeExpansionResult.Variant -> r.variantType
-        is TypeExpansionResult.Newtype -> throw Unsupported("a newtype met by its name")
+        // A newtype is its own type, not the structure it wraps: by its name it declares nothing another type can be.
+        is TypeExpansionResult.Newtype -> null
         TypeExpansionResult.NotFound -> expandTypeApplicationToVariant(app, registry)
     }?.let { declared(it, app.args) }
 
@@ -642,6 +643,9 @@ class Store(private val registry: DeclarationRegistry) {
         val metaB = tb != null && isMeta(tb)
         // Two written groups of constructors: the current core lets the narrower one stand where the wider is asked for, which this core does not do.
         fun differ(): Nothing = throw Unsupported("a group of constructors met by another group")
+        // Constructors a closed group does not hold, where the group is one a declaration or a match fixed: the program's fault.
+        fun fixed(closed: VariantType): Nothing =
+            if (closed.rowVar == null && (closed.ascriptionWall || closed.identity != TypeIdentity.Anonymous)) mismatch(a, b) else differ()
         // An open anonymous variant met by a declared one becomes the declared one.
         fun ext(only: Map<String, MezzeType?>?, tail: RowVar?, from: VariantType) =
             VariantType(only ?: emptyMap(), tail, from.typeArgs, from.identity)
@@ -653,8 +657,8 @@ class Store(private val registry: DeclarationRegistry) {
                 bindRow(ta, ext(onlyB, tail, b))
                 bindRow(tb, ext(onlyA, tail, a))
             }
-            metaA -> { if (onlyA != null) differ(); bindRow(ta!!, ext(onlyB, tb, b)) }
-            metaB -> { if (onlyB != null) differ(); bindRow(tb!!, ext(onlyA, ta, a)) }
+            metaA -> { if (onlyA != null) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
+            metaB -> { if (onlyB != null) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
             else -> if (onlyA != null || onlyB != null || ta != tb) differ()
         }
     }
@@ -1164,6 +1168,40 @@ class Store(private val registry: DeclarationRegistry) {
             else -> null
         } ?: return
         if (isMeta(tail) && rowBound[index(tail)] == null && !rowWritten[index(tail)]) rowKept[index(tail)] = true
+    }
+
+    /**
+     * [t] is a value a match took apart by constructors no type declares, with no case for anything else: it is those
+     * constructors and no others. Closed so, it is a wall — a group the program fixed, as one it wrote.
+     */
+    fun closeMatched(t: MezzeType) {
+        val x = prune(t) as? VariantType ?: return
+        close(variant(x), wall = true)
+    }
+
+    /** The group [v] is, its tail an inferred row nothing has kept open: those constructors alone, under the wall when [wall]. */
+    private fun close(v: VariantType, wall: Boolean): Boolean {
+        val tail = v.rowVar ?: return false
+        if (!isMeta(tail) || rowBound[index(tail)] != null || rowWritten[index(tail)] || rowKept[index(tail)]) return false
+        bindRow(tail, VariantType(emptyMap(), null, emptyList(), TypeIdentity.Anonymous, wall && v.identity == TypeIdentity.Anonymous))
+        return true
+    }
+
+    /**
+     * [t] is a value a `let` binds: each group in it that a constructor no type declares built, and that still ends in
+     * the row it was built with ([built]), is fixed at the binding — those constructors alone. A function's are its own.
+     */
+    fun closeBuilt(t: MezzeType, built: Set<RowVar>) {
+        when (val x = prune(t)) {
+            is VariantType -> {
+                val v = variant(x)
+                if (v.rowVar in built) close(v, wall = false)
+                for (p in v.constructors.values) if (p != null) closeBuilt(p, built)
+            }
+            is RecordType -> for (f in record(x).fields.values) closeBuilt(f, built)
+            is TypeApplication -> for (a in x.args) closeBuilt(a, built)
+            else -> Unit
+        }
     }
 
     companion object {

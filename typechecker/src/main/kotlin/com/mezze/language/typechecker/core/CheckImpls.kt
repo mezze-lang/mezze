@@ -149,7 +149,11 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         abilities.inherentNeeds = needs
         abilities.givens = written(op)
         abilities.strict = true
-        val declared = (op.paramType?.let { convert(it) } as? RecordType)?.fields
+        // A written `'it` is the receiver: the impl's target, whatever the operation's signature writes it as.
+        val declared = (op.paramType?.let { convert(it) } as? RecordType)?.fields?.let { fs ->
+            val it = annotationVars["'" + Keywords.IT] ?: return@let fs
+            fs.mapValues { (_, t) -> com.mezze.language.typechecker.types.substituteTypeVars(t, mapOf(it to target)) }
+        }
         val names = when (val p = lam.params) {
             is ParsedLambdaParams.Untyped -> p.names
             is ParsedLambdaParams.Typed -> p.fields.map { it.name }

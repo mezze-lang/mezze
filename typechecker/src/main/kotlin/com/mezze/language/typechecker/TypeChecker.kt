@@ -836,6 +836,12 @@ class TypeChecker(
                         ?: com.mezze.language.typechecker.validation.PatternSlot.POSITION,
             )
         }
+        out.deadHandlers.mapTo(warnings) { d ->
+            TypeCheckWarning(
+                message = com.mezze.language.typechecker.printing.Faults.unusedHandler(d.performer, d.effect),
+                loc = d.loc, code = com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER,
+            )
+        }
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
         val abilityOps: Map<String, Set<String>> =
             ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
