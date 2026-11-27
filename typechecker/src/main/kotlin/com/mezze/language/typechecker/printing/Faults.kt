@@ -308,6 +308,13 @@ internal object Faults {
     )
 
     /** A newtype built with a record after its name, as a variant's constructor is. */
+    /** `recv.m {}` where [method] is an inherent method of other types only. */
+    fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
+        "No inherent method '$method' for type '$receiver'. It exists for: ${targets.distinct().joinToString(", ")}.",
+        loc,
+        code = ErrorCode.T0201_TYPE_MISMATCH,
+    )
+
     /** `perform H in body` where the body performs no effect at all: the handler for [effect] can never fire. */
     fun handlerUnnecessary(handlerName: String, effectName: String, loc: Loc?): TypeCheckError = TypeCheckError(
         message = "Handler '$handlerName' handles '$effectName', but the `perform` " +

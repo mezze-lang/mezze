@@ -406,6 +406,24 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a native's result read as a record is the new core's, its fields beyond those read left open`() {
+        // `std::effects::db`'s `tx` reads `began.nested` off what `__native_db_begin` returns.
+        com.mezze.language.typechecker.ModuleResolver.clearCache()
+        TypeChecker.clearCache()
+        val seen = outcomes(CoreSwitch.Mode.NEW, "use std::effects::db::{ Db }\npub let x = 1")
+        assertTrue(seen.none { it.fallback == "a native's result read as a record nothing declares" }, "${seen.map { it.path to it.fallback }}")
+    }
+
+    @Test
+    fun `an inherent method of other types only, called on a known receiver, is refused by the new core`() {
+        for (code in listOf("let x0 = [1, 2]\nlet x1 = x0.to_str {}", "let x0 = { a = 1, b = 2 }\nlet x1 = x0.to_str {}")) {
+            val last = outcomes(CoreSwitch.Mode.NEW, code).last()
+            assertNull(last.fallback, "the module is the new core's: $code")
+            assertTrue(last.rejected, "and it refuses it: $code")
+        }
+    }
+
+    @Test
     fun `a let that takes a record apart, and a statement whose value is dropped`() = same(
         """
         let pair = { n: Int } -> { a = n, b = "x" }

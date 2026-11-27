@@ -814,24 +814,6 @@ class Store(private val registry: DeclarationRegistry) {
         return ids.firstOrNull()?.let { VarType(TypeVar("t", 0, it)) }
     }
 
-    /** Whether [t0] holds a record whose unnamed fields are still a row inference made for itself: one nothing has said the fields of. */
-    fun mentionsOpenRecord(t0: MezzeType): Boolean {
-        val t = prune(t0)
-        if (t is VarType || t.isGround) return false
-        return walking { mentionsOpenRecord(t, it) }
-    }
-
-    private fun mentionsOpenRecord(t0: MezzeType, w: Walk): Boolean {
-        val t = prune(t0)
-        if (t is VarType || t.isGround || w.done?.containsKey(t) == true) return false
-        w.visits++
-        val shallow = resolveShallow(t)
-        if (shallow is RecordType && rowIsInferred(shallow.rowVar)) return true
-        if (shallow.anyChild { mentionsOpenRecord(it, w) }) return true
-        w.keep(t, t)
-        return false
-    }
-
     private fun resolveShallow(t: MezzeType): MezzeType = when (t) {
         is RecordType -> record(t)
         is VariantType -> variant(t)
@@ -1202,6 +1184,21 @@ class Store(private val registry: DeclarationRegistry) {
             is TypeApplication -> for (a in x.args) closeBuilt(a, built)
             else -> Unit
         }
+    }
+
+    /** [t] is what a native returns: each record in it whose fields only their reads named stays open — the native's value may hold more. */
+    fun keepNativeRecordsOpen(t0: MezzeType) {
+        walking { keepNativeRecordsOpen(t0, it) }
+    }
+
+    private fun keepNativeRecordsOpen(t0: MezzeType, w: Walk) {
+        val t = prune(t0)
+        if (t is VarType || t.isGround || w.done?.containsKey(t) == true) return
+        w.visits++
+        val shallow = resolveShallow(t)
+        if (shallow is RecordType && rowIsInferred(shallow.rowVar)) keepOpen(shallow)
+        shallow.anyChild { keepNativeRecordsOpen(it, w); false }
+        w.keep(t, t)
     }
 
     companion object {

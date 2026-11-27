@@ -164,7 +164,7 @@ class Checker(internal val input: CoreInput) {
     internal fun declared() {
         for (t in viewed) s.keepOpen(t)
         viewed.clear()
-        for (t in nativeResults) if (s.mentionsOpenRecord(t)) throw Unsupported("a native's result read as a record nothing declares")
+        for (t in nativeResults) s.keepNativeRecordsOpen(t)
         nativeResults.clear()
     }
 
@@ -1426,7 +1426,15 @@ class Checker(internal val input: CoreInput) {
                 // The current core's generator had only a variable for this receiver: it leaves the choice among several impls to its solver, and writes the call so.
                 if (picked != null && recv.open && able.isEmpty() && inherent.size > 1) return lateCall(e, ma, recv, picked, inherent, env)
                 if (picked != null) return inherentCall(e, ma, recv, picked, env)
-                if (able.isEmpty()) throw Unsupported("an inherent method no impl of which is for the receiver's type")
+                if (able.isEmpty()) {
+                    // A record has no methods: what is called is a field, and one it does not have is the program's fault.
+                    if (known is RecordType && known.rowVar == null) throw TypeError("record-fields", "no field '$m' in the receiver").worded { Faults.fieldNotFound(ma, known.fields.keys, false) }
+                    if (known is FunctionType || known is VarType) throw Unsupported("an inherent method no impl of which is for the receiver's type")
+                    throw TypeError("no-method", "no impl of '$m' for the receiver's type").worded {
+                        Faults.noInherentMethod(m, com.mezze.language.typechecker.util.receiverTypeName(known) ?: com.mezze.language.ast.prettyPrintType(known),
+                            inherent.map { it.targetTypeName }, e.loc)
+                    }
+                }
             } else if (able.isEmpty()) {
                 if (inherent.size == 1) return inherentCall(e, ma, recv, inherent[0], env)
                 return deferredCall(e, ma, recv, inherent, env)

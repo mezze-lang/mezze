@@ -1397,12 +1397,8 @@ internal fun ExpressionConstraintGenerator.generateInherentMethodCall(
         }
     if (methodInfo == null && !deferImplByReceiver && (noCandidateCanMatch ||
         (recvIsPlainNominal(receiverType) && candidatesArePlain && inherentMethods.isNotEmpty()))) {
-        val recvName = receiverTypeName ?: prettyPrintType(receiverType)
-        throw TypeCheckError(
-            "No inherent method '$methodName' for type '$recvName'. " +
-                "It exists for: ${inherentMethods.map { it.targetTypeName }.distinct().joinToString(", ")}.",
-            expr.loc,
-            code = ErrorCode.T0201_TYPE_MISMATCH,
+        throw com.mezze.language.typechecker.printing.Faults.noInherentMethod(
+            methodName, receiverTypeName ?: prettyPrintType(receiverType), inherentMethods.map { it.targetTypeName }, expr.loc,
         )
     }
 
