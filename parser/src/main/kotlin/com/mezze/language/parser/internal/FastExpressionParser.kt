@@ -642,6 +642,8 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
             val tk = t[cur]
             if (tk.column < blockColumn && tk.type != EOF) bail()
             if (tk.type == LET) {
+                // `let _ = …` is an error: the combinator parser words it.
+                if (type(skipNl(cur + 1)) == PLACEHOLDER) bail()
                 val pattern = letPattern(skipNl(cur + 1)) ?: bail()
                 if (!pattern.isIrrefutable()) bail()
                 val s3 = skipNl(patEnd)

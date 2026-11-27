@@ -43,15 +43,15 @@ object Expected {
         Case("A", "parse", "let x = 3.") to
             "ERR Expected 'effect' but got '.' @9 1:10 UNCATEGORIZED []",
         Case("B", "parse", "let = 1") to
-            "ERR A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got '=' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let 5 = 1") to
-            "ERR A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got number '5' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got number '5' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let \"s\" = 1") to
-            "ERR A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got string @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got string @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let\n= 1") to
             "ERR The name must be on the same line as `let`. @3 1:4 P0126_DECL_NAME_ON_NEW_LINE [write the declaration on one line, e.g. `let name \u2026`]",
         Case("B", "parse", "let") to
-            "ERR A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got end of file @3 1:4 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got end of file @3 1:4 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let x =") to
             "ERR Expected an expression, but got end of file @7 1:8 UNCATEGORIZED []",
         Case("B", "parse", "let x = [1 2]") to
@@ -75,13 +75,13 @@ object Expected {
         Case("B", "parse", "let x = match 1 is\n  3.5x -> 1") to
             "ERR Expected '->' but got 'x' @24 2:6 UNCATEGORIZED []",
         Case("B", "parse", "let x = match 1 is\n  [1 2] -> 1") to
-            "ERR Expected ',' to continue seq pattern or ']' to end it, but got number '2' @24 2:6 UNCATEGORIZED []",
+            "ERR Expected ',' to continue the list pattern or ']' to end it, but got number '2' @24 2:6 UNCATEGORIZED []",
         Case("B", "parse", "let x = do\n  x = 1\n  x") to
             "ERR A binding statement must start with `let`. Write `let \u2026 = \u2026` (this `= \u2026` binding is missing its `let`). @13 2:3 UNCATEGORIZED []",
         Case("B", "rec", "let x = do\n  x = 1\n  x") to
             "decls= errors=A binding statement must start with `let`. Write `let \u2026 = \u2026` (this `= \u2026` binding is missing its `let`). @13 2:3 UNCATEGORIZED []",
         Case("B", "rec", "let a = 1\nlet = 2\nlet b = 3") to
-            "decls=ParsedIntLit@t.mz:1:9-1:9,ParsedIntLit@t.mz:3:9-3:9 errors=A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got '=' @14 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "decls=ParsedIntLit@t.mz:1:9-1:9,ParsedIntLit@t.mz:3:9-3:9 errors=A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @14 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("C", "parse", "let f = {x} -> x") to
             "OK ParsedLambda@t.mz:1:9-1:16",
         Case("C", "parse", "let f = {x}\n\n-> x") to
@@ -135,7 +135,7 @@ object Expected {
         Case("D", "tok", "let a = 1\n\tlet b = 2\n\t\tx") to
             "LET'let'@0/1:1 IDENTIFIER'a'@4/1:5 ASSIGN'='@6/1:7 INTEGER'1'@8/1:9 NEWLINE'\\n'@9/1:10 LET'let'@11/2:2 IDENTIFIER'b'@15/2:6 ASSIGN'='@17/2:8 INTEGER'2'@19/2:10 NEWLINE'\\n'@20/2:11 IDENTIFIER'x'@23/3:3 EOF''@24/3:4",
         Case("D", "parse", "let a = 1\r\nlet = 2") to
-            "ERR A `let` binds a name, a wildcard `_`, or a `{ \u2026 }` destructuring pattern, but got '=' @15 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
+            "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @15 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("D", "tok", "1_000.5_0 3//4 1_0 2n 7//8") to
             "FLOAT'1000.50'@0/1:1 FRACTION'3//4'@10/1:11 INTEGER'10'@15/1:16 NAT'2'@19/1:20 FRACTION'7//8'@22/1:23 EOF''@26/1:27",
         Case("D", "tok", "let x = \"abc") to

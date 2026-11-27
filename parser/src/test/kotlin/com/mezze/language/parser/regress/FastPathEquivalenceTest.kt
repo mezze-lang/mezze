@@ -36,6 +36,26 @@ class FastPathEquivalenceTest {
         assertSame(stdlib.asSequence().flatMap { FastDiff.mutations(it, 12, 29L) }, 800)
 
     @Test
+    fun `the pattern spellings parse and fail the same`() {
+        // `_` is one positional value, `...` the rest; `let _`, `..._` and `field = _` are errors.
+        val bodies = listOf(
+            "let _ = g {}\n  1",
+            "let { a, ... } = r\n  a",
+            "let { a, b = _ } = r\n  a",
+            "match xs is\n    [first, ..., last] -> first + last\n    [_, ...rest] -> 0\n    [...] -> 1",
+            "match xs is\n    [..._] -> 1",
+            "match xs is\n    [..., ...] -> 1",
+            "match xs is\n    [...rest, last] -> 1",
+            "match r is\n    Ok { ... } -> 1\n    Err { error = _ } -> 2",
+            "match r is\n    { a, ...rest } -> 1",
+            "match s is\n    \"a$(_)b\" -> 1\n    _ -> 2",
+            "g { f = { a, ... } -> a }",
+        )
+        val inputs = bodies.mapIndexed { i, b -> FastDiff.Input("pattern-$i", "let f = { xs, r, s } -> do\n  $b\n") }
+        assertSame(inputs.asSequence(), inputs.size)
+    }
+
+    @Test
     fun `deep nesting ends the same`() {
         val inputs = FastDiffMain.shapes.flatMap { (name, f) ->
             if (name == "lambdabr") emptyList() else listOf(1, 40, 255, 256, 257, 300).map { d -> FastDiff.Input("$name@$d", f(d)) }
