@@ -47,6 +47,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
     for (t in bound.values) com.mezze.language.ast.collectTypeVariables(t, boundToAssociated)
     for (op in d.operations) {
         val declared = decl.operations.firstOrNull { it.name == op.name } ?: continue
+        diag?.operation(d, op, name)
         if (op.paramType != null || op.returnType != null) checkSignature(op)
         val sig = a.ops[op.name] ?: throw Unsupported("an impl of an operation with constraints of its own")
         val lam = op.implementation as? ParsedLambda ?: throw TypeError("impl-op", "an impl operation that is not a function")

@@ -31,6 +31,28 @@ internal object Faults {
     fun associatedType(name: String, expected: MezzeType, got: MezzeType): String =
         "Type mismatch for associated type '$name': expected ${prettyPrintType(expected)} but got ${prettyPrintType(got)}"
 
+    /** An impl written for every [name] whose operation only works when it is [fixed]. */
+    fun implFixesVariable(opName: String, implLabel: String, name: String, fixed: MezzeType, opLoc: Loc?): TypeCheckError = TypeCheckError(
+        "Operation '$opName' in $implLabel only works when '$name is " +
+            "${prettyPrintType(fixed)}, but the impl is written for every '$name. " +
+            "Its operations must work for all of them.",
+        opLoc,
+        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+        hints = listOf(
+            "write the impl for the type the body needs, or change the body so it " +
+                "does not depend on what '$name is",
+        ),
+    )
+
+    /** An impl written for every [other] and [name] whose operation only works when the two are one type. */
+    fun implJoinsVariables(opName: String, implLabel: String, other: String, name: String, opLoc: Loc?): TypeCheckError = TypeCheckError(
+        "Operation '$opName' in $implLabel only works when '$other and '$name are " +
+            "the same type, but the impl is written for every '$other and '$name.",
+        opLoc,
+        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+        hints = listOf("use one variable in the impl's header if the two must agree"),
+    )
+
     fun duplicateField(entry: ParsedRecordEntry.Field): TypeCheckError = TypeCheckError(
         message = "Duplicate field '${entry.name}' in record literal. Each field may appear at most once.",
         loc = entry.loc,

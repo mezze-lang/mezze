@@ -808,27 +808,11 @@ internal class ImplValidator(
                     for ((name, vars) in written) for (v in vars) {
                         val resolved = substitution.apply(MezzeType.VarType(v))
                         if (resolved !is MezzeType.VarType) {
-                            throw TypeCheckError(
-                                "Operation '$opName' in $implLabel only works when '$name is " +
-                                    "${prettyPrintType(resolved)}, but the impl is written for every '$name. " +
-                                    "Its operations must work for all of them.",
-                                opLoc,
-                                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                                hints = listOf(
-                                    "write the impl for the type the body needs, or change the body so it " +
-                                        "does not depend on what '$name is",
-                                ),
-                            )
+                            throw com.mezze.language.typechecker.printing.Faults.implFixesVariable(opName, implLabel, name, resolved, opLoc)
                         }
                         val other = owner.putIfAbsent(resolved.variable.id, name)
                         if (other != null && other != name) {
-                            throw TypeCheckError(
-                                "Operation '$opName' in $implLabel only works when '$other and '$name are " +
-                                    "the same type, but the impl is written for every '$other and '$name.",
-                                opLoc,
-                                code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                                hints = listOf("use one variable in the impl's header if the two must agree"),
-                            )
+                            throw com.mezze.language.typechecker.printing.Faults.implJoinsVariables(opName, implLabel, other, name, opLoc)
                         }
                     }
                 }

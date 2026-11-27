@@ -168,6 +168,7 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError) {
+        fixed(x)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
@@ -342,6 +343,35 @@ internal class Diagnosis(private val c: Checker) {
         AnnotationValidator(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
     }
 
+    private var impl: ParsedImplAbilityDecl? = null
+    private var op: ParsedImplOp? = null
+    private var ability = ""
+
+    /** An ability impl's operation is about to be typed. */
+    fun operation(d: ParsedImplAbilityDecl, o: ParsedImplOp, abilityName: String) { impl = d; op = o; ability = abilityName }
+
+    /**
+     * An impl's own variable met a type, or another of its variables, while one
+     * of its operations was typed: the impl is written for every type there, and
+     * the operation is not.
+     */
+    private fun fixed(x: TypeError): com.mezze.language.typechecker.TypeCheckError? {
+        val d = impl ?: return null
+        val o = op ?: return null
+        if (x.kind != "mismatch") return null
+        val own = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
+        fun written(t: MezzeType?): String? = (t as? VarType)?.takeIf { it.variable.id >= 0 }?.variable?.name?.removePrefix("'")?.takeIf { it in own }
+        val l = written(x.left)
+        val r = written(x.right)
+        val label = "ability '$ability'"
+        return when {
+            l != null && r != null && l != r -> com.mezze.language.typechecker.printing.Faults.implJoinsVariables(o.name, label, l, r, o.loc)
+            l != null && r == null && x.right !is VarType -> com.mezze.language.typechecker.printing.Faults.implFixesVariable(o.name, label, l, shown(x.right!!), o.loc)
+            r != null && l == null && x.left !is VarType -> com.mezze.language.typechecker.printing.Faults.implFixesVariable(o.name, label, r, shown(x.left!!), o.loc)
+            else -> null
+        }
+    }
+
     // ---- walking ----------------------------------------------------------------
 
     /** [e] typed; a fault that ends only this expression is noted, and the expression stands for a value of any type. */
@@ -384,6 +414,7 @@ internal class Diagnosis(private val c: Checker) {
     fun group(members: List<ParsedDecl>, type: () -> Unit) {
         group++
         inLets = members.all { it is ParsedLetDecl }
+        impl = null
         val level = s.level
         val opened = c.abilities.open.size
         val solved = solving.size
@@ -418,6 +449,7 @@ internal class Diagnosis(private val c: Checker) {
 
     /** A fault that ended a declaration's typing: worded by its raise site, where that knows how. */
     private fun raised(x: TypeError, decl: ParsedDecl?) {
+        fixed(x)?.let { thrown(it, decl); return }
         val worded = x.worded
         if (worded == null || !inLets) { unworded("${x.kind} at ${(x.node as? ParsedExpr)?.loc?.let { "${it.startLine}:${it.startCol}" }}"); return }
         thrown(worded(), decl)

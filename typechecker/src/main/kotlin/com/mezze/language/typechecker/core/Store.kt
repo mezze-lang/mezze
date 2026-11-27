@@ -17,6 +17,10 @@ class TypeError(val kind: String, message: String) : RuntimeException(message, n
     fun at(node: Any?): TypeError { this.node = node; return this }
 
     /** The fault as the diagnostic its raise site knows the wording of: built only when a diagnosis asks. */
+    /** The two types that would not meet, where that is the fault. */
+    var left: MezzeType? = null
+    var right: MezzeType? = null
+
     var worded: (() -> com.mezze.language.typechecker.TypeCheckError)? = null
     fun worded(by: () -> com.mezze.language.typechecker.TypeCheckError): TypeError { worded = by; return this }
 }
@@ -446,7 +450,7 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun mismatch(a: MezzeType, b: MezzeType): Nothing {
         rigid?.let { if (a is VarType || b is VarType) throw Unsupported(it) }
-        throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}")
+        throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}").also { it.left = a; it.right = b }
     }
 
     /** While set: a written variable that would have to be a type is not the program's fault but the current core's to judge, under this reason. */

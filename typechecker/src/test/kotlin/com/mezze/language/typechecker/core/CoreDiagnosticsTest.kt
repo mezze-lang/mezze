@@ -280,11 +280,8 @@ class CoreDiagnosticsTest {
     }
 
     @Test
-    fun `an ability asked of a variable the declaration writes is not taken as met`() {
-        // The current core adds `with Eq 'a` to the declaration; until this core does, the module is not its own.
-        val new = check(CoreSwitch.Mode.NEW, """let eq = { a: 'a, b: 'a } -> a == b""")
-        assertEquals("an ability asked of a variable the declaration writes, with no constraint for it", new.outcome?.fallback)
-    }
+    fun `an ability asked of a variable a function's own parameters write is added to its type`() =
+        acceptedByNew("""let eq = { a: 'a, b: 'a } -> a == b""")
 
     @Test
     fun `an interpolation takes a Str in a module's own expression too`() = reportedByNew(
