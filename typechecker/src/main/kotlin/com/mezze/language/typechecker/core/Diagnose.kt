@@ -170,7 +170,7 @@ internal class Diagnosis(private val c: Checker) {
         val constraint = Constraint.Equality(left, right, site.context, site.loc, errorContext = site.errorContext)
         // The current core's unifier says what about the two types differs: the wording is its own.
         val failure = com.mezze.language.typechecker.solving.unify(left, right, c.registry) as? UnificationResult.Failure
-        if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none"); return }
+        if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none, at ${site.loc?.startLine}:${site.loc?.startCol} (${site.context})"); return }
         family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
         val message = ErrorMessageBuilder.generateBetterErrorMessage(constraint, failure)
         solving += Entry(group, 0, seq++, classifyConstraintError(ConstraintSolver.ConstraintError(message, constraint, failure.code, site.context)))
@@ -383,7 +383,7 @@ internal class Diagnosis(private val c: Checker) {
     /** A fault that ended a declaration's typing: worded by its raise site, where that knows how. */
     private fun raised(x: TypeError, decl: ParsedDecl?) {
         val worded = x.worded
-        if (worded == null || !inLets) { unworded(x.kind); return }
+        if (worded == null || !inLets) { unworded("${x.kind} at ${(x.node as? ParsedExpr)?.loc?.let { "${it.startLine}:${it.startCol}" }}"); return }
         thrown(worded(), decl)
         family(x.kind)
     }

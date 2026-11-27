@@ -102,7 +102,13 @@ object CoreRun {
             CoreSwitch.fellBack(input.path, e.reason); return
         } catch (e: TypeError) {
             CoreSwitch.dump(input.path, "old", old, norm)
-            CoreSwitch.rejectedByNew(input.path, e.kind, e.message ?: ""); return
+            // Where the new core would report it: what to look at when the rejection is the new core's mistake.
+            val where = if (System.getenv("MEZZE_CORE_ORIGIN") == null) "" else try {
+                val r = diagnose(input, scope)
+                val first = (r.typing + r.solving).firstOrNull()
+                " — reported as ${first?.let { "${it.code} @${it.loc?.startLine}:${it.loc?.startCol} ${it.message.take(160)}" } ?: r.undefined.firstOrNull()?.let { "undefined ${it.name} @${it.loc?.startLine}" }}; unworded: ${r.unworded}"
+            } catch (x: Throwable) { " — not diagnosed: $x" }
+            CoreSwitch.rejectedByNew(input.path, e.kind, (e.message ?: "") + where); return
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
             CoreSwitch.rejectedByNew(input.path, "diagnostic", e.message ?: ""); return
         } catch (e: Throwable) {

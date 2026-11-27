@@ -292,6 +292,44 @@ class CoreDiagnosticsTest {
         "T0201: String interpolation requires String type, but expression has type Bool",
     )
 
+    /** Both cores accept [code], and the new one checks it itself. */
+    private fun acceptedByNew(code: String) {
+        val old = check(CoreSwitch.Mode.OLD, code)
+        setup()
+        val new = check(CoreSwitch.Mode.NEW, code)
+        assertTrue(old.result is TypeChecker.TypeCheckResult.Success, "the current core accepts it: ${old.errors.map(::shown)}")
+        assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "the new core accepts it: ${new.errors.map(::shown)}")
+        assertNull(new.outcome?.fallback, "and checks it itself")
+    }
+
+    @Test
+    fun `a callback that performs fewer effects than its slot allows fits the slot`() = acceptedByNew(
+        """
+        use std::effects::async::{ Async, LoomAsync, await, map_ok }
+        use std::result
+
+        let main = {} -> perform LoomAsync in do
+          let p  = Async.spawn { f = {} -> 10 }
+          let q  = map_ok { p = p, f = { val } -> val + 5 }
+          let r  = await { p = q }
+          result::get_or { result = r, def = -1 }
+        """,
+    )
+
+    @Test
+    fun `a parameter handed to an operation that charges its callback carries the callback's row`() = acceptedByNew(
+        """
+        use std::effects::async::{ Async, LoomAsync, await as await_result, sleep as async_sleep }
+        use std::effects::log::{ println, Console }
+
+        let spawn = { f } -> Async.spawn { f = f }
+
+        perform Console in perform LoomAsync in do
+          let t = spawn { f = {} -> println { msg = "in the task" } }
+          await_result { p = t }
+        """,
+    )
+
     @Test
     fun `a fault this core has no wording for yet is the current core's to report`() {
         val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope {}""")

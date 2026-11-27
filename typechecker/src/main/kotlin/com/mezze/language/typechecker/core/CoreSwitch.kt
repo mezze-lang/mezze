@@ -51,8 +51,11 @@ object CoreSwitch {
     private fun origin(path: String?): String {
         if (path != null) return path
         if (!origins && inventoryOut == null) return "?"
-        val f = Throwable().stackTrace.firstOrNull { it.className.endsWith("Test") || it.className.contains("Test$") } ?: return "?"
-        return "${f.className.substringAfterLast('.')}.${f.methodName}:${f.lineNumber}"
+        // The test's helper, then the test that called it.
+        val frames = Throwable().stackTrace.filter { it.className.endsWith("Test") || it.className.contains("Test$") }
+        val f = frames.firstOrNull() ?: return "?"
+        val caller = frames.firstOrNull { it.methodName != f.methodName && !it.methodName.contains("lambda") }
+        return "${f.className.substringAfterLast('.')}.${f.methodName}:${f.lineNumber}" + (caller?.let { " in ${it.methodName}" } ?: "")
     }
 
     private fun tell(path: String?, fallback: String?, differences: List<Difference> = emptyList(), rejected: Boolean = false) {
@@ -149,7 +152,7 @@ object CoreSwitch {
         kinds.merge(kind, 1, Int::plus)
         kindModules.merge(kind, 1, Int::plus)
         kindExample.putIfAbsent(kind, Difference(kind, origin(path), "accepted", message))
-        if (origins) differingAt.merge("${(path ?: origin(null).substringBefore(':').substringBefore('$'))} | $kind: ${message.take(70)}", 1, Int::plus)
+        if (origins) differingAt.merge("${(path ?: origin(null).let { o -> o.substringBefore(':').substringBefore('$') + o.substringAfter(" in ", "").let { c -> if (c.isEmpty()) "" else " in $c" } })} | $kind: ${message.take(420)}", 1, Int::plus)
         tell(path, null, listOf(Difference(kind, origin(path), "accepted", message)))
         if (verbose) System.err.println("CORE diff $kind at $path: $message")
     }

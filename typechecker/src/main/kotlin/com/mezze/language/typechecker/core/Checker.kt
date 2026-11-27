@@ -929,7 +929,7 @@ class Checker(internal val input: CoreInput) {
             val a = s.record(at)
             if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
-            meet(param, at) { called(e, fn.ty, arg.ty) }
+            if (!slack(p, a)) meet(param, at) { called(e, fn.ty, arg.ty) }
             uncarried(ft, p)
             include(ft.effects)
             ret = ft.returnType
@@ -945,6 +945,34 @@ class Checker(internal val input: CoreInput) {
         }
         s.drain()
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
+    }
+
+    /**
+     * Arguments against parameters where a callback's slot lists effects the callback handed in does not perform:
+     * a slot's row says what the callback MAY perform, so a callback that performs fewer fits it — the rest of the
+     * two function types must still meet. True when it was such a call, and the arguments are met.
+     */
+    private fun slack(params: RecordType, args: RecordType): Boolean {
+        if (params.rowVar != null || args.rowVar != null || params.fields.keys != args.fields.keys) return false
+        fun fewer(k: String): Boolean {
+            val want = s.prune(params.fields.getValue(k)) as? FunctionType ?: return false
+            val have = s.prune(args.fields.getValue(k)) as? FunctionType ?: return false
+            val slot = want.effects?.let(s::effects) ?: return false
+            val row = have.effects?.let(s::effects)
+            if (slot.rowVar != null || row?.rowVar != null) return false
+            val performed = row?.allEffectNames ?: emptySet()
+            return performed != slot.allEffectNames && slot.allEffectNames.containsAll(performed)
+        }
+        if (params.fields.keys.none(::fewer)) return false
+        for ((k, want) in params.fields) {
+            val have = args.fields.getValue(k)
+            if (!fewer(k)) { s.unify(want, have); continue }
+            val w = s.prune(want) as FunctionType
+            val h = s.prune(have) as FunctionType
+            s.unify(w.paramType, h.paramType)
+            s.unify(w.returnType, h.returnType)
+        }
+        return true
     }
 
     /** What the callbacks among [params] perform, performed by the call itself: the effects their open rows took, less those the callee catches. */
@@ -1069,7 +1097,7 @@ class Checker(internal val input: CoreInput) {
         }
         val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
         val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(at.fields) }, at.rowVar) else at
-        s.unify(p, full)
+        if (!slack(s.record(p), s.record(full))) s.unify(p, full)
     }
 
     private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env): D {
