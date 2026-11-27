@@ -387,12 +387,12 @@ class NewCoreTest {
     private fun fallback(code: String): String? = outcomes(CoreSwitch.Mode.NEW, code).last().fallback
 
     @Test
-    fun `a let that takes a record apart, and one that binds nothing`() = same(
+    fun `a let that takes a record apart, and a statement whose value is dropped`() = same(
         """
         let pair = { n: Int } -> { a = n, b = "x" }
         let f = { n: Int } -> do
           let { a, b = name } = pair { n = n }
-          let _ = a + 1
+          a + 1
           { a = a, name = name }
         """,
     )
@@ -885,7 +885,7 @@ class NewCoreTest {
         val code = """
             type Waits = | OnFs { fs: [{} -> Bool <...>] }, Never |
             let take: { w: Waits } -> Int = { w } -> match w is
-              OnFs { fs = _ } -> 1
+              OnFs { ... } -> 1
               Never -> 0
             let main = {} -> take { w = OnFs { fs = [{} -> True] } }
         """
@@ -898,7 +898,7 @@ class NewCoreTest {
         val code = """
             let xs = Cons { head = 1, tail = Cons { head = 2, tail = Nil } }
             let n = match xs is
-              Cons { head, tail = _ } -> head
+              Cons { head, ... } -> head
               Nil -> 0
         """
         assertEquals("List Int", printed(code, "xs"))

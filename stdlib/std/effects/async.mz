@@ -143,7 +143,7 @@ let settle_by
         Async.cancel { p = task, reason = reason }
         {} }
       Async.spawn { f = {} -> match Async.await { p = task } is
-        Ok { val = _ } -> {}
+        Ok { ... } -> {}
         Err { error } -> fail { err = error } }
       {} }
 

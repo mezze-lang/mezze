@@ -152,9 +152,9 @@ class PromiseMethodsTest {
           let p: Promise Int = promise_failed { err = AsyncCancelled { reason = CancelLostRace } }
           let q = $combinator
           match await { p = q } is
-            Ok { val = _ } -> "ok"
+            Ok { ... } -> "ok"
             Err { error = AsyncCancelled { reason = CancelLostRace } } -> "cancelled, lost race"
-            Err { error = _ } -> "another error"
+            Err { ... } -> "another error"
     """.trimIndent())
 
     @Test
@@ -178,9 +178,9 @@ class PromiseMethodsTest {
               let p = Async.spawn { f = {} -> 1 }
               let q = map_ok { p = p, f = { val } -> crash { msg = "boom" } }
               match await { p = q } is
-                Ok { val = _ } -> "ok"
-                Err { error = AsyncFailed { msg = _ } } -> "failed"
-                Err { error = _ } -> "another error"
+                Ok { ... } -> "ok"
+                Err { error = AsyncFailed { ... } } -> "failed"
+                Err { ... } -> "another error"
         """
         assertEquals("failed", eval(source))
     }
@@ -207,9 +207,9 @@ class PromiseMethodsTest {
               reset { atom = go, val = 1 }
               let late = park_until { predicate = {} -> deref { atom = ran } == 1, ms = 300 }
               match await { p = q } is
-                Ok { val = _ } -> "ok"
-                Err { error = AsyncCancelled { reason = _ } } -> if late then "cancelled, but f ran" else "cancelled, f never ran"
-                Err { error = _ } -> "another error"
+                Ok { ... } -> "ok"
+                Err { error = AsyncCancelled { ... } } -> if late then "cancelled, but f ran" else "cancelled, f never ran"
+                Err { ... } -> "another error"
         """
         assertEquals("cancelled, f never ran", eval(source))
     }
