@@ -1,5 +1,7 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.validation.PatternSlot
+import com.mezze.language.typechecker.validation.patternSlotOf
 import com.mezze.language.typechecker.PhaseTiming
 
 import com.mezze.language.ast.*

@@ -22,7 +22,7 @@ import com.mezze.language.typechecker.printing.classifyFault
 import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typechecker.types.UndefinedVariable
 import com.mezze.language.typechecker.types.argumentNameOf
-import com.mezze.language.typechecker.validation.AnnotationValidator
+import com.mezze.language.typechecker.validation.AnnotationAsWritten
 
 /**
  * Where two types are made equal and why: what a mismatch there is reported
@@ -432,7 +432,7 @@ internal class Diagnosis(private val c: Checker) {
     /** A declaration's value against what its annotation writes, by shape alone: the current core looks before it solves. */
     fun annotation(d: ParsedLetDecl, written: MezzeType, inferred: MezzeType) {
         val a = d.typeAnnotation ?: return
-        AnnotationValidator(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
+        AnnotationAsWritten(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
     }
 
     private var impl: ParsedImplAbilityDecl? = null

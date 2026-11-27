@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.constraints
+package com.mezze.language.typechecker.validation
 
 import com.mezze.language.parsedast.ParsedConstructorPattern
 import com.mezze.language.parsedast.ParsedNewtypePattern

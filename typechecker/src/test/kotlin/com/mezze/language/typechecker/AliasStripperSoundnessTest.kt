@@ -5,7 +5,7 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
-import com.mezze.language.typechecker.solving.AliasStripper
+import com.mezze.language.typechecker.types.AliasStripper
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.parsedast.*
 import org.junit.jupiter.api.Test

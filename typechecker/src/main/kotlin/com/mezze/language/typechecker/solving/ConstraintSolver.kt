@@ -42,7 +42,7 @@ class ConstraintSolver(
      * solvers whose derivations don't need to reach the emit stage).
      */
     private val sharedGeneratedCodecImpls: MutableMap<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.derive.GeneratedCodecImpl>? = null,
-) {
+) : com.mezze.language.typechecker.phase.GeneratedCodecs {
     private fun constraintPriority(c: Constraint): Int = when (c) {
         is Constraint.Equality -> 0
         is Constraint.HasField -> 1
@@ -150,11 +150,11 @@ class ConstraintSolver(
 
     private val abilityChecker = AbilityChecker(context, registry, deferExistingAbilityImpls, sharedGeneratedCodecImpls)
 
-    internal fun getGeneratedCodecImpls(): Collection<com.mezze.language.typechecker.derive.GeneratedCodecImpl> = abilityChecker.getGeneratedCodecImpls()
+    override fun getGeneratedCodecImpls(): Collection<com.mezze.language.typechecker.derive.GeneratedCodecImpl> = abilityChecker.getGeneratedCodecImpls()
 
     /** Does format [configType] implement [abilityName]? Lets the codec emitter pick
      *  the optional bulk ScalarSequence fast path (see CodecGenerator). */
-    internal fun implementsAbility(abilityName: String, configType: MezzeType): Boolean =
+    override fun implementsAbility(abilityName: String, configType: MezzeType): Boolean =
         abilityChecker.implementsAbility(abilityName, configType)
 
     /**

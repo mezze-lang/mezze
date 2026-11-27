@@ -13,7 +13,6 @@ import com.mezze.language.typechecker.PrecompiledStdlib
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.codec.CodecGenerator
 import com.mezze.language.typechecker.compiler.TypedASTCompiler
-import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
@@ -23,7 +22,6 @@ import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.ModuleTypeChecker
 import com.mezze.language.typechecker.module.TypedModuleResult
 import com.mezze.language.typechecker.mono.MonoDriver
-import com.mezze.language.typechecker.solving.ConstraintSolver
 import com.mezze.language.typechecker.validation.AnonymousConstructorShapeValidator
 import com.mezze.language.typedast.*
 import com.mezze.language.typedast.TypedModule
@@ -47,16 +45,26 @@ internal data class EmitResult(
     val internalFailure: com.mezze.language.typechecker.TypeCheckError? = null,
 )
 
+/**
+ * What the current core's solver hands the build besides types: the codec and
+ * derived impls it registered, and whether a format implements an ability.
+ */
+interface GeneratedCodecs {
+    fun getGeneratedCodecImpls(): Collection<com.mezze.language.typechecker.derive.GeneratedCodecImpl>
+    fun implementsAbility(abilityName: String, configType: com.mezze.language.ast.MezzeType): Boolean
+}
+
 internal fun emitTypedModuleAndLower(
     parsedModule: ParsedModule,
     module: ParsedModule, // original module (pre-resolution) for type decl scanning
     solved: SolvedModule,
-    constraintResults: Map<String, ConstraintResult>,
+    /** Each binding's inferred type, as the current core's build reads it. */
+    constraintTypes: Map<String, com.mezze.language.ast.MezzeType>,
     context: TypingContext,
     buildResult: ContextBuilder.BuildResult,
     importContext: ModuleImportContext?,
     registry: DeclarationRegistry,
-    solver: ConstraintSolver?,
+    solver: GeneratedCodecs?,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     isStdlibModule: Boolean,
     currentModulePath: String?,
@@ -80,7 +88,7 @@ internal fun emitTypedModuleAndLower(
     } else try {
         val builder = TypedAstBuilder(
             solved = solved,
-            constraintTypes = constraintResults.mapValues { it.value.type },
+            constraintTypes = constraintTypes,
             abilityImpls = context.getAllAbilityImpls(),
             registry = registry,
             performerToEffect = buildResult.performerToEffect,

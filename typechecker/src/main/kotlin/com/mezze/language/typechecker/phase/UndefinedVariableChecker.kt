@@ -8,30 +8,11 @@ import com.mezze.language.parsedast.diagnostics.FixHint
 import com.mezze.language.typechecker.PrecompiledStdlib
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
-import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.TypedModuleResult
 import com.mezze.language.typechecker.validation.TypeValidator
-
-/**
- * Check for undefined variables in constraint results and produce
- * detailed error messages with suggestions.
- */
-internal fun checkUndefinedVariables(
-    constraintResults: Map<String, ConstraintResult>,
-    context: TypingContext,
-    registry: DeclarationRegistry,
-    implDeclarations: Map<String, ParsedPerformerDecl>,
-    loadedModules: Map<ModulePath, TypedModuleResult>,
-    importContext: ModuleImportContext?,
-): List<TypeChecker.TypeCheckError> = checkUndefinedVariables(
-    undefinedVars = constraintResults.values.flatMap { it.undefinedVariables },
-    peerBindingNames = constraintResults.keys.filterNot { it.startsWith("_") },
-    context = context, registry = registry, implDeclarations = implDeclarations,
-    loadedModules = loadedModules, importContext = importContext,
-)
 
 /** Each of [undefinedVars] as its diagnostic; [peerBindingNames] are the module's own names it may have been meant as. */
 internal fun checkUndefinedVariables(

@@ -24,7 +24,7 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.solving.ConstraintSolver
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typechecker.util.WellKnownTypeApp
-import com.mezze.language.typechecker.validation.AnnotationValidator
+import com.mezze.language.typechecker.validation.AnnotationAsWritten
 import com.mezze.language.typedast.Hash
 import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typechecker.types.bodyContainsNativeCall
@@ -1810,7 +1810,7 @@ class ConstraintGenerator(
         val (finalConstraints, abilityConstraints) = if (typeAnnotationValue != null && expectedType != null) {
             val annotatedType = expectedType
 
-            annotationValidator.validateAnnotationAgainstExpression(binding, annotatedType, typeAnnotationValue, binding.value, exprResult.type)
+            AnnotationAsWritten(registry).validateAnnotationAgainstExpression(binding, annotatedType, typeAnnotationValue, binding.value, exprResult.type)
 
             val annotationAbilityConstraints = if (typeAnnotationValue is ParsedFunctionType) {
                 // Prefer the already-converted annotation FunctionType (typeArgs are

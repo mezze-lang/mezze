@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.debug
 
+import com.mezze.language.typechecker.constraints.SolveInvariants
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.solving.Substitution
@@ -24,7 +25,7 @@ import kotlin.test.assertFailsWith
  *    orphan receiver leak (the "defaults to Bytes" mis-dispatch class) → MUST
  *    trip, naming the method + receiver var + Loc.
  *
- * Unit tests drive [InvariantChecker.checkNoUnresolvedDispatchVar] directly with
+ * Unit tests drive [SolveInvariants.checkNoUnresolvedDispatchVar] directly with
  * synthetic buckets so the classification logic is pinned independent of the full
  * pipeline; integration tests confirm real polymorphic decls (id/pair/add) don't
  * trip the wired-in invariant.
@@ -62,7 +63,7 @@ class NoUnresolvedDispatchVarInvariantTest {
         val c = deferred(MezzeType.VarType(v))
         // No generalized params at all: this var is an orphan leak.
         val ex = assertFailsWith<InvariantChecker.InvariantViolation> {
-            InvariantChecker.checkNoUnresolvedDispatchVar(
+            SolveInvariants.checkNoUnresolvedDispatchVar(
                 unresolvedInherentMethods = listOf(c),
                 substitution = Substitution.empty,
                 callReturnTypes = emptyMap(),
@@ -84,7 +85,7 @@ class NoUnresolvedDispatchVarInvariantTest {
         val subst = Substitution(mappings = mapOf(fromVar to MezzeType.VarType(toVar)))
         // 'y (id=8) is not a generalized param — only some unrelated id=999 is.
         assertFailsWith<InvariantChecker.InvariantViolation> {
-            InvariantChecker.checkNoUnresolvedDispatchVar(
+            SolveInvariants.checkNoUnresolvedDispatchVar(
                 unresolvedInherentMethods = listOf(c),
                 substitution = subst,
                 callReturnTypes = emptyMap(),
@@ -100,7 +101,7 @@ class NoUnresolvedDispatchVarInvariantTest {
         val v = TypeVar("'a", id = 42)
         val c = deferred(MezzeType.VarType(v))
         // id=42 is a legitimately-quantified param of some emitted decl scheme.
-        InvariantChecker.checkNoUnresolvedDispatchVar(
+        SolveInvariants.checkNoUnresolvedDispatchVar(
             unresolvedInherentMethods = listOf(c),
             substitution = Substitution.empty,
             callReturnTypes = emptyMap(),
@@ -113,7 +114,7 @@ class NoUnresolvedDispatchVarInvariantTest {
         val v = TypeVar("'a", id = 5)
         val c = deferred(MezzeType.VarType(v))
         val subst = Substitution(mappings = mapOf(v to MezzeType.IntType))
-        InvariantChecker.checkNoUnresolvedDispatchVar(
+        SolveInvariants.checkNoUnresolvedDispatchVar(
             unresolvedInherentMethods = listOf(c),
             substitution = subst,
             callReturnTypes = emptyMap(),
@@ -128,7 +129,7 @@ class NoUnresolvedDispatchVarInvariantTest {
         val v = TypeVar("'a", id = 9)
         val rloc = Loc("test.mz", 4, 1, 4, 3)
         val c = deferred(MezzeType.VarType(v), receiverLoc = rloc)
-        InvariantChecker.checkNoUnresolvedDispatchVar(
+        SolveInvariants.checkNoUnresolvedDispatchVar(
             unresolvedInherentMethods = listOf(c),
             substitution = Substitution.empty,
             callReturnTypes = mapOf(rloc to MezzeType.IntType),
@@ -140,7 +141,7 @@ class NoUnresolvedDispatchVarInvariantTest {
     fun `disabled when invariants off -- PASSES even on orphan var`() {
         System.setProperty("mezze.invariants", "false")
         val c = deferred(MezzeType.VarType(TypeVar("'a", id = 1)))
-        InvariantChecker.checkNoUnresolvedDispatchVar(
+        SolveInvariants.checkNoUnresolvedDispatchVar(
             unresolvedInherentMethods = listOf(c),
             substitution = Substitution.empty,
             callReturnTypes = emptyMap(),

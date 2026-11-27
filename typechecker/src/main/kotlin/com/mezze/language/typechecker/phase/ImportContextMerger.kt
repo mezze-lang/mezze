@@ -22,7 +22,7 @@ import com.mezze.language.parsedast.ParsedTypeApp
 import com.mezze.language.parsedast.ParsedVariantType
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.ModuleTypeChecker
-import com.mezze.language.typechecker.solving.AliasStripper
+import com.mezze.language.typechecker.types.AliasStripper
 import com.mezze.language.typechecker.util.AbilityImplFactory
 
 internal fun mergeImportContext(

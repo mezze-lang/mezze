@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.debug
 
+import com.mezze.language.typechecker.constraints.SolveInvariants
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.solving.Substitution
@@ -24,7 +25,7 @@ class InvariantCheckerTest {
     fun `valid substitution passes`() {
         val tv = TypeVar("a", 0, 1)
         val sub = Substitution.single(tv, MezzeType.IntType)
-        InvariantChecker.checkSubstitution(sub, "test")
+        SolveInvariants.checkSubstitution(sub, "test")
     }
 
     @Test
@@ -32,7 +33,7 @@ class InvariantCheckerTest {
         val tv = TypeVar("a", 0, 1)
         val sub = Substitution(mapOf(tv to MezzeType.VarType(tv)))
         assertFailsWith<InvariantChecker.InvariantViolation> {
-            InvariantChecker.checkSubstitution(sub, "test")
+            SolveInvariants.checkSubstitution(sub, "test")
         }
     }
 
@@ -41,7 +42,7 @@ class InvariantCheckerTest {
         val tv = TypeVar("a", 0, 1)
         val sub = Substitution(mapOf(tv to MezzeType.TypeApplication("List", listOf(MezzeType.VarType(tv)))))
         assertFailsWith<InvariantChecker.InvariantViolation> {
-            InvariantChecker.checkSubstitution(sub, "test")
+            SolveInvariants.checkSubstitution(sub, "test")
         }
     }
 
@@ -49,7 +50,7 @@ class InvariantCheckerTest {
     fun `idempotent substitution passes`() {
         val tv = TypeVar("a", 0, 1)
         val sub = Substitution.single(tv, MezzeType.IntType)
-        InvariantChecker.checkSubstitutionIdempotence(sub, "test")
+        SolveInvariants.checkSubstitutionIdempotence(sub, "test")
     }
 
     @Test
@@ -61,7 +62,7 @@ class InvariantCheckerTest {
             tv2 to MezzeType.IntType,
         ))
         assertFailsWith<InvariantChecker.InvariantViolation> {
-            InvariantChecker.checkSubstitutionIdempotence(sub, "test")
+            SolveInvariants.checkSubstitutionIdempotence(sub, "test")
         }
     }
 
@@ -70,6 +71,6 @@ class InvariantCheckerTest {
         System.setProperty("mezze.invariants", "false")
         val tv = TypeVar("a", 0, 1)
         val badSub = Substitution(mapOf(tv to MezzeType.VarType(tv)))
-        InvariantChecker.checkSubstitution(badSub, "test")
+        SolveInvariants.checkSubstitution(badSub, "test")
     }
 }

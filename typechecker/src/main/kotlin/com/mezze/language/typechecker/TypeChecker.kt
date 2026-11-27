@@ -691,7 +691,8 @@ class TypeChecker(
         val sharedGeneratedCodecImpls =
             mutableMapOf<com.mezze.language.typedast.Hash, com.mezze.language.typechecker.derive.GeneratedCodecImpl>()
 
-        val constraintGenerator = PhaseTiming.phase(currentModulePath, "generator-init") { ConstraintGenerator.create(
+        // Built only when the current core runs: the new core uses nothing of it.
+        val constraintGenerator by lazy { PhaseTiming.phase(currentModulePath, "generator-init") { ConstraintGenerator.create(
             registry = registry,
             performerToEffect = buildResult.performerToEffect,
             // Imported performers' added effects, read off their typed bodies (an
@@ -707,7 +708,7 @@ class TypeChecker(
             // ship their `__native_*` calls through the same review process.
             isStdlibModule = ModulePathConventions.isNativeCapable(currentModulePath),
             sharedGeneratedCodecImpls = sharedGeneratedCodecImpls,
-        ) }
+        ) } }
 
         val inScopeAliasNames = buildResult.registry.typeNames +
             (importContext?.explicitlyImportedTypeNames ?: emptySet()) +
@@ -755,7 +756,7 @@ class TypeChecker(
             // With every type solved for, the validators still look at what was typed — as they do after the current core's solve.
             val partial = r.partial
             if (r.solving.isEmpty() && partial != null) try {
-                val results = partial.types.mapValues { (_, t) -> ConstraintResult(type = t, constraints = emptyList()) }
+                val results = partial.types.mapValues { (_, t) -> com.mezze.language.typechecker.validation.BindingFacts(t) }
                 val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
                 collectValidationResult(validator.validate(parsedModule, results, Substitution.empty, partial.typed), found, mutableListOf())
             } catch (e: Exception) {
@@ -838,7 +839,8 @@ class TypeChecker(
         }
 
         val undefinedVarErrors = PhaseTiming.phase(currentModulePath, "undefined-vars") { checkUndefinedVariables(
-            constraintResults = constraintResults,
+            undefinedVars = constraintResults.values.flatMap { it.undefinedVariables },
+            peerBindingNames = constraintResults.keys.filterNot { it.startsWith("_") },
             context = context,
             registry = registry,
             implDeclarations = buildResult.implDeclarations,
@@ -933,7 +935,7 @@ class TypeChecker(
                         .compose(implOpSubstitution)
                         .saturate()
                 }
-                InvariantChecker.checkSubstitution(substitution, "post-solve")
+                com.mezze.language.typechecker.constraints.SolveInvariants.checkSubstitution(substitution, "post-solve")
                 PhaseTiming.phase(currentModulePath, "payload-checks") {
                 collectedErrors.addAll(
                     withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) {
@@ -976,7 +978,7 @@ class TypeChecker(
                 // two-solve composition clause: each side is itself made idempotent by
                 // saturate() and their union is saturated too, so the two solves
                 // compose without any further pass.
-                InvariantChecker.checkSubstitutionIdempotence(substitution, "post-solve")
+                com.mezze.language.typechecker.constraints.SolveInvariants.checkSubstitutionIdempotence(substitution, "post-solve")
                 ConstraintDumper.dumpSolverResult(substitution)
 
 
@@ -1015,7 +1017,7 @@ class TypeChecker(
                 }
                 }
 
-                InvariantChecker.checkConstraintResultsConsistent(globallyResolvedConstraintResults, "post-resolve")
+                com.mezze.language.typechecker.constraints.SolveInvariants.checkConstraintResultsConsistent(globallyResolvedConstraintResults, "post-resolve")
 
                 // A.1: the impl-op solves join the same aggregation as every other
                 // declaration's, under synthetic keys so they cannot displace one.
@@ -1134,7 +1136,7 @@ class TypeChecker(
                 collectedErrors.addAll(undispatchable)
 
                 val reportedDispatchLocs = undispatchable.mapNotNull { it.loc }.toSet()
-                InvariantChecker.checkNoUnresolvedDispatchVar(
+                com.mezze.language.typechecker.constraints.SolveInvariants.checkNoUnresolvedDispatchVar(
                     unresolvedInherentMethods = solveResult.unresolvedInherentMethods
                         .filterNot { it.loc in reportedDispatchLocs },
                     substitution = substitution,
@@ -1143,8 +1145,9 @@ class TypeChecker(
                 )
 
                 val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
+                val constraintValidator = com.mezze.language.typechecker.constraints.ConstraintValidator(context, registry)
                 PhaseTiming.phase(currentModulePath, "validate-constraints") {
-                    val constraintValidation = validator.validateConstraints(allConstraints, substitution)
+                    val constraintValidation = constraintValidator.validateConstraints(allConstraints, substitution)
                     collectValidationResult(constraintValidation, collectedErrors, warnings)
                 }
 
@@ -1176,7 +1179,7 @@ class TypeChecker(
                         ),
                         module = module,
                         solved = solvedModule,
-                        constraintResults = globallyResolvedConstraintResults,
+                        constraintTypes = globallyResolvedConstraintResults.mapValues { it.value.type },
                         context = context, buildResult = buildResult,
                         importContext = importContext, registry = registry,
                         solver = solver, loadedModules = loadedModules,
@@ -1236,7 +1239,18 @@ class TypeChecker(
                 // walk, which is what keeps `reader.mz`'s `with_reader` legal.
                 emitResult.typedModule?.let { collectedErrors.addAll(effectConservationErrors(it)) }
 
-                val validationResult = PhaseTiming.phase(currentModulePath, "validate") { validator.validate(parsedModule, globallyResolvedConstraintResults, substitution, emitResult.typedModule) }
+                val validationResult = PhaseTiming.phase(currentModulePath, "validate") { validator.validate(
+                    parsedModule,
+                    globallyResolvedConstraintResults.mapValues { (_, cr) ->
+                        com.mezze.language.typechecker.validation.BindingFacts(cr.type, cr.effects, cr.effectInstances, cr.performed)
+                    },
+                    substitution, emitResult.typedModule,
+                    perBinding = { name, finalType ->
+                        constraintValidator.validateAbilityConstraints(
+                            globallyResolvedConstraintResults.getValue(name).abilityConstraints, finalType, name, substitution,
+                        )
+                    },
+                ) }
                 val validationWarnings = mutableListOf<TypeCheckWarning>()
                 collectValidationResult(validationResult, collectedErrors, validationWarnings)
 
@@ -1362,15 +1376,15 @@ class TypeChecker(
     ): TypeCheckResult? {
         val substitution = Substitution.empty
         val results = out.types.mapValues { (name, t) ->
-            val loads = out.loads[name] ?: return@mapValues ConstraintResult(type = t, constraints = emptyList())
-            ConstraintResult(type = t, constraints = emptyList(), effects = loads.effects, effectInstances = loads.instances, performed = loads.performed)
+            val loads = out.loads[name] ?: return@mapValues com.mezze.language.typechecker.validation.BindingFacts(t)
+            com.mezze.language.typechecker.validation.BindingFacts(t, loads.effects, loads.instances, loads.performed)
         }
         val solved = com.mezze.language.typechecker.tree.SolvedModule(
             substitution, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), out.callArrows, emptyMap(), emptyMap(),
         )
         val emitResult = try {
             emitTypedModuleAndLower(
-                parsedModule = parsedModule, module = module, solved = solved, constraintResults = results,
+                parsedModule = parsedModule, module = module, solved = solved, constraintTypes = out.types,
                 context = context, buildResult = buildResult, importContext = importContext, registry = registry,
                 solver = null, loadedModules = loadedModules,
                 isStdlibModule = ModulePathConventions.isStdlib(currentModulePath),
@@ -1393,17 +1407,12 @@ class TypeChecker(
         }
 
         val warnings = out.unused.mapTo(mutableListOf()) { u ->
-            unusedWarning(ConstraintResult.UnusedVariable(
-                name = u.name, loc = u.loc,
-                kind = when (u.kind) {
-                    com.mezze.language.typechecker.core.Unused.Kind.PARAMETER -> ConstraintResult.BindingKind.PARAMETER
-                    com.mezze.language.typechecker.core.Unused.Kind.PATTERN -> ConstraintResult.BindingKind.PATTERN
-                    com.mezze.language.typechecker.core.Unused.Kind.LET -> ConstraintResult.BindingKind.LET
-                },
+            unusedWarning(
+                u.name, u.loc, u.kind,
                 slot = if (u.kind != com.mezze.language.typechecker.core.Unused.Kind.PATTERN) null
-                    else com.mezze.language.typechecker.constraints.patternSlotOf(u.patterns, u.name)
-                        ?: com.mezze.language.typechecker.constraints.PatternSlot.POSITION,
-            ))
+                    else com.mezze.language.typechecker.validation.patternSlotOf(u.patterns, u.name)
+                        ?: com.mezze.language.typechecker.validation.PatternSlot.POSITION,
+            )
         }
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
         val abilityOps: Map<String, Set<String>> =
@@ -1593,29 +1602,44 @@ class TypeChecker(
 
     /** An unused binding's warning: what to write instead, by what bound it. One wording for both cores. */
     private fun unusedWarning(unused: ConstraintResult.UnusedVariable): TypeCheckWarning =
-        when (unused.kind) {
-            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PARAMETER -> TypeCheckWarning(
-                message = "`${unused.name}` is never used. Remove the parameter: its name is the field " +
+        unusedWarning(
+            unused.name, unused.loc,
+            when (unused.kind) {
+                ConstraintResult.BindingKind.PARAMETER -> com.mezze.language.typechecker.core.Unused.Kind.PARAMETER
+                ConstraintResult.BindingKind.PATTERN -> com.mezze.language.typechecker.core.Unused.Kind.PATTERN
+                ConstraintResult.BindingKind.LET -> com.mezze.language.typechecker.core.Unused.Kind.LET
+            },
+            unused.slot,
+        )
+
+    /** An unused binding's warning: each kind has its own fix, and a pattern's depends on its [slot]. */
+    private fun unusedWarning(
+        name: String, loc: Loc?, kind: com.mezze.language.typechecker.core.Unused.Kind,
+        slot: com.mezze.language.typechecker.validation.PatternSlot?,
+    ): TypeCheckWarning =
+        when (kind) {
+            com.mezze.language.typechecker.core.Unused.Kind.PARAMETER -> TypeCheckWarning(
+                message = "`${name}` is never used. Remove the parameter: its name is the field " +
                     "callers pass, so renaming it would change what they must pass.",
-                loc = unused.loc,
+                loc = loc,
                 code = com.mezze.language.parsedast.diagnostics.WarningCode.W0103_UNUSED_PARAMETER
             )
-            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PATTERN -> TypeCheckWarning(
-                message = when (unused.slot) {
-                    com.mezze.language.typechecker.constraints.PatternSlot.FIELD ->
-                        "`${unused.name}` is never used. Leave the field out and end the pattern with `...` " +
+            com.mezze.language.typechecker.core.Unused.Kind.PATTERN -> TypeCheckWarning(
+                message = when (slot) {
+                    com.mezze.language.typechecker.validation.PatternSlot.FIELD ->
+                        "`${name}` is never used. Leave the field out and end the pattern with `...` " +
                             "(e.g. `Ok { ... }`, `{ a, ... }`)."
-                    com.mezze.language.typechecker.constraints.PatternSlot.REST ->
-                        "`${unused.name}` is never used. Write `...` without a name."
-                    else -> "`${unused.name}` is never used. Write `_` in its place."
+                    com.mezze.language.typechecker.validation.PatternSlot.REST ->
+                        "`${name}` is never used. Write `...` without a name."
+                    else -> "`${name}` is never used. Write `_` in its place."
                 },
-                loc = unused.loc,
+                loc = loc,
                 code = com.mezze.language.parsedast.diagnostics.WarningCode.W0104_UNUSED_PATTERN_BINDING
             )
-            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.LET -> TypeCheckWarning(
-                message = "`${unused.name}` is never used. Remove the binding; if the expression must " +
+            com.mezze.language.typechecker.core.Unused.Kind.LET -> TypeCheckWarning(
+                message = "`${name}` is never used. Remove the binding; if the expression must " +
                     "still run for its effect, keep it on its own as a statement.",
-                loc = unused.loc,
+                loc = loc,
                 code = com.mezze.language.parsedast.diagnostics.WarningCode.W0101_UNUSED_VARIABLE
             )
         }

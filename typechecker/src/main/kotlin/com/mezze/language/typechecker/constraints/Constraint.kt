@@ -1,5 +1,7 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.validation.PatternSlot
+import com.mezze.language.typechecker.validation.patternSlotOf
 import com.mezze.language.typechecker.tree.MethodCallInfo
 import com.mezze.language.typechecker.tree.ResolutionKind
 import com.mezze.language.typechecker.tree.Resolution
@@ -90,7 +92,7 @@ sealed interface Constraint {
         val primaryIndex: Int? = null,
         override val context: String? = null,
         override val loc: Loc? = null
-    ) : Constraint, com.mezze.language.typechecker.validation.AbilityUse {
+    ) : Constraint, AbilityUse {
         override fun mapTypes(f: (MezzeType) -> MezzeType) = copy(typeArgs = typeArgs.map(f))
     }
 

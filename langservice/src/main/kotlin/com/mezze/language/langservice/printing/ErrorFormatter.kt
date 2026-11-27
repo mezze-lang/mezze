@@ -5,7 +5,6 @@ import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.display
 import com.mezze.language.typechecker.*
 import com.mezze.language.typechecker.module.ModuleError
-import com.mezze.language.typechecker.solving.ConstraintSolver
 
 object ErrorFormatter {
     // Colour the diagnostic HEADLINE (error red, warning yellow), the way rustc
