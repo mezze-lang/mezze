@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.phase
+package com.mezze.language.typechecker.constraints
 
 import com.mezze.language.typechecker.tree.SolvedModule
 import com.mezze.language.parsedast.ParsedModule

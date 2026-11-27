@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.phase
+package com.mezze.language.typechecker.constraints
 
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeChecker

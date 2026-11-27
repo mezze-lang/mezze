@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.debug
+package com.mezze.language.typechecker.constraints
 
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.solving.Substitution

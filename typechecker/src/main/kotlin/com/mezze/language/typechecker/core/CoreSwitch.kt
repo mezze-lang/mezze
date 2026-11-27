@@ -40,6 +40,9 @@ object CoreSwitch {
 
     val mode: Mode get() = watch.get()?.mode ?: asked
 
+    /** `-Dmezze.dump.constraints=true` asks for the current core's constraints, which only that core has: it checks the module. */
+    val dumpingConstraints: Boolean get() = System.getProperty("mezze.dump.constraints", "false") == "true"
+
     /** [body] run with [mode] on this thread, whatever the environment says; each module's outcome goes to [seen]. */
     fun <T> watching(mode: Mode, seen: (Outcome) -> Unit, body: () -> T): T {
         val before = watch.get()

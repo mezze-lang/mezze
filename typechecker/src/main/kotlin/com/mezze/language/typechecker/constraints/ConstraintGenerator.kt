@@ -311,7 +311,7 @@ class ConstraintGenerator(
                         }
                         is ConstraintSolver.SolveResult.Success -> {
                             val substitution = solveResult.substitution
-                            com.mezze.language.typechecker.debug.ConstraintDumper
+                            com.mezze.language.typechecker.constraints.ConstraintDumper
                                 .dumpPerBindingSolve(getBindingName(item), substitution)
 
                             // What this binding's own solve contributes to the
