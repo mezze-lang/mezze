@@ -1553,7 +1553,7 @@ class Checker(internal val input: CoreInput) {
         if (e.value == null && (registry.lookupAbility(e.constructor) != null || registry.lookupEffect(e.constructor) != null ||
                 input.imports?.importedEffects?.containsKey(e.constructor) == true || com.mezze.language.typechecker.abilities.BuiltInAbilities.isBuiltInAbility(e.constructor))
         ) throw TypeError("unknown-name", "'${e.constructor}' is an ability or effect, not a value")
-        if (registry.variantConstructorIndex[e.constructor].isNullOrEmpty()) {
+        if (registry.variantConstructorIndex[e.constructor].isNullOrEmpty() && !builtinList(e.constructor)) {
             // `Name { fields }` where `Name` is a declared type and no constructor: what the current core makes of that is its own rule.
             if (registry.typeDeclarations.containsKey(e.constructor)) throw Unsupported("a value built under a type's name that is no constructor")
             return structural(e, env)
@@ -1629,6 +1629,9 @@ class Checker(internal val input: CoreInput) {
         return made
     }
 
+    private fun builtinList(constructor: String) =
+        (constructor == BuiltinTypes.CONS || constructor == BuiltinTypes.NIL) && registry.variantConstructorIndex[constructor].isNullOrEmpty()
+
     /** One use's copy of a declared variant with parameters: its type, and each parameter's variable for that use. */
     internal class Instance(val type: MezzeType, val fresh: Map<TypeVar, MezzeType>, val identity: com.mezze.language.ast.TypeIdentity)
 
@@ -1637,6 +1640,12 @@ class Checker(internal val input: CoreInput) {
         constructor: String, given: Boolean, arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null,
     ): Triple<MezzeType, MezzeType?, Boolean> {
         val declaring = registry.variantConstructorIndex[constructor].orEmpty()
+        // `Cons`/`Nil` that no declaration in scope claims are the builtin `List`'s.
+        if (declaring.isEmpty() && builtinList(constructor)) {
+            val elem = s.fresh()
+            return if (constructor == BuiltinTypes.CONS) Triple(BuiltinTypes.listApp(elem), BuiltinTypes.consPayload(elem), true)
+                else Triple(BuiltinTypes.listApp(elem), null, false)
+        }
         if (declaring.isEmpty()) throw Unsupported("a constructor no type declares")
         val decl = declaring.singleOrNull()?.first ?: throw Unsupported("a constructor several types declare")
         // Nothing in a declaration with no parameters differs from one use to the next: it is converted and opened once, not once per constructor met.

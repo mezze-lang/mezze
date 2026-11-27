@@ -881,6 +881,18 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a list built from Cons and Nil is a List`() {
+        val code = """
+            let xs = Cons { head = 1, tail = Cons { head = 2, tail = Nil } }
+            let n = match xs is
+              Cons { head, tail = _ } -> head
+              Nil -> 0
+        """
+        assertEquals("List Int", printed(code, "xs"))
+        same(code)
+    }
+
+    @Test
     fun `an ability asked of a variable a function's own parameters write is part of its type`() {
         val code = """
             let eq = { a: 't, b: 't } -> a == b
