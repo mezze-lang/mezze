@@ -218,6 +218,13 @@ object CoreSwitch {
         tell(path, null, d.found)
         if (d.total == 0) identical++ else {
             differing++
+            // Every difference of every module, one block per module: what the differing trees are sorted by.
+            System.getenv("MEZZE_CORE_DIFFS")?.let { f ->
+                fun esc(x: String) = x.replace("\n", " ").replace("\t", " ").take(700)
+                val sb = StringBuilder("MODULE\t${esc(origin(path))}\t${d.total}\n")
+                for (x in d.found) sb.append("D\t${esc(x.kind)}\t${esc(x.where)}\t${esc(x.old)}\t${esc(x.new)}\n")
+                java.io.File(f).appendText(sb.toString())
+            }
             if (origins) differingAt.merge("${(path ?: origin(null).substringBefore(':').substringBefore('$'))} | ${d.found.first().kind}", 1, Int::plus)
             val seen = HashSet<String>()
             for (x in d.found) {
