@@ -99,6 +99,34 @@ internal object Faults {
         )
     }
 
+    /** A closed record pattern over a record with more fields than it names. */
+    fun nonExhaustiveRecordPatternMessage(uncovered: Collection<String>, named: Collection<String>): String =
+        "Non-exhaustive record pattern: missing field${if (uncovered.size > 1) "s" else ""} ${uncovered.sorted().joinToString(", ")}. " +
+            "Use { ${named.joinToString(", ")}, ... } to ignore extra fields."
+
+    /** Constructor [constructor] built with [given] fields where its payload has exactly [expected]. */
+    fun variantConstructorArity(constructor: String, expected: Set<String>, given: Set<String>, loc: Loc?): TypeCheckError? {
+        val extra = given - expected
+        if (extra.isNotEmpty()) return TypeCheckError(
+            message = "Variant constructor $constructor expects exact fields ${expected.sorted().joinToString(", ")} " +
+                "but got extra field(s): ${extra.sorted().joinToString(", ")}",
+            loc = loc,
+            errorType = ErrorType.TYPE_MISMATCH,
+            code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
+            hints = listOf("remove: ${extra.sorted().joinToString(", ")}"),
+        )
+        val missing = expected - given
+        if (missing.isNotEmpty()) return TypeCheckError(
+            message = "Variant constructor $constructor expects fields ${expected.sorted().joinToString(", ")} " +
+                "but missing field(s): ${missing.sorted().joinToString(", ")}",
+            loc = loc,
+            errorType = ErrorType.MISSING_FIELD,
+            code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
+            hints = listOf("add: ${missing.sorted().joinToString(", ")}"),
+        )
+        return null
+    }
+
     /** An inherent operation's body names the receiver `it` without taking it. */
     fun undeclaredReceiver(opName: String, loc: Loc?): TypeCheckError = TypeCheckError(
         "Type error in inherent impl operation '$opName' implementation: " +

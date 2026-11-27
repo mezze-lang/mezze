@@ -267,29 +267,7 @@ internal fun ExpressionConstraintGenerator.generateVariantConstruction(expr: Par
                     .minWithOrNull(compareBy({ it.distanceFrom(literalFields) }, { it.typeName }))!!
                 val expectedFields = reported.expectedFields
 
-                val extraFields = literalFields - expectedFields
-                if (extraFields.isNotEmpty()) {
-                    throw TypeCheckError(
-                        message = "Variant constructor ${expr.constructor} expects exact fields ${expectedFields.sorted().joinToString(", ")} " +
-                                "but got extra field(s): ${extraFields.sorted().joinToString(", ")}",
-                        loc = expr.loc,
-                        errorType = ErrorType.TYPE_MISMATCH,
-                        code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
-                        hints = listOf("remove: ${extraFields.sorted().joinToString(", ")}"),
-                    )
-                }
-
-                val missingFields = expectedFields - literalFields
-                if (missingFields.isNotEmpty()) {
-                    throw TypeCheckError(
-                        message = "Variant constructor ${expr.constructor} expects fields ${expectedFields.sorted().joinToString(", ")} " +
-                                "but missing field(s): ${missingFields.sorted().joinToString(", ")}",
-                        loc = expr.loc,
-                        errorType = ErrorType.MISSING_FIELD,
-                        code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
-                        hints = listOf("add: ${missingFields.sorted().joinToString(", ")}"),
-                    )
-                }
+                com.mezze.language.typechecker.printing.Faults.variantConstructorArity(expr.constructor, expectedFields, literalFields, expr.loc)?.let { throw it }
             }
         }
 

@@ -1406,10 +1406,8 @@ class ConstraintSolver(
         val uncoveredFields = recordFieldNames - constraint.patternFields
 
         if (uncoveredFields.isNotEmpty()) {
-            val fieldList = uncoveredFields.sorted().joinToString(", ")
             return ConstraintResult.Failure(
-                "Non-exhaustive record pattern: missing field${if (uncoveredFields.size > 1) "s" else ""} $fieldList. " +
-                "Use { ${constraint.patternFields.joinToString(", ")}, ... } to ignore extra fields.",
+                com.mezze.language.typechecker.printing.Faults.nonExhaustiveRecordPatternMessage(uncoveredFields, constraint.patternFields),
                 code = ErrorCode.V0602_NON_EXHAUSTIVE_RECORD_PATTERN,
             )
         }

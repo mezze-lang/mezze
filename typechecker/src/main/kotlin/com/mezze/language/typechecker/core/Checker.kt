@@ -1649,6 +1649,7 @@ class Checker(internal val input: CoreInput) {
         val value = e.value
         val wasTail = tail
         tail = false
+        if (value is ParsedRecordLit) diag?.constructed(e, value, payload)
         val d = value?.let { infer(it, env, payload) }
         tail = wasTail
         if ((d == null) == has) throw TypeError("payload", "constructor '${e.constructor}' payload mismatch")
@@ -1881,6 +1882,7 @@ class Checker(internal val input: CoreInput) {
                 for (en in p.entries) fields[en.name] = s.fresh()
                 // `{ f, ... }` over a value nothing has said the type of views part of it, as does any record pattern of a match with a case for anything else.
                 if (p.isOpen && s.isUnbound(s.prune(ty))) viewed += ty
+                if (!p.isOpen && !partial) diag?.recordPattern(p, ty)
                 s.unify(ty, RecordType(fields, if (p.isOpen || partial) s.readRow(ty) else null))
                 for (en in p.entries) pattern(en.pattern ?: ParsedVariablePattern(en.name, en.loc), fields.getValue(en.name), bindings)
             }

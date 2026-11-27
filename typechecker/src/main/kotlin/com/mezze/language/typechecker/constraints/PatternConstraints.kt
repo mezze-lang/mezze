@@ -412,10 +412,8 @@ class PatternConstraintGenerator {
                 val uncoveredFields = recordFieldNames - patternFieldNames
 
                 if (uncoveredFields.isNotEmpty()) {
-                    val fieldList = uncoveredFields.sorted().joinToString(", ")
                     throw TypeCheckError(
-                        "Non-exhaustive record pattern: missing field${if (uncoveredFields.size > 1) "s" else ""} $fieldList. " +
-                        "Use { ${patternFieldNames.joinToString(", ")}, ... } to ignore extra fields.",
+                        com.mezze.language.typechecker.printing.Faults.nonExhaustiveRecordPatternMessage(uncoveredFields, patternFieldNames),
                         sourceLoc,
                         code = ErrorCode.V0602_NON_EXHAUSTIVE_RECORD_PATTERN,
                     )

@@ -109,6 +109,30 @@ internal class Diagnosis(private val c: Checker) {
         return true
     }
 
+    /** A closed record pattern [p] over a value of type [ty]: the fields it leaves out, when the value's are known. */
+    fun recordPattern(p: ParsedRecordPattern, ty: MezzeType) {
+        val t = shown(ty)
+        val r = (t as? RecordType) ?: (t as? TypeApplication)?.let { com.mezze.language.typechecker.types.expandTypeApplicationToRecord(it, c.registry) } ?: return
+        val named = p.entries.map { it.name }
+        val uncovered = r.fields.keys - named.toSet()
+        if (uncovered.isEmpty() || named.any { it !in r.fields }) return
+        family("record-pattern")
+        throw com.mezze.language.typechecker.TypeCheckError(
+            com.mezze.language.typechecker.printing.Faults.nonExhaustiveRecordPatternMessage(uncovered, named),
+            // A top-level `let` taking a record apart is reported at the value it takes apart.
+            current?.loc ?: top?.decl?.value?.loc ?: p.loc, code = ErrorCode.V0602_NON_EXHAUSTIVE_RECORD_PATTERN,
+        )
+    }
+
+    /** Constructor [e] built with record literal [value] where its payload is [payload]: the fields must be the payload's. */
+    fun constructed(e: ParsedVariantConstruct, value: ParsedRecordLit, payload: MezzeType?) {
+        if (value.entries.any { it !is ParsedRecordEntry.Field }) return
+        val r = payload?.let { s.prune(it) } as? RecordType ?: return
+        if (r.rowVar != null) return
+        val given = value.entries.mapTo(LinkedHashSet()) { (it as ParsedRecordEntry.Field).name }
+        com.mezze.language.typechecker.printing.Faults.variantConstructorArity(e.constructor, r.fields.keys, given, e.loc)?.let { family("constructor"); throw it }
+    }
+
     /** A block's statement is done: the current core settles what its impls gave there, so a later mismatch is that place's own. */
     fun settle() { given.clear() }
 
@@ -387,7 +411,8 @@ internal class Diagnosis(private val c: Checker) {
      * the read — a name's, or another field's — and that lacks it: found by looking.
      */
     fun member(e: ParsedMemberAccess, recv: D) {
-        if (recv.open || !inLets) return
+        // A performer's operation reads a field as a `let` does: the current core reports it so.
+        if (recv.open || (!inLets && performerOp == null)) return
         val t = s.prune(recv.ty)
         val (names, open) = when {
             t is RecordType && (e.receiver is ParsedIdentifier || e.receiver is ParsedMemberAccess) -> s.record(t).let {
@@ -400,7 +425,7 @@ internal class Diagnosis(private val c: Checker) {
             else -> return
         }
         if (e.member in names) return
-        family("member")
+        if (inLets) family("member") else families += "member"
         throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(e, names, open)
     }
 

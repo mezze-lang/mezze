@@ -689,4 +689,22 @@ class CoreDiagnosticsTest {
         """,
         "V0702: Type error in inherent impl operation 'get' implementation: Undefined variable 'it'.",
     )
+
+    @Test
+    fun `a closed record pattern that leaves fields out`() = reportedByNew(
+        """
+        let record = { x = 1, y = 2, z = 3 }
+        let { x, y } = record
+        """,
+        "V0602: Non-exhaustive record pattern: missing field z.",
+    )
+
+    @Test
+    fun `a constructor built with a field its payload does not have`() = reportedByNew(
+        """
+        type Box = | Boxed { a: Int } |
+        let x = Boxed { a = 1, b = 2 }
+        """,
+        "T0204: Variant constructor Boxed expects exact fields a but got extra field(s): b",
+    )
 }
