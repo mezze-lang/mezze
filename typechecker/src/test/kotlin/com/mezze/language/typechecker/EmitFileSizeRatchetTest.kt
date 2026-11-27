@@ -60,7 +60,7 @@ class EmitFileSizeRatchetTest {
 
     private companion object {
         const val C = "typechecker/src/main/kotlin/com/mezze/language/typechecker/compiler/"
-        const val E = "typechecker/src/main/kotlin/com/mezze/language/typechecker/emit/"
+        const val E = "typechecker/src/main/kotlin/com/mezze/language/typechecker/tree/"
 
         /** Measured after the split, with a little slack so an ordinary fix does
          *  not have to touch this file. Lower is better; never raise silently. */
