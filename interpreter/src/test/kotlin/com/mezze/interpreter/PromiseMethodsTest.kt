@@ -125,4 +125,90 @@ class PromiseMethodsTest {
         """
         assertEquals(999L, eval(source))
     }
+
+    @Test
+    fun `map_ok takes a callback that performs another effect`() {
+        val r = MezzeTestHelper.runWithOutput("""
+            use std::effects::async::{ Async, LoomAsync, await, map_ok }
+            use std::effects::log::{ Console, println }
+            use std::result
+
+            perform Console in perform LoomAsync in do
+              let p = Async.spawn { f = {} -> 10 }
+              let q = map_ok { p = p, f = { val } -> do
+                println { msg = "saw it" }
+                val + 5 }
+              if result::get_or { result = await { p = q }, def = -1 } == 15 then println { msg = "got 15" } else println { msg = "wrong" }
+        """.trimIndent())
+        assertTrue(r.output.contains("saw it"), r.output)
+        assertTrue(r.output.contains("got 15"), r.output)
+    }
+
+    /** What the upstream failure looked like after [combinator] passed it on. */
+    private fun upstream(combinator: String): Any = eval("""
+        use std::effects::async::{ Async, AsyncError, LoomAsync, CancelReason, Promise, await, promise_failed, map_ok, and_then, on_complete, promise_of }
+
+        perform LoomAsync in do
+          let p: Promise Int = promise_failed { err = AsyncCancelled { reason = CancelLostRace } }
+          let q = $combinator
+          match await { p = q } is
+            Ok { val = _ } -> "ok"
+            Err { error = AsyncCancelled { reason = CancelLostRace } } -> "cancelled, lost race"
+            Err { error = _ } -> "another error"
+    """.trimIndent())
+
+    @Test
+    fun `map_ok passes an upstream failure through unchanged`() =
+        assertEquals("cancelled, lost race", upstream("map_ok { p = p, f = { val } -> val + 1 }"))
+
+    @Test
+    fun `and_then passes an upstream failure through unchanged`() =
+        assertEquals("cancelled, lost race", upstream("and_then { p = p, f = { val } -> Async.spawn { f = {} -> val + 1 } }"))
+
+    @Test
+    fun `on_complete settles the way the upstream did`() =
+        assertEquals("cancelled, lost race", upstream("on_complete { p = p, f = { result } -> {} }"))
+
+    @Test
+    fun `an exception raised by map_ok's callback fails the returned promise`() {
+        val source = """
+            use std::effects::async::{ Async, AsyncError, LoomAsync, await, map_ok }
+
+            perform LoomAsync in do
+              let p = Async.spawn { f = {} -> 1 }
+              let q = map_ok { p = p, f = { val } -> crash { msg = "boom" } }
+              match await { p = q } is
+                Ok { val = _ } -> "ok"
+                Err { error = AsyncFailed { msg = _ } } -> "failed"
+                Err { error = _ } -> "another error"
+        """
+        assertEquals("failed", eval(source))
+    }
+
+    @Test
+    fun `cancelling map_ok's promise cancels the task waiting on the upstream`() {
+        // The upstream settles only after the cancel: a task still waiting on it would run `f` then.
+        val source = """
+            use std::effects::async::{ Async, LoomAsync, await, map_ok, cancel, park_until, CancelReason }
+            use std::effects::async::atom::{ atom, reset, deref }
+
+            perform LoomAsync in do
+              let ran = atom { val = 0 }
+              let go = atom { val = 0 }
+              let p = Async.spawn { f = {} -> do
+                park_until { predicate = {} -> deref { atom = go } == 1, ms = 2000 }
+                7 }
+              let q = map_ok { p = p, f = { val } -> do
+                reset { atom = ran, val = 1 }
+                val }
+              cancel { p = q, reason = CancelLostRace }
+              reset { atom = go, val = 1 }
+              let late = park_until { predicate = {} -> deref { atom = ran } == 1, ms = 300 }
+              match await { p = q } is
+                Ok { val = _ } -> "ok"
+                Err { error = AsyncCancelled { reason = _ } } -> if late then "cancelled, but f ran" else "cancelled, f never ran"
+                Err { error = _ } -> "another error"
+        """
+        assertEquals("cancelled, f never ran", eval(source))
+    }
 }

@@ -2,7 +2,6 @@ use std::collections::seq
 use std::collections::iter
 use std::abilities::compare::{ Eq, Hash, structural_hash }
 use std::result
-use std::effects::exception::{ Exception, unwrap }
 use std::effects::time::{ Time, now }
 use std::datetime::{ Duration, duration_millis, add, after }
 use std::int
@@ -85,9 +84,10 @@ pub let cancel: { p: Promise 'a, reason: CancelReason } -> CancelOutcome <Async>
 ## Build a Promise from a `setup` callback given `{ complete, fail, on_cancel }`.
 ## The first `complete`/`fail` wins; later ones are no-ops. If `setup` raises, the promise fails.
 ## `setup` may resolve later from another task; `on_cancel` hooks are last-writer-wins.
+## `setup` runs before `promise_from` returns: what it performs, the call performs.
 pub let promise_from
   : { setup: { complete: { val: 'a } -> {}, fail: { err: AsyncError } -> {}, on_cancel: { hook: { reason: CancelReason } -> {} <...> } -> {} <...> } -> {} <...> }
-  -> Promise 'a
+  -> Promise 'a <...>
   = { setup } -> __native_promise_from { setup = setup }
 
 ## A Promise already resolved with `val`.
@@ -132,19 +132,38 @@ pub let park_until: { predicate: {} -> Bool <...>, ms: Int } -> Bool <Async, ...
 pub let scoped: { f: { sc: Scope 'a } -> 'b <...> } -> 'b <Async, ...> = { f } ->
   __native_async_scoped { f = f }
 
+# The Promise `body` settles through `complete` and `fail`, run as a task of its own. Cancelling the Promise
+# cancels that task; a task that ends without settling it — `body` raised — fails it the way the task failed.
+let settle_by
+  : { body: { complete: { val: 'b } -> {}, fail: { err: AsyncError } -> {} } -> {} <...> }
+  -> Promise 'b <Async, ...>
+  = { body } -> promise_from { setup = { complete, fail, on_cancel } -> do
+      let task = Async.spawn { f = {} -> body { complete = complete, fail = fail } }
+      on_cancel { hook = { reason } -> do
+        Async.cancel { p = task, reason = reason }
+        {} }
+      Async.spawn { f = {} -> match Async.await { p = task } is
+        Ok { val = _ } -> {}
+        Err { error } -> fail { err = error } }
+      {} }
+
 ## Chain another async step: run `f` on `p`'s value once it succeeds.
-## On upstream failure the new Promise fails with `AsyncFailed`, losing the original variant.
+## On upstream failure the new Promise fails with the same error.
 pub let and_then
   : { p: Promise 'a, f: { val: 'a } -> Promise 'b <Async, ...> }
   -> Promise 'b <Async, ...>
-  = { p, f } -> Async.spawn { f = {} -> do
-    let v = unwrap { result = await { p = p } }
-    unwrap { result = await { p = f { val = v } } } }
+  = { p, f } -> settle_by { body = { complete, fail } -> match await { p = p } is
+      Ok { val } -> match await { p = f { val = val } } is
+        Ok { val = v } -> complete { val = v }
+        Err { error } -> fail { err = error }
+      Err { error } -> fail { err = error } }
 
 ## Transform the success value.
-## On upstream failure the new Promise fails with `AsyncFailed`, losing the original variant.
+## On upstream failure the new Promise fails with the same error.
 pub let map_ok: { p: Promise 'a, f: { val: 'a } -> 'b <...> } -> Promise 'b <Async, ...> = { p, f } ->
-  Async.spawn { f = {} -> f { val = unwrap { result = await { p = p } } } }
+  settle_by { body = { complete, fail } -> match await { p = p } is
+    Ok { val } -> complete { val = f { val = val } }
+    Err { error } -> fail { err = error } }
 
 ## Recover from failure: `f` runs only on Err; Ok values pass through.
 pub let recover
@@ -159,10 +178,12 @@ pub let recover
 pub let on_complete
   : { p: Promise 'a, f: { result: Result 'a AsyncError } -> {} <...> }
   -> Promise 'a <Async, ...>
-  = { p, f } -> Async.spawn { f = {} -> do
+  = { p, f } -> settle_by { body = { complete, fail } -> do
     let r = await { p = p }
     f { result = r }
-    unwrap { result = r } }
+    match r is
+      Ok { val } -> complete { val = val }
+      Err { error } -> fail { err = error } }
 
 ## Block on the Promise; return None on any failure, dropping error info.
 pub let try_await: { p: Promise 'a } -> Option 'a <Async> = { p } -> match await { p = p } is
