@@ -154,7 +154,9 @@ class Abilities(
         val anns = info.targetTypeAnnotations ?: return null
         if (anns.size != a.params.size) return null
         val cache = HashMap<String, TypeVar>()
-        val patterns = anns.map { convert(it, cache) }
+        // Each target as the module that wrote the impl resolved it: a name means nothing to another module, its identity does.
+        val hashes = info.targetTypeHashes
+        val patterns = anns.mapIndexed { i, ann -> tagged(convert(ann, cache), hashes.getOrNull(i - (anns.size - hashes.size))) }
         val assoc = HashMap<String, MezzeType>()
         for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = bound(ann, cache)
         val where = info.operationConstraints.mapNotNull { c ->
@@ -164,6 +166,16 @@ class Abilities(
             wa to args
         }
         return ImplDef(info, patterns, assoc, where, patterns.all { it is VarType })
+    }
+
+    /** [p] known by the identity [h] its impl's module gave it. */
+    private fun tagged(p: MezzeType, h: Hash?): MezzeType {
+        if (h == null) return p
+        return when (p) {
+            is TypeApplication -> if ((p.identity as? TypeIdentity.Declared)?.hash == h) p else TypeApplication(p.constructor, p.args, TypeIdentity.Declared(h, p.constructor))
+            is NewtypeType -> if ((p.identity as? TypeIdentity.Declared)?.hash == h) p else p.copy(identity = TypeIdentity.Declared(h, p.name))
+            else -> p
+        }
     }
 
     /**
@@ -418,6 +430,7 @@ class Abilities(
             const val UNASKED = -2
             const val UNSETTLED = -1
             val RECORD = Any()
+            val VARIANT = Any()
             val FUNCTION = Any()
         }
     }
@@ -439,10 +452,11 @@ class Abilities(
     private inline fun patternKeys(p: MezzeType, key: (Any) -> Unit) {
         when (p) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> key(p)
-            is TypeApplication -> { key(p.constructor); (p.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
+            // A declared record or variant fits the shape written out, too.
+            is TypeApplication -> { key(p.constructor); (p.identity as? TypeIdentity.Declared)?.let { key(it.hash) }; key(Index.RECORD); key(Index.VARIANT) }
             is NewtypeType -> { key(p.name); (p.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
-            is RecordType -> if (p.identity == TypeIdentity.Anonymous) key(Index.RECORD) else nominalKeys(p.identity, key)
-            is VariantType -> if (p.identity != TypeIdentity.Anonymous) nominalKeys(p.identity, key)
+            is RecordType -> { key(Index.RECORD); if (p.identity != TypeIdentity.Anonymous) nominalKeys(p.identity, key) }
+            is VariantType -> { key(Index.VARIANT); if (p.identity != TypeIdentity.Anonymous) nominalKeys(p.identity, key) }
             is FunctionType -> key(Index.FUNCTION)
             is VarType, is EffectRow -> Unit
         }
@@ -460,7 +474,7 @@ class Abilities(
             is TypeApplication -> { key(x.constructor); (x.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
             is NewtypeType -> { key(x.name); (x.identity as? TypeIdentity.Declared)?.let { key(it.hash) } }
             is RecordType -> { key(Index.RECORD); nominalKeys(x.identity, key) }
-            is VariantType -> nominalKeys(x.identity, key)
+            is VariantType -> if (x.identity == TypeIdentity.Anonymous) key(Index.VARIANT) else nominalKeys(x.identity, key)
             is FunctionType -> key(Index.FUNCTION)
             is VarType, is EffectRow -> Unit
         }
@@ -655,8 +669,10 @@ class Abilities(
             is VarType -> true
             is TypeApplication -> when (x) {
                 is TypeApplication -> sameNominal(p.identity, p.constructor, x.identity, x.constructor) && matchAll(p.args, x.args, map)
-                is RecordType -> sameNominal(p.identity, p.constructor, x.identity, x.identity.displayNameOrNull()) && matchAll(p.args, x.typeArgs, map)
-                is VariantType -> sameNominal(p.identity, p.constructor, x.identity, x.identity.displayNameOrNull()) && matchAll(p.args, x.typeArgs, map)
+                is RecordType -> if (x.identity == TypeIdentity.Anonymous) com.mezze.language.typechecker.types.expandTypeApplicationToRecord(p, registry)?.let { shape(it, x, map) } ?: false
+                    else sameNominal(p.identity, p.constructor, x.identity, x.identity.displayNameOrNull()) && matchAll(p.args, x.typeArgs, map)
+                is VariantType -> if (x.identity == TypeIdentity.Anonymous) com.mezze.language.typechecker.types.expandTypeApplicationToVariant(p, registry)?.let { cases(it, x, map) } ?: false
+                    else sameNominal(p.identity, p.constructor, x.identity, x.identity.displayNameOrNull()) && matchAll(p.args, x.typeArgs, map)
                 is NewtypeType -> sameNominal(p.identity, p.constructor, x.identity, x.name) && p.args.isEmpty()
                 else -> false
             }
@@ -667,7 +683,8 @@ class Abilities(
             }
             is RecordType -> when {
                 p.identity != TypeIdentity.Anonymous -> when (x) {
-                    is RecordType -> p.identity == x.identity
+                    // A record written out where a declared one is asked for: the declared one, if it has those fields.
+                    is RecordType -> p.identity == x.identity || (x.identity == TypeIdentity.Anonymous && shape(p, x, map))
                     is TypeApplication -> sameNominal(p.identity, p.identity.displayNameOrNull(), x.identity, x.constructor)
                     else -> false
                 }
@@ -678,13 +695,31 @@ class Abilities(
                 else -> false
             }
             is VariantType -> when (x) {
-                is VariantType -> p.identity != TypeIdentity.Anonymous && p.identity == x.identity && matchAll(p.typeArgs, x.typeArgs, map)
+                is VariantType -> p.identity != TypeIdentity.Anonymous && (if (x.identity == TypeIdentity.Anonymous) cases(p, x, map)
+                    else p.identity == x.identity && matchAll(p.typeArgs, x.typeArgs, map))
                 is TypeApplication -> sameNominal(p.identity, p.identity.displayNameOrNull(), x.identity, x.constructor) && matchAll(p.typeArgs, x.args, map)
                 else -> false
             }
             is FunctionType -> x is FunctionType && match(p.paramType, x.paramType, map) && match(p.returnType, x.returnType, map)
             is EffectRow -> false
         }
+    }
+
+    /** A closed record [x] with exactly [p]'s fields, each matching. */
+    private fun shape(p: RecordType, x: RecordType, map: HashMap<TypeVar, MezzeType>): Boolean {
+        val r = s.record(x)
+        return r.rowVar == null && r.fields.keys == p.fields.keys && p.fields.all { (k, v) -> match(v, r.fields.getValue(k), map) }
+    }
+
+    /** A closed variant [x] whose cases are [p]'s, each payload matching. */
+    private fun cases(p: VariantType, x: VariantType, map: HashMap<TypeVar, MezzeType>): Boolean {
+        if (x.rowVar != null || x.constructors.keys != p.constructors.keys) return false
+        for ((k, pv) in p.constructors) {
+            val xv = x.constructors[k]
+            if ((pv == null) != (xv == null)) return false
+            if (pv != null && !match(pv, xv!!, map)) return false
+        }
+        return true
     }
 
     private fun matchAll(ps: List<MezzeType>, xs: List<MezzeType>, map: HashMap<TypeVar, MezzeType>): Boolean {

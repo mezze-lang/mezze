@@ -521,4 +521,15 @@ class CoreDiagnosticsTest {
         ] }
         """,
     )
+
+    @Test
+    fun `a module's own match whose arms differ in type is refused, as in a let`() = reportedByNew(
+        """
+        let o = Some { val = 1 }
+        match o is
+          Some { val = n } -> n
+          None -> "none"
+        """,
+        "T0201",
+    )
 }

@@ -399,12 +399,13 @@ class JvmCodecContainerTest {
             let back: Result [Option Int] DecodeError = f.from_jvm {}
             match back is
               Ok { val = xs } -> Ok {
-                val = seq::sum { xs = seq::map { xs = xs, f = { x } -> or_else { o = x, d = 100 } } },
+                val = seq::sum { xs = seq::map { xs = xs, f = { x } -> or_else { o = x, d = 100 } } }.to_str {},
               }
               Err { error = e } -> Ok { val = e.message }
             """.trimIndent()
         )
         val v = assertOk(result)
-        assertEquals(112L, v.getPayloadFieldByName("val"))
+        // Both arms give a Str: the module's own expression is checked as a `let` body is.
+        assertEquals("112", v.getPayloadFieldByName("val"))
     }
 }

@@ -113,9 +113,6 @@ internal class Diagnosis(private val c: Checker) {
         if (name in UNSETTLED) unworded("a fault at a place not worded yet ($name)")
         // The current core words a fault in an impl's or a performer's operation as that operation's.
         if (!inLets && name != "thrown") unworded("a fault in an operation ($name)")
-        // What the current core lets pass in a module's own expression — arms of a match there that differ
-        // (JvmCodecContainerTest) — is its rule to keep until that rule is decided. An interpolation takes a Str wherever it is written.
-        if (c.inExpression && name != "StringInterpolation") unworded("a fault in the module's own expression ($name)")
     }
 
     fun unworded(why: String) { if (unworded == null) unworded = why }
@@ -279,14 +276,6 @@ internal class Diagnosis(private val c: Checker) {
                 com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(hash)
         }
         if (theirs(asked)) return null
-        // An impl whose written target the current core matches to these types — through an alias, a renamed
-        // import, a record a declared type spells — is one this core does not find yet: the verdict is the current core's.
-        if (faults.abilityImplExistsForType(asked.ability.name, asked.args.map { closeOpenRecords(shown(it)) })) return null
-        // An impl for a type this module cannot name — imported under another name, or not at all — is matched by
-        // the current core through the type's identity, which this core's impl index does not reach yet: for an
-        // argument that is a declared type or a shape one may spell, the verdict is the current core's.
-        val declared = asked.args.any { when (val t = s.resolve(it)) { is RecordType, is VariantType, is NewtypeType -> true; is TypeApplication -> t.constructor != "Seq"; else -> false } }
-        if (declared && abilityImplsFor(c.context, c.registry, asked.ability.name).any { info -> info.targetTypeAnnotations.orEmpty().any(::unnamed) }) return null
         // What an impl requires of its arguments is reported as the use that chose the impl.
         var o = asked
         while (true) o = o.parent ?: break
@@ -309,17 +298,6 @@ internal class Diagnosis(private val c: Checker) {
                 left = IntType, right = IntType)
         }
         return fault
-    }
-
-    /** A written target whose head is a type name this module's declarations do not hold. */
-    private fun unnamed(a: ParsedTypeAnnotation): Boolean {
-        val head = when (a) {
-            is ParsedNamedType -> a.name
-            is ParsedTypeApp -> a.constructor
-            else -> return false
-        }
-        if (head.startsWith("'") || head in com.mezze.language.ast.PrimitiveTypes.allNames) return false
-        return c.registry.lookupType(head) == null && c.input.imports?.importedTypes?.containsKey(head) != true
     }
 
     /** The group an unmet use was last reported in: the current core reports the first of a declaration's only. */
