@@ -33,7 +33,8 @@ class ImportedParseFailureFirstTest : VariantSpecBase() {
             $MAIN
         """)
         val msg = r.exceptionOrNull()?.message ?: fail("must be refused: core.mz does not parse")
-        val parse = msg.indexOf("Failed to parse module core")
+        // Reported once, as said where it is: core.mz's own parse error.
+        val parse = msg.indexOf("`let _ = …` binds nothing")
         assertTrue(parse >= 0, "the cause — core.mz's parse error — must be reported; got:\n$msg")
         val consequence = msg.indexOf("not a declared type")
         assertTrue(consequence < 0 || parse < consequence, "the cause comes before its consequence; got:\n$msg")

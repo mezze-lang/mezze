@@ -2023,7 +2023,7 @@ class ModuleResolver(
             // here, by the same rule, from the names this module's own `use`s bring in.
             // Content hashes are kept, so identity is unchanged.
             val module = reclassifyByImports(stampedModule) { dep ->
-                memberIndex[dep]?.let { raws.getValue(dep).parsed } ?: getFromCache(world, dep)?.parsedModule
+                (if (dep in members) raws.getValue(dep).parsed else null) ?: getFromCache(world, dep)?.parsedModule
             }
             if (ModulePathConventions.isStdlib(path)) com.mezze.language.typechecker.StdlibIdentities.register(module)
             val built = PhaseTiming.phase(path, "module-record") { Module(
