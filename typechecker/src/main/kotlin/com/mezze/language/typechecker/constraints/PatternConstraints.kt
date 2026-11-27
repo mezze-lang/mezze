@@ -63,16 +63,7 @@ class PatternConstraintGenerator {
 
         val constructorBinding = context.typingContext.lookup(com.mezze.language.ast.BindingKey.unqualified(newtypeDef.constructor))
         if (constructorBinding is com.mezze.language.typechecker.context.TypingContext.LookupResult.NotFound) {
-            throw TypeCheckError(
-                message = "Cannot destructure newtype '${pattern.typeName}' — its constructor is private to the defining module. " +
-                    "Use the module's public API to unwrap (or check whether one exists).",
-                loc = sourceLoc ?: pattern.loc,
-                errorType = ErrorType.MISSING_FIELD,
-                code = ErrorCode.M0803_NOT_EXPORTED,
-                hints = listOf(
-                    DiagnosticHints.NEWTYPE_CONSTRUCTOR_NOT_EXPORTED
-                ),
-            )
+            throw com.mezze.language.typechecker.printing.Faults.newtypeDestructurePrivate(pattern.typeName, sourceLoc ?: pattern.loc)
         }
 
         val wrappedType = MezzeType.VarType(TypeVar.fresh())

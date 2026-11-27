@@ -1,8 +1,10 @@
 package com.mezze.language.typechecker.printing
 
 import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.PrimitiveTypes
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.parsedast.*
+import com.mezze.language.parsedast.diagnostics.DiagnosticHints
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.FixHint
 import com.mezze.language.typechecker.ErrorType
@@ -119,4 +121,84 @@ internal object Faults {
         errorType = ErrorType.TYPE_MISMATCH,
         code = ErrorCode.V0708_SPREAD_ONLY_RECORD_FORBIDDEN,
     )
+
+    /** A callback handed to [functionName] performs [escaping], which neither its slot's row nor the function's closed row — [calleeNames] — names. */
+    fun callbackEscapes(call: ParsedFunctionCall, escaping: Collection<String>, calleeNames: Collection<String>): TypeCheckError {
+        val shown = escaping.sorted().joinToString(", ")
+        val functionName = (call.function as? ParsedIdentifier)?.localName
+        return TypeCheckError(
+            "This callback performs <$shown>, and ${functionName?.let { "`$it`" } ?: "the function"} " +
+                "calls it without carrying those effects: its row is " +
+                "<${calleeNames.sorted().joinToString(", ")}>, which is closed. The callback's " +
+                "`...` has to go somewhere — a caller would perform <$shown> through a type that " +
+                "never mentions it.",
+            call.loc,
+            code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+            hints = listOf(
+                "let the row flow out: declare the result `<${(calleeNames.sorted() + "...").joinToString(", ")}>`",
+                "or name the effect there: `<${(calleeNames + escaping).sorted().joinToString(", ")}>`",
+                "or, if that function handles it, say so with `*`",
+            ),
+        )
+    }
+
+    /** A newtype's constructor used where the module that declares it does not export it. */
+    fun newtypeConstructorPrivate(typeName: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "Cannot construct newtype '$typeName' — its constructor is private to the defining module. " +
+            "Use the module's public API instead.",
+        loc = loc,
+        errorType = ErrorType.MISSING_FIELD,
+        code = ErrorCode.M0803_NOT_EXPORTED,
+        hints = listOf(DiagnosticHints.NEWTYPE_CONSTRUCTOR_NOT_EXPORTED),
+    )
+
+    /** A newtype taken apart where the module that declares it does not export its constructor. */
+    fun newtypeDestructurePrivate(typeName: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "Cannot destructure newtype '$typeName' — its constructor is private to the defining module. " +
+            "Use the module's public API to unwrap (or check whether one exists).",
+        loc = loc,
+        errorType = ErrorType.MISSING_FIELD,
+        code = ErrorCode.M0803_NOT_EXPORTED,
+        hints = listOf(DiagnosticHints.NEWTYPE_CONSTRUCTOR_NOT_EXPORTED),
+    )
+
+    /** A newtype built with a record after its name, as a variant's constructor is. */
+    fun newtypeBuiltAsVariant(constructor: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "Newtype '$constructor' is not a record. Construct with '$constructor.(...)' — e.g., $constructor.(<value>). Field-record construction was replaced with the .() syntax.",
+        loc = loc,
+        errorType = ErrorType.TYPE_MISMATCH,
+        code = ErrorCode.T0212_NOT_A_NEWTYPE,
+    )
+
+    /** `X.(v)` where [typeName] names no newtype: what it does name says what was meant. */
+    fun notANewtype(typeName: String, isAbility: Boolean, isEffect: Boolean, definition: ParsedTypeDef?, loc: Loc?): TypeCheckError {
+        val variantDecl = definition as? ParsedVariantDef
+        val recordDecl = definition as? ParsedRecordDef
+        val aliasDecl = definition as? ParsedTypeAliasDef
+        val message = when {
+            isAbility ->
+                "'${typeName}' is an ability, not a newtype. Did you mean an ability method like '${typeName}.<method> { ... }' or a constraint like 'with ${typeName} 'a'?"
+            isEffect ->
+                "'${typeName}' is an effect, not a newtype. Did you mean 'perform ${typeName} in do { ... }' or an effect op call like '${typeName}.<op> { ... }'?"
+            variantDecl != null ->
+                "'${typeName}' is a variant type, not a newtype. Construct with '${typeName} { <field> = <value> }'."
+            recordDecl != null ->
+                "'${typeName}' is a record type, not a newtype. Construct with '${typeName} { <fields> = <values> }'."
+            aliasDecl != null ->
+                "'${typeName}' is a transparent type alias, not a newtype. Just construct the aliased type directly — the value is interchangeable. If you want a distinct nominal type, declare `newtype ${typeName} = ...` instead of `type`."
+            typeName in PrimitiveTypes.allNames ->
+                "'${typeName}' is a primitive type, not a newtype. Only newtypes can be constructed with '.(...)'. If you meant a module function, use '${typeName.lowercase()}::<function> { ... }'."
+            typeName.firstOrNull()?.isLowerCase() == true ->
+                "'${typeName}' starts with a lowercase letter, so it's a value or module — not a type. " +
+                "`X.(y)` is newtype construction and only works when X is an uppercase type name. " +
+                "Did you mean a module call `${typeName}::<function> { ... }` or an inherent method call `${typeName}.<method> { ... }`?"
+            else -> "Unknown type '${typeName}'. Did you forget to import it?"
+        }
+        return TypeCheckError(
+            message = message,
+            loc = loc,
+            errorType = ErrorType.UNDEFINED_VARIABLE,
+            code = ErrorCode.T0212_NOT_A_NEWTYPE,
+        )
+    }
 }

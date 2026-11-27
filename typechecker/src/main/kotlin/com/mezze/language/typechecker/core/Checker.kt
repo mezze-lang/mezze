@@ -243,7 +243,7 @@ class Checker(internal val input: CoreInput) {
             val ann = t.decl.typeAnnotation
             t.annotated = ann != null
             // A callback's bare `<...>` that the result cannot carry means it performs nothing.
-            if (ann != null) t.type = com.mezze.language.ast.solving.closeUncarriedCallbackTails(convert(ann)) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
+            if (ann != null) t.type = com.mezze.language.ast.solving.closeUncarriedCallbackTails(havingNamed(convert(ann))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
         }
         for (t in members) {
             annotationVars = HashMap()
@@ -461,6 +461,26 @@ class Checker(internal val input: CoreInput) {
         else -> s.prune(ty) is FunctionType
     }
 
+    /**
+     * A signature that writes an associated type's name where `having` says what that type is: the name there is that type.
+     * `{ x: 'a } with Producer 'a having 'out = Str -> 'out` returns a `Str`.
+     */
+    private fun havingNamed(t: MezzeType): MezzeType {
+        val fn = t as? FunctionType ?: return t
+        if (fn.abilityConstraints.none { it.associatedTypeBindings.isNotEmpty() }) return t
+        val named = HashMap<String, MezzeType>()
+        for (c in fn.abilityConstraints) for ((k, v) in c.associatedTypeBindings) {
+            val name = k.removePrefix("'")
+            if (v is VarType && v.variable.name.removePrefix("'") == name) continue
+            named.putIfAbsent(name, v)
+        }
+        if (named.isEmpty()) return t
+        return fn.copy(
+            paramType = com.mezze.language.typechecker.types.substituteTypeParamsByName(fn.paramType, named),
+            returnType = com.mezze.language.typechecker.types.substituteTypeParamsByName(fn.returnType, named),
+        )
+    }
+
     internal fun convert(a: ParsedTypeAnnotation): MezzeType =
         TypeAnnotationConverter.convertWith(a, config, annotationVars).also { for (n in annotationVars.keys) s.reserve(n) }
 
@@ -476,7 +496,8 @@ class Checker(internal val input: CoreInput) {
                         val name = k.removePrefix("'")
                         if (a.assoc.none { it.first == name }) throw TypeError("assoc", "ability '${a.name}' has no associated type '$k'")
                         // A written value no impl gives the associated type is one no use can meet.
-                        if (v.isGround && abilities.impls(a).none { i -> i.assoc[name]?.let { !it.isGround || it == v } ?: true }) {
+                        val declared = abilities.impls(a).mapNotNull { it.assoc[name] }.filter { it !is VarType }
+                        if (v.isGround && declared.isNotEmpty() && declared.none { it == v || com.mezze.language.typechecker.types.unify(v, it, registry) is com.mezze.language.typechecker.types.UnificationResult.Success }) {
                             throw TypeError("assoc", "no impl of '${a.name}' binds '$k' so")
                         }
                     }
@@ -693,9 +714,17 @@ class Checker(internal val input: CoreInput) {
         is ParsedVariantConstruct -> variant(e, env)
         is ParsedNewtypeConstruct -> {
             val def = registry.typeDeclarations[e.typeName]?.definition as? ParsedNewtypeDef
-                ?: throw TypeError("not-a-newtype", "'${e.typeName}' is not a newtype")
+                ?: throw TypeError("not-a-newtype", "'${e.typeName}' is not a newtype").worded {
+                    Faults.notANewtype(
+                        e.typeName,
+                        registry.lookupAbility(e.typeName) != null || input.imports?.importedAbilities?.containsKey(e.typeName) == true ||
+                            com.mezze.language.typechecker.abilities.BuiltInAbilities.isBuiltInAbility(e.typeName),
+                        registry.lookupEffect(e.typeName) != null || input.imports?.importedEffects?.containsKey(e.typeName) == true,
+                        registry.typeDeclarations[e.typeName]?.definition, e.loc,
+                    )
+                }
             val found = context.lookup(BindingKey.unqualified(def.constructor)) as? TypingContext.LookupResult.Found
-                ?: throw TypeError("not-exported", "the constructor of '${e.typeName}' is not in scope")
+                ?: throw TypeError("not-exported", "the constructor of '${e.typeName}' is not in scope").worded { Faults.newtypeConstructorPrivate(e.typeName, e.loc) }
             val fn = use(importedType(found.binding)) as? FunctionType ?: throw Unsupported("a newtype whose constructor is not a function")
             val wasTail = tail
             tail = false
@@ -906,6 +935,7 @@ class Checker(internal val input: CoreInput) {
                     if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) return effectOp(e, f, named, env)
                     if (registry.lookupAbility(named) != null) throw Unsupported("a receiver-less ability operation")
                     if (input.build.performerToEffect.containsKey(named)) throw Unsupported("an operation called through its performer")
+                    if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
                     if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined")
                     }
@@ -929,8 +959,8 @@ class Checker(internal val input: CoreInput) {
             val a = s.record(at)
             if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
+            uncarried(e, ft, p, a)
             if (!slack(p, a)) meet(param, at) { called(e, fn.ty, arg.ty) }
-            uncarried(ft, p)
             include(ft.effects)
             ret = ft.returnType
         } else {
@@ -998,21 +1028,24 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A callback's open row in a function whose own row is closed and whose result holds no function: nothing can carry what the callback adds. */
-    private fun uncarried(fn: FunctionType, params: RecordType) {
-        if (fn.effects?.rowVar != null) return
+    private fun uncarried(e: ParsedFunctionCall, fn: FunctionType, params: RecordType, args: RecordType) {
+        if (fn.effects?.rowVar != null || fn.effects?.performed == true) return
         var carries: Boolean? = null
-        for (t in params.fields.values) {
+        for ((k, t) in params.fields) {
             val cb = s.prune(t) as? FunctionType ?: continue
-            val row = cb.effects ?: continue
+            val row = cb.effects?.let(s::effects) ?: continue
             if (row.rowVar == null) continue
-            val now = s.effects(row)
-            if (now.allEffectNames.size == row.allEffectNames.size) continue
-            // What the function's own row names, a call of it performs already.
+            // A slot that names no effect says nothing of where its callback runs — the function may hand it on —
+            // so what the callback performs is not held against the function's row: only a row that names one commits.
+            if (row.allEffectNames.isEmpty()) continue
+            val given = (s.prune(args.fields[k] ?: continue) as? FunctionType)?.effects?.let(s::effects) ?: continue
+            // What the slot names, what the function catches, and what its own row names, a call of it performs already.
             val own = fn.effects?.let(s::effects)?.allEffectNames ?: emptySet()
-            if (own.containsAll(now.allEffectNames)) continue
+            val escaping = given.allEffectNames - row.allEffectNames - row.caughtByAncestor - own
+            if (escaping.isEmpty()) continue
             // As the function's type writes its result: a row there that this call's callback closed still carried it.
             if (carries ?: (carriesRow(fn.returnType, HashSet()) || carriesRow(s.resolve(fn.returnType), HashSet())).also { carries = it }) return
-            throw TypeError("callback-effects", "a callback performs effects its caller's row does not carry")
+            throw TypeError("callback-effects", "a callback performs effects its caller's row does not carry").worded { Faults.callbackEscapes(e, escaping, own) }
         }
     }
 
@@ -1275,7 +1308,10 @@ class Checker(internal val input: CoreInput) {
         if (e.value == null && e.constructor == BuiltinTypes.TRUE) return DLit(TypedBoolLit(true, PrimitiveTypes.BOOL_TYPE, e.loc))
         if (e.value == null && e.constructor == BuiltinTypes.FALSE) return DLit(TypedBoolLit(false, PrimitiveTypes.BOOL_TYPE, e.loc))
         if (e.constructor in newtypeConstructors) {
-            throw TypeError("not-a-newtype", "newtype '${e.constructor}' built as a variant")
+            if (context.lookup(BindingKey.unqualified(e.constructor)) is TypingContext.LookupResult.NotFound) {
+                throw TypeError("not-exported", "the constructor of '${e.constructor}' is not in scope").worded { Faults.newtypeConstructorPrivate(e.constructor, e.loc) }
+            }
+            throw TypeError("not-a-newtype", "newtype '${e.constructor}' built as a variant").worded { Faults.newtypeBuiltAsVariant(e.constructor, e.loc) }
         }
         if (e.value == null && (registry.lookupAbility(e.constructor) != null || registry.lookupEffect(e.constructor) != null ||
                 input.imports?.importedEffects?.containsKey(e.constructor) == true || com.mezze.language.typechecker.abilities.BuiltInAbilities.isBuiltInAbility(e.constructor))
@@ -1508,7 +1544,7 @@ class Checker(internal val input: CoreInput) {
                 val def = registry.typeDeclarations[p.typeName]?.definition as? ParsedNewtypeDef
                     ?: throw TypeError("not-a-newtype", "'${p.typeName}' is not a newtype")
                 val found = context.lookup(BindingKey.unqualified(def.constructor)) as? TypingContext.LookupResult.Found
-                    ?: throw TypeError("not-exported", "the constructor of '${p.typeName}' is not in scope")
+                    ?: (diag?.current?.loc ?: p.loc).let { at -> throw TypeError("not-exported", "the constructor of '${p.typeName}' is not in scope").worded { Faults.newtypeDestructurePrivate(p.typeName, at) } }
                 val fn = use(importedType(found.binding)) as? FunctionType ?: throw Unsupported("a newtype whose constructor is not a function")
                 meet(ty, fn.returnType) { matched(p, "Newtype pattern '${p.typeName}' must match scrutinee type") }
                 pattern(p.inner, fn.paramType, bindings)

@@ -337,4 +337,96 @@ class CoreDiagnosticsTest {
         assertEquals(false, new.outcome?.rejected, "the current core reported it")
         assertTrue(null in new.currentCoreChecked)
     }
+
+    private val tickAndNoise = """
+        effect Tick where { tick: {} -> Int <Tick> }
+        impl Tick for Ticker where { tick = {} -> 1 }
+        effect Noise where { shout: {} -> Int <Noise> }
+        impl Noise for Loud where { shout = {} -> 2 }
+    """.trimIndent()
+
+    @Test
+    fun `a callback that performs what neither its slot nor the function's closed row names`() = reportedByNew(
+        tickAndNoise + """
+
+        let runs: { f: { x: Int } -> Int <Tick, ...> } -> Int <Tick> = { f } -> f { x = 1 }
+        let go = {} -> runs { f = { x } -> Noise.shout {} }
+        """.trimIndent(),
+        "T0210: This callback performs <Noise>, and `runs` calls it without carrying those effects",
+    )
+
+    @Test
+    fun `a callback handed to a function that only hands it on is not held against that function's row`() = acceptedByNew(
+        """
+        use std::effects::async::{ Async, promise_from }
+        use std::effects::async::atom::{ Atom, reset }
+
+        let p = { a: Atom Int } -> promise_from { setup = { complete, fail, on_cancel } -> do
+          on_cancel { hook = { reason } -> do
+            reset { atom = a, val = 1 }
+            {}
+          }
+          complete { val = 7 }
+        }
+        """,
+    )
+
+    @Test
+    fun `a newtype built as a variant is`() = reportedByNew(
+        """
+        newtype Point = Int
+        let p = Point { val = 1 }
+        """,
+        "T0212: Newtype 'Point' is not a record. Construct with 'Point.(...)'",
+    )
+
+    @Test
+    fun `a record type constructed as a newtype is`() = reportedByNew(
+        """
+        type Handler = { x: Int }
+        let h = Handler.(1)
+        """,
+        "T0212: 'Handler' is a record type, not a newtype.",
+    )
+
+    @Test
+    fun `a newtype whose constructor its module keeps`() = reportedByNew(
+        """
+        use std::nat::{ Nat }
+        let n = Nat.(3)
+        """,
+        "M0803: Cannot construct newtype 'Nat'",
+    )
+
+    @Test
+    fun `a signature may name an associated type its having clause gives`() {
+        val code = """
+            ability Producer for 'a having 'out where { produce: { it: 'a } -> 'out }
+            impl Producer for Int having 'out = Str where { produce = { it } -> "x" }
+            pub let ok: { x: 'a } with Producer 'a having 'out = Str -> 'out = { x } -> x.produce {}
+            let got = ok { x = 1 }
+        """
+        acceptedByNew(code)
+    }
+
+    @Test
+    fun `a having value is not refused for want of an impl in scope`() = acceptedByNew(
+        """
+        ability Fmt for 'c having 'out where { fmt: { it: 'c } -> 'out }
+        pub let f: { c: 'c } with Fmt 'c having 'out = Str -> Str = { c } -> c.fmt {}
+        """,
+    )
+
+    @Test
+    fun `an operation called through a type's name is not an undefined name`() {
+        val new = check(CoreSwitch.Mode.NEW, """
+            use std::codec::json::{ Json, FromJson, json_default }
+            use std::codec::core::{ DecodeError }
+            type Point = { x: Int, y: Int }
+            let raw: Json = JObject { fields = [] }
+            let dec: Result Point DecodeError = Point.from_json { it = raw }
+        """)
+        assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "accepted: ${new.errors.map(::shown)}")
+        assertEquals("an operation called through a type's name", new.outcome?.fallback)
+    }
 }

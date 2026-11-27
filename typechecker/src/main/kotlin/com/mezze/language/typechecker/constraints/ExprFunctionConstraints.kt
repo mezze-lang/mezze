@@ -35,45 +35,12 @@ internal fun ExpressionConstraintGenerator.generateNewtypeConstruction(expr: Par
         val variantDecl = typeDecl?.definition as? ParsedVariantDef
         val recordDecl = typeDecl?.definition as? ParsedRecordDef
         val aliasDecl = typeDecl?.definition as? ParsedTypeAliasDef
-        val message = when {
-            isAbility ->
-                "'${expr.typeName}' is an ability, not a newtype. Did you mean an ability method like '${expr.typeName}.<method> { ... }' or a constraint like 'with ${expr.typeName} 'a'?"
-            isEffect ->
-                "'${expr.typeName}' is an effect, not a newtype. Did you mean 'perform ${expr.typeName} in do { ... }' or an effect op call like '${expr.typeName}.<op> { ... }'?"
-            variantDecl != null ->
-                "'${expr.typeName}' is a variant type, not a newtype. Construct with '${expr.typeName} { <field> = <value> }'."
-            recordDecl != null ->
-                "'${expr.typeName}' is a record type, not a newtype. Construct with '${expr.typeName} { <fields> = <values> }'."
-            aliasDecl != null ->
-                "'${expr.typeName}' is a transparent type alias, not a newtype. Just construct the aliased type directly — the value is interchangeable. If you want a distinct nominal type, declare `newtype ${expr.typeName} = ...` instead of `type`."
-            expr.typeName in PrimitiveTypes.allNames ->
-                "'${expr.typeName}' is a primitive type, not a newtype. Only newtypes can be constructed with '.(...)'. If you meant a module function, use '${expr.typeName.lowercase()}::<function> { ... }'."
-            expr.typeName.firstOrNull()?.isLowerCase() == true ->
-                "'${expr.typeName}' starts with a lowercase letter, so it's a value or module — not a type. " +
-                "`X.(y)` is newtype construction and only works when X is an uppercase type name. " +
-                "Did you mean a module call `${expr.typeName}::<function> { ... }` or an inherent method call `${expr.typeName}.<method> { ... }`?"
-            else -> "Unknown type '${expr.typeName}'. Did you forget to import it?"
-        }
-        throw TypeCheckError(
-            message = message,
-            loc = expr.loc,
-            errorType = ErrorType.UNDEFINED_VARIABLE,
-            code = ErrorCode.T0212_NOT_A_NEWTYPE,
-        )
+        throw com.mezze.language.typechecker.printing.Faults.notANewtype(expr.typeName, isAbility, isEffect, typeDecl?.definition, expr.loc)
     }
 
     val constructorBindingLu = context.typingContext.lookup(BindingKey.unqualified(newtypeDef.constructor))
     if (constructorBindingLu is TypingContext.LookupResult.NotFound) {
-        throw TypeCheckError(
-            message = "Cannot construct newtype '${expr.typeName}' — its constructor is private to the defining module. " +
-                "Use the module's public API instead.",
-            loc = expr.loc,
-            errorType = ErrorType.MISSING_FIELD,
-            code = ErrorCode.M0803_NOT_EXPORTED,
-            hints = listOf(
-                DiagnosticHints.NEWTYPE_CONSTRUCTOR_NOT_EXPORTED
-            ),
-        )
+        throw com.mezze.language.typechecker.printing.Faults.newtypeConstructorPrivate(expr.typeName, expr.loc)
     }
 
     val valueResult = generate(expr.value, context)
@@ -159,24 +126,10 @@ internal fun ExpressionConstraintGenerator.generateVariantConstruction(expr: Par
     }
     if (newtypeDeclForName != null) {
         if (constructorBinding is TypingContext.LookupResult.NotFound) {
-            throw TypeCheckError(
-                message = "Cannot construct newtype '${expr.constructor}' — its constructor is private to the defining module. " +
-                    "Use the module's public API instead.",
-                loc = expr.loc,
-                errorType = ErrorType.MISSING_FIELD,
-                code = ErrorCode.M0803_NOT_EXPORTED,
-                hints = listOf(
-                    DiagnosticHints.NEWTYPE_CONSTRUCTOR_NOT_EXPORTED
-                ),
-            )
+            throw com.mezze.language.typechecker.printing.Faults.newtypeConstructorPrivate(expr.constructor, expr.loc)
         }
         // In the defining module, refuse old syntax and point to `.()`.
-        throw TypeCheckError(
-            message = "Newtype '${expr.constructor}' is not a record. Construct with '${expr.constructor}.(...)' — e.g., ${expr.constructor}.(<value>). Field-record construction was replaced with the .() syntax.",
-            loc = expr.loc,
-            errorType = ErrorType.TYPE_MISMATCH,
-            code = ErrorCode.T0212_NOT_A_NEWTYPE,
-        )
+        throw com.mezze.language.typechecker.printing.Faults.newtypeBuiltAsVariant(expr.constructor, expr.loc)
     }
 
     val isBuiltInAbility = BuiltInAbilities.isBuiltInAbility(expr.constructor)
@@ -1226,22 +1179,7 @@ internal fun ExpressionConstraintGenerator.generateFunctionCall(expr: ParsedFunc
                         declaredRow.caughtByAncestor -
                         calleeNames
                     if (escaping.isEmpty()) continue
-                    val shown = escaping.sorted().joinToString(", ")
-                    val functionName = (expr.function as? ParsedIdentifier)?.localName
-                    throw TypeCheckError(
-                        "This callback performs <$shown>, and ${functionName?.let { "`$it`" } ?: "the function"} " +
-                            "calls it without carrying those effects: its row is " +
-                            "<${calleeNames.sorted().joinToString(", ")}>, which is closed. The callback's " +
-                            "`...` has to go somewhere — a caller would perform <$shown> through a type that " +
-                            "never mentions it.",
-                        expr.loc,
-                        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                        hints = listOf(
-                            "let the row flow out: declare the result `<${(calleeNames.sorted() + "...").joinToString(", ")}>`",
-                            "or name the effect there: `<${(calleeNames + escaping).sorted().joinToString(", ")}>`",
-                            "or, if that function handles it, say so with `*`",
-                        ),
-                    )
+                    throw com.mezze.language.typechecker.printing.Faults.callbackEscapes(expr, escaping, calleeNames)
                 }
             }
             val caughtByOp = collectCaughtByAncestor(functionType.paramType)
