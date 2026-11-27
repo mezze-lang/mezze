@@ -2,6 +2,7 @@ package com.mezze.language.typechecker.core
 
 import com.mezze.language.ast.BindingKey
 import com.mezze.language.ast.BuiltinTypes
+import com.mezze.language.typechecker.printing.MismatchStep
 import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.MagicParams
 import com.mezze.language.ast.MezzeType
@@ -483,8 +484,8 @@ class Checker(internal val input: CoreInput) {
     private fun checkAgainst(inferred0: MezzeType, annotated: MezzeType, native: Boolean = false): MezzeType {
         val inferred = s.prune(inferred0)
         if (inferred !is FunctionType || annotated !is FunctionType) { fits(inferred, annotated); return annotated }
-        takes(inferred.paramType, annotated.paramType)
-        s.unify(inferred.returnType, annotated.returnType)
+        try { takes(inferred.paramType, annotated.paramType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.PARAM)); throw e }
+        try { s.unify(inferred.returnType, annotated.returnType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.RETURN)); throw e }
         val declared = annotated.effects
         val has = inferred.effects?.let(s::effects)
         val open = declared?.rowVar
@@ -641,6 +642,16 @@ class Checker(internal val input: CoreInput) {
     internal fun convert(a: ParsedTypeAnnotation): MezzeType =
         TypeAnnotationConverter.convertWith(a, config, annotationVars).also { for (n in annotationVars.keys) s.reserve(n) }
 
+    /** Whether [v] is what [given] can be, for some choice of [given]'s variables: asked and taken back. */
+    private fun meets(v: MezzeType, given: MezzeType): Boolean {
+        val vars = HashSet<TypeVar>()
+        com.mezze.language.ast.collectTypeVariables(given, vars)
+        val u = if (vars.isEmpty()) given else com.mezze.language.typechecker.types.substituteTypeVars(given, vars.associateWith { s.fresh() })
+        val mark = s.mark()
+        val woken = s.wokenCount
+        return try { s.unify(v, u); true } catch (e: TypeError) { false } finally { s.rollback(mark, woken) }
+    }
+
     /** Constraints live on a scheme's outermost function; a callback demanding an ability is not handled yet. */
     private fun requireFirstOrder(t: MezzeType) {
         fun go(x: MezzeType, top: Boolean) {
@@ -654,7 +665,7 @@ class Checker(internal val input: CoreInput) {
                         if (a.assoc.none { it.first == name }) throw TypeError("assoc", "ability '${a.name}' has no associated type '$k'")
                         // A written value no impl gives the associated type is one no use can meet.
                         val declared = abilities.impls(a).mapNotNull { it.assoc[name] }.filter { it !is VarType }
-                        if (v.isGround && declared.isNotEmpty() && declared.none { it == v || com.mezze.language.typechecker.types.unify(v, it, registry) is com.mezze.language.typechecker.types.UnificationResult.Success }) {
+                        if (v.isGround && declared.isNotEmpty() && declared.none { it == v || meets(v, it) }) {
                             throw TypeError("assoc", "no impl of '${a.name}' binds '$k' so")
                         }
                     }
@@ -1145,7 +1156,7 @@ class Checker(internal val input: CoreInput) {
                 ret = s.fresh()
                 if ((fn as? DVar)?.native == true) nativeResults += ret
                 val row = if (ambient != null && (fn as? DVar)?.native != true) EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT)) else null
-                meet(ft, FunctionType(at, ret, row)) { called(e, fn.ty, arg.ty) }
+                meet(ft, FunctionType(at, ret, row)) { called(e, fn.ty, arg.ty, whole = true) }
                 include(row)
             }
         }

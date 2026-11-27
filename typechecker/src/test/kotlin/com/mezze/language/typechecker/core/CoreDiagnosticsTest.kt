@@ -617,4 +617,27 @@ class CoreDiagnosticsTest {
         """,
         "V0704: Cannot use constructor 'Some' on non-variant type: Int",
     )
+
+    @Test
+    fun `a newtype's function given an effect its payload does not declare`() = reportedByNew(
+        """
+        use std::int
+        effect Tick where { tick: {} -> Int <Tick> }
+        impl Tick for Ticker where { tick = {} -> 1 }
+        newtype Thunk = {} -> Int
+        pub let x: {} -> Int = {} -> match Thunk.({} -> Tick.tick {}) is
+          Thunk.(f) -> f {}
+        pub let main = {} -> {}
+        """,
+        "T0201: Effect row mismatch: declared effects <Tick> but actual performs only <>",
+    )
+
+    @Test
+    fun `a field of a record argument whose type is not what the parameter's is`() = reportedByNew(
+        """
+        let pick = { a: 'a, b: 'a } -> a
+        let n = pick { a = 1, b = "two" }
+        """,
+        "T0201: Type mismatch for argument",
+    )
 }

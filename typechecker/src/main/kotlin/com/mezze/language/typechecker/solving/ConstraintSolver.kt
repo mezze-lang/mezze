@@ -1318,7 +1318,7 @@ class ConstraintSolver(
                 ConstraintResult.Success(result.substitution)
             }
             is UnificationResult.Failure -> {
-                val betterMessage = ErrorMessageBuilder.generateBetterErrorMessage(constraint.left, constraint.right, constraint.context, constraint.errorContext, result)
+                val betterMessage = ErrorMessageBuilder.generateBetterErrorMessage(constraint.left, constraint.right, constraint.context, constraint.errorContext, com.mezze.language.typechecker.printing.Mismatch(result.message, result.type1, result.type2, result.code))
                 ConstraintResult.Failure(betterMessage, code = result.code)
             }
         }

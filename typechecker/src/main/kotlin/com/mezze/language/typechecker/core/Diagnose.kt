@@ -10,6 +10,8 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
+import com.mezze.language.typechecker.printing.MismatchStep
+import com.mezze.language.typechecker.printing.MismatchText
 import com.mezze.language.typechecker.printing.SolveFault
 import com.mezze.language.typechecker.printing.AbilityFaults
 import com.mezze.language.typechecker.printing.abilityImplsFor
@@ -19,9 +21,7 @@ import com.mezze.language.typechecker.printing.isConcreteType
 import com.mezze.language.typechecker.printing.classifyFault
 import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typechecker.types.UndefinedVariable
-import com.mezze.language.typechecker.types.UnificationResult
 import com.mezze.language.typechecker.types.argumentNameOf
-import com.mezze.language.typechecker.types.unify as explain
 import com.mezze.language.typechecker.validation.AnnotationValidator
 
 /**
@@ -37,6 +37,8 @@ internal class Site(
     /** The two types the diagnostic shows, where they are more than the two being unified. */
     val left: MezzeType? = null,
     val right: MezzeType? = null,
+    /** The way from those two to the two being unified. */
+    val prefix: List<MismatchStep> = emptyList(),
 )
 
 /** What a rejected module is reported with, in the order its diagnostics are listed. */
@@ -179,17 +181,21 @@ internal class Diagnosis(private val c: Checker) {
     fun unify(a: MezzeType, b: MezzeType, site: Site) {
         val mark = s.mark()
         val woken = s.wokenCount
-        try { s.unify(a, b) } catch (x: TypeError) { s.rollback(mark, woken); mismatch(a, b, site, x) }
+        try { s.unify(a, b) } catch (x: TypeError) { val then = then(a, b, site); s.rollback(mark, woken); mismatch(a, b, site, x, then) }
     }
 
-    fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError) {
+    /** The two types a diagnostic shows, as the unifier had them when it gave up: taken before what it bound is undone. */
+    fun then(a: MezzeType, b: MezzeType, site: Site): Pair<MezzeType, MezzeType> =
+        shown(site.left ?: if (site.flip) b else a) to shown(site.right ?: if (site.flip) a else b)
+
+    fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError, then: Pair<MezzeType, MezzeType>? = null) {
         fixed(x)?.let { throw it }
         skolem(x)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
-        // What about the two types differs is said by comparing them as they are written out.
-        val failure = explain(left, right, c.registry) as? UnificationResult.Failure
+        // What about the two types differs: the place the unifier found them to differ, as the types are written out.
+        val failure = MismatchText.of(left, right, site.prefix + x.path, x.kind, c.registry, then?.first ?: left, then?.second ?: right)
         if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none, at ${site.loc?.startLine}:${site.loc?.startCol} (${site.context})"); return }
         val message = ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
         val fault = classifyFault(SolveFault(message, site.loc, failure.code, left = left, right = right, errorContext = site.errorContext))
@@ -243,6 +249,7 @@ internal class Diagnosis(private val c: Checker) {
     // ---- abilities --------------------------------------------------------------
 
     init {
+        c.s.explaining = true
         c.abilities.decided = ::decided
         c.abilities.unmet = ::unmet
     }
@@ -265,7 +272,7 @@ internal class Diagnosis(private val c: Checker) {
         family("AssociatedType")
         val e = shown(expected)
         val g = shown(got)
-        val code = (explain(g, e, c.registry) as? UnificationResult.Failure)?.code ?: ErrorCode.T0201_TYPE_MISMATCH
+        val code = ErrorCode.T0201_TYPE_MISMATCH
         solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
             phase = "Constraint Solving", message = com.mezze.language.typechecker.printing.Faults.associatedType(name, e, g), loc = o.site, code = code,
         ))
@@ -542,7 +549,7 @@ internal fun element(e: ParsedSeqLit, el: ParsedSeqElement): Site {
 }
 
 /** A call's argument against the function's parameters: by the whole function where it performs nothing, as the current core relates them. */
-internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType): Site {
+internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType, whole: Boolean = false): Site {
     val name = (e.function as? ParsedIdentifier)?.localName
     val context = ErrorContext.FunctionArgument(name, argumentNameOf(e.arguments), 0)
     val ft = s.prune(fn)
@@ -552,7 +559,8 @@ internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType
     }
     val result = if (ft is FunctionType && !s.mentionsMeta(ft.returnType) && !s.resolve(ft.returnType).holdsTypeVar()) ft.returnType else diag!!.unknown()
     val calleeRow = if (ft is FunctionType) null else EffectRow(emptySet(), rowVar = RowVar.userOpen())
-    return Site(e.loc, "Function application", context, left = FunctionType(arg, result, calleeRow), right = fn)
+    return Site(e.loc, "Function application", context, left = FunctionType(arg, result, calleeRow), right = fn,
+        prefix = if (whole) emptyList() else listOf(MismatchStep(MismatchStep.Kind.PARAM)))
 }
 
 /** The branches of an `if` or a `match`, each against what the others gave. */
@@ -585,7 +593,7 @@ internal inline fun Checker.trying(a: MezzeType, b: MezzeType, site: () -> Site,
     if (d == null) { body(); return }
     val mark = s.mark()
     val woken = s.wokenCount
-    try { body() } catch (x: TypeError) { s.rollback(mark, woken); d.mismatch(a, b, site(), x) }
+    try { body() } catch (x: TypeError) { val at = site(); val then = d.then(a, b, at); s.rollback(mark, woken); d.mismatch(a, b, at, x, then) }
 }
 
 /** Kinds of place where this core's diagnostics are not yet the current core's: see [Diagnosis.family]. */
@@ -593,3 +601,4 @@ private val UNSETTLED: Set<String> = System.getenv("MEZZE_CORE_UNSETTLED")?.spli
     // A literal against a declared variant is a fault the current core finds by looking, with a message of its own.
     "Literal pattern must match scrutinee type", "String interpolation pattern requires String type",
 )
+

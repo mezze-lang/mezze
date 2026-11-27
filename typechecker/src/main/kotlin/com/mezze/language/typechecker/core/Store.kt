@@ -6,6 +6,7 @@ import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.typechecker.context.DeclarationRegistry
+import com.mezze.language.typechecker.printing.MismatchStep
 import com.mezze.language.typechecker.types.TypeExpansionResult
 import com.mezze.language.typechecker.types.expandTypeApplication
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
@@ -20,6 +21,9 @@ class TypeError(val kind: String, message: String) : RuntimeException(message, n
     /** The two types that would not meet, where that is the fault. */
     var left: MezzeType? = null
     var right: MezzeType? = null
+
+    /** The way from the two types first made equal to [left] and [right]: noted only while a diagnosis asks ([Store.explaining]). */
+    val path = ArrayList<MismatchStep>(0)
 
     var worded: (() -> com.mezze.language.typechecker.TypeCheckError)? = null
     fun worded(by: () -> com.mezze.language.typechecker.TypeCheckError): TypeError { worded = by; return this }
@@ -400,9 +404,9 @@ class Store(private val registry: DeclarationRegistry) {
             is VarType -> if (b !is VarType || b.variable.id != a.variable.id) mismatch(a, b)
             is FunctionType -> {
                 if (b !is FunctionType) mismatch(a, b)
-                unify(a.paramType, b.paramType)
-                unify(a.returnType, b.returnType)
-                unifyEffects(a.effects, b.effects)
+                try { unify(a.paramType, b.paramType) } catch (e: TypeError) { throw on(e, PARAM) }
+                try { unify(a.returnType, b.returnType) } catch (e: TypeError) { throw on(e, RETURN) }
+                try { unifyEffects(a.effects, b.effects) } catch (e: TypeError) { throw on(e, EFFECTS) }
             }
             is RecordType -> when (b) {
                 is RecordType -> unifyRecords(a, b)
@@ -426,7 +430,7 @@ class Store(private val registry: DeclarationRegistry) {
             is TypeApplication -> when (b) {
                 is TypeApplication -> {
                     if (a.constructor == b.constructor && sameIdentity(a.identity, b.identity) && a.args.size == b.args.size) {
-                        for (i in a.args.indices) unify(a.args[i], b.args[i])
+                        for (i in a.args.indices) try { unify(a.args[i], b.args[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.ARG, index = i)) }
                     } else {
                         val x = expand(a); val y = expand(b)
                         if (x == null && y == null) mismatch(a, b)
@@ -459,6 +463,11 @@ class Store(private val registry: DeclarationRegistry) {
             is EffectRow -> false
         }
     }
+
+    /** While set, a fault notes the way to the types that differ: a diagnosis words it from there. */
+    var explaining = false
+
+    private fun on(e: TypeError, step: MismatchStep): TypeError { if (explaining) e.path.add(0, step); return e }
 
     private fun mismatch(a: MezzeType, b: MezzeType): Nothing {
         rigid?.let { if (a is VarType || b is VarType) throw Unsupported(it) }
@@ -554,7 +563,7 @@ class Store(private val registry: DeclarationRegistry) {
         var onlyB: LinkedHashMap<String, MezzeType>? = null
         for ((k, x) in a.fields) {
             val y = b.fields[k]
-            if (y != null) unify(x, y) else (onlyA ?: LinkedHashMap<String, MezzeType>().also { onlyA = it })[k] = x
+            if (y != null) { try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.FIELD, k)) } } else (onlyA ?: LinkedHashMap<String, MezzeType>().also { onlyA = it })[k] = x
         }
         if (b.fields.size != a.fields.size - (onlyA?.size ?: 0)) {
             for ((k, y) in b.fields) if (k !in a.fields) (onlyB ?: LinkedHashMap<String, MezzeType>().also { onlyB = it })[k] = y
@@ -563,7 +572,7 @@ class Store(private val registry: DeclarationRegistry) {
         val tb = b.rowVar
         val metaA = ta != null && isMeta(ta)
         val metaB = tb != null && isMeta(tb)
-        fun differ(): Nothing = throw TypeError("record-fields", "Record fields differ: ${TypeText.of(a)} vs ${TypeText.of(b)}")
+        fun differ(): Nothing = throw TypeError("record-fields", "Record fields differ: ${TypeText.of(a)} vs ${TypeText.of(b)}").also { it.left = a; it.right = b }
         when {
             metaA && metaB -> {
                 if (ta == tb) { if (onlyA != null || onlyB != null) differ(); return }
@@ -611,9 +620,9 @@ class Store(private val registry: DeclarationRegistry) {
             // Two types made equal stay equal: a wide declaration met again by the same two types has nothing left to do.
             val wide = a.constructors.size >= WIDE
             if (wide && met(a0, b0)) return
-            if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) unify(a.typeArgs[i], b.typeArgs[i])
+            if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) try { unify(a.typeArgs[i], b.typeArgs[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.VARIANT_ARG, index = i)) }
             // One declaration: its constructors are the same, whichever written row each side carries.
-            for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) unify(x, y) }
+            for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.CONSTRUCTOR, k)) } }
             if (wide) unified.getOrPut(a0) { java.util.IdentityHashMap() }[b0] = true
             return
         }
@@ -622,7 +631,8 @@ class Store(private val registry: DeclarationRegistry) {
         for ((k, x) in a.constructors) {
             if (k in b.constructors) {
                 val y = b.constructors[k]
-                if (x != null && y != null) unify(x, y) else if (x != y) throw TypeError("payload", "Constructor '$k' payload mismatch")
+                if (x != null && y != null) { try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.CONSTRUCTOR, k)) } }
+                else if (x != y) throw TypeError("payload", "Constructor '$k' payload mismatch").also { it.left = a; it.right = b }
             } else (onlyA ?: LinkedHashMap<String, MezzeType?>().also { onlyA = it })[k] = x
         }
         for ((k, y) in b.constructors) if (k !in a.constructors) (onlyB ?: LinkedHashMap<String, MezzeType?>().also { onlyB = it })[k] = y
@@ -670,7 +680,7 @@ class Store(private val registry: DeclarationRegistry) {
             return EffectRow(only.filterTo(LinkedHashSet()) { n -> from == null || n in from.effects }, instances,
                 from?.effectHashes?.filterKeys { it in only } ?: emptyMap(), tail)
         }
-        fun differ(): Nothing = throw TypeError("effects", "Effect rows differ: ${a?.let(TypeText::of) ?: "<>"} vs ${b?.let(TypeText::of) ?: "<>"}")
+        fun differ(): Nothing = throw TypeError("effects", "Effect rows differ: ${a?.let(TypeText::of) ?: "<>"} vs ${b?.let(TypeText::of) ?: "<>"}").also { it.left = a ?: EffectRow(emptySet()); it.right = b ?: EffectRow(emptySet()) }
         when {
             metaA && metaB -> {
                 if (ta == tb) { if (onlyA.isNotEmpty() || onlyB.isNotEmpty()) differ(); return }
@@ -693,7 +703,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     /** One effect in two rows: its associated types are the same types. */
     fun unifyInstances(x: EffectInstance, y: EffectInstance) {
-        for ((k, v) in x.associatedTypes) y.associatedTypes[k]?.let { unify(v, it) }
+        for ((k, v) in x.associatedTypes) y.associatedTypes[k]?.let {
+            try { unify(v, it) } catch (e: TypeError) { if (explaining) e.path.addAll(0, listOf(MismatchStep(MismatchStep.Kind.ASSOCIATED, x.name), MismatchStep(MismatchStep.Kind.ASSOCIATED, k))); throw e }
+        }
     }
 
     // ---- generalisation --------------------------------------------------------
@@ -1172,3 +1184,7 @@ class Store(private val registry: DeclarationRegistry) {
         private const val IS_META = 3
     }
 }
+
+private val PARAM = MismatchStep(MismatchStep.Kind.PARAM)
+private val RETURN = MismatchStep(MismatchStep.Kind.RETURN)
+private val EFFECTS = MismatchStep(MismatchStep.Kind.EFFECTS)

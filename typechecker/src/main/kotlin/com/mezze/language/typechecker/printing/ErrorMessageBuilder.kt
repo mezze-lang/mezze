@@ -7,7 +7,6 @@ import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.prettyPrintTypePair
 import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.typechecker.types.ErrorContext
-import com.mezze.language.typechecker.types.UnificationResult
 
 object ErrorMessageBuilder {
 
@@ -21,7 +20,7 @@ object ErrorMessageBuilder {
         right: MezzeType,
         context: String?,
         errorContext: ErrorContext?,
-        failure: UnificationResult.Failure
+        failure: Mismatch
     ): String {
         // Close inferred (non-user) generated row tails for DISPLAY only: an
         // inferred param now stays OPEN through the solve (so a wider record is
@@ -157,7 +156,7 @@ object ErrorMessageBuilder {
         return generateErrorFromStringContext(type1, type2, stringContext, failure)
     }
 
-    private fun appendStructuredReason(header: String, failure: UnificationResult.Failure): String {
+    private fun appendStructuredReason(header: String, failure: Mismatch): String {
         val t1 = failure.type1 ?: return header
         val t2 = failure.type2 ?: return header
 
@@ -414,7 +413,7 @@ private fun findFieldTypeMismatch(
         type1: MezzeType,
         type2: MezzeType,
         stringContext: String,
-        failure: UnificationResult.Failure
+        failure: Mismatch
     ): String {
         if (stringContext.contains("Literal pattern")) {
             val variantType = when {
