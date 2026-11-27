@@ -53,7 +53,18 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         try { body() } finally { path.removeAt(path.size - 1) }
     }
 
-    private fun <T> same(kind: String, a: T, b: T) { if (a != b) differ(kind, a, b) }
+    private fun <T> same(kind: String, a: T, b: T) { if (a != b && derivedLocs(a) != derivedLocs(b)) differ(kind, a, b) }
+
+    /**
+     * Equivalence: a place in a generated impl. `<derived>` locations are numbered by one counter for the
+     * process, so each core's generated impls are numbered past the other's: any two of them are the same place.
+     */
+    private fun derivedLocs(x: Any?): Any? = when (x) {
+        is com.mezze.language.parsedast.Loc -> if (x.file == "<derived>") "<derived>" else x
+        is Pair<*, *> -> derivedLocs(x.first) to derivedLocs(x.second)
+        is List<*> -> x.map(::derivedLocs)
+        else -> x
+    }
 
     private fun <T> list(kind: String, a: List<T>, b: List<T>, each: (T, T) -> Unit) {
         if (a.size != b.size) { differ("$kind.size", a.size, b.size); return }
@@ -184,7 +195,13 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         typeParams("impl.forallVars", a.forallVars, b.forallVars)
         fields("impl.assoc", a.associatedTypeBindings, b.associatedTypeBindings)
         same("impl.operations.names", a.operations.keys.toList(), b.operations.keys.toList())
-        for ((k, x) in a.operations) b.operations[k]?.let { y -> at(k) { expr(x, y) } }
+        // Equivalence: each operation's own variables are its own. The old core shares one variable across an impl's
+        // operations — and with the impl's header — where each operation's signature writes it; the new core gives each
+        // operation its own copy. An operation is typed by its own signature, so each is compared in a scope of its own.
+        for ((k, x) in a.operations) b.operations[k]?.let { y ->
+            newScope()
+            at(k) { expr(x, y) }
+        }
     }
 
     private fun effectDecl(a: TypedEffectDecl, b: TypedEffectDecl) = at(a.name) {
@@ -433,7 +450,10 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
     /** Equivalence: a declared type written by its name, and what it declares carrying that declaration's identity, at the same arguments. */
     private fun sameDeclared(app: MezzeType.TypeApplication, identity: TypeIdentity, args: List<MezzeType>): Boolean {
         val x = app.identity
-        return x is TypeIdentity.Declared && identity is TypeIdentity.Declared && x.hash == identity.hash && (app.args.isEmpty() || args.isEmpty() || sameTypes(app.args, args))
+        val one = (x is TypeIdentity.Declared && identity is TypeIdentity.Declared && x.hash == identity.hash) ||
+            // A builtin declared type (`List`) by its name and what it declares, as a declared one.
+            (x is TypeIdentity.Builtin && identity is TypeIdentity.Builtin && x.name == identity.name)
+        return one && (app.args.isEmpty() || args.isEmpty() || sameTypes(app.args, args))
     }
 
     /** Equivalence (inside a body only): a record literal under the name of the closed alias whose shape it has, and the same record under no name. */
@@ -459,6 +479,9 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
     private fun sameVar(a: TypeVar, b: TypeVar): Boolean {
         val x = idsOld.getOrPut(a.id) { b.id }
         val y = idsNew.getOrPut(b.id) { a.id }
+        // Equivalence: the old core names an associated type's variable by the associated type (`out`, no quote),
+        // one name for every such variable; such a variable is compared by identity alone, never by its name.
+        if (!a.name.startsWith("'") || !b.name.startsWith("'")) return x == b.id && y == a.id && a.isPlaceholder == b.isPlaceholder
         val nx = namesOld.getOrPut(a.name) { b.name }
         val ny = namesNew.getOrPut(b.name) { a.name }
         return x == b.id && y == a.id && nx == b.name && ny == a.name && a.isPlaceholder == b.isPlaceholder
@@ -494,30 +517,54 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         return if (x is TypeIdentity.Declared && y is TypeIdentity.Declared) x.hash == y.hash else n.name == app.constructor
     }
 
+    /**
+     * Equivalence: an `Option`/`Result` the old core keeps as the inline group its constructors make, under the
+     * ascription wall, and the declared `Option`/`Result` at the same payloads. Both print and run as the declared type.
+     */
+    private fun walledBuiltin(v: MezzeType.VariantType, app: MezzeType.TypeApplication): Boolean {
+        if (v.identity != TypeIdentity.Anonymous || !v.ascriptionWall || v.rowVar != null) return false
+        val k = v.constructors
+        fun payload(c: String, field: String): MezzeType? = (k[c] as? MezzeType.RecordType)?.takeIf { it.rowVar == null && it.fields.keys == setOf(field) }?.fields?.get(field)
+        return when (app.constructor) {
+            "Option" -> app.args.size == 1 && k.keys == setOf("Some", "None") && k["None"] == null && payload("Some", "val")?.let { sameType(it, app.args[0]) } == true
+            "Result" -> app.args.size == 2 && k.keys == setOf("Ok", "Err") &&
+                payload("Ok", "val")?.let { sameType(it, app.args[0]) } == true && payload("Err", "error")?.let { sameType(it, app.args[1]) } == true
+            else -> false
+        }
+    }
+
+    /** Equivalence: a constraint whose arguments name no variable is met where it is written — the printer leaves it out, and no use is asked it. */
+    private fun asked(cs: List<MezzeType.FunctionAbilityConstraint>) = cs.filter { c -> c.typeArgs.any { it is MezzeType.VarType } }
+
+    /** Equivalence: a function with no row and one whose row is closed and names nothing perform the same: nothing. */
+    private fun nothing(r: MezzeType?): MezzeType? =
+        if (r is MezzeType.EffectRow && r.effects.isEmpty() && r.effectInstances.isEmpty() && r.rowVar == null && !r.performed && r.caughtByAncestor.isEmpty() && !r.declaredOnCallback) null else r
+
     private fun sameType(a: MezzeType, b: MezzeType): Boolean = when (a) {
         MezzeType.IntType, MezzeType.FloatType, MezzeType.StringType,
         MezzeType.FracType, MezzeType.CharType, MezzeType.BytesType -> a === b
         is MezzeType.VarType -> b is MezzeType.VarType && sameVar(a.variable, b.variable)
         is MezzeType.RecordType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.RecordType && sameRecordIdentity(a.identity, b.identity) &&
             sameMap(a.fields, b.fields) && sameRow(a.rowVar, b.rowVar) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs))
-        is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
+        is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) || walledBuiltin(a, b) else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
             a.ascriptionWall == b.ascriptionWall && sameConstructors(a, b) &&
             sameRow(a.rowVar, b.rowVar) && sameTypes(a.typeArgs, b.typeArgs)
         is MezzeType.NewtypeType -> if (b is MezzeType.TypeApplication) sameNewtype(a, b) else b is MezzeType.NewtypeType && a.name == b.name && a.constructor == b.constructor &&
             sameIdentity(a.identity, b.identity) && sameType(a.wrappedType, b.wrappedType)
         is MezzeType.TypeApplication -> if (b is MezzeType.NewtypeType) sameNewtype(b, a)
+            else if (b is MezzeType.VariantType && walledBuiltin(b, a)) true
             else if (b is MezzeType.RecordType) sameDeclared(a, b.identity, b.typeArgs)
             else if (b is MezzeType.VariantType) sameDeclared(a, b.identity, b.typeArgs)
             else b is MezzeType.TypeApplication && a.constructor == b.constructor &&
             sameIdentity(a.identity, b.identity) && sameTypes(a.args, b.args)
         is MezzeType.FunctionType -> b is MezzeType.FunctionType && sameType(a.paramType, b.paramType) &&
-            sameType(a.returnType, b.returnType) && sameOpt(a.effects, b.effects) &&
-            a.abilityConstraints.size == b.abilityConstraints.size &&
-            a.abilityConstraints.indices.all { i ->
-                val x = a.abilityConstraints[i]; val y = b.abilityConstraints[i]
+            sameType(a.returnType, b.returnType) && sameOpt(nothing(a.effects), nothing(b.effects)) &&
+            asked(a.abilityConstraints).let { ac -> asked(b.abilityConstraints).let { bc -> ac.size == bc.size &&
+            ac.indices.all { i ->
+                val x = ac[i]; val y = bc[i]
                 x.abilityName == y.abilityName && x.abilityHash == y.abilityHash && sameTypes(x.typeArgs, y.typeArgs) &&
                     sameMap(x.associatedTypeBindings, y.associatedTypeBindings)
-            }
+            } } }
         is MezzeType.EffectRow -> b is MezzeType.EffectRow && a.effects == b.effects && a.effectHashes == b.effectHashes &&
             a.performed == b.performed && a.caughtByAncestor == b.caughtByAncestor &&
             a.declaredOnCallback == b.declaredOnCallback && sameRow(a.rowVar, b.rowVar) &&
