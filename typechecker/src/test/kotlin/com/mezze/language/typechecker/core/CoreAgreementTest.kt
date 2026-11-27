@@ -258,6 +258,19 @@ class CoreAgreementTest {
     }
 
     @Test
+    fun `with_cancellation performs Async, which its check of the token performs`() {
+        val j = agree(
+            """
+            use std::effects::async::{ CancellationToken, with_cancellation }
+            let guarded = { t: CancellationToken } -> with_cancellation { token = t, f = {} -> 1 }
+            let main = {} -> {}
+            """,
+        )
+        assertTrue(j.accepted, "${j.error?.message}")
+        assertTrue(j.types["guarded"]!!.contains("<Async"), "${j.types["guarded"]}")
+    }
+
+    @Test
     fun `a variable two parameters write is one type`() {
         val ok = agree(
             """

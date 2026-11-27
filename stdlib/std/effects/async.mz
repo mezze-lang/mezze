@@ -1034,7 +1034,7 @@ pub let create_child: { token: CancellationToken } -> CancellationToken <Async> 
 ## Run f if not cancelled, returning Some on success, None if cancelled.
 pub let with_cancellation
   : { token: CancellationToken, f: {} -> 'a <...> }
-  -> Option 'a <...>
+  -> Option 'a <Async, ...>
   = { token, f } -> if is_token_cancelled { token = token } then None else Some { val = f {} }
 
 ## Park until any predicate is True; return the first one's index (None if the list is empty).
