@@ -92,6 +92,7 @@ enum class ErrorCode {
     T0216_AMBIGUOUS_DISPATCH, // two same-priority impls apply to this call and the receiver's type does not choose between them
     T0219_EFFECT_ROW_IN_TYPE_ALIAS, // `type Gen 'a = {} -> 'a <Sample>` or `<...>` — a type/newtype naming a function type may carry NO effect row. An alias names a SHAPE; what a given function performs belongs on the signature that uses it. Sound either way, but a NAMED effect is invisible at the use site (`{} -> Gen Str <Other>` shows one row where there are two) and an OPEN row silently widens every use to accept any effectful function. A record FIELD holding an effectful callback is unaffected
     T0217_FOREIGN_HANDLE_NOT_STRUCTURAL, // a polyglot foreign handle bound to a structural type (`Result`, a record, a variant, a function, a primitive) — the #22 laundering gate. A KIND violation, so it is settled the moment it is raised: no later pinning of the surrounding type vars can make it legal, which is why the impl-body suppression must not treat it as provisional (S-18)
+    T0218_UNTYPED_NATIVE, // a `__native_*` call whose type no declaration fixes — part of it is only what its use makes of it, or nothing at all; give the native a typed wrapper (`let f: T = { … } -> __native_f { … }`) or call it from an operation whose signature says its type
 
     // ─── Typechecker: inference & binding (T03xx) ────────────────────────
     T0301_UNBOUND_TYPE_VAR,

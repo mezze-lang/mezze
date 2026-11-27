@@ -41,23 +41,27 @@ impl Eq for Instant where {
   neq = { it, r } -> if __native_instant_equals { a = it, b = r } then False else True,
 }
 
+# The host's three-way comparisons, typed: -1, 0 or 1.
+let instant_compare: { a: Instant, b: Instant } -> Int = { a, b } -> __native_instant_compare { a = a, b = b }
+let duration_compare: { a: Duration, b: Duration } -> Int = { a, b } -> __native_duration_compare { a = a, b = b }
+
 # `__native_int_*` on the compare result: a plain `<` would dispatch back into Ord.
 ## Chronological ordering for Instant.
 impl Ord for Instant where {
   lt = { it, r } -> __native_int_lt {
-    l = __native_instant_compare { a = it, b = r },
+    l = instant_compare { a = it, b = r },
     r = 0,
   },
   le = { it, r } -> __native_int_le {
-    l = __native_instant_compare { a = it, b = r },
+    l = instant_compare { a = it, b = r },
     r = 0,
   },
   gt = { it, r } -> __native_int_gt {
-    l = __native_instant_compare { a = it, b = r },
+    l = instant_compare { a = it, b = r },
     r = 0,
   },
   ge = { it, r } -> __native_int_ge {
-    l = __native_instant_compare { a = it, b = r },
+    l = instant_compare { a = it, b = r },
     r = 0,
   },
 }
@@ -77,19 +81,19 @@ impl Eq for Duration where {
 ## Ordering for Duration.
 impl Ord for Duration where {
   lt = { it, r } -> __native_int_lt {
-    l = __native_duration_compare { a = it, b = r },
+    l = duration_compare { a = it, b = r },
     r = 0,
   },
   le = { it, r } -> __native_int_le {
-    l = __native_duration_compare { a = it, b = r },
+    l = duration_compare { a = it, b = r },
     r = 0,
   },
   gt = { it, r } -> __native_int_gt {
-    l = __native_duration_compare { a = it, b = r },
+    l = duration_compare { a = it, b = r },
     r = 0,
   },
   ge = { it, r } -> __native_int_ge {
-    l = __native_duration_compare { a = it, b = r },
+    l = duration_compare { a = it, b = r },
     r = 0,
   },
 }

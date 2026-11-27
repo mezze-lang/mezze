@@ -11,11 +11,19 @@ effect Parallel where {
   join: { l: {} -> 'a <...>, r: {} -> 'b <...> } -> { l: 'a, r: 'b } <Parallel>
 }
 
+# Start and end of a parallel scope: the host keeps its pool and chunk hint per scope.
+let loom_parallel_init: { max_concurrent: Int, min_chunk: Int } -> {} = { max_concurrent, min_chunk } ->
+  __native_loom_parallel_init { max_concurrent = max_concurrent, min_chunk = min_chunk }
+let loom_parallel_finalize: {} -> {} = {} -> __native_loom_parallel_finalize {}
+let osthread_parallel_init: { pool_size: Int, min_chunk: Int } -> {} = { pool_size, min_chunk } ->
+  __native_osthread_parallel_init { pool_size = pool_size, min_chunk = min_chunk }
+let osthread_parallel_finalize: {} -> {} = {} -> __native_osthread_parallel_finalize {}
+
 ## Default backend: each `join` runs `r` on a fresh Loom virtual thread and `l` inline.
 ## `min_chunk` is 1024, so I/O-bound work under 1024 items runs sequentially.
 impl Parallel for LoomParallel where {
-  initialize_scope = {} -> __native_loom_parallel_init { max_concurrent = 0, min_chunk = 1024 },
-  finalize_scope = {} -> __native_loom_parallel_finalize {},
+  initialize_scope = {} -> loom_parallel_init { max_concurrent = 0, min_chunk = 1024 },
+  finalize_scope = {} -> loom_parallel_finalize {},
   join = { l, r } -> __native_loom_parallel_join { l = l, r = r },
 }
 
@@ -23,8 +31,8 @@ impl Parallel for LoomParallel where {
 ## Combinators stop splitting at `min_chunk` items and run the leaf sequentially; 1 forks to singletons.
 impl Parallel for LoomParallelWith { max_concurrent: Int, min_chunk: Int } where {
   initialize_scope = {} ->
-    __native_loom_parallel_init { max_concurrent = max_concurrent, min_chunk = min_chunk },
-  finalize_scope = {} -> __native_loom_parallel_finalize {},
+    loom_parallel_init { max_concurrent = max_concurrent, min_chunk = min_chunk },
+  finalize_scope = {} -> loom_parallel_finalize {},
   join = { l, r } -> __native_loom_parallel_join { l = l, r = r },
 }
 
@@ -32,8 +40,8 @@ impl Parallel for LoomParallelWith { max_concurrent: Int, min_chunk: Int } where
 ## Backend with one platform OS thread per fork, for coarse CPU-bound joins.
 ## Spawning costs more than Loom (~50µs vs ~14µs) but avoids virtual-thread scheduler churn.
 impl Parallel for OSThreadParallel where {
-  initialize_scope = {} -> __native_osthread_parallel_init { pool_size = 0, min_chunk = 1024 },
-  finalize_scope = {} -> __native_osthread_parallel_finalize {},
+  initialize_scope = {} -> osthread_parallel_init { pool_size = 0, min_chunk = 1024 },
+  finalize_scope = {} -> osthread_parallel_finalize {},
   join = { l, r } -> __native_osthread_parallel_join { l = l, r = r },
 }
 
@@ -41,8 +49,8 @@ impl Parallel for OSThreadParallel where {
 ## `min_chunk` as in `LoomParallelWith`; 1 forks down to singletons.
 impl Parallel for OSThreadParallelWith { pool_size: Int, min_chunk: Int } where {
   initialize_scope = {} ->
-    __native_osthread_parallel_init { pool_size = pool_size, min_chunk = min_chunk },
-  finalize_scope = {} -> __native_osthread_parallel_finalize {},
+    osthread_parallel_init { pool_size = pool_size, min_chunk = min_chunk },
+  finalize_scope = {} -> osthread_parallel_finalize {},
   join = { l, r } -> __native_osthread_parallel_join { l = l, r = r },
 }
 

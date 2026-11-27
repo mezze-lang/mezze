@@ -406,12 +406,36 @@ class NewCoreTest {
     }
 
     @Test
-    fun `a native's result read as a record is the new core's, its fields beyond those read left open`() {
-        // `std::effects::db`'s `tx` reads `began.nested` off what `__native_db_begin` returns.
-        com.mezze.language.typechecker.ModuleResolver.clearCache()
-        TypeChecker.clearCache()
-        val seen = outcomes(CoreSwitch.Mode.NEW, "use std::effects::db::{ Db }\npub let x = 1")
-        assertTrue(seen.none { it.fallback == "a native's result read as a record nothing declares" }, "${seen.map { it.path to it.fallback }}")
+    fun `a native no declaration gives a type is refused, and a typed wrapper's is not`() {
+        fun outcome(code: String): Pair<String?, CoreSwitch.Outcome> {
+            val seen = ArrayList<CoreSwitch.Outcome>()
+            val message = CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+                runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."), modulePath = "std::probe") ; null }
+                    .getOrElse { (it as? com.mezze.language.typechecker.TypeCheckError)?.code?.name ?: it.toString() }
+            }
+            return message to seen.last()
+        }
+        // What `__native_db_begin` answers is only what reading `.nested` off it makes of it.
+        val (untyped, u) = outcome(
+            """
+            pub let nested = {} -> match __native_db_begin {} is
+              Ok { val = began } -> began.nested
+              Err { ... } -> False
+            """,
+        )
+        assertNull(u.fallback, "the module is the new core's")
+        assertEquals("T0218_UNTYPED_NATIVE", untyped)
+        val (typed, t) = outcome(
+            """
+            type TxBegin = { nested: Bool }
+            let db_begin: {} -> Result TxBegin Str = {} -> __native_db_begin {}
+            pub let nested = {} -> match db_begin {} is
+              Ok { val = began } -> began.nested
+              Err { ... } -> False
+            """,
+        )
+        assertNull(t.fallback, "the module is the new core's")
+        assertNull(typed, "a typed wrapper gives the native its type")
     }
 
     @Test

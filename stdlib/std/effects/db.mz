@@ -242,6 +242,15 @@ pub let first_row: { rows: Rows } -> Option Rows = { rows } ->
     Some { val = r } -> Some { val = { cols = rows.cols, rows = [r] } }
     None -> None
 
+# What `__native_db_begin` answers: whether the `tx` joined one already open.
+type TxBegin = { nested: Bool }
+
+# The SQLite scope's natives, typed as the host answers them.
+let db_sqlite_scope_open: { path: Str } -> Result {} DbError = { path } -> __native_db_sqlite_scope_open { path = path }
+let db_scope_close: {} -> {} = {} -> __native_db_scope_close {}
+let db_begin: {} -> Result TxBegin DbError = {} -> __native_db_begin {}
+let db_commit: {} -> Result {} DbError = {} -> __native_db_commit {}
+
 # ── SQLite, the first real driver (JDBC underneath) ──
 # The connection is not a value: it lives in the runtime per scope, so it cannot outlive it.
 # One connection per scope, shared by its threads (`:memory:` is per connection); pooling is W-D4.
@@ -250,9 +259,9 @@ pub let first_row: { rows: Rows } -> Option Rows = { rows } ->
 ## One connection per scope, so operations serialize; nested `SqliteDb` scopes are separate databases.
 impl Db for SqliteDb { path: Str } where {
   initialize_scope = {} -> do
-    __native_db_sqlite_scope_open { path = path }
+    db_sqlite_scope_open { path = path }
     {},
-  finalize_scope = {} -> __native_db_scope_close {},
+  finalize_scope = {} -> db_scope_close {},
 
   run   = { q } -> __native_db_query { sql = q.sql, params = q.params },
   apply = { q } -> __native_db_exec { sql = q.sql, params = q.params },
@@ -260,7 +269,7 @@ impl Db for SqliteDb { path: Str } where {
   # `began.nested` says whether this `tx` began anything; a nested one did not.
   ## Begins, runs the body, then commits, or rolls back and returns the body's error.
   ## A nested `tx` joins the enclosing one (no savepoint); a failed rollback is not reported.
-  tx = { body } -> match __native_db_begin {} is
+  tx = { body } -> match db_begin {} is
     Err { error = e } -> Err { error = e }
     Ok { val = began } -> match body {} is
       Err { error = e } -> do
@@ -268,7 +277,7 @@ impl Db for SqliteDb { path: Str } where {
         Err { error = e }
       Ok { val = v } ->
         if began.nested then Ok { val = v }
-        else match __native_db_commit {} is
+        else match db_commit {} is
           Err { error = e } -> Err { error = e }
           Ok { ... } -> Ok { val = v },
 }

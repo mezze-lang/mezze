@@ -839,6 +839,14 @@ fun ErrorCode.explain(): String = when (this) {
         "into a real `Result`, and a coercion such as `.as_int{}` or `.str{}` turns " +
         "it into a concrete primitive `Result`."
 
+    ErrorCode.T0218_UNTYPED_NATIVE ->
+        "A native runs host code the type checker cannot see, so its type must be " +
+        "written down: a typed wrapper `let f: { … } -> T = { … } -> __native_f { … }` " +
+        "that passes its parameters straight through, or an operation whose declared " +
+        "signature is the native's. A native typed only by how its result is used — " +
+        "a field read off it, a value dropped as a statement — has a type nothing " +
+        "checks against what the host returns."
+
     ErrorCode.V0511_SCOPED_HANDLER_ESCAPES ->
         "A `perform` over a SCOPED performer yielded a function. A scoped performer " +
         "declares `initialize_scope`, and the matching `finalize_scope` tears its " +

@@ -67,10 +67,16 @@ effect STM where {
   atomically: { f: {} -> 'a <STM> } -> 'a <STM>
 }
 
+# A transaction's bracket: the host keeps the transaction log per scope.
+let stm_begin_transaction: {} -> {} = {} -> __native_stm_begin_transaction {}
+let stm_commit_transaction: {} -> {} = {} -> __native_stm_commit_transaction {}
+let stm_commit_transaction_cfg: { max_retries: Int } -> {} = { max_retries } ->
+  __native_stm_commit_transaction_cfg { max_retries = max_retries }
+
 ## Default optimistic STM using MVCC and bloom-filter conflict detection.
 impl STM for OptimisticSTM where {
-  initialize_scope = {} -> __native_stm_begin_transaction {},
-  finalize_scope = {} -> __native_stm_commit_transaction {},
+  initialize_scope = {} -> stm_begin_transaction {},
+  finalize_scope = {} -> stm_commit_transaction {},
   read = { var } -> __native_stm_read { var = var },
   write = { var, val } -> __native_stm_write { var = var, val = val },
   modify = { var, f } -> __native_stm_modify { var = var, f = f },
@@ -85,8 +91,8 @@ impl STM for OptimisticSTM where {
 
 ## Configurable optimistic STM with retry limits and spin tuning.
 impl STM for OptimisticSTMWith { max_retries: Int, spin_count: Int } where {
-  initialize_scope = {} -> __native_stm_begin_transaction {},
-  finalize_scope = {} -> __native_stm_commit_transaction_cfg { max_retries = max_retries },
+  initialize_scope = {} -> stm_begin_transaction {},
+  finalize_scope = {} -> stm_commit_transaction_cfg { max_retries = max_retries },
   read = { var } -> __native_stm_read { var = var },
   write = { var, val } -> __native_stm_write { var = var, val = val },
   modify = { var, f } -> __native_stm_modify { var = var, f = f },

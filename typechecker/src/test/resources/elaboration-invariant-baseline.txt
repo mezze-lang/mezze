@@ -136,14 +136,6 @@
 # current core.
 SURVIVING_PLACEHOLDER	impl QueryC.decode_mapping
 SURVIVING_PLACEHOLDER	impl RowC.decode_sequence
-UNBOUND_TYPE_VAR	impl Duration.ge
-UNBOUND_TYPE_VAR	impl Duration.gt
-UNBOUND_TYPE_VAR	impl Duration.le
-UNBOUND_TYPE_VAR	impl Duration.lt
-UNBOUND_TYPE_VAR	impl Instant.ge
-UNBOUND_TYPE_VAR	impl Instant.gt
-UNBOUND_TYPE_VAR	impl Instant.le
-UNBOUND_TYPE_VAR	impl Instant.lt
 UNBOUND_TYPE_VAR	impl Matched.param_as
 UNBOUND_TYPE_VAR	impl Matched.query_as
 UNBOUND_TYPE_VAR	impl QueryC.decode_mapping
@@ -195,8 +187,8 @@ UNTYPED_PARAM	impl e53fe9e2.to_jvm
 UNTYPED_PARAM	impl e53fe9e2.to_jvm_with
 UNTYPED_PARAM	impl 822af6f0.from_json
 UNTYPED_PARAM	impl 822af6f0.from_json_with
-UNTYPED_PARAM	impl 56121e5b.from_query
-UNTYPED_PARAM	impl 56121e5b.from_query_with
+UNTYPED_PARAM	impl b39a6a24.from_query
+UNTYPED_PARAM	impl b39a6a24.from_query_with
 UNTYPED_PARAM	impl 7e783a47.from_url
 UNTYPED_PARAM	impl 7e783a47.from_url_with
 current-core UNTYPED_PARAM	impl CancellationToken.on_cancellation

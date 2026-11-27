@@ -158,14 +158,22 @@ class Checker(internal val input: CoreInput) {
     internal var performerVarsLevel = 0
 
     /** A new declaration is typed: what the last one shared under its handlers is its own. */
-    internal fun declaration() { performerVars.clear(); performerVarsLevel = s.level; nativeResults.clear(); functions.clear() }
+    internal fun declaration() { performerVars.clear(); performerVarsLevel = s.level; nativeCalls.clear(); functions.clear() }
 
     /** The declaration just typed is settled: what only the current core writes its way sends the module back. */
     internal fun declared() {
         for (t in viewed) s.keepOpen(t)
         viewed.clear()
-        for (t in nativeResults) s.keepNativeRecordsOpen(t)
-        nativeResults.clear()
+        // A native's type is what a declaration says: one its use alone made up is unchecked against what the host returns.
+        for ((name, call, ty) in nativeCalls) {
+            val r = s.resolve(ty)
+            if (s.mentionsMeta(r) || com.mezze.language.typechecker.types.closeGeneratedRowVars(r) != r) {
+                throw TypeError("untyped-native", "the native '$name' has no declared type").worded {
+                    Faults.untypedNative(name, com.mezze.language.ast.prettyPrintType(com.mezze.language.typechecker.types.closeGeneratedRowVars(r)), call.loc)
+                }
+            }
+        }
+        nativeCalls.clear()
     }
 
     /** While a top-level binding is typed: its [Top.taken]. */
@@ -222,8 +230,9 @@ class Checker(internal val input: CoreInput) {
     /** Each value a pattern views part of, in the declaration being typed: its unnamed fields stay unsaid. */
     private val viewed = ArrayList<MezzeType>()
 
-    /** Each native's result in the declaration being typed: read as a record nothing declares, the current core leaves its row written open. */
-    internal val nativeResults = ArrayList<MezzeType>()
+
+    /** Each native called in the declaration being typed, with its type there. */
+    private val nativeCalls = ArrayList<Triple<String, ParsedFunctionCall, MezzeType>>()
 
     /** Each handler met whose effect nothing in its `perform` body performs. */
     internal val deadHandlers = ArrayList<DeadHandler>()
@@ -1180,6 +1189,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun apply(e: ParsedFunctionCall, fn: D, env: Env, selfTail: Boolean): D {
+        if ((fn as? DVar)?.native == true) nativeCalls += Triple(fn.name, e, fn.ty)
         val ft = s.prune(fn.ty)
         val param = (ft as? FunctionType)?.paramType?.let { s.prune(it) }
         val arg = infer(e.arguments, env, param)
@@ -1201,7 +1211,6 @@ class Checker(internal val input: CoreInput) {
             else {
                 // A function not known yet performs what its row will say: a row of its own.
                 ret = s.fresh()
-                if ((fn as? DVar)?.native == true) nativeResults += ret
                 val row = if (ambient != null && (fn as? DVar)?.native != true) EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT)) else null
                 meet(ft, FunctionType(at, ret, row)) { called(e, fn.ty, arg.ty, whole = true) }
                 include(row)

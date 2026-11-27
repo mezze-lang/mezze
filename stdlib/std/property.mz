@@ -26,16 +26,23 @@ let size_of_run: { i: Int, runs: Int } -> Nat = { i, runs } ->
     Some { val } -> val
     None -> default_size
 
+# The seeded stream and the draw log, typed.
+let reset_seeded_random: { seed: Int } -> {} = { seed } -> __native_reset_seeded_random { seed = seed }
+let draw_log_reset: { key: Int } -> {} = { key } -> __native_draw_log_reset { key = key }
+let draw_log_append: { key: Int, value: Int } -> Int = { key, value } -> __native_draw_log_append { key = key, value = value }
+let seeded_random_int: { seed: Int, min: Int, max: Int } -> Int = { seed, min, max } ->
+  __native_seeded_random_int { seed = seed, min = min, max = max }
+
 ## Draw from the seeded stream, recording each draw under `key`.
 impl Sample for Recording { seed: Int, key: Int, size: Nat } where {
   initialize_scope = {} -> do
-    __native_reset_seeded_random { seed = seed }
-    __native_draw_log_reset { key = key }
+    reset_seeded_random { seed = seed }
+    draw_log_reset { key = key }
     {},
   finalize_scope = {} -> {},
   choose = { bound } ->
-    if bound <= 1 then __native_draw_log_append { key = key, value = 0 }
-    else __native_draw_log_append { key = key, value = __native_seeded_random_int { seed = seed, min = 0, max = bound - 1 } },
+    if bound <= 1 then draw_log_append { key = key, value = 0 }
+    else draw_log_append { key = key, value = seeded_random_int { seed = seed, min = 0, max = bound - 1 } },
   size = {} -> size,
   resize = { n, call } -> perform RecordingAt { seed = seed, key = key, size = n } in call {},
 }
@@ -43,8 +50,8 @@ impl Sample for Recording { seed: Int, key: Int, size: Nat } where {
 ## [Recording] continued inside a resized draw: the same run, so no reset.
 impl Sample for RecordingAt { seed: Int, key: Int, size: Nat } where {
   choose = { bound } ->
-    if bound <= 1 then __native_draw_log_append { key = key, value = 0 }
-    else __native_draw_log_append { key = key, value = __native_seeded_random_int { seed = seed, min = 0, max = bound - 1 } },
+    if bound <= 1 then draw_log_append { key = key, value = 0 }
+    else draw_log_append { key = key, value = seeded_random_int { seed = seed, min = 0, max = bound - 1 } },
   size = {} -> size,
   resize = { n, call } -> perform RecordingAt { seed = seed, key = key, size = n } in call {},
 }
@@ -52,7 +59,7 @@ impl Sample for RecordingAt { seed: Int, key: Int, size: Nat } where {
 ## Answer each draw from `draws`, in order — recording what was answered.
 impl Sample for Replay { draws: [Int], key: Int, size: Nat } where {
   initialize_scope = {} -> do
-    __native_draw_log_reset { key = key }
+    draw_log_reset { key = key }
     {},
   finalize_scope = {} -> {},
   choose = { bound } -> __native_draw_log_replay { draws = draws, key = key, bound = bound },

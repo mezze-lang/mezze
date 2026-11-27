@@ -355,7 +355,10 @@ impl Async for CoopAsync where {
 ##   perform CoopAsyncWith { on_stall = Some { val = { after = duration_seconds { n = 10 },
 ##     f = { waiting } -> Log.warn { msg = "stalled: $(seq::size { xs = waiting }) waiting" } } } } in …
 impl Async for CoopAsyncWith { on_stall: Option { after: Duration, f: { waiting: [{ id: Int, on: Str }] } -> {} <...> } } where {
-  initialize_scope = {} -> __native_coop_on_stall { on_stall = on_stall },
+  # The host answers `{}`; the binding's type says so, as no wrapper can carry the stall callback's row.
+  initialize_scope = {} -> do
+    let registered: {} = __native_coop_on_stall { on_stall = on_stall }
+    registered,
   finalize_scope = {} -> {},
   spawn = { f } -> spawn_task { f = f },
   await = { p } -> match inspect { p = p } is
@@ -419,11 +422,18 @@ effect Async where {
   park_until: { predicate: {} -> Bool <...>, ms: Int } -> Bool <Async>
 }
 
+# The host's record of a perform block's tasks: what `initialize_scope` opens and `finalize_scope` waits on.
+newtype PromiseTracker = __NativePromiseTracker
+let async_init_scope: {} -> PromiseTracker = {} -> __native_async_init_scope {}
+let async_finalize_scope: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope { tracker = tracker }
+let async_init_scope_os: {} -> PromiseTracker = {} -> __native_async_init_scope_os {}
+let async_finalize_scope_os: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope_os { tracker = tracker }
+
 # initialize_scope / finalize_scope bracket the perform block: they track its tasks.
 ## A virtual thread per task: millions of cheap tasks. The usual choice.
 impl Async for LoomAsync where {
-  initialize_scope = {} -> __native_async_init_scope {},
-  finalize_scope = {} -> __native_async_finalize_scope { tracker = scope },
+  initialize_scope = {} -> async_init_scope {},
+  finalize_scope = {} -> async_finalize_scope { tracker = scope },
   spawn = { f } -> __native_async_spawn_tracked { f = f, max_concurrent = 0, tracker = scope },
   await = { p } -> __native_promise_await_result { p = p },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
@@ -433,8 +443,8 @@ impl Async for LoomAsync where {
 
 ## `LoomAsync` running at most `max_concurrent` tasks at once (0 means no limit).
 impl Async for LoomAsyncWith { max_concurrent: Int } where {
-  initialize_scope = {} -> __native_async_init_scope {},
-  finalize_scope = {} -> __native_async_finalize_scope { tracker = scope },
+  initialize_scope = {} -> async_init_scope {},
+  finalize_scope = {} -> async_finalize_scope { tracker = scope },
   spawn = { f } ->
     __native_async_spawn_tracked {
       f = f,
@@ -449,8 +459,8 @@ impl Async for LoomAsyncWith { max_concurrent: Int } where {
 
 ## A platform thread per task: CPU-bound work running in parallel.
 impl Async for OSThreadAsync where {
-  initialize_scope = {} -> __native_async_init_scope_os {},
-  finalize_scope = {} -> __native_async_finalize_scope_os { tracker = scope },
+  initialize_scope = {} -> async_init_scope_os {},
+  finalize_scope = {} -> async_finalize_scope_os { tracker = scope },
   spawn = { f } -> __native_async_spawn_tracked_os { f = f, pool_size = 0, tracker = scope },
   await = { p } -> __native_promise_await_result { p = p },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
@@ -460,8 +470,8 @@ impl Async for OSThreadAsync where {
 
 ## `OSThreadAsync` on a pool of `pool_size` threads (0 means no limit).
 impl Async for OSThreadAsyncWith { pool_size: Int } where {
-  initialize_scope = {} -> __native_async_init_scope_os {},
-  finalize_scope = {} -> __native_async_finalize_scope_os { tracker = scope },
+  initialize_scope = {} -> async_init_scope_os {},
+  finalize_scope = {} -> async_finalize_scope_os { tracker = scope },
   spawn = { f } ->
     __native_async_spawn_tracked_os { f = f, pool_size = pool_size, tracker = scope },
   await = { p } -> __native_promise_await_result { p = p },

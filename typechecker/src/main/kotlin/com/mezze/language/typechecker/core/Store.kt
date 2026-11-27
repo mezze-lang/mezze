@@ -1186,21 +1186,6 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
-    /** [t] is what a native returns: each record in it whose fields only their reads named stays open — the native's value may hold more. */
-    fun keepNativeRecordsOpen(t0: MezzeType) {
-        walking { keepNativeRecordsOpen(t0, it) }
-    }
-
-    private fun keepNativeRecordsOpen(t0: MezzeType, w: Walk) {
-        val t = prune(t0)
-        if (t is VarType || t.isGround || w.done?.containsKey(t) == true) return
-        w.visits++
-        val shallow = resolveShallow(t)
-        if (shallow is RecordType && rowIsInferred(shallow.rowVar)) keepOpen(shallow)
-        shallow.anyChild { keepNativeRecordsOpen(it, w); false }
-        w.keep(t, t)
-    }
-
     companion object {
         const val GENERIC = Int.MAX_VALUE
         const val RECORD: Byte = 0

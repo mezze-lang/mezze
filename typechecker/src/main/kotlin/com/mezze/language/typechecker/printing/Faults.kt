@@ -308,6 +308,14 @@ internal object Faults {
     )
 
     /** A newtype built with a record after its name, as a variant's constructor is. */
+    /** A native call whose type no declaration fixes: [shown] is what its use made of it. */
+    fun untypedNative(native: String, shown: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "The native `$native` has no declared type (its use gives it `$shown`); give it a typed wrapper " +
+            "`let f: { … } -> T = { … } -> $native { … }`, or call it from an operation whose signature declares it.",
+        loc,
+        code = ErrorCode.T0218_UNTYPED_NATIVE,
+    )
+
     /** `recv.m {}` where [method] is an inherent method of other types only. */
     fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
         "No inherent method '$method' for type '$receiver'. It exists for: ${targets.distinct().joinToString(", ")}.",

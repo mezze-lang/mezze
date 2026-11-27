@@ -16,10 +16,13 @@ effect Random where {
   seed: { new_seed: Int } -> {} <Random>
 }
 
+# Restarts the seeded stream at `seed`.
+let reset_seeded_random: { seed: Int } -> {} = { seed } -> __native_reset_seeded_random { seed = seed }
+
 ## Deterministic random using a seed. Same seed always produces same sequence.
 impl Random for SeededRandom { seed: Int } where {
   initialize_scope = {} -> do
-    __native_reset_seeded_random { seed = seed }
+    reset_seeded_random { seed = seed }
     {},
   finalize_scope = {} -> {},
   random_float = {} -> __native_seeded_random_float { seed = seed },

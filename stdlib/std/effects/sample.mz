@@ -57,12 +57,19 @@ impl Sample for RandomSampleWith { config: SampleConfig } where {
 # A performer, not a `with_seed` function: the function didn't compose (effects in its callback
 # escaped the handler). It owns the stream rather than raising Random because a performer
 # handles exactly ONE effect (V0701), so one scope can't be both Sample and Random.
+# Restarts the seeded stream at `seed`.
+let reset_seeded_random: { seed: Int } -> {} = { seed } -> __native_reset_seeded_random { seed = seed }
+
+# Restarts the enumeration of the leading `depth` choices for row `run`, and the seeded stream.
+let reset_covering_sample: { seed: Int, run: Int, depth: Nat } -> {} = { seed, run, depth } ->
+  __native_reset_covering_sample { seed = seed, run = run, depth = depth }
+
 ## A seeded stream: the same seed gives the same values.
 ## e.g. `perform SeededSample { seed = 7 } in …`
 impl Sample for SeededSample { seed: Int } where {
   # Reset ONCE at scope entry: a reset per draw would return the same number every time.
   initialize_scope = {} -> do
-    __native_reset_seeded_random { seed = seed }
+    reset_seeded_random { seed = seed }
     {},
   finalize_scope = {} -> {},
   # `bound <= 1` has exactly one legal answer, and asking for a range of `[0, -1]`
@@ -95,7 +102,7 @@ impl Sample for SeededSampleWith { seed: Int, config: SampleConfig } where {
 impl Sample for CoveringSample { seed: Int, run: Int } where {
   # Resets the enumeration and seeded stream once, at entry, as [SeededSample] does.
   initialize_scope = {} -> do
-    __native_reset_covering_sample { seed = seed, run = run, depth = default_config.enumerate }
+    reset_covering_sample { seed = seed, run = run, depth = default_config.enumerate }
     {},
   finalize_scope = {} -> {},
   choose = { bound } ->
@@ -112,7 +119,7 @@ impl Sample for CoveringSample { seed: Int, run: Int } where {
 ## leading choices are steered, `size` the budget. Nested draws keep your settings.
 impl Sample for CoveringSampleWith { seed: Int, run: Int, config: SampleConfig } where {
   initialize_scope = {} -> do
-    __native_reset_covering_sample { seed = seed, run = run, depth = config.enumerate }
+    reset_covering_sample { seed = seed, run = run, depth = config.enumerate }
     {},
   finalize_scope = {} -> {},
   choose = { bound } ->
