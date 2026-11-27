@@ -1116,8 +1116,7 @@ class Checker(internal val input: CoreInput) {
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
             uncarried(e, ft, p, a)
             // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
-            val given = sharing(p, a) ?: a
-            if (!slack(p, given)) meet(param, if (given === a) at else given) { called(e, fn.ty, arg.ty) }
+            meet(param, fitted(p, a) ?: at) { called(e, fn.ty, arg.ty) }
             include(ft.effects)
             ret = ft.returnType
         } else {
@@ -1134,34 +1133,6 @@ class Checker(internal val input: CoreInput) {
         s.drain()
         functions += fn.ty
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
-    }
-
-    /**
-     * Arguments against parameters where a callback's slot lists effects the callback handed in does not perform:
-     * a slot's row says what the callback MAY perform, so a callback that performs fewer fits it — the rest of the
-     * two function types must still meet. True when it was such a call, and the arguments are met.
-     */
-    private fun slack(params: RecordType, args: RecordType): Boolean {
-        if (params.rowVar != null || args.rowVar != null || params.fields.keys != args.fields.keys) return false
-        fun fewer(k: String): Boolean {
-            val want = s.prune(params.fields.getValue(k)) as? FunctionType ?: return false
-            val have = s.prune(args.fields.getValue(k)) as? FunctionType ?: return false
-            val slot = want.effects?.let(s::effects) ?: return false
-            val row = have.effects?.let(s::effects)
-            if (slot.rowVar != null || row?.rowVar != null) return false
-            val performed = row?.allEffectNames ?: emptySet()
-            return performed != slot.allEffectNames && slot.allEffectNames.containsAll(performed)
-        }
-        if (params.fields.keys.none(::fewer)) return false
-        for ((k, want) in params.fields) {
-            val have = args.fields.getValue(k)
-            if (!fewer(k)) { s.unify(want, have); continue }
-            val w = s.prune(want) as FunctionType
-            val h = s.prune(have) as FunctionType
-            s.unify(w.paramType, h.paramType)
-            s.unify(w.returnType, h.returnType)
-        }
-        return true
     }
 
     /** What the callbacks among [params] perform, performed by the call itself: the effects their open rows took, less those the callee catches. */
@@ -1209,10 +1180,25 @@ class Checker(internal val input: CoreInput) {
     }
 
     /**
-     * The arguments as parameters whose callbacks share one open row take them: that row is what the callbacks
-     * perform between them, so each is taken at the row naming what any of them performs. Null when no slots share a row.
+     * The arguments as the parameters take their callbacks: a slot's row says what a callback MAY perform, so a callback
+     * is taken at its slot's row whenever it performs no more than the slot allows. A closed slot takes a closed callback
+     * performing a part of it at the slot's row; callbacks whose slots share one open row perform that row between them,
+     * so each is taken at the row naming what any of them performs. The rest of each function type is still met.
+     * Null when no argument is taken at another row than its own.
      */
-    internal fun sharing(params: RecordType, args: RecordType): RecordType? {
+    internal fun fitted(params: RecordType, args: RecordType): RecordType? {
+        var out: LinkedHashMap<String, MezzeType>? = null
+        // A closed slot: a callback that performs fewer effects than it lists fits it.
+        for ((k, t) in params.fields) {
+            val want = s.prune(t) as? FunctionType ?: continue
+            val have = s.prune(args.fields[k] ?: continue) as? FunctionType ?: continue
+            val slot = want.effects?.let(s::effects) ?: continue
+            val row = have.effects?.let(s::effects)
+            if (slot.rowVar != null || row?.rowVar != null) continue
+            val performed = row?.allEffectNames ?: emptySet()
+            if (performed == slot.allEffectNames || !slot.allEffectNames.containsAll(performed)) continue
+            (out ?: LinkedHashMap(args.fields).also { out = it })[k] = have.copy(effects = want.effects)
+        }
         var slots: HashMap<RowVar, ArrayList<String>>? = null
         for ((k, t) in params.fields) {
             val row = (s.prune(t) as? FunctionType)?.effects?.let(s::effects) ?: continue
@@ -1221,8 +1207,7 @@ class Checker(internal val input: CoreInput) {
             if (s.prune(args.fields[k] ?: continue) !is FunctionType) continue
             (slots ?: HashMap<RowVar, ArrayList<String>>().also { slots = it }).getOrPut(tail) { ArrayList() } += k
         }
-        var out: LinkedHashMap<String, MezzeType>? = null
-        for (keys in slots?.values ?: return null) {
+        for (keys in slots?.values ?: emptyList()) {
             if (keys.size < 2) continue
             val fns = keys.map { s.prune(args.fields.getValue(it)) as FunctionType }
             val rows = fns.map { it.effects?.let(s::effects) }
@@ -1275,7 +1260,7 @@ class Checker(internal val input: CoreInput) {
         // Called so with its receiver given, the current core makes it the method call it stands for.
         if (params.fields.containsKey(Keywords.IT)) throw Unsupported("an operation that takes a receiver, called through its ability")
         val arg = infer(e.arguments, env, params)
-        s.unify((s.prune(arg.ty) as? RecordType)?.let { sharing(s.record(params), s.record(it)) } ?: arg.ty, params)
+        s.unify((s.prune(arg.ty) as? RecordType)?.let { fitted(s.record(params), s.record(it)) } ?: arg.ty, params)
         took(ob.args + ob.assoc.values, arg)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
@@ -1340,7 +1325,7 @@ class Checker(internal val input: CoreInput) {
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
     private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
         val p = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("a method whose parameters are not a record")
-        val at = sharing(s.record(p), given) ?: given
+        val at = fitted(s.record(p), given) ?: given
         // A diagnosis says which did not fit: the receiver, or the arguments.
         if (diag != null && call != null) s.record(p).let { r ->
             val it = r.fields["it"] ?: return@let
@@ -1351,7 +1336,7 @@ class Checker(internal val input: CoreInput) {
         }
         val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
         val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(at.fields) }, at.rowVar) else at
-        if (!slack(s.record(p), s.record(full))) s.unify(p, full)
+        s.unify(p, full)
     }
 
     private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env): D {
