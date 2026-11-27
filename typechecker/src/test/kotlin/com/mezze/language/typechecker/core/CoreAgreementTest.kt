@@ -212,4 +212,47 @@ class CoreAgreementTest {
         assertTrue(j.types.getValue("one").endsWith("-> Int)"), "${j.types["one"]}")
         assertTrue(j.types.getValue("two").endsWith("-> Str)"), "${j.types["two"]}")
     }
+
+    @Test
+    fun `a record pattern beside a case for anything else views part of its value`() {
+        val j = agree(
+            """
+            let is_valid = {rect} ->
+              match rect is
+                {width, height} if width > 0 && height > 0 -> True
+                _ -> False
+            let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }
+            """,
+        )
+        assertTrue(j.accepted, "${j.error?.message}")
+        assertNull(j.fallback, "the new core types it itself")
+        assertTrue(j.types.getValue("is_valid").contains("height: Int |"), "the parameter's record is written open: ${j.types["is_valid"]}")
+    }
+
+    private val tick = """
+        effect Tick where { tick: {} -> Int <Tick>, }
+        impl Tick for T1 where {
+          initialize_scope = {} -> {},
+          finalize_scope = {} -> {},
+          tick = {} -> 1,
+        }
+    """.trimIndent()
+
+    @Test
+    fun `callbacks called by one function perform its row between them`() {
+        val j = agree(
+            """
+            $tick
+            let twice = { f, g } -> f {} + g {}
+            let a = {} -> twice { f = {} -> 1, g = {} -> Tick.tick {} }
+            let b = {} -> twice { f = {} -> Tick.tick {}, g = {} -> 1 }
+            let c = {} -> twice { f = {} -> 2, g = {} -> 1 }
+            let main = {} -> {}
+            """,
+        )
+        assertTrue(j.accepted, "a pure callback beside one that performs: ${j.error?.message}")
+        assertEquals("({} -> Int <Tick>)", j.types["a"]?.replace(Regex(" #Tick=[0-9a-f]+"), ""))
+        assertEquals(j.types["a"], j.types["b"])
+        assertEquals("({} -> Int)", j.types["c"])
+    }
 }

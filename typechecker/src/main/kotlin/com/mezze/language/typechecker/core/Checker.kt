@@ -1098,7 +1098,9 @@ class Checker(internal val input: CoreInput) {
             if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
             uncarried(e, ft, p, a)
-            if (!slack(p, a)) meet(param, at) { called(e, fn.ty, arg.ty) }
+            // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
+            val given = sharing(p, a) ?: a
+            if (!slack(p, given)) meet(param, if (given === a) at else given) { called(e, fn.ty, arg.ty) }
             include(ft.effects)
             ret = ft.returnType
         } else {
@@ -1192,6 +1194,47 @@ class Checker(internal val input: CoreInput) {
         }
     }
 
+    /**
+     * The arguments as parameters whose callbacks share one open row take them: that row is what the callbacks
+     * perform between them, so each is taken at the row naming what any of them performs. Null when no slots share a row.
+     */
+    internal fun sharing(params: RecordType, args: RecordType): RecordType? {
+        var slots: HashMap<RowVar, ArrayList<String>>? = null
+        for ((k, t) in params.fields) {
+            val row = (s.prune(t) as? FunctionType)?.effects?.let(s::effects) ?: continue
+            val tail = row.rowVar ?: continue
+            if (row.effects.isNotEmpty() || row.effectInstances.isNotEmpty() || !s.rowIsUnbound(tail)) continue
+            if (s.prune(args.fields[k] ?: continue) !is FunctionType) continue
+            (slots ?: HashMap<RowVar, ArrayList<String>>().also { slots = it }).getOrPut(tail) { ArrayList() } += k
+        }
+        var out: LinkedHashMap<String, MezzeType>? = null
+        for (keys in slots?.values ?: return null) {
+            if (keys.size < 2) continue
+            val fns = keys.map { s.prune(args.fields.getValue(it)) as FunctionType }
+            val rows = fns.map { it.effects?.let(s::effects) }
+            val first = rows[0]
+            if (rows.all { (it?.allEffectNames ?: emptySet<String>()) == (first?.allEffectNames ?: emptySet<String>()) && it?.rowVar == first?.rowVar }) continue
+            val names = LinkedHashSet<String>()
+            val hashes = HashMap<String, Hash>()
+            val instances = LinkedHashMap<String, EffectInstance>()
+            var tail: RowVar? = null
+            var performed = false
+            for (r in rows) {
+                if (r == null) continue
+                names += r.effects; hashes += r.effectHashes
+                for (i in r.effectInstances) { val had = instances.putIfAbsent(i.name, i); if (had != null && had !== i) s.unifyInstances(had, i) }
+                if (r.performed) performed = true
+                val t = r.rowVar ?: continue
+                val had = tail
+                if (had == null) tail = t else if (had != t) { s.joinTails(t, had); if (!s.isMeta(t)) tail = t }
+            }
+            val all = EffectRow(names, instances.values.toCollection(LinkedHashSet()), hashes, tail, performed)
+            val into = out ?: LinkedHashMap(args.fields).also { out = it }
+            for ((i, k) in keys.withIndex()) into[k] = fns[i].copy(effects = all)
+        }
+        return out?.let { RecordType(it, args.rowVar, args.identity) }
+    }
+
     private fun binary(e: ParsedBinaryOp, env: Env): D {
         val op = e.op.resolved ?: throw Unsupported("an unknown operator")
         if (diag != null) com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol)
@@ -1218,7 +1261,7 @@ class Checker(internal val input: CoreInput) {
         // Called so with its receiver given, the current core makes it the method call it stands for.
         if (params.fields.containsKey(Keywords.IT)) throw Unsupported("an operation that takes a receiver, called through its ability")
         val arg = infer(e.arguments, env, params)
-        s.unify(arg.ty, params)
+        s.unify((s.prune(arg.ty) as? RecordType)?.let { sharing(s.record(params), s.record(it)) } ?: arg.ty, params)
         took(ob.args + ob.assoc.values, arg)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
@@ -1281,8 +1324,9 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
-    private fun passReceiver(fn: FunctionType, recvType: MezzeType, at: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
+    private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
         val p = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("a method whose parameters are not a record")
+        val at = sharing(s.record(p), given) ?: given
         // A diagnosis says which did not fit: the receiver, or the arguments.
         if (diag != null && call != null) s.record(p).let { r ->
             val it = r.fields["it"] ?: return@let
