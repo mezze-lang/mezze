@@ -942,4 +942,15 @@ class NewCoreTest {
         // A list of them compared is taken, as the current core takes it.
         assertNull(fallback("let same: { a: 't } -> Bool = { a } -> [a] == [a]"))
     }
+
+    @Test
+    fun `a variant that holds a list of functions after a list of Ints has no derived Eq to check`() = same(
+        """
+        use std::abilities::compare::{ Eq }
+
+        pub type On = | OnA { ids: [Int] }, OnB { fs: [{} -> Bool <...>] } |
+        pub type Tree = | Leaf, Node { kids: [Tree], tag: [Int] } |
+        let t = Node { kids = [Leaf], tag = [1] } == Leaf
+        """,
+    )
 }

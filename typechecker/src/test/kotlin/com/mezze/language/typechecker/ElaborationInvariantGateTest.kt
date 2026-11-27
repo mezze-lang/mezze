@@ -27,13 +27,23 @@ class ElaborationInvariantGateTest {
 
     private val baselineResource = "/elaboration-invariant-baseline.txt"
 
-    private fun baseline(): Set<String> =
+    /** Marks a gap only the current core leaves: the new core types that declaration, so under it the line does not occur. */
+    private val currentCoreOnly = "current-core "
+
+    private fun lines(): List<String> =
         (javaClass.getResourceAsStream(baselineResource)
             ?: fail("missing $baselineResource"))
             .bufferedReader().readLines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .toSet()
+
+    private fun baseline(): Set<String> = lines().map { it.removePrefix(currentCoreOnly) }.toSet()
+
+    /** What must still occur: a current-core-only gap only when the current core typed the stdlib. */
+    private fun expected(): Set<String> =
+        if (com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW) {
+            lines().filterNot { it.startsWith(currentCoreOnly) }.toSet()
+        } else baseline()
 
     private fun currentFindings(): List<ElaborationInvariants.Finding> {
         // The WHOLE stdlib, not only what the prelude reaches: a test JVM compiles
@@ -71,7 +81,7 @@ class ElaborationInvariantGateTest {
     fun `the baseline has no stale entries`() {
         // Without this the ratchet only ever holds level: a fixed gap would leave
         // its line behind, quietly re-permitting the same gap later.
-        val allowed = baseline()
+        val allowed = expected()
         val found = currentFindings().map { it.key() }.toSet()
         val stale = allowed - found
         if (stale.isNotEmpty()) {

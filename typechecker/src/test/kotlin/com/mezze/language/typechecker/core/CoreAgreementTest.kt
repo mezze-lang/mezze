@@ -271,6 +271,21 @@ class CoreAgreementTest {
     }
 
     @Test
+    fun `a variant holding functions has no Eq, whichever order its constructors come in`() {
+        for (decl in listOf("| OnA { ids: [Int] }, OnB { fs: [{} -> Bool] } |", "| OnB { fs: [{} -> Bool] }, OnA { ids: [Int] } |")) {
+            val j = agree(
+                """
+                use std::abilities::compare::{ Eq }
+                pub type On = $decl
+                let a = OnB { fs = [{} -> True] } == OnB { fs = [{} -> True] }
+                let main = {} -> {}
+                """,
+            )
+            assertFalse(j.accepted, "a function has no Eq: $decl")
+        }
+    }
+
+    @Test
     fun `a variable two parameters write is one type`() {
         val ok = agree(
             """

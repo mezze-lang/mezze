@@ -129,6 +129,11 @@
 # the current core's and closes with it.
 #
 # Counts: 145 rows (93 UNTYPED_PARAM, 49 UNBOUND_TYPE_VAR, 3 SURVIVING_PLACEHOLDER).
+#
+# 2026-11-27 — std::effects::async goes through the new core. A line marked
+# `current-core ` is a gap only the current core leaves there: under
+# MEZZE_CORE=new it does not occur, and is not asked to. Such lines go with the
+# current core.
 SURVIVING_PLACEHOLDER	impl QueryC.decode_mapping
 SURVIVING_PLACEHOLDER	impl RowC.decode_sequence
 UNBOUND_TYPE_VAR	impl Duration.ge
@@ -165,13 +170,13 @@ UNBOUND_TYPE_VAR	let:read_tqueue
 UNBOUND_TYPE_VAR	let:return_err
 UNBOUND_TYPE_VAR	let:return_none
 UNBOUND_TYPE_VAR	let:router
-UNBOUND_TYPE_VAR	let:scoped_with
+current-core UNBOUND_TYPE_VAR	let:scoped_with
 UNBOUND_TYPE_VAR	let:start_socket
 UNBOUND_TYPE_VAR	let:take_tmvar
 UNBOUND_TYPE_VAR	let:tmvar
 UNBOUND_TYPE_VAR	let:to_immut
 UNBOUND_TYPE_VAR	let:to_mut
-UNBOUND_TYPE_VAR	let:try_par_filter
+current-core UNBOUND_TYPE_VAR	let:try_par_filter
 UNBOUND_TYPE_VAR	let:try_read_tbqueue
 UNBOUND_TYPE_VAR	let:try_read_tqueue
 UNBOUND_TYPE_VAR	let:unwrap
@@ -194,7 +199,7 @@ UNTYPED_PARAM	impl 22888f69.from_query
 UNTYPED_PARAM	impl 22888f69.from_query_with
 UNTYPED_PARAM	impl 7e783a47.from_url
 UNTYPED_PARAM	impl 7e783a47.from_url_with
-UNTYPED_PARAM	impl CancellationToken.on_cancellation
+current-core UNTYPED_PARAM	impl CancellationToken.on_cancellation
 UNTYPED_PARAM	impl JsonC.decode_bool
 UNTYPED_PARAM	impl JsonC.decode_bytes
 UNTYPED_PARAM	impl JsonC.decode_char
@@ -276,7 +281,7 @@ UNTYPED_PARAM	impl e06f035e.from_json_with
 # open rows are what the sketch wrote, not a solver gap. Fix with the module.
 SURVIVING_PLACEHOLDER	let:with_timeout
 UNBOUND_TYPE_VAR	let:with_timeout
-UNBOUND_TYPE_VAR	let:and_then
-UNBOUND_TYPE_VAR	let:map_ok
+current-core UNBOUND_TYPE_VAR	let:and_then
+current-core UNBOUND_TYPE_VAR	let:map_ok
 UNBOUND_TYPE_VAR	let:on_complete
 UNBOUND_TYPE_VAR	let:settle_by

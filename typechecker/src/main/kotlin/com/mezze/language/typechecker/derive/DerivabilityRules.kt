@@ -30,6 +30,9 @@ import com.mezze.language.typedast.Hash
  * that half stays theirs and arrives as [componentSatisfies]. Only the rule is
  * shared, which is the part that was diverging.
  */
+/** How often one declaration may be on the path, at different arguments, before it counts as a back-edge. */
+private const val NESTED_REENTRIES = 4
+
 internal fun canDeriveAbilityStructurally(
     abilityName: String,
     type: MezzeType,
@@ -48,20 +51,65 @@ internal fun canDeriveAbilityStructurally(
         // already on the path counts as satisfied — derivability is decided by the
         // non-recursive components. Without it the recursion never terminates and
         // a recursive type cannot derive Eq at all.
-        if (!seen.add(unwrappedType.constructor)) return true
-        val typeDecl = registry.lookupType(unwrappedType.constructor)
-            ?: ModuleResolver.lookupTypeDeclaration(unwrappedType.constructor)
+        //
+        // The path, not every type visited: a set that was never unwound answered
+        // "already on the path" for a second, unrelated `[…]` — so a variant holding
+        // `[Int]` and then `[{} -> Bool]` derived Eq, while the same constructors in
+        // the other order did not. And the type applied, not its head: `[[F]]` is not
+        // a back-edge to `[F]`.
+        val onPath = unwrappedType
+        if (!seen.add(onPath)) return true
+        // A type that re-enters at ever larger arguments (`Nested 'a` holding `Nested ['a]`) is cut by its head.
+        if (seen.count { it is MezzeType.TypeApplication && it.constructor == onPath.constructor } > NESTED_REENTRIES) { seen.remove(onPath); return true }
+        try {
+            return derivesApplied(abilityName, unwrappedType, abilityHash, resolvedHash, registry, seen, componentSatisfies)
+        } finally {
+            seen.remove(onPath)
+        }
+    }
+    return derivesUnwrapped(abilityName, unwrappedType, isNewtype, abilityHash, resolvedHash, registry, seen, componentSatisfies)
+}
+
+/** [type], a type applied to its arguments and already on the path: derivable by its declaration's shape. */
+private fun derivesApplied(
+    abilityName: String,
+    type: MezzeType.TypeApplication,
+    abilityHash: Hash?,
+    resolvedHash: Hash?,
+    registry: DeclarationRegistry,
+    seen: MutableSet<Any>,
+    componentSatisfies: (String, MezzeType, Hash?, MutableSet<Any>) -> Boolean,
+): Boolean {
+    var unwrappedType: MezzeType = type
+    var isNewtype = false
+    run {
+        val typeDecl = registry.lookupType(type.constructor)
+            ?: ModuleResolver.lookupTypeDeclaration(type.constructor)
         if (typeDecl?.definition is ParsedNewtypeDef) {
             isNewtype = true
         }
 
-        val expandedVariant = expandTypeApplicationToVariant(unwrappedType, registry)
+        val expandedVariant = expandTypeApplicationToVariant(type, registry)
         if (expandedVariant != null) {
             unwrappedType = expandedVariant
         } else {
-            expandTypeApplicationToRecord(unwrappedType, registry)?.let { unwrappedType = it }
+            expandTypeApplicationToRecord(type, registry)?.let { unwrappedType = it }
         }
     }
+    return derivesUnwrapped(abilityName, unwrappedType, isNewtype, abilityHash, resolvedHash, registry, seen, componentSatisfies)
+}
+
+/** [unwrappedType], expanded from any application, derivable by its shape; [isNewtype] when it was declared one. */
+private fun derivesUnwrapped(
+    abilityName: String,
+    unwrappedType: MezzeType,
+    isNewtype: Boolean,
+    abilityHash: Hash?,
+    resolvedHash: Hash?,
+    registry: DeclarationRegistry,
+    seen: MutableSet<Any>,
+    componentSatisfies: (String, MezzeType, Hash?, MutableSet<Any>) -> Boolean,
+): Boolean {
 
     // A newtype derives NOTHING but Inspect and Hash. It is a distinct type from
     // what it wraps, so wrapping an Int does not make it ordered or comparable —
