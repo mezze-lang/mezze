@@ -376,7 +376,7 @@ class Checker(internal val input: CoreInput) {
             val ann = t.decl.typeAnnotation
             t.annotated = ann != null
             // A callback's bare `<...>` that the result cannot carry means it performs nothing.
-            if (ann != null) t.type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(havingNamed(convert(ann))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
+            if (ann != null) t.type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(havingNamed(havingImplied(convert(ann)))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
         }
         for (t in members) {
             annotationVars = HashMap()
@@ -617,6 +617,30 @@ class Checker(internal val input: CoreInput) {
         is ParsedLambda -> true
         is ParsedParens -> generalizes(value.expr, ty)
         else -> s.prune(ty) is FunctionType
+    }
+
+    /**
+     * A signature with `with Container 'c` that writes `'item`, an associated type of that ability, means that
+     * constraint's associated type, as if `having 'item` were written: a use's result is then what its impl says.
+     * Only where one constraint alone has an associated type of that name.
+     */
+    private fun havingImplied(t: MezzeType): MezzeType {
+        val fn = t as? FunctionType ?: return t
+        if (fn.abilityConstraints.isEmpty()) return t
+        val written = HashMap<String, VarType>()
+        fun walk(x: MezzeType) { if (x is VarType) written.putIfAbsent(x.variable.name.removePrefix("'"), x); x.anyChild { walk(it); false } }
+        walk(fn.paramType); walk(fn.returnType)
+        if (written.isEmpty()) return t
+        val assocOf = fn.abilityConstraints.map { c -> abilities.named(c.abilityName, c.abilityHash)?.assoc?.map { it.first }.orEmpty() }
+        var changed = false
+        val constraints = fn.abilityConstraints.mapIndexed { i, c ->
+            val add = assocOf[i].filter { name ->
+                c.associatedTypeBindings.keys.none { it.removePrefix("'") == name } && name in written &&
+                    assocOf.withIndex().count { (j, names) -> j != i && name in names } == 0
+            }
+            if (add.isEmpty()) c else { changed = true; c.copy(associatedTypeBindings = c.associatedTypeBindings + add.associateWith { written.getValue(it) }) }
+        }
+        return if (changed) fn.copy(abilityConstraints = constraints) else t
     }
 
     /**

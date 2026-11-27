@@ -953,4 +953,33 @@ class NewCoreTest {
         let t = Node { kids = [Leaf], tag = [1] } == Leaf
         """,
     )
+
+    private val container = """
+        ability Container for 'c having 'item where {
+          fetch: { it: 'c, index: Int } -> Option 'item,
+        }
+        impl Container for [Int] having 'item = Int where {
+          fetch = { it, index } -> Some { val = 0 },
+        }
+    """
+
+    private fun refusal(code: String): com.mezze.language.typechecker.TypeCheckError? {
+        var error: Throwable? = null
+        CoreSwitch.watching(CoreSwitch.Mode.NEW, { }) {
+            error = runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }.exceptionOrNull()
+        }
+        return error as com.mezze.language.typechecker.TypeCheckError?
+    }
+
+    @Test
+    fun `an associated type's name a signature writes is that constraint's associated type`() {
+        val sig = "let getFirst: { c: 'c } with Container 'c -> Option 'item = { c } -> c.fetch { index = 0 }"
+        val read = "match getFirst { c = [1] } is\n  Some { val } -> val\n  None -> "
+        val bad = refusal(container.trimIndent() + "\n" + sig + "\nlet bad: Str = " + read + "\"\"\n")
+        assertEquals("T0201", bad?.code?.toString()?.take(5), "the result is the impl's Int, not any type: ${bad?.message}")
+        assertEquals("Int", printed(container.trimIndent() + "\n" + sig + "\nlet ok = " + read + "0\n", "ok"))
+        // Written out, `having 'item = 'item` is the same signature.
+        val explicit = sig.replace("with Container 'c ->", "with Container 'c having 'item = 'item ->")
+        assertEquals("T0201", refusal(container.trimIndent() + "\n" + explicit + "\nlet bad: Str = " + read + "\"\"\n")?.code?.toString()?.take(5))
+    }
 }
