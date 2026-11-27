@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.solving
 
+import com.mezze.language.typechecker.types.compose
 import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.ast.*

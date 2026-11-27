@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.types.compose
 import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.PhaseTiming
 

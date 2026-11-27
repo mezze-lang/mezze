@@ -7,8 +7,6 @@ import com.mezze.language.store.DeclKind
 import com.mezze.language.store.DeclRow
 import com.mezze.language.store.MezzeStore
 import com.mezze.language.store.SignatureIndex
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 
 /**
@@ -194,14 +192,13 @@ object TypeSearch {
         // started — the QUERY had to supply every field the candidate declares, and
         // `{ xs: ['a], ... } -> Int` could never match `{ xs, p } -> Int`. That is
         // exactly partial search, and it was impossible rather than merely missing.
-        val result = unify(candidate, query)
-        if (result !is UnificationResult.Success) return null
+        val mappings = com.mezze.language.typechecker.types.writtenTypesUnifier(candidate, query) ?: return null
 
         // WHICH side had to be instantiated is the ranking. A binding whose target
         // is itself a variable is a rename, not an instantiation — otherwise
         // `{x: 'a} -> 'a` searched against itself would rank below an exact hit on
         // a concrete signature.
-        val substantive = result.substitution.mappings.filterValues { it !is MezzeType.VarType }
+        val substantive = mappings.filterValues { it !is MezzeType.VarType }
         val queryVars = collectVars(query)
         val candidateVars = collectVars(candidate)
         val queryBound = substantive.keys.any { it in queryVars }

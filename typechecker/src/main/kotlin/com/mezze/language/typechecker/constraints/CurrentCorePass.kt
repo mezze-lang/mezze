@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.types.compose
 import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.ast.*
 import com.mezze.language.ast.solving.Substitution
@@ -81,6 +82,8 @@ internal fun TypeChecker.checkWithCurrentCore(
     coreRejected: (List<TypeCheckError>) -> Unit,
     pass: TypeChecker.ImportsPass,
 ): TypeChecker.TypeCheckResult {
+    // The current core's unifier remembers its answers per thread: a module's own.
+    com.mezze.language.typechecker.types.clearUnificationCache()
     // Shared codec-impl registry threaded through both the per-binding solvers
     // (spawned inside ConstraintGenerator) and the module-level solver below.
     // Codec impls the constraint solver auto-derives (e.g. `Encode JsonC Bool`

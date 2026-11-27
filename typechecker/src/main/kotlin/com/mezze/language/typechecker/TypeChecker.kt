@@ -23,7 +23,6 @@ import com.mezze.language.typechecker.debug.InvariantChecker
 import com.mezze.language.typechecker.hashing.ContentHashComputer
 import com.mezze.language.typechecker.module.*
 import com.mezze.language.typechecker.phase.*
-import com.mezze.language.typechecker.types.clearUnificationCache
 import com.mezze.language.typechecker.types.withInScopeAliasNames
 import com.mezze.language.typechecker.core.CoreInput
 import com.mezze.language.typechecker.core.CoreOutput
@@ -368,7 +367,6 @@ class TypeChecker(
         @Suppress("NAME_SHADOWING")
         val module = PhaseTiming.phase(currentModulePath, "desugar-pipes") { desugarPipesInParsedModule(stamped) }
 
-        clearUnificationCache()
         if (!TypeCheckCache.hasPersistence()) {
             TypeCheckCache.initializeInMemory()
         }

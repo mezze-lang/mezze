@@ -4,8 +4,6 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.parsedast.Loc
 import com.mezze.language.typechecker.TypeCheckError
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typedast.*
 
@@ -152,7 +150,7 @@ object AnonymousConstructorShapeValidator {
     }
 
         private fun shapesMatch(a: MezzeType, b: MezzeType): Boolean =
-        unify(a, b) is UnificationResult.Success
+        com.mezze.language.typechecker.types.writtenTypesUnify(a, b)
 
     private fun describe(t: MezzeType): String = when (t) {
         is MezzeType.RecordType ->

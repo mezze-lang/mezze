@@ -3,8 +3,6 @@ package com.mezze.language.codebase
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.store.MezzeStore
 import com.mezze.language.store.SignatureIndex
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typedast.Hash
 
 /**
@@ -116,5 +114,5 @@ object AbilitySearch {
      * caller's concrete type instead of the reverse.
      */
     private fun unifies(candidate: MezzeType, target: MezzeType): Boolean =
-        unify(candidate, target) is UnificationResult.Success
+        com.mezze.language.typechecker.types.writtenTypesUnifier(candidate, target) != null
 }

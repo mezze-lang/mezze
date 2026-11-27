@@ -9,8 +9,6 @@ import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.printing.renderParsedAnnotation
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 
 object AbilityValidator {
@@ -668,7 +666,7 @@ object AbilityValidator {
         // across both suites, so there is nothing to answer for.
         val typeA = TypeAnnotationConverter.convert(a, typeVarCache = cache, resolveTypeHash = resolveTypeHash)
         val typeB = TypeAnnotationConverter.convert(b, typeVarCache = cache, resolveTypeHash = resolveTypeHash)
-        return unify(typeA, typeB) is UnificationResult.Success
+        return com.mezze.language.typechecker.types.writtenTypesUnify(typeA, typeB)
     }
 
     fun validateOrphanRules(

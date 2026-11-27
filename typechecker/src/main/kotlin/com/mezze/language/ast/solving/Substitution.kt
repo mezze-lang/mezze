@@ -3,8 +3,6 @@ package com.mezze.language.ast.solving
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeVar
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
 
 /** How many answers a substitution keeps (see Substitution.memo). */
 private const val MEMO_LIMIT = 4096
@@ -437,8 +435,8 @@ data class Substitution(
     // A binding unification already produced is never overwritten here: extras go
     // in only for variables neither side had bound, so the merge cannot clobber
     // while fixing clobbering.
-    fun compose(other: Substitution): Substitution {
-        val extras = collisionUnifications(other)
+    /** This substitution over [other], with [extras] for variables neither binds: the current core's compose passes the bindings a collision implies. */
+    fun composeWith(other: Substitution, extras: Map<TypeVar, MezzeType>?): Substitution {
         // [other] is the accumulated substitution, usually large; this step is
         // small. Copying [other] at every step made solving a module quadratic in
         // its size, so it is extended in place of copied: a persistent map shares
@@ -460,53 +458,6 @@ data class Substitution(
         else -> PersistentHashMap.of(base).plusAll(top)
     }
 
-    /**
-     * The bindings implied by every collision between this and [other], or null
-     * when there is no collision (the overwhelmingly common case — this returns
-     * without allocating).
-     *
-     * `unify` composes internally, so this is re-entrancy guarded: a collision met
-     * while already resolving one is left to unification's own rules rather than
-     * recursing into this same merge.
-     */
-    private fun collisionUnifications(other: Substitution): Map<TypeVar, MezzeType>? {
-        if (mappings.isEmpty() || other.mappings.isEmpty()) return null
-        var extras: MutableMap<TypeVar, MezzeType>? = null
-        for ((v, newValue) in mappings) {
-            val previous = other.mappings[v] ?: continue
-            if (previous == newValue) continue
-            SubstitutionClobbers.record(v, previous, newValue)
-            if (SubstitutionClobbers.resolving) continue
-            SubstitutionClobbers.resolving = true
-            try {
-                when (val unified = unify(previous, newValue)) {
-                    is UnificationResult.Success ->
-                        for ((ev, evalue) in unified.substitution.mappings) {
-                            if (ev == v) continue
-                            // Only the ALIASES. A collision says the two values are
-                            // equal, and `'x = 'y` follows from that no matter when
-                            // it is learned — which is the whole of the missing link.
-                            // `'x = SomeShape` does not: the collision does not say
-                            // which of the two shapes is the refined one, and pinning
-                            // the variable to the argument-less representation
-                            // (`Option([Some,None])`, the declaration's own payload
-                            // var) closes it before the solve can reach the real
-                            // element type. Measured: doing that decodes
-                            // `{"flag":true}` against the wrong target and returns the
-                            // default. Shapes stay the solver's business.
-                            if (evalue !is MezzeType.VarType) continue
-                            if (ev in mappings || ev in other.mappings) continue
-                            val target = extras ?: mutableMapOf<TypeVar, MezzeType>().also { extras = it }
-                            target[ev] = evalue
-                        }
-                    is UnificationResult.Failure -> SubstitutionClobbers.recordConflict(v, unified.message)
-                }
-            } finally {
-                SubstitutionClobbers.resolving = false
-            }
-        }
-        return extras
-    }
 
     // S0.4/#373 — make this substitution IDEMPOTENT by resolving each RHS through
     // the substitution itself, so `apply(apply(t)) == apply(t)`.
