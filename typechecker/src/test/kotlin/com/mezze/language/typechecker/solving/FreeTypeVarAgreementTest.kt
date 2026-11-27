@@ -3,7 +3,7 @@ package com.mezze.language.typechecker.solving
 
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeVar
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.ast.AbilityConstraint
 import com.mezze.language.ast.solving.occursCheck
 import com.mezze.language.typechecker.context.TypeScheme

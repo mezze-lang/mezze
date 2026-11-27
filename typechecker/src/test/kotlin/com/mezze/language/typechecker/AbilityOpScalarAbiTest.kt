@@ -59,7 +59,7 @@ class AbilityOpScalarAbiTest {
             throw AssertionError("typecheck failed: ${result.errors.map { it.message }}")
         }
         val typedModule = (result as TypeChecker.TypeCheckResult.Success).typedModule!!
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typedModule)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typedModule)
 
         val allModules = HashMap<Hash, com.mezze.language.typedast.TypedModule>()
         allModules.putAll(PrecompiledStdlib.stdlibTypedModules)
@@ -190,7 +190,7 @@ class AbilityOpScalarAbiTest {
         val projectRoot = Paths.get(System.getProperty("mezze.project.root", "."))
         val result = TypeChecker().checkParsedModule(parsed, projectRoot, enablePrelude = true)
         val typedModule = (result as TypeChecker.TypeCheckResult.Success).typedModule!!
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typedModule)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typedModule)
         val allModules = HashMap<Hash, com.mezze.language.typedast.TypedModule>()
         allModules.putAll(PrecompiledStdlib.stdlibTypedModules)
         allModules[wrapped.hash] = wrapped

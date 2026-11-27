@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
@@ -11,7 +12,7 @@ import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.debug.DebugLogger
 import com.mezze.language.typechecker.debug.DebugLogger.Category
 import com.mezze.language.typechecker.solving.ConstraintSolver
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.ErrorType
 import com.mezze.language.typechecker.util.StringDistance
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
@@ -158,7 +159,7 @@ class ExpressionConstraintGenerator {
         val associatedTypeConstraints = mutableListOf<Constraint.AssociatedTypeResolution>()
         val usedVars = mutableSetOf<String>()
         val referencedBindings = mutableSetOf<DefinitionRef.ByName>()
-        val methodCallResolutions = mutableMapOf<Pair<Loc, String>, ConstraintResult.MethodCallInfo>()
+        val methodCallResolutions = mutableMapOf<Pair<Loc, String>, com.mezze.language.typechecker.tree.MethodCallInfo>()
         val callReturnTypes = mutableMapOf<Loc, MezzeType>()
         // Per-call-site INSTANTIATED callee arrow, merged up like
         // callReturnTypes. A reference to a polymorphic function is emitted with

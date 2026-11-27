@@ -399,7 +399,7 @@ object SampleBranches {
 
     /** Every free type variable in [fields] set to `Int`. */
     fun atInt(fields: Map<String, MezzeType>): Map<String, MezzeType> {
-        val free = fields.values.flatMap { com.mezze.language.ast.solving.collectFreeTypeVars(it) }.toSet()
+        val free = fields.values.flatMap { com.mezze.language.typechecker.types.collectFreeTypeVars(it) }.toSet()
         val sub = com.mezze.language.ast.solving.Substitution(free.associateWith { MezzeType.IntType })
         return fields.mapValues { (_, t) -> sub.apply(t) }
     }

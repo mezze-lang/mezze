@@ -1,9 +1,10 @@
 package com.mezze.language.typechecker
 
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.ast.*
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.parser.MezzeParser
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.util.WellKnownTypeApp
@@ -1060,7 +1061,7 @@ class TypeChecker(
                 // Parity/Ambiguity divergence rethrows (the suite is the oracle);
                 // in a normal gate it is swallowed to emptyMap so behaviour stays
                 // byte-identical (emit falls back to legacy everywhere).
-                val dispatchResolutions: Map<Loc, com.mezze.language.typechecker.constraints.Resolution> =
+                val dispatchResolutions: Map<Loc, com.mezze.language.typechecker.tree.Resolution> =
                     try {
                         PhaseTiming.phase(currentModulePath, "dispatch") { com.mezze.language.typechecker.solving.DispatchResolver.resolveDispatch(
                             buckets = constraintGenerator.expressionGenerator.resolutionBuckets,
@@ -1107,7 +1108,7 @@ class TypeChecker(
                 // receiver are legitimately deferred elsewhere and never reach this
                 // inherent-only list.
                 val generalizedVarIds: Set<Int> = PhaseTiming.phase(currentModulePath, "dispatch-checks") { globallyResolvedConstraintResults.values
-                    .flatMap { com.mezze.language.ast.solving.collectFreeTypeVars(it.type) }
+                    .flatMap { com.mezze.language.typechecker.types.collectFreeTypeVars(it.type) }
                     .map { it.id }
                     .toSet() }
                 // #160: inherent-method dispatch the solver left unresolved. A
@@ -1152,7 +1153,7 @@ class TypeChecker(
                 // value here, at the boundary where the global solve finished and
                 // the side-tables were aggregated. Emit consumes this read-only —
                 // it can no longer reach behind it into mutable solver state.
-                val solvedModule = com.mezze.language.typechecker.phase.SolvedModule(
+                val solvedModule = com.mezze.language.typechecker.tree.SolvedModule(
                     substitution = substitution,
                     dispatchResolutions = dispatchResolutions,
                     tailCallLocations = aggregated.tailCallLocations,
@@ -1364,7 +1365,7 @@ class TypeChecker(
             val loads = out.loads[name] ?: return@mapValues ConstraintResult(type = t, constraints = emptyList())
             ConstraintResult(type = t, constraints = emptyList(), effects = loads.effects, effectInstances = loads.instances, performed = loads.performed)
         }
-        val solved = com.mezze.language.typechecker.phase.SolvedModule(
+        val solved = com.mezze.language.typechecker.tree.SolvedModule(
             substitution, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), out.callArrows, emptyMap(), emptyMap(),
         )
         val emitResult = try {
@@ -1428,7 +1429,7 @@ class TypeChecker(
 
     private class AggregatedConstraintResults(
         val tailCallLocations: Set<Loc>,
-        val methodCallResolutions: Map<Pair<Loc, String>, ConstraintResult.MethodCallInfo>,
+        val methodCallResolutions: Map<Pair<Loc, String>, com.mezze.language.typechecker.tree.MethodCallInfo>,
         val callReturnTypes: Map<Loc, MezzeType>,
         val callFunctionTypes: Map<Loc, MezzeType>,
         val matchCaseBindings: Map<Loc, Map<String, MezzeType>>,

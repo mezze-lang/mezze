@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.phase
 
+import com.mezze.language.typechecker.tree.SolvedModule
 import com.mezze.language.typechecker.PhaseTiming
 import com.mezze.language.ast.*
 import com.mezze.language.ast.solving.Substitution
@@ -16,8 +17,8 @@ import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
-import com.mezze.language.typechecker.emit.EntryFunctionBuilder
-import com.mezze.language.typechecker.emit.TypedAstBuilder
+import com.mezze.language.typechecker.tree.EntryFunctionBuilder
+import com.mezze.language.typechecker.tree.TypedAstBuilder
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.ModuleTypeChecker
 import com.mezze.language.typechecker.module.TypedModuleResult
@@ -177,7 +178,7 @@ internal fun emitTypedModuleAndLower(
         // The stamped module is what the entry's lowering compiles, so a module
         // checked as an import is stamped too.
         val importedModulesForDecode = loadedModules.values.mapNotNull { it.typedModule }
-        val decodeResult = com.mezze.language.typechecker.emit.DecodeTargetResolver
+        val decodeResult = com.mezze.language.typechecker.tree.DecodeTargetResolver
             .process(emittedTypedModule!!, importedModulesForDecode)
         emittedTypedModule = decodeResult.module
         if (com.mezze.language.typechecker.Lowering.wanted()) {
@@ -186,9 +187,9 @@ internal fun emitTypedModuleAndLower(
             // module) to THIS module's derived decoder. Keyed by the derived decode
             // impls on the emitted module; a no-op when nothing was derived.
             val derivedDecodeImpls = emittedTypedModule!!.abilityImpls
-                .filter(com.mezze.language.typechecker.emit.DecodeTargetResolver::isCodecDecodeImpl)
+                .filter(com.mezze.language.typechecker.tree.DecodeTargetResolver::isCodecDecodeImpl)
             val importedForDecode = loadedModules.values.mapNotNull { it.typedModule }
-            val importedDecodeOps = com.mezze.language.typechecker.emit.DecodeTargetResolver
+            val importedDecodeOps = com.mezze.language.typechecker.tree.DecodeTargetResolver
                 .processImportedCalls(importedForDecode, derivedDecodeImpls)
             val mergedDecodeOpBySite = if (importedDecodeOps.isEmpty()) decodeResult.decodeOpBySite
                 else decodeResult.decodeOpBySite + importedDecodeOps
@@ -291,7 +292,7 @@ private data class CompileResult(
 private fun compileModule(
     typedModule: TypedModule,
     loadedModules: Map<ModulePath, TypedModuleResult>,
-    substitution: Substitution,
+    substitution: com.mezze.language.typechecker.tree.TypeApply,
     decodeOpBySite: Map<com.mezze.language.parsedast.Loc, com.mezze.language.typedast.Hash> = emptyMap(),
     /** Per-call-site instantiated callee arrows — see `TypedASTCompiler.callSiteArrows`. */
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),

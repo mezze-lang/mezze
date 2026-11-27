@@ -120,8 +120,8 @@ class TypedASTCompiler(
      * receiver at the outer scope). See #346 / project_346_stale_typevar_root_cause.
      * Empty default keeps existing behavior for callers that don't have one.
      */
-    internal val substitution: com.mezze.language.ast.solving.Substitution =
-        com.mezze.language.ast.solving.Substitution.empty
+    internal val substitution: com.mezze.language.typechecker.tree.TypeApply =
+        com.mezze.language.typechecker.tree.TypeApply.IDENTITY
 ) {
 
     /** Ability operation index: methodName → list of (implHash, targetTypes, opHash) */
@@ -134,7 +134,7 @@ class TypedASTCompiler(
          *  bucket and a receiver implementing both matched whichever came first —
          *  `Weigh.rank {…} + Price.rank {…}` ran Weigh twice. The typechecker
          *  already decided the ability per call site
-         *  ([ConstraintResult.MethodCallInfo.abilityName]); carrying it here is
+         *  ([com.mezze.language.typechecker.tree.MethodCallInfo.abilityName]); carrying it here is
          *  what lets the compiler USE that decision instead of re-deriving one. */
         val abilityHash: Hash?,
         /** BUG 38: this impl's own declared parameters for the operation. Two
@@ -408,7 +408,7 @@ class TypedASTCompiler(
      *  codec's entry op. Lazy: needs declIndex, which callers set just before
      *  [compile]; first read happens during compilation. */
     internal val decodeEntryOpNames: Set<String> by lazy {
-        com.mezze.language.typechecker.emit.DecodeTargetResolver
+        com.mezze.language.typechecker.tree.DecodeTargetResolver
             .entryPointOps(abilityImpls, declIndex?.values?.toList() ?: emptyList()).first
     }
 
@@ -430,7 +430,7 @@ class TypedASTCompiler(
                 // Previously any impl with an op named `decode` landed here, so
                 // a USER ability's decode op could be mistaken for a codec
                 // decoder (name-dispatch hole).
-                if (com.mezze.language.typechecker.emit.DecodeTargetResolver.isCodecDecodeImpl(impl)) {
+                if (com.mezze.language.typechecker.tree.DecodeTargetResolver.isCodecDecodeImpl(impl)) {
                     decodeImplByOpHash[opHash] = impl
                 }
             }

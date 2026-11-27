@@ -48,7 +48,7 @@ class PipelineTraceTest {
         }
 
         // Stage 1.5: Wrap
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typedModule)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typedModule)
         fw.write("\n=== STAGE 1.5: WRAPPED ===\n")
         for (decl in wrapped.decls) {
             if (decl is TypedLetDecl) {

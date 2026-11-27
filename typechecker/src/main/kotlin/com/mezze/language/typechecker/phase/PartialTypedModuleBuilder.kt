@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.phase
 
+import com.mezze.language.typechecker.tree.SolvedModule
 import com.mezze.language.parsedast.ParsedModule
 import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.typechecker.debug.DebugLogger
@@ -11,7 +12,7 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.parsedast.*
 import com.mezze.language.typedast.*
-import com.mezze.language.typechecker.emit.TypedAstBuilder
+import com.mezze.language.typechecker.tree.TypedAstBuilder
 
 /**
  * Emit a best-effort partial TypedModule when global constraint solving
@@ -43,7 +44,7 @@ internal fun buildPartialTypedModule(
             r.copy(type = substitution.apply(r.type))
         }
         val methodCallResolutions = constraintResults.values
-            .fold(emptyMap<Pair<Loc, String>, ConstraintResult.MethodCallInfo>()) { acc, r ->
+            .fold(emptyMap<Pair<Loc, String>, com.mezze.language.typechecker.tree.MethodCallInfo>()) { acc, r ->
                 acc + r.methodCallResolutions
             }
         val callReturnTypes = constraintResults.values

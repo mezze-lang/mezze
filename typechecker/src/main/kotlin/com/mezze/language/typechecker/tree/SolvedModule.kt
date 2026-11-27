@@ -1,11 +1,9 @@
-package com.mezze.language.typechecker.phase
+package com.mezze.language.typechecker.tree
 
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.RowVar
-import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.parsedast.Loc
-import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.Resolution
+import com.mezze.language.typechecker.tree.Resolution
 
 /**
  * S5.2 (#365): the SINGLE immutable value that crosses the solver→emit seam.
@@ -24,7 +22,7 @@ import com.mezze.language.typechecker.constraints.Resolution
  */
 data class SolvedModule(
     /** The composed, post-solve substitution. Emit applies it to resolve types. */
-    val substitution: Substitution,
+    val substitution: TypeApply,
     /**
      * The SINGLE post-solve dispatch decision per inherent-method call site
      * (S2.2/#358, from DispatchResolver). Emit reads `resolution.opHash` instead
@@ -39,7 +37,7 @@ data class SolvedModule(
      */
     val mustBeOpenRowVars: Set<RowVar>,
     /** Per-call-site method-call info the solver recorded; emit dispatches on it. */
-    val methodCallResolutions: Map<Pair<Loc, String>, ConstraintResult.MethodCallInfo>,
+    val methodCallResolutions: Map<Pair<Loc, String>, com.mezze.language.typechecker.tree.MethodCallInfo>,
     /** Solved return type per call-site Loc; emit uses it for receiver dispatch. */
     val callReturnTypes: Map<Loc, MezzeType>,
     /**
@@ -85,6 +83,6 @@ data class SolvedModule(
 ) {
     companion object {
         /** Nothing solved: what a tree built from types already final reads. */
-        val EMPTY = SolvedModule(Substitution.empty, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        val EMPTY = SolvedModule(TypeApply.IDENTITY, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
     }
 }

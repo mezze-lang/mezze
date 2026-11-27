@@ -14,13 +14,13 @@ import com.mezze.language.ast.holdsUnknownPlaceholder
 import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility
-import com.mezze.language.typechecker.emit.TypedAstBuilder
-import com.mezze.language.typechecker.emit.buildPattern
-import com.mezze.language.typechecker.emit.buildPerformBodyThunk
-import com.mezze.language.typechecker.emit.declaredShape
-import com.mezze.language.typechecker.emit.patternBindingTypes
-import com.mezze.language.typechecker.emit.refsName
-import com.mezze.language.typechecker.phase.SolvedModule
+import com.mezze.language.typechecker.tree.TypedAstBuilder
+import com.mezze.language.typechecker.tree.buildPattern
+import com.mezze.language.typechecker.tree.buildPerformBodyThunk
+import com.mezze.language.typechecker.tree.declaredShape
+import com.mezze.language.typechecker.tree.patternBindingTypes
+import com.mezze.language.typechecker.tree.refsName
+import com.mezze.language.typechecker.tree.SolvedModule
 import com.mezze.language.typechecker.types.substituteTypeVars
 import com.mezze.language.typedast.*
 

@@ -537,10 +537,10 @@ private fun <K, V> Map<K, V>.with(key: K, value: V): Map<K, V> =
 private fun openBinding(binding: TypingContext.Binding): TypingContext.OpenBinding? {
     val free = when (binding) {
         is TypingContext.Binding.Monomorphic ->
-            if (binding.type.isGround) return null else com.mezze.language.ast.solving.collectFreeTypeVars(binding.type)
+            if (binding.type.isGround) return null else com.mezze.language.typechecker.types.collectFreeTypeVars(binding.type)
         is TypingContext.Binding.Polymorphic ->
             if (binding.scheme.type.isGround) return null
-            else com.mezze.language.ast.solving.collectFreeTypeVars(binding.scheme.type) - binding.scheme.quantifiedVars.toSet()
+            else com.mezze.language.typechecker.types.collectFreeTypeVars(binding.scheme.type) - binding.scheme.quantifiedVars.toSet()
     }
     return if (free.isEmpty()) null else TypingContext.OpenBinding(binding, free)
 }

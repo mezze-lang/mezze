@@ -1,6 +1,6 @@
 package com.mezze.interpreter
 
-import com.mezze.language.typechecker.emit.ElaborationMissCensus
+import com.mezze.language.typechecker.tree.ElaborationMissCensus
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertTrue

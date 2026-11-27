@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.solving
 
+import com.mezze.language.typechecker.tree.MethodCallInfo
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.prettyPrintType
@@ -8,9 +9,9 @@ import com.mezze.language.parsedast.Loc
 import com.mezze.language.typechecker.constraints.ConstraintResult
 import com.mezze.language.typechecker.util.TypeAnnotationMatcher
 import com.mezze.language.typechecker.constraints.MethodResolveBucket
-import com.mezze.language.typechecker.constraints.Resolution
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.typechecker.constraints.ResolutionCandidate
-import com.mezze.language.typechecker.constraints.ResolutionKind
+import com.mezze.language.typechecker.tree.ResolutionKind
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.util.declaredHashOf
 import com.mezze.language.typechecker.util.receiverTypeName
@@ -27,7 +28,7 @@ import com.mezze.language.typedast.Hash
  *
  * BEHAVIOUR-ADDITIVE in S2.2: the produced [Resolution]s are populated but NOT
  * yet read (emit/mono/compile keep reading the gen-time ladder's recorded
- * [ConstraintResult.MethodCallInfo] until S2.3). To PROVE the rule matches the
+ * [com.mezze.language.typechecker.tree.MethodCallInfo] until S2.3). To PROVE the rule matches the
  * live ladder (the only intended behaviour change being ambiguity-becomes-error),
  * [resolveDispatch] cross-checks each produced opHash against the ladder's
  * recorded choice under `-Dmezze.invariants=true` and throws on divergence — the
@@ -96,7 +97,7 @@ object DispatchResolver {
     fun resolveDispatch(
         buckets: List<MethodResolveBucket>,
         substitution: Substitution,
-        methodCallResolutions: Map<Pair<Loc, String>, ConstraintResult.MethodCallInfo>,
+        methodCallResolutions: Map<Pair<Loc, String>, com.mezze.language.typechecker.tree.MethodCallInfo>,
         typingContext: TypingContext,
     ): Map<Loc, Resolution> {
         val resolutions = mutableMapOf<Loc, Resolution>()
@@ -417,7 +418,7 @@ object DispatchResolver {
         bucket: MethodResolveBucket,
         solvedReceiver: MezzeType,
         resolution: Resolution,
-        ladderChoice: ConstraintResult.MethodCallInfo?,
+        ladderChoice: com.mezze.language.typechecker.tree.MethodCallInfo?,
     ) {
         if (ladderChoice == null) return
         val ladderOpHash: Hash? = when {
@@ -466,9 +467,9 @@ object DispatchResolver {
     /** The ladder's chosen inherent op hash: the resolved impl content hash. For a
      *  deferred/homogeneous call it re-picks the candidate by the SOLVED receiver
      *  (mirroring solveInherentMethodResolve / TypedAstBuilder), else the directly
-     *  recorded [ConstraintResult.MethodCallInfo.implContentHash]. */
+     *  recorded [com.mezze.language.typechecker.tree.MethodCallInfo.implContentHash]. */
     private fun resolveLadderInherentOpHash(
-        info: ConstraintResult.MethodCallInfo,
+        info: com.mezze.language.typechecker.tree.MethodCallInfo,
         solvedReceiver: MezzeType,
     ): Hash? {
         if (info.candidateImpls.isNotEmpty()) {

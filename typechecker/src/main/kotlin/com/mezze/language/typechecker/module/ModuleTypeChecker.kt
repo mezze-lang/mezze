@@ -10,7 +10,7 @@ import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.context.TypeScheme
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.solving.Substitution
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.ModuleError
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.PrecompiledStdlib

@@ -37,7 +37,7 @@ class ConstraintCollectorTest {
         unusedHandlers = listOf(ConstraintResult.UnusedHandler("P", "E", loc)),
         patternWarnings = listOf("w"),
         referencedBindings = setOf(DefinitionRef.ByName(null, "f")),
-        methodCallResolutions = mapOf((loc to "m") to ConstraintResult.MethodCallInfo(null, "m", null, "it")),
+        methodCallResolutions = mapOf((loc to "m") to com.mezze.language.typechecker.tree.MethodCallInfo(null, "m", null, "it")),
         callReturnTypes = mapOf(loc to MezzeType.IntType),
         callFunctionTypes = mapOf(
             loc to MezzeType.FunctionType(

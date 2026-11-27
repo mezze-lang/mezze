@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.emit
+package com.mezze.language.typechecker.tree
 
 import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
@@ -10,11 +10,9 @@ import com.mezze.language.parser.MezzeParser as ParserBridge
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility as ParsedVisibility
 import com.mezze.language.typedast.*
-import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.ConstraintResult.MethodCallInfo
+import com.mezze.language.typechecker.tree.MethodCallInfo
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
-import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp

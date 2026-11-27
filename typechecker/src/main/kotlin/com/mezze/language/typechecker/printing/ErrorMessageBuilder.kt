@@ -357,12 +357,12 @@ private fun findFieldTypeMismatch(
     }
 
     private fun anchoredConstraints(fn: MezzeType.FunctionType): List<MezzeType.FunctionAbilityConstraint> {
-        val sig = com.mezze.language.ast.solving.collectFreeTypeVars(
+        val sig = com.mezze.language.typechecker.types.collectFreeTypeVars(
             MezzeType.FunctionType(fn.paramType, fn.returnType),
         ).map { it.id }.toSet()
         return fn.abilityConstraints.filter { c ->
-            c.typeArgs.any { a -> com.mezze.language.ast.solving.collectFreeTypeVars(a).any { it.id in sig } } ||
-                c.typeArgs.none { a -> com.mezze.language.ast.solving.collectFreeTypeVars(a).isNotEmpty() }
+            c.typeArgs.any { a -> com.mezze.language.typechecker.types.collectFreeTypeVars(a).any { it.id in sig } } ||
+                c.typeArgs.none { a -> com.mezze.language.typechecker.types.collectFreeTypeVars(a).isNotEmpty() }
         }
     }
 

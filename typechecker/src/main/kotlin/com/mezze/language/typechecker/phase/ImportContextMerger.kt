@@ -7,7 +7,7 @@ import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypeScheme
 import com.mezze.language.typechecker.context.TypingContext
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.parsedast.ParsedAbilityDecl
 import com.mezze.language.parsedast.ParsedEffectDecl
 import com.mezze.language.parsedast.ParsedEffectRow

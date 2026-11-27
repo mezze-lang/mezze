@@ -8,7 +8,7 @@ import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.constraints.MethodResolveBucket
 import com.mezze.language.typechecker.constraints.ResolutionCandidate
-import com.mezze.language.typechecker.constraints.ResolutionKind
+import com.mezze.language.typechecker.tree.ResolutionKind
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typedast.Hash
 import org.junit.jupiter.api.BeforeEach

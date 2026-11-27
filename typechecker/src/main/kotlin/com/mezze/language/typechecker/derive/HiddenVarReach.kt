@@ -1,7 +1,7 @@
 package com.mezze.language.typechecker.derive
 
 import com.mezze.language.ast.MezzeType
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.parsedast.ParsedNamedType
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.context.DeclarationRegistry

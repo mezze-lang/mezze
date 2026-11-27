@@ -7,7 +7,7 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.ast.BuiltinTypes
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.ErrorType
 import com.mezze.language.typechecker.context.TypeScheme

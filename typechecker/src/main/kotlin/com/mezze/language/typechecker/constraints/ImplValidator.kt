@@ -179,7 +179,7 @@ internal class ImplValidator(
                 as? TypeIdentity.Declared)?.displayName
 
     private fun canonicalTargetKey(type: MezzeType): MezzeType {
-        val vars = com.mezze.language.ast.solving.collectFreeTypeVars(type)
+        val vars = com.mezze.language.typechecker.types.collectFreeTypeVars(type)
         if (vars.isEmpty()) return type
         return Substitution(vars.associateWith { CANONICAL_TARGET_VAR }).apply(type)
     }

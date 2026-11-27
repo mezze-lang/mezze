@@ -1,8 +1,9 @@
 package com.mezze.language.typechecker.debug
 
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.solving.Substitution
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.ast.solving.occursCheck
 import com.mezze.language.parsedast.Loc
 import com.mezze.language.typechecker.constraints.Constraint

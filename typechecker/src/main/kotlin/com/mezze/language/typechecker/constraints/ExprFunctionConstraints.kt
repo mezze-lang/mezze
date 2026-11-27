@@ -9,7 +9,7 @@ import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.ErrorType
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.util.TypeAnnotationConverter

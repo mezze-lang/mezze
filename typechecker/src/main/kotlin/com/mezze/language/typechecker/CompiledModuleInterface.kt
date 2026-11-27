@@ -8,7 +8,7 @@ import com.mezze.language.typechecker.context.TypeScheme
 import com.mezze.language.parsedast.*
 import com.mezze.language.typedast.*
 import com.mezze.language.typechecker.module.ModuleImportContext
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.util.AbilityImplFactory
 
 data class CompiledModuleInterface(

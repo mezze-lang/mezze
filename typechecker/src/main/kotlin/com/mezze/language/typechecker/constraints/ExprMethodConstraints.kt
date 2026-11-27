@@ -1,5 +1,8 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.tree.MethodCallInfo
+import com.mezze.language.typechecker.tree.ResolutionKind
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.ast.*
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
@@ -165,7 +168,7 @@ internal fun ExpressionConstraintGenerator.tryGenerateStaticAbilityOpCall(
 
     // `receiverFieldName = null` is the whole signal to emit: this operation has
     // no receiver, so pick the impl from the type the call produces.
-    val methodCallInfo = ConstraintResult.MethodCallInfo(
+    val methodCallInfo = com.mezze.language.typechecker.tree.MethodCallInfo(
         abilityName = abilityName,
         methodName = methodName,
         methodHash = null,
@@ -881,7 +884,7 @@ internal fun ExpressionConstraintGenerator.tryGenerateMethodCall(
     //      finding), and the fresh-tyvar / constraint-graph context that produces
     //      the AbilityRequired constraints exists ONLY at gen time.
     val methodCallTypeArgs: List<MezzeType> = listOf(receiverConstraintType)
-    val methodCallInfo = ConstraintResult.MethodCallInfo(
+    val methodCallInfo = com.mezze.language.typechecker.tree.MethodCallInfo(
         abilityName = resolvedAbilityName,
         methodName = methodName,
         methodHash = null,
@@ -1501,7 +1504,7 @@ internal fun ExpressionConstraintGenerator.generateInherentMethodCall(
     val inherentItType = (freshMethodType as? MezzeType.FunctionType)
         ?.let { (it.paramType as? MezzeType.RecordType)?.fields?.get(Keywords.IT) }
     val inherentMethodCallInfo = if (methodInfo != null) {
-        ConstraintResult.MethodCallInfo(
+        com.mezze.language.typechecker.tree.MethodCallInfo(
             abilityName = null,
             methodName = methodName,
             methodHash = null,
@@ -1518,7 +1521,7 @@ internal fun ExpressionConstraintGenerator.generateInherentMethodCall(
             // receiver type.
             candidateImpls = if (deferImplByReceiver) {
                 inherentMethods.map {
-                    ConstraintResult.InherentImplCandidate(it.targetTypeName, it.implContentHash, it.targetTypeHash, it.targetType)
+                    com.mezze.language.typechecker.tree.InherentImplCandidate(it.targetTypeName, it.implContentHash, it.targetTypeHash, it.targetType)
                 }
             } else emptyList(),
         )
@@ -1585,7 +1588,7 @@ internal fun ExpressionConstraintGenerator.generateInherentMethodCall(
  * whose target matches the solved receiver, then unifies the call's args against
  * that impl's non-`it` params and `resultType` against its return type.
  *
- * The impl hash (for emit) is carried in [ConstraintResult.MethodCallInfo.candidateImpls];
+ * The impl hash (for emit) is carried in [com.mezze.language.typechecker.tree.MethodCallInfo.candidateImpls];
  * TypedAstBuilder re-picks it by the solved receiver type (same path as the
  * homogeneous case). `methodFunctionType` is a synthetic `args -> resultType`
  * function so the emitted method ref gets a proper (post-solve concrete)
@@ -1684,7 +1687,7 @@ internal fun ExpressionConstraintGenerator.generateDeferredInherentMethodCall(
         if (deferredAnyCharges) harvestCallbackEffectsWith(deferredAnyCallbackRowVar, deferredCaughtByOp, argumentResult.type)
         else emptySet()
 
-    val methodCallInfo = ConstraintResult.MethodCallInfo(
+    val methodCallInfo = com.mezze.language.typechecker.tree.MethodCallInfo(
         abilityName = null,
         methodName = methodName,
         methodHash = null,
@@ -1698,7 +1701,7 @@ internal fun ExpressionConstraintGenerator.generateDeferredInherentMethodCall(
         implSourceFile = resolvedCandidates.first().first.implSourceFile,
         methodFunctionType = syntheticFnType,
         candidateImpls = resolvedCandidates.map { (mi, _) ->
-            ConstraintResult.InherentImplCandidate(mi.targetTypeName, mi.implContentHash, mi.targetTypeHash, mi.targetType)
+            com.mezze.language.typechecker.tree.InherentImplCandidate(mi.targetTypeName, mi.implContentHash, mi.targetTypeHash, mi.targetType)
         },
     )
 

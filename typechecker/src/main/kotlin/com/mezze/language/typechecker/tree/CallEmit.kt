@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.emit
+package com.mezze.language.typechecker.tree
 
 import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
@@ -10,11 +10,9 @@ import com.mezze.language.parser.MezzeParser as ParserBridge
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility as ParsedVisibility
 import com.mezze.language.typedast.*
-import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.ConstraintResult.MethodCallInfo
+import com.mezze.language.typechecker.tree.MethodCallInfo
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
-import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp
@@ -306,7 +304,7 @@ internal fun TypedAstBuilder.buildFunctionCall(expr: ParsedFunctionCall, file: S
  */
 internal fun TypedAstBuilder.buildStaticAbilityOpCall(
     expr: ParsedFunctionCall,
-    methodInfo: ConstraintResult.MethodCallInfo,
+    methodInfo: com.mezze.language.typechecker.tree.MethodCallInfo,
     file: String,
     contextType: MezzeType?,
 ): TypedCall {
@@ -434,7 +432,7 @@ internal fun TypedAstBuilder.buildStaticAbilityOpCall(
 
 internal fun TypedAstBuilder.buildMethodCall(
     expr: ParsedFunctionCall,
-    methodInfo: ConstraintResult.MethodCallInfo,
+    methodInfo: com.mezze.language.typechecker.tree.MethodCallInfo,
     file: String,
     contextType: MezzeType?,
 ): TypedCall {
@@ -473,7 +471,7 @@ internal fun TypedAstBuilder.buildMethodCall(
     val resolution = dispatchResolutions[expr.loc]
     val resolvedImplHash: Hash? = run {
         val fromResolver = resolution
-            ?.takeIf { it.kind == com.mezze.language.typechecker.constraints.ResolutionKind.Inherent }
+            ?.takeIf { it.kind == com.mezze.language.typechecker.tree.ResolutionKind.Inherent }
             ?.opHash
         val legacy: Hash? = legacyInherentImplHash(methodInfo, receiverExpr)
         if (invariantsEnabled && fromResolver != null && legacy != null && fromResolver != legacy) {

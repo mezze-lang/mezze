@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.constraints
 
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.PhaseTiming
 
 import com.mezze.language.ast.*
@@ -12,7 +13,7 @@ import com.mezze.language.typechecker.debug.DebugLogger
 import com.mezze.language.typechecker.debug.DebugLogger.Category
 import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.solving.Substitution
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.typechecker.types.pruneVacuousResultRow
 import com.mezze.language.typechecker.types.closeUncarriedCallbackTails
@@ -471,11 +472,11 @@ class ConstraintGenerator(
                                 // that nothing needs (the whole suite passes with it
                                 // disabled).
                                 val namedBySignature = (
-                                    com.mezze.language.ast.solving.collectFreeTypeVars(fnType.paramType) +
-                                        com.mezze.language.ast.solving.collectFreeTypeVars(fnType.returnType) +
+                                    com.mezze.language.typechecker.types.collectFreeTypeVars(fnType.paramType) +
+                                        com.mezze.language.typechecker.types.collectFreeTypeVars(fnType.returnType) +
                                         fnType.effects?.effectInstances.orEmpty().flatMap { inst ->
                                             inst.associatedTypes.values.flatMap {
-                                                com.mezze.language.ast.solving.collectFreeTypeVars(it)
+                                                com.mezze.language.typechecker.types.collectFreeTypeVars(it)
                                             }
                                         }
                                     ).mapTo(mutableSetOf()) { it.id }
@@ -500,7 +501,7 @@ class ConstraintGenerator(
                                 // nine others like it.
                                 fun assocVarsOf(c: MezzeType.FunctionAbilityConstraint) =
                                     c.associatedTypeBindings.values.flatMap {
-                                        com.mezze.language.ast.solving.collectFreeTypeVars(it)
+                                        com.mezze.language.typechecker.types.collectFreeTypeVars(it)
                                     }.mapTo(mutableSetOf()) { it.id }
                                 // The RECEIVER's position is not this rule's business,
                                 // and the codebase already says why: an operation that
@@ -542,8 +543,7 @@ class ConstraintGenerator(
                                     return c.typeArgs
                                         .filterIndexed { i, _ -> i != recv }
                                         .flatMap {
-                                            com.mezze.language.ast.solving
-                                                .collectFreeTypeVars(substitution.apply(it))
+                                            com.mezze.language.typechecker.types.collectFreeTypeVars(substitution.apply(it))
                                         }
                                         .mapTo(mutableSetOf()) { it.id } - assoc
                                 }
@@ -576,8 +576,7 @@ class ConstraintGenerator(
                                     val decl = registry.lookupAbility(abilityName) ?: return false
                                     return decl.operations.any { op ->
                                         fun mentions(t: com.mezze.language.parsedast.ParsedTypeAnnotation) =
-                                            com.mezze.language.ast.solving
-                                                .collectFreeTypeVars(convertTypeAnnotation(t))
+                                            com.mezze.language.typechecker.types.collectFreeTypeVars(convertTypeAnnotation(t))
                                                 .any { it.name.removePrefix("'") == paramName }
                                         mentions(op.returnType) && !mentions(op.paramType)
                                     }
@@ -587,8 +586,7 @@ class ConstraintGenerator(
                                     if (c.typeArgs.size != decl.typeParams.size) return true
                                     val open = classArgVarsOf(c)
                                     return c.typeArgs.withIndex().any { (i, arg) ->
-                                        com.mezze.language.ast.solving
-                                            .collectFreeTypeVars(substitution.apply(arg))
+                                        com.mezze.language.typechecker.types.collectFreeTypeVars(substitution.apply(arg))
                                             .any { it.id in open } &&
                                             producesParam(c.abilityName, decl.typeParams[i].removePrefix("'"))
                                     }
@@ -1472,7 +1470,7 @@ class ConstraintGenerator(
             }
             .flatMap { c ->
                 c.typeArgs.flatMap {
-                    com.mezze.language.ast.solving.collectFreeTypeVars(it)
+                    com.mezze.language.typechecker.types.collectFreeTypeVars(it)
                 } + c.typeVar
             }
             .toSet()

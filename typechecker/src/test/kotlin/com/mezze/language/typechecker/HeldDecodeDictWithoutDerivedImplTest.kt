@@ -86,7 +86,7 @@ class HeldDecodeDictWithoutDerivedImplTest {
             throw AssertionError("typecheck failed: ${result.errors.map { it.message }}")
         }
         val typed = (result as TypeChecker.TypeCheckResult.Success).typedModule!!
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typed)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typed)
 
         val modules = HashMap<Hash, com.mezze.language.typedast.TypedModule>(PrecompiledStdlib.stdlibTypedModules)
         for (cached in ModuleTypeChecker.getAllCachedModules().values) {
@@ -103,7 +103,7 @@ class HeldDecodeDictWithoutDerivedImplTest {
         }
         // The condition under test: no derived decoder anywhere in the index.
         assertTrue(
-            impls.none { com.mezze.language.typechecker.emit.DecodeTargetResolver.isCodecDecodeImpl(it) },
+            impls.none { com.mezze.language.typechecker.tree.DecodeTargetResolver.isCodecDecodeImpl(it) },
             "a derived decoder is in scope — this program must not decode into any concrete target",
         )
 

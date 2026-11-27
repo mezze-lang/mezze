@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.solving
 
+import com.mezze.language.typechecker.tree.Resolution
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.ast.*
 import com.mezze.language.typechecker.codec.Tier2Shape
@@ -136,7 +137,7 @@ class AbilityChecker internal constructor(
             .filter { it.fromAnnotation }
             .flatMap { tracked ->
                 tracked.typeArgs.asSequence().flatMap {
-                    com.mezze.language.ast.solving.collectFreeTypeVars(it).asSequence()
+                    com.mezze.language.typechecker.types.collectFreeTypeVars(it).asSequence()
                 }
             }
             .toSet()

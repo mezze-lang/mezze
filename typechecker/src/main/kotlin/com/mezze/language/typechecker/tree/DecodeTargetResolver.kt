@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.emit
+package com.mezze.language.typechecker.tree
 
 import com.mezze.language.ast.BuiltinTypes
 import com.mezze.language.ast.MezzeType

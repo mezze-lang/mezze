@@ -1,4 +1,4 @@
-package com.mezze.language.typechecker.emit
+package com.mezze.language.typechecker.tree
 
 import com.mezze.language.typechecker.types.expandTypeApplicationToRecord
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
@@ -11,18 +11,16 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility as ParsedVisibility
 import com.mezze.language.typedast.*
 import com.mezze.language.typedast.TypeScheme
-import com.mezze.language.typechecker.constraints.ConstraintResult
-import com.mezze.language.typechecker.constraints.ConstraintResult.MethodCallInfo
+import com.mezze.language.typechecker.tree.MethodCallInfo
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
-import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.util.receiverTypeName
 import com.mezze.language.ast.hashing.HashTags
 import com.mezze.language.typechecker.types.closeGeneratedRowVars
-import com.mezze.language.ast.solving.collectFreeTypeVars
+import com.mezze.language.typechecker.types.collectFreeTypeVars
 
 /** The hash of each module path, computed once per process: every import of a module carries it. */
 private val moduleHashes = java.util.concurrent.ConcurrentHashMap<String, Hash>()
@@ -34,7 +32,7 @@ class TypedAstBuilder(
     // types) from this frozen snapshot — it can no longer reach into live solver
     // state. The per-field accessors below preserve the previous names so the
     // build body is unchanged.
-    private val solved: com.mezze.language.typechecker.phase.SolvedModule,
+    private val solved: com.mezze.language.typechecker.tree.SolvedModule,
     /** Each top-level binding's type as its solve left it, before the substitution is applied. */
     private val constraintTypes: Map<String, MezzeType>,
     internal val abilityImpls: Map<Hash, TypingContext.AbilityImplInfo>,
@@ -46,7 +44,7 @@ class TypedAstBuilder(
     /** What each written name resolved to when this module's identities were computed. */
     private val identityNames: com.mezze.language.parsedast.DeclIdentity.NameResolver? = null,
 ) {
-    internal val substitution: Substitution get() = solved.substitution
+    internal val substitution: TypeApply get() = solved.substitution
 
     /** Param types for the NEXT ability-op lambda built (see buildAbilityImpl):
      *  the ability's declared op signature with the impl's class args substituted.
@@ -72,7 +70,7 @@ class TypedAstBuilder(
     // receivers, ability collisions the resolver defers, builtins) keep the
     // legacy per-site resolution below; those are genuine deferrals, not a second
     // impl-selection heuristic.
-    internal val dispatchResolutions: Map<Loc, com.mezze.language.typechecker.constraints.Resolution>
+    internal val dispatchResolutions: Map<Loc, com.mezze.language.typechecker.tree.Resolution>
         get() = solved.dispatchResolutions
     internal val callReturnTypes: Map<Loc, MezzeType> get() = solved.callReturnTypes
     // #195 mono-fix #1: per-match-case binding name → solver TyVar. The

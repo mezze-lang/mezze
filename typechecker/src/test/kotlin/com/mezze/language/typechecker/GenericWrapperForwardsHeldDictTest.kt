@@ -65,7 +65,7 @@ class GenericWrapperForwardsHeldDictTest {
             throw AssertionError("typecheck failed: ${result.errors.map { it.message }}")
         }
         val typed = (result as TypeChecker.TypeCheckResult.Success).typedModule!!
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typed)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typed)
         val modules = HashMap<Hash, com.mezze.language.typedast.TypedModule>(PrecompiledStdlib.stdlibTypedModules)
         for (cached in ModuleTypeChecker.getAllCachedModules().values) {
             val m = cached.typedModule ?: continue

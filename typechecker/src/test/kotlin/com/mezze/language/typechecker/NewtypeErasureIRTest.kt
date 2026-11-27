@@ -36,7 +36,7 @@ class NewtypeErasureIRTest {
         assertTrue(result is TypeChecker.TypeCheckResult.Success, "typecheck failed: $result")
         val success = result as TypeChecker.TypeCheckResult.Success
         val typedModule = success.typedModule!!
-        val wrapped = com.mezze.language.typechecker.emit.EntryFunctionBuilder.wrapTopLevel(typedModule)
+        val wrapped = com.mezze.language.typechecker.tree.EntryFunctionBuilder.wrapTopLevel(typedModule)
 
         val allAbilityImpls = wrapped.abilityImpls
         val compiler = com.mezze.language.typechecker.compiler.TypedASTCompiler(
