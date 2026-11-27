@@ -241,6 +241,25 @@ class CoreAgreementTest {
     """.trimIndent()
 
     @Test
+    fun `a variable two parameters write is one type`() {
+        val ok = agree(
+            """
+            let pick = { a: 'a, b: 'a } -> a
+            let main = {} -> pick { a = 1, b = 2 }
+            """,
+        )
+        assertTrue(ok.accepted, "${ok.error?.message}")
+        assertEquals("({a: 'v0, b: 'v0} -> 'v0)", ok.types["pick"])
+        val bad = agree(
+            """
+            let pick = { a: 'a, b: 'a } -> a
+            let main = {} -> pick { a = 1, b = "x" }
+            """,
+        )
+        assertTrue(!bad.accepted, "an Int and a Str are not one type")
+    }
+
+    @Test
     fun `callbacks called by one function perform its row between them`() {
         val j = agree(
             """

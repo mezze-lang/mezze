@@ -1015,7 +1015,9 @@ class Checker(internal val input: CoreInput) {
             }
             is ParsedLambdaParams.Typed -> p.fields.map { f ->
                 // `{ n: Int, flag }` — a parameter left untyped among typed ones is written as a variable of its own name: nothing is said of it.
-                val own = (f.type as? ParsedNamedType)?.name == "'" + f.name
+                // Unless another parameter writes that variable too: `{ a: 'a, b: 'a }` says both are one type.
+                val own = (f.type as? ParsedNamedType)?.name == "'" + f.name &&
+                    p.fields.none { g -> g !== f && g.type.anyDeep { (it as? ParsedNamedType)?.name == "'" + f.name } }
                 val t = if (own) expFields?.get(f.name) ?: s.fresh() else convert(f.type)
                 DParam(f.name, f.loc, t, t)
             }
