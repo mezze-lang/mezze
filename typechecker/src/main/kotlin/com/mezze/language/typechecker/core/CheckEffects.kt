@@ -147,7 +147,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
             for ((k, required) in bodyInstance.associatedTypes) {
                 val binding = assoc[k] ?: assoc[k.removePrefix("'")] ?: assoc["'$k"] ?: continue
                 if (binding is VarType) continue
-                s.unify(s.instantiate(binding, true, map), required)
+                meet(s.instantiate(binding, true, map), required) { Site(e.loc, com.mezze.language.typechecker.printing.ErrorMessageBuilder.HANDLER_BINDING_CONTEXT + "${h.performer.localName} $k") }
             }
         }
         val suspension = info.suspensionType
@@ -255,6 +255,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         if (scopeType != null && s.isUnbound(s.prune(scopeType))) scope[ScopedEffectConstants.SCOPE] = Checker.Local(s.fresh(), false)
         val declared = effect.operations.firstOrNull { it.name == op.name } ?: continue
         val lam = op.implementation as? ParsedLambda ?: throw Unsupported("a performer operation that is not a lambda")
+        diag?.operation(d, op)
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validate(lam.body, op.name, "impl '${d.performerName}'")
         val cache = HashMap<String, TypeVar>()
         val param0 = byName(TypeAnnotationConverter.convertWith(declared.paramType, config, cache), assoc)
@@ -281,7 +282,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         val draft = lambda(lam, env, FunctionType(param, ret))
         val fn = s.prune(draft.ty) as FunctionType
         s.recording = false
-        try { s.unify(fn.paramType, param); s.unify(fn.returnType, ret) } finally { s.recording = true }
+        try { s.unify(fn.paramType, param); meet(fn.returnType, ret) { Site(op.loc, null) } } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
         // The operation's own variable stays a variable here; when an implementation may make it a type is the current core's to say.

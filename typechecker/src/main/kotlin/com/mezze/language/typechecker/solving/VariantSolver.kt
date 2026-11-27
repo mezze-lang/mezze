@@ -261,9 +261,7 @@ internal class VariantSolver(
                 currentSubst, originalConstraint
             )
             else -> ConstraintSolver.ConstraintResult.Failure(
-                "Cannot use constructor '$constructorName' on non-variant type: ${prettyPrintType(variantType)}. " +
-                    "`Ctor { … }` matches a VARIANT constructor; a record destructures as `{ field, … }` " +
-                    "and a newtype opens as `Name.(inner)`.",
+                com.mezze.language.typechecker.printing.Faults.constructorOnNonVariant(constructorName, variantType),
                 code = ErrorCode.T0201_TYPE_MISMATCH,
             )
         }

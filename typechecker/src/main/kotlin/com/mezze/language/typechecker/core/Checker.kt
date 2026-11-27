@@ -381,6 +381,7 @@ class Checker(internal val input: CoreInput) {
             annotationVars = HashMap()
             enclosingFn = if (t.decl.value is ParsedLambda) t.name else null
             enclosingValue = t.decl.value
+            diag?.top = t
             currentAt = declAt[t.decl] ?: 0
             abilities.givens = emptyList()
             // A written constraint with no variable in it is asked at once: an impl answers it or the program is at fault.
@@ -844,7 +845,7 @@ class Checker(internal val input: CoreInput) {
             val wasTail = tail
             tail = false
             val c = infer(e.condition, env, PrimitiveTypes.BOOL_TYPE)
-            s.unify(c.ty, PrimitiveTypes.BOOL_TYPE)
+            if (diag?.notAVariant(BOOL_CTORS, c.ty, e.loc) != true) s.unify(c.ty, PrimitiveTypes.BOOL_TYPE)
             tail = wasTail
             val t = infer(e.thenBranch, env, expected)
             tail = wasTail
@@ -1871,10 +1872,11 @@ class Checker(internal val input: CoreInput) {
             }
             is ParsedConstructorPattern -> {
                 if (p.payload == null && (p.constructor == BuiltinTypes.TRUE || p.constructor == BuiltinTypes.FALSE)) {
-                    s.unify(ty, PrimitiveTypes.BOOL_TYPE); return
+                    if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, PrimitiveTypes.BOOL_TYPE)
+                    return
                 }
                 val (type, payload, has) = declaredVariant(p.constructor, p.payload != null, arms)
-                s.unify(ty, type)
+                if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, type)
                 val sub = p.payload
                 if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")
                 if (sub != null) pattern(sub, payload!!, bindings)
@@ -2042,3 +2044,5 @@ class Checker(internal val input: CoreInput) {
 }
 
 private val VERBOSE = System.getenv("MEZZE_CORE_VERBOSE") != null
+
+private val BOOL_CTORS = listOf(BuiltinTypes.TRUE, BuiltinTypes.FALSE)

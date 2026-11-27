@@ -75,7 +75,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         val draft = try { lambda(lam, empty, FunctionType(taken, expected.returnType)) } finally { s.level-- }
         val fn = s.prune(draft.ty) as FunctionType
         s.recording = false
-        try { s.unify(fn.paramType, taken); s.unify(fn.returnType, expected.returnType) } finally { s.recording = true }
+        try { s.unify(fn.paramType, taken); meet(fn.returnType, expected.returnType) { Site(op.loc, null) } } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
         val performs = row?.allEffectNames ?: emptySet()

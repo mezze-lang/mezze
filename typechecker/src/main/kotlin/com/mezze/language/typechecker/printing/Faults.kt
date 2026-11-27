@@ -53,6 +53,47 @@ internal object Faults {
         hints = listOf("use one variable in the impl's header if the two must agree"),
     )
 
+    /** A fault in an ability impl's operation [opName]: the current core solves the body alone and reports its first fault so. */
+    fun inAbilityOperation(ability: String, opName: String, message: String, opLoc: Loc?): TypeCheckError = TypeCheckError(
+        "Type error in ability '$ability' operation '$opName' implementation: $message",
+        opLoc,
+        code = ErrorCode.T0201_TYPE_MISMATCH,
+    )
+
+    /** A fault in performer [performer]'s operation [opName], at [loc]: its own code and hints kept. */
+    fun inPerformerOperation(performer: String, opName: String, message: String, loc: Loc?, code: ErrorCode, hints: List<String>): TypeCheckError = TypeCheckError(
+        "Type error in impl '$performer' operation '$opName': $message",
+        loc,
+        code = code,
+        hints = hints,
+    )
+
+    /** [binding]'s annotation writes [variable] where its body needs [fixed]: the body works for that type only. */
+    fun annotationVariableFixed(binding: String, variable: String, fixed: MezzeType, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Type annotation mismatch for '$binding': Annotation declares type variable '$variable' " +
+            "but implementation forces it to concrete type '${prettyPrintType(fixed)}'. " +
+            "The implementation must work for all types, not just specific ones.",
+        loc,
+        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+        hints = listOf(DiagnosticHints.ANNOTATION_VS_BODY),
+    )
+
+    /** [binding]'s annotation writes [first] and [second] where its body needs one type for both. */
+    fun annotationVariablesJoined(binding: String, first: String, second: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Type annotation mismatch for '$binding': Annotation declares distinct type " +
+            "variables '$first' and '$second', but the implementation forces them " +
+            "to be the same type. Each must remain independent.",
+        loc,
+        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+        hints = listOf("give the two positions the same variable in the annotation if they must match, or change the body so they stay independent"),
+    )
+
+    /** Constructor [constructor] used on [type], which is no variant. */
+    fun constructorOnNonVariant(constructor: String, type: MezzeType): String =
+        "Cannot use constructor '$constructor' on non-variant type: ${prettyPrintType(type)}. " +
+            "`Ctor { … }` matches a VARIANT constructor; a record destructures as `{ field, … }` " +
+            "and a newtype opens as `Name.(inner)`."
+
     fun duplicateField(entry: ParsedRecordEntry.Field): TypeCheckError = TypeCheckError(
         message = "Duplicate field '${entry.name}' in record literal. Each field may appear at most once.",
         loc = entry.loc,

@@ -135,14 +135,7 @@ internal class AnnotationValidator(
             } else {
                 val substitutedTypeVars = collectTypeVars(substituted)
                 if (substitutedTypeVars.isEmpty()) {
-                    throw TypeCheckError(
-                        "Type annotation mismatch for '$varName': Annotation declares type variable '${typeVar.name}' " +
-                        "but implementation forces it to concrete type '${prettyPrintType(substituted)}'. " +
-                        "The implementation must work for all types, not just specific ones.",
-                        sourceLoc,
-                        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                        hints = listOf(DiagnosticHints.ANNOTATION_VS_BODY),
-                    )
+                    throw com.mezze.language.typechecker.printing.Faults.annotationVariableFixed(varName, typeVar.name, substituted, sourceLoc)
                 }
             }
         }
@@ -170,14 +163,7 @@ internal class AnnotationValidator(
             val resolvedVar = resolved.variable
             for ((otherName, otherResolved) in nameToResolved) {
                 if (otherName != sourceName && otherResolved.id == resolvedVar.id) {
-                    throw TypeCheckError(
-                        "Type annotation mismatch for '$varName': Annotation declares distinct type " +
-                        "variables '$otherName' and '$sourceName', but the implementation forces them " +
-                        "to be the same type. Each must remain independent.",
-                        sourceLoc,
-                        code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-                        hints = listOf("give the two positions the same variable in the annotation if they must match, or change the body so they stay independent"),
-                    )
+                    throw com.mezze.language.typechecker.printing.Faults.annotationVariablesJoined(varName, otherName, sourceName, sourceLoc)
                 }
             }
             nameToResolved[sourceName] = resolvedVar

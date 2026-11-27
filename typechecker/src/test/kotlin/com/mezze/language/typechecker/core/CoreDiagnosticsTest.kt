@@ -533,4 +533,88 @@ class CoreDiagnosticsTest {
         assertEquals(true, new.outcome?.rejected, "the new core rejected the module itself")
         assertTrue(new.errors.first().code.name.startsWith("T0201"), "T0201: ${new.errors.map(::shown)}")
     }
+
+    @Test
+    fun `an annotation's variable the body makes a type`() = reportedByNew(
+        """
+        let f: { x: 'a } -> 'a = { x } -> 42
+        f { x = 3 }
+        """,
+        "T0210: Type annotation mismatch for 'f': Annotation declares type variable ''a' but implementation forces it to concrete type 'Int'",
+    )
+
+    @Test
+    fun `two of an annotation's variables the body makes one`() = reportedByNew(
+        """
+        let f: { a: 'a, b: 'b } -> 'a = { a, b } -> b
+        f { a = 1, b = 2 }
+        """,
+        "T0210: Type annotation mismatch for 'f': Annotation declares distinct type variables 'a' and 'b'",
+    )
+
+    @Test
+    fun `an ability impl's operation that returns the wrong type`() = reportedByNew(
+        """
+        ability Show for 'a where {
+          show: {it: 'a} -> Str
+        }
+
+        impl Show for Int where {
+          show = {it} -> it
+        }
+
+        let display = {value} -> value.show {}
+
+        display {value = 42}
+        """,
+        "T0201: Type error in ability 'Show' operation 'show' implementation: Type mismatch: expected Str, but got Int",
+    )
+
+    @Test
+    fun `a performer's operation that returns the wrong type`() = reportedByNew(
+        """
+        effect State having 'state where {
+            get: {} -> 'state <State>
+        }
+
+        impl State for BadCounter having 'state = Int where {
+            get = {} -> "not an int"
+        }
+        """,
+        "T0201: Type error in impl 'BadCounter' operation 'get': Type mismatch: expected Int, but got Str",
+    )
+
+    @Test
+    fun `a performer whose binding is not what the body it handles requires`() = reportedByNew(
+        """
+        effect Store having 'val where { get: {} -> 'val <Store> }
+        impl Store for IntStore having 'val = Int where { get = {} -> 1 }
+        impl Store for StrStore having 'val = Str where { get = {} -> "A STRING" }
+        pub let as_int: {} -> Int <Store> = {} -> Store.get {}
+        pub let bad: {} -> Int <*> = {} -> perform StrStore in as_int {}
+        pub let main = {} -> {}
+        """,
+        "T0201: Handler type mismatch: performer 'StrStore' binds `having 'val` to Str",
+    )
+
+    @Test
+    fun `a condition that is not a Bool`() = reportedByNew(
+        """
+        let fail5 = {x} -> if "not a bool" then Dog else Cat
+        """,
+        "V0704: Cannot use constructor 'True' on non-variant type: Str",
+    )
+
+    @Test
+    fun `a constructor pattern on a value that is no variant`() = reportedByNew(
+        """
+        let getValue: {x: Int} -> Int = {x} -> x * 2
+
+        let test = {x: Int} ->
+            match x is
+                _ if let Some {val = v} = getValue {x = 5} -> v
+                _ -> 0
+        """,
+        "V0704: Cannot use constructor 'Some' on non-variant type: Int",
+    )
 }

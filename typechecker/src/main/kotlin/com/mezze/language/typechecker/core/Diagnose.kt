@@ -92,6 +92,21 @@ internal class Diagnosis(private val c: Checker) {
     var partial: CoreOutput? = null
     private val expectedAt = HashMap<Loc, MezzeType>()
 
+    /**
+     * Constructors [ctors] asked of a value of type [ty] at [at]: when that is
+     * no variant, each is reported as the current core reports it, and the
+     * value is not made one.
+     */
+    fun notAVariant(ctors: List<String>, ty: MezzeType, at: Loc?): Boolean {
+        val t = shown(ty)
+        if (t is VarType || t is VariantType || t is TypeApplication || t is EffectRow || t.holdsTypeVar()) return false
+        family("constructor")
+        for (k in ctors) solving += Entry(group, 0, seq++, classifyFault(SolveFault(
+            com.mezze.language.typechecker.printing.Faults.constructorOnNonVariant(k, t), at, ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
+        )))
+        return true
+    }
+
     /** A block's statement is done: the current core settles what its impls gave there, so a later mismatch is that place's own. */
     fun settle() { given.clear() }
 
@@ -169,15 +184,60 @@ internal class Diagnosis(private val c: Checker) {
 
     fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError) {
         fixed(x)?.let { throw it }
+        skolem(x)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
         // What about the two types differs is said by comparing them as they are written out.
         val failure = explain(left, right, c.registry) as? UnificationResult.Failure
         if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none, at ${site.loc?.startLine}:${site.loc?.startCol} (${site.context})"); return }
-        family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
         val message = ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
-        solving += Entry(group, 0, seq++, classifyFault(SolveFault(message, site.loc, failure.code, left = left, right = right, errorContext = site.errorContext)))
+        val fault = classifyFault(SolveFault(message, site.loc, failure.code, left = left, right = right, errorContext = site.errorContext))
+        // The current core solves an operation's body alone and reports its first fault as the operation's.
+        inOperation(fault, site.loc)?.let { throw it }
+        family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
+        solving += Entry(group, 0, seq++, fault)
+    }
+
+    /** A fault in an impl's or a performer's operation, worded as the current core words it: as that operation's. */
+    private fun inOperation(fault: TypeChecker.TypeCheckError, at: Loc?): com.mezze.language.typechecker.TypeCheckError? {
+        if (inLets) return null
+        val o = op
+        if (impl != null && o != null) return com.mezze.language.typechecker.printing.Faults.inAbilityOperation(ability, o.name, fault.message, o.loc)
+        val p = performerOp ?: return null
+        return com.mezze.language.typechecker.printing.Faults.inPerformerOperation(performerName, p.name, fault.message, at ?: p.implementation.loc, fault.code, fault.hints)
+    }
+
+    /** The top-level binding being typed. */
+    var top: Top? = null
+
+    /**
+     * A variable the declaration's annotation writes met a type, or another of
+     * its variables, in the body: the annotation promises more than the body
+     * does. The current core finds it by looking once the body is solved.
+     */
+    private fun skolem(x: TypeError): com.mezze.language.typechecker.TypeCheckError? {
+        if (x.kind != "mismatch" || !inLets || impl != null) return null
+        val t = top ?: return null
+        if (!t.annotated) return null
+        val written = LinkedHashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(t.type, it) }
+        val constrained = HashSet<TypeVar>()
+        for (k in (t.type as? FunctionType)?.abilityConstraints.orEmpty()) for (a in k.typeArgs) com.mezze.language.ast.collectTypeVariables(a, constrained)
+        fun own(m: MezzeType?): TypeVar? = (m as? VarType)?.variable?.takeIf { it.id >= 0 && it in written }
+        val l = own(x.left)
+        val r = own(x.right)
+        val name = t.decl.variableName
+        val at = t.decl.value.loc
+        if (l != null && r != null) {
+            if (l.name.removePrefix("'") == r.name.removePrefix("'")) return null
+            val (first, second) = if (written.indexOf(l) <= written.indexOf(r)) l to r else r to l
+            return com.mezze.language.typechecker.printing.Faults.annotationVariablesJoined(name, first.name.removePrefix("'"), second.name.removePrefix("'"), at)
+        }
+        val v = l ?: r ?: return null
+        if (v in constrained) return null
+        val other = shown((if (l != null) x.right else x.left) ?: return null)
+        if (other.holdsTypeVar()) return null
+        return com.mezze.language.typechecker.printing.Faults.annotationVariableFixed(name, v.name, other, at)
     }
 
     // ---- abilities --------------------------------------------------------------
@@ -346,9 +406,14 @@ internal class Diagnosis(private val c: Checker) {
     private var impl: ParsedImplAbilityDecl? = null
     private var op: ParsedImplOp? = null
     private var ability = ""
+    private var performerOp: ParsedPerformerOp? = null
+    private var performerName = ""
 
     /** An ability impl's operation is about to be typed. */
     fun operation(d: ParsedImplAbilityDecl, o: ParsedImplOp, abilityName: String) { impl = d; op = o; ability = abilityName }
+
+    /** A performer's operation is about to be typed. */
+    fun operation(d: ParsedPerformerDecl, o: ParsedPerformerOp) { performerOp = o; performerName = d.performerName }
 
     /**
      * An impl's own variable met a type, or another of its variables, while one
@@ -415,6 +480,9 @@ internal class Diagnosis(private val c: Checker) {
         group++
         inLets = members.all { it is ParsedLetDecl }
         impl = null
+        op = null
+        performerOp = null
+        top = null
         val level = s.level
         val opened = c.abilities.open.size
         val solved = solving.size
@@ -450,6 +518,7 @@ internal class Diagnosis(private val c: Checker) {
     /** A fault that ended a declaration's typing: worded by its raise site, where that knows how. */
     private fun raised(x: TypeError, decl: ParsedDecl?) {
         fixed(x)?.let { thrown(it, decl); return }
+        skolem(x)?.let { thrown(it, decl); return }
         val worded = x.worded
         if (worded == null || !inLets) { unworded("${x.kind} at ${(x.node as? ParsedExpr)?.loc?.let { "${it.startLine}:${it.startCol}" }}"); return }
         thrown(worded(), decl)
