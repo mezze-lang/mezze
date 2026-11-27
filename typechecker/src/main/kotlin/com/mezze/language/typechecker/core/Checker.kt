@@ -1713,7 +1713,8 @@ class Checker(internal val input: CoreInput) {
         // Nothing in a declaration with no parameters differs from one use to the next: it is converted and opened once, not once per constructor met.
         val known = if (decl.typeParams.isNotEmpty()) null else plain[decl] ?: run {
             val written = TypeAnnotationConverter.convertWith(ParsedNamedType(decl.name, decl.loc), config, HashMap())
-            if (!written.isGround) return@run null
+            // A declaration that writes a row is opened per use: its rows are each use's own.
+            if (!written.isGround || s.declared(written) !== written) return@run null
             val app = TypeApplication(decl.name, emptyList(), com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
             val body = s.expand(app) as? VariantType ?: throw Unsupported("a variant that does not expand")
             val data = (decl.definition as? ParsedVariantDef)?.let { def -> HashMap<String, ParsedTypeAnnotation?>().also { m -> for (c in def.constructors) m.putIfAbsent(c.name, c.dataType) } }
@@ -1724,7 +1725,7 @@ class Checker(internal val input: CoreInput) {
             if (known.payloads.containsKey(constructor)) return known.payloads[constructor].let { Triple(known.type, it, it != null) }
             val data = known.data?.get(constructor)
             val own = HashMap<String, TypeVar>()
-            val payload = if (data == null) known.body.constructors[constructor] else folded(TypeAnnotationConverter.convertWith(data, config, own), known.app.identity, decl.name)
+            val payload = if (data == null) known.body.constructors[constructor] else s.declared(folded(TypeAnnotationConverter.convertWith(data, config, own), known.app.identity, decl.name))
             // A payload that writes a variable the declaration does not take has that variable anew at each use.
             if (own.isEmpty()) known.payloads[constructor] = payload
             return Triple(known.type, payload, payload != null)
@@ -1736,13 +1737,13 @@ class Checker(internal val input: CoreInput) {
             val use = arms?.get(decl) ?: run {
                 val fresh = HashMap<TypeVar, MezzeType>()
                 for (v in template.vars.values) fresh[v] = s.fresh()
-                Instance(com.mezze.language.typechecker.types.substituteTypeVars(template.written, fresh), fresh,
+                Instance(s.declared(com.mezze.language.typechecker.types.substituteTypeVars(template.written, fresh)), fresh,
                     com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity)).also { arms?.put(decl, it) }
             }
             val data = template.data[constructor] ?: return Triple(use.type, null, false)
             // A variable the payload writes that the declaration does not take is that use's own.
             val payload = com.mezze.language.typechecker.types.substituteTypeVars(
-                folded(TypeAnnotationConverter.convertWith(data, config, HashMap(template.vars)), use.identity, decl.name), use.fresh)
+                s.declared(folded(TypeAnnotationConverter.convertWith(data, config, HashMap(template.vars)), use.identity, decl.name)), use.fresh)
             return Triple(use.type, payload, true)
         }
         val named: ParsedTypeAnnotation = if (decl.typeParams.isEmpty()) ParsedNamedType(decl.name, decl.loc)
@@ -1751,7 +1752,7 @@ class Checker(internal val input: CoreInput) {
         val written = TypeAnnotationConverter.convertWith(named, config, vars)
         val fresh = HashMap<TypeVar, MezzeType>()
         for (v in vars.values) fresh[v] = s.fresh()
-        val type = if (fresh.isEmpty()) written else com.mezze.language.typechecker.types.substituteTypeVars(written, fresh)
+        val type = s.declared(if (fresh.isEmpty()) written else com.mezze.language.typechecker.types.substituteTypeVars(written, fresh))
         // The payload as the declaration writes it: a type it names stays a name.
         val app = TypeApplication(decl.name, decl.typeParams.map { p -> vars[p]?.let { fresh[it] } ?: throw Unsupported("a variant whose parameters the converter renames") },
             com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
@@ -1760,7 +1761,7 @@ class Checker(internal val input: CoreInput) {
         // The payload as its annotation converts: the types it names opened once, as the current core's generator has them.
         val data = (decl.definition as? ParsedVariantDef)?.constructors?.firstOrNull { it.name == constructor }?.dataType
         val payload = if (data == null) body.constructors[constructor]
-            else folded(TypeAnnotationConverter.convertWith(data, config, vars), app.identity, decl.name)
+            else s.declared(folded(TypeAnnotationConverter.convertWith(data, config, vars), app.identity, decl.name))
                 .let { if (fresh.isEmpty()) it else com.mezze.language.typechecker.types.substituteTypeVars(it, fresh) }
         return Triple(type, payload, payload != null)
     }

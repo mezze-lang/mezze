@@ -489,6 +489,10 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
 
     private fun sameRow(a: RowVar?, b: RowVar?): Boolean {
         if (a == null || b == null) return a == b
+        // Equivalence: a row a declaration writes, in one use of it. The current core gives the constructor's payload
+        // and the type it meets each its own written row and binds one to the other; the new core makes them one row.
+        // Which of the two equal rows is written is not compared.
+        if (inDeclared > 0 && a.name.startsWith("userOpen_row") && b.name.startsWith("userOpen_row")) return true
         val x = rowsOld.getOrPut(a.name) { b.name }
         val y = rowsNew.getOrPut(b.name) { a.name }
         return x == b.name && y == a.name
@@ -540,7 +544,21 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
     private fun nothing(r: MezzeType?): MezzeType? =
         if (r is MezzeType.EffectRow && r.effects.isEmpty() && r.effectInstances.isEmpty() && r.rowVar == null && !r.performed && r.caughtByAncestor.isEmpty() && !r.declaredOnCallback) null else r
 
-    private fun sameType(a: MezzeType, b: MezzeType): Boolean = when (a) {
+    /**
+     * Inside a declared record or variant: a row the declaration writes is each use's own in the new core, met by
+     * whatever the use meets; whether that row is marked as written on a callback is the declaration's, not the use's.
+     */
+    private var inDeclared = 0
+
+    private fun declaredBody(a: MezzeType, b: MezzeType, body: () -> Boolean): Boolean {
+        val d = (a as? MezzeType.VariantType)?.identity is TypeIdentity.Declared || (a as? MezzeType.RecordType)?.identity is TypeIdentity.Declared
+        if (d) inDeclared++
+        try { return body() } finally { if (d) inDeclared-- }
+    }
+
+    private fun sameType(a: MezzeType, b: MezzeType): Boolean = declaredBody(a, b) { sameType0(a, b) }
+
+    private fun sameType0(a: MezzeType, b: MezzeType): Boolean = when (a) {
         MezzeType.IntType, MezzeType.FloatType, MezzeType.StringType,
         MezzeType.FracType, MezzeType.CharType, MezzeType.BytesType -> a === b
         is MezzeType.VarType -> b is MezzeType.VarType && sameVar(a.variable, b.variable)
@@ -567,7 +585,7 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
             } } }
         is MezzeType.EffectRow -> b is MezzeType.EffectRow && a.effects == b.effects && a.effectHashes == b.effectHashes &&
             a.performed == b.performed && a.caughtByAncestor == b.caughtByAncestor &&
-            a.declaredOnCallback == b.declaredOnCallback && sameRow(a.rowVar, b.rowVar) &&
+            (a.declaredOnCallback == b.declaredOnCallback || inDeclared > 0) && sameRow(a.rowVar, b.rowVar) &&
             a.effectInstances.size == b.effectInstances.size &&
             a.effectInstances.sortedBy { it.name }.zip(b.effectInstances.sortedBy { it.name }).all { (x, y) ->
                 x.name == y.name && sameMap(x.associatedTypes, y.associatedTypes)

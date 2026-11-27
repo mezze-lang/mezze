@@ -475,6 +475,58 @@ class Store(private val registry: DeclarationRegistry) {
         is TypeExpansionResult.Variant -> r.variantType
         is TypeExpansionResult.Newtype -> throw Unsupported("a newtype met by its name")
         TypeExpansionResult.NotFound -> expandTypeApplicationToVariant(app, registry)
+    }?.let { declared(it, app.args) }
+
+    /**
+     * What a declaration writes `<...>` (or `...`) for, in one use of it: a row of that use's own, open to what the use
+     * meets. Each conversion of a declaration names its written rows afresh, so two uses — or the constructor's payload
+     * and the type it builds — would otherwise be two rigid rows that never meet. Rows the arguments [args] bring are the
+     * use's and stay as they are.
+     */
+    fun declared(t: MezzeType, args: List<MezzeType> = emptyList()): MezzeType {
+        val keep = HashSet<String>()
+        for (a in args) rowNames(a, keep)
+        return freshRows(t, keep, HashMap())
+    }
+
+    private fun rowNames(t: MezzeType, into: HashSet<String>) {
+        when (t) {
+            is RecordType -> { t.rowVar?.let { into += it.name }; for (x in t.fields.values) rowNames(x, into); for (x in t.typeArgs) rowNames(x, into) }
+            is VariantType -> { t.rowVar?.let { into += it.name }; for (x in t.constructors.values) if (x != null) rowNames(x, into); for (x in t.typeArgs) rowNames(x, into) }
+            is FunctionType -> { rowNames(t.paramType, into); rowNames(t.returnType, into); t.effects?.rowVar?.let { into += it.name } }
+            is EffectRow -> t.rowVar?.let { into += it.name }
+            is TypeApplication -> for (x in t.args) rowNames(x, into)
+            is NewtypeType -> rowNames(t.wrappedType, into)
+            else -> Unit
+        }
+    }
+
+    private fun freshRows(t: MezzeType, keep: Set<String>, map: HashMap<String, RowVar>): MezzeType {
+        fun row(r: RowVar?, kind: Byte): RowVar? = if (r == null || isMeta(r) || r.name in keep) r else map.getOrPut(r.name) { freshRow(kind) }
+        return when (t) {
+            is RecordType -> {
+                val r = row(t.rowVar, RECORD)
+                val f = t.fields.mapValues { freshRows(it.value, keep, map) }
+                if (r === t.rowVar && f.all { (k, v) -> v === t.fields[k] }) t else t.copy(fields = LinkedHashMap(f), rowVar = r)
+            }
+            is VariantType -> {
+                val r = row(t.rowVar, VARIANT)
+                val c = LinkedHashMap<String, MezzeType?>()
+                for ((k, v) in t.constructors) c[k] = v?.let { freshRows(it, keep, map) }
+                if (r === t.rowVar && c.all { (k, v) -> v === t.constructors[k] }) t else t.copy(constructors = c, rowVar = r)
+            }
+            is FunctionType -> {
+                val p = freshRows(t.paramType, keep, map)
+                val ret = freshRows(t.returnType, keep, map)
+                val e = t.effects?.let { it.copy(rowVar = row(it.rowVar, EFFECT)) }
+                if (p === t.paramType && ret === t.returnType && e?.rowVar == t.effects?.rowVar) t else t.copy(paramType = p, returnType = ret, effects = e)
+            }
+            is TypeApplication -> {
+                val a = t.args.map { freshRows(it, keep, map) }
+                if (a.indices.all { a[it] === t.args[it] }) t else t.copy(args = a)
+            }
+            else -> t
+        }
     }
 
     private fun unifyRecords(a0: RecordType, b0: RecordType) {

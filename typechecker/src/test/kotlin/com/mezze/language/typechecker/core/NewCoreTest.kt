@@ -881,6 +881,19 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a declaration's written row is each use's own`() {
+        val code = """
+            type Waits = | OnFs { fs: [{} -> Bool <...>] }, Never |
+            let take: { w: Waits } -> Int = { w } -> match w is
+              OnFs { fs = _ } -> 1
+              Never -> 0
+            let main = {} -> take { w = OnFs { fs = [{} -> True] } }
+        """
+        assertEquals("{} -> Int", printed(code, "main"))
+        same(code)
+    }
+
+    @Test
     fun `a list built from Cons and Nil is a List`() {
         val code = """
             let xs = Cons { head = 1, tail = Cons { head = 2, tail = Nil } }
