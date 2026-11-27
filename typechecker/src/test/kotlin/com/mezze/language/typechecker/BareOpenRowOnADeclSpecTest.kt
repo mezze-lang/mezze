@@ -102,6 +102,18 @@ class BareOpenRowOnADeclSpecTest : VariantSpecBase() {
         )
     }
 
+    @Test fun `a bare open row on a decl whose body performs nothing is refused too`() {
+        rejects(
+            """
+            pub let q: {} -> Bool <...> = {} -> True
+            $MAIN
+            """.trimIndent(),
+            "T0210",
+            "Nothing to carry from is the rule, whatever the body performs: the row means " +
+                "`<>` here, and writing `<...>` for it says the function may perform anything.",
+        )
+    }
+
     @Test fun `a pure caller of such a function is stopped at the declaration`() {
         rejects(
             """

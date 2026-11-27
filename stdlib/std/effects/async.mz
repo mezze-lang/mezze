@@ -114,7 +114,7 @@ pub let wait_on: { on: 'o, test: {} -> Bool <...> } -> ({} -> Bool <...>) = { on
   __native_wait_on { on = on, test = test }
 
 ## The runtime's `{} -> True`, fetched once when this module loads (not per yield).
-let ready_pred: {} -> Bool <...> = __native_ready_predicate {}
+let ready_pred: {} -> Bool = __native_ready_predicate {}
 pub let yield_now: {} -> {} <Async> = {} -> Async.park { predicate = ready_pred }
 
 ## Suspend until predicate returns True.

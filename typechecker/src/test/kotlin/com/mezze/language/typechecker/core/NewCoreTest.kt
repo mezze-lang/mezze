@@ -387,6 +387,25 @@ class NewCoreTest {
     private fun fallback(code: String): String? = outcomes(CoreSwitch.Mode.NEW, code).last().fallback
 
     @Test
+    fun `the new core refuses a bare open row with nothing to carry from itself`() {
+        val last = outcomes(CoreSwitch.Mode.NEW, "pub let q: {} -> Bool <...> = {} -> True").last()
+        assertEquals(null, last.fallback, "the module is the new core's")
+        assertTrue(last.rejected, "and it rejects it")
+    }
+
+    @Test
+    fun `an impl reaching a module along two imports is one impl`() {
+        // `Arbitrary` imported here and by `std::effects::exception`: the generated `impl Arbitrary for Bool` arrives twice.
+        val seen = outcomes(CoreSwitch.Mode.NEW, """
+            use std::abilities::arbitrary::{ Arbitrary }
+            use std::effects::exception::{ Exception }
+            pub type Coin = | Heads, Tails { lucky: Bool } |
+        """)
+        // Imports a run before this one left unchecked are checked here too: what matters is that none of them, nor the module, finds two impls.
+        assertTrue(seen.none { it.fallback == "an ability use several impls match" }, "the derived Arbitrary instance's use of Bool resolves: ${seen.map { it.fallback }}")
+    }
+
+    @Test
     fun `a let that takes a record apart, and a statement whose value is dropped`() = same(
         """
         let pair = { n: Int } -> { a = n, b = "x" }

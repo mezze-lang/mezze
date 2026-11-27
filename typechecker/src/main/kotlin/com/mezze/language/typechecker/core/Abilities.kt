@@ -146,6 +146,8 @@ class Abilities(
 
     fun impls(a: AbilityDef): List<ImplDef> = implsOf.getOrPut(a) {
         context.getAbilityImpls(a.name)
+            // One impl reaching the module along two imports is one impl.
+            .distinctBy { it.contentHash }
             .filter { info ->
                 // By the ability's identity wherever the impl records one; an impl that records none is known by name only.
                 val of = info.abilityDeclHash ?: implAbility[info.contentHash]

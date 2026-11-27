@@ -405,7 +405,15 @@ class Checker(internal val input: CoreInput) {
             ambient = null
             t.loads = loaded(outside)
             if (t.annotated) diag?.annotation(t.decl, t.type, draft.ty)
-            if (t.annotated) trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, com.mezze.language.typechecker.types.bodyContainsNativeCall(t.decl.value)) }
+            if (t.annotated) {
+                val written = t.type
+                val native = com.mezze.language.typechecker.types.bodyContainsNativeCall(t.decl.value)
+                trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, native) }
+                // A bare `<...>` with nothing to carry from would drop what the body performs.
+                if (!native) com.mezze.language.typechecker.validation.AnnotationAsWritten(registry)
+                    .nothingToCarryFrom(written, s.resolve(draft.ty), t.name, t.decl.value.loc)
+                    ?.let { e -> throw TypeError("nothing-to-carry", e.message ?: "").worded { e } }
+            }
             else t.type = settle(t.self!!, draft.ty)
             if (!t.decl.isSimpleBinding) {
                 // The record taken apart: each name its pattern binds is that field of it.
