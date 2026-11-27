@@ -523,13 +523,17 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a module's own match whose arms differ in type is refused, as in a let`() = reportedByNew(
-        """
-        let o = Some { val = 1 }
-        match o is
-          Some { val = n } -> n
-          None -> "none"
-        """,
-        "T0201",
-    )
+    fun `a module's own match whose arms differ in type is refused, as in a let`() {
+        // Same rules throughout: the new core refuses it as it refuses the same match in a `let`.
+        // The current core still lets it pass there (its top-level solve keeps only some faults).
+        val new = check(CoreSwitch.Mode.NEW, """
+            let o = Some { val = 1 }
+            match o is
+              Some { val = n } -> n
+              None -> "none"
+        """)
+        assertNull(new.outcome?.fallback, "the module does not fall back")
+        assertEquals(true, new.outcome?.rejected, "the new core rejected the module itself")
+        assertTrue(new.errors.first().code.name.startsWith("T0201"), "T0201: ${new.errors.map(::shown)}")
+    }
 }

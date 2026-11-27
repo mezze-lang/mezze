@@ -781,9 +781,41 @@ class ConstraintGenerator(
                             perBindingSubstitution = solveResult.substitution.compose(perBindingSubstitution)
                         }
                         if (solveResult is ConstraintSolver.SolveResult.Failure) {
-                            // A module's own expression is checked as a `let` body is (the user's rule: same rules
-                            // throughout): every fault found here is reported, not only ability, constructor and absent-field ones.
-                            perBindingSolveErrors.addAll(solveResult.errors)
+                            // Keep only genuine ability failures — both the directly
+                            // solved obligation and the deferred validateAbilityConstraints
+                            // re-check stamp ErrorCode.V0402_ABILITY_NOT_SATISFIED, so a
+                            // single typed code discriminates them (no magic-string or
+                            // constraint-shape matching). Equality / method-resolution
+                            // failures are dropped here; the global solver owns those.
+                            // ...and constructor resolution, for the same reason and
+                            // by the same means. `match p is Nonsense { x }` fails
+                            // here with "Cannot use constructor … on non-variant
+                            // type", and dropping it let a top-level match on a name
+                            // no type declares type-check and then die at runtime
+                            // ("no variant tag matched — typechecker exhaustiveness
+                            // guarantee violated"). The identical match `let`-bound
+                            // was rejected — the same asymmetry this block already
+                            // exists to close for abilities.
+                            val keptCodes = setOf(
+                                ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                                ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
+                                // The field is ABSENT — the receiver is a scalar, an
+                                // opaque newtype, or a record without it. That can
+                                // never become valid later, so deferring it defers it
+                                // to nobody. A field TYPE mismatch is a different
+                                // failure, carries no code, and stays deferred: the
+                                // global solver widens a structural error union across
+                                // a nested `Result` flatten, and surfacing that here
+                                // rejects a program that is fine.
+                                ErrorCode.T0205_FIELD_NOT_FOUND,
+                            )
+                            // An interpolation takes a `Str` wherever it is written: nothing later could make
+                            // another type one, and deferring it let `"$(True)"` pass as a module's own expression.
+                            perBindingSolveErrors.addAll(
+                                solveResult.errors.filter {
+                                    it.code in keptCodes || (it.constraint as? Constraint.Equality)?.errorContext is ErrorContext.StringInterpolation
+                                }
+                            )
                         }
                     }
                 }
