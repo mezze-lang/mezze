@@ -271,17 +271,29 @@ internal class Diagnosis(private val c: Checker) {
      * current core finds it when its solving is done.
      */
     private fun unmetNew(asked: Obligation): SolveFault? {
+        val faults = AbilityFaults(c.registry) { abilityImplsFor(c.context, c.registry, it) }
+        fun theirs(o: Obligation): Boolean {
+            val hash = o.ability.hash ?: c.registry.resolveAbilityHash(o.ability.name)
+            // The current core derives a codec's impls for the shapes asked of it; what it makes of this one is its own to say.
+            return com.mezze.language.typechecker.WellKnownHashConstants.isInspect(hash) ||
+                com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(hash)
+        }
+        if (theirs(asked)) return null
+        // An impl whose written target the current core matches to these types — through an alias, a renamed
+        // import, a record a declared type spells — is one this core does not find yet: the verdict is the current core's.
+        if (faults.abilityImplExistsForType(asked.ability.name, asked.args.map { closeOpenRecords(shown(it)) })) return null
+        // An impl for a type this module cannot name — imported under another name, or not at all — is matched by
+        // the current core through the type's identity, which this core's impl index does not reach yet: for an
+        // argument that is a declared type or a shape one may spell, the verdict is the current core's.
+        val declared = asked.args.any { when (val t = s.resolve(it)) { is RecordType, is VariantType, is NewtypeType -> true; is TypeApplication -> t.constructor != "Seq"; else -> false } }
+        if (declared && abilityImplsFor(c.context, c.registry, asked.ability.name).any { info -> info.targetTypeAnnotations.orEmpty().any(::unnamed) }) return null
         // What an impl requires of its arguments is reported as the use that chose the impl.
         var o = asked
         while (true) o = o.parent ?: break
+        if (theirs(o)) return null
         val args = o.args.map { shown(it) }
         if (args.none { it is FunctionType } && args.any { it.holdsTypeVar() }) return null
         val name = o.ability.name
-        val hash = o.ability.hash ?: c.registry.resolveAbilityHash(name)
-        if (com.mezze.language.typechecker.WellKnownHashConstants.isInspect(hash)) return null
-        // The current core derives a codec's impls for the shapes asked of it; what it makes of this one is its own to say.
-        if (com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(hash)) return null
-        val faults = AbilityFaults(c.registry) { abilityImplsFor(c.context, c.registry, it) }
         val fault = if (args.all(::isConcreteType) || functionOperandHasNoImpl(c.context, c.registry, name, args, o.ability.hash)) {
             val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)
             // A constraint written with types for arguments is asked before solving starts: V0408 there.
@@ -297,6 +309,17 @@ internal class Diagnosis(private val c: Checker) {
                 left = IntType, right = IntType)
         }
         return fault
+    }
+
+    /** A written target whose head is a type name this module's declarations do not hold. */
+    private fun unnamed(a: ParsedTypeAnnotation): Boolean {
+        val head = when (a) {
+            is ParsedNamedType -> a.name
+            is ParsedTypeApp -> a.constructor
+            else -> return false
+        }
+        if (head.startsWith("'") || head in com.mezze.language.ast.PrimitiveTypes.allNames) return false
+        return c.registry.lookupType(head) == null && c.input.imports?.importedTypes?.containsKey(head) != true
     }
 
     /** The group an unmet use was last reported in: the current core reports the first of a declaration's only. */
