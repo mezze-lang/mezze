@@ -188,6 +188,7 @@ class PromiseMethodsTest {
     @Test
     fun `cancelling map_ok's promise cancels the task waiting on the upstream`() {
         // The upstream settles only after the cancel: a task still waiting on it would run `f` then.
+        // The pause lets the task reach its await first: cancelling a task not yet started is a race of its own.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, map_ok, cancel, park_until, CancelReason }
             use std::effects::async::atom::{ atom, reset, deref }
@@ -201,6 +202,7 @@ class PromiseMethodsTest {
               let q = map_ok { p = p, f = { val } -> do
                 reset { atom = ran, val = 1 }
                 val }
+              park_until { predicate = {} -> False, ms = 100 }
               cancel { p = q, reason = CancelLostRace }
               reset { atom = go, val = 1 }
               let late = park_until { predicate = {} -> deref { atom = ran } == 1, ms = 300 }

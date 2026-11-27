@@ -489,10 +489,6 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
 
     private fun sameRow(a: RowVar?, b: RowVar?): Boolean {
         if (a == null || b == null) return a == b
-        // Equivalence: a row a declaration writes, in one use of it. The current core gives the constructor's payload
-        // and the type it meets each its own written row and binds one to the other; the new core makes them one row.
-        // Which of the two equal rows is written is not compared.
-        if (inDeclared > 0 && a.name.startsWith("userOpen_row") && b.name.startsWith("userOpen_row")) return true
         val x = rowsOld.getOrPut(a.name) { b.name }
         val y = rowsNew.getOrPut(b.name) { a.name }
         return x == b.name && y == a.name
@@ -585,7 +581,10 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
             } } }
         is MezzeType.EffectRow -> b is MezzeType.EffectRow && a.effects == b.effects && a.effectHashes == b.effectHashes &&
             a.performed == b.performed && a.caughtByAncestor == b.caughtByAncestor &&
-            (a.declaredOnCallback == b.declaredOnCallback || inDeclared > 0) && sameRow(a.rowVar, b.rowVar) &&
+            (a.declaredOnCallback == b.declaredOnCallback || inDeclared > 0) &&
+            // Equivalence: a row a declaration writes on a function it holds, in one use of it. The current core gives the
+            // constructor's payload and the type it meets each their own written row; the new core makes them one row.
+            (sameRow(a.rowVar, b.rowVar) || (inDeclared > 0 && a.rowVar?.name?.startsWith("userOpen_row") == true && b.rowVar?.name?.startsWith("userOpen_row") == true)) &&
             a.effectInstances.size == b.effectInstances.size &&
             a.effectInstances.sortedBy { it.name }.zip(b.effectInstances.sortedBy { it.name }).all { (x, y) ->
                 x.name == y.name && sameMap(x.associatedTypes, y.associatedTypes)

@@ -478,10 +478,10 @@ class Store(private val registry: DeclarationRegistry) {
     }?.let { declared(it, app.args) }
 
     /**
-     * What a declaration writes `<...>` (or `...`) for, in one use of it: a row of that use's own, open to what the use
+     * What a declaration writes `<...>` for on a function it holds, in one use of it: a row of that use's own, open to what the use
      * meets. Each conversion of a declaration names its written rows afresh, so two uses — or the constructor's payload
      * and the type it builds — would otherwise be two rigid rows that never meet. Rows the arguments [args] bring are the
-     * use's and stay as they are.
+     * use's and stay as they are. A declared record's or variant's own `...` is the type's openness, and stays the declaration's.
      */
     fun declared(t: MezzeType, args: List<MezzeType> = emptyList()): MezzeType {
         val keep = HashSet<String>()
@@ -505,12 +505,12 @@ class Store(private val registry: DeclarationRegistry) {
         fun row(r: RowVar?, kind: Byte): RowVar? = if (r == null || isMeta(r) || r.name in keep) r else map.getOrPut(r.name) { freshRow(kind) }
         return when (t) {
             is RecordType -> {
-                val r = row(t.rowVar, RECORD)
+                val r = t.rowVar
                 val f = t.fields.mapValues { freshRows(it.value, keep, map) }
                 if (r === t.rowVar && f.all { (k, v) -> v === t.fields[k] }) t else t.copy(fields = LinkedHashMap(f), rowVar = r)
             }
             is VariantType -> {
-                val r = row(t.rowVar, VARIANT)
+                val r = t.rowVar
                 val c = LinkedHashMap<String, MezzeType?>()
                 for ((k, v) in t.constructors) c[k] = v?.let { freshRows(it, keep, map) }
                 if (r === t.rowVar && c.all { (k, v) -> v === t.constructors[k] }) t else t.copy(constructors = c, rowVar = r)
