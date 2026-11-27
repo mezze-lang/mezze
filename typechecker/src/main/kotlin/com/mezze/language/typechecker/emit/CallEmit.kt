@@ -20,7 +20,7 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.util.receiverTypeName
 import com.mezze.language.ast.hashing.HashTags
-import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
 
 /*
  * Call emission, moved out of TypedAstBuilder.

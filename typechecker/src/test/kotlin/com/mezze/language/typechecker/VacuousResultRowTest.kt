@@ -2,7 +2,7 @@ package com.mezze.language.typechecker
 
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.RowVar
-import com.mezze.language.ast.solving.pruneVacuousResultRow
+import com.mezze.language.typechecker.types.pruneVacuousResultRow
 import com.mezze.language.parser.MezzeParser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach

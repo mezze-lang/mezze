@@ -51,6 +51,12 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** It has waited so at least once. */
     var waited = false
     var site: com.mezze.language.parsedast.Loc? = null
+
+    /** The use whose impl asked for this one: what a fault in it is reported as. */
+    var parent: Obligation? = null
+
+    /** Asked by a constraint a signature writes with every argument a type: the current core checks it where it is written. */
+    var written = false
 }
 
 class Abilities(
@@ -156,20 +162,22 @@ class Abilities(
     }
 
     /** A new obligation, tried at once. */
-    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>): Obligation {
+    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, written: Boolean = false, parent: Obligation? = null): Obligation {
         val full = if (assoc.size == a.assoc.size) assoc else LinkedHashMap(assoc).also { m -> for ((n, _) in a.assoc) m.getOrPut(n) { s.fresh() } }
         val o = Obligation(a, args, full)
         o.site = site
+        o.written = written
+        o.parent = parent
         open += o
         attempt(o)
         return o
     }
 
     /** A scheme's constraint, its variables already those of the use: the obligation it brings. */
-    fun require(c: FunctionAbilityConstraint): Obligation {
+    fun require(c: FunctionAbilityConstraint, written: Boolean = false): Obligation {
         val a = named(c.abilityName, c.abilityHash) ?: throw Unsupported("a constraint on an ability not in scope")
         if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
-        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) })
+        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written)
     }
 
     /** Set by a diagnosis. [decided]: an impl gives an associated type — the diagnosis makes it so, and remembers where the type came from. */
@@ -269,7 +277,8 @@ class Abilities(
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
-            if (unmet?.invoke(o) == true) { done(o); return }
+            val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
+            if (u(o)) { done(o); return }
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         if (matches != 1) throw Unsupported("an ability use several impls match")
@@ -279,7 +288,7 @@ class Abilities(
         fun inst(t: MezzeType): MezzeType = substituteTypeVars(t, map.also { m -> freeVars(t) { v -> m.getOrPut(v) { s.fresh() } } })
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
         for ((k, v) in o.assoc) impl.assoc[k]?.let { val t = inst(it); val d = decided; if (d == null) s.unify(v, t) else d(o, k, v, t) }
-        for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap())
+        for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap(), parent = o)
     }
 
     /**
@@ -384,6 +393,29 @@ class Abilities(
             type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
         ) throw Unsupported("an Eq derived for a record shape that holds a newtype")
         return can
+    }
+
+    /**
+     * Whether the compiler derives [ability] for [type] by its structure — what a written impl of it for
+     * [type] would be a second instance of. Each component has the ability by its structure or by an impl
+     * whose own requirements it meets: the rule the current core derives by.
+     */
+    fun derivable(ability: AbilityDef, type: MezzeType): Boolean =
+        com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability.name, type, ability.hash, registry, HashSet(), ::holds)
+
+    private fun holds(name: String, type: MezzeType, hash: Hash?, seen: MutableSet<Any>): Boolean {
+        // The ancestors of this type, before the attempt adds its own visits.
+        val onPath = HashSet(seen)
+        if (com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(name, type, hash, registry, seen, ::holds)) return true
+        val a = (if (hash != null) named(name, hash) else null) ?: named(name) ?: return false
+        if (a.params.size != 1) return false
+        return impls(a).any { impl ->
+            val map = HashMap<TypeVar, MezzeType>()
+            match(impl.patterns[0], type, map) && impl.where.all { (wa, args) ->
+                val arg = args.singleOrNull() ?: return@all false
+                holds(wa.name, substituteTypeVars(arg, map), wa.hash, HashSet(onPath))
+            }
+        }
     }
 
     private fun declaredLeaf(type: MezzeType, seen: MutableSet<String>): Boolean {

@@ -21,7 +21,7 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.util.receiverTypeName
 import com.mezze.language.ast.hashing.HashTags
-import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.ast.solving.collectFreeTypeVars
 
 /** The hash of each module path, computed once per process: every import of a module carries it. */
@@ -35,7 +35,8 @@ class TypedAstBuilder(
     // state. The per-field accessors below preserve the previous names so the
     // build body is unchanged.
     private val solved: com.mezze.language.typechecker.phase.SolvedModule,
-    private val constraintResults: Map<String, ConstraintResult>,
+    /** Each top-level binding's type as its solve left it, before the substitution is applied. */
+    private val constraintTypes: Map<String, MezzeType>,
     internal val abilityImpls: Map<Hash, TypingContext.AbilityImplInfo>,
     internal val registry: DeclarationRegistry,
     private val performerToEffect: Map<String, String>,
@@ -91,7 +92,7 @@ class TypedAstBuilder(
     private val matchScrutineeTypes: Map<Loc, MezzeType> get() = solved.matchScrutineeTypes
     // #396 (do-block let convergence): the solver's AUTHORITATIVE value type for
     // each do-block `let` RHS, keyed by the RHS expression's Loc — the SAME type
-    // the top-level path reads from `constraintResults[name]`. buildDoBlock stamps
+    // the top-level path reads from `constraintTypes[name]`. buildDoBlock stamps
     // the binding's stored VALUE type from this instead of re-deriving it from the
     // erased RHS emit node (`substitution.apply(value.type)`), so do-block and
     // top-level lets converge on ONE type source and no per-facet leak (unsolved
@@ -574,7 +575,7 @@ class TypedAstBuilder(
             // `__destructured_<n>` was doubly wrong: it counts `decls.size`, so the
             // key moved when a prelude was prepended. Position is not identity.
             val solveKey = pattern.extractBindings().firstOrNull()
-            val rawType = solveKey?.let { k -> constraintResults[k]?.let { substitution.apply(it.type) } }
+            val rawType = solveKey?.let { k -> constraintTypes[k]?.let { substitution.apply(it) } }
                 ?: error(
                     "no solved type for the destructuring binding at ${decl.loc} " +
                         "(looked under `$solveKey`, the first name it binds — the same " +
@@ -596,7 +597,7 @@ class TypedAstBuilder(
         val name = if (decl.isSimpleBinding) decl.variableName else "__destructured__"
         val loc = decl.loc
 
-        val rawType = constraintResults[name]?.let { substitution.apply(it.type) }
+        val rawType = constraintTypes[name]?.let { substitution.apply(it) }
             // MEASURED REACHABLE. Converting this to a hard error broke 58 tests
             // across the newtype, STM and atom families, so "emit runs only on a
             // module that type-checked, therefore every binding has a solved type"
@@ -870,13 +871,13 @@ class TypedAstBuilder(
             // covers older cache rows / non-inherent paths.
             val solvedFn: MezzeType.FunctionType? = if (isInherent) {
                 val key = "_inherent_${decl.loc}_${op.name}"
-                (constraintResults[key]?.type?.let { substitution.apply(it) }
+                (constraintTypes[key]?.let { substitution.apply(it) }
                     as? MezzeType.FunctionType)
             } else null
             val solvedReturn: MezzeType? = solvedFn?.returnType
                 ?: if (isInherent) {
                     val key = "_inherent_${decl.loc}_${op.name}"
-                    constraintResults[key]?.type?.let { substitution.apply(it) }
+                    constraintTypes[key]?.let { substitution.apply(it) }
                 } else null
 
             // An ability op is built against the ability's DECLARED op signature with
@@ -1110,7 +1111,7 @@ class TypedAstBuilder(
         // placeholder and building the body against THAT. Falls back rather than
         // failing: the recording is per-module, and emit also runs on paths that
         // did not go through that arm.
-        val type = constraintResults["_toplevel"]?.let { substitution.apply(it.type) }
+        val type = constraintTypes["_toplevel"]?.let { substitution.apply(it) }
             ?: unreachedPosition("top-level expression with no recorded solve")
         val value = buildExpr(decl.expression, file, type)
         decls.add(TypedLetDecl(
@@ -2090,9 +2091,7 @@ class TypedAstBuilder(
 
         identifierContext[name]?.let { return substitution.apply(it) }
 
-        constraintResults[name]?.let { result ->
-            return substitution.apply(result.type)
-        }
+        constraintTypes[name]?.let { return substitution.apply(it) }
 
         importContext?.importedBindings?.get(name)?.type?.let {
             return substitution.apply(it)

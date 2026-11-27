@@ -89,7 +89,8 @@ class NewCoreTest {
     @Test
     fun `a program the current core rejects is not accepted by the new one`() {
         val seen = outcomes(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x + "a"""")
-        assertTrue(seen.isNotEmpty() && seen.last().fallback != null, "a type error is the current core's to report")
+        // An operator no impl is for: the new core words the rejection itself.
+        assertTrue(seen.isNotEmpty() && (seen.last().rejected || seen.last().fallback != null), "a type error is not accepted")
     }
 
     private val loc = Loc("t.mz", 1, 1, 1, 2)

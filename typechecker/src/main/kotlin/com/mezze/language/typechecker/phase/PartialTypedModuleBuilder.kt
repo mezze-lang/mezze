@@ -93,7 +93,7 @@ internal fun buildPartialTypedModule(
         )
         val builder = TypedAstBuilder(
             solved = solved,
-            constraintResults = resolvedResults,
+            constraintTypes = resolvedResults.mapValues { it.value.type },
             abilityImpls = context.getAllAbilityImpls(),
             registry = registry,
             performerToEffect = buildResult.performerToEffect,

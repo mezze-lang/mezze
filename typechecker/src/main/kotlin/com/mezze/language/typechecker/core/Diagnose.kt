@@ -9,12 +9,14 @@ import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeChecker
-import com.mezze.language.typechecker.constraints.Constraint
-import com.mezze.language.typechecker.phase.classifyConstraintError
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
 import com.mezze.language.typechecker.printing.SolveFault
+import com.mezze.language.typechecker.printing.AbilityFaults
+import com.mezze.language.typechecker.printing.abilityImplsFor
+import com.mezze.language.typechecker.printing.closeOpenRecords
+import com.mezze.language.typechecker.printing.functionOperandHasNoImpl
+import com.mezze.language.typechecker.printing.isConcreteType
 import com.mezze.language.typechecker.printing.classifyFault
-import com.mezze.language.typechecker.solving.ConstraintSolver
 import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typechecker.types.UndefinedVariable
 import com.mezze.language.typechecker.types.UnificationResult
@@ -263,22 +265,51 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     /**
-     * A use of an ability no impl fits: whether that is a fault, and its wording,
-     * are the current core's ability checker's — asked the one question.
+     * A use of an ability no impl fits, worded as the current core words it (V0402; V0408 for a written constraint):
+     * with every argument known, or with a function no impl takes at its slot, as
+     * asked; with an open record among them, once the record is closed — as the
+     * current core finds it when its solving is done.
      */
-    private fun unmet(o: Obligation): Boolean {
+    private fun unmetNew(asked: Obligation): SolveFault? {
+        // What an impl requires of its arguments is reported as the use that chose the impl.
+        var o = asked
+        while (true) o = o.parent ?: break
         val args = o.args.map { shown(it) }
-        if (args.none { it is FunctionType } && args.any { it.holdsTypeVar() }) return false
-        val vars = args.map { TypeVar.fresh() }
-        val asked = ArrayList<Constraint>()
-        for (i in args.indices) asked += Constraint.Equality(VarType(vars[i]), args[i], loc = o.site)
-        asked += Constraint.AbilityRequired(vars[0], o.ability.name, o.ability.hash, vars.drop(1).map { VarType(it) }, context = "Method call", loc = o.site)
-        val result = ConstraintSolver(c.context, c.registry).solve(asked)
-        val errors = (result as? ConstraintSolver.SolveResult.Failure)?.errors ?: return false
-        // Nothing but the ability unmet: a use it settles late is reported with no constraint of its own.
-        if (errors.isEmpty() || errors.any { it.constraint !is Constraint.AbilityRequired && it.code != ErrorCode.V0402_ABILITY_NOT_SATISFIED }) return false
+        if (args.none { it is FunctionType } && args.any { it.holdsTypeVar() }) return null
+        val name = o.ability.name
+        val hash = o.ability.hash ?: c.registry.resolveAbilityHash(name)
+        if (com.mezze.language.typechecker.WellKnownHashConstants.isInspect(hash)) return null
+        // The current core derives a codec's impls for the shapes asked of it; what it makes of this one is its own to say.
+        if (com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(hash)) return null
+        val faults = AbilityFaults(c.registry) { abilityImplsFor(c.context, c.registry, it) }
+        val fault = if (args.all(::isConcreteType) || functionOperandHasNoImpl(c.context, c.registry, name, args, o.ability.hash)) {
+            val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)
+            // A constraint written with types for arguments is asked before solving starts: V0408 there.
+            val code = if (o.written) ErrorCode.V0408_NO_IMPLEMENTATION else ErrorCode.V0402_ABILITY_NOT_SATISFIED
+            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, code, hints, fixes,
+                fallbackCode = ErrorCode.V0408_NO_IMPLEMENTATION)
+        } else {
+            val closed = args.map(::closeOpenRecords)
+            if (!closed.all(::isConcreteType)) return null
+            val (hints, fixes) = faults.abilityImportAdvice(name, closed, o.site)
+            // Found once solving is done, with no constraint of its own to show: the current core gives it a placeholder one.
+            SolveFault(faults.generateAbilityErrorMessage(name, closed, o.site), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
+                left = IntType, right = IntType)
+        }
+        return fault
+    }
+
+    /** The group an unmet use was last reported in: the current core reports the first of a declaration's only. */
+    private var unmetIn = -1
+
+    private fun unmet(o: Obligation): Boolean {
+        val fault = unmetNew(o) ?: return false
+        if (fault.code != ErrorCode.V0408_NO_IMPLEMENTATION) {
+            if (unmetIn == group) return true
+            unmetIn = group
+        }
         family("Ability")
-        for (e in errors) solving += Entry(group, 3, seq++, classifyConstraintError(e))
+        solving += Entry(group, 3, seq++, classifyFault(fault))
         return true
     }
 

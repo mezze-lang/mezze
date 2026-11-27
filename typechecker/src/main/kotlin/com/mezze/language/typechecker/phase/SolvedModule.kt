@@ -82,4 +82,9 @@ data class SolvedModule(
      *  Loc. Emit uses them where the pushed context's row left an associated type
      *  unresolved — see ConstraintResult.lambdaRowInstances. */
     val lambdaRowInstances: Map<Loc, Set<MezzeType.EffectInstance>> = emptyMap(),
-)
+) {
+    companion object {
+        /** Nothing solved: what a tree built from types already final reads. */
+        val EMPTY = SolvedModule(Substitution.empty, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+    }
+}

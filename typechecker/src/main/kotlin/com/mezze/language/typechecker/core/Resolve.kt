@@ -11,8 +11,7 @@ import com.mezze.language.ast.collectTypeVariables
 import com.mezze.language.ast.collectTypeVarsInOrder
 import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.ast.holdsUnknownPlaceholder
-import com.mezze.language.ast.solving.Substitution
-import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.Visibility
 import com.mezze.language.typechecker.emit.TypedAstBuilder
@@ -91,10 +90,8 @@ class Resolve(
     private val imports = input.imports
     private val file = input.module.path
     private val b = TypedAstBuilder(
-        solved = SolvedModule(Substitution.empty, emptyMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap()),
-        constraintResults = inherent.mapValues { (_, t) ->
-            com.mezze.language.typechecker.constraints.ConstraintResult(type = inOp(t.first) { closeGeneratedRowVars(z(t.second)) }, constraints = emptyList())
-        },
+        solved = SolvedModule.EMPTY,
+        constraintTypes = inherent.mapValues { (_, t) -> inOp(t.first) { closeGeneratedRowVars(z(t.second)) } },
         abilityImpls = impls,
         registry = registry,
         performerToEffect = input.build.performerToEffect,

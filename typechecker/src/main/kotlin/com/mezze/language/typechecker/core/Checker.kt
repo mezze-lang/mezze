@@ -243,7 +243,7 @@ class Checker(internal val input: CoreInput) {
             val ann = t.decl.typeAnnotation
             t.annotated = ann != null
             // A callback's bare `<...>` that the result cannot carry means it performs nothing.
-            if (ann != null) t.type = com.mezze.language.ast.solving.closeUncarriedCallbackTails(havingNamed(convert(ann))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
+            if (ann != null) t.type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(havingNamed(convert(ann))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
         }
         for (t in members) {
             annotationVars = HashMap()
@@ -253,7 +253,7 @@ class Checker(internal val input: CoreInput) {
             abilities.givens = emptyList()
             // A written constraint with no variable in it is asked at once: an impl answers it or the program is at fault.
             if (t.annotated) for (c in (t.type as? FunctionType)?.abilityConstraints.orEmpty()) {
-                if (c.typeArgs.all { it.isGround }) abilities.require(c)
+                if (c.typeArgs.all { it.isGround }) { abilities.site = t.decl.loc; abilities.require(c, written = true) }
             }
             abilities.givens = if (t.annotated) (t.type as? FunctionType)?.abilityConstraints.orEmpty() else emptyList()
             if (t.annotated) requireFirstOrder(t.type)
@@ -809,7 +809,7 @@ class Checker(internal val input: CoreInput) {
     private val natives: Map<String, MezzeType> by lazy {
         val annotated = HashMap<ParsedLetDecl, MezzeType>()
         for (d in input.module.decls) if (d is ParsedLetDecl) d.typeAnnotation?.let { a ->
-            annotated[d] = com.mezze.language.ast.solving.closeUncarriedCallbackTails(TypeAnnotationConverter.convertWith(a, config)) { carriesRow(it, HashSet()) }
+            annotated[d] = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(TypeAnnotationConverter.convertWith(a, config)) { carriesRow(it, HashSet()) }
         }
         HashMap<String, MezzeType>().also { com.mezze.language.typechecker.types.collectNativeDeclaredTypes(input.module.decls, annotated, it) }
     }

@@ -17,10 +17,7 @@ import kotlin.test.assertEquals
  * construct it does not handle. The list only shrinks.
  */
 class SnapshotCoreTest {
-    private val stillTheCurrentCores = setOf(
-        // An operator no impl is for, and nothing else at fault: the new core leaves the ability use to the current one.
-        "annotation_function_param_mismatch", "mixed_numeric_operations", "type_mismatch_arithmetic",
-    )
+    private val stillTheCurrentCores = setOf<String>()
 
     @Test
     fun `the new core words the error snapshots itself`() {

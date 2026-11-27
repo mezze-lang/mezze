@@ -5,7 +5,7 @@ import com.mezze.language.ast.BuiltinTypes
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.prettyPrintTypePair
-import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typechecker.types.UnificationResult
 

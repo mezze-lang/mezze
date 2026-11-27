@@ -13,9 +13,9 @@ import com.mezze.language.typechecker.debug.DebugLogger.Category
 import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.solving.Substitution
 import com.mezze.language.ast.solving.collectFreeTypeVars
-import com.mezze.language.ast.solving.closeGeneratedRowVars
-import com.mezze.language.ast.solving.pruneVacuousResultRow
-import com.mezze.language.ast.solving.closeUncarriedCallbackTails
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.pruneVacuousResultRow
+import com.mezze.language.typechecker.types.closeUncarriedCallbackTails
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.WellKnownHashConstants

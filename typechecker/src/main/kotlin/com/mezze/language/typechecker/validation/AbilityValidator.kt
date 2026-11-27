@@ -8,7 +8,7 @@ import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
-import com.mezze.language.typechecker.solving.renderParsedAnnotation
+import com.mezze.language.typechecker.printing.renderParsedAnnotation
 import com.mezze.language.typechecker.types.UnificationResult
 import com.mezze.language.typechecker.types.unify
 import com.mezze.language.typechecker.util.TypeAnnotationConverter

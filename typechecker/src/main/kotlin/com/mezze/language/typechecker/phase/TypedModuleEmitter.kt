@@ -79,7 +79,7 @@ internal fun emitTypedModuleAndLower(
     } else try {
         val builder = TypedAstBuilder(
             solved = solved,
-            constraintResults = constraintResults,
+            constraintTypes = constraintResults.mapValues { it.value.type },
             abilityImpls = context.getAllAbilityImpls(),
             registry = registry,
             performerToEffect = buildResult.performerToEffect,

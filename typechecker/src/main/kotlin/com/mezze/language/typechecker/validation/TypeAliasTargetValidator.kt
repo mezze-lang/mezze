@@ -7,7 +7,7 @@ import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.context.DeclarationRegistry
-import com.mezze.language.typechecker.solving.renderParsedAnnotation
+import com.mezze.language.typechecker.printing.renderParsedAnnotation
 
 /**
  * ONE SHAPE, ONE NAME — so inference has exactly one answer.

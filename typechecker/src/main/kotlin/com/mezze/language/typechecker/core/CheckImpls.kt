@@ -167,7 +167,7 @@ private fun Checker.coherent(d: ParsedImplAbilityDecl, ability: ParsedAbilityDec
     // A written Hash stands or falls with the Eq it pairs with.
     val asked = if (WellKnownHashConstants.isHash(hash)) registry.lookupAbility("Eq") ?: input.imports?.importedAbilities?.get("Eq") else ability
     asked ?: return
-    if (com.mezze.language.typechecker.solving.AbilityChecker(context, registry).canDeriveAbility(asked.name, receiver, asked.identity)) {
+    if (abilities.derivable(abilities.of(asked), receiver)) {
         throw TypeError("overlap", "a written impl of an ability the compiler derives for its receiver")
     }
 }

@@ -2,7 +2,7 @@ package com.mezze.language.typechecker
 
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.RowVar
-import com.mezze.language.ast.solving.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

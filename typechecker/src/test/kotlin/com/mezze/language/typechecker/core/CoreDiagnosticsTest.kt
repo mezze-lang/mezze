@@ -429,4 +429,61 @@ class CoreDiagnosticsTest {
         assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "accepted: ${new.errors.map(::shown)}")
         assertEquals("an operation called through a type's name", new.outcome?.fallback)
     }
+
+    @Test
+    fun `an operator no impl is for`() = reportedByNew(
+        """let f = { x: Int } -> x + "a"""",
+        "V0402: Cannot use '+' with Str, Int.",
+    )
+
+    @Test
+    fun `an impl's requirement its argument lacks is reported as the use that chose the impl`() = reportedByNew(
+        """
+        type Wrapper = { val: Int }
+        ability MyEq for 'a where {
+            my_eq: {it: 'a, r: 'a} -> Bool
+        }
+        impl MyEq for ['a] where {
+            my_eq: {it: ['a], r: ['a]} with MyEq 'a -> Bool = {r} -> True
+        }
+        let w1: Wrapper = { val = 1 }
+        let test = {} -> [w1].my_eq {r = [w1]}
+        """,
+        "V0402: [Wrapper] does not implement 'MyEq'.",
+    )
+
+    @Test
+    fun `a constraint written with types no impl is for`() = reportedByNew(
+        """
+        ability Weigh for 'a where { weigh: { it: 'a } -> Int }
+        type Src = { n: Int }
+        impl Weigh for Src where { weigh = { it } -> 1 }
+        pub let p: { x: Int } with Weigh Int -> Int = { x } -> 1
+        """,
+        "V0408: Int does not implement 'Weigh'.",
+    )
+
+    private fun sameVerdict(code: String): Boolean {
+        val old = check(CoreSwitch.Mode.OLD, code)
+        setup()
+        val new = check(CoreSwitch.Mode.NEW, code)
+        val accepted = old.result is TypeChecker.TypeCheckResult.Success
+        assertEquals(accepted, new.result is TypeChecker.TypeCheckResult.Success, "both cores give the same verdict: ${new.errors.map(::shown)}")
+        return accepted
+    }
+
+    private fun eqAndHashFor(type: String) = """
+        use std::abilities::compare::{ Eq, Hash }
+        $type
+        impl Eq for P where { eq = { it, r } -> True, neq = { it, r } -> False }
+        impl Hash for P where { hash: { it: P } -> Int = { it } -> 1 }
+    """
+
+    @Test
+    fun `a written impl of an ability its receiver derives is a second instance`() =
+        assertEquals(false, sameVerdict(eqAndHashFor("type P = { a: Int, b: Str }")))
+
+    @Test
+    fun `a written impl for a receiver with a field that has no impl is its only instance`() =
+        assertEquals(true, sameVerdict(eqAndHashFor("type P = { a: Int, f: {} -> Int }")))
 }
