@@ -141,6 +141,7 @@ class FilePosixEffectsTest {
         val code = """
             use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
             use std::collections::bytes
+            let flag = { v: Bool } -> if v then "true" else "false"
             perform MemoryFileSystem in perform MemoryFilePermissions in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
@@ -149,7 +150,7 @@ class FilePosixEffectsTest {
               # 0600 — the mode a deployed secret should have.
               FilePermissions.set_mode { path = "/d/secret", mode = { owner_read = True, owner_write = True, owner_exec = False, group_read = False, group_write = False, group_exec = False, other_read = False, other_write = False, other_exec = False } }
               match FilePermissions.get_mode { path = "/d/secret" } is
-                Ok { val = m } -> "$(m.owner_read)$(m.owner_write)$(m.group_read)$(m.other_read)"
+                Ok { val = m } -> "$(flag { v = m.owner_read })$(flag { v = m.owner_write })$(flag { v = m.group_read })$(flag { v = m.other_read })"
                 Err { ... } -> "get-failed"
         """.trimIndent()
         assertEquals("truetruefalsefalse", eval(code))
@@ -249,13 +250,14 @@ class FilePosixEffectsTest {
         val code = """
             use std::effects::filesystem::{ FileSystem, FilePermissions, LocalFileSystem, LocalFilePermissions, WriteMode }
             use std::collections::bytes
+            let flag = { v: Bool } -> if v then "true" else "false"
             perform LocalFileSystem in perform LocalFilePermissions in do
               FileSystem.write_bytes {
                 path = "$path", bytes = bytes::from_str { s = "s" }, mode = CreateOrTruncate
               }
               FilePermissions.set_mode { path = "$path", mode = { owner_read = True, owner_write = True, owner_exec = False, group_read = False, group_write = False, group_exec = False, other_read = False, other_write = False, other_exec = False } }
               match FilePermissions.get_mode { path = "$path" } is
-                Ok { val = m } -> "$(m.owner_read)$(m.owner_write)$(m.group_read)$(m.other_read)"
+                Ok { val = m } -> "$(flag { v = m.owner_read })$(flag { v = m.owner_write })$(flag { v = m.group_read })$(flag { v = m.other_read })"
                 Err { ... } -> "get-failed"
         """.trimIndent()
         assertEquals("truetruefalsefalse", eval(code))

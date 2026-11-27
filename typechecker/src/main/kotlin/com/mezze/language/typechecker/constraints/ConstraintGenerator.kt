@@ -804,8 +804,12 @@ class ConstraintGenerator(
                                 // rejects a program that is fine.
                                 ErrorCode.T0205_FIELD_NOT_FOUND,
                             )
+                            // An interpolation takes a `Str` wherever it is written: nothing later could make
+                            // another type one, and deferring it let `"$(True)"` pass as a module's own expression.
                             perBindingSolveErrors.addAll(
-                                solveResult.errors.filter { it.code in keptCodes }
+                                solveResult.errors.filter {
+                                    it.code in keptCodes || (it.constraint as? Constraint.Equality)?.errorContext is ErrorContext.StringInterpolation
+                                }
                             )
                         }
                     }

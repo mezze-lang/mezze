@@ -959,6 +959,13 @@ class Checker(internal val input: CoreInput) {
             for (n in now.effects) if (n !in row.caughtByAncestor) { a.names += n; a.log += n; (now.effectHashes[n] ?: registry.resolveEffectHash(n))?.let { h -> a.hashes[n] = h } }
             for (i in now.effectInstances) if (i.name !in row.caughtByAncestor) instance(a, i)
             if (now.performed) a.performed = true
+            // A callback not known yet — a parameter handed on — performs what its row will say: the function's own row carries that on.
+            val t = now.rowVar
+            if (t != null && s.rowIsUnbound(t) && t !in selfRows) {
+                val open = a.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)) }?.rowVar
+                if (open != null && open != t) s.joinTails(t, open)
+                a.tail = open ?: t
+            }
         }
     }
 

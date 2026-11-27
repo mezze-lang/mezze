@@ -287,6 +287,12 @@ class CoreDiagnosticsTest {
     }
 
     @Test
+    fun `an interpolation takes a Str in a module's own expression too`() = reportedByNew(
+        "\"${'$'}(True)\"",
+        "T0201: String interpolation requires String type, but expression has type Bool",
+    )
+
+    @Test
     fun `a fault this core has no wording for yet is the current core's to report`() {
         val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope {}""")
         assertTrue(new.errors.isNotEmpty())
