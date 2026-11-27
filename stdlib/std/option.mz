@@ -178,7 +178,6 @@ impl Option 'a where {
   filter = { it, p } -> filter { opt = it, p = p },
   or_else = { it, opt2 } -> or_else { opt1 = it, opt2 = opt2 },
   fold = { it, on_none, on_some } -> fold { opt = it, on_none = on_none, on_some = on_some },
-  flatten = { it } -> flatten { opt = it },
   to_result = { it, error } -> to_result { opt = it, error = error },
   to_list = { it } -> to_list { opt = it },
 
@@ -187,6 +186,11 @@ impl Option 'a where {
   if_none = { it, action } -> if_none { opt = it, action = action },
   zip = { it, b } -> zip { a = it, b = b },
   zip_with = { it, b, f } -> zip_with { a = it, b = b, f = f },
+}
+
+## Methods for Option (Option 'a) only: each works on that element type, not on every one.
+impl Option (Option 'a) where {
+  flatten = { it } -> flatten { opt = it },
 }
 
 ## Wrap any value in Some: `x.some {}` is `Some { val = x }`.

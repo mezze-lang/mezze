@@ -434,8 +434,6 @@ impl Deque 'a where {
   rotate_right = { it, n } -> rotate_right { d = it, n = n },
   to_set = { it } -> to_set { d = it },
   to_sorted_set = { it } -> to_sorted_set { d = it },
-  to_map = { it } -> to_map { d = it },
-  to_sorted_map = { it } -> to_sorted_map { d = it },
   partition = { it, p } -> partition { d = it, p = p },
   any = { it, p } -> any { d = it, p = p },
   all = { it, p } -> all { d = it, p = p },
@@ -443,8 +441,6 @@ impl Deque 'a where {
   find = { it, p } -> find { d = it, p = p },
   count = { it, p } -> count { d = it, p = p },
   reduce = { it, f } -> reduce { d = it, f = f },
-  sum = { it } -> sum { d = it },
-  product = { it } -> product { d = it },
   min = { it } -> min { d = it },
   max = { it } -> max { d = it },
   contains = { it, x } -> contains { d = it, x = x },
@@ -452,8 +448,24 @@ impl Deque 'a where {
   first = { it } -> first { d = it },
   last = { it } -> last { d = it },
   flat_map = { it, f } -> flat_map { d = it, f = f },
+}
+
+## Methods for Deque Int only: each works on that element type, not on every one.
+impl Deque Int where {
+  sum = { it } -> sum { d = it },
+  product = { it } -> product { d = it },
+}
+
+## Methods for Deque Float only: each works on that element type, not on every one.
+impl Deque Float where {
   sum_float = { it } -> sum_float { d = it },
   product_float = { it } -> product_float { d = it },
+}
+
+## Methods for Deque { k: 'k, v: 'v } only: each works on that element type, not on every one.
+impl Deque { k: 'k, v: 'v } where {
+  to_map = { it } -> to_map { d = it },
+  to_sorted_map = { it } -> to_sorted_map { d = it },
 }
 
 impl Sized for Deque 'a where {

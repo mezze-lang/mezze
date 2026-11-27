@@ -1375,6 +1375,8 @@ class Checker(internal val input: CoreInput) {
                 val known = s.resolve(rt)
                 val picked = pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash }
                     ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> inherent.filter { it.targetTypeName == n }.singleOrNull() }
+                    // An impl for the constructor at particular arguments (`impl Seq (Seq 'a)`): the one whose target the receiver can be.
+                    ?: com.mezze.language.typechecker.util.pickByStructure(known, inherent.filter { it.targetType != null }) { it.targetType }
                     ?: inherent.singleOrNull()?.takeIf { able.isEmpty() }
                 // The current core's generator had only a variable for this receiver: it leaves the choice among several impls to its solver, and writes the call so.
                 if (picked != null && recv.open && able.isEmpty() && inherent.size > 1) return lateCall(e, ma, recv, picked, inherent, env)

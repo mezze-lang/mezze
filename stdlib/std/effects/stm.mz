@@ -31,8 +31,10 @@ impl TVar 'a where {
   swap = { it, val } -> STM.swap { var = it, val = val },
   ensure = { it } -> STM.ensure { var = it },
   deref = { it } -> deref { var = it },
+}
 
-  # dot-chain parity: inherent method for every receiver-taking free function.
+## Methods for a `TVar Int` only (dot-chain parity for the receiver-taking free functions of an Int balance).
+impl TVar Int where {
   transfer = { it, to, amount } -> transfer { from = it, to = to, amount = amount },
   transfer_or_wait = { it, to, amount } -> transfer_or_wait { from = it, to = to, amount = amount },
 }

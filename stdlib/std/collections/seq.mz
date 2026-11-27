@@ -717,15 +717,12 @@ impl Seq 'a where {
   sort = { it } -> sort { xs = it },
   sort_by = { it, cmp } -> sort_by { xs = it, cmp = cmp },
   unique = { it } -> unique { xs = it },
-  flatten = { it } -> flatten { xss = it },
   zip = { it, ys } -> zip { xs = it, ys = ys },
   enumerate = { it } -> enumerate { xs = it },
   for_each = { it, f } -> for_each { xs = it, f = f },
-  join = { it, sep } -> join { xs = it, sep = sep },
   partition = { it, p } -> partition { xs = it, p = p },
   min = { it } -> min { xs = it },
   max = { it } -> max { xs = it },
-  sum = { it } -> sum { xs = it },
   to_list = { it } -> to_list { xs = it },
   to_set = { it } -> to_set { xs = it },
 
@@ -739,16 +736,12 @@ impl Seq 'a where {
   find_index = { it, p } -> find_index { xs = it, p = p },
   distinct = { it } -> distinct { xs = it },
   zip_with_index = { it } -> zip_with_index { xs = it },
-  unzip = { it } -> unzip { xs = it },
   intersperse = { it, sep } -> intersperse { xs = it, sep = sep },
   chunk = { it, size } -> chunk { xs = it, size = size },
   sliding = { it, size } -> sliding { xs = it, size = size },
   equals = { it, r } -> equals { l = it, r = r },
   min_by = { it, f } -> min_by { xs = it, f = f },
   max_by = { it, f } -> max_by { xs = it, f = f },
-  sum_float = { it } -> sum_float { xs = it },
-  product = { it } -> product { xs = it },
-  product_float = { it } -> product_float { xs = it },
   group_by = { it, f } -> group_by { xs = it, f = f },
   scan = { it, init, f } -> scan { xs = it, init = init, f = f },
   split_at = { it, i } -> split_at { xs = it, i = i },
@@ -777,10 +770,6 @@ impl Seq 'a where {
   permutations = { it } -> permutations { xs = it },
   combinations = { it, k } -> combinations { xs = it, k = k },
   subsequences = { it } -> subsequences { xs = it },
-  average = { it } -> average { xs = it },
-  variance = { it } -> variance { xs = it },
-  stddev = { it } -> stddev { xs = it },
-  median = { it } -> median { xs = it },
   is_sorted = { it } -> is_sorted { xs = it },
   is_sorted_by = { it, f } -> is_sorted_by { xs = it, f = f },
   is_sorted_descending = { it } -> is_sorted_descending { xs = it },
@@ -795,10 +784,45 @@ impl Seq 'a where {
   split = { it, sep } -> split { xs = it, sep = sep },
   to_deque = { it } -> to_deque { xs = it },
   to_sorted_set = { it } -> to_sorted_set { xs = it },
-  to_map = { it } -> to_map { xs = it },
-  to_sorted_map = { it } -> to_sorted_map { xs = it },
+}
+
+## Methods for Seq (Seq 'a) only: each works on that element type, not on every one.
+impl Seq (Seq 'a) where {
+  flatten = { it } -> flatten { xss = it },
+}
+
+## Methods for Seq Str only: each works on that element type, not on every one.
+impl Seq Str where {
+  join = { it, sep } -> join { xs = it, sep = sep },
+}
+
+## Methods for Seq Int only: each works on that element type, not on every one.
+impl Seq Int where {
+  sum = { it } -> sum { xs = it },
+  product = { it } -> product { xs = it },
+}
+
+## Methods for Seq Float only: each works on that element type, not on every one.
+impl Seq Float where {
+  sum_float = { it } -> sum_float { xs = it },
+  product_float = { it } -> product_float { xs = it },
+  average = { it } -> average { xs = it },
+  variance = { it } -> variance { xs = it },
+  stddev = { it } -> stddev { xs = it },
+  median = { it } -> median { xs = it },
   min_float = { it } -> min_float { xs = it },
   max_float = { it } -> max_float { xs = it },
+}
+
+## Methods for Seq { fst: 'a, snd: 'b } only: each works on that element type, not on every one.
+impl Seq { fst: 'a, snd: 'b } where {
+  unzip = { it } -> unzip { xs = it },
+}
+
+## Methods for Seq { k: 'k, v: 'v } only: each works on that element type, not on every one.
+impl Seq { k: 'k, v: 'v } where {
+  to_map = { it } -> to_map { xs = it },
+  to_sorted_map = { it } -> to_sorted_map { xs = it },
 }
 
 impl Sized for ['a] where {

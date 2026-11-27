@@ -78,13 +78,13 @@ class NewCoreTest {
         val seen = outcomes(
             CoreSwitch.Mode.NEW,
             """
-            type Box 'a = { v: 'a }
-            impl Box 'a where { flag = { it } -> if it.v then 1 else 0 }
-            let main = {} -> { v = True }.flag {}
+            let even = { x } -> if x == x then odd { x = x } else 0
+            let odd = { x } -> even { x = x }
+            let main = {} -> {}
             """,
         )
         // The modules it imports are checked first; the program itself is the last.
-        assertEquals("an inherent operation that makes a written variable a type", seen.last().fallback)
+        assertEquals("constrained mutually recursive functions", seen.last().fallback)
     }
 
     @Test
@@ -785,8 +785,8 @@ class NewCoreTest {
                 {width, height} if width > 0 && height > 0 -> True
                 _ -> False
         """
-        // An inherent operation that makes its impl's variable a type is the current core's: this copy of the module does not go through the new one.
-        val poisoned = lib.trimIndent() + "\ntype PoisonBox 'a = | PoisonV { poison_v: 'a } |\nimpl PoisonBox 'a where { poison_flag = { it } -> match it is\n  PoisonV { poison_v } -> if poison_v then 1 else 0 }\n"
+        // Constrained mutually recursive functions are the current core's: this copy of the module does not go through the new one.
+        val poisoned = lib.trimIndent() + "\nlet poison_a = { poison_x } -> if poison_x == poison_x then poison_b { poison_x = poison_x } else 0\nlet poison_b = { poison_x } -> poison_a { poison_x = poison_x }\n"
         val app = """
             use lib::{ is_valid }
             let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }

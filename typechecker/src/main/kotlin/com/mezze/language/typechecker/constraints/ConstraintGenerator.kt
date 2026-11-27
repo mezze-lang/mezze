@@ -1671,6 +1671,7 @@ class ConstraintGenerator(
                 is ConstraintSolver.SolveResult.Failure -> solveErrors.addAll(opSolve.errors)
                 is ConstraintSolver.SolveResult.Success -> {
                     val substitution = opSolve.substitution
+                    requireTargetVariablesStayVariables(item, op, targetType, substitution)
                     publish(publishedSolve(opResult, substitution, solver))
                     val raw = substitution.apply(implFunctionType)
                     val keepOpen = solver.getMustBeOpenRowVars() + usageInferredParamRowVars(raw)
@@ -1710,6 +1711,41 @@ class ConstraintGenerator(
             )
         }
         return currentContext
+    }
+
+    /**
+     * An inherent impl's own type variable is the user's to choose, as an ability impl's is
+     * (ImplValidator): `impl Seq 'a where { sum = … }` whose body only works on `[Int]` answers
+     * for every `Seq` while being right for one. Each variable the target writes must still be a
+     * variable once the operation is solved, and two of them must not have become one. The
+     * operation belongs in an impl for the type it works on: `impl Seq Int where { sum = … }`.
+     */
+    private fun requireTargetVariablesStayVariables(
+        item: ParsedImplAbilityDecl,
+        op: com.mezze.language.parsedast.ParsedImplOp,
+        targetType: MezzeType,
+        substitution: Substitution,
+    ) {
+        if (item.targetTypes.isEmpty()) return
+        val written = LinkedHashMap<String, TypeVar>()
+        fun walk(t: MezzeType) {
+            if (t is MezzeType.VarType) written.putIfAbsent(t.variable.name.removePrefix("'"), t.variable)
+            t.anyChild { walk(it); false }
+        }
+        walk(targetType)
+        if (written.isEmpty()) return
+        val label = "inherent impl for ${com.mezze.language.typechecker.util.AbilityImplFactory.typeNameOf(item.targetTypes.first())}"
+        val owner = HashMap<Int, String>()
+        for ((name, v) in written) {
+            val resolved = substitution.apply(MezzeType.VarType(v))
+            if (resolved !is MezzeType.VarType) {
+                throw com.mezze.language.typechecker.printing.Faults.implFixesVariable(op.name, label, name, resolved, op.loc)
+            }
+            val other = owner.putIfAbsent(resolved.variable.id, name)
+            if (other != null && other != name) {
+                throw com.mezze.language.typechecker.printing.Faults.implJoinsVariables(op.name, label, other, name, op.loc)
+            }
+        }
     }
 
     private fun generateLetBinding(

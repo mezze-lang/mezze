@@ -386,11 +386,19 @@ impl SortedSet 'a where {
   none = { it, p } -> none { s = it, p = p },
   count = { it, p } -> count { s = it, p = p },
   reduce = { it, f } -> reduce { s = it, f = f },
-  sum = { it } -> sum { s = it },
-  sum_float = { it } -> sum_float { s = it },
-  product = { it } -> product { s = it },
-  product_float = { it } -> product_float { s = it },
   for_each = { it, f } -> for_each { s = it, f = f },
+}
+
+## Methods for SortedSet Int only: each works on that element type, not on every one.
+impl SortedSet Int where {
+  sum = { it } -> sum { s = it },
+  product = { it } -> product { s = it },
+}
+
+## Methods for SortedSet Float only: each works on that element type, not on every one.
+impl SortedSet Float where {
+  sum_float = { it } -> sum_float { s = it },
+  product_float = { it } -> product_float { s = it },
 }
 
 impl Sized for SortedSet 'a where {

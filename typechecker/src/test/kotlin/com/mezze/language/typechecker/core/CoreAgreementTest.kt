@@ -26,9 +26,9 @@ class CoreAgreementTest {
     }
 
     /** A declaration the new core leaves to the current one: with it, the module is the current core's. */
-    private val poison = "\ntype PoisonBox 'a = | PoisonV { poison_v: 'a } |\nimpl PoisonBox 'a where { poison_flag = { it } -> match it is\n  PoisonV { poison_v } -> if poison_v then 1 else 0 }\n"
-    private val poisonReason = "an inherent operation that makes a written variable a type"
-    private val poisonNames = emptySet<String>()
+    private val poison = "\nlet poison_a = { poison_x } -> if poison_x == poison_x then poison_b { poison_x = poison_x } else 0\nlet poison_b = { poison_x } -> poison_a { poison_x = poison_x }\n"
+    private val poisonReason = "constrained mutually recursive functions"
+    private val poisonNames = setOf("poison_a", "poison_b")
 
     /** [text] with each type variable and row named by where it first appears: two types equal up to renaming read the same. */
     private fun normal(text: String): String {
@@ -283,6 +283,68 @@ class CoreAgreementTest {
             )
             assertFalse(j.accepted, "a function has no Eq: $decl")
         }
+    }
+
+    private val boxes = """
+        type Box 'a = | B { v: 'a } |
+        impl Box 'a where {
+          get = { it } -> match it is
+            B { v } -> v
+        }
+        impl Box (Box 'a) where {
+          flatten = { it } -> match it is
+            B { v } -> v
+        }
+        impl Box Int where {
+          sum = { it } -> match it is
+            B { v } -> v + 1
+        }
+        impl Box { fst: 'a, snd: 'b } where {
+          unzip = { it } -> match it is
+            B { v } -> { fsts = v.fst, snds = v.snd }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `an inherent operation that works for one type only is refused`() {
+        val j = agree(
+            """
+            type Box 'a = | B { v: 'a } |
+            impl Box 'a where {
+              flag = { it } -> match it is
+                B { v } -> if v then 1 else 0
+            }
+            let main = {} -> {}
+            """,
+        )
+        assertFalse(j.accepted)
+        assertEquals("T0210", j.error?.code?.toString()?.take(5), "${j.error?.message}")
+    }
+
+    @Test
+    fun `methods of impls for one type at particular arguments sit beside the generic impl`() {
+        // `flatten`, `sum` and `unzip` are also the names of the stdlib's collection methods.
+        val j = agree(
+            boxes + """
+
+            let a = (B { v = B { v = 1 } }).flatten {}
+            let c = (B { v = 2 }).sum {}
+            let u = (B { v = { fst = 1, snd = "x" } }).unzip {}
+            let g = (B { v = "s" }).get {}
+            let main = {} -> {}
+            """,
+        )
+        assertTrue(j.accepted, "${j.error?.message}")
+        assertEquals("Int", j.types["c"])
+        assertEquals("{fsts: Int, snds: Str}", j.types["u"])
+        assertEquals("Str", j.types["g"])
+        assertTrue(j.types["a"]!!.endsWith("@Box[Int]"), "${j.types["a"]}")
+    }
+
+    @Test
+    fun `a method of an impl for one type is not the method of another`() {
+        val j = agree(boxes + "\n\nlet w = (B { v = \"x\" }).sum {}\nlet main = {} -> {}\n")
+        assertFalse(j.accepted)
     }
 
     @Test

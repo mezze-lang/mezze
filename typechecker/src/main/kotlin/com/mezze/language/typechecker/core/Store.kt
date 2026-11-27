@@ -470,11 +470,11 @@ class Store(private val registry: DeclarationRegistry) {
     private fun on(e: TypeError, step: MismatchStep): TypeError { if (explaining) e.path.add(0, step); return e }
 
     private fun mismatch(a: MezzeType, b: MezzeType): Nothing {
-        rigid?.let { if (a is VarType || b is VarType) throw Unsupported(it) }
+        rigid?.let { if (a is VarType || b is VarType) throw TypeError("pinned-variable", it) }
         throw TypeError("mismatch", "Type mismatch: ${TypeText.of(a)} vs ${TypeText.of(b)}").also { it.left = a; it.right = b }
     }
 
-    /** While set: a written variable that would have to be a type is not the program's fault but the current core's to judge, under this reason. */
+    /** While set: a written variable that would have to be a type — or one with another — is the program's fault, as this. */
     var rigid: String? = null
 
     /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written is the current core's order. */

@@ -156,8 +156,8 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         }
         if (op.paramType != null && declared == null) throw Unsupported("an inherent operation whose written parameters are not a record")
         declaration()
-        // The current core lets an operation use its impl's variable as a type; whether it should is its own to say.
-        s.rigid = "an inherent operation that makes a written variable a type"
+        // An impl's variable is the user's to choose: an operation that works for one type only belongs in an impl for that type (T0210).
+        s.rigid = "an inherent operation that works only when its impl's variable is one type"
         s.level++
         val draft = try {
             val fields = LinkedHashMap<String, MezzeType>()

@@ -659,11 +659,9 @@ impl List 'a where {
   for_each = { it, f } -> for_each { xs = it, f = f },
   partition = { it, p } -> partition { xs = it, p = p },
   unique = { it } -> unique { xs = it },
-  flatten = { it } -> flatten { xss = it },
   enumerate = { it } -> enumerate { xs = it },
   min = { it } -> min { xs = it },
   max = { it } -> max { xs = it },
-  sum = { it } -> sum { xs = it },
   to_seq = { it } -> to_seq { xs = it },
   to_set = { it } -> to_set { xs = it },
 
@@ -671,16 +669,11 @@ impl List 'a where {
   # function not already covered by an ability, so `x.op {}` always works.
   uncons = { it } -> uncons { xs = it },
   fold_right = { it, init, f } -> fold_right { xs = it, init = init, f = f },
-  concat = { it } -> concat { xss = it },
-  unzip = { it } -> unzip { xs = it },
   intersperse = { it, sep } -> intersperse { xs = it, sep = sep },
   find_index = { it, p } -> find_index { xs = it, p = p },
   init = { it } -> init { xs = it },
   min_by = { it, f } -> min_by { xs = it, f = f },
   max_by = { it, f } -> max_by { xs = it, f = f },
-  sum_float = { it } -> sum_float { xs = it },
-  product = { it } -> product { xs = it },
-  product_float = { it } -> product_float { xs = it },
   group_by = { it, f } -> group_by { xs = it, f = f },
   zip_with_index = { it } -> zip_with_index { xs = it },
   scan = { it, init, f } -> scan { xs = it, init = init, f = f },
@@ -709,12 +702,6 @@ impl List 'a where {
   rotate_right = { it, n } -> rotate_right { xs = it, n = n },
   to_deque = { it } -> to_deque { xs = it },
   to_sorted_set = { it } -> to_sorted_set { xs = it },
-  to_map = { it } -> to_map { xs = it },
-  to_sorted_map = { it } -> to_sorted_map { xs = it },
-  average = { it } -> average { xs = it },
-  variance = { it } -> variance { xs = it },
-  stddev = { it } -> stddev { xs = it },
-  median = { it } -> median { xs = it },
   compare = { it, ys } -> compare { xs = it, ys = ys },
   lexicographic_compare = { it, ys, cmp } -> lexicographic_compare { xs = it, ys = ys, cmp = cmp },
   is_sorted_by = { it, cmp } -> is_sorted_by { xs = it, cmp = cmp },
@@ -726,6 +713,39 @@ impl List 'a where {
   upper_bound = { it, target } -> upper_bound { xs = it, target = target },
   equal_range = { it, target } -> equal_range { xs = it, target = target },
   binary_search_by = { it, target, cmp } -> binary_search_by { xs = it, target = target, cmp = cmp },
+}
+
+## Methods for List (List 'a) only: each works on that element type, not on every one.
+impl List (List 'a) where {
+  flatten = { it } -> flatten { xss = it },
+  concat = { it } -> concat { xss = it },
+}
+
+## Methods for List Int only: each works on that element type, not on every one.
+impl List Int where {
+  sum = { it } -> sum { xs = it },
+  product = { it } -> product { xs = it },
+}
+
+## Methods for List Float only: each works on that element type, not on every one.
+impl List Float where {
+  sum_float = { it } -> sum_float { xs = it },
+  product_float = { it } -> product_float { xs = it },
+  average = { it } -> average { xs = it },
+  variance = { it } -> variance { xs = it },
+  stddev = { it } -> stddev { xs = it },
+  median = { it } -> median { xs = it },
+}
+
+## Methods for List { fst: 'a, snd: 'b } only: each works on that element type, not on every one.
+impl List { fst: 'a, snd: 'b } where {
+  unzip = { it } -> unzip { xs = it },
+}
+
+## Methods for List { k: 'k, v: 'v } only: each works on that element type, not on every one.
+impl List { k: 'k, v: 'v } where {
+  to_map = { it } -> to_map { xs = it },
+  to_sorted_map = { it } -> to_sorted_map { xs = it },
 }
 
 impl Sized for List 'a where {

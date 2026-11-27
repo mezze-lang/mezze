@@ -151,13 +151,17 @@ impl Result 'a 'e where {
   or_else = { it, f } -> or_else { result = it, f = f },
   to_option = { it } -> to_option { result = it },
   fold = { it, on_err, on_ok } -> fold { result = it, on_err = on_err, on_ok = on_ok },
-  flatten = { it } -> flatten { result = it },
   to_list = { it } -> to_list { result = it },
 
   # dot-chain parity: `x.op {}` for every receiver-taking free function not covered by an ability.
   if_ok = { it, action } -> if_ok { result = it, action = action },
   if_err = { it, action } -> if_err { result = it, action = action },
   zip = { it, b } -> zip { a = it, b = b },
+}
+
+## Methods for Result (Result 'a 'e) 'e only: each works on that element type, not on every one.
+impl Result (Result 'a 'e) 'e where {
+  flatten = { it } -> flatten { result = it },
 }
 
 ## Wrap any value in Ok via method syntax: `x.ok {}` → `Ok { val = x }`.

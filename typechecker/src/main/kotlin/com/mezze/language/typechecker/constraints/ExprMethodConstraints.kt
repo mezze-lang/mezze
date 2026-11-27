@@ -296,6 +296,12 @@ internal fun ExpressionConstraintGenerator.tryGenerateMethodCall(
                         return generateInherentMethodCall(expr, memberAccess, filtered, context)
                     }
                 }
+                // An impl for the constructor at particular arguments (`impl Seq (Seq 'a)`,
+                // `impl Seq { fst: 'a, snd: 'b }`) files under a name no receiver spells
+                // (`Seq_Seq`, `Seq_Record`): the one whose target this receiver can be decides.
+                com.mezze.language.typechecker.util
+                    .pickByStructure(effectiveReceiverType, inherentMethods.filter { it.targetType != null }) { it.targetType }
+                    ?.let { picked -> return generateInherentMethodCall(expr, memberAccess, listOf(picked), context) }
                 val names = candidateTypeNames(effectiveReceiverType, context)
                 if (names.isNotEmpty()) {
                     val filtered = inherentMethods.filter { it.targetTypeName in names }
@@ -320,6 +326,12 @@ internal fun ExpressionConstraintGenerator.tryGenerateMethodCall(
                 if (filtered.isNotEmpty()) {
                     return generateInherentMethodCall(expr, memberAccess, filtered, context)
                 }
+                // An impl for the constructor at particular arguments (`impl Box { fst: 'a, snd: 'b }`)
+                // files under the mangled name (`Box_Record`): the constructor is known, which of its
+                // impls is the solved receiver's to say.
+                val applied = inherentMethods.filter { it.targetTypeName.startsWith(syntacticTypeName + "_") }
+                if (applied.size == 1) return generateInherentMethodCall(expr, memberAccess, applied, context)
+                if (applied.isNotEmpty()) return generateDeferredInherentMethodCall(expr, memberAccess, applied, context)
             }
             // #184: when one candidate is concrete (its `it` slot has no
             // free TyVars) and the others are generic (e.g.
@@ -438,6 +450,12 @@ internal fun ExpressionConstraintGenerator.tryGenerateMethodCall(
                 if (filtered.isNotEmpty()) {
                     return generateInherentMethodCall(expr, memberAccess, filtered, context)
                 }
+            }
+            // An impl for the constructor at particular arguments (`impl List (List 'a)`): the one this receiver can be.
+            if (concreteReceiver != null) {
+                com.mezze.language.typechecker.util
+                    .pickByStructure(concreteReceiver, inherentMethods.filter { it.targetType != null }) { it.targetType }
+                    ?.let { picked -> return generateInherentMethodCall(expr, memberAccess, listOf(picked), context) }
             }
         }
         return generateInherentMethodCall(expr, memberAccess, inherentMethods, context)
@@ -1729,6 +1747,8 @@ internal fun ExpressionConstraintGenerator.lookupConstructorTypeName(
     depth: Int,
 ): String? {
     if (depth > 4) return null
+    // `(Some { val = x }).flatten {}`: the parentheses say nothing of the type.
+    if (receiver is ParsedParens) return lookupConstructorTypeName(receiver.expr, context, depth)
 
     val ctorName = when (receiver) {
         is ParsedVariantConstruct -> receiver.constructor

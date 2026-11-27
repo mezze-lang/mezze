@@ -18,6 +18,21 @@ class SeqModuleTest {
 
     private fun eval(source: String): Any = MezzeTestHelper.run(source)
 
+    @Test
+    fun `methods for one element type run on that type`() {
+        val result = eval("""
+            use std::collections::seq
+            use std::option
+            let fl = [[1], [2, 3]].flatten {}
+            let uz = [{ fst = 1, snd = "a" }, { fst = 2, snd = "b" }].unzip {}
+            let o = match (Some { val = Some { val = 4 } }).flatten {} is
+              Some { val } -> val
+              None -> 0
+            "$((fl.sum {}).to_str {}) $(["a", "b"].join { sep = "," }) $(uz.snds.join { sep = "" }) $(o.to_str {})"
+        """)
+        assertEquals("6 a,b ab 4", result)
+    }
+
     // === Basic Operations ===
 
     @Test
