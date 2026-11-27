@@ -1392,12 +1392,18 @@ class TypeChecker(
             return TypeCheckResult.Failure(errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext)
         }
 
-        val warnings = out.unused.mapTo(mutableListOf()) { (name, loc) ->
-            TypeCheckWarning(
-                message = "Unused variable '$name'. Prefix with '_' to suppress this warning.",
-                loc = loc,
-                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0101_UNUSED_VARIABLE,
-            )
+        val warnings = out.unused.mapTo(mutableListOf()) { u ->
+            unusedWarning(ConstraintResult.UnusedVariable(
+                name = u.name, loc = u.loc,
+                kind = when (u.kind) {
+                    com.mezze.language.typechecker.core.Unused.Kind.PARAMETER -> ConstraintResult.BindingKind.PARAMETER
+                    com.mezze.language.typechecker.core.Unused.Kind.PATTERN -> ConstraintResult.BindingKind.PATTERN
+                    com.mezze.language.typechecker.core.Unused.Kind.LET -> ConstraintResult.BindingKind.LET
+                },
+                slot = if (u.kind != com.mezze.language.typechecker.core.Unused.Kind.PATTERN) null
+                    else com.mezze.language.typechecker.constraints.patternSlotOf(u.patterns, u.name)
+                        ?: com.mezze.language.typechecker.constraints.PatternSlot.POSITION,
+            ))
         }
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
         val abilityOps: Map<String, Set<String>> =
@@ -1585,37 +1591,39 @@ class TypeChecker(
         )
     }
 
+    /** An unused binding's warning: what to write instead, by what bound it. One wording for both cores. */
+    private fun unusedWarning(unused: ConstraintResult.UnusedVariable): TypeCheckWarning =
+        when (unused.kind) {
+            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PARAMETER -> TypeCheckWarning(
+                message = "`${unused.name}` is never used. Remove the parameter: its name is the field " +
+                    "callers pass, so renaming it would change what they must pass.",
+                loc = unused.loc,
+                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0103_UNUSED_PARAMETER
+            )
+            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PATTERN -> TypeCheckWarning(
+                message = when (unused.slot) {
+                    com.mezze.language.typechecker.constraints.PatternSlot.FIELD ->
+                        "`${unused.name}` is never used. Leave the field out and end the pattern with `...` " +
+                            "(e.g. `Ok { ... }`, `{ a, ... }`)."
+                    com.mezze.language.typechecker.constraints.PatternSlot.REST ->
+                        "`${unused.name}` is never used. Write `...` without a name."
+                    else -> "`${unused.name}` is never used. Write `_` in its place."
+                },
+                loc = unused.loc,
+                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0104_UNUSED_PATTERN_BINDING
+            )
+            com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.LET -> TypeCheckWarning(
+                message = "`${unused.name}` is never used. Remove the binding; if the expression must " +
+                    "still run for its effect, keep it on its own as a statement.",
+                loc = unused.loc,
+                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0101_UNUSED_VARIABLE
+            )
+        }
+
     private fun collectConstraintWarnings(
         constraintResults: Map<String, ConstraintResult>,
     ): List<TypeCheckWarning> {
-        val unusedVarWarnings = constraintResults.values.flatMap { it.unusedVariables }.map { unused ->
-            when (unused.kind) {
-                com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PARAMETER -> TypeCheckWarning(
-                    message = "`${unused.name}` is never used. Remove the parameter: its name is the field " +
-                        "callers pass, so renaming it would change what they must pass.",
-                    loc = unused.loc,
-                    code = com.mezze.language.parsedast.diagnostics.WarningCode.W0103_UNUSED_PARAMETER
-                )
-                com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.PATTERN -> TypeCheckWarning(
-                    message = when (unused.slot) {
-                        com.mezze.language.typechecker.constraints.PatternSlot.FIELD ->
-                            "`${unused.name}` is never used. Leave the field out and end the pattern with `...` " +
-                                "(e.g. `Ok { ... }`, `{ a, ... }`)."
-                        com.mezze.language.typechecker.constraints.PatternSlot.REST ->
-                            "`${unused.name}` is never used. Write `...` without a name."
-                        else -> "`${unused.name}` is never used. Write `_` in its place."
-                    },
-                    loc = unused.loc,
-                    code = com.mezze.language.parsedast.diagnostics.WarningCode.W0104_UNUSED_PATTERN_BINDING
-                )
-                com.mezze.language.typechecker.constraints.ConstraintResult.BindingKind.LET -> TypeCheckWarning(
-                    message = "`${unused.name}` is never used. Remove the binding; if the expression must " +
-                        "still run for its effect, keep it on its own as a statement.",
-                    loc = unused.loc,
-                    code = com.mezze.language.parsedast.diagnostics.WarningCode.W0101_UNUSED_VARIABLE
-                )
-            }
-        }
+        val unusedVarWarnings = constraintResults.values.flatMap { it.unusedVariables }.map(::unusedWarning)
         val patternWarnings = constraintResults.values.flatMap { it.patternWarnings }.map { warningMsg ->
             TypeCheckWarning(message = warningMsg, loc = null)
         }

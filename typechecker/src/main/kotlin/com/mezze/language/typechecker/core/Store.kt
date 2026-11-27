@@ -52,6 +52,9 @@ class Store(private val registry: DeclarationRegistry) {
     private var rowLevels = IntArray(256)
     private var rowKinds = ByteArray(256)
     private var rowWritten = BooleanArray(256)
+
+    /** Each row that is a tail the program wrote (`{ a: Int, ... }`), or a copy of one, or bound to end in one. */
+    private var rowUser = BooleanArray(256)
     private var rowKept = BooleanArray(256)
     private var rowCopied = BooleanArray(256)
     private var rowOrigin = arrayOfNulls<RowVar>(256)
@@ -96,7 +99,7 @@ class Store(private val registry: DeclarationRegistry) {
     fun freshRow(kind: Byte = RECORD): RowVar {
         if (rows == rowBound.size) {
             rowBound = rowBound.copyOf(rows * 2); rowLevels = rowLevels.copyOf(rows * 2)
-            rowKinds = rowKinds.copyOf(rows * 2); rowWritten = rowWritten.copyOf(rows * 2); rowOrigin = rowOrigin.copyOf(rows * 2)
+            rowKinds = rowKinds.copyOf(rows * 2); rowWritten = rowWritten.copyOf(rows * 2); rowUser = rowUser.copyOf(rows * 2); rowOrigin = rowOrigin.copyOf(rows * 2)
             rowKept = rowKept.copyOf(rows * 2); rowCopied = rowCopied.copyOf(rows * 2); rowOrder = rowOrder.copyOf(rows * 2)
         }
         val k = rows++
@@ -368,7 +371,16 @@ class Store(private val registry: DeclarationRegistry) {
         adjust(ext, null, rowLevels[k])
         trail?.let { it.add(r); it.add(null) }
         rowBound[k] = ext
+        // A written open tail stays one through what it is bound to.
+        if (rowUser[k]) {
+            var end = when (ext) { is RecordType -> ext.rowVar; is VariantType -> ext.rowVar; is EffectRow -> ext.rowVar; else -> null }
+            while (end != null && isMeta(end)) end = when (val b = rowBound[index(end)]) { is RecordType -> b.rowVar; is VariantType -> b.rowVar; is EffectRow -> b.rowVar; null -> break; else -> null }
+            if (end != null && isMeta(end)) rowUser[index(end)] = true
+        }
     }
+
+    /** Whether [r] is a tail the program wrote open (`{ a: Int, ... }`): what is passed there is the callee's choice, at least the fields named. */
+    fun userOpen(r: RowVar?): Boolean = r != null && (r.isUserSpecified() || (isMeta(r) && rowUser[index(r)]))
 
 
     // ---- unification -----------------------------------------------------------
@@ -867,9 +879,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
-        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true } } as RowVar else r
+        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)] } } as RowVar else r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
-        all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
+        all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
     }
 

@@ -35,7 +35,7 @@ import com.mezze.language.typedast.*
  */
 class Resolve(
     private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>,
-    private val unused: List<Pair<String, Loc>>, private val expressions: Map<ParsedTopLevelExpr, D>,
+    private val unused: List<Unused>, private val expressions: Map<ParsedTopLevelExpr, D>,
     private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
     private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
     private val impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,

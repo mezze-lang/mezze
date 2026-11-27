@@ -39,7 +39,7 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
     /** [type] with the constraints generalisation left on it: what a use instantiates. */
     lateinit var scheme: MezzeType
     lateinit var draft: D
-    val unused = ArrayList<Pair<String, Loc>>()
+    val unused = ArrayList<Unused>()
 
     /** What its value performs where it stands, outside any function. */
     var loads: Loads? = null
@@ -231,16 +231,18 @@ class Checker(internal val input: CoreInput) {
     /** Each name's most recent use, as a count of uses: a binder is unused when none came after it opened. */
     private val lastUse = HashMap<String, Int>()
     private var useCount = 0
-    internal var unused = ArrayList<Pair<String, Loc>>()
+    internal var unused = ArrayList<Unused>()
 
     private fun used(name: String) { lastUse[name] = ++useCount }
-    private fun reportUnused(name: String, since: Int, loc: Loc) {
-        if (!name.startsWith("_") && (lastUse[name] ?: 0) <= since) unused += name to loc
+
+    /** [name], bound as [kind] since [since], is reported when nothing used it after. No name is exempt: `_` binds nothing, and `_x` is a name. */
+    private fun reportUnused(name: String, since: Int, loc: Loc, kind: Unused.Kind, patterns: List<ParsedPattern> = emptyList()) {
+        if ((lastUse[name] ?: 0) <= since) unused += Unused(name, loc, kind, patterns)
     }
 
     /** The module's own expressions, in written order. */
     private val expressions = ArrayList<ParsedTopLevelExpr>()
-    private val expressionUnused = ArrayList<Pair<String, Loc>>()
+    private val expressionUnused = ArrayList<Unused>()
     internal var ambient: Ambient? = null
     internal var tail = false
     internal var enclosingFn: String? = null
@@ -1008,6 +1010,13 @@ class Checker(internal val input: CoreInput) {
         if (e.abilityConstraints.isNotEmpty() || e.returnType != null) throw Unsupported("a lambda with a return type or constraints")
         val exp = expected?.let { s.prune(it) } as? FunctionType
         val expFields = (exp?.paramType?.let { s.prune(it) } as? RecordType)?.let { s.record(it).fields }
+        // An open callback type (`{ a: Int, ... } -> R`): the callee passes at least the fields it names, maybe more. A callback
+        // there may name only those, and a callback handed to a call says "maybe more" with `...` — the current core's rule (T0211).
+        // Only an annotated definition naming no more than its own open annotation guarantees is this core's.
+        exp?.paramType?.let { s.prune(it) as? RecordType }?.let { s.record(it) }?.takeIf { s.userOpen(it.rowVar) }?.let { slot ->
+            val names = when (val p = e.params) { is ParsedLambdaParams.Untyped -> p.names; is ParsedLambdaParams.Typed -> p.fields.map { it.name } }
+            if (e !== enclosingValue || names.any { it !in slot.fields }) throw Unsupported("a callback against an open callback type")
+        }
         val params = when (val p = e.params) {
             is ParsedLambdaParams.Untyped -> {
                 if (p.isOpen) throw Unsupported("an open parameter pattern")
@@ -1040,7 +1049,8 @@ class Checker(internal val input: CoreInput) {
         tail = true
         val since = useCount
         val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
-        for (p in params) reportUnused(p.name, since, e.loc)
+        // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
+        if (exp == null) for (p in params) reportUnused(p.name, since, e.loc, Unused.Kind.PARAMETER)
         var open = mine.tail
         if (open != null) {
             val rest = s.effects(EffectRow(emptySet(), rowVar = open))
@@ -1825,7 +1835,7 @@ class Checker(internal val input: CoreInput) {
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
                 for (p in c.patterns) bindingLocs(p, where)
-                for (n in bound) reportUnused(n, since, where[n] ?: c.body.loc)
+                for (n in bound) reportUnused(n, since, where[n] ?: c.body.loc, Unused.Kind.PATTERN, c.patterns)
             }
             DCase(c, bindings, guard, ifLets, body)
         }
@@ -1874,11 +1884,13 @@ class Checker(internal val input: CoreInput) {
                 val seq = BuiltinTypes.seqApp(elem)
                 meet(ty, seq) { matched(p, "Seq pattern requires seq type") }
                 for (el in p.elements) pattern(el, elem, bindings)
-                p.restPattern?.let { bindings[it] = seq }
+                // An unnamed `...` binds nothing.
+                p.restPattern?.takeIf { it != ParsedSeqPattern.IGNORED_REST }?.let { bindings[it] = seq }
             }
             is ParsedStringInterpPattern -> {
                 meet(ty, StringType) { matched(p, "String interpolation pattern requires String type") }
-                for (part in p.parts) if (part is ParsedStringPatternPart.Capture) bindings[part.variableName] = StringType
+                // A `$(_)` hole binds nothing.
+                for (part in p.parts) if (part is ParsedStringPatternPart.Capture && part.variableName != "_") bindings[part.variableName] = StringType
             }
             is ParsedNewtypePattern -> {
                 val def = registry.typeDeclarations[p.typeName]?.definition as? ParsedNewtypeDef
@@ -1920,7 +1932,7 @@ class Checker(internal val input: CoreInput) {
     private fun block(e: ParsedDo, env: Env, expected: MezzeType?): D {
         val wasTail = tail
         val since = useCount
-        val lets = ArrayList<Pair<String, Loc>>()
+        val lets = ArrayList<Unused>()
         // The block's own names, each added once its value is typed: one scope for the block, not one per statement.
         val frame = HashMap<String, Local>()
         val scope = Env(frame, env)
@@ -1948,7 +1960,7 @@ class Checker(internal val input: CoreInput) {
                         statements += DDestructure(shape, ann, value, st.loc)
                         val where = HashMap<String, Loc>()
                         bindingLocs(shape, where)
-                        for (n in bound.keys) lets += n to (where[n] ?: shape.loc)
+                        for (n in bound.keys) lets += Unused(n, where[n] ?: shape.loc, Unused.Kind.PATTERN, listOf(shape))
                         continue
                     }
                     // `let _ = value`: bound under a name nothing can read.
@@ -2007,14 +2019,14 @@ class Checker(internal val input: CoreInput) {
                             // The binding's type is written over variables of its own, named as the function wrote them.
                             val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                             statements += DLet(name, ann, value, isLambda, bound, st.loc)
-                            lets += name to st.pattern.loc
+                            if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
                             continue
                         }
                     }
                     if (!discarded) frame[name] = Local(ty, poly)
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }
                     statements += DLet(name, ann, value, isLambda, shown, st.loc)
-                    lets += name to st.pattern.loc
+                    if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
                 }
                 is ParsedStatement.Expr -> statements += DExprStmt(infer(st.expr, scope, null), st.loc)
             }
@@ -2023,7 +2035,7 @@ class Checker(internal val input: CoreInput) {
         inResult = wasInResult
         diag?.settle()
         val result = infer(e.result, scope, expected)
-        for ((n, loc) in lets) reportUnused(n, since, loc)
+        for (u in lets) reportUnused(u.name, since, u.loc, u.kind, u.patterns)
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }
     }
 

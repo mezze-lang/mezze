@@ -29,10 +29,20 @@ class CoreOutput(
     val types: Map<String, MezzeType>,
     val callArrows: Map<Loc, MezzeType>,
     /** Names bound and never used, each where it was bound. */
-    val unused: List<Pair<String, Loc>>,
+    val unused: List<Unused>,
 ) {
     /** What each top-level binding's value performs as the module loads, for those that perform anything. */
     var loads: Map<String, Loads> = emptyMap()
+}
+
+/**
+ * A name bound and never used, where it was bound. What bound it decides how the
+ * warning says to write it instead: a parameter is removed, a `let` is removed (its
+ * expression kept as a statement if it must run), and a pattern's name is written by
+ * its slot in [patterns] — a field left out, a position as `_`, a list's tail as `...`.
+ */
+class Unused(val name: String, val loc: Loc, val kind: Kind, val patterns: List<com.mezze.language.parsedast.ParsedPattern> = emptyList()) {
+    enum class Kind { PARAMETER, PATTERN, LET }
 }
 
 /** What evaluating a top-level value performs: the effects left unhandled, and whether a `perform` discharged any. */
