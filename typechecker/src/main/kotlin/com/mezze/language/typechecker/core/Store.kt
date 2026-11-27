@@ -654,6 +654,8 @@ class Store(private val registry: DeclarationRegistry) {
                 if (ta == tb) { if (onlyA != null || onlyB != null) differ(); return }
                 if (onlyA == null && onlyB == null) { bindRow(ta!!, ext(null, tb, b)); return }
                 val tail = freshRowAt(minOf(rowLevels[index(ta!!)], rowLevels[index(tb!!)]), VARIANT)
+                // Two groups each left open: what both take beyond their constructors, the one they make takes too.
+                if (rowKept[index(ta)] && rowKept[index(tb)]) rowKept[index(tail)] = true
                 bindRow(ta, ext(onlyB, tail, b))
                 bindRow(tb, ext(onlyA, tail, a))
             }
@@ -877,7 +879,7 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
-        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)] } } as RowVar else r
+        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)] } } as RowVar else r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
@@ -1132,7 +1134,8 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun zonkRow(r: RowVar?): RowVar? = when {
         r == null || !isMeta(r) -> r
-        rowKept[index(r)] -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
+        // A use's copy of a group a scheme left open (`{ x: | A, ... | } -> Int`) is open for this binding's users too.
+        rowKept[index(r)] || (rowKinds[index(r)] == VARIANT && rowWritten[index(r)]) -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
         else -> null
     }
 

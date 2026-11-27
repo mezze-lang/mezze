@@ -1133,4 +1133,31 @@ class NewCoreTest {
         val explicit = sig.replace("with Container 'c ->", "with Container 'c having 'item = 'item ->")
         assertEquals("T0201", refusal(container.trimIndent() + "\n" + explicit + "\nlet bad: Str = " + read + "\"\"\n")?.code?.toString()?.take(5))
     }
+
+    @Test
+    fun `a function that hands its parameter to functions taking open groups takes an open group itself`() {
+        val lib = """
+            pub let f = {x} -> match x is
+              A -> 1
+              _ -> 0
+            pub let g = {y} -> match y is
+              B -> 2
+              _ -> 0
+            pub let both = {z} -> f {x = z} + g {y = z}
+            pub let one = {z} -> f {x = z}
+            pub let k = {z} -> f {x = z} + match z is
+              A -> 1
+              B -> 2
+        """
+        val app = """
+            use lib::{ both }
+            let r = both {z = C}
+        """
+        val (accepted, both) = twoModules(CoreSwitch.Mode.NEW, lib, app, "both")
+        assertEquals("{ z: | A, B, ... | } -> Int", both, "both functions take any other constructor, so `both` does")
+        assertTrue(accepted, "an importer hands `both` a constructor neither function names")
+        assertEquals("{ z: | A, ... | } -> Int", printed(lib, "one"))
+        // A match with no case for anything else fixes the group, whatever a function it is handed to takes.
+        assertEquals("{ z: | A, B | } -> Int", printed(lib, "k"))
+    }
 }
