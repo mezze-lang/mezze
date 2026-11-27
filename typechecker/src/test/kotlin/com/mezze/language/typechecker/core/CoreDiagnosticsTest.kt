@@ -498,4 +498,27 @@ class CoreDiagnosticsTest {
           cart.map { f = { x } -> "${'$'}(x.name): ${'$'}(x.total {}.to_str {})" }
         """,
     ))
+
+    @Test
+    fun `an impl operation may return a function that performs less than its ability lists`() = acceptedByNew(
+        """
+        effect Log where { log: {msg: Str} -> {} }
+        ability Factory for 'a where { create_logger: {it: 'a, prefix: Str} -> ({msg: Str} -> {} <Log>) }
+        impl Factory for Str where { create_logger = {it, prefix} -> {msg} -> {} }
+        let mk = {} -> "".create_logger {prefix = "INFO"}
+        """,
+    )
+
+    @Test
+    fun `callbacks in a list's records that share one row each perform what any of them does`() = acceptedByNew(
+        """
+        use std::effects::async::{ Async, LoomAsync, await, select }
+        use std::result
+
+        let pick = { pa: Promise Int, pb: Promise Int } -> select { branches = [
+          { when = {} -> pa.is_done {}, run = {} -> result::get_or { result = await { p = pa }, def = -1 } },
+          { when = {} -> pb.is_done {}, run = {} -> result::get_or { result = await { p = pb }, def = -1 } },
+        ] }
+        """,
+    )
 }

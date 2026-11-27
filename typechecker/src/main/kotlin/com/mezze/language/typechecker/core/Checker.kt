@@ -1048,8 +1048,13 @@ class Checker(internal val input: CoreInput) {
             for (i in rest.effectInstances) instance(mine, i)
             open = rest.rowVar
         }
-        val row = if (mine.names.isEmpty() && mine.instances.isEmpty() && open == null && !mine.performed) (if (mine.marked) EffectRow(emptySet()) else null)
+        var row = if (mine.names.isEmpty() && mine.instances.isEmpty() && open == null && !mine.performed) (if (mine.marked) EffectRow(emptySet()) else null)
             else EffectRow(mine.names, mine.instances.values.toCollection(LinkedHashSet()), mine.hashes, open, mine.performed)
+        // Asked for a function whose closed row lists more than this one performs: it is such a function — a row is what it may perform.
+        val asked = exp?.effects?.let(s::effects)
+        if (asked != null && asked.rowVar == null && !asked.performed && open == null && !mine.performed && mine.instances.isEmpty() &&
+            asked.allEffectNames.containsAll(mine.names) && asked.allEffectNames != mine.names.toSet()
+        ) row = exp.effects
         return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields), body.ty, row)).also { functions += it.ty }
     }
 
@@ -1233,7 +1238,63 @@ class Checker(internal val input: CoreInput) {
             val into = out ?: LinkedHashMap(args.fields).also { out = it }
             for ((i, k) in keys.withIndex()) into[k] = fns[i].copy(effects = all)
         }
+        // Callbacks deeper in an argument — the fields of a record in a list — that share one `<...>` there: each performs what any of them does.
+        for ((k, t) in params.fields) {
+            if (s.prune(t) is FunctionType) continue
+            val given = (out ?: args.fields)[k] ?: continue
+            val pairs = ArrayList<Pair<FunctionType, FunctionType>>()
+            callbacks(t, given, pairs, 0)
+            if (pairs.size < 2) continue
+            val byTail = LinkedHashMap<RowVar, ArrayList<FunctionType>>()
+            for ((want, have) in pairs) {
+                val row = want.effects?.let(s::effects) ?: continue
+                val tail = row.rowVar ?: continue
+                if (row.effects.isNotEmpty() || row.effectInstances.isNotEmpty() || !s.rowIsUnbound(tail)) continue
+                byTail.getOrPut(tail) { ArrayList() } += have
+            }
+            val swap = java.util.IdentityHashMap<MezzeType, MezzeType>()
+            for (fns in byTail.values) {
+                if (fns.size < 2) continue
+                val rows = fns.map { it.effects?.let(s::effects) }
+                // Only rows that name what they perform and stop there: a row still open is left to unification.
+                if (rows.any { it != null && (it.rowVar != null || it.performed || it.effectInstances.isNotEmpty()) }) continue
+                val names = LinkedHashSet<String>()
+                val hashes = HashMap<String, Hash>()
+                for (r in rows) if (r != null) { names += r.effects; hashes += r.effectHashes }
+                if (rows.all { (it?.effects ?: emptySet<String>()) == names }) continue
+                val all = EffectRow(names, emptySet(), hashes)
+                for (f in fns) swap[f] = f.copy(effects = all)
+            }
+            if (swap.isEmpty()) continue
+            (out ?: LinkedHashMap(args.fields).also { out = it })[k] = swapped(given, swap)
+        }
         return out?.let { RecordType(it, args.rowVar, args.identity) }
+    }
+
+    /** The callbacks of [given] at the places [want] has functions: through records' fields and type arguments. */
+    private fun callbacks(want0: MezzeType, given0: MezzeType, into: MutableList<Pair<FunctionType, FunctionType>>, depth: Int) {
+        if (depth > 6) return
+        val want = s.prune(want0)
+        val given = s.prune(given0)
+        when {
+            want is FunctionType && given is FunctionType -> into += want to given
+            want is RecordType && given is RecordType -> for ((k, w) in want.fields) given.fields[k]?.let { callbacks(w, it, into, depth + 1) }
+            want is TypeApplication && given is TypeApplication && want.constructor == given.constructor && want.args.size == given.args.size ->
+                for (i in want.args.indices) callbacks(want.args[i], given.args[i], into, depth + 1)
+            want is TypeApplication && given is RecordType ->
+                com.mezze.language.typechecker.types.expandTypeApplicationToRecord(want, registry)?.let { callbacks(it, given, into, depth + 1) }
+        }
+    }
+
+    /** [t] with each function in [swap] replaced. */
+    private fun swapped(t0: MezzeType, swap: java.util.IdentityHashMap<MezzeType, MezzeType>): MezzeType {
+        val t = s.prune(t0)
+        swap[t]?.let { return it }
+        return when (t) {
+            is RecordType -> RecordType(t.fields.mapValues { swapped(it.value, swap) }, t.rowVar, t.identity, t.typeArgs)
+            is TypeApplication -> TypeApplication(t.constructor, t.args.map { swapped(it, swap) }, t.identity)
+            else -> t
+        }
     }
 
     private fun binary(e: ParsedBinaryOp, env: Env): D {

@@ -113,9 +113,6 @@ internal class Diagnosis(private val c: Checker) {
         if (name in UNSETTLED) unworded("a fault at a place not worded yet ($name)")
         // The current core words a fault in an impl's or a performer's operation as that operation's.
         if (!inLets && name != "thrown") unworded("a fault in an operation ($name)")
-        // What the current core lets pass in a module's own expression is its rule to keep.
-        // An interpolation takes a Str wherever it is written.
-        if (c.inExpression && name != "StringInterpolation") unworded("a fault in the module's own expression ($name)")
     }
 
     fun unworded(why: String) { if (unworded == null) unworded = why }
