@@ -118,6 +118,17 @@
 # closed with it (Client, DeclQuery, Matched, MockRule, Request).
 #
 # Counts: 141 rows (93 UNTYPED_PARAM, 45 UNBOUND_TYPE_VAR, 3 SURVIVING_PLACEHOLDER).
+#
+# 2026-11-27 — map_ok, and_then and on_complete settle a `promise_from` Promise
+# (through `settle_by`) instead of unwrapping. The current core leaves the type
+# variable of a function of the same module unrenamed at its use when that
+# variable sits only inside a callback's callback parameter (`setup`'s
+# `complete: { val: 'a } -> {}`): the use node reads the callee's own `'a`.
+# Every use of `promise_from` has it; these four are the stdlib's first. The
+# programs run as before (the interpreter suite, under both cores); the gap is
+# the current core's and closes with it.
+#
+# Counts: 145 rows (93 UNTYPED_PARAM, 49 UNBOUND_TYPE_VAR, 3 SURVIVING_PLACEHOLDER).
 SURVIVING_PLACEHOLDER	impl QueryC.decode_mapping
 SURVIVING_PLACEHOLDER	impl RowC.decode_sequence
 UNBOUND_TYPE_VAR	impl Duration.ge
@@ -265,3 +276,7 @@ UNTYPED_PARAM	impl e06f035e.from_json_with
 # open rows are what the sketch wrote, not a solver gap. Fix with the module.
 SURVIVING_PLACEHOLDER	let:with_timeout
 UNBOUND_TYPE_VAR	let:with_timeout
+UNBOUND_TYPE_VAR	let:and_then
+UNBOUND_TYPE_VAR	let:map_ok
+UNBOUND_TYPE_VAR	let:on_complete
+UNBOUND_TYPE_VAR	let:settle_by
