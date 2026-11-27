@@ -78,12 +78,13 @@ class NewCoreTest {
         val seen = outcomes(
             CoreSwitch.Mode.NEW,
             """
-            let { a, b } = { a = 1, b = 2 }
-            let main = {} -> a + b
+            type Box 'a = { v: 'a }
+            impl Box 'a where { flag = { it } -> if it.v then 1 else 0 }
+            let main = {} -> { v = True }.flag {}
             """,
         )
         // The modules it imports are checked first; the program itself is the last.
-        assertEquals("a destructuring top-level let", seen.last().fallback)
+        assertEquals("an inherent operation that makes a written variable a type", seen.last().fallback)
     }
 
     @Test
@@ -627,9 +628,7 @@ class NewCoreTest {
     )
 
     @Test
-    fun `constructors no type declares, in a variant only their uses list, stay the current core's`() {
-        assertEquals("a constructor no type declares", fallback("pub let why = { n: Int } -> if n > 1 then Big { n = n } else Small"))
-    }
+    fun `constructors no type declares, in a variant only their uses list`() = same("pub let why = { n: Int } -> if n > 1 then Big { n = n } else Small")
 
     @Test
     fun `an ability operation that performs, its impl and its use`() = same(
@@ -786,8 +785,8 @@ class NewCoreTest {
                 {width, height} if width > 0 && height > 0 -> True
                 _ -> False
         """
-        // A top-level destructuring let is the current core's: this copy of the module does not go through the new one.
-        val poisoned = lib.trimIndent() + "\nlet { p, q } = { p = 1, q = 2 }\n"
+        // An inherent operation that makes its impl's variable a type is the current core's: this copy of the module does not go through the new one.
+        val poisoned = lib.trimIndent() + "\ntype PoisonBox 'a = | PoisonV { poison_v: 'a } |\nimpl PoisonBox 'a where { poison_flag = { it } -> match it is\n  PoisonV { poison_v } -> if poison_v then 1 else 0 }\n"
         val app = """
             use lib::{ is_valid }
             let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }
@@ -817,5 +816,105 @@ class NewCoreTest {
         """
         assertEquals("an ability asked of a written variable no requirement covers", fallback(code))
         assertTrue(outcomes(CoreSwitch.Mode.DIFF, code).none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } })
+    }
+
+    /** [name]'s type as the new core gives it, printed; the module must not fall back. */
+    private fun printed(code: String, name: String): String {
+        var type: String? = null
+        val seen = ArrayList<CoreSwitch.Outcome>()
+        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+            type = TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
+                .getVariableType(name)?.let { com.mezze.language.ast.prettyPrintType(it) }
+        }
+        assertNull(seen.last().fallback, "the new core handles the module")
+        return type ?: "<none>"
+    }
+
+    @Test
+    fun `a top-level let that takes a record apart binds each name at its field's type`() {
+        val code = """
+            let { a, b } = { a = 1, b = "x" }
+            let main = {} -> { n = a + 1, s = b }
+        """
+        // The current core's tree gives the record the type of the first name bound and each name a placeholder: the two trees are not compared.
+        assertEquals("{} -> { n: Int, s: Str }", printed(code, "main"))
+        assertEquals("Int", printed(code, "a"))
+    }
+
+    @Test
+    fun `several expressions at a module's top level`() {
+        assertNull(fallback("let f = {} -> 1\nf {}\nf {} + 1"))
+    }
+
+    @Test
+    fun `a record read by its fields before the record that says them all has that record's order`() {
+        val code = """
+            use std::collections::seq
+            let pick = { xs: [Int], target: Int } -> seq::fold {
+              xs = xs,
+              init = { left = target, chosen = 0 },
+              f = { acc, x } -> if acc.chosen > 0 then acc else { left = acc.left - x, chosen = x },
+            }
+        """
+        assertEquals("{ xs: [Int], target: Int } -> { left: Int, chosen: Int }", printed(code, "pick"))
+        same(code)
+    }
+
+    @Test
+    fun `a local function that asks an ability of its own variables is asked it at each use`() {
+        val code = """
+            let f = {} -> do
+              let add = { a, b } -> a + b
+              let x = add { a = 1, b = 2 }
+              let y = add { a = 1.5, b = 2.5 }
+              { x = x, y = y }
+        """
+        assertEquals("{} -> { x: Int, y: Float }", printed(code, "f"))
+        same(code)
+        // What the local function asks of a variable that is not its own is the enclosing function's to pass on.
+        val outer = """
+            let g = { v } -> do
+              let twice = { a } -> a + v
+              twice { a = v }
+        """
+        assertTrue(printed(outer, "g").contains("with NumAdd"), printed(outer, "g"))
+    }
+
+    @Test
+    fun `an ability asked of a variable a function's own parameters write is part of its type`() {
+        val code = """
+            let eq = { a: 't, b: 't } -> a == b
+            let use_it = {} -> eq { a = 1, b = 2 }
+        """
+        assertTrue(printed(code, "eq").contains("with Eq"), printed(code, "eq"))
+        same(code)
+    }
+
+    @Test
+    fun `a format's Encode of a record shape is an impl generated for the use`() = same(
+        """
+        use std::codec::core::{ Encode }
+        use std::codec::json::{ json_default, Json }
+
+        pub let enc : { r: { name: Str, age: Int } } -> Json
+          = { r } -> r.encode { config = json_default }
+        """,
+    )
+
+    @Test
+    fun `a pure function where a declared type writes its field's row open`() {
+        val code = """
+            type Step = { run: { n: Int } -> Int <...> }
+            let steps: {} -> [Step] = {} -> [{ run = { n } -> n + 1 }]
+        """
+        assertNull(fallback(code))
+    }
+
+    @Test
+    fun `an ability a body asks of a variable its annotation writes, and the annotation does not, is the program's fault`() {
+        val code = "let same: { a: 't, b: 't } -> Bool = { a, b } -> a == b"
+        assertEquals("a rejected program (unasked-ability)", fallback(code))
+        // A list of them compared is taken, as the current core takes it.
+        assertNull(fallback("let same: { a: 't } -> Bool = { a } -> [a] == [a]"))
     }
 }

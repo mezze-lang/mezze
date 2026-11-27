@@ -26,8 +26,9 @@ class CoreAgreementTest {
     }
 
     /** A declaration the new core leaves to the current one: with it, the module is the current core's. */
-    private val poison = "\nlet { poison_a, poison_b } = { poison_a = 1, poison_b = 2 }\nlet poison_use = {} -> poison_a + poison_b\n"
-    private val poisonNames = setOf("poison_a", "poison_b", "poison_use")
+    private val poison = "\ntype PoisonBox 'a = | PoisonV { poison_v: 'a } |\nimpl PoisonBox 'a where { poison_flag = { it } -> match it is\n  PoisonV { poison_v } -> if poison_v then 1 else 0 }\n"
+    private val poisonReason = "an inherent operation that makes a written variable a type"
+    private val poisonNames = emptySet<String>()
 
     /** [text] with each type variable and row named by where it first appears: two types equal up to renaming read the same. */
     private fun normal(text: String): String {
@@ -55,7 +56,8 @@ class CoreAgreementTest {
         val own = judge(CoreSwitch.Mode.NEW, code)
         val fellBack = judge(CoreSwitch.Mode.NEW, code.trimIndent() + poison)
         val current = judge(CoreSwitch.Mode.OLD, code)
-        assertEquals("a destructuring top-level let", fellBack.fallback, "the poisoned module is the current core's")
+        // By the poison's own reason, or — where the program is at fault before the poison is reached — as a program the new core rejected and could not word.
+        assertTrue(fellBack.fallback == poisonReason || fellBack.fallback?.startsWith("a rejected program") == true, "the poisoned module is the current core's: ${fellBack.fallback}")
         if (own.accepted) assertNull(own.fallback, "the new core judges the module itself")
         // It reports the module itself, or — a fault it has no wording for yet — hands it back as one it rejected.
         else assertTrue(own.rejected || own.fallback?.startsWith("a rejected program") == true, "the new core refuses the module itself: ${own.fallback}")

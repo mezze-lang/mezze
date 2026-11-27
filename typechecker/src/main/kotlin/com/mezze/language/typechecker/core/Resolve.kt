@@ -35,12 +35,13 @@ import com.mezze.language.typedast.*
  */
 class Resolve(
     private val input: CoreInput, private val s: Store, private val tops: Map<String, Top>,
-    private val unused: List<Pair<String, Loc>>, private val expression: D?,
+    private val unused: List<Pair<String, Loc>>, private val expressions: Map<ParsedTopLevelExpr, D>,
     private val ops: Map<ParsedExpr, D>, private val kinds: Map<ParsedExpr, OpKind>, inherent: Map<String, Pair<ParsedExpr, MezzeType>>,
     private val again: Map<Hash, Map<String, List<ParsedFnAbilityConstraint>>>,
     private val impls: Map<Hash, com.mezze.language.typechecker.context.TypingContext.AbilityImplInfo>,
     private val early: Map<ParsedExpr, List<Pair<TypeVar, MezzeType>>> = emptyMap(),
     private val boundToAssociated: Set<TypeVar> = emptySet(),
+    private val abilities: Abilities? = null,
 ) {
     /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
@@ -113,7 +114,8 @@ class Resolve(
 
     fun module(): CoreOutput {
         b.letBuilder = ::let
-        b.expressionBuilder = expression?.let { d -> { decl, n -> expression(d, decl, n) } }
+        // An expression a fault kept from being typed is left to the tree builder.
+        b.expressionBuilder = if (expressions.isEmpty()) null else { decl, n -> expressions[decl]?.let { expression(it, decl, n) } }
         b.opBuilder = { impl, ctx, seeded ->
             ops[impl]?.let { d ->
                 val kind = kinds.getValue(impl)
@@ -124,7 +126,40 @@ class Resolve(
             }
         }
         val typed = b.build(repeated(input.module))
-        return CoreOutput(typed, types, arrows, unused)
+        val made = generatedImpls()
+        return CoreOutput(if (made.isEmpty()) typed else typed.copy(abilityImpls = typed.abilityImpls + made), types, arrows, unused)
+    }
+
+    /** The impls generated for this module's uses: a format's `Encode` or `Decode` of a shape, the `Eq` of a record shape that holds a newtype. */
+    private fun generatedImpls(): List<TypedAbilityImpl> {
+        val asked = abilities?.generated().orEmpty()
+        if (asked.isEmpty()) return emptyList()
+        val generator = com.mezze.language.typechecker.codec.CodecGenerator(registry, implementsAbility = { ability, config -> abilities!!.formatHas(ability, config) })
+        val out = ArrayList<TypedAbilityImpl>()
+        for (g in asked) {
+            val hash = registry.resolveAbilityHash(g.abilityName)
+            val t = g.targetTypes
+            val decl = try {
+                when {
+                    com.mezze.language.typechecker.WellKnownHashConstants.isEncodeFlavoredCodec(hash) -> if (t.size != 2) null else generator.generateEncodeImpl(t[0], t[1])
+                    com.mezze.language.typechecker.WellKnownHashConstants.isDecodeFlavoredCodec(hash) -> if (t.size != 3) null else generator.generateDecodeImpl(t[0], t[1], t[2])
+                    com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) -> (t.singleOrNull() as? RecordType)?.let { com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(it) }
+                    else -> null
+                } ?: continue
+            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                throw e
+            } catch (e: Exception) {
+                throw Unsupported("a generated impl that could not be written")
+            }
+            try {
+                b.buildCodecImpl(DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
+            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                throw e
+            } catch (e: Exception) {
+                throw Unsupported("a generated impl that could not be built")
+            }
+        }
+        return out
     }
 
     /** [m] with each requirement an operation's body used written on the operation once more, as the current core hands it to the tree builder. */
@@ -155,7 +190,17 @@ class Resolve(
 
     private fun unknown(reason: String): MezzeType = VarType(TypeVar.unknown(reason))
 
+    /** The record a destructuring `let` takes apart, as the declaration the tree builder hangs each bound name's own off. */
+    private fun destructured(decl: ParsedLetDecl): TypedLetDecl {
+        val top = tops.getValue(Top.key(decl))
+        val type = closeGeneratedRowVars(z(top.type), s.kept)
+        val value = expr(top.draft, type)
+        types[top.name] = type
+        return TypedLetDecl(decl.identity, top.name, emptyList(), value, TypeScheme(emptyList(), emptyList(), type), false, decl.loc)
+    }
+
     private fun let(decl: ParsedLetDecl): TypedLetDecl {
+        if (!decl.isSimpleBinding) return destructured(decl)
         val name = decl.variableName
         val top = tops.getValue(name)
         val closed = closeGeneratedRowVars(topType(name)!!, s.kept)

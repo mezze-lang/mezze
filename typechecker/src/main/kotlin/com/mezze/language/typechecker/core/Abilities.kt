@@ -51,6 +51,12 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** It has waited so at least once. */
     var waited = false
 
+    /** Asked of a variable the declaration being typed wrote in its own parameters: whoever uses the declaration answers it. */
+    var asked = false
+
+    /** Brought by the impl that answered another use: what that impl requires. */
+    var required = false
+
     /** Its place among the uses of its module, in the order they arose. */
     var seq = 0
     var site: com.mezze.language.parsedast.Loc? = null
@@ -76,8 +82,28 @@ class Abilities(
     /** Every obligation not yet resolved or made part of a scheme. */
     val open = ArrayList<Obligation>()
 
+    /**
+     * What has an ability with no impl written for it: by its structure, or — a format's `Encode` and `Decode`, and
+     * the `Eq` of a record shape holding a newtype — by an impl generated for the use. One rule, the one the
+     * generated impls are built by.
+     */
+    private var deriver: com.mezze.language.typechecker.solving.AbilityChecker? = null
+    private fun deriving() = deriver ?: com.mezze.language.typechecker.solving.AbilityChecker(context, registry).also { deriver = it }
+
+    /** Each impl a use in this module had generated for it, in the order the uses arose. */
+    fun generated(): Collection<com.mezze.language.typechecker.solving.AbilityChecker.GeneratedCodecImpl> = deriver?.getGeneratedCodecImpls() ?: emptyList()
+
+    /** Whether the format [config] has an impl of [ability]: the generator asks, to choose between two ways of writing a sequence. */
+    fun formatHas(ability: String, config: MezzeType): Boolean = deriving().implementsAbility(ability, config)
+
     /** The constraints of the annotated declaration being checked: an obligation on its rigid variables is one of them. */
     var givens: List<FunctionAbilityConstraint> = emptyList()
+
+    /** The declaration being typed has an annotation, which writes these variables: what its body asks of one of them, the annotation must ask. */
+    var annotated: Set<TypeVar>? = null
+
+    /** While a declaration with no annotation is typed: whether a variable is one its own parameters write. */
+    var writtenHere: ((TypeVar) -> Boolean)? = null
 
     /** The ability a hash identifies; by name only where no hash was given. */
     fun named(name: String, hash: Hash? = null): AbilityDef? {
@@ -104,7 +130,9 @@ class Abilities(
         for (op in decl.operations) {
             if (op.abilityConstraints.isNotEmpty()) continue
             ops[op.name] = if (op.effects == null) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
-                else convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, emptyList(), op.loc), cache) as FunctionType
+                // A row naming an effect this module does not import cannot be written here: the operation is then the current core's.
+                else try { convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, emptyList(), op.loc), cache) as FunctionType }
+                    catch (e: com.mezze.language.typechecker.TypeCheckError) { continue }
         }
         return AbilityDef(decl, decl.contentHash, params, assoc, ops)
     }
@@ -168,9 +196,10 @@ class Abilities(
     }
 
     /** A new obligation, tried at once. */
-    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, written: Boolean = false, parent: Obligation? = null): Obligation {
+    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, required: Boolean = false, written: Boolean = false, parent: Obligation? = null): Obligation {
         val full = if (assoc.size == a.assoc.size) assoc else LinkedHashMap(assoc).also { m -> for ((n, _) in a.assoc) m.getOrPut(n) { s.fresh() } }
         val o = Obligation(a, args, full)
+        o.required = required
         o.seq = uses++
         o.site = site
         o.written = written
@@ -184,7 +213,7 @@ class Abilities(
     fun require(c: FunctionAbilityConstraint, written: Boolean = false): Obligation {
         val a = named(c.abilityName, c.abilityHash) ?: throw Unsupported("a constraint on an ability not in scope")
         if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
-        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written)
+        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written = written)
     }
 
     /** Set by a diagnosis. [decided]: an impl gives an associated type — the diagnosis makes it so, and remembers where the type came from. */
@@ -312,13 +341,40 @@ class Abilities(
         }
         // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the current core's to say.
         if (matches == 0 && !strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
+            if (o.required) {
+                // Under an annotation, what an impl requires of a variable the annotation writes is not asked again.
+                if (annotated != null && o.args.all { val p = s.prune(it); p !is VarType || p.variable in annotated!! }) { done(o); return }
+                throw Unsupported("an ability an impl requires of a written variable")
+            }
+            val here = writtenHere
+            if (here != null && o.args.all { val p = s.prune(it); p is VarType && (s.isUnbound(p) || here(p.variable)) }) {
+                // A variable the function's own parameters write: the ability is asked of whoever uses the function.
+                o.asked = true
+                for (x in o.args) (s.prune(x) as? VarType)?.takeIf { s.isUnbound(it) }?.let { s.watch(it, Retry(o)) }
+                return
+            }
+            if (annotated != null && o.args.all { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
+                if (unmet?.invoke(o) == true) { done(o); return }
+                throw TypeError("unasked-ability", "the body needs `with ${o.ability.name}`, which the annotation does not declare")
+            }
             throw Unsupported("an ability asked of a written variable no requirement covers")
         }
-        if (matches == 0 && o.args.size == 1 && derives(o.ability.name, s.resolve(o.args[0]), o.ability.hash, HashSet())) {
-            done(o); return
+        if (matches == 0) {
+            val known = o.args.map { s.resolve(it) }
+            // An ability with associated types is answered by an impl that says what they are — written, or a format's generated one — or not at all.
+            if ((o.ability.assoc.isEmpty() || com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) && known.none { s.mentionsMeta(it) }) {
+                // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
+                if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
+            } else if (o.args.size == 1 && derives(o.ability.name, known[0], o.ability.hash, HashSet())) {
+                done(o); return
+            }
         }
         // Nothing is known of the argument yet: what it turns out to be may have the ability by its structure.
         if (matches == 0) for (x in o.args) (s.prune(x) as? VarType)?.takeIf { s.isUnbound(it) }?.let { o.unmatched = true; o.waited = true; s.watch(it, Retry(o)); return }
+        // A format's use over a type part of which is not known yet: the impl is generated for the whole of it, once it is.
+        if (matches == 0 && com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) {
+            for (x in o.args) s.someMeta(x)?.let { o.unmatched = true; o.waited = true; s.watch(it, Retry(o)); return }
+        }
         if (matches == 0) {
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
@@ -340,7 +396,7 @@ class Abilities(
             val d = decided
             if (d == null) s.unify(v, t) else d(o, k, v, t)
         }
-        for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap(), parent = o)
+        for ((wa, args) in impl.where) require(wa, args.map(::inst), emptyMap(), required = true, parent = o)
     }
 
     /**

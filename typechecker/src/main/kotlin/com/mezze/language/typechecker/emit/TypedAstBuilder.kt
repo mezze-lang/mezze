@@ -489,7 +489,7 @@ class TypedAstBuilder(
 
     /** When set, a simple top-level `let` is built by this instead of from [solved]: the new core's. */
     internal var letBuilder: ((ParsedLetDecl) -> TypedLetDecl)? = null
-    internal var expressionBuilder: ((ParsedTopLevelExpr, Int) -> TypedLetDecl)? = null
+    internal var expressionBuilder: ((ParsedTopLevelExpr, Int) -> TypedLetDecl?)? = null
     /** Builds an impl's or performer's operation from its implementation, context type and seeded parameter types; null leaves it to this builder. */
     internal var opBuilder: ((ParsedExpr, MezzeType, Map<String, MezzeType>?) -> TypedExpr?)? = null
 
@@ -556,6 +556,14 @@ class TypedAstBuilder(
     ) {
         letBuilder?.let { build ->
             val built = build(decl)
+            val shape = decl.pattern
+            if (shape is ParsedRecordPattern) {
+                // The record under the name the fields are read off, then a declaration per name bound.
+                val destrName = "${com.mezze.language.ast.MagicParams.DESTRUCTURE_DECL_PREFIX}${decls.size}"
+                decls.add(built.copy(name = destrName))
+                emitRecordDestructureDeclFields(shape.entries, destrName, built.scheme.type, decl.loc, decl.visibility == ParsedVisibility.PUBLIC, decls, exports)
+                return
+            }
             decls.add(built)
             if (built.isPublic) exports[built.name] = ExportEntry(built.name, built.hash, built.scheme.type, ExportKind.FUNCTION)
             return
@@ -1099,7 +1107,7 @@ class TypedAstBuilder(
         file: String,
         decls: MutableList<TypedDecl>
     ) {
-        expressionBuilder?.let { decls.add(it(decl, decls.size)); return }
+        expressionBuilder?.let { build -> build(decl, decls.size)?.let { decls.add(it); return } }
         val loc = decl.loc
         val hash = decl.identity
         // The generator records this expression's solved type under `_toplevel`

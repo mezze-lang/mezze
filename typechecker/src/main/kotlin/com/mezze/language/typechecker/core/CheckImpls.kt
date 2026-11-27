@@ -35,8 +35,6 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
     val name = target.ability.localName
     val decl = registry.lookupAbility(name) ?: input.imports?.importedAbilities?.get(name)
         ?: throw TypeError("ability", "ability '$name' is not defined")
-    // A format's module: the current core writes the record literals of its operations by what its generator had seen of them, which this core does not follow yet.
-    if (WellKnownHashConstants.isCodecAbility(decl.identity)) throw Unsupported("an impl of a codec ability")
     val a = abilities.of(decl)
     annotationVars = HashMap()
     val args = d.allTypeArgs.map { convert(it) }

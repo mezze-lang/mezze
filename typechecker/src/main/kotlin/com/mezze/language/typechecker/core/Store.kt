@@ -39,6 +39,9 @@ class Store(private val registry: DeclarationRegistry) {
     private var bound = arrayOfNulls<MezzeType>(1024)
     private var levels = IntArray(1024)
     private var watchers = arrayOfNulls<ArrayList<Waiter>>(1024)
+
+    /** Each variable that stands for a polyglot foreign handle: another variable or an opaque handle type, never a structure. */
+    private var foreign = BooleanArray(1024)
     private var vars = 0
 
     private var rowBound = arrayOfNulls<MezzeType>(256)
@@ -48,6 +51,7 @@ class Store(private val registry: DeclarationRegistry) {
     private var rowKept = BooleanArray(256)
     private var rowCopied = BooleanArray(256)
     private var rowOrigin = arrayOfNulls<RowVar>(256)
+    private var rowOrder = arrayOfNulls<Collection<String>>(256)
     private var rows = 0
 
     var level = 0
@@ -57,7 +61,7 @@ class Store(private val registry: DeclarationRegistry) {
 
     fun fresh(name: String = "t"): VarType {
         if (vars == bound.size) {
-            bound = bound.copyOf(vars * 2); levels = levels.copyOf(vars * 2); watchers = watchers.copyOf(vars * 2)
+            bound = bound.copyOf(vars * 2); levels = levels.copyOf(vars * 2); watchers = watchers.copyOf(vars * 2); foreign = foreign.copyOf(vars * 2)
         }
         val k = vars++
         levels[k] = level
@@ -71,11 +75,25 @@ class Store(private val registry: DeclarationRegistry) {
         try { return fresh() } finally { level = at }
     }
 
+    /** [v], an unbound variable inference made, stands for a polyglot foreign handle from here on. */
+    fun foreignHandle(v: VarType): VarType { foreign[-v.variable.id - 1] = true; return v }
+
+    /**
+     * Whether a foreign handle would become [t], a type with a structure a raw guest handle does not have: a type
+     * applied to arguments, a variant with constructors, a record, a function, a primitive. By structure, never by name.
+     */
+    private fun structured(t: MezzeType): Boolean = when (t) {
+        is TypeApplication -> t.args.isNotEmpty()
+        is VariantType -> t.constructors.isNotEmpty()
+        is RecordType, is FunctionType, is EffectRow, IntType, FloatType, StringType, FracType, CharType, BytesType -> true
+        is VarType, is NewtypeType -> false
+    }
+
     fun freshRow(kind: Byte = RECORD): RowVar {
         if (rows == rowBound.size) {
             rowBound = rowBound.copyOf(rows * 2); rowLevels = rowLevels.copyOf(rows * 2)
             rowKinds = rowKinds.copyOf(rows * 2); rowWritten = rowWritten.copyOf(rows * 2); rowOrigin = rowOrigin.copyOf(rows * 2)
-            rowKept = rowKept.copyOf(rows * 2); rowCopied = rowCopied.copyOf(rows * 2)
+            rowKept = rowKept.copyOf(rows * 2); rowCopied = rowCopied.copyOf(rows * 2); rowOrder = rowOrder.copyOf(rows * 2)
         }
         val k = rows++
         rowLevels[k] = level
@@ -129,7 +147,7 @@ class Store(private val registry: DeclarationRegistry) {
         while (made.size > to) {
             val ws = made.removeAt(made.size - 1)
             when (val k = made.removeAt(made.size - 1)) {
-                is RowVar -> rowBound[index(k)] = null
+                is RowVar -> { rowBound[index(k)] = null; rowOrder[index(k)] = null }
                 is Int -> {
                     val t = bound[k]?.let(::prune)
                     bound[k] = null
@@ -162,6 +180,11 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun bind(v: VarType, t: MezzeType, through: MezzeType? = null) {
         val k = -v.variable.id - 1
+        if (foreign[k]) {
+            // The kind goes with the handle: a plain variable it meets is a handle too.
+            if (t is VarType) { if (t.variable.id < 0) foreign[-t.variable.id - 1] = true }
+            else if (structured(t)) throw TypeError("foreign-handle", "A polyglot foreign handle cannot be a ${TypeText.of(t)}").also { it.left = v; it.right = t }
+        }
         adjust(t, v, levels[k])
         trail?.let { it.add(k); it.add(watchers[k]) }
         bound[k] = through ?: t
@@ -255,12 +278,21 @@ class Store(private val registry: DeclarationRegistry) {
     fun record(t: RecordType): RecordType {
         var r = t.rowVar ?: return t
         if (!isMeta(r) || rowBound[index(r)] == null) return t
-        val fields = LinkedHashMap(t.fields)
+        var fields = LinkedHashMap(t.fields)
         var tail: RowVar? = r
+        var order: Collection<String>? = null
         while (tail != null && isMeta(tail)) {
             val ext = rowBound[index(tail)] as RecordType? ?: break
             for ((k, x) in ext.fields) fields.putIfAbsent(k, x)
+            rowOrder[index(tail)]?.let { order = it }
             tail = ext.rowVar
+        }
+        // Read by its fields before it met the record that says them all: the fields stand in that record's order.
+        order?.let { keys ->
+            val sorted = LinkedHashMap<String, MezzeType>(fields.size * 2)
+            for (k in keys) fields[k]?.let { sorted[k] = it }
+            if (sorted.size != fields.size) for ((k, x) in fields) sorted.putIfAbsent(k, x)
+            fields = sorted
         }
         return RecordType(fields, tail, t.identity, t.typeArgs)
     }
@@ -424,7 +456,6 @@ class Store(private val registry: DeclarationRegistry) {
     val namedByImpl = java.util.IdentityHashMap<TypeApplication, Boolean>()
 
     private fun byName(app: TypeApplication) {
-        if (namedByImpl.isNotEmpty() && namedByImpl.containsKey(app)) throw Unsupported("a newtype an impl's associated type names, met by the newtype itself")
     }
 
     private fun sameIdentity(a: TypeIdentity, b: TypeIdentity): Boolean =
@@ -476,8 +507,8 @@ class Store(private val registry: DeclarationRegistry) {
                 bindRow(ta, RecordType(onlyB ?: emptyMap(), tail))
                 bindRow(tb, RecordType(onlyA ?: emptyMap(), tail))
             }
-            metaA -> { if (onlyA != null) differ(); ordered(a, b, ta!!); bindRow(ta, RecordType(onlyB ?: emptyMap(), tb)) }
-            metaB -> { if (onlyB != null) differ(); ordered(b, a, tb!!); bindRow(tb, RecordType(onlyA ?: emptyMap(), ta)) }
+            metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)); ordered(a, b, ta) }
+            metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)); ordered(b, a, tb) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
@@ -488,14 +519,13 @@ class Store(private val registry: DeclarationRegistry) {
     }
 
     /**
-     * [read] is a record only its uses have named the fields of, met by [whole], which says them all: the current core
-     * writes the fields in [whole]'s order, and this core in the order they were read — the same only when the reads
-     * came in that order from the start.
+     * [read] is a record only its uses have named the fields of, met by [whole], which says them all: its fields
+     * stand in [whole]'s order from here on, whatever order they were read in.
      */
     private fun ordered(read: RecordType, whole: RecordType, tail: RowVar) {
         if (rowWritten[index(tail)] || rowCopied[index(tail)] || read.fields.size < 1 || whole.fields.size < 2) return
         val theirs = whole.fields.keys.iterator()
-        for (k in read.fields.keys) if (!theirs.hasNext() || theirs.next() != k) throw Unsupported("a record read by its fields before the record that orders them")
+        for (k in read.fields.keys) if (!theirs.hasNext() || theirs.next() != k) { rowOrder[index(tail)] = whole.fields.keys; return }
     }
 
     /** Each pair of wide declared variants already unified, by identity. */
@@ -585,6 +615,8 @@ class Store(private val registry: DeclarationRegistry) {
             metaB -> { if (onlyB.isNotEmpty()) differ(); bindRow(tb!!, ext(onlyA, a, ta)) }
             else -> if (onlyA.isNotEmpty() || onlyB.isNotEmpty() || ta != tb) {
                 // A row with no tail where the other's annotation leaves its row open, and names nothing more.
+                // A row written `<...>` and nothing more stands for whatever its function performs: a function that names all it performs is one such.
+                if ((ta == null && tb != null && eb.isEmpty()) || (tb == null && ta != null && ea.isEmpty())) return
                 if ((ta == null && tb != null && onlyB.isEmpty()) || (tb == null && ta != null && onlyA.isEmpty())) throw Unsupported("a closed row met by a row whose annotation leaves it open")
                 differ()
             }
@@ -691,6 +723,13 @@ class Store(private val registry: DeclarationRegistry) {
         w.keep(t, t)
     }
 
+    /** A variable inside [t0] that nothing has bound yet, if there is one. */
+    fun someMeta(t0: MezzeType): VarType? {
+        val ids = HashSet<Int>()
+        metas(t0, ids)
+        return ids.firstOrNull()?.let { VarType(TypeVar("t", 0, it)) }
+    }
+
     /** Whether [t0] holds a record whose unnamed fields are still a row inference made for itself: one nothing has said the fields of. */
     fun mentionsOpenRecord(t0: MezzeType): Boolean {
         val t = prune(t0)
@@ -729,7 +768,7 @@ class Store(private val registry: DeclarationRegistry) {
             is VarType -> return when {
                 x.variable.id < 0 -> if (levels[-x.variable.id - 1] == GENERIC) map.getOrPut(x.variable.id) { fresh() } as MezzeType else x
                 // A polyglot foreign handle may be another handle and never a structure: the current core keeps that rule.
-                all -> if (x.variable.isForeignKinded) throw Unsupported("a polyglot foreign handle") else map.getOrPut(x.variable.id) { fresh() } as MezzeType
+                all -> map.getOrPut(x.variable.id) { if (x.variable.isForeignKinded) foreignHandle(fresh()) else fresh() } as MezzeType
                 else -> x
             }
             is FunctionType -> if (x.isGround && x.abilityConstraints.isEmpty()) return x

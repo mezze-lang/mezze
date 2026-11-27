@@ -423,8 +423,22 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
 
     private fun type(kind: String, a0: MezzeType, b: MezzeType, normalise: Boolean = true) {
         val a = if (normalise) norm(a0) else a0
+        // What a declaration or an export is known by keeps the name it was given; inside a body, which literal took an alias's name is not compared.
+        adoption = !(kind.startsWith("scheme") || kind.startsWith("export") || kind.startsWith("import"))
         if (!sameType(a, b)) differ(kind, a, b)
     }
+
+    private var adoption = false
+
+    /** Equivalence: a declared type written by its name, and what it declares carrying that declaration's identity, at the same arguments. */
+    private fun sameDeclared(app: MezzeType.TypeApplication, identity: TypeIdentity, args: List<MezzeType>): Boolean {
+        val x = app.identity
+        return x is TypeIdentity.Declared && identity is TypeIdentity.Declared && x.hash == identity.hash && (app.args.isEmpty() || args.isEmpty() || sameTypes(app.args, args))
+    }
+
+    /** Equivalence (inside a body only): a record literal under the name of the closed alias whose shape it has, and the same record under no name. */
+    private fun sameRecordIdentity(a: TypeIdentity, b: TypeIdentity): Boolean =
+        a == b || (adoption && (a == TypeIdentity.Anonymous) != (b == TypeIdentity.Anonymous) && (a is TypeIdentity.Declared || b is TypeIdentity.Declared))
 
     private fun fields(kind: String, a: Map<String, MezzeType>, b: Map<String, MezzeType>) {
         if (a.keys.toList() != b.keys.toList()) { differ("$kind.names", a.keys.toList(), b.keys.toList()); return }
@@ -468,18 +482,33 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
 
     private fun sameIdentity(a: TypeIdentity, b: TypeIdentity): Boolean = a == b
 
+    /** Equivalence: a variant no declaration names has its constructors in whatever order its uses were met — the same constructors at the same payloads are the same variant. */
+    private fun sameConstructors(a: MezzeType.VariantType, b: MezzeType.VariantType): Boolean =
+        if (a.identity != TypeIdentity.Anonymous) sameMap(a.constructors, b.constructors)
+        else a.constructors.size == b.constructors.size && a.constructors.all { (k, v) -> b.constructors.containsKey(k) && sameOpt(v, b.constructors[k]) }
+
+    /** Equivalence: a newtype written by its name and the newtype itself are one type — one declaration, with no arguments to compare. */
+    private fun sameNewtype(n: MezzeType.NewtypeType, app: MezzeType.TypeApplication): Boolean {
+        if (app.args.isNotEmpty()) return false
+        val x = n.identity; val y = app.identity
+        return if (x is TypeIdentity.Declared && y is TypeIdentity.Declared) x.hash == y.hash else n.name == app.constructor
+    }
+
     private fun sameType(a: MezzeType, b: MezzeType): Boolean = when (a) {
         MezzeType.IntType, MezzeType.FloatType, MezzeType.StringType,
         MezzeType.FracType, MezzeType.CharType, MezzeType.BytesType -> a === b
         is MezzeType.VarType -> b is MezzeType.VarType && sameVar(a.variable, b.variable)
-        is MezzeType.RecordType -> b is MezzeType.RecordType && sameIdentity(a.identity, b.identity) &&
-            sameMap(a.fields, b.fields) && sameRow(a.rowVar, b.rowVar) && sameTypes(a.typeArgs, b.typeArgs)
-        is MezzeType.VariantType -> b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
-            a.ascriptionWall == b.ascriptionWall && sameMap(a.constructors, b.constructors) &&
+        is MezzeType.RecordType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.RecordType && sameRecordIdentity(a.identity, b.identity) &&
+            sameMap(a.fields, b.fields) && sameRow(a.rowVar, b.rowVar) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs))
+        is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
+            a.ascriptionWall == b.ascriptionWall && sameConstructors(a, b) &&
             sameRow(a.rowVar, b.rowVar) && sameTypes(a.typeArgs, b.typeArgs)
-        is MezzeType.NewtypeType -> b is MezzeType.NewtypeType && a.name == b.name && a.constructor == b.constructor &&
+        is MezzeType.NewtypeType -> if (b is MezzeType.TypeApplication) sameNewtype(a, b) else b is MezzeType.NewtypeType && a.name == b.name && a.constructor == b.constructor &&
             sameIdentity(a.identity, b.identity) && sameType(a.wrappedType, b.wrappedType)
-        is MezzeType.TypeApplication -> b is MezzeType.TypeApplication && a.constructor == b.constructor &&
+        is MezzeType.TypeApplication -> if (b is MezzeType.NewtypeType) sameNewtype(b, a)
+            else if (b is MezzeType.RecordType) sameDeclared(a, b.identity, b.typeArgs)
+            else if (b is MezzeType.VariantType) sameDeclared(a, b.identity, b.typeArgs)
+            else b is MezzeType.TypeApplication && a.constructor == b.constructor &&
             sameIdentity(a.identity, b.identity) && sameTypes(a.args, b.args)
         is MezzeType.FunctionType -> b is MezzeType.FunctionType && sameType(a.paramType, b.paramType) &&
             sameType(a.returnType, b.returnType) && sameOpt(a.effects, b.effects) &&
