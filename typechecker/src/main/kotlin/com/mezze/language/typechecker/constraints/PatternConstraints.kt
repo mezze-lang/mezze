@@ -200,11 +200,7 @@ class PatternConstraintGenerator {
             is ParsedLiteralValue.IntValue -> MezzeType.IntType
             is ParsedLiteralValue.NatValue -> natLiteralType(context)
             is ParsedLiteralValue.FloatValue -> {
-                val locationInfo = sourceLoc?.let { " at line ${it.startLine}" } ?: ""
-                warnings.add(
-                    "Float literal pattern '${literalValue.value}'$locationInfo may not match due to " +
-                    "floating-point precision issues. Consider using a range check or rounding instead."
-                )
+                warnings.add(com.mezze.language.typechecker.printing.Faults.floatPatternWarning(literalValue.value, sourceLoc))
                 MezzeType.FloatType
             }
             is ParsedLiteralValue.BoolValue -> MezzeType.VariantType(

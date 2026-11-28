@@ -259,6 +259,9 @@ class Checker(internal val input: CoreInput) {
     /** Each handler met whose effect nothing in its `perform` body performs. */
     internal val deadHandlers = ArrayList<DeadHandler>()
 
+    /** What the module's patterns warn of. */
+    private val patternWarnings = ArrayList<String>()
+
     /** The innermost `perform` around the expression being typed. */
     internal var performing: ParsedPerform? = null
 
@@ -382,6 +385,7 @@ class Checker(internal val input: CoreInput) {
             for (t in tops.values) t.loads?.let { loads[t.name] = it }
             out.loads = loads
             out.deadHandlers = deadHandlers.distinct()
+            out.patternWarnings = patternWarnings
         }
     }
 
@@ -548,7 +552,9 @@ class Checker(internal val input: CoreInput) {
         val says = declared?.allEffectNames ?: emptySet()
         val has = inferred.effects?.let(s::effects)?.allEffectNames ?: emptySet()
         // A local annotation is held to what its value performs both ways, as the current core checks it where the binding is written.
-        if (says == has || !(says.containsAll(has) || under)) return
+        // A body that performed effects and handled them itself, under a closed row without `*`, is refused too.
+        val hidden = inferred.effects?.let(s::effects)?.performed == true && declared?.performed != true && says.containsAll(has)
+        if (!hidden && (says == has || !(says.containsAll(has) || under))) return
         try {
             com.mezze.language.typechecker.constraints.AnnotationValidator(registry).validateEffectsNotOverpromised(ann, inferred, name, at)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
@@ -2180,7 +2186,7 @@ class Checker(internal val input: CoreInput) {
             is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
             is ParsedLiteralPattern -> meet(ty, when (p.value) {
                 is ParsedLiteralValue.IntValue -> IntType
-                is ParsedLiteralValue.FloatValue -> throw Unsupported("a float literal pattern")
+                is ParsedLiteralValue.FloatValue -> FloatType.also { patternWarnings += Faults.floatPatternWarning((p.value as ParsedLiteralValue.FloatValue).value, p.loc) }
                 is ParsedLiteralValue.StringValue -> StringType
                 is ParsedLiteralValue.BoolValue -> PrimitiveTypes.BOOL_TYPE
                 is ParsedLiteralValue.NatValue -> nat

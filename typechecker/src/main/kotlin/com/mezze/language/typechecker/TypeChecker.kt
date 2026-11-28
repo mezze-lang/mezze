@@ -836,6 +836,7 @@ class TypeChecker(
                         ?: com.mezze.language.typechecker.validation.PatternSlot.POSITION,
             )
         }
+        out.patternWarnings.mapTo(warnings) { TypeCheckWarning(message = it, loc = null) }
         out.deadHandlers.mapTo(warnings) { d ->
             TypeCheckWarning(
                 message = com.mezze.language.typechecker.printing.Faults.unusedHandler(d.performer, d.effect),

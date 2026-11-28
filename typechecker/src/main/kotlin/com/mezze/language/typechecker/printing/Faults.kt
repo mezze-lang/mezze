@@ -317,6 +317,13 @@ internal object Faults {
     )
 
     /** `recv.m {}` where [method] is an inherent method of other types only. */
+    /** A float literal pattern: equality on floats may not hold where it reads as if it should. */
+    fun floatPatternWarning(value: Any, loc: Loc?): String {
+        val locationInfo = loc?.let { " at line ${it.startLine}" } ?: ""
+        return "Float literal pattern '$value'$locationInfo may not match due to " +
+            "floating-point precision issues. Consider using a range check or rounding instead."
+    }
+
     /** `.field` on an opaque newtype: the message names the newtype and the unwrap. */
     fun fieldOnNewtypeMessage(field: String, newtype: String): String =
         "Field access '.$field' on an opaque newtype '$newtype': " +

@@ -1581,4 +1581,28 @@ class NewCoreTest {
         """
     )
 
+
+    @Test
+    fun `a float literal pattern`() = same(
+        """
+        let is_special = { x: Float } -> match x is
+          0.0 | 1.0 -> True
+          _ -> False
+        """
+    )
+
+
+    @Test
+    fun `a closed row without the performed marker over a body that handles what it performs is refused`() {
+        val code = """
+            effect Log where { log: { msg: Str } -> {} <Log> }
+            impl Log for Quiet where { log = { msg } -> cont.resume { val = {} } }
+            let f: {} -> Int = {} -> perform Quiet {} in do
+              Log.log { msg = "x" }
+              1
+        """
+        assertNull(fallback(code))
+        assertTrue(refusal(code)!!.message!!.startsWith("Type annotation for 'f' is missing `*`"), refusal(code)?.message)
+    }
+
 }

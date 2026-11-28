@@ -164,6 +164,8 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         val info = context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()
         val given = h.params
         if (info == null) {
+            // A performer of no fields, handed none: `{}`.
+            if (given is ParsedRecordLit && given.entries.isEmpty()) return@map infer(given, env, null)
             if (given != null) throw Unsupported("handler params of a performer whose fields are not recorded")
             return@map null
         }

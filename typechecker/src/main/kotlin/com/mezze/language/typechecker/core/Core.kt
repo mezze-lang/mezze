@@ -34,6 +34,9 @@ class CoreOutput(
     /** What each top-level binding's value performs as the module loads, for those that perform anything. */
     var loads: Map<String, Loads> = emptyMap()
 
+    /** What the module's patterns warn of, as the current core words it. */
+    var patternWarnings: List<String> = emptyList()
+
     /** Each handler of a `perform` whose effect nothing in its body performs, beside handlers that do fire. */
     var deadHandlers: List<DeadHandler> = emptyList()
 }
