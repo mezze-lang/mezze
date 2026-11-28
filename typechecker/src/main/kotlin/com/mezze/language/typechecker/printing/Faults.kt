@@ -324,6 +324,19 @@ internal object Faults {
     )
 
     /** `perform H in body` where the body performs no effect at all: the handler for [effect] can never fire. */
+    /** A `perform` of a scoped performer that yields a function: the function would carry handlers whose scope is torn down. */
+    fun scopedHandlerEscapes(performerName: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "This `perform $performerName` yields a function, and " +
+            "`$performerName` is scoped — it declares `initialize_scope`, so " +
+            "`finalize_scope` tears its `scope` down when the block exits.\n" +
+            "The returned function carries these handlers, so calling it later " +
+            "runs `$performerName`'s operations against a finalized scope.\n" +
+            "Call it inside the block, or return its RESULT rather than the " +
+            "function itself.",
+        loc = loc,
+        code = ErrorCode.V0511_SCOPED_HANDLER_ESCAPES,
+    )
+
     fun handlerUnnecessary(handlerName: String, effectName: String, loc: Loc?): TypeCheckError = TypeCheckError(
         message = "Handler '$handlerName' handles '$effectName', but the `perform` " +
             "body performs no effect — so the handler can never fire.",

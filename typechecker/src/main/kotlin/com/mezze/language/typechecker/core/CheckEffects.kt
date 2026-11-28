@@ -87,6 +87,14 @@ private fun Checker.sharedBy(performer: String, t: MezzeType, kept: Set<String>)
     return out
 }
 
+/** Whether a performer declares `initialize_scope`: its scope is torn down when its `perform` block exits. */
+private fun Checker.scoped(performer: String): Boolean {
+    val decl = input.module.decls.firstOrNull { it is ParsedPerformerDecl && it.performerName == performer } as? ParsedPerformerDecl
+        ?: input.imports?.importedImpls?.get(performer)
+    return decl?.operations?.any { it.name == ScopedEffectConstants.INITIALIZE_SCOPE }
+        ?: (context.getPerformerTypeInfosByName(performer).firstOrNull()?.isScoped == true)
+}
+
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
 internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: MezzeType?): D {
     val toEffect = input.build.performerToEffect
@@ -116,13 +124,32 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         for (i in rest.effectInstances) instance(inner, i)
         open = rest.rowVar
     }
-    if (s.prune(body.ty) is FunctionType) throw Unsupported("a perform whose body is a function")
+    // A body that evaluates to a function: the handlers travel with it, and what they take its arrow no longer performs.
+    val bodyFn = s.prune(body.ty) as? FunctionType
+    var captures = false
+    var bound: MezzeType? = null
+    if (bodyFn != null) {
+        for (h in e.handlers) if (scoped(h.performer.localName)) {
+            throw TypeError("scoped-escape", "a scoped perform that yields a function")
+                .worded { com.mezze.language.typechecker.printing.Faults.scopedHandlerEscapes(h.performer.localName, e.loc) }
+        }
+        for (h in e.handlers) if (context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()?.suspensionType != null) {
+            throw Unsupported("a perform whose body is a function, under a handler that wraps its result")
+        }
+        val row = bodyFn.effects?.let(s::effects)
+        if (row != null && row.allEffectNames.any { it in handled }) {
+            captures = true
+            // As the current core writes a discharged arrow: performed, its remaining effects by name, the value's own type (no scheme's constraints).
+            bound = bodyFn.copy(effects = EffectRow(row.effects - handled, row.effectInstances.filterTo(LinkedHashSet()) { it.name !in handled },
+                emptyMap(), row.rowVar, true), abilityConstraints = emptyList())
+        }
+    }
     val added = LinkedHashSet<String>()
     for (h in e.handlers) added += performerAdded[h.performer.localName].orEmpty()
     // A handler for an effect nothing in the body performs never fires: when the body performs nothing at all that is
     // a fault, beside handlers that do fire a warning. Asked only of a body whose row no call left open while it was
     // typed: what a callback performs is not known there until the call is.
-    if (e.body !is ParsedPerform && inner.tail == null && !inner.polymorphic && !com.mezze.language.typechecker.types.bodyContainsNativeCall(e.body)) {
+    if (bodyFn == null && e.body !is ParsedPerform && inner.tail == null && !inner.polymorphic && !com.mezze.language.typechecker.types.bodyContainsNativeCall(e.body)) {
         val performs = inner.names + inner.instances.keys
         for (h in e.handlers) {
             val effect = toEffect.getValue(h.performer.localName)
@@ -132,7 +159,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
             deadHandlers += DeadHandler(h.performer.localName, effect, e.loc)
         }
     }
-    val result: MezzeType = body.ty
+    val result: MezzeType = bound ?: body.ty
     val params = e.handlers.map { h ->
         val info = context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()
         val given = h.params
@@ -215,7 +242,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         if (open != null) include(EffectRow(emptySet(), rowVar = open))
     }
     for (h in e.handlers) performSites += h.performer.localName to result
-    return DPerform(e, params, body, false, e.loc, result)
+    return DPerform(e, params, body, captures, e.loc, result)
 }
 
 /** A performer's operations, each typed against the effect's declaration of it under the performer's `having` bindings. */

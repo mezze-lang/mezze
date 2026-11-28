@@ -1397,4 +1397,31 @@ class NewCoreTest {
             """
         )
     }
+
+    @Test
+    fun `a perform whose body is a function sends its handlers with it, and a scoped one may not`() {
+        same(
+            """
+            effect Tick where { tick: {} -> Int <Tick> }
+            impl Tick for One where { tick = {} -> cont.resume { val = 1 } }
+            pub let leak: {} -> Int <*> = {} -> do
+              let f = perform One in {} -> Tick.tick {}
+              f {}
+            """
+        )
+        val escaped = refusal(
+            """
+            effect Ctr where { get: {} -> Int <Ctr> }
+            impl Ctr for Scoped where {
+              initialize_scope = {} -> { n = 7 },
+              finalize_scope = {} -> {},
+              get = {} -> scope.n
+            }
+            pub let escape: {} -> Int <*> = {} -> do
+              let f = perform Scoped in {} -> Ctr.get {}
+              f {}
+            """
+        )
+        assertEquals("V0511_SCOPED_HANDLER_ESCAPES", escaped?.code?.name)
+    }
 }
