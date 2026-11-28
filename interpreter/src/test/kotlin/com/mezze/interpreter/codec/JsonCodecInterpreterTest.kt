@@ -677,6 +677,23 @@ class JsonCodecInterpreterTest {
     }
 
     @Test
+    fun `a parse error's path is a Seq the seq functions take`() {
+        // Declared `path: [Str]`; the parser answered a List, and every seq operation on it failed.
+        assertEquals(0L, eval("""
+            use std::codec::json
+            use std::codec::url
+            use std::collections::seq
+            let json_path = match json::parse_str { s = "" } is
+              Err { error } -> seq::size { xs = seq::push { xs = error.path, x = "here" } } - 1
+              Ok { ... } -> 99
+            let url_path = match url::parse { s = "http://[bad" } is
+              Err { error } -> seq::size { xs = seq::push { xs = error.path, x = "here" } } - 1
+              Ok { ... } -> 99
+            json_path + url_path
+        """.trimIndent()))
+    }
+
+    @Test
     fun `parse empty input`() {
         // Empty string is not a valid JSON document.
         assertParseErr(eval("""

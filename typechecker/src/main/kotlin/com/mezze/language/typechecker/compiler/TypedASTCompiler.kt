@@ -2240,7 +2240,7 @@ class TypedASTCompiler(
                                 inlineOp = sig.inlineOp,
                                 producesKind = collectionKindOf(expr.type),
                                 ownerKind = NativeHofNames.ownerOf(binding.name),
-                                opKind = NativeHofNames.opOf(binding.name),
+                                opKind = NativeHofNames.opOf(binding.name), contract = nativeContractOf(expr.type, printTypeDefs),
                             )
                         }
                     }
@@ -2251,7 +2251,7 @@ class TypedASTCompiler(
                         inlineOp = nativeSig?.inlineOp,
                         producesKind = collectionKindOf(expr.type),
                         ownerKind = NativeHofNames.ownerOf(binding.name),
-                        opKind = NativeHofNames.opOf(binding.name),
+                        opKind = NativeHofNames.opOf(binding.name), contract = nativeContractOf(expr.type, printTypeDefs),
                     )
                 }
                 is BindingRef.Local -> {
@@ -3488,7 +3488,7 @@ class TypedASTCompiler(
             src = src,
             producesKind = collectionKindOf(resultType),
             ownerKind = NativeHofNames.ownerOf(fastName),
-            opKind = NativeHofNames.opOf(fastName),
+            opKind = NativeHofNames.opOf(fastName), contract = nativeContractOf(resultType, printTypeDefs),
         )
     }
 

@@ -475,7 +475,8 @@ public final class IONatives {
         MezzeRecord error = MezzeRecord.fromFields(
             new String[]{"path", "message", "expected", "found"},
             new Object[]{
-                MezzeList.empty(),
+                // DecodeError's `path: [Str]` is a Seq.
+                com.mezze.datastructures.seq.MezzeSeq.empty(),
                 message,
                 "JSON",
                 MezzeVariant.none()
@@ -496,7 +497,8 @@ public final class IONatives {
         MezzeRecord error = MezzeRecord.fromFields(
             new String[]{"path", "reason", "input_ref"},
             new Object[]{
-                MezzeList.empty(),
+                // `path: [Str]` — a Seq, as the declared type says; a List here broke every seq operation on it.
+                com.mezze.datastructures.seq.MezzeSeq.empty(),
                 reason,
                 inputRef == null ? MezzeVariant.none() : MezzeVariant.some(inputRef)
             }

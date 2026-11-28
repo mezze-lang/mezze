@@ -509,7 +509,8 @@ public final class BytecodeCompiler {
      * (its Hash present in {@link #compiledCallTargets}); the walker
      * doesn't validate that.
      */
-    public boolean supports(FunctionIR ir) {
+    public boolean supports(FunctionIR given) {
+        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given);
         // Captures are laid out at the head of the argument list — see
         // MezzeFunctionRootNode's convention: args[0..captureCount-1] are
         // closure values, args[captureCount..] are user parameters. We
@@ -1306,7 +1307,8 @@ public final class BytecodeCompiler {
      * is out of bounds", one run in twelve. Compile time only; reentrant for the
      * nested pre-compiles a compile performs on its own thread.
      */
-    public synchronized RootNode compile(FunctionIR ir) {
+    public synchronized RootNode compile(FunctionIR given) {
+        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given);
         // Per-function scope: clear local lambda tracking so entries from
         // a previous compile() don't pollute this function's slot namespace.
         localLambdas.clear();

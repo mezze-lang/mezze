@@ -1,6 +1,5 @@
 package com.mezze.interpreter.nodes.builtin.io;
 
-import com.mezze.datastructures.list.MezzeList;
 import com.mezze.interpreter.values.MezzeRecord;
 import com.mezze.interpreter.values.MezzeVariant;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -172,7 +171,8 @@ public final class UrlNatives {
         MezzeRecord error = MezzeRecord.fromFields(
             new String[]{"path", "reason", "input_ref"},
             new Object[]{
-                MezzeList.empty(),
+                // `path: [Str]` — a Seq, as the declared type says; a List here broke every seq operation on it.
+                com.mezze.datastructures.seq.MezzeSeq.empty(),
                 reason,
                 inputRef == null ? MezzeVariant.none() : MezzeVariant.some(inputRef)
             }

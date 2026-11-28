@@ -1,0 +1,10 @@
+# Natives whose answer, in some call, is outside the type the lowering wrote for that call — each
+# with why. A line here is recorded but does not fail its test; :interpreter:nativeContractVerify
+# fails when one stops breaking (remove it then). Only ever shrinks.
+#
+# Both are the TYPE at the call being wrong, not the handler: the typed tree of a stdlib body used
+# from user code carries the wrong instantiation (map::to_seq at { k: Int, v: Int } for a
+# `Map Str Int`; seq::concat at [[Int]] for an [Int] fold). Repros: IterableImplIntegrationTest
+# mapToIterCount, JsonDecodeExhaustiveTest listOfScalars.
+__native_map_to_seq   the call's typed result says k: Int where the map's keys are Str
+__native_seq_concat   the call's typed result says [[Int]] where the elements are Int

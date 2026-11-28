@@ -256,6 +256,72 @@ val testTiming by tasks.registering(Test::class) {
     dependsOn("runtimeShadowJar")
 }
 
+// ─── Native contracts ──────────────────────────────────────────────────
+//
+// The type checker proves Mezze code uses each native as its declared type says;
+// this proves the Java handlers answer so. `nativeContract` runs the correctness
+// suite with every native call held to its checked result type
+// (`-Dmezze.nativeContract=fail`, see NativeContract) and records which natives
+// ran; `nativeContractVerify` then fails on any broken contract, and on any
+// change to the natives the stdlib uses that no test calls: the checked-in list
+// `native-uncalled.txt` may only shrink, and must be shrunk when a test starts
+// calling one.
+val nativeContractDir = layout.buildDirectory.dir("native-contract")
+
+val nativeContract by tasks.registering(Test::class) {
+    description = "The interpreter suite with every native's answer held to its declared type."
+    group = "verification"
+    applyCommonTestConfig()
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    maxParallelForks = (System.getenv("MEZZE_TEST_FORKS")?.toIntOrNull() ?: 4)
+    systemProperty("mezze.test.isolation", "true")
+    systemProperty("mezze.nativeContract", "fail")
+    val dir = nativeContractDir.get().asFile
+    systemProperty("mezze.nativeContract.dir", dir.absolutePath)
+    systemProperty("mezze.nativeContract.known", project.file("native-contract-known.txt").absolutePath)
+    useJUnitPlatform { excludeTags("timing") }
+    benchClassPatterns.forEach { exclude(it) }
+    dependsOn("runtimeShadowJar")
+    doFirst { dir.deleteRecursively() }
+    finalizedBy("nativeContractVerify")
+}
+
+val nativeContractVerify by tasks.registering {
+    description = "Fails on a broken native contract, or a change to the natives no test calls."
+    group = "verification"
+    mustRunAfter(nativeContract)
+    doLast {
+        val dir = nativeContractDir.get().asFile
+        val files = dir.listFiles().orEmpty()
+        val violations = files.filter { it.name.startsWith("violations-") }.flatMap { it.readLines() }.filter { it.isNotBlank() }.toSortedSet()
+        val called = files.filter { it.name.startsWith("called-") }.flatMap { it.readLines() }.toSet()
+        if (called.isEmpty()) throw GradleException("native contract: no record of any native called under ${dir}: run :interpreter:nativeContract")
+        val used = sortedSetOf<String>()
+        val native = Regex("__native_[a-z0-9_]+")
+        rootProject.projectDir.resolve("stdlib").walkTopDown().filter { it.isFile && it.extension == "mz" }
+            .forEach { f -> native.findAll(f.readText()).forEach { used += it.value } }
+        val uncalled = used - called
+        val baselineFile = project.file("native-uncalled.txt")
+        val baseline = if (baselineFile.exists()) baselineFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet() else emptySet()
+        project.layout.buildDirectory.file("native-contract-uncalled.txt").get().asFile.writeText(uncalled.joinToString("\n", postfix = "\n"))
+        val knownFile = project.file("native-contract-known.txt")
+        val known = if (knownFile.exists()) knownFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.split(Regex("\\s+"))[0] }.toSet() else emptySet()
+        val broken = violations.map { it.substringBefore('\t') }.toSet()
+        val problems = ArrayList<String>()
+        val unknown = violations.filter { it.substringBefore('\t') !in known }
+        if (unknown.isNotEmpty()) problems += "${unknown.size} native answer(s) outside the declared type:\n  " + unknown.joinToString("\n  ")
+        val mended = known - broken
+        if (mended.isNotEmpty()) problems += "${mended.size} native(s) in native-contract-known.txt no longer break their contract — remove them:\n  " + mended.sorted().joinToString("\n  ")
+        val fresh = uncalled - baseline
+        if (fresh.isNotEmpty()) problems += "${fresh.size} native(s) the stdlib uses that no test calls — add a test:\n  " + fresh.sorted().joinToString("\n  ")
+        val now = baseline.filter { it !in uncalled }
+        if (now.isNotEmpty()) problems += "${now.size} native(s) in native-uncalled.txt now called or no longer used — remove them:\n  " + now.sorted().joinToString("\n  ")
+        println("native contract: ${used.size} natives used by the stdlib, ${used.size - uncalled.size} called, ${uncalled.size} uncalled, ${violations.size} violation(s)")
+        if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
+    }
+}
+
 // ─── Runtime shadowJar ──────────────────────────────────────────────────
 //
 // Produces `mezze-runtime.jar` — the slim runtime that user-app JVM

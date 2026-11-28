@@ -166,7 +166,9 @@ object NativeHandlers {
 
     @CompilerDirectives.TruffleBoundary
     internal fun register(name: String, handler: NativeHandler, needsNode: Boolean) {
-        val prior = handlers.put(name, handler)
+        // Contract mode records each handler as it runs, whichever route reached it.
+        val prior = handlers.put(name, if (!com.mezze.interpreter.runtime.NativeContract.ENABLED) handler
+            else NativeHandler { args -> com.mezze.interpreter.runtime.NativeContract.ran(name); handler.invoke(args) })
         if (prior != null) {
             throw IllegalStateException(
                 "duplicate NativeOp handler registration for $name"

@@ -429,6 +429,14 @@ sealed interface StringPartIR {
      * node does.
      */
     val opKind: NativeOp? = null,
+    /**
+     * What the call's answer must look like: its checked result type as a
+     * [PrintType], built where the call is lowered. Read only by the runtime's
+     * contract mode (`-Dmezze.nativeContract`), which holds the host's answer to
+     * it — the type checker proves Mezze uses a native as declared, this is what
+     * proves the handler answers so. Null where the type was not solved.
+     */
+    val contract: PrintType? = null,
 ) : NodeIR {
     val isScalarABI: Boolean get() = argKinds.isNotEmpty()
 }

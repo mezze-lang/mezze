@@ -170,6 +170,16 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void initHandlers() {
         registerAllHandlers();
+        // What contract mode routes every native call through; never reached when it is off.
+        HANDLERS.put("__native_contract", (r, c) -> com.mezze.interpreter.runtime.NativeContract.check(r));
+        // Contract mode also records each handler as it runs, whichever route reached it.
+        if (com.mezze.interpreter.runtime.NativeContract.ENABLED) {
+            for (Map.Entry<String, NativeHandler> e : HANDLERS.entrySet()) {
+                String name = e.getKey();
+                NativeHandler h = e.getValue();
+                if (!name.equals("__native_contract")) e.setValue((r, c) -> { com.mezze.interpreter.runtime.NativeContract.ran(name); return h.handle(r, c); });
+            }
+        }
         loadPluginsViaServiceLoader();
     }
 
