@@ -279,8 +279,8 @@ class Abilities(
     private var settling = false
 
     /** Each use left waiting on an impl that takes any type, its argument chosen by nothing: that impl answers it. */
-    fun settle() {
-        val waiting = open.filter { it.blanket && !it.resolved }
+    fun settle(which: (Obligation) -> Boolean = { true }) {
+        val waiting = open.filter { it.blanket && !it.resolved && which(it) }
         if (waiting.isEmpty()) return
         settling = true
         try { for (o in waiting) attempt(o) } finally { settling = false }
@@ -368,9 +368,9 @@ class Abilities(
         if (blind && index.blind == Index.UNASKED) index.blind = if (wait == null) Index.UNSETTLED else heads.indexOfFirst { it === wait }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
-        // An impl that fits any type where an argument is not known yet answers the use only once nothing else can: a variable
-        // the binding makes generic keeps the ability as its constraint, and what chooses it later may have an impl of its own.
-        if (matches == 1 && !settling && (!strict || inherentNeeds != null)) {
+        // An impl that fits any type where an argument is not known yet, and requires something of it, answers the use only once
+        // nothing else can: a variable the binding makes generic keeps the ability as its constraint, not what the impl requires.
+        if (matches == 1 && !settling && (!strict || inherentNeeds != null) && chosen!!.where.isNotEmpty()) {
             val impl = chosen!!
             val unknown = heads.indices.firstOrNull { val h = heads[it]; impl.patterns[it] is VarType && h is VarType && s.isUnbound(h) }
             if (unknown != null) { o.blanket = true; s.watch(heads[unknown] as VarType, Retry(o)); return }
@@ -598,6 +598,25 @@ class Abilities(
      * produced it — or, of several, the one whose operands are all one type, where no caller could choose them
      * ([chosenElsewhere]). Null when nothing is known of the use, or nothing decides it.
      */
+    /** Whether some impl could answer [o] with the associated types already known of it, whatever its unknown arguments turn out to be. */
+    fun couldGive(o: Obligation): Boolean {
+        if (com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) return true
+        for (impl in impls(o.ability)) {
+            val map = HashMap<TypeVar, MezzeType>()
+            waitOn = null
+            var ok = true
+            for (i in o.args.indices) { val h = s.prune(o.args[i]); if (!s.isUnbound(h) && !match(impl.patterns[i], h, map)) { ok = false; break } }
+            if (ok) for ((k, v) in o.assoc) {
+                val want = s.prune(v)
+                if (s.isUnbound(want)) continue
+                val gives = impl.assoc[k] ?: continue
+                if (!match(gives, want, map)) { ok = false; break }
+            }
+            if (ok || waitOn != null) return true
+        }
+        return false
+    }
+
     fun determined(o: Obligation, chosenElsewhere: (VarType) -> Boolean): Pair<List<MezzeType?>, Map<String, MezzeType>>? {
         if (o.args.size < 2 || o.ability.assoc.isEmpty()) return null
         val heads = arrayOfNulls<MezzeType>(o.args.size)

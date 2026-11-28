@@ -595,15 +595,27 @@ class Checker(internal val input: CoreInput) {
     /** [ty], generalised, with the open obligations over its generic variables as its constraints. */
     private fun withConstraints(ty: MezzeType, groupSize: Int): MezzeType {
         if (abilities.open.isEmpty()) return ty
+        // A use an impl for any type waits on, over this binding's variables a function's type does not mention, or under a value, is that
+        // impl's: no caller chooses it.
+        if (abilities.open.any { it.blanket }) {
+            val seen = HashSet<Int>()
+            s.metas(ty, seen)
+            val value = s.prune(ty) !is FunctionType
+            abilities.settle { o -> o.args.any { s.mentionsDeeper(it) } && (value || o.args.none { a -> HashSet<Int>().also { s.metas(a, it) }.any { it in seen } }) }
+            s.drain()
+            if (abilities.open.isEmpty()) return ty
+        }
         // An obligation over a variable this binding made is the binding's, whether or
         // not the variable reaches its type.
         val mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
         if (mine.isEmpty()) return ty
         // The current core has its own answer for a use no impl in scope could ever meet.
         for (o in mine) if (o.unmatched) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
-        // An associated type already known says which impl it was, and so what the operands are:
-        // the current core reads that back, and this core does not yet.
-        for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) }) throw Unsupported("an ability use whose result is known before its operands")
+        // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.
+        // One no impl could give is the program's fault.
+        for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
+            if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be")
+        }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
         for (o in mine) if ((o.args + o.assoc.values).none { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) }) {

@@ -1312,4 +1312,29 @@ class NewCoreTest {
         let other = { url: Str } -> url
         """
     )
+
+    @Test
+    fun `an ability use whose result is known before its operands keeps it in the constraint, and one no impl gives is refused`() {
+        same(
+            """
+            let g = { x, y } -> do
+              let z: Int = x + y
+              z
+            type Tree 'a = | Leaf, Node { value: 'a, left: Tree 'a, right: Tree 'a } |
+            let fold = {tree, acc, f} -> match tree is
+              Leaf -> acc
+              Node {value, left, right} -> fold {tree = right, acc = f {acc = fold {tree = left, acc, f}, val = value}, f}
+            let sum = {tree} -> fold {tree, acc = 0, f = {acc, val} -> acc + val}
+            """
+        )
+        val bad = refusal(
+            """
+            use std::effects::exception::{Exception, ExceptionToResult}
+            let safe_div = {a, b} ->
+                perform ExceptionToResult in
+                    if b == 0 then Exception.throw {error = "division by zero"} else a / b
+            """
+        )
+        assertEquals("V0408_NO_IMPLEMENTATION", bad?.code?.name, "no NumDiv gives a Result: ${bad?.message}")
+    }
 }

@@ -173,16 +173,20 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
                 assoc != null -> assoc
                 else -> emptyMap()
             }
-            // What the handler fixes stands as it is — a variable the declaration writes stays that variable; the rest are this use's.
+            // What the handler fixes is put in; a variable the declaration writes stays that variable, the rest are this use's.
             val by = untick(concrete)
+            val written = annotationVars.values.mapTo(HashSet()) { it.id }
+            for (g in abilities.givens) for (a in g.typeArgs) (a as? VarType)?.let { written += it.variable.id }
+            val kept = by.filterValues { it is VarType && it.variable.id in written }
+            val shape = byName(suspension, by - kept.keys)
             fun shaped(into: HashMap<Any, Any>): MezzeType {
                 val vars = HashSet<TypeVar>()
-                collectTypeVariables(suspension, vars)
-                for (v in vars) (by[v.name.removePrefix("'")] ?: by[v.name])?.let { fixed ->
+                collectTypeVariables(shape, vars)
+                for (v in vars) (kept[v.name.removePrefix("'")] ?: kept[v.name])?.let { fixed ->
                     val had = into[v.id] as? MezzeType
                     if (had == null) into[v.id] = fixed else s.unify(had, fixed)
                 }
-                return s.instantiate(suspension, true, into)
+                return s.instantiate(shape, true, into)
             }
             val resolved = shaped(map)
             s.unify(result, resolved)
