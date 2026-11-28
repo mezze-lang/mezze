@@ -516,8 +516,8 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem WriteSync refuses a read`() {
         val code = """
-            use std::effects::filesystem::{ FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode }
-            perform MemoryFileSystem in perform MemoryFileStreaming in
+            use std::effects::filesystem::{ FileStreaming, MemoryFileStreaming, OpenMode }
+            perform MemoryFileStreaming in
               match FileStreaming.open { path = "/f", mode = WriteSync } is
                 Err { ... } -> "open-failed"
                 Ok { val = h } -> match FileStreaming.read_chunk { handle = h, max_bytes = 4 } is

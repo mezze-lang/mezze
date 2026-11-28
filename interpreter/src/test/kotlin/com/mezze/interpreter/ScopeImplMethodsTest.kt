@@ -49,7 +49,6 @@ class ScopeImplMethodsTest {
         // that isn't the scope itself.
         val source = """
             use std::effects::async::{ Async, LoomAsync, scoped, sleep }
-            use std::effects::time::{Time, SystemTime}
 
             let main = {} -> scoped { f = { sc } -> do
               let tok = sc.get_token {}
@@ -58,7 +57,7 @@ class ScopeImplMethodsTest {
               1
             }
 
-            perform SystemTime in perform LoomAsync in main {}
+            perform LoomAsync in main {}
         """
         assertEquals(1L, eval(source))
     }

@@ -197,8 +197,8 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem get_mode on a missing path reports NotFound`() {
         val code = """
-            use std::effects::filesystem::{ FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
-            perform MemoryFileSystem in perform MemoryFilePermissions in
+            use std::effects::filesystem::{ FilePermissions, MemoryFilePermissions }
+            perform MemoryFilePermissions in
               match FilePermissions.get_mode { path = "/nope" } is
                 Ok { ... } -> "unexpectedly-ok"
                 Err { error = FsNotFound { ... } } -> "not-found"

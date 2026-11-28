@@ -109,9 +109,9 @@ class FileDurabilityEffectTest {
     fun `LocalFileSystem fsync forces a written handle`(@TempDir tmp: Path) {
         val path = tmp.resolve("wal").toString()
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileDurability, LocalFileSystem, LocalFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
+            use std::effects::filesystem::{ FileDurability, LocalFileDurability, FileStreaming, LocalFileStreaming, OpenMode }
             use std::collections::bytes
-            perform LocalFileSystem in perform LocalFileStreaming in perform LocalFileDurability in do
+            perform LocalFileStreaming in perform LocalFileDurability in do
               match FileStreaming.open { path = "$path", mode = Write } is
                 Ok { val = h } -> do
                   FileStreaming.write_chunk {
@@ -131,8 +131,8 @@ class FileDurabilityEffectTest {
     fun `LocalFileSystem fsync on a closed handle reports ClosedHandle`(@TempDir tmp: Path) {
         val path = tmp.resolve("wal").toString()
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileDurability, LocalFileSystem, LocalFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
-            perform LocalFileSystem in perform LocalFileStreaming in perform LocalFileDurability in do
+            use std::effects::filesystem::{ FileDurability, LocalFileDurability, FileStreaming, LocalFileStreaming, OpenMode }
+            perform LocalFileStreaming in perform LocalFileDurability in do
               match FileStreaming.open { path = "$path", mode = Write } is
                 Ok { val = h } -> do
                   FileStreaming.close { handle = h }

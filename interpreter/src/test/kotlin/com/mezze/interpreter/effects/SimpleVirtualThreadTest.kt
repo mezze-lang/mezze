@@ -36,10 +36,10 @@ class SimpleVirtualThreadTest {
     // Async.spawn + stdlib await (unwrapped from Result 'a AsyncError)
     // + stdlib async::sleep. `header` (optional) holds local
     // effect/impl decls since those must live at top level.
-    private fun eval(body: String, header: String = ""): Any {
+    private fun eval(body: String, header: String = "", clock: Boolean = false): Any {
         val code = """
 use std::effects::async::{ Async, LoomAsync, await as await_result, sleep as async_sleep }
-use std::effects::time::{ SystemTime }
+${if (clock) "use std::effects::time::{ SystemTime }" else ""}
 
 let unwrap_async = {r} -> match r is
     Ok { val } -> val
@@ -51,8 +51,8 @@ let sleep = {ms} -> async_sleep {ms = ms}
 
 $header
 
-# `sleep` performs Time: without a clock the old `let _ = sleep {…}` silently never slept.
-perform SystemTime in perform LoomAsync in do
+# `sleep` performs Time: a test that sleeps asks for the clock (`clock = true`).
+${if (clock) "perform SystemTime in " else ""}perform LoomAsync in do
 $body
         """.trimIndent()
         return MezzeTestHelper.run(code)
@@ -299,7 +299,7 @@ $body
 
             r1 + r2
         """
-        val result = eval(code)
+        val result = eval(code, clock = true)
         assertEquals(3L, result)
     }
 

@@ -23,8 +23,24 @@ class SemaphoreTest {
     private fun eval(source: String): Any = MezzeTestHelper.run(source)
 
     // Post-#170: all primitive ops are <Async>; tests use stdlib imports
-    // and open a `perform SystemTime in perform LoomAsync in do` block.
+    // and open a `perform LoomAsync in do` block (`…WithClock` adds `SystemTime`, for the tests that sleep).
     private val semaphoreSetup = """
+        use std::effects::async::semaphore::{
+            semaphore, acquire, acquire_n, release, release_n,
+            try_acquire, try_acquire_n, available, with_permit
+        }
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, await, sleep }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val semaphoreSetupWithClock = """
         use std::effects::async::semaphore::{
             semaphore, acquire, acquire_n, release, release_n,
             try_acquire, try_acquire_n, available, with_permit
@@ -151,7 +167,7 @@ class SemaphoreTest {
     @Test
     fun `test semaphore limits concurrency`() {
         val code = """
-            $semaphoreSetup
+            $semaphoreSetupWithClock
             $atomSetup
             $loomSetup
 
@@ -198,7 +214,7 @@ class SemaphoreTest {
     @Test
     fun `test semaphore with zero permits blocks until released`() {
         val code = """
-            $semaphoreSetup
+            $semaphoreSetupWithClock
             $atomSetup
             $loomSetup
 

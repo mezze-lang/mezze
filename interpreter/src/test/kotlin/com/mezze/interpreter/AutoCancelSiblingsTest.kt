@@ -106,9 +106,8 @@ class AutoCancelSiblingsTest {
         val source = """
             use std::effects::async::{ Async, LoomAsync, join, join3, race, sleep, with_timeout }
             use std::effects::async::atom::{ atom, deref, swap }
-            use std::effects::time::{ Time, SystemTime }
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let counter = atom { val = 0 }
               let bump = {} -> do
                 swap { atom = counter, f = { current } -> current + 1 }
@@ -154,9 +153,8 @@ class AutoCancelSiblingsTest {
         val source = """
             use std::effects::async::{ Async, LoomAsync, join3, sleep }
             use std::effects::async::atom::{ atom, deref, swap }
-            use std::effects::time::{ Time, SystemTime }
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let counter = atom { val = 0 }
               let bump = {} -> do
                 swap { atom = counter, f = { current } -> current + 1 }

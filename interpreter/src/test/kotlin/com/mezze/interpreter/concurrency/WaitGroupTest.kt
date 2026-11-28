@@ -23,8 +23,23 @@ class WaitGroupTest {
     private fun eval(source: String): Any = MezzeTestHelper.run(source)
 
     // Post-#170: all primitive ops are <Async>; tests use stdlib imports
-    // and open a `perform SystemTime in perform LoomAsync in do` block.
+    // and open a `perform LoomAsync in do` block (`…WithClock` adds `SystemTime`, for the tests that sleep).
     private val waitGroupSetup = """
+        use std::effects::async::waitgroup::{
+            wait_group, add, done, wait, wait_timeout, get_count_wg
+        }
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, await, sleep }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val waitGroupSetupWithClock = """
         use std::effects::async::waitgroup::{
             wait_group, add, done, wait, wait_timeout, get_count_wg
         }
@@ -236,7 +251,7 @@ class WaitGroupTest {
     @Test
     fun `test wait_group blocks until all done`() {
         val code = """
-            $waitGroupSetup
+            $waitGroupSetupWithClock
             $atomSetup
             $loomSetup
 

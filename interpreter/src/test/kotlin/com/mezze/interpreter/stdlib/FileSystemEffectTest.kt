@@ -259,9 +259,9 @@ class FileSystemEffectTest {
     @Test
     fun `MemoryFileSystem streaming write then read via chunks`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, FileStreaming, MemoryFileStreaming, LocalFileStreaming, WriteMode }
+            use std::effects::filesystem::{ FileStreaming, MemoryFileStreaming }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryFileStreaming in do
               let write_result = match FileStreaming.open { path = "/f", mode = Write } is
                 Ok { val = h } -> do
                   FileStreaming.write_chunk {
@@ -667,9 +667,9 @@ class FileSystemEffectTest {
     fun `LocalFileSystem streaming read of a real file`(@TempDir tmp: Path) {
         val path = tmp.resolve("streamed").toString()
         val code = """
-            use std::effects::filesystem::{ FileSystem, LocalFileSystem, with_write, with_read, FileStreaming, MemoryFileStreaming, LocalFileStreaming, WriteMode }
+            use std::effects::filesystem::{ with_write, with_read, FileStreaming, LocalFileStreaming }
             use std::collections::bytes
-            perform LocalFileSystem in perform LocalFileStreaming in do
+            perform LocalFileStreaming in do
               with_write { path = "$path", mode = Write, f = { handle } ->
                 FileStreaming.write_chunk {
                   handle = handle,

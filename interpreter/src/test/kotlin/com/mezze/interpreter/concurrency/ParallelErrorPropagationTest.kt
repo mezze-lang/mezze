@@ -51,6 +51,19 @@ class ParallelErrorPropagationTest {
         }
         use std::effects::async::{ Async, LoomAsync, all, await, cancel, inspect, is_cancelled, is_done, is_failed, is_pending, join, join3, race, settle, sleep, try_any, try_join, try_join3, with_timeout }
         use std::effects::exception::{ Exception, CrashException, unwrap }
+        use std::collections::seq
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val loomSetupWithClock = """
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, all, await, cancel, inspect, is_cancelled, is_done, is_failed, is_pending, join, join3, race, settle, sleep, try_any, try_join, try_join3, with_timeout }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
         use std::effects::time::{ Time, SystemTime }
         use std::collections::seq
 
@@ -67,7 +80,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test successful parallel group execution`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let p1 = Async.spawn {f = {} -> 10}
             let p2 = Async.spawn {f = {} -> 20}
@@ -111,7 +124,7 @@ class ParallelErrorPropagationTest {
         // When one task fails in 'all', the error propagates to the awaiter
         // Using settle instead to capture the error state
         val code = """
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let execution_count = atom {val = 0}
@@ -157,7 +170,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test collect errors strategy with settle`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let p1 = Async.spawn {f = {} -> 10}
             let p2 = Async.spawn {f = {} -> crash { msg = "Error 2" }}
@@ -184,7 +197,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test settle returns all results including errors`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let p1 = Async.spawn {f = {} -> 10}
             let p2 = Async.spawn {f = {} -> crash { msg = "Specific error message" }}
@@ -215,7 +228,7 @@ class ParallelErrorPropagationTest {
     fun `test operation dependencies`() {
         // Test that one spawned operation can await another
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             # Simple test: spawn and await, then compute
             let p1 = Async.spawn {f = {} -> 10}
@@ -240,7 +253,7 @@ class ParallelErrorPropagationTest {
     fun `test operation timeout`() {
         // Test that settle captures timeout/cancellation states
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let slow_op = Async.spawn {f = {} -> do
                 sleep {ms = 1000}
@@ -269,7 +282,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test operation completes before timeout`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let fast_op = Async.spawn {f = {} -> do
                 sleep {ms = 10}
@@ -293,7 +306,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test operation cancellation`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let op = Async.spawn {f = {} -> do
                 sleep {ms = 2000}
@@ -315,7 +328,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test cancellation of pending operation`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let executed = atom {val = False}
@@ -346,7 +359,7 @@ class ParallelErrorPropagationTest {
     fun `test complex dependency chain with errors`() {
         // Simplified test: just spawn two tasks, one fails
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let success_op = Async.spawn {f = {} -> 10}
             let fail_op = Async.spawn {f = {} -> crash { msg = "Failed" }}
@@ -418,7 +431,7 @@ class ParallelErrorPropagationTest {
         // Test that race returns the fastest result
         // Using fast sleeps to minimize thread cleanup issues
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let p1 = Async.spawn {f = {} -> do
                 sleep {ms = 50}
@@ -446,7 +459,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test is_done after completion`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let op = Async.spawn {f = {} -> 42}
             unwrap { result = await {p = op} }
@@ -459,7 +472,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test is_done before completion`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let op = Async.spawn {f = {} -> do
                 sleep {ms = 500}
@@ -487,7 +500,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test parallel execution error details`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let error_op = Async.spawn {f = {} -> crash { msg = "Specific error message" }}
 
@@ -514,7 +527,7 @@ class ParallelErrorPropagationTest {
     @Test
     fun `test mixed success and failure with settle`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let success1 = Async.spawn {f = {} -> 1}
             let failure1 = Async.spawn {f = {} -> crash { msg = "fail1" }}

@@ -19,10 +19,9 @@ class AsyncHelpersTest {
     fun `join runs two thunks and returns both values`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, join, sleep }
-        use std::effects::time::{ Time, SystemTime }
             use std::result
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let r = join {
                 l = {} -> 10,
                 r = {} -> 20,
@@ -38,10 +37,9 @@ class AsyncHelpersTest {
     fun `join3 runs three thunks`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, join3, sleep }
-            use std::effects::time::{ Time, SystemTime }
             use std::result
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let r = join3 {
                 a = {} -> 1,
                 b = {} -> 2,
@@ -59,11 +57,10 @@ class AsyncHelpersTest {
     fun `all awaits all promises in input order`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, all, await, sleep }
-            use std::effects::time::{ Time, SystemTime }
             use std::collections::seq
             use std::result
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let p1 = Async.spawn { f = {} -> 100 }
               let p2 = Async.spawn { f = {} -> 200 }
               let p3 = Async.spawn { f = {} -> 300 }
@@ -108,11 +105,10 @@ class AsyncHelpersTest {
         // Build the same shape manually with spawn + await + unwrap.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{ Time, SystemTime }
             use std::collections::seq
             use std::result
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let xs = [1, 2, 3, 4, 5]
               let ps = seq::map { xs = xs, f = { x } -> Async.spawn { f = {} -> x * 10 } }
               seq::map {
@@ -136,10 +132,9 @@ class AsyncHelpersTest {
         // Use an atom-style counter to observe that each element was processed.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, par_for_each, sleep }
-            use std::effects::time::{ Time, SystemTime }
             use std::effects::async::atom::{atom, deref, swap}
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let counter = atom { val = 0 }
               par_for_each { xs = [1, 2, 3, 4, 5], f = { x } -> do
                 swap { atom = counter, f = { current } -> current + x }
@@ -159,11 +154,10 @@ class AsyncHelpersTest {
         // spawn + await + filter to exercise the same concurrent shape.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{ Time, SystemTime }
             use std::collections::seq
             use std::result
 
-            perform SystemTime in perform LoomAsync in do
+            perform LoomAsync in do
               let xs = [1, 2, 3, 4, 5]
               let ps = seq::map {
                 xs = xs,

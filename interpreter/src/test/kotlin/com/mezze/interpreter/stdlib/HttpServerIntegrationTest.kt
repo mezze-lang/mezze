@@ -70,18 +70,20 @@ class HttpServerIntegrationTest {
 
     @Test
     fun `serve is callable under a DIFFERENT async performer supplied by the test`() {
-        // MockHttpServer installs no async performer, so a handler's <Async>
-        // stays residual and the TEST discharges it. This is the swap: the same
-        // `serve` call under LoomAsync here, under Helidon's own executor in
-        // production.
+        // MockHttpServer installs no async performer: `serve` runs in whatever
+        // scheduler the caller has. This is the swap: the same `serve` call in
+        // a LoomAsync task here, under Helidon's own executor in production.
         val r = MezzeTestHelper.run("""
             $head
-            use std::effects::async::{ Async, LoomAsync }
-            let go: {} -> Int <*> = {} -> perform LoomAsync in perform MockHttpServer in do
-              let h = match HttpServer.serve { handler = app } is
-                Ok { val = hh } -> hh
-                Err { ... } -> { stop = {} -> {}, port = 0 - 1 }
-              h.port
+            use std::effects::async::{ Async, LoomAsync, await }
+            let go: {} -> Int <*> = {} -> perform LoomAsync in do
+              let p = Async.spawn { f = {} -> perform MockHttpServer in
+                match HttpServer.serve { handler = app } is
+                  Ok { val = hh } -> hh.port
+                  Err { ... } -> 0 - 1 }
+              match await { p = p } is
+                Ok { val } -> val
+                Err { ... } -> 0 - 2
             go {}
         """.trimIndent())
         assertEquals(0L, r, "the test chooses the async performer; the mock imposes none")

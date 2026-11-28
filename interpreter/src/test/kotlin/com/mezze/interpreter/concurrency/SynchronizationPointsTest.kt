@@ -45,6 +45,21 @@ class SynchronizationPointsTest {
         }
         use std::effects::async::{ Async, LoomAsync, await, sleep }
         use std::effects::exception::{ Exception, CrashException, unwrap }
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val loomSetupWithClock = """
+        use std::effects::async::latch::{
+            latch, count_down, await_latch, await_latch_timeout, get_count
+        }
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, await, sleep }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
         use std::effects::time::{ Time, SystemTime }
 
         perform SystemTime in perform LoomAsync in do
@@ -60,7 +75,7 @@ class SynchronizationPointsTest {
     @Test
     fun `test simple synchronization point without dependencies`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
 
             let computation = Async.spawn {f = {} -> 42}
             unwrap { result = await {p = computation} }
@@ -72,7 +87,7 @@ class SynchronizationPointsTest {
     @Test
     fun `test synchronization point with dependencies`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let depStarted = atom {val = False}
@@ -108,7 +123,7 @@ class SynchronizationPointsTest {
     @Test
     fun `test lazy synchronization - computation only starts when awaited`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let computationStarted = atom {val = False}
@@ -150,7 +165,7 @@ class SynchronizationPointsTest {
     fun `test synchronization point with latch timeout - succeeds`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
 
             let syncPoint = latch {count = 1}
 
@@ -189,7 +204,7 @@ class SynchronizationPointsTest {
     fun `test multiple synchronization points with diamond dependencies`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             # Create a diamond dependency pattern: A -> B, A -> C, B -> D, C -> D
@@ -261,7 +276,7 @@ class SynchronizationPointsTest {
     fun `test lazy synchronization coordinator pattern`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             # Simulate lazy coordinator with multiple operations
@@ -356,7 +371,7 @@ class SynchronizationPointsTest {
     @Test
     fun `test concurrent access to synchronization points`() {
         val code = """
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let results = atom {val = []}
@@ -405,7 +420,7 @@ class SynchronizationPointsTest {
     fun `test synchronization point state transitions`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let state = atom {val = "pending"}
@@ -449,7 +464,7 @@ class SynchronizationPointsTest {
     fun `test multiple threads waiting on same sync point`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let gate = latch {count = 1}
@@ -497,7 +512,7 @@ class SynchronizationPointsTest {
     fun `test execution plan with sequential dependencies`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             # A -> B -> C -> D (sequential chain)
@@ -573,7 +588,7 @@ class SynchronizationPointsTest {
     fun `test sync point continues after partial completion`() {
         val code = """
             $latchSetup
-            $loomSetup
+            $loomSetupWithClock
             $atomSetup
 
             let l = latch {count = 3}

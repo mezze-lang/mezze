@@ -362,7 +362,7 @@ class NetTest {
     fun `closing a real listener ends a blocked accept`() {
         val r = MezzeTestHelper.run(src(
             """
-            perform NativeTcp in perform NativeTcpServer in perform LoomAsync in
+            perform NativeTcpServer in perform LoomAsync in
               match TcpServer.bind { addr = local { port = 0 }, config = default_tcp_config } is
                 Err { error } -> show_err { e = error }
                 Ok { val = l } -> do

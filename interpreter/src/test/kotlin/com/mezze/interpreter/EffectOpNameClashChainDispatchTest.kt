@@ -39,7 +39,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `distinct op names through spawn chain — baseline`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -55,7 +54,6 @@ class EffectOpNameClashChainDispatchTest {
               read_b = {} -> 42
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in do
@@ -79,7 +77,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `same op simple name across two effects — reachable from spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -95,7 +92,6 @@ class EffectOpNameClashChainDispatchTest {
               shared = {} -> 99
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in do
@@ -119,7 +115,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `same op simple name — flipped chain order from spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -135,7 +130,6 @@ class EffectOpNameClashChainDispatchTest {
               shared = {} -> 99
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H2 in
             perform H1 in do
@@ -160,7 +154,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `same op simple name AND same return type — spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -176,7 +169,6 @@ class EffectOpNameClashChainDispatchTest {
               read = {} -> "value_from_E2"
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in do
@@ -199,7 +191,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `three effects with same op simple name — spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -221,7 +212,6 @@ class EffectOpNameClashChainDispatchTest {
               fetch = {} -> True
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in
@@ -247,7 +237,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `same op name survives a nested spawn hop`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -263,7 +252,6 @@ class EffectOpNameClashChainDispatchTest {
               shared = {} -> 99
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in do
@@ -292,7 +280,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `perform-inside-spawn falls through to chain — correct effect wins`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
@@ -309,7 +296,6 @@ class EffectOpNameClashChainDispatchTest {
               shared = {} -> 99
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H1 in
             perform H2 in do
@@ -348,11 +334,9 @@ class EffectOpNameClashChainDispatchTest {
     fun `same effect performed twice — innermost wins from spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
-            perform SystemTime in
             perform LoomAsync in
             perform WithReader { val = "outer" } in do
               perform WithReader { val = "inner" } in do
@@ -376,7 +360,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `user effect named spawn does not collide with Async spawn`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect Fake where {
@@ -386,7 +369,6 @@ class EffectOpNameClashChainDispatchTest {
               spawn = {} -> 12345
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform FakeH in do
               let p = Async.spawn { f = {} -> do
@@ -409,7 +391,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `handler calls other same-named op transitively from spawned task`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -430,7 +411,6 @@ class EffectOpNameClashChainDispatchTest {
                 "E1($(inner))",
             }
 
-            perform SystemTime in
             perform LoomAsync in
             perform H2 in
             perform H1 in do
@@ -448,7 +428,6 @@ class EffectOpNameClashChainDispatchTest {
     fun `same op simple name across two effects — OSThread task`() {
         val source = """
             use std::effects::async::{ Async, OSThreadAsync, await }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             effect E1 where {
@@ -464,7 +443,6 @@ class EffectOpNameClashChainDispatchTest {
               shared = {} -> 99
             }
 
-            perform SystemTime in
             perform OSThreadAsync in
             perform H1 in
             perform H2 in do

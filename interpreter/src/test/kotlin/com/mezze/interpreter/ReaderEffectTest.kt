@@ -187,11 +187,10 @@ class ReaderEffectTest {
     fun `spawn inherits parent's binding`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "req-7" } in do
+            perform LoomAsync in perform WithReader { val = "req-7" } in do
               let p = Async.spawn { f = {} -> Reader.ask {} }
               result::get_or { result = await { p = p }, def = "missing" }
         """
@@ -202,11 +201,10 @@ class ReaderEffectTest {
     fun `spawn from inner block captures inner value`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "outer" } in do
+            perform LoomAsync in perform WithReader { val = "outer" } in do
               let p_outer = Async.spawn { f = {} -> Reader.ask {} }
               let p_inner = perform WithReader { val = "inner" } in do
                 Async.spawn { f = {} -> Reader.ask {} }
@@ -241,11 +239,10 @@ class ReaderEffectTest {
         // The spawn doesn't disturb the parent's view of its own binding.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "shared" } in do
+            perform LoomAsync in perform WithReader { val = "shared" } in do
               let p = Async.spawn { f = {} -> Reader.ask {} }
               let parent_view_before_await = Reader.ask {}
               let child_view = result::get_or { result = await { p = p }, def = "missing" }
@@ -261,12 +258,11 @@ class ReaderEffectTest {
         // all should see the same value.
         val source = """
             use std::effects::async::{ Async, LoomAsync, all, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
             use std::collections::seq
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "shared" } in do
+            perform LoomAsync in perform WithReader { val = "shared" } in do
               let promises = seq::map {
                 xs = [1, 2, 3, 4, 5],
                 f = { x } -> Async.spawn { f = {} -> Reader.ask {} },
@@ -318,7 +314,6 @@ class ReaderEffectTest {
     fun `REPRO 284 — named-fn nested spawn`() {
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::result
 
             let grandchild : {} -> Str = {} -> "ok"
@@ -329,7 +324,7 @@ class ReaderEffectTest {
                 def = "child-miss",
               }
 
-            perform SystemTime in perform LoomAsync in
+            perform LoomAsync in
               result::get_or {
                 result = await { p = Async.spawn { f = child } },
                 def = "root-miss",
@@ -410,7 +405,6 @@ class ReaderEffectTest {
         // Confirms each spawn snapshots the chain it was spawned under.
         val source = """
             use std::effects::async::{ Async, LoomAsync, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
 
@@ -442,7 +436,7 @@ class ReaderEffectTest {
               let sub = result::get_or { result = await { p = p }, def = "missing" }
               "$(here)/$(sub)"
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "ROOT" } in do
+            perform LoomAsync in perform WithReader { val = "ROOT" } in do
               let p = Async.spawn { f = layer1 }
               result::get_or { result = await { p = p }, def = "missing" }
         """
@@ -461,7 +455,6 @@ class ReaderEffectTest {
         // 10 leaves, all should see the root binding. Tests breadth.
         val source = """
             use std::effects::async::{ Async, LoomAsync, all, await, sleep }
-            use std::effects::time::{Time, SystemTime}
             use std::effects::reader::{Reader, WithReader}
             use std::result
             use std::collections::seq
@@ -476,7 +469,7 @@ class ReaderEffectTest {
               let r2 = result::get_or { result = await { p = p2 }, def = "miss" }
               "$(r1)+$(r2)"
 
-            perform SystemTime in perform LoomAsync in perform WithReader { val = "root" } in do
+            perform LoomAsync in perform WithReader { val = "root" } in do
               let promises = seq::map {
                 xs = [1, 2, 3, 4, 5],
                 f = { x } -> Async.spawn { f = child },

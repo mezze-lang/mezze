@@ -23,8 +23,23 @@ class LatchTest {
     private fun eval(source: String): Any = MezzeTestHelper.run(source)
 
     // Post-#170: all primitive ops are <Async>; tests use stdlib imports
-    // and open a `perform SystemTime in perform LoomAsync in do` block.
+    // and open a `perform LoomAsync in do` block (`…WithClock` adds `SystemTime`, for the tests that sleep).
     private val latchSetup = """
+        use std::effects::async::latch::{
+            latch, count_down, await_latch, await_latch_timeout, get_count
+        }
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, await, sleep }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val latchSetupWithClock = """
         use std::effects::async::latch::{
             latch, count_down, await_latch, await_latch_timeout, get_count
         }
@@ -191,7 +206,7 @@ class LatchTest {
     @Test
     fun `test latch blocks until count reaches zero`() {
         val code = """
-            $latchSetup
+            $latchSetupWithClock
             $atomSetup
             $loomSetup
 
@@ -225,7 +240,7 @@ class LatchTest {
     @Test
     fun `test multiple threads waiting on same latch`() {
         val code = """
-            $latchSetup
+            $latchSetupWithClock
             $atomSetup
             $loomSetup
 

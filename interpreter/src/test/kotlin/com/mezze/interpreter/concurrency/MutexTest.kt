@@ -35,6 +35,21 @@ class MutexTest {
         }
         use std::effects::async::{ Async, LoomAsync, await, sleep }
         use std::effects::exception::{ Exception, CrashException, unwrap }
+
+        perform LoomAsync in do
+    """.trimIndent()
+
+    // For the tests that sleep or time out: those perform `Time`.
+    private val mutexSetupWithClock = """
+        use std::effects::async::mutex::{
+            mutex, lock, unlock, with_lock, try_lock, is_held_by_current_thread
+        }
+        use std::effects::async::atom::{
+            atom, deref, reset, swap, compare_and_set, swap_with, get_and_swap,
+            add_watch, remove_watch, atom_validated
+        }
+        use std::effects::async::{ Async, LoomAsync, await, sleep }
+        use std::effects::exception::{ Exception, CrashException, unwrap }
         use std::effects::time::{ Time, SystemTime }
 
         perform SystemTime in perform LoomAsync in do
@@ -149,7 +164,7 @@ class MutexTest {
     @Test
     fun `test mutex protects shared state`() {
         val code = """
-            $mutexSetup
+            $mutexSetupWithClock
             $atomSetup
             $loomSetup
 
@@ -184,7 +199,7 @@ class MutexTest {
     @Test
     fun `test with_lock releases lock after completion`() {
         val code = """
-            $mutexSetup
+            $mutexSetupWithClock
             $loomSetup
 
             let m = mutex {}
@@ -213,7 +228,7 @@ class MutexTest {
     @Test
     fun `test try_lock fails when held by another thread`() {
         val code = """
-            $mutexSetup
+            $mutexSetupWithClock
             $atomSetup
             $loomSetup
 

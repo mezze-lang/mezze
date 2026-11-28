@@ -41,10 +41,10 @@ class VirtualThreadEffectIntegrationTest {
     // imported and top-level `spawn`/`await`/`sleep` wrappers around
     // Async.spawn + stdlib await (unwrapped from Result 'a AsyncError)
     // + stdlib async::sleep.
-    private fun eval(body: String): Any {
+    private fun eval(body: String, clock: Boolean = false): Any {
         val code = """
 use std::effects::async::{ Async, LoomAsync, await as await_result, sleep as async_sleep }
-use std::effects::time::{ SystemTime }
+${if (clock) "use std::effects::time::{ SystemTime }" else ""}
 
 let unwrap_async = {r} -> match r is
     Ok { val } -> val
@@ -54,8 +54,8 @@ let spawn = {f} -> Async.spawn {f = f}
 let await = {p} -> unwrap_async {r = await_result {p = p}}
 let sleep = {ms} -> async_sleep {ms = ms}
 
-# `sleep` performs Time: without a clock the old `let _ = sleep {…}` silently never slept.
-perform SystemTime in perform LoomAsync in do
+# `sleep` performs Time: a test that sleeps asks for the clock (`clock = true`).
+${if (clock) "perform SystemTime in " else ""}perform LoomAsync in do
 $body
         """.trimIndent()
         return MezzeTestHelper.run(code)
@@ -152,7 +152,7 @@ $body
 
             r1 + r2 + r3 + r4 + r5
         """
-        val result = eval(code)
+        val result = eval(code, clock = true)
         assertEquals(15L, result)
     }
 
@@ -184,7 +184,7 @@ $body
             r1 + r2 + r3
         """
 
-        val result = eval(code)
+        val result = eval(code, clock = true)
         assertEquals(6L, result)
     }
 
@@ -292,7 +292,7 @@ $body
 
             await {p = thread}
         """
-        val result = eval(code)
+        val result = eval(code, clock = true)
         assertEquals(42L, result)
     }
 
@@ -347,7 +347,7 @@ $body
 
             r1 + r2 + r3
         """
-        val result = eval(code)
+        val result = eval(code, clock = true)
         assertEquals(42L, result)
     }
 
