@@ -719,7 +719,7 @@ class AbilityValidationTest {
               s.convert {}
 
             # Should find impl Convert Int for Str
-            parse {s = "42"}
+            let n: Int = parse {s = "42"}
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")

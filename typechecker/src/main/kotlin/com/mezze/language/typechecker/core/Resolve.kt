@@ -206,7 +206,15 @@ class Resolve(
         val closed = closeGeneratedRowVars(topType(name)!!, s.kept)
         val type = (closed as? RecordType)?.let { adoptRecordAlias(it, b.closedRecordAliases) } ?: closed
         taken = takenBy[name]
-        val value = try { expr(top.draft, type) } finally { taken = null }
+        val value = try {
+            // A value nothing in the module settled: a thunk taking the dictionaries its constraints need.
+            if (top.thunk && type is FunctionType) {
+                b.pushScope(ArrayList(), isLambdaBoundary = true)
+                val body = try { expr(top.draft, type.returnType) } finally { b.popScope() }
+                TypedLambda(emptyList(), body, b.collectCaptures(body, HashSet()), type, decl.value.loc)
+            }
+            else expr(top.draft, type)
+        } finally { taken = null }
         names[name] = type
         types[name] = type
         val free = collectTypeVarsInOrder(type, sortFields = false).distinctBy { it.name }.map { TypeParam(it.name, TypeKind.Star) }

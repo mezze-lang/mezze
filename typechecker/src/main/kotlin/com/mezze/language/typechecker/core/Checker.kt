@@ -42,6 +42,9 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
     lateinit var draft: D
     val unused = ArrayList<Unused>()
 
+    /** A value whose ability use nothing in its module determined: built as a thunk taking the dictionaries, called where it is used. */
+    var thunk = false
+
     /** What its value performs where it stands, outside any function. */
     var loads: Loads? = null
 
@@ -351,12 +354,17 @@ class Checker(internal val input: CoreInput) {
         }
 
         s.drain()
-        diag?.let { it.partial = partial(top); throw Diagnosed }
+        diag?.let { d ->
+            // A module whose only fault is found once every declaration is typed: a value of its own nothing determines.
+            if (d.clean()) try { abilities.settle(); s.drain(); if (abilities.open.isNotEmpty()) undetermined(top) } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
+            d.partial = partial(top); throw Diagnosed
+        }
         abilities.settle(); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
         }
+        if (abilities.open.isNotEmpty()) undetermined(top)
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
         for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.
@@ -730,6 +738,60 @@ class Checker(internal val input: CoreInput) {
         val theirs = HashSet<Int>()
         collect(fn.paramType, theirs); collect(fn.returnType, theirs)
         return mine.any { it in theirs }
+    }
+
+    /**
+     * Ability uses nothing in the module determined, once every declaration is typed. One over a top-level value's own
+     * type, that nothing else holds, is the value's: it keeps a constrained type, `with Convert 'a Int -> 'a`, and is
+     * built as a thunk taking the dictionaries, settled where it is used. A module's own expression that is a value whose
+     * type nothing determines is refused: nothing would choose the impl it runs with. One that is a function keeps it.
+     */
+    private fun undetermined(top: Map<ParsedTopLevelExpr, D>) {
+        fun metasOf(t: MezzeType): Set<Int> = HashSet<Int>().also { s.metas(t, it) }
+        val values = tops.values.filter { t ->
+            t.done && t.decl.isSimpleBinding && !t.annotated && !t.part && t.scheme === t.type && s.prune(t.type) !is FunctionType
+        }
+        val held = values.associateWith { metasOf(it.type) }
+        val shown = top.entries.associate { (e, d) -> e to metasOf(d.ty) }
+        val byValue = LinkedHashMap<Top, ArrayList<Obligation>>()
+        for (o in abilities.open.toList()) {
+            val m = HashSet<Int>()
+            for (a in o.args + o.assoc.values) s.metas(a, m)
+            if (m.isEmpty()) continue
+            val exprs = top.entries.filter { (e, _) -> shown.getValue(e).any { it in m } }
+            for ((e, d) in exprs) if (s.prune(d.ty) !is FunctionType) {
+                val constraint = (listOf(o.ability.name) + o.args.map { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }).joinToString(" ")
+                throw TypeError("undetermined", "a module expression whose type nothing determines")
+                    .worded { Faults.undeterminedValue(constraint, com.mezze.language.ast.prettyPrintType(s.resolve(d.ty)), e.loc) }
+            }
+            if (exprs.isNotEmpty()) {
+                // A function the module's expression evaluates to: whoever calls it supplies the impl.
+                if (values.none { v -> held.getValue(v).any { it in m } }) { abilities.open.remove(o); o.resolved = true }
+                continue
+            }
+            val owners = values.filter { v -> held.getValue(v).any { it in m } }
+            if (owners.isEmpty()) {
+                // Over a type no value holds and no other use shares — the payload of a constructor no argument carries
+                // (`f { color = Red }` where only `Blue { val }` multiplies `val`): no value of that type reaches the code
+                // that needs the impl, and none is picked.
+                val shared = abilities.open.any { x -> x !== o && (x.args + x.assoc.values).any { a -> HashSet<Int>().also { s.metas(a, it) }.any { it in m } } }
+                if (!shared) { abilities.open.remove(o); o.resolved = true }
+                continue
+            }
+            val v = owners.singleOrNull() ?: continue
+            if (v.decl.visibility == Visibility.PUBLIC) continue
+            byValue.getOrPut(v) { ArrayList() } += o
+        }
+        for ((v, mine) in byValue) {
+            val rest = abilities.open.filter { it !in mine }
+            abilities.open.retainAll(mine.toSet())
+            val fn = FunctionType(RecordType(emptyMap()), v.type, null)
+            s.generalize(fn)
+            val scheme = try { withConstraints(s.shared(fn), 1) } finally { abilities.open.addAll(rest) }
+            v.type = scheme
+            v.scheme = scheme
+            v.thunk = true
+        }
     }
 
     private fun generalizes(value: ParsedExpr, ty: MezzeType): Boolean = when (value) {

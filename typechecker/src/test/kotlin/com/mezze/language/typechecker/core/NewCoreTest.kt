@@ -1731,4 +1731,43 @@ class NewCoreTest {
             assertEquals("V0510_HANDLER_UNNECESSARY", refusal(head + body)?.code?.name, body)
         }
     }
+
+    /** A top-level value whose ability use a later use settles takes that type. */
+    @Test
+    fun `a top-level value its uses settle`() {
+        assertEquals("Str", printed(convert + "let result = 42.convert {}\nlet s: Str = result\n", "result"))
+    }
+
+    /** One nothing settles keeps the constraint, built as a thunk its uses call: no impl is picked for it. */
+    @Test
+    fun `a top-level value nothing settles keeps its constraint`() {
+        assertEquals("{} with Convert 'a Int -> 'a", printed(convert + "let result = 42.convert {}\n", "result"))
+        // Another impl for Int changes nothing about it.
+        assertEquals("{} with Convert 'a Int -> 'a", printed(convert + "impl Convert Float for Int where {\n  convert = {it} -> 1.5\n}\nlet result = 42.convert {}\n", "result"))
+    }
+
+    /** The module's expression is a value nothing settles: running it would need an impl nothing chooses. */
+    @Test
+    fun `a module expression whose value nothing settles is refused`() {
+        val code = convert + "let test = 42.convert {}\ntest\n"
+        assertNull(fallback(code))
+        val e = refusal(code)!!
+        assertEquals("T0215_AMBIGUOUS_ABILITY_TYPE", e.code.name)
+        assertTrue(e.message!!.contains("`Convert 'a Int` is needed"), e.message)
+        // A function it evaluates to is the caller's to settle.
+        assertNull(refusal("let add = {x, y} -> x + y\nadd\n"))
+    }
+
+    /** A use over the payload of a constructor no argument carries: nothing that needs the impl can run, and none is picked. */
+    @Test
+    fun `a use over a payload no argument carries is asked of nothing`() {
+        val code = """
+            let addColor = { x, y, color } -> match color is
+              Red -> x + y
+              Blue { val } -> val * 2
+              _ -> 0
+            let result1 = addColor { x = 4, y = 5, color = Red }
+        """.trimIndent() + "\n"
+        assertEquals("Int", printed(code, "result1"))
+    }
 }
