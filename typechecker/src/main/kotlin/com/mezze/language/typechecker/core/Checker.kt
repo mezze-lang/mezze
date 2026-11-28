@@ -617,8 +617,9 @@ class Checker(internal val input: CoreInput) {
         // not the variable reaches its type.
         val mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
         if (mine.isEmpty()) return ty
-        // The current core has its own answer for a use no impl in scope could ever meet.
-        for (o in mine) if (o.unmatched) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+        // A use no impl in scope meets, over a variable a caller chooses, stays a constraint: another module may write the impl,
+        // and a call with types none is for is refused where it is made. A format's impl is generated for the types it is asked of.
+        for (o in mine) if (o.unmatched && com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.
         // One no impl could give is the program's fault.
         // Over operands nothing determines, the constraint stays: an impl another module writes can give that result, and a call with
@@ -1695,7 +1696,11 @@ class Checker(internal val input: CoreInput) {
             val r = s.prune(d.recv.ty)
             if (!s.isUnbound(r) || !s.mentionsDeeper(r)) continue
             it.remove()
-            if (root(u.receiver) != null && !onlyOne(u) && u.ambient != null && !passed(u)) throw Unsupported("a method on a name nothing determines, outside the function that has it")
+            if (root(u.receiver) != null && !onlyOne(u) && u.ambient != null && !passed(u)) {
+                // A walk that reports faults leaves a function its fault ended half-typed: its calls are the fault's, not more.
+                if (diag != null) continue
+                throw Unsupported("a method on a name nothing determines, outside the function that has it")
+            }
             throw TypeError("no-method", "a receiver nothing determines").worded { Faults.undeterminedReceiver(d.member, u.loc) }
         }
     }

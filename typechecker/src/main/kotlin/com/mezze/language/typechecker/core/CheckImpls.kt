@@ -52,7 +52,10 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         val sig = a.ops[op.name] ?: throw Unsupported("an impl of an operation with constraints of its own")
         val lam = op.implementation as? ParsedLambda ?: throw TypeError("impl-op", "an impl operation that is not a function")
         val expected = substituteTypeVars(sig, map) as FunctionType
-        abilities.givens = written(op)
+        if (expected.abilityConstraints.any { c -> c.typeArgs.size != (abilities.named(c.abilityName, c.abilityHash)?.params?.size ?: -1) }) throw Unsupported("an operation's constraint on an ability not in scope")
+        // What the operation's declaration asks of its types is given to its body, with what the impl writes.
+        // One over types the impl names outright is an impl's to answer, as any use of those types is.
+        abilities.givens = written(op) + expected.abilityConstraints.filter { c -> c.typeArgs.any { !it.isGround } }
         abilities.strict = true
         abilities.implVars = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
         abilities.used.clear()

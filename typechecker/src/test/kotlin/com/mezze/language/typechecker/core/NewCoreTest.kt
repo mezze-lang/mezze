@@ -353,7 +353,8 @@ class NewCoreTest {
     fun `an ability asked at a type no impl is written for is answered by derivation, and not for a function`() {
         same("""let eq = { a: Int, b: Int } -> a == b""")
         val seen = outcomes(CoreSwitch.Mode.NEW, """let bad = { f: { x: Int } -> Int, g: { x: Int } -> Int } -> f + g""")
-        assertTrue(seen.last().fallback != null, "no impl is derived for a function")
+        assertNull(seen.last().fallback, "the new core decides the module")
+        assertTrue(seen.last().rejected, "no impl is derived for a function")
     }
 
     @Test
@@ -1484,5 +1485,38 @@ class NewCoreTest {
         assertEquals("T0201_TYPE_MISMATCH", e?.code?.name)
         assertTrue(e!!.message!!.startsWith("No inherent method 'to_str' for type '{ p: 'a, q: 'b } -> 'a'"), e.message)
     }
+
+
+    @Test
+    fun `an operator on a function is refused in the current core's words`() {
+        val code = "let x0 = { p, q } -> True\nlet x1 = x0 + x0\n"
+        val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+        assertNull(seen.fallback, "the new core decides the module")
+        assertTrue(seen.rejected, "and words its rejection")
+        assertEquals("Cannot use '+' with a function. Functions cannot implement NumAdd.", refusal(code)?.message)
+    }
+
+    @Test
+    fun `a use no impl in scope meets, over a variable a caller chooses, stays a constraint`() {
+        assertEquals("{ p: 'a } with NumAdd Bool 'a having 'out = 'b -> 'b", printed("let f = { p } -> p + True\n", "f"))
+        val bad = refusal("let f = { p } -> p + True\nlet g = {} -> f { p = 1 }\n")
+        assertEquals("V0402_ABILITY_NOT_SATISFIED", bad?.code?.name)
+    }
+
+
+    @Test
+    fun `an operation with constraints of its own, its impl and its use`() = same(
+        """
+        ability Finder for 'c having 'item where {
+          has: { it: 'c, element: 'item } with Eq 'item -> Bool,
+          width: { it: 'c } -> Int
+        }
+        impl Finder for [Int] having 'item = Int where {
+          has = { it, element } -> element == 1,
+          width = { it } -> 0
+        }
+        let f = {} -> [1, 2].has { element = 3 }
+        """
+    )
 
 }

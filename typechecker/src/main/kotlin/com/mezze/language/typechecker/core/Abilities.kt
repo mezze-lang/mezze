@@ -135,10 +135,9 @@ class Abilities(
         val assoc = decl.associatedTypes.map { key(it) to variable(it) }
         val ops = HashMap<String, FunctionType>()
         for (op in decl.operations) {
-            if (op.abilityConstraints.isNotEmpty()) continue
-            ops[op.name] = if (op.effects == null) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
+            ops[op.name] = if (op.effects == null && op.abilityConstraints.isEmpty()) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
                 // A row naming an effect this module does not import cannot be written here: the operation is then the current core's.
-                else try { convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, emptyList(), op.loc), cache) as FunctionType }
+                else try { convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, op.abilityConstraints, op.loc), cache) as FunctionType }
                     catch (e: com.mezze.language.typechecker.TypeCheckError) { continue }
         }
         return AbilityDef(decl, decl.contentHash, params, assoc, ops)
@@ -212,8 +211,14 @@ class Abilities(
         for ((n, v) in a.assoc) assoc[n] = s.fresh().also { map[v] = it }
         var fn = substituteTypeVars(type, map) as FunctionType
         // A row the operation writes open is this use's own — one row wherever the operation writes it, on its result and on its callbacks.
-        if (fn.effects?.rowVar != null) fn = s.instantiate(fn, true) as FunctionType
-        return fn to require(a, args, assoc)
+        if (fn.effects?.rowVar != null || fn.abilityConstraints.isNotEmpty()) fn = s.instantiate(fn, true) as FunctionType
+        val ob = require(a, args, assoc)
+        // What the operation itself asks of its types is asked of each use, as a function's constraint is.
+        if (fn.abilityConstraints.isNotEmpty()) {
+            for (c in fn.abilityConstraints) require(c)
+            fn = fn.copy(abilityConstraints = emptyList())
+        }
+        return fn to ob
     }
 
     /** A new obligation, tried at once. */
@@ -378,6 +383,8 @@ class Abilities(
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
             if (unmet?.invoke(o) == true) { done(o); return }
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE ability of a function at ${o.site} (asked by ${o.parent?.ability?.name} at ${o.parent?.site}): ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
+            // No impl is for a function: the program's fault, worded by the walk that reports it.
+            if (unmet == null) throw TypeError("no-impl", "no impl of ${o.ability.name} is for a function")
             throw Unsupported("an ability asked of a function")
         }
         // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the current core's to say.
@@ -427,6 +434,9 @@ class Abilities(
             if (o.args.any { growing(s.resolve(it)) }) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
+            // Over types not all known, none a function, the current core does not check the use: no fault it reports.
+            val shown = o.args.map { s.resolve(it) }
+            if (shown.none { it is FunctionType } && shown.any { s.mentionsMeta(it) || it.holdsTypeVar() }) { done(o); return }
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         if (matches != 1) throw Unsupported("an ability use several impls match")
