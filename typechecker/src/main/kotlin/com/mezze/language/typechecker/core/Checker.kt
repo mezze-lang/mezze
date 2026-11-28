@@ -1456,14 +1456,19 @@ class Checker(internal val input: CoreInput) {
         if (a.decl.operations.none { it.name == ma.member }) throw TypeError("no-method", "no operation '${ma.member}' in ability '${a.name}'")
         val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
         val params = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("an operation whose parameters are not a record")
-        // Called so with its receiver given, the current core makes it the method call it stands for.
-        if (params.fields.containsKey(Keywords.IT)) throw Unsupported("an operation that takes a receiver, called through its ability")
+        // Called so with its receiver given (`A.op { it = v, … }`), the receiver among the arguments chooses the impl.
         val arg = infer(e.arguments, env, params)
         s.unify((s.prune(arg.ty) as? RecordType)?.let { fitted(s.record(params), s.record(it)) } ?: arg.ty, params)
         took(ob.args + ob.assoc.values, arg)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
         s.drain()
+        // The receiver given among the arguments: the call is the method call it stands for, the receiver's type its impl's.
+        if (params.fields.containsKey(Keywords.IT)) {
+            val given = ((arg as? DRecord)?.entries?.firstOrNull { it is DFieldEntry && it.name == Keywords.IT } as? DFieldEntry)?.value
+                ?: throw Unsupported("an operation that takes a receiver, called through its ability")
+            return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args[0]), null), false, e.loc, fn.returnType).also { it.open = true }
+        }
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
     }
 

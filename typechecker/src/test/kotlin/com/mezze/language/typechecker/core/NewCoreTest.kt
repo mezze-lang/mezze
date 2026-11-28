@@ -1374,4 +1374,27 @@ class NewCoreTest {
             """
         ))
     }
+
+    @Test
+    fun `an operation that takes a receiver, called through its ability, is the method call it stands for`() {
+        same(
+            """
+            ability Pick for 'a where { pick: { it: 'a, k: Int } -> Int }
+            type Box = | Box { n: Int } |
+            impl Pick for Box where { pick = { it, k } -> match it is
+              Box { n } -> n + k }
+            Pick.pick { it = Box { n = 2 }, k = 3 }
+            """
+        )
+        same(
+            """
+            ability Area for 'a where { area: { it: 'a } -> Int }
+            ability Show for 'a where { show: { it: 'a } -> Int }
+            type Sq = { s: Int }
+            impl Area for Sq where { area = { it } -> it.s * it.s }
+            impl Show for Sq where { show = { it } -> Area.area { it = it } }
+            let main = Show.show { it = { s = 3 } }
+            """
+        )
+    }
 }
