@@ -310,7 +310,7 @@ class NewtypeRulesTest {
         ok("use.field", """
             newtype Email = Str
             type User = { email: Email, id: Int }
-            pub let mk = {} -> User { email = Email.("a@b"), id = 1 }
+            pub let mk: {} -> User = {} -> { email = Email.("a@b"), id = 1 }
         """)
     }
 

@@ -298,7 +298,7 @@ class ContentAddressableHashingE2ETest {
         val source = """
             type Point = {x: Int, y: Int}
 
-            Point {x = 1, y = 2}
+            let p: Point = {x = 1, y = 2}
         """.trimIndent()
 
         val typedModule = typeCheckModule(source)
@@ -318,12 +318,12 @@ class ContentAddressableHashingE2ETest {
         // Same name + same structure = same hash.
         val source1 = """
             type Point = {x: Int, y: Int}
-            Point {x = 0, y = 0}
+            let p: Point = {x = 0, y = 0}
         """.trimIndent()
 
         val source2 = """
             type Point = {x: Int, y: Int}
-            Point {x = 0, y = 0}
+            let p: Point = {x = 0, y = 0}
         """.trimIndent()
 
         val typedModule1 = typeCheckModule(source1)

@@ -305,7 +305,7 @@ class NewMatchSyntaxTest {
             type Status = | Active { user: User }, Inactive |
             
             let canAccess = {status} -> match status is
-              Active { user } if user.age >= 18 -> True
+              Active { user = User { age, ... } } if age >= 18 -> True
               _ -> False
         """.trimIndent()
 

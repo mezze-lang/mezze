@@ -350,6 +350,53 @@ internal object Faults {
         )
     }
 
+    /**
+     * `Point { … }.method {}` where `impl Point` is for the record alias `Point`: the value is a variant, the tag `Point`
+     * carrying a record, and the alias's methods are for the record shape, not for the tag.
+     */
+    fun aliasMethodOnTag(method: String, tag: String, shown: String, fields: List<String>, loc: Loc?): TypeCheckError {
+        val names = fields.joinToString(", ")
+        val record = if (fields.isEmpty()) "{ … }" else fields.joinToString(", ", "{ ", " }") { "$it = …" }
+        return TypeCheckError(
+            message = "'$method' is a method of `impl $tag`, for the record type `$tag`, and this value is the variant `$shown`: " +
+                "the tag `$tag` carrying a record, not the record. A tag's payload is reached by matching it.",
+            loc = loc,
+            code = ErrorCode.T0201_TYPE_MISMATCH,
+            hints = listOf(
+                "match on the tag to reach the record: `match x is $tag { ${if (fields.isEmpty()) "…" else names} } -> …`",
+                "or build the record without the tag: `$record`",
+            ),
+        )
+    }
+
+    /**
+     * An ability needed at [shown], a type nothing determines and no caller can supply: T0215. [opName] is a receiver-less
+     * operation's, whose implementation the type the call produces would have chosen.
+     */
+    fun ambiguousAbilityType(abilityName: String, opName: String?, shown: String, loc: Loc?): TypeCheckError {
+        // The wording the compiler's own refusal (`abilityOpDictSlot`) and the
+        // static-op emit path already use, so one situation reads one way.
+        val what = opName?.let {
+            "'$abilityName.$it' takes no receiver, so what chooses the implementation is the " +
+                "type the call PRODUCES, and nothing here determines that type — a PARAMETER " +
+                "mentioning it does not choose it, however concrete the argument is"
+        } ?: "'$abilityName' is needed at `$shown`, and nothing here determines that type"
+        return TypeCheckError(
+            message = "$what: `$shown` holds a type variable that appears in neither the parameters " +
+                "nor the result of any enclosing function, so no caller can supply the implementation. " +
+                "Say what the call produces (`let x: <Type> = …`), give the operation an `it` " +
+                "parameter so the receiver chooses, or declare the constraint on the enclosing " +
+                "function so the caller supplies it (`{ … } with <Ability> 'a -> …`).",
+            loc = loc,
+            errorType = ErrorType.CONSTRAINT_VIOLATION,
+            code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
+            hints = listOf(
+                "write the concrete type where the variable is (e.g. `[Int]` rather than `['a]`)",
+                "or put the variable in the function's own type and declare `with $abilityName 'a`, so the caller chooses it",
+            ),
+        )
+    }
+
     /** A float literal pattern: equality on floats may not hold where it reads as if it should. */
     fun floatPatternWarning(value: Any, loc: Loc?): String {
         val locationInfo = loc?.let { " at line ${it.startLine}" } ?: ""
@@ -364,10 +411,10 @@ internal object Faults {
             "`match x is $newtype.(v) -> ...`, then access the field on `v`."
 
     /** `.field` on a variant of several constructors: a payload has fields, the variant does not. */
-    fun fieldOnVariantMessage(field: String, shown: String): String =
+    fun fieldOnVariantMessage(field: String, shown: String, only: String? = null): String =
         "Field access '.$field' on the variant `$shown`: a variant has no " +
             "fields of its own — only a constructor's PAYLOAD does. Match a " +
-            "constructor first: `match x is Ctor { $field } -> ...`."
+            "constructor first: `match x is ${only ?: "Ctor"} { $field } -> ...`."
 
     /** `.field` on a value that is no record, no variant and no newtype: what it is, and the way in. */
     fun fieldOnNonRecordMessage(field: String, type: com.mezze.language.ast.MezzeType): String {

@@ -42,7 +42,7 @@ class InherentImplTest {
             type Point = {x: Int, y: Int}
 
             impl Point where {
-                origin = {} -> Point {x = 0, y = 0}
+                origin = {} -> {x = 0, y = 0}
             }
         """.trimIndent()
 
@@ -63,8 +63,8 @@ class InherentImplTest {
             type Counter = {value: Int}
 
             impl Counter where {
-                zero = {} -> Counter {value = 0},
-                from_int = {n: Int} -> Counter {value = n}
+                zero = {} -> {value = 0},
+                from_int = {n: Int} -> {value = n}
             }
         """.trimIndent()
 
@@ -92,7 +92,7 @@ class InherentImplTest {
             }
 
             impl Foo where {
-                double_val = {} -> Foo {val = 0}
+                double_val = {} -> {val = 0}
             }
         """.trimIndent()
 
@@ -138,7 +138,7 @@ class InherentImplTest {
             type Box = {val: Int}
 
             impl Box where {
-                empty = {} -> Box {val = 0}
+                empty = {} -> {val = 0}
             }
         """.trimIndent()
 
@@ -218,10 +218,10 @@ class InherentImplTest {
             type Point = {x: Int, y: Int}
 
             impl Point where {
-                translate: {dx: Int, dy: Int} -> Point = {dx, dy} -> Point {x = dx, y = dy}
+                translate: {dx: Int, dy: Int} -> Point = {dx, dy} -> {x = dx, y = dy}
             }
 
-            let p = Point {x = 1, y = 2}
+            let p: Point = {x = 1, y = 2}
             let result = p.translate {dx = 3, dy = 4}
         """.trimIndent()
 
@@ -240,7 +240,7 @@ class InherentImplTest {
                 sum: {it: Pair} -> Int = {it} -> it.first + it.second
             }
 
-            let p = Pair {first = 3, second = 7}
+            let p: Pair = {first = 3, second = 7}
             let result = p.sum {}
         """.trimIndent()
 

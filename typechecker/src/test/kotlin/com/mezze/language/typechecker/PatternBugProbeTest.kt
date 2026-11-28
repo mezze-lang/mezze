@@ -755,8 +755,8 @@ class PatternBugProbeTest {
         val code = """
             type Box = { val: Int }
 
-            let b1 = Box { val = 1 }
-            let b2 = Box { val = 2 }
+            let b1: Box = { val = 1 }
+            let b2: Box = { val = 2 }
             let r = b1 == b2
         """.trimIndent()
         // Either it errors (good — proper Eq enforcement) or it succeeds because

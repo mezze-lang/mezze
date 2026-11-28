@@ -1623,4 +1623,54 @@ class NewCoreTest {
         assertNull(refusal(code.replace("BasicLogger.info { msg = \"a\" }", "perform BasicLogger in Log.info { msg = \"a\" }")))
     }
 
+
+    @Test
+    fun `a value built under a record type's name is a tag carrying a record, not the record`() {
+        val point = "type Point = { x: Int, y: Int }\nimpl Point where {\n  sum = { it } -> it.x + it.y\n}\n"
+        // The tag's payload is whatever is written: no field is missing from it.
+        assertEquals("| Point { x: Int } |", printed(point + "let p = Point { x = 1 }\n", "p"))
+        // The alias's methods are for the record shape, not for the tag.
+        val tagged = point + "let p = Point { x = 1, y = 2 }\nlet s = {} -> p.sum {}\n"
+        assertNull(fallback(tagged))
+        val e = refusal(tagged)!!
+        assertTrue(e.message!!.startsWith("'sum' is a method of `impl Point`, for the record type `Point`, and this value is the variant"), e.message)
+        assertEquals(listOf("match on the tag to reach the record: `match x is Point { x, y } -> …`", "or build the record without the tag: `{ x = …, y = … }`"), e.hints)
+        // The record itself has them.
+        assertEquals("{} -> Int", printed(point + "let p: Point = { x = 1, y = 2 }\nlet s = {} -> p.sum {}\n", "s"))
+    }
+
+    @Test
+    fun `a variant has no fields, whatever constructors it has`() {
+        for ((code, tag) in listOf(
+            "let q = Foo { x = 1 }\nlet s = {} -> q.x\n" to "Foo",
+            "type W = | W { v: Int } |\nlet s = { w: W } -> w.v\n" to "W",
+        )) {
+            assertNull(fallback(code), code)
+            val e = refusal(code)!!
+            assertEquals("T0205_FIELD_NOT_FOUND", e.code.name, code)
+            assertTrue(e.message!!.contains("`match x is $tag {"), e.message)
+        }
+    }
+
+
+    private val convert = """
+        use std::int
+        ability Convert 'b for 'a where {
+          convert : {it: 'a} -> 'b
+        }
+        impl Convert Str for Int where {
+          convert = {it} -> int::to_str {n = it}
+        }
+    """.trimIndent() + "\n"
+
+    @Test
+    fun `a use only one impl answers today stays open, and its caller decides`() {
+        val r = "let r = {} -> 42.convert {}\n"
+        assertEquals("{} with Convert 'a Int -> 'a", printed(convert + r, "r"))
+        assertNull(refusal(convert + r + "let s: Str = r {}\n"))
+        // Another impl changes nothing about r.
+        val more = convert + "impl Convert Float for Int where {\n  convert = {it} -> 1.5\n}\n"
+        assertEquals("{} with Convert 'a Int -> 'a", printed(more + r, "r"))
+    }
+
 }

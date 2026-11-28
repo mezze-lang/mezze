@@ -1208,8 +1208,9 @@ class Checker(internal val input: CoreInput) {
         ambient = mine
         tail = true
         val since = useCount
-        if (exp != null) shaped += mine
-        val body = try { infer(e.body, env.with(scope), exp?.returnType).also { if (exp == null) unpinnedParams(mine, scope.keys) } } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        val free = exp == null && e !in handed
+        if (!free) shaped += mine
+        val body = try { infer(e.body, env.with(scope), exp?.returnType).also { if (free) unpinnedParams(mine, scope.keys) } } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
         // What a lambda performs is the enclosing function's to know only once the lambda is called, if it is.
         if (mine.tail != null || mine.names.isNotEmpty() || mine.instances.isNotEmpty() || mine.polymorphic) outer?.polymorphic = true
         // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
@@ -1260,6 +1261,12 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun call(e: ParsedFunctionCall, env: Env): D {
+        // A lambda handed straight to a call: what the call takes decides its parameters' types, if anything does.
+        (e.arguments as? ParsedRecordLit)?.entries?.forEach { en ->
+            var v = (en as? ParsedRecordEntry.Field)?.value
+            while (v is ParsedParens) v = v.expr
+            if (v is ParsedLambda) handed += v
+        }
         val f = e.function
         val wasTail = tail
         tail = false
@@ -1545,6 +1552,14 @@ class Checker(internal val input: CoreInput) {
         if (inherent.isNotEmpty()) {
             if (!s.isUnbound(rt)) {
                 val known = s.resolve(rt)
+                // A tag carrying a record is not that record: an impl for a record alias of the tag's name is for the shape.
+                (known as? VariantType)?.takeIf { it.identity == com.mezze.language.ast.TypeIdentity.Anonymous && it.constructors.size == 1 }?.let { v ->
+                    val tag = v.constructors.keys.single()
+                    if (inherent.any { it.targetTypeName == tag }) throw TypeError("no-method", "an alias's method called on a tag of its name").worded {
+                        Faults.aliasMethodOnTag(m, tag, com.mezze.language.ast.prettyPrintType(diag?.shown(rt) ?: known),
+                            (registry.typeDeclarations[tag]?.definition as? ParsedRecordDef)?.fields?.map { it.name }.orEmpty(), e.loc)
+                    }
+                }
                 val picked = pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash }
                     ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> inherent.filter { it.targetTypeName == n }.singleOrNull() }
                     // An impl for the constructor at particular arguments (`impl Seq (Seq 'a)`): the one whose target the receiver can be.
@@ -1589,9 +1604,9 @@ class Checker(internal val input: CoreInput) {
     private fun readable(t: MezzeType, e: ParsedMemberAccess, fault: (() -> String) -> Nothing) {
         fun shown(x: MezzeType) = diag?.shown(x) ?: s.resolve(x)
         fun variant(v: VariantType) {
-            // A variant of one constructor reads its payload's field: the current core's rule.
-            if (s.variant(v).constructors.size <= 1 || s.variant(v).rowVar != null) throw Unsupported("a member read off a value that is not a record")
-            fault { Faults.fieldOnVariantMessage(e.member, com.mezze.language.ast.prettyPrintType(shown(v))) }
+            // A variant has no fields, however many constructors it has: a payload's are reached by matching it.
+            if (s.variant(v).rowVar != null && s.variant(v).constructors.size > 1) throw Unsupported("a member read off a value that is not a record")
+            fault { Faults.fieldOnVariantMessage(e.member, com.mezze.language.ast.prettyPrintType(shown(v)), s.variant(v).constructors.keys.singleOrNull()) }
         }
         when (val x = s.prune(t)) {
             is RecordType, is VarType -> Unit
@@ -1794,6 +1809,9 @@ class Checker(internal val input: CoreInput) {
     /** Whether [u]'s function was handed to something that says its shape, which would have chosen the receiver's type if anything did. */
     private fun passed(u: Unpinned): Boolean = u.ambient in shaped
 
+    /** The lambdas handed straight to a call. */
+    private val handed = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<ParsedLambda, Boolean>())
+
     /** The ambients of lambdas typed against a shape they were given. */
     private val shaped = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Ambient, Boolean>())
 
@@ -1946,8 +1964,8 @@ class Checker(internal val input: CoreInput) {
                 input.imports?.importedEffects?.containsKey(e.constructor) == true || com.mezze.language.typechecker.abilities.BuiltInAbilities.isBuiltInAbility(e.constructor))
         ) throw TypeError("unknown-name", "'${e.constructor}' is an ability or effect, not a value")
         if (registry.variantConstructorIndex[e.constructor].isNullOrEmpty() && !builtinList(e.constructor)) {
-            // `Name { fields }` where `Name` is a declared type and no constructor: what the current core makes of that is its own rule.
-            if (registry.typeDeclarations.containsKey(e.constructor)) throw Unsupported("a value built under a type's name that is no constructor")
+            // `Name { fields }` where no constructor is named so is a tag of that name carrying what is written, whatever type
+            // `Name` also names: records are structural, and a type alias does not make the tag special.
             return structural(e, env)
         }
         val (type, payload, has) = declaredVariant(e.constructor, e.value != null)

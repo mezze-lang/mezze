@@ -239,27 +239,7 @@ class TypedAstBuilder(
                 )
             ) continue
             val shown = d.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(it) }
-            // The wording the compiler's own refusal (`abilityOpDictSlot`) and the
-            // static-op emit path already use, so one situation reads one way.
-            val what = d.opName?.let {
-                "'${d.abilityName}.$it' takes no receiver, so what chooses the implementation is the " +
-                    "type the call PRODUCES, and nothing here determines that type — a PARAMETER " +
-                    "mentioning it does not choose it, however concrete the argument is"
-            } ?: "'${d.abilityName}' is needed at `$shown`, and nothing here determines that type"
-            throw com.mezze.language.typechecker.TypeCheckError(
-                message = "$what: `$shown` holds a type variable that appears in neither the parameters " +
-                    "nor the result of any enclosing function, so no caller can supply the implementation. " +
-                    "Say what the call produces (`let x: <Type> = …`), give the operation an `it` " +
-                    "parameter so the receiver chooses, or declare the constraint on the enclosing " +
-                    "function so the caller supplies it (`{ … } with <Ability> 'a -> …`).",
-                loc = d.loc,
-                errorType = com.mezze.language.typechecker.ErrorType.CONSTRAINT_VIOLATION,
-                code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
-                hints = listOf(
-                    "write the concrete type where the variable is (e.g. `[Int]` rather than `['a]`)",
-                    "or put the variable in the function's own type and declare `with ${d.abilityName} 'a`, so the caller chooses it",
-                ),
-            )
+            throw com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(d.abilityName, d.opName, shown, d.loc)
         }
     }
 

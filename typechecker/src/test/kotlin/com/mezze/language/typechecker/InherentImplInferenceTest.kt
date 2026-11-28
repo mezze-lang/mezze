@@ -61,7 +61,7 @@ class InherentImplInferenceTest {
               label = { it } -> "counter",
             }
 
-            let c = Counter { n = 1 }
+            let c: Counter = { n = 1 }
             let s = c.label {}
         """.trimIndent()
 
