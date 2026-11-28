@@ -437,6 +437,17 @@ class NewCoreTest {
         )
         assertNull(t.fallback, "the module is the new core's")
         assertNull(typed, "a typed wrapper gives the native its type")
+        // A declared type whose parts leave a row open — a record holding an open group — is still a declaration.
+        val (rowed, rw) = outcome(
+            """
+            type Level = | Low, High, ... |
+            type Box = { level: Level }
+            let take: { b: Box } -> Int = { b } -> __native_probe_take { b = b }
+            pub let used = { b: Box } -> take { b = b }
+            """,
+        )
+        assertNull(rw.fallback, "the module is the new core's")
+        assertNull(rowed, "the wrapper's declared type is the native's")
         // A declared signature reaches the native through a generic call: its type is declared.
         val (through, th) = outcome(
             """
@@ -1227,4 +1238,78 @@ class NewCoreTest {
         """
         assertEquals("{ x: Int } -> Int", printed(code, "r"))
     }
+
+    @Test
+    fun `an ability an impl for every type answers stays a constraint while what it is asked of is a generic variable`() {
+        val lib = """
+            use std::codec::query::{ ToQuery }
+            type Req = { url: Str }
+            let wq: { req: Req, params: 'a } with ToQuery 'a -> Req = { req, params } -> do
+              let qs = params.query_string {}
+              { url = qs }
+        """.trimIndent()
+        // The generated Encode's identity is the current core's own (a codec impl's hash differs for `{ page = 2 }.query_string {}` too): the types are compared.
+        val forwarded = lib + "\nlet wq2 = { r, p } -> wq { req = r, params = p }\nlet main = wq2 { r = { url = \"x\" }, p = { page = 2 } }\n"
+        assertEquals("{ r: Req, p: 'a } with ToQuery 'a -> Req", printed(forwarded, "wq2"))
+        assertEquals("Req", printed(forwarded, "main"))
+        // An inherent operation that forwards to it asks it of each caller.
+        assertEquals("Req", printed(lib + "\nimpl Req where {\n  with_q = { it, params } -> wq { req = it, params = params },\n}\nlet main = { url = \"x\" }.with_q { params = { page = 2 } }\n", "main"))
+    }
+
+    @Test
+    fun `an inherent operation asks each caller for a constraint of several arguments its body needs`() {
+        // The current core's tree of `decoded` itself has a constraint over a variable of its own: the types are compared.
+        assertEquals("Option P", printed(
+        """
+        use std::codec::json::{ FromJson }
+        type Resp = { body: Str }
+        let decoded: { r: Resp } with FromJson 'a Str -> Option 'a = { r } -> match r.body.from_json {} is
+          Ok { val } -> Some { val = val }
+          Err { error } -> None
+        impl Resp where {
+          as_json = { it } -> decoded { r = it },
+        }
+        type P = { x: Int }
+        let p: Option P = { body = "{}" }.as_json {}
+        """, "p"))
+    }
+
+    @Test
+    fun `a written parameter list is one signature, its alias's open row one row`() {
+        val r = """
+            type R = { run: { req: Int } -> Option Int <...> }
+            let or_else: { a: R, b: R } -> R = { a, b } -> { run = { req } -> match a.run { req = req } is
+                Some { val } -> Some { val = val }
+                None -> b.run { req = req } }
+        """.trimIndent()
+        same(r + "\nlet o2 = { a: R, b: R } -> or_else { a = a, b = b }\n")
+        // An inherent operation's target and its parameters are one signature too.
+        same(r + "\nimpl R where {\n  or_else = { it: 'it, b: R } -> or_else { a = it, b = b },\n}\n")
+    }
+
+    @Test
+    fun `what a performer fixes of an associated type is the variable the signature writes`() = same(
+        """
+        use std::effects::exception::{ Exception, throw, ExceptionToResult }
+        ability Shout for 'e where {
+          shout: { it: 'e } -> Str
+        }
+        impl Shout for Str where {
+          shout = { it } -> it,
+        }
+        let catching_any
+          : { handler: { m: Int } -> Str <Exception having 'error = 'e, ...> }
+          with Shout 'e
+          -> { m: Int } -> Str <...>
+          =
+          { handler } -> { m } -> do
+            let outcome = perform ExceptionToResult in do
+              let answered = handler { m = m }
+              Ok { val = answered }
+            match outcome is
+              Ok { val } -> val
+              Err { error } -> error.shout {}
+        let other = { url: Str } -> url
+        """
+    )
 }

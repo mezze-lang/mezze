@@ -978,6 +978,17 @@ pub type MockRule = {
 }
 
 ## HTTP client effect.
+# The host's connection pool behind a client: opened, sent through, closed.
+newtype ClientPool = __NativeHttpClient
+
+let client_create: { config: HttpConfig, helidon_log_level: Str } -> ClientPool = { config, helidon_log_level } ->
+  __native_http_client_create { config = config, helidon_log_level = helidon_log_level }
+
+let client_close: { client: ClientPool } -> {} = { client } -> __native_http_client_close { client = client }
+
+let client_request: { req: Request, config: HttpConfig, client: ClientPool } -> Result Response HttpError = { req, config, client } ->
+  __native_http_request { req = req, config = config, client = client }
+
 effect HttpClient where {
   ## Send an HTTP request with the given config.
   request: { req: Request, config: HttpConfig } -> Result Response HttpError <HttpClient>
@@ -986,42 +997,42 @@ effect HttpClient where {
 ## Connection-pooling HTTP client (scoped -- creates/closes client per handler).
 impl HttpClient for PooledHttpClient where {
   initialize_scope = {} -> do
-    let client = __native_http_client_create {
+    let client = client_create {
       config = default_http_config,
       helidon_log_level = helidon_log_level_name { level = default_http_config.helidon_print_log },
     }
     { client = client },
   finalize_scope = {} -> do
-    __native_http_client_close { client = scope.client }
+    client_close { client = scope.client }
     {},
   request = { req, config } ->
-    __native_http_request { req = req, config = config, client = scope.client },
+    client_request { req = req, config = config, client = scope.client },
 }
 
 ## Connection-pooling HTTP client whose `overrides` win over any per-request config.
 impl HttpClient for PooledHttpClientWith { overrides: HttpConfig } where {
   initialize_scope = {} -> do
-    let client = __native_http_client_create {
+    let client = client_create {
       config = overrides,
       helidon_log_level = helidon_log_level_name { level = overrides.helidon_print_log },
     }
     { client = client },
   finalize_scope = {} -> do
-    __native_http_client_close { client = scope.client }
+    client_close { client = scope.client }
     {},
   request = { req, config } ->
-    __native_http_request { req = req, config = overrides, client = scope.client },
+    client_request { req = req, config = overrides, client = scope.client },
 }
 
 ## Simple HTTP client that creates a new connection per request.
 impl HttpClient for SimpleHttpClient where {
   request = { req, config } -> do
-    let client = __native_http_client_create {
+    let client = client_create {
       config = config,
       helidon_log_level = helidon_log_level_name { level = config.helidon_print_log },
     }
-    let result = __native_http_request { req = req, config = config, client = client }
-    __native_http_client_close { client = client }
+    let result = client_request { req = req, config = config, client = client }
+    client_close { client = client }
     result
 }
 
@@ -1029,12 +1040,12 @@ impl HttpClient for SimpleHttpClient where {
 ## Simple HTTP client with a fixed config override.
 impl HttpClient for SimpleHttpClientWith { overrides: HttpConfig } where {
   request = { req, config } -> do
-    let client = __native_http_client_create {
+    let client = client_create {
       config = overrides,
       helidon_log_level = helidon_log_level_name { level = overrides.helidon_print_log },
     }
-    let result = __native_http_request { req = req, config = overrides, client = client }
-    __native_http_client_close { client = client }
+    let result = client_request { req = req, config = overrides, client = client }
+    client_close { client = client }
     result
 }
 
@@ -1712,6 +1723,26 @@ let attach_reader: { req: Request, reader: Option BodyReader } -> Request = { re
     None -> req
     Some { val = r } -> { ...req, chunks = Some { val = chunks_of_reader { reader = r } } }
 
+# The host's running server behind a `ServerHandle`.
+newtype ServerRef = __NativeHttpServer
+
+let server_start
+  : { handler: { req: Request, reader: Option BodyReader } -> Response, port: Int, host: Str, workers: Int, stream_bodies: Bool, helidon_log_level: Str, sockets: [SocketRoute] }
+  -> Result ServerRef ServerError
+  = { handler, port, host, workers, stream_bodies, helidon_log_level, sockets } -> __native_http_server_start {
+    handler = handler,
+    port = port,
+    host = host,
+    workers = workers,
+    stream_bodies = stream_bodies,
+    helidon_log_level = helidon_log_level,
+    sockets = sockets,
+  }
+
+let server_stop: { server: ServerRef } -> {} = { server } -> __native_http_server_stop { server = server }
+
+let server_port: { server: ServerRef } -> Int = { server } -> __native_http_server_port { server = server }
+
 ## Bind the socket, start the workers, hand back the handle.
 let start_socket
   : { handler: { req: Request } -> Response <...>, sockets: [SocketRoute], config: ServerConfig }
@@ -1720,7 +1751,7 @@ let start_socket
     let wrapped = { req, reader } -> handler { req = attach_reader { req = req, reader = reader } }
     # The native speaks a plain level name; the tag is mezze-side only.
     let log_level = helidon_log_level_name { level = config.helidon_print_log }
-    match __native_http_server_start {
+    match server_start {
       handler = wrapped,
       port = config.port,
       host = config.host,
@@ -1730,8 +1761,8 @@ let start_socket
       sockets = sockets,
     } is
       Ok { val = s } -> Ok { val = {
-        stop = {} -> __native_http_server_stop { server = s },
-        port = __native_http_server_port { server = s },
+        stop = {} -> server_stop { server = s },
+        port = server_port { server = s },
       } }
       Err { error } -> Err { error = error }
 

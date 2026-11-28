@@ -168,7 +168,9 @@ class Checker(internal val input: CoreInput) {
         // What declared types say reaches it through any call; what reading its result says does not.
         for ((name, call, ty) in nativeCalls) {
             val r = s.resolve(ty)
-            if (s.mentionsMeta(r) || com.mezze.language.typechecker.types.closeGeneratedRowVars(r) != r || readOff(name, ty)) {
+            // A row a declared type's own parts leave open is the declaration's; one only the use made up is not.
+            val made = natives[name] == null && com.mezze.language.typechecker.types.closeGeneratedRowVars(r) != r
+            if (s.mentionsMeta(r) || made || readOff(name, ty)) {
                 throw TypeError("untyped-native", "the native '$name' has no declared type").worded {
                     Faults.untypedNative(name, com.mezze.language.ast.prettyPrintType(com.mezze.language.typechecker.types.closeGeneratedRowVars(r)), call.loc)
                 }
@@ -347,6 +349,7 @@ class Checker(internal val input: CoreInput) {
 
         s.drain()
         diag?.let { it.partial = partial(top); throw Diagnosed }
+        abilities.settle(); s.drain()
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
         for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.
@@ -709,8 +712,11 @@ class Checker(internal val input: CoreInput) {
         )
     }
 
-    internal fun convert(a: ParsedTypeAnnotation): MezzeType =
-        TypeAnnotationConverter.convertWith(a, config, annotationVars).also { for (n in annotationVars.keys) s.reserve(n) }
+    internal fun convert(a: ParsedTypeAnnotation, rows: TypeAnnotationConverter.SharedRowVar = TypeAnnotationConverter.SharedRowVar()): MezzeType =
+        TypeAnnotationConverter.convertWith(a, config, annotationVars, rows).also { for (n in annotationVars.keys) s.reserve(n) }
+
+    /** The one row the next typed parameter list's `<...>` is, when something written with it already has it: an impl's target. */
+    internal var paramRows: TypeAnnotationConverter.SharedRowVar? = null
 
     /** Whether [v] is what [given] can be, for some choice of [given]'s variables: asked and taken back. */
     private fun meets(v: MezzeType, given: MezzeType): Boolean {
@@ -1105,14 +1111,15 @@ class Checker(internal val input: CoreInput) {
                 if (p.isOpen) throw Unsupported("an open parameter pattern")
                 p.names.mapIndexed { i, n -> DParam(n, p.nameLocs.getOrNull(i) ?: e.loc, null, expFields?.get(n) ?: s.fresh()) }
             }
-            is ParsedLambdaParams.Typed -> p.fields.map { f ->
+            // One written parameter list is one signature: each `<...>` in it, a written alias's too, is one row.
+            is ParsedLambdaParams.Typed -> { val rows = paramRows ?: TypeAnnotationConverter.SharedRowVar(); paramRows = null; p.fields.map { f ->
                 // `{ n: Int, flag }` — a parameter left untyped among typed ones is written as a variable of its own name: nothing is said of it.
                 // Unless another parameter writes that variable too: `{ a: 'a, b: 'a }` says both are one type.
                 val own = (f.type as? ParsedNamedType)?.name == "'" + f.name &&
                     p.fields.none { g -> g !== f && g.type.anyDeep { (it as? ParsedNamedType)?.name == "'" + f.name } }
-                val t = if (own) expFields?.get(f.name) ?: s.fresh() else convert(f.type)
+                val t = if (own) expFields?.get(f.name) ?: s.fresh() else convert(f.type, rows)
                 DParam(f.name, f.loc, t, t)
-            }
+            } }
         }
         val scope = LinkedHashMap<String, Local>()
         val fields = LinkedHashMap<String, MezzeType>()
@@ -1562,7 +1569,6 @@ class Checker(internal val input: CoreInput) {
             val used = s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
             // What the operation's body needed of its impl's variables, this use is asked for.
             for (c in used.abilityConstraints) {
-                if (c.associatedTypeBindings.isNotEmpty()) throw Unsupported("an inherent method with constraints")
                 abilities.require(c)
             }
             used
@@ -1571,7 +1577,6 @@ class Checker(internal val input: CoreInput) {
             // A use of this module's own method asks what its type asks — once its body has said what that is.
             if (Hash.computeOpHash(mi.implContentHash, ma.member) !in finishedMethods) throw Unsupported("an inherent method with constraints used before its body is typed")
             for (c in fn.abilityConstraints) {
-                if (c.associatedTypeBindings.isNotEmpty()) throw Unsupported("an inherent method with constraints")
                 abilities.require(c)
             }
         }

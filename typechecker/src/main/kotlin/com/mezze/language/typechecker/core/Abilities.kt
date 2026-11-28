@@ -64,6 +64,9 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** The use whose impl asked for this one: what a fault in it is reported as. */
     var parent: Obligation? = null
 
+    /** Waiting, the one impl that fits taking any type where an argument is not known: what chooses its argument may yet have an impl of its own. */
+    var blanket = false
+
     /** Asked by a constraint a signature writes with every argument a type: the current core checks it where it is written. */
     var written = false
 }
@@ -219,7 +222,8 @@ class Abilities(
         val o = Obligation(a, args, full)
         o.required = required
         o.seq = uses++
-        o.site = site
+        // What an impl requires arises where the use it answers did, whenever that impl is chosen.
+        o.site = parent?.site ?: site
         o.written = written
         o.parent = parent
         open += o
@@ -270,6 +274,17 @@ class Abilities(
     }
 
     private var waitOn: VarType? = null
+
+    /** While [settle] runs: an impl taking any type may answer a use whose argument nothing chose. */
+    private var settling = false
+
+    /** Each use left waiting on an impl that takes any type, its argument chosen by nothing: that impl answers it. */
+    fun settle() {
+        val waiting = open.filter { it.blanket && !it.resolved }
+        if (waiting.isEmpty()) return
+        settling = true
+        try { for (o in waiting) attempt(o) } finally { settling = false }
+    }
 
     private fun attempt(o: Obligation) {
         if (o.resolved) return
@@ -353,6 +368,13 @@ class Abilities(
         if (blind && index.blind == Index.UNASKED) index.blind = if (wait == null) Index.UNSETTLED else heads.indexOfFirst { it === wait }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }
+        // An impl that fits any type where an argument is not known yet answers the use only once nothing else can: a variable
+        // the binding makes generic keeps the ability as its constraint, and what chooses it later may have an impl of its own.
+        if (matches == 1 && !settling && (!strict || inherentNeeds != null)) {
+            val impl = chosen!!
+            val unknown = heads.indices.firstOrNull { val h = heads[it]; impl.patterns[it] is VarType && h is VarType && s.isUnbound(h) }
+            if (unknown != null) { o.blanket = true; s.watch(heads[unknown] as VarType, Retry(o)); return }
+        }
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
             if (unmet?.invoke(o) == true) { done(o); return }
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE ability of a function at ${o.site} (asked by ${o.parent?.ability?.name} at ${o.parent?.site}): ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")

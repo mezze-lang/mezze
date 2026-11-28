@@ -173,13 +173,23 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
                 assoc != null -> assoc
                 else -> emptyMap()
             }
-            val shape = byName(suspension, untick(concrete))
-            val resolved = s.instantiate(shape, true, map)
+            // What the handler fixes stands as it is — a variable the declaration writes stays that variable; the rest are this use's.
+            val by = untick(concrete)
+            fun shaped(into: HashMap<Any, Any>): MezzeType {
+                val vars = HashSet<TypeVar>()
+                collectTypeVariables(suspension, vars)
+                for (v in vars) (by[v.name.removePrefix("'")] ?: by[v.name])?.let { fixed ->
+                    val had = into[v.id] as? MezzeType
+                    if (had == null) into[v.id] = fixed else s.unify(had, fixed)
+                }
+                return s.instantiate(suspension, true, into)
+            }
+            val resolved = shaped(map)
             s.unify(result, resolved)
             // A value bound in the body that performed the effect takes the associated types the handler fixes.
             if (concrete.isNotEmpty()) for ((type, effects) in inner.bindings) {
                 if (info.effectName !in effects) continue
-                val like = s.instantiate(shape, true)
+                val like = shaped(HashMap())
                 if (s.compatible(type, like)) s.unify(type, like)
             }
         }
@@ -301,6 +311,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             if (made !is VarType) throw Unsupported("a performer operation that makes its declaration's own variable a type")
             if (s.isUnbound(made)) { s.recording = false; try { s.unify(made, VarType(v)) } finally { s.recording = true } }
         }
+        abilities.settle(); s.drain()
         if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
         declared()

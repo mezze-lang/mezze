@@ -163,7 +163,6 @@ UNBOUND_TYPE_VAR	let:return_err
 UNBOUND_TYPE_VAR	let:return_none
 UNBOUND_TYPE_VAR	let:router
 current-core UNBOUND_TYPE_VAR	let:scoped_with
-UNBOUND_TYPE_VAR	let:start_socket
 current-core UNBOUND_TYPE_VAR	let:take_tmvar
 current-core UNBOUND_TYPE_VAR	let:tmvar
 UNBOUND_TYPE_VAR	let:to_immut

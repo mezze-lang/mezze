@@ -91,6 +91,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
                 if (row?.rowVar != null) throw Unsupported("an impl operation whose row is open where its ability's is closed")
             }
         }
+        abilities.settle(); s.drain()
         if (abilities.open.size > opened) throw Unsupported("an impl operation with an ability use its body leaves open")
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
@@ -140,7 +141,9 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         annotationVars = HashMap()
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()
         earlyUses = forward
-        val target = d.targetTypes.firstOrNull()?.let { convert(it) } ?: s.fresh()
+        // The target and the operation's own parameters are one signature: an alias's `<...>` in both is one row.
+        val rows = com.mezze.language.typechecker.util.TypeAnnotationConverter.SharedRowVar()
+        val target = d.targetTypes.firstOrNull()?.let { convert(it, rows) } ?: s.fresh()
         abilities.implVars = annotationVars.keys.mapTo(HashSet()) { it.removePrefix("'") }
         val needs = ArrayList<FunctionAbilityConstraint>()
         val order = abilities.needOrder
@@ -176,8 +179,9 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             if (declared == null && p is ParsedLambdaParams.Typed && p.fields.any { it.name == Keywords.IT && (it.type as? ParsedNamedType)?.name == "'" + Keywords.IT }) {
                 fields[Keywords.IT] = target
             }
+            paramRows = rows
             lambda(lam, empty, if (fields.isEmpty()) null else FunctionType(RecordType(fields), s.fresh()))
-        } finally { s.level--; earlyUses = null }
+        } finally { s.level--; earlyUses = null; paramRows = null }
         if (forward.isNotEmpty()) earlyUsesOf[op.implementation] = forward
         val fn = s.prune(draft.ty) as FunctionType
         op.returnType?.let { s.unify(fn.returnType, whole?.returnType ?: convert(it)) }
@@ -188,10 +192,14 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         // What the body needs of a variable of the operation's own is asked of whoever uses the operation, too.
         while (abilities.open.size > opened) {
             val o = abilities.open[abilities.open.size - 1]
-            val only = o.args.singleOrNull()?.let { s.prune(it) }
-            if (only == null || !s.isUnbound(only) || o.ability.assoc.isNotEmpty() || o.unmatched) throw Unsupported("an inherent operation with an ability use its body leaves open")
-            if (needs.none { it.abilityName == o.ability.name && it.abilityHash == o.ability.hash && (s.prune(it.typeArgs[0]) as? VarType)?.variable?.id == (only as VarType).variable.id }) {
-                needs += FunctionAbilityConstraint(o.ability.name, listOf(only), emptyMap(), o.ability.hash).also { abilities.needOrder[it] = o.seq }
+            // Each argument a variable of the operation's or a type nothing is left to learn of, each associated type still to say.
+            val args = o.args.map { s.prune(it) }
+            if (o.unmatched || args.none { s.isUnbound(it) } || args.any { !s.isUnbound(it) && s.mentionsMeta(it) } || o.assoc.values.any { !s.isUnbound(s.prune(it)) }) {
+                throw Unsupported("an inherent operation with an ability use its body leaves open")
+            }
+            if (needs.none { it.abilityName == o.ability.name && it.abilityHash == o.ability.hash && it.typeArgs.map(s::prune) == args }) {
+                needs += FunctionAbilityConstraint(o.ability.name, args, o.assoc, o.ability.hash).also { abilities.needOrder[it] = o.seq }
+                o.assoc.values.forEach(s::generalize)
             }
             o.resolved = true
             abilities.open.removeAt(abilities.open.size - 1)
