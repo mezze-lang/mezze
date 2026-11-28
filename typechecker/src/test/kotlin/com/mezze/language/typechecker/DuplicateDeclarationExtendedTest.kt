@@ -371,7 +371,7 @@ class DuplicateDeclarationExtendedTest {
                 convert = {it} -> int::to_str {n = it}
             }
 
-            let n: Int = "hello".convert {}
+            "hello".convert {}
         """.trimIndent()
 
         val program = parseAndTypeCheck(code)

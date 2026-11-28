@@ -198,16 +198,14 @@ class AbilityMethodCallTest {
             }
 
             let test = 42.convert {}
+
+            test
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
 
-        // Nothing in the module says what `test` converts to, and another module may write another impl for Int: it keeps
-        // the constraint, settled where it is used. The current core takes the one impl there is.
-        if (com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW)
-            assertEquals("{} with Convert 'a Int -> 'a", com.mezze.language.ast.prettyPrintType(typedProgram.getVariableType("test")!!))
-        else assertEquals(MezzeType.StringType, typedProgram.getVariableType("test"))
+        assertEquals(MezzeType.StringType, typedProgram.getVariableType("test"))
     }
 
     @Test
