@@ -38,7 +38,10 @@ class MethodInfo(
     var fnType: MezzeType?,
     var typeArgs: List<MezzeType>,
     val candidates: List<TypingContext.InherentMethodInfo>?,
-)
+) {
+    /** The field's type, where nothing ever chose the receiver's type and the call reads a field of it instead. */
+    var field: MezzeType? = null
+}
 
 class DMethod(
     val recv: D, val recvLoc: Loc, val arg: D, val member: String, val memberLoc: Loc, val accessLoc: Loc,

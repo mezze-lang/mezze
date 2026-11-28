@@ -439,6 +439,8 @@ class Resolve(
 
     private fun method(d: DMethod, ctx: MezzeType?): TypedExpr {
         val info = d.info
+        // Nothing chose the receiver's type: the call reads a field of it.
+        info.field?.let { f -> return expr(DCall(DField(d.recv, d.member, d.accessLoc, f), d.arg, false, f, d.loc, d.ty), ctx) }
         val inherent = info.ability == null
         val receiver = expr(d.recv, null)
         val solvedFn = info.fnType?.let(::z)

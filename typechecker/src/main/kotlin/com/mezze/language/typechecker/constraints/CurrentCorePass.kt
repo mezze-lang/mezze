@@ -654,9 +654,7 @@ private fun TypeChecker.undispatchableInherentMethodErrors(
     if (resolved is MezzeType.VarType) {
         TypeCheckError(
             phase = "Constraint Solving",
-            message = "Cannot resolve inherent method '${c.methodName}': the receiver's " +
-                "type could not be determined. Annotate the receiver or call the method " +
-                "on a value of a known type.",
+            message = com.mezze.language.typechecker.printing.Faults.undeterminedReceiver(c.methodName, c.loc).message,
             loc = c.loc,
             code = ErrorCode.T0206_METHOD_NOT_FOUND,
             subjectTypeUnknown = true,

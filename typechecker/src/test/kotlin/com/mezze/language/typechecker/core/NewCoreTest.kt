@@ -1458,4 +1458,31 @@ class NewCoreTest {
         assertTrue(accepted, "a module that writes the impl can call g")
         assertEquals("{ x: 'a, y: 'b } with NumAdd 'b 'a having 'out = Str -> Str", type)
     }
+
+    @Test
+    fun `a method on a name nothing determines reads a field of it`() = same(
+        """
+        let show = { p, q } -> "v = $(p.to_str {})"
+        let raw = { p } -> p.to_str {}
+        """
+    )
+
+    @Test
+    fun `a method only one impl could be for, on a receiver nothing determines, is refused`() {
+        val code = "use std::collections::seq::{ map }\nlet mapper = { ys } -> ys.map { f = { x } -> x }\n"
+        assertNull(fallback(code), "the new core decides the module")
+        val e = refusal(code)
+        assertEquals("T0206_METHOD_NOT_FOUND", e?.code?.name)
+        assertEquals("Cannot resolve inherent method 'map': the receiver's type could not be determined. " +
+            "Annotate the receiver or call the method on a value of a known type.", e?.message)
+    }
+
+    @Test
+    fun `an inherent method on a function is refused`() {
+        // The current core accepts `x0.to_str {}` and types it as a free variable: a function has no `to_str`.
+        val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")
+        assertEquals("T0201_TYPE_MISMATCH", e?.code?.name)
+        assertTrue(e!!.message!!.startsWith("No inherent method 'to_str' for type '{ p: 'a, q: 'b } -> 'a'"), e.message)
+    }
+
 }

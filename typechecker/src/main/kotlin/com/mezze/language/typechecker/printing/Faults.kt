@@ -317,6 +317,14 @@ internal object Faults {
     )
 
     /** `recv.m {}` where [method] is an inherent method of other types only. */
+    /** An inherent method called on a receiver whose type nothing determined: no impl can be chosen. */
+    fun undeterminedReceiver(method: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Cannot resolve inherent method '$method': the receiver's type could not be determined. " +
+            "Annotate the receiver or call the method on a value of a known type.",
+        loc,
+        code = ErrorCode.T0206_METHOD_NOT_FOUND,
+    )
+
     fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
         "No inherent method '$method' for type '$receiver'. It exists for: ${targets.distinct().joinToString(", ")}.",
         loc,

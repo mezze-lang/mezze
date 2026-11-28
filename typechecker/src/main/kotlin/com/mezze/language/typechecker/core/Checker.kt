@@ -478,6 +478,7 @@ class Checker(internal val input: CoreInput) {
         abilities.annotated = null
         abilities.writtenHere = null
         s.level--
+        unpinnedReceivers()
         for (t in members) {
             if (!t.decl.isSimpleBinding) {
                 // Neither the record nor a name bound out of it is generalised.
@@ -496,6 +497,7 @@ class Checker(internal val input: CoreInput) {
     /** A group whose typing a fault ended: what it left half-done is dropped, and each of its bindings stands for a value of any type. */
     internal fun abandon(group: List<ParsedDecl>) {
         ambient = null; tail = false; inResult = true; performing = null
+        unpinned.clear()
         abilities.givens = emptyList(); abilities.strict = false; abilities.annotated = null; abilities.writtenHere = null
         for (d in group) if (d is ParsedLetDecl) for (n in if (d.isSimpleBinding) listOf(d.variableName) else d.pattern.extractBindings() + Top.key(d)) tops[n]?.let { t ->
             if (!t.done) { if (!t.annotated || !t.typed) t.type = s.fresh(); t.scheme = t.type; t.done = true }
@@ -1158,7 +1160,8 @@ class Checker(internal val input: CoreInput) {
         ambient = mine
         tail = true
         val since = useCount
-        val body = try { infer(e.body, env.with(scope), exp?.returnType) } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        if (exp != null) shaped += mine
+        val body = try { infer(e.body, env.with(scope), exp?.returnType).also { if (exp == null) unpinnedParams(mine, scope.keys) } } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
         // What a lambda performs is the enclosing function's to know only once the lambda is called, if it is.
         if (mine.tail != null || mine.names.isNotEmpty() || mine.instances.isNotEmpty() || mine.polymorphic) outer?.polymorphic = true
         // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
@@ -1502,7 +1505,7 @@ class Checker(internal val input: CoreInput) {
                 if (able.isEmpty()) {
                     // A record has no methods: what is called is a field, and one it does not have is the program's fault.
                     if (known is RecordType && known.rowVar == null) throw TypeError("record-fields", "no field '$m' in the receiver").worded { Faults.fieldNotFound(ma, known.fields.keys, false) }
-                    if (known is FunctionType || known is VarType) throw Unsupported("an inherent method no impl of which is for the receiver's type")
+                    if (known is VarType) throw Unsupported("an inherent method no impl of which is for the receiver's type")
                     throw TypeError("no-method", "no impl of '$m' for the receiver's type").worded {
                         Faults.noInherentMethod(m, com.mezze.language.typechecker.util.receiverTypeName(known) ?: com.mezze.language.ast.prettyPrintType(known),
                             inherent.map { it.targetTypeName }, e.loc)
@@ -1627,6 +1630,7 @@ class Checker(internal val input: CoreInput) {
         val receiver = s.prune(recv.ty) as VarType
         s.watch(receiver, object : Waiter {
             override fun retry() {
+                if (info.field != null) return
                 val known = s.resolve(s.prune(receiver))
                 val picked = pickByReceiverHash(known, candidates, { it.targetType }) { it.targetTypeHash }
                     ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> candidates.filter { it.targetTypeName == n }.singleOrNull() }
@@ -1637,8 +1641,76 @@ class Checker(internal val input: CoreInput) {
                 info.implHash = picked.implContentHash
             }
         })
-        pendingMethods += info
-        return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also { it.open = true }
+        return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also {
+            it.open = true
+            unpinned += Unpinned(it, ma.receiver, e.loc, ambient)
+        }
+    }
+
+    /** A call waiting on its receiver's type to choose among inherent methods. */
+    private class Unpinned(val call: DMethod, val receiver: ParsedExpr, val loc: Loc, val ambient: Ambient?)
+
+    private val unpinned = ArrayList<Unpinned>()
+
+    /** The method of [u], one only a single impl could be for. */
+    private fun onlyOne(u: Unpinned): Boolean = u.call.info.candidates.orEmpty().count { c ->
+        ((c.methodType as? FunctionType)?.paramType as? RecordType)?.fields?.get(Keywords.IT)?.isGround == true
+    } == 1
+
+    /**
+     * A free-standing lambda's calls on a parameter of its own that nothing in its body determined, a method only one
+     * impl could be for aside: each reads a field of the parameter, a function that performs what its row will say.
+     */
+    private fun unpinnedParams(mine: Ambient, params: Set<String>) {
+        if (unpinned.isEmpty()) return
+        val it = unpinned.iterator()
+        while (it.hasNext()) {
+            val u = it.next()
+            if (u.ambient !== mine) continue
+            val d = u.call
+            if (d.info.implHash != null) { it.remove(); continue }
+            val r = s.prune(d.recv.ty)
+            if (!s.isUnbound(r) || root(u.receiver) !in params || onlyOne(u)) continue
+            it.remove()
+            val fn = d.info.fnType as FunctionType
+            val row = EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))
+            val field = FunctionType(fn.paramType, fn.returnType, row)
+            d.info.field = field
+            s.unify(r, RecordType(mapOf(d.member to field as MezzeType), s.readRow(r)))
+            include(row)
+        }
+    }
+
+    /**
+     * The calls of this binding whose receiver nothing determined, where no function's parameter is the receiver:
+     * the impl to call is one no value ever names, the program's fault.
+     */
+    private fun unpinnedReceivers() {
+        if (unpinned.isEmpty()) return
+        val it = unpinned.iterator()
+        while (it.hasNext()) {
+            val u = it.next()
+            val d = u.call
+            if (d.info.implHash != null) { it.remove(); continue }
+            val r = s.prune(d.recv.ty)
+            if (!s.isUnbound(r) || !s.mentionsDeeper(r)) continue
+            it.remove()
+            if (root(u.receiver) != null && !onlyOne(u) && u.ambient != null && !passed(u)) throw Unsupported("a method on a name nothing determines, outside the function that has it")
+            throw TypeError("no-method", "a receiver nothing determines").worded { Faults.undeterminedReceiver(d.member, u.loc) }
+        }
+    }
+
+    /** Whether [u]'s function was handed to something that says its shape, which would have chosen the receiver's type if anything did. */
+    private fun passed(u: Unpinned): Boolean = u.ambient in shaped
+
+    /** The ambients of lambdas typed against a shape they were given. */
+    private val shaped = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Ambient, Boolean>())
+
+    /** The name [e] reads, itself or a field of it. */
+    private fun root(e: ParsedExpr): String? = when (e) {
+        is ParsedIdentifier -> e.localName.takeIf { e.qualifier == null }
+        is ParsedMemberAccess -> root(e.receiver)
+        else -> null
     }
 
     /** An inherent method the current core's generator could not yet choose the impl of, though by now the receiver's type says which: written as its solver's choice. */
@@ -1660,8 +1732,6 @@ class Checker(internal val input: CoreInput) {
         s.drain()
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also { it.open = true }
     }
-
-    private val pendingMethods = ArrayList<MethodInfo>()
 
     private fun member(e: ParsedMemberAccess, env: Env): D {
         val r = e.receiver
@@ -2171,6 +2241,7 @@ class Checker(internal val input: CoreInput) {
                     // What the function's body asks of variables that are not its own stays the enclosing function's to answer; its type says it all the same.
                     var asked: List<FunctionAbilityConstraint> = emptyList()
                     if (ann == null && generalizes(st.value, ty)) {
+                        unpinnedReceivers()
                         // An ability its body asks of its own variables is asked of each use, as a top-level function's is.
                         val constrained = abilities.open.size > opened && abilities.open.any { o -> o.args.any { s.mentionsDeeper(it) } }
                         s.generalize(ty)
