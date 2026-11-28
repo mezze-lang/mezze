@@ -350,6 +350,10 @@ class Checker(internal val input: CoreInput) {
         s.drain()
         diag?.let { it.partial = partial(top); throw Diagnosed }
         abilities.settle(); s.drain()
+        // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
+        abilities.open.removeAll { o ->
+            (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
+        }
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
         for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.

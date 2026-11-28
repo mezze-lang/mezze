@@ -118,7 +118,8 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
                 b as TypedLetDecl
                 at(a.name) {
                     same("let.name", a.name, b.name)
-                    scheme(a.scheme, b.scheme)
+                    expressionScheme = a.name.startsWith(TOP_LEVEL_EXPR)
+                    try { scheme(a.scheme, b.scheme) } finally { expressionScheme = false }
                     typeParams("let.typeParams", a.typeParams, b.typeParams)
                     at("value") { expr(a.value, b.value) }
                 }
@@ -133,6 +134,15 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
             }
         }
     }
+
+    /**
+     * Equivalence (a module's own expression's scheme only): of a constraint over variables nothing determines, the
+     * current core writes no associated types; the new core writes what the function's own scheme says of them.
+     * Nothing imports a module's expression.
+     */
+    private var expressionScheme = false
+
+    private val TOP_LEVEL_EXPR = "__toplevel_expr_"
 
     private fun typeParams(kind: String, a: List<TypeParam>, b: List<TypeParam>) {
         if (a.size != b.size) { differ("$kind.size", a.map { it.name }, b.map { it.name }); return }
@@ -609,7 +619,7 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
             ac.indices.all { i ->
                 val x = ac[i]; val y = bc[i]
                 x.abilityName == y.abilityName && x.abilityHash == y.abilityHash && sameTypes(x.typeArgs, y.typeArgs) &&
-                    sameMap(x.associatedTypeBindings, y.associatedTypeBindings)
+                    (sameMap(x.associatedTypeBindings, y.associatedTypeBindings) || (expressionScheme && x.associatedTypeBindings.isEmpty()))
             } } }
         is MezzeType.EffectRow -> b is MezzeType.EffectRow && a.effects == b.effects && a.effectHashes == b.effectHashes &&
             a.performed == b.performed && a.caughtByAncestor == b.caughtByAncestor &&

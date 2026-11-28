@@ -1359,4 +1359,19 @@ class NewCoreTest {
         // A call's recorded type arguments are a difference of their own, open for every module.
         assertEquals(emptyList(), own.differences.filter { it.kind != "TypedCall.instantiation" }.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
     }
+
+    @Test
+    fun `a use over types nothing ever says anything of asks no value for them`() {
+        same("let add = {x, y} -> x + y\nadd\n")
+        // Which variable the never-run `l + r` answers with is each core's own: the outcome is compared.
+        assertNull(fallback(
+            """
+            use std::effects::parallel::{ LoomParallel, Parallel, reduce }
+            perform LoomParallel in do
+                match reduce {xs = [], f = {l, r} -> l + r} is
+                    Some {val} -> False
+                    None -> True
+            """
+        ))
+    }
 }
