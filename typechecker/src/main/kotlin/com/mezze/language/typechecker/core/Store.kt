@@ -430,7 +430,7 @@ class Store(private val registry: DeclarationRegistry) {
             is TypeApplication -> when (b) {
                 is TypeApplication -> {
                     if (a.constructor == b.constructor && sameIdentity(a.identity, b.identity) && a.args.size == b.args.size) {
-                        for (i in a.args.indices) try { unify(a.args[i], b.args[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.ARG, index = i)) }
+                        for (i in a.args.indices) try { unify(a.args[i], b.args[i]); sameGroups(a.args[i], b.args[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.ARG, index = i)) }
                     } else {
                         val x = expand(a); val y = expand(b)
                         if (x == null && y == null) mismatch(a, b)
@@ -621,7 +621,7 @@ class Store(private val registry: DeclarationRegistry) {
             // Two types made equal stay equal: a wide declaration met again by the same two types has nothing left to do.
             val wide = a.constructors.size >= WIDE
             if (wide && met(a0, b0)) return
-            if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) try { unify(a.typeArgs[i], b.typeArgs[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.VARIANT_ARG, index = i)) }
+            if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) try { unify(a.typeArgs[i], b.typeArgs[i]); sameGroups(a.typeArgs[i], b.typeArgs[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.VARIANT_ARG, index = i)) }
             // One declaration: its constructors are the same, whichever written row each side carries.
             for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.CONSTRUCTOR, k)) } }
             if (wide) unified.getOrPut(a0) { java.util.IdentityHashMap() }[b0] = true
@@ -641,7 +641,7 @@ class Store(private val registry: DeclarationRegistry) {
         val tb = b.rowVar
         val metaA = ta != null && isMeta(ta)
         val metaB = tb != null && isMeta(tb)
-        // Two written groups of constructors: the current core lets the narrower one stand where the wider is asked for, which this core does not do.
+        // A written open group met by another: left to the current core.
         fun differ(): Nothing = throw Unsupported("a group of constructors met by another group")
         // Constructors a closed group does not hold, where the group is one a declaration or a match fixed: the program's fault.
         fun fixed(closed: VariantType): Nothing =
@@ -661,7 +661,66 @@ class Store(private val registry: DeclarationRegistry) {
             }
             metaA -> { if (onlyA != null) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
             metaB -> { if (onlyB != null) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
-            else -> if (onlyA != null || onlyB != null || ta != tb) differ()
+            else -> {
+                if (ta != tb) { if (onlyA != null || onlyB != null) differ(); return }
+                if (onlyA == null && onlyB == null) return
+                // Two closed groups: one within the other meets it, as a value meets the position it is passed to — which
+                // way it may go is checked where the direction is known ([into]). Neither within the other, or a declared
+                // group met by one with tags it does not list: the program's fault.
+                if (onlyA != null && onlyB != null) mismatch(a, b)
+                val (narrow, wide) = if (onlyA == null) a to b else b to a
+                if (!directing && wide.identity == TypeIdentity.Anonymous && (narrow.identity != TypeIdentity.Anonymous || narrow.ascriptionWall)) mismatch(a, b)
+            }
+        }
+    }
+
+    /** Two type arguments: a group of constructors there may not differ from the other by a subset, as the container may be written as well as read. */
+    private fun sameGroups(x0: MezzeType, y0: MezzeType) {
+        val x = prune(x0) as? VariantType ?: return
+        val y = prune(y0) as? VariantType ?: return
+        val vx = variant(x); val vy = variant(y)
+        if (vx.rowVar == null && vy.rowVar == null && vx.constructors.keys != vy.constructors.keys) mismatch(x, y)
+    }
+
+    /**
+     * [value] passed where [demand] is asked: the two made equal, then each group of constructors the value carries held
+     * to the position's — a value may carry fewer tags than the position takes, never more. Through a function's
+     * parameter the direction turns: the function receives what the caller sends it.
+     */
+    fun into(demand: MezzeType, value: MezzeType) {
+        val was = directing
+        directing = true
+        try { unify(demand, value) } finally { directing = was }
+        directed(value, demand, ArrayList(), false, 0)
+    }
+
+    /** Inside [into]: which way a value goes is checked there, so a written group may meet a wider one. */
+    private var directing = false
+
+    private fun directed(value0: MezzeType, demand0: MezzeType, path: ArrayList<MismatchStep>, flipped: Boolean, depth: Int) {
+        if (depth > 12) return
+        val value = prune(value0)
+        val demand = prune(demand0)
+        if (value === demand) return
+        when {
+            value is VariantType && demand is VariantType -> {
+                val v = variant(value); val d = variant(demand)
+                if (d.rowVar != null) return
+                val extra = v.rowVar == null && v.constructors.keys.any { it !in d.constructors }
+                val open = v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified()
+                if (extra || open) throw TypeError("mismatch", "Type mismatch: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
+                    if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
+                    it.path.addAll(path)
+                }
+            }
+            value is RecordType && demand is RecordType -> {
+                val v = record(value); val d = record(demand)
+                for ((k, t) in d.fields) v.fields[k]?.let { path.add(MismatchStep(MismatchStep.Kind.FIELD, k)); directed(it, t, path, flipped, depth + 1); path.removeAt(path.size - 1) }
+            }
+            value is FunctionType && demand is FunctionType -> {
+                path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, depth + 1); path.removeAt(path.size - 1)
+                path.add(MismatchStep(MismatchStep.Kind.RETURN)); directed(value.returnType, demand.returnType, path, flipped, depth + 1); path.removeAt(path.size - 1)
+            }
         }
     }
 

@@ -1320,7 +1320,7 @@ class Checker(internal val input: CoreInput) {
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
                 // A partial application: the fields given are met now; the result asks for the rest, and performs
                 // what the function does when it is called with them — nothing is performed here.
-                for ((k, t) in a.fields) meet(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
+                for ((k, t) in a.fields) meetInto(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
                 // A function that takes extra fields still takes them: the rest is open, for whoever uses the result too.
                 val rest = RecordType(p.fields.filterKeys { it !in a.fields }, rowVar = if (p.rowVar != null) s.freshRow() else null)
                 if (rest.rowVar != null) s.keepOpen(rest)
@@ -1328,12 +1328,12 @@ class Checker(internal val input: CoreInput) {
             } else {
                 uncarried(e, ft, p, a)
                 // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
-                meet(param, fitted(p, a) ?: at) { called(e, fn.ty, arg.ty) }
+                meetInto(param, fitted(p, a) ?: at) { called(e, fn.ty, arg.ty) }
                 include(ft.effects)
                 ret = ft.returnType
             }
         } else {
-            if (ft is FunctionType) { meet(ft.paramType, at) { called(e, fn.ty, arg.ty) }; include(ft.effects); ret = ft.returnType }
+            if (ft is FunctionType) { meetInto(ft.paramType, at) { called(e, fn.ty, arg.ty) }; include(ft.effects); ret = ft.returnType }
             else {
                 // A function not known yet performs what its row will say: a row of its own.
                 ret = s.fresh()

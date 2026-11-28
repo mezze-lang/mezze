@@ -220,6 +220,12 @@ internal class Diagnosis(private val c: Checker) {
         try { s.unify(a, b) } catch (x: TypeError) { val then = then(a, b, site); s.rollback(mark, woken); mismatch(a, b, site, x, then) }
     }
 
+    fun into(demand: MezzeType, value: MezzeType, site: Site) {
+        val mark = s.mark()
+        val woken = s.wokenCount
+        try { s.into(demand, value) } catch (x: TypeError) { val then = then(demand, value, site); s.rollback(mark, woken); mismatch(demand, value, site, x, then) }
+    }
+
     /** The two types a diagnostic shows, as the unifier had them when it gave up: taken before what it bound is undone. */
     fun then(a: MezzeType, b: MezzeType, site: Site): Pair<MezzeType, MezzeType> =
         shown(site.left ?: if (site.flip) b else a) to shown(site.right ?: if (site.flip) a else b)
@@ -656,6 +662,12 @@ internal fun Checker.annotated(d: ParsedLetDecl, inferred: MezzeType, written: M
 internal inline fun Checker.meet(a: MezzeType, b: MezzeType, site: () -> Site) {
     val d = diag
     if (d == null) s.unify(a, b) else d.unify(a, b, site())
+}
+
+/** [value] passed where [demand] is asked, as [Store.into] does; a diagnosis notes where and why, should it not fit. */
+internal inline fun Checker.meetInto(demand: MezzeType, value: MezzeType, site: () -> Site) {
+    val d = diag
+    if (d == null) s.into(demand, value) else d.into(demand, value, site())
 }
 
 /** [body] run; a diagnosis takes back what it bound should it fail, and notes [a] against [b] at [site]. */

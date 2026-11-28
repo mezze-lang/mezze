@@ -648,16 +648,20 @@ class NewCoreTest {
     }
 
     @Test
+    fun `a written group of constructors goes where a wider one is asked, never the other way`() {
+        val wide = "pub let f = { c: | Red, Pink | } -> 1\n"
+        assertNull(fallback(wide + "pub let u = { c: | Red | } -> f { c = c }"), "a narrower group into a wider parameter")
+        assertNull(refusal(wide + "pub let u = { c: | Red | } -> f { c = c }"))
+        val back = refusal("pub let g = { c: | Red | } -> 1\npub let u = { c: | Red, Pink | } -> g { c = c }")
+        assertEquals("T0201", back?.code?.toString()?.take(5), "a wider group into a narrower parameter: ${back?.message}")
+        // Through a callback the direction turns: one taking `| Red |` cannot stand where one taking `| Red, Pink |` is asked.
+        val cb = refusal("pub let h = { k: { c: | Red, Pink | } -> Int } -> 1\npub let u = h { k = { c: | Red | } -> 2 }")
+        assertEquals("T0201", cb?.code?.toString()?.take(5), "a callback taking fewer tags: ${cb?.message}")
+        assertNull(refusal("pub let h = { k: { c: | Red | } -> Int } -> 1\npub let u = h { k = { c: | Red, Pink | } -> 2 }"))
+    }
+
+    @Test
     fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
-        assertEquals(
-            "a group of constructors met by another group",
-            fallback(
-                """
-                pub let f = { c: | Red, Pink | } -> 1
-                pub let u = { c: | Red | } -> f { c = c }
-                """,
-            ),
-        )
         assertEquals(
             "an impl operation that names a receiver its ability leaves unsaid",
             fallback(
