@@ -510,7 +510,7 @@ public final class BytecodeCompiler {
      * doesn't validate that.
      */
     public boolean supports(FunctionIR given) {
-        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given);
+        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given, language == null ? null : language::lookupFunctionIR);
         // Captures are laid out at the head of the argument list — see
         // MezzeFunctionRootNode's convention: args[0..captureCount-1] are
         // closure values, args[captureCount..] are user parameters. We
@@ -1308,7 +1308,7 @@ public final class BytecodeCompiler {
      * nested pre-compiles a compile performs on its own thread.
      */
     public synchronized RootNode compile(FunctionIR given) {
-        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given);
+        final FunctionIR ir = com.mezze.interpreter.runtime.NativeContractRewrite.apply(given, language == null ? null : language::lookupFunctionIR);
         // Per-function scope: clear local lambda tracking so entries from
         // a previous compile() don't pollute this function's slot namespace.
         localLambdas.clear();

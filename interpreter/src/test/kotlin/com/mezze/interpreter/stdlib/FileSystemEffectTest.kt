@@ -618,6 +618,30 @@ class FileSystemEffectTest {
     }
 
     @Test
+    fun `LocalFileSystem create_directory, move_file, list and delete on a real disk`(@TempDir tmp: Path) {
+        val dir = tmp.resolve("d").toString()
+        val code = """
+            use std::effects::filesystem::{ FileSystem, LocalFileSystem, WriteMode }
+            use std::collections::bytes
+            use std::collections::seq
+            use std::str
+            perform LocalFileSystem in do
+              FileSystem.create_directory { path = "$dir" }
+              FileSystem.write_bytes { path = "$dir/a", bytes = bytes::from_str { s = "A" }, mode = CreateOrTruncate }
+              FileSystem.move_file { src = "$dir/a", dest = "$dir/b", replace_existing = False, require_atomic = False }
+              let names = match FileSystem.list { path = "$dir" } is
+                Ok { val = xs } -> str::join { strings = seq::sort { xs = xs }, separator = "," }
+                Err { error } -> "list-err"
+              FileSystem.delete { path = "$dir/b" }
+              let after = match FileSystem.list { path = "$dir" } is
+                Ok { val = xs } -> seq::size { xs = xs }
+                Err { error } -> 0 - 1
+              "${'$'}(names)|${'$'}(after.to_str {})"
+        """.trimIndent()
+        assertEquals("b|0", eval(code))
+    }
+
+    @Test
     fun `LocalFileSystem copy_file uses kernel path`(@TempDir tmp: Path) {
         val src = tmp.resolve("src").toString()
         val dst = tmp.resolve("dst").toString()

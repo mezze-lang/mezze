@@ -265,7 +265,9 @@ val testTiming by tasks.registering(Test::class) {
 // ran; `nativeContractVerify` then fails on any broken contract, and on any
 // change to the natives the stdlib uses that no test calls: the checked-in list
 // `native-uncalled.txt` may only shrink, and must be shrunk when a test starts
-// calling one.
+// calling one. `native-replaced.txt` lists, the same way, the natives tests reach
+// only through a chain the build fused (`seq::sum` is one loop): their answers
+// were checked, their handlers never ran.
 val nativeContractDir = layout.buildDirectory.dir("native-contract")
 
 val nativeContract by tasks.registering(Test::class) {
@@ -301,17 +303,36 @@ val nativeContractVerify by tasks.registering {
         val violations = files.filter { it.name.startsWith("violations-") }.flatMap { it.readLines() }.filter { it.isNotBlank() }.toSortedSet()
         val called = files.filter { it.name.startsWith("called-") }.flatMap { it.readLines() }.toSet()
         if (called.isEmpty()) throw GradleException("native contract: no record of any native called under ${dir}: run :interpreter:nativeContract")
+        // What a fused chain stood for: the build replaced the call, the handler never ran.
+        val replacedAny = files.filter { it.name.startsWith("replaced-") }.flatMap { it.readLines() }.filter { it.isNotBlank() }.toSet()
         val used = sortedSetOf<String>()
         val native = Regex("__native_[a-z0-9_]+")
+        // A native NAMED in a comment is not used: read each line up to a `#` outside a string.
+        fun code(line: String): String {
+            var inString = false
+            var i = 0
+            while (i < line.length) {
+                val c = line[i]
+                if (inString && c == '\\') i++
+                else if (c == '"') inString = !inString
+                else if (c == '#' && !inString) return line.substring(0, i)
+                i++
+            }
+            return line
+        }
         rootProject.projectDir.resolve("stdlib").walkTopDown().filter { it.isFile && it.extension == "mz" }
-            .forEach { f -> native.findAll(f.readText()).forEach { used += it.value } }
-        val uncalled = used - called
-        val baselineFile = project.file("native-uncalled.txt")
-        val listed = if (baselineFile.exists()) baselineFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") } else emptyList()
-        // `name ?`: called or not depending on how a concurrent test interleaves — neither way is a change.
-        val either = listed.filter { it.endsWith("?") }.map { it.removeSuffix("?").trim() }.toSet()
-        val baseline = listed.filterNot { it.endsWith("?") }.toSet() + either
+            .forEach { f -> f.readLines().forEach { l -> native.findAll(code(l)).forEach { used += it.value } } }
+        val replaced = (used intersect replacedAny) - called
+        val uncalled = used - called - replaced
+        fun baselineOf(name: String): Pair<Set<String>, Set<String>> {
+            val f = project.file(name)
+            val listed = if (f.exists()) f.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") } else emptyList()
+            // `name ?`: in the list or not depending on how a concurrent test interleaves — neither way is a change.
+            val either = listed.filter { it.endsWith("?") }.map { it.removeSuffix("?").trim() }.toSet()
+            return (listed.filterNot { it.endsWith("?") }.toSet() + either) to either
+        }
         project.layout.buildDirectory.file("native-contract-uncalled.txt").get().asFile.writeText(uncalled.joinToString("\n", postfix = "\n"))
+        project.layout.buildDirectory.file("native-contract-replaced.txt").get().asFile.writeText(replaced.joinToString("\n", postfix = "\n"))
         val knownFile = project.file("native-contract-known.txt")
         val known = if (knownFile.exists()) knownFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.split(Regex("\\s+"))[0] }.toSet() else emptySet()
         val broken = violations.map { it.substringBefore('\t') }.toSet()
@@ -320,11 +341,17 @@ val nativeContractVerify by tasks.registering {
         if (unknown.isNotEmpty()) problems += "${unknown.size} native answer(s) outside the declared type:\n  " + unknown.joinToString("\n  ")
         val mended = known - broken
         if (mended.isNotEmpty()) problems += "${mended.size} native(s) in native-contract-known.txt no longer break their contract — remove them:\n  " + mended.sorted().joinToString("\n  ")
-        val fresh = uncalled - baseline
-        if (fresh.isNotEmpty()) problems += "${fresh.size} native(s) the stdlib uses that no test calls — add a test:\n  " + fresh.sorted().joinToString("\n  ")
-        val now = baseline.filter { it !in uncalled && it !in either }
-        if (now.isNotEmpty()) problems += "${now.size} native(s) in native-uncalled.txt now called or no longer used — remove them:\n  " + now.sorted().joinToString("\n  ")
-        println("native contract: ${used.size} natives used by the stdlib, ${used.size - uncalled.size} called, ${uncalled.size} uncalled, ${violations.size} violation(s)")
+        for ((file, actual, what) in listOf(
+            Triple("native-uncalled.txt", uncalled, "the stdlib uses that no test calls"),
+            Triple("native-replaced.txt", replaced, "whose every tested call the build fused away"),
+        )) {
+            val (baseline, either) = baselineOf(file)
+            val fresh = actual - baseline
+            if (fresh.isNotEmpty()) problems += "${fresh.size} native(s) $what — add a test that runs the handler:\n  " + fresh.sorted().joinToString("\n  ")
+            val now = baseline.filter { it !in actual && it !in either }
+            if (now.isNotEmpty()) problems += "${now.size} native(s) in $file no longer so — remove them:\n  " + now.sorted().joinToString("\n  ")
+        }
+        println("native contract: ${used.size} natives used by the stdlib, ${used.size - uncalled.size - replaced.size} called, ${replaced.size} only through fused chains, ${uncalled.size} uncalled, ${violations.size} violation(s)")
         if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
     }
 }

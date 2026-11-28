@@ -1,0 +1,25 @@
+# Natives the stdlib uses that tests reach only through a chain the build fused (:interpreter:nativeContract
+# records them): `seq::sum { xs }` runs as one fused loop, so its answer is held to the call's type but the
+# native's own handler never runs. Kept the same way as native-uncalled.txt: it may only shrink.
+__native_deque_drop
+__native_deque_take
+__native_iter_drop_while
+__native_iter_range_step
+__native_list_count
+__native_list_drop_while
+__native_list_for_each
+__native_list_last
+__native_list_none
+__native_list_product
+__native_list_product_float
+__native_list_sum_float
+__native_list_take_while
+__native_seq_all
+__native_seq_first
+__native_seq_last
+__native_seq_none
+__native_seq_product
+__native_seq_product_float
+__native_seq_sum
+__native_seq_sum_float
+__native_seq_to_list

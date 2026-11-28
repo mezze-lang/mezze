@@ -55,6 +55,8 @@ public final class NativeContract {
 
     private static final Set<String> CALLED = ConcurrentHashMap.newKeySet();
     private static final Set<String> VIOLATIONS = ConcurrentHashMap.newKeySet();
+    /** Natives a fused chain stands for: the build replaced their calls, so their handlers did not run. */
+    private static final Set<String> REPLACED = ConcurrentHashMap.newKeySet();
     private static final List<PrintType> SHAPES = new CopyOnWriteArrayList<>();
     private static final Map<PrintType, Integer> SHAPE_IDS = new ConcurrentHashMap<>();
     /** Natives whose broken contract is known and written down ({@code -Dmezze.nativeContract.known}): recorded, not thrown. */
@@ -112,12 +114,37 @@ public final class NativeContract {
         return value;
     }
 
+    /**
+     * {@code __native_contract_fused { value, name, shape, site, replaced }}: a chain the build fused
+     * ({@link NativeContractRewrite}). Its answer is held to the type of the call it replaced
+     * (native [name], when that call was one); the natives in [replaced] — comma-separated — are
+     * recorded as REPLACED, not called: their work was done, their handlers never ran.
+     */
+    @TruffleBoundary
+    public static Object checkFused(MezzeRecord args) {
+        Object value = args.getField("value");
+        String name = (String) args.getField("name");
+        long id = (Long) args.getField("shape");
+        for (String n : ((String) args.getField("replaced")).split(",")) if (!n.isEmpty()) REPLACED.add(n);
+        if (id < 0 || value instanceof MezzeSuspend) return value;
+        String why = mismatch(value, SHAPES.get((int) id), Map.of(), 0);
+        if (why != null) {
+            String site = (String) args.getField("site");
+            VIOLATIONS.add(name + "\t" + site + " (fused)\t" + SHAPES.get((int) id) + "\t" + why);
+            if (FAIL && !KNOWN.contains(name)) throw new Violation("the fused chain for native '" + name + "' in " + site + " answered outside its declared type: " + why + " (declared " + SHAPES.get((int) id) + ")");
+        }
+        return value;
+    }
+
     /** [name]'s handler ran: a route that never passes {@code __native_contract} (an interpreted body, a bridge) still counts it as called. */
     @TruffleBoundary
     public static void ran(String name) { CALLED.add(name); }
 
     /** The natives called so far in this JVM. */
     public static Set<String> called() { return Set.copyOf(CALLED); }
+
+    /** The natives fused chains stood for so far in this JVM. */
+    public static Set<String> replaced() { return Set.copyOf(REPLACED); }
 
     /** The contracts broken so far in this JVM, one line each. */
     public static Set<String> violations() { return Set.copyOf(VIOLATIONS); }
@@ -127,6 +154,7 @@ public final class NativeContract {
             Files.createDirectories(dir);
             String id = ProcessHandle.current().pid() + "-" + System.nanoTime();
             Files.write(dir.resolve("called-" + id + ".txt"), new ArrayList<>(CALLED));
+            Files.write(dir.resolve("replaced-" + id + ".txt"), new ArrayList<>(REPLACED));
             if (!VIOLATIONS.isEmpty()) Files.write(dir.resolve("violations-" + id + ".txt"), new ArrayList<>(VIOLATIONS));
         } catch (IOException e) {
             System.err.println("[mezze] native contract: could not write under " + dir + ": " + e);
