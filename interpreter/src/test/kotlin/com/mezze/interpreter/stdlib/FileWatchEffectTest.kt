@@ -163,8 +163,8 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem watching a missing directory reports NotFound`() {
         val code = """
-            use std::effects::filesystem::{ FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
-            perform MemoryFileSystem in perform MemoryFileWatch in
+            use std::effects::filesystem::{ FileWatch, MemoryFileWatch }
+            perform MemoryFileWatch in
               match FileWatch.watch { path = "/nope", recursive = False } is
                 Ok { ... } -> "unexpectedly-ok"
                 Err { error = FsNotFound { ... } } -> "not-found"

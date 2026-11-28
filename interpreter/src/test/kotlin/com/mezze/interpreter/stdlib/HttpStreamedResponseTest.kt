@@ -123,15 +123,14 @@ class HttpStreamedResponseTest {
               fallback = not_found,
             }
             let go: {} -> Str <*> = {} ->
-              perform MemoryFileSystem in
-                perform HelidonHttpServerWith { config = listen_on_any_port } in
-                  perform SimpleHttpClient in do
-                    let h = match HttpServer.serve { handler = app } is
-                      Ok { val = hh } -> hh
-                      Err { ... } -> { stop = {} -> {}, port = 0 - 1 }
-                    let body = fetch { url = ${url("/stream")} }
-                    h.stop {}
-                    body
+              perform HelidonHttpServerWith { config = listen_on_any_port } in
+                perform SimpleHttpClient in do
+                  let h = match HttpServer.serve { handler = app } is
+                    Ok { val = hh } -> hh
+                    Err { ... } -> { stop = {} -> {}, port = 0 - 1 }
+                  let body = fetch { url = ${url("/stream")} }
+                  h.stop {}
+                  body
             go {}
             """.trimIndent(),
         )

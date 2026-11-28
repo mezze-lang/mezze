@@ -38,7 +38,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p = Async.spawn {f = {} -> 5 + 10}
                 let result = match await {p = p} is
                     Ok { val } -> val
@@ -54,7 +54,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p = Async.spawn {f = {} -> 42}
                 let result = match await {p = p} is
                     Ok { val } -> val
@@ -70,7 +70,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p1 = Async.spawn {f = {} -> 10}
                 let p2 = Async.spawn {f = {} -> 20}
                 let p3 = Async.spawn {f = {} -> 30}
@@ -102,7 +102,7 @@ class OSThreadConcurrencyTest {
             let double = {x} -> x * 2
 
             let test = {} ->
-                perform SystemTime in perform OSThreadAsync in do
+                perform OSThreadAsync in do
                     let p = Async.spawn {f = {} -> double {x = 100}}
                     let result = match await {p = p} is
                         Ok { val } -> val
@@ -120,7 +120,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p = Async.spawn {f = {} -> do
                     let a = 5
                     let b = 7
@@ -141,9 +141,9 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let outer = Async.spawn {f = {} ->
-                    perform SystemTime in perform OSThreadAsync in do
+                    perform OSThreadAsync in do
                         let inner = Async.spawn {f = {} -> 42}
                         let inner_result = match await {p = inner} is
                             Ok { val } -> val
@@ -164,7 +164,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p1 = Async.spawn {f = {} -> 5 * 2}
                 let p2 = Async.spawn {f = {} -> 10 + 3}
                 let p3 = Async.spawn {f = {} -> 7 * 3}
@@ -194,7 +194,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let stage1 = Async.spawn {f = {} -> 10}
                 let result1 = match await {p = stage1} is
                     Ok { val } -> val
@@ -223,7 +223,7 @@ class OSThreadConcurrencyTest {
             let spawn_workers: {remaining: Int, acc: Int} -> Int <*> = {remaining, acc} ->
                 if remaining <= 0
                 then acc
-                else perform SystemTime in perform OSThreadAsync in do
+                else perform OSThreadAsync in do
                     let p = Async.spawn {f = {} -> remaining * 2}
                     let result = match await {p = p} is
                         Ok { val } -> val
@@ -248,7 +248,7 @@ class OSThreadConcurrencyTest {
             let recursive_spawn: {n: Int} -> Int <*> = {n} ->
                 if n <= 0
                 then 0
-                else perform SystemTime in perform OSThreadAsync in do
+                else perform OSThreadAsync in do
                     let p = Async.spawn {f = {} -> recursive_spawn {n = n - 1}}
                     let result = match await {p = p} is
                         Ok { val } -> val
@@ -269,7 +269,7 @@ class OSThreadConcurrencyTest {
             let parallel_sum: {n: Int, acc: Int} -> Int <*> = {n, acc} ->
                 if n <= 0
                 then acc
-                else perform SystemTime in perform OSThreadAsync in do
+                else perform OSThreadAsync in do
                     let p = Async.spawn {f = {} -> n}
                     let result = match await {p = p} is
                         Ok { val } -> val
@@ -292,7 +292,7 @@ class OSThreadConcurrencyTest {
             $setupCode
 
             let test = {} ->
-                perform SystemTime in perform OSThreadAsync in do
+                perform OSThreadAsync in do
                     let a = 10
                     let b = 20
 
@@ -322,7 +322,7 @@ class OSThreadConcurrencyTest {
             let makeAdder = {x} -> {y} -> x + y
 
             let test = {} ->
-                perform SystemTime in perform OSThreadAsync in do
+                perform OSThreadAsync in do
                     let add10 = makeAdder {x = 10}
 
                     let p1 = Async.spawn {f = {} -> add10 {y = 5}}
@@ -350,7 +350,7 @@ class OSThreadConcurrencyTest {
 
             let conditional: {use_async: Bool} -> Int <*> = {use_async} ->
                 if use_async
-                then perform SystemTime in perform OSThreadAsync in do
+                then perform OSThreadAsync in do
                     let p = Async.spawn {f = {} -> 100}
                     let result = match await {p = p} is
                         Ok { val } -> val
@@ -373,7 +373,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p1 = Async.spawn {f = {} -> 1}
                 let p2 = Async.spawn {f = {} -> 2}
                 let p3 = Async.spawn {f = {} -> 3}
@@ -396,7 +396,7 @@ class OSThreadConcurrencyTest {
                     [] -> 0
                     [h, ...t] -> h + sum {xs = t}
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p1 = Async.spawn {f = {} -> 10}
                 let p2 = Async.spawn {f = {} -> 20}
                 let p3 = Async.spawn {f = {} -> 30}
@@ -425,7 +425,7 @@ class OSThreadConcurrencyTest {
         val code = """
             $setupCode
 
-            perform SystemTime in perform OSThreadAsync in do
+            perform OSThreadAsync in do
                 let p = Async.spawn {f = {} -> 42}
                 match await {p = p} is
                     Ok { val } -> val
