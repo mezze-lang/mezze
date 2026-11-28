@@ -1908,8 +1908,20 @@ class Checker(internal val input: CoreInput) {
         if (fields.isEmpty()) return RecordType(fields)
         val a = com.mezze.language.ast.adoptRecordAlias(RecordType(seen), closedRecordAliases)
         if (a.identity == com.mezze.language.ast.TypeIdentity.Anonymous) return RecordType(fields)
-        if (a.typeArgs.isNotEmpty()) throw Unsupported("a record literal that adopts a generic alias")
+        // A generic alias's arguments are what the literal's fields are where the alias writes its variables.
+        if (a.typeArgs.isNotEmpty()) return RecordType(fields, null, a.identity, genericArgs(a, fields) ?: throw Unsupported("a record literal that adopts a generic alias"))
         return RecordType(fields, null, a.identity)
+    }
+
+    /** The arguments of [a]'s generic alias, read off the live [fields] at the fields the alias writes as a bare variable. */
+    private fun genericArgs(a: RecordType, fields: Map<String, MezzeType>): List<MezzeType>? {
+        val hash = (a.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash ?: return null
+        val decl = closedRecordAliases.firstOrNull { it.second == hash }?.let { registry.typeDeclarations[it.first] } ?: return null
+        val def = decl.definition as? ParsedRecordDef ?: return null
+        return decl.typeParams.map { p ->
+            val field = def.fields.firstOrNull { f -> (f.type as? ParsedNamedType)?.name?.removePrefix("'") == p.removePrefix("'") } ?: return null
+            fields[field.name] ?: return null
+        }
     }
 
     private fun variant(e: ParsedVariantConstruct, env: Env): D {

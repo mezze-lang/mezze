@@ -1571,4 +1571,14 @@ class NewCoreTest {
         """
     )
 
+
+    @Test
+    fun `a record literal that adopts a generic alias`() = same(
+        """
+        type Box 'a = { v: 'a }
+        let one = {} -> { v = 1 }
+        let named = {} -> { v = "x" }
+        """
+    )
+
 }

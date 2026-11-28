@@ -599,7 +599,10 @@ class TreeDiff(private val norm: (MezzeType) -> MezzeType = { it }, private val 
         MezzeType.FracType, MezzeType.CharType, MezzeType.BytesType -> a === b
         is MezzeType.VarType -> b is MezzeType.VarType && sameVar(a.variable, b.variable)
         is MezzeType.RecordType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) else b is MezzeType.RecordType && sameRecordIdentity(a.identity, b.identity) &&
-            sameMap(a.fields, b.fields) && (if (source || inGroup > 0) sameSourceRow(a.rowVar, b.rowVar, true) else sameRow(a.rowVar, b.rowVar)) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs))
+            sameMap(a.fields, b.fields) && (if (source || inGroup > 0) sameSourceRow(a.rowVar, b.rowVar, true) else sameRow(a.rowVar, b.rowVar)) && (a.identity != b.identity || sameTypes(a.typeArgs, b.typeArgs) ||
+            // Equivalence: a record literal that adopts a generic alias. The current core's record names the alias and no arguments;
+            // the new core's names the arguments its fields give, which the fields already say.
+            (a.typeArgs.isEmpty() && a.identity is TypeIdentity.Declared))
         is MezzeType.VariantType -> if (b is MezzeType.TypeApplication) sameDeclared(b, a.identity, a.typeArgs) || walledBuiltin(a, b)
             else if (built && b is MezzeType.VariantType && a.identity == TypeIdentity.Anonymous && b.identity == TypeIdentity.Anonymous) sameBuiltGroup(a, b)
             else b is MezzeType.VariantType && sameIdentity(a.identity, b.identity) &&
