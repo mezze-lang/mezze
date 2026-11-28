@@ -148,8 +148,9 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     for (h in e.handlers) added += performerAdded[h.performer.localName].orEmpty()
     // A handler for an effect nothing in the body performs never fires: when the body performs nothing at all that is
     // a fault, beside handlers that do fire a warning. Asked only of a body whose row no call left open while it was
-    // typed: what a callback performs is not known there until the call is.
-    if (bodyFn == null && e.body !is ParsedPerform && inner.tail == null && !inner.polymorphic && !com.mezze.language.typechecker.types.bodyContainsNativeCall(e.body)) {
+    // typed: what a callback performs is not known there until the call is. A nested `perform` is no exception: what it
+    // leaves is known. Nor asked of a body using a declaration found at fault: that fault is the one to report.
+    if (bodyFn == null && inner.tail == null && !inner.polymorphic && !com.mezze.language.typechecker.types.bodyContainsNativeCall(e.body) && !usesFaulted(e.body)) {
         val performs = inner.names + inner.instances.keys
         for (h in e.handlers) {
             val effect = toEffect.getValue(h.performer.localName)

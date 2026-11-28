@@ -707,9 +707,9 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
-    /** One effect in two rows: its associated types are the same types. */
+    /** One effect in two rows: its associated types are the same types, whether a row spells a name `'error` (as an annotation does) or `error`. */
     fun unifyInstances(x: EffectInstance, y: EffectInstance) {
-        for ((k, v) in x.associatedTypes) y.associatedTypes[k]?.let {
+        for ((k, v) in x.associatedTypes) (y.associatedTypes[k] ?: y.associatedTypes[if (k.startsWith("'")) k.substring(1) else "'$k"])?.let {
             try { unify(v, it) } catch (e: TypeError) { if (explaining) e.path.addAll(0, listOf(MismatchStep(MismatchStep.Kind.ASSOCIATED, x.name), MismatchStep(MismatchStep.Kind.ASSOCIATED, k))); throw e }
         }
     }

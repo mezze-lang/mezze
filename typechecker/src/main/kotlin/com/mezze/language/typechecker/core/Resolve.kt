@@ -352,6 +352,25 @@ class Resolve(
         return TypedLambda(params, body, b.collectCaptures(body, params.mapTo(HashSet()) { it.name }), type, d.loc)
     }
 
+    /** What each variable [pattern]'s functions' effects name as an associated type stands for in [value], where that is a type with no variable. */
+    private fun associatedBindings(pattern: MezzeType, value: MezzeType, out: MutableMap<TypeVar, MezzeType>) {
+        when {
+            pattern is RecordType && value is RecordType -> for ((k, p) in pattern.fields) value.fields[k]?.let { associatedBindings(p, it, out) }
+            pattern is FunctionType && value is FunctionType -> {
+                associatedBindings(pattern.paramType, value.paramType, out)
+                associatedBindings(pattern.returnType, value.returnType, out)
+                val theirs = value.effects?.effectInstances ?: return
+                for (i in pattern.effects?.effectInstances ?: return) {
+                    val j = theirs.firstOrNull { it.name == i.name } ?: continue
+                    for ((k, p) in i.associatedTypes) {
+                        val v = j.associatedTypes[k] ?: j.associatedTypes[k.removePrefix("'")] ?: j.associatedTypes["'" + k.removePrefix("'")] ?: continue
+                        if (p is VarType && !v.holdsTypeVar()) out.putIfAbsent(p.variable, v)
+                    }
+                }
+            }
+        }
+    }
+
     private fun call(d: DCall, ctx: MezzeType?): TypedExpr {
         val fn = expr(d.fn, null)
         val fnParam = (fn.type as? FunctionType)?.paramType
@@ -360,10 +379,17 @@ class Resolve(
             if (!pattern.holdsTypeVar()) return@run fnParam
             val args = d.arg as? DRecord ?: return@run fnParam
             val bindings = mutableMapOf<TypeVar, MezzeType>()
+            val taken = ((z(d.arrow) as? FunctionType)?.paramType as? RecordType)?.fields
             for (en in args.entries) {
-                if (en !is DFieldEntry || en.shorthand || en.value is DLambda) continue
+                if (en !is DFieldEntry || en.shorthand) continue
                 val declared = pattern.fields[en.name] ?: continue
                 if (!declared.holdsTypeVar()) continue
+                if (en.value is DLambda) {
+                    // A callback's effects' associated types are the ones this use gives them, as the current core writes the callback.
+                    val actual = taken?.get(en.name) ?: continue
+                    if (!actual.holdsUnknownPlaceholder()) associatedBindings(declared, actual, bindings)
+                    continue
+                }
                 val actual = expr(en.value, null).type
                 if (actual.holdsUnknownPlaceholder()) continue
                 b.harvestVarBindings(declared, actual, bindings)

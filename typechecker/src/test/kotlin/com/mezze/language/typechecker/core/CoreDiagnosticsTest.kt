@@ -707,4 +707,24 @@ class CoreDiagnosticsTest {
         """,
         "T0204: Variant constructor Boxed expects exact fields a but got extra field(s): b",
     )
+
+    /** A declaration's own fault is reported before what a later one makes of it: the handler is dead only because `f`'s annotation drops its row. */
+    @Test
+    fun `a refused annotation comes before the handler it leaves with nothing to do`() {
+        val code = """
+            effect Tick where { tick: {} -> Int <Tick> }
+            impl Tick for Ticker where { tick = {} -> 7 }
+            type Box = { v: Int }
+            let f: {} -> Box = {} -> { v = Tick.tick {} }
+            perform Ticker in do
+              let b = f {}
+              b.v
+        """
+        val old = check(CoreSwitch.Mode.OLD, code)
+        setup()
+        val new = check(CoreSwitch.Mode.NEW, code)
+        assertNull(new.outcome?.fallback, "the module does not fall back")
+        assertEquals(shown(old.errors.first()), shown(new.errors.first()))
+        assertTrue(new.errors.first().message.contains("performs effect <Tick>"), new.errors.first().message)
+    }
 }

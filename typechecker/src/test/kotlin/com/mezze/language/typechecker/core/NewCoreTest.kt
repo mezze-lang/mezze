@@ -1673,4 +1673,62 @@ class NewCoreTest {
         assertEquals("{} with Convert 'a Int -> 'a", printed(more + r, "r"))
     }
 
+
+    /** A callback handed to a call: its effects' associated types are those the call gives them, in the tree too — mono picks the dictionary from them. */
+    @Test
+    fun `a callback handed to a call carries the associated types the call gives its effects`() = same(
+        """
+        use std::effects::exception::{ throw, ExceptionToResult }
+        ability Shape for 'e where { shape: { it: 'e } -> Str }
+        impl Shape for Str where { shape = { it } -> "STR" }
+        let describe
+          : { f: { x: Int } -> Str <Exception having 'error = 'e, ...> }
+          with Shape 'e
+          -> Str <...>
+          =
+          { f } -> do
+            let outcome = perform ExceptionToResult in do
+              Ok { val = f { x = 1 } }
+            match outcome is
+              Ok { val } -> val
+              Err { error } -> error.shape {}
+        describe { f = { x } -> throw { error = "plain" } }
+        """
+    )
+
+    /**
+     * One `<...>` shared by a callback argument and callbacks inside another argument: a pure callback fits beside ones
+     * that perform an effect, and the call performs it (`otherwise { routes = route { … }, fallback = not_found }`).
+     * The current core takes the call and drops the effect: `app: { req: Int } -> Int`.
+     */
+    @Test
+    fun `a pure callback beside callbacks inside another argument that share its row`() {
+        val code = """
+            effect E where { e: {} -> Int <E> }
+            type SR = { path: Str, h: { x: Int } -> {} <...> }
+            type RT = { run: { req: Int } -> Int <...>, sockets: [SR] }
+            let mk: { f: { x: Int } -> Int <...> } -> RT = { f } -> { run = { req } -> f { x = req }, sockets = [] }
+            let oth: { routes: RT, fb: { req: Int } -> Int <...> } -> { req: Int } -> Int <...> = { routes, fb } -> { req } -> routes.run { req = req } + fb { req = req }
+            let fb0: { req: Int } -> Int = { req } -> 0
+        """.trimIndent() + "\n"
+        assertEquals("{ req: Int } -> Int <E>", printed(code + "let app = oth { routes = mk { f = { x } -> E.e {} }, fb = fb0 }\n", "app"))
+        assertEquals("{ req: Int } -> Int <E>", printed(code + "let app = oth { routes = mk { f = { x } -> E.e {} }, fb = { req } -> 0 }\n", "app"))
+    }
+
+    /** A handler nothing in its body performs is refused, the body a nested `perform` or holding one: what that leaves is known. */
+    @Test
+    fun `a dead handler over a nested perform is refused`() {
+        val head = """
+            use std::effects::exception::{ throw, ExceptionToResult }
+            effect Tick where { tick: {} -> Int <Tick> }
+            impl Tick for Ticker where { tick = {} -> 7 }
+        """.trimIndent() + "\n"
+        for (body in listOf(
+            "let r = {} -> perform Ticker in perform ExceptionToResult in Ok { val = throw { error = \"x\" } }\n",
+            "let r = {} -> perform Ticker in do\n  let o = perform ExceptionToResult in Ok { val = throw { error = \"x\" } }\n  o\n",
+        )) {
+            assertNull(fallback(head + body), body)
+            assertEquals("V0510_HANDLER_UNNECESSARY", refusal(head + body)?.code?.name, body)
+        }
+    }
 }

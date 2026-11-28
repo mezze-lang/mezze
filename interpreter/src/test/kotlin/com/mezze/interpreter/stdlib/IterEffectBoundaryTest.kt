@@ -158,15 +158,17 @@ class IterEffectBoundaryTest {
      * `ExceptionToResult` aborts with `Err`, which fixes the type of the body
      * it wraps to that same `Result` — so the `Ok` goes INSIDE the perform and
      * the match that unwraps it stays outside.
+     *
+     * No other handler around it: the walk performs nothing once the throw is
+     * handled, so a `perform MemoryFileSystem` here would never fire (V0510).
      */
     @Test
     fun `a throw from inside a sink aborts the whole walk`() {
         val code = """
             use std::collections::iter
             use std::int
-            use std::effects::filesystem::{ MemoryFileSystem, WriteMode }
             use std::effects::exception::{ Exception, ExceptionToResult }
-            perform MemoryFileSystem in do
+            do
               let r = perform ExceptionToResult in Ok { val = iter::fold {
                 it = iter::range { start = 0, end = 10 },
                 init = 0,

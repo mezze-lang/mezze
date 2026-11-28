@@ -38,6 +38,8 @@ class SimpleLoomTest {
     // + stdlib async::sleep. Pre-existing test bodies treat the awaited
     // value as raw 'a; the unwrap keeps that shape.
     private fun eval(body: String): Any {
+        // A clock only where the body sleeps: a handler nothing in its body performs is refused (V0510).
+        val clock = if ("sleep" in body) "perform SystemTime in " else ""
         val code = """
 use std::effects::async::{ Async, LoomAsync, await as await_result, sleep as async_sleep }
 use std::effects::time::{ SystemTime }
@@ -51,7 +53,7 @@ let await = {p} -> unwrap_async {r = await_result {p = p}}
 let sleep = {ms} -> async_sleep {ms = ms}
 
 # `sleep` performs Time: without a clock the old `let _ = sleep {…}` silently never slept.
-perform SystemTime in perform LoomAsync in do
+${clock}perform LoomAsync in do
 $body
         """.trimIndent()
         return MezzeTestHelper.run(code)

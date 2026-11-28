@@ -598,7 +598,7 @@ class Checker(internal val input: CoreInput) {
         val instances = declared.effectInstances.mapTo(LinkedHashSet()) { d ->
             val h = has.effectInstances.firstOrNull { it.name == d.name } ?: return@mapTo d
             d.copy(associatedTypes = d.associatedTypes.mapValues { (k, v) ->
-                val body = h.associatedTypes[k] ?: return@mapValues v
+                val body = h.associatedTypes[k] ?: h.associatedTypes[if (k.startsWith("'")) k.substring(1) else "'$k"] ?: return@mapValues v
                 if (v is VarType && v.variable !in written) body else { s.unify(body, v); v }
             })
         }
@@ -920,6 +920,14 @@ class Checker(internal val input: CoreInput) {
     private fun members(e: ParsedExpr, use: (String) -> Unit) {
         if (e is ParsedMemberAccess) use(e.member)
         if (e is ParsedMacroCall) members(e.compiled(), use) else for (c in e.children()) members(c, use)
+    }
+
+    /** Whether [e] uses a top-level declaration a diagnosis found at fault. */
+    internal fun usesFaulted(e: ParsedExpr): Boolean {
+        val names = diag?.faulted?.takeIf { it.isNotEmpty() } ?: return false
+        var hit = false
+        references(e, emptySet()) { if (it in names) hit = true }
+        return hit
     }
 
     /** Each unqualified name [e] uses that no binder around it shadows. */
@@ -1465,6 +1473,45 @@ class Checker(internal val input: CoreInput) {
             }
             if (swap.isEmpty()) continue
             (out ?: LinkedHashMap(args.fields).also { out = it })[k] = swapped(given, swap)
+        }
+        // One `<...>` shared by a callback argument and callbacks inside another argument (`{ routes: Routes, fallback: … <...> }`):
+        // each performs what any of them does, as callbacks sharing one row as arguments do.
+        val across = LinkedHashMap<RowVar, ArrayList<Triple<String, FunctionType, Boolean>>>()
+        for ((k, t) in params.fields) {
+            val given = (out ?: args.fields)[k] ?: continue
+            val pairs = ArrayList<Pair<FunctionType, FunctionType>>()
+            callbacks(t, given, pairs, 0)
+            val direct = s.prune(t) is FunctionType
+            for ((want, have) in pairs) {
+                val row = want.effects?.let(s::effects) ?: continue
+                val tail = row.rowVar ?: continue
+                if (row.effects.isNotEmpty() || row.effectInstances.isNotEmpty() || !s.rowIsUnbound(tail)) continue
+                across.getOrPut(tail) { ArrayList() } += Triple(k, have, direct)
+            }
+        }
+        for (group in across.values) {
+            if (group.mapTo(HashSet()) { it.first }.size < 2 || group.none { it.third }) continue
+            val rows = group.map { it.second.effects?.let(s::effects) }
+            val first = rows[0]
+            if (rows.all { (it?.allEffectNames ?: emptySet<String>()) == (first?.allEffectNames ?: emptySet<String>()) && it?.rowVar == first?.rowVar }) continue
+            // Only rows that name what they perform and stop there: a row still open is left to unification.
+            if (rows.any { it != null && it.rowVar != null }) continue
+            val names = LinkedHashSet<String>()
+            val hashes = HashMap<String, Hash>()
+            val instances = LinkedHashMap<String, EffectInstance>()
+            var performed = false
+            for (r in rows) if (r != null) {
+                names += r.effects; hashes += r.effectHashes; if (r.performed) performed = true
+                for (i in r.effectInstances) { val had = instances.putIfAbsent(i.name, i); if (had != null && had !== i) s.unifyInstances(had, i) }
+            }
+            val all = EffectRow(names, instances.values.toCollection(LinkedHashSet()), hashes, null, performed)
+            val into = out ?: LinkedHashMap(args.fields).also { out = it }
+            val swaps = HashMap<String, java.util.IdentityHashMap<MezzeType, MezzeType>>()
+            for ((k, have, direct) in group) {
+                if (direct) into[k] = have.copy(effects = all)
+                else swaps.getOrPut(k) { java.util.IdentityHashMap() }[have] = have.copy(effects = all)
+            }
+            for ((k, swap) in swaps) into[k] = swapped(into.getValue(k), swap)
         }
         return out?.let { RecordType(it, args.rowVar, args.identity) }
     }

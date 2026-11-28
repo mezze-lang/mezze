@@ -561,12 +561,14 @@ internal class Diagnosis(private val c: Checker) {
         val named = undefined.size
         try {
             type()
+            if (faulted()) faulty(members)
             return
         } catch (x: TypeError) {
             raised(x, members.firstOrNull())
         } catch (x: com.mezze.language.typechecker.TypeCheckError) {
             thrown(x, members.firstOrNull())
         }
+        faulty(members)
         // The current core stops typing a declaration at such a fault: what it would have gone on to find there is not reported.
         while (solving.size > solved) solving.removeAt(solving.size - 1)
         while (undefined.size > named) undefined.removeAt(undefined.size - 1)
@@ -574,6 +576,10 @@ internal class Diagnosis(private val c: Checker) {
         while (c.abilities.open.size > opened) c.abilities.open.removeAt(c.abilities.open.size - 1)
         c.abandon(members)
     }
+
+    /** The top-level names whose declarations were found at fault: what is known of them is not what they were written to be. */
+    val faulted = HashSet<String>()
+    private fun faulty(members: List<ParsedDecl>) { for (m in members) if (m is ParsedLetDecl) faulted += m.pattern.extractBindings() }
 
     /** A fault met outside any group: before the first, or in the module's own expression. */
     fun outside(x: TypeError) { inLets = true; raised(x, null) }
