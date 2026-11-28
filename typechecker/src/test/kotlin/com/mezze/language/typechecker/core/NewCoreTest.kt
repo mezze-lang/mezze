@@ -1,6 +1,7 @@
 package com.mezze.language.typechecker.core
 
 import com.mezze.language.ast.MezzeType
+import org.junit.jupiter.api.Assertions.assertNotNull
 import com.mezze.language.ast.MezzeType.FunctionType
 import com.mezze.language.ast.MezzeType.IntType
 import com.mezze.language.ast.MezzeType.RecordType
@@ -1178,5 +1179,52 @@ class NewCoreTest {
         assertEquals("{ z: | A, ... | } -> Int", printed(lib, "one"))
         // A match with no case for anything else fixes the group, whatever a function it is handed to takes.
         assertEquals("{ z: | A, B | } -> Int", printed(lib, "k"))
+    }
+
+    @Test
+    fun `a call given some of its fields is a function of the rest`() {
+        val code = """
+            let add: { x: Int, y: Int } -> Int = { x, y } -> x + y * 2
+            let addTen = add { x = 10 }
+            let r = addTen { y = 1 }
+        """
+        assertEquals("{ y: Int } -> Int", printed(code, "addTen"))
+        assertEquals("Int", printed(code, "r"))
+        // A field given at the wrong type is refused where it is given.
+        assertNotNull(refusal("let add: { x: Int, y: Int } -> Int = { x, y } -> x + y\nlet bad = add { x = \"s\" }\n"))
+    }
+
+    @Test
+    fun `an inherent operation's written constraints are given to its body and asked of each caller`() {
+        val code = """
+            ability Shown for 'a where {
+              shown: { it: 'a } -> Str,
+            }
+            impl Shown for Int where {
+              shown = { it } -> "int",
+            }
+            type Box = { label: Str }
+            impl Box where {
+              tag: { it: Box, v: 'v } with Shown 'v -> Str = { it, v } -> v.shown {},
+            }
+            let r = { label = "b" }.tag { v = 3 }
+        """
+        assertEquals("Str", printed(code, "r"))
+        val bad = refusal(code.trimIndent().replace("v = 3", "v = \"no impl\"") + "\n")
+        assertTrue(bad?.message?.contains("Shown") == true, "a caller whose argument has no Shown impl is refused: ${bad?.message}")
+    }
+
+    @Test
+    fun `an inherent operation's written signature has one open row however many times it writes one`() {
+        val code = """
+            type G = { n: Int }
+            let inner: { f: { x: Int } -> Int <...> } -> { x: Int } -> Int <...> = { f } -> f
+            impl G where {
+              otherwise: { it: 'it, fallback: { x: Int } -> Int <...> } -> { x: Int } -> Int <...> =
+                { it, fallback } -> inner { f = { x } -> fallback { x = x } },
+            }
+            let r = { n = 1 }.otherwise { fallback = { x } -> x }
+        """
+        assertEquals("{ x: Int } -> Int", printed(code, "r"))
     }
 }

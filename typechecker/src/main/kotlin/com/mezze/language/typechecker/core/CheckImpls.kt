@@ -136,7 +136,6 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     for (op in d.operations) {
         val lam = op.implementation as? ParsedLambda ?: continue
         diag?.inherent(op)
-        if (op.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent operation with constraints")
         val opened = abilities.open.size
         annotationVars = HashMap()
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()
@@ -147,10 +146,14 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         val order = abilities.needOrder
         order.clear()
         abilities.inherentNeeds = needs
-        abilities.givens = written(op)
+        // What the operation writes after `with`: given to its body, and asked of each caller.
+        val givens = written(op)
+        abilities.givens = givens
         abilities.strict = true
         // A written `'it` is the receiver: the impl's target, whatever the operation's signature writes it as.
-        val declared = (op.paramType?.let { convert(it) } as? RecordType)?.fields?.let { fs ->
+        // The written signature converted as ONE type: each `<...>` in it is one row, the parameters' and the result's alike.
+        val whole = op.paramType?.let { pt -> op.returnType?.let { rt -> convert(ParsedFunctionType(pt, rt, null, emptyList(), op.loc)) as? FunctionType } }
+        val declared = ((whole?.paramType ?: op.paramType?.let { convert(it) }) as? RecordType)?.fields?.let { fs ->
             val it = annotationVars["'" + Keywords.IT] ?: return@let fs
             fs.mapValues { (_, t) -> com.mezze.language.typechecker.types.substituteTypeVars(t, mapOf(it to target)) }
         }
@@ -177,7 +180,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         } finally { s.level--; earlyUses = null }
         if (forward.isNotEmpty()) earlyUsesOf[op.implementation] = forward
         val fn = s.prune(draft.ty) as FunctionType
-        op.returnType?.let { s.unify(fn.returnType, convert(it)) }
+        op.returnType?.let { s.unify(fn.returnType, whole?.returnType ?: convert(it)) }
         s.drain()
         s.rigid = null
         abilities.inherentNeeds = null
@@ -196,6 +199,15 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         // The row as the current core writes an inherent operation's: names only, and closed — what a callback adds is the call's.
         // What the body needs of the impl's variables, the operation's type asks of whoever uses it.
         needs.sortBy { c -> order[c] ?: Int.MAX_VALUE }
+        // The written constraints come first, as written; a need the body found that one of them already says is that one.
+        if (givens.isNotEmpty()) {
+            val same = { a: FunctionAbilityConstraint, b: FunctionAbilityConstraint ->
+                a.abilityName == b.abilityName && a.abilityHash == b.abilityHash &&
+                    a.typeArgs.map { (s.prune(it) as? VarType)?.variable?.id } == b.typeArgs.map { (s.prune(it) as? VarType)?.variable?.id }
+            }
+            val rest = needs.filter { n -> givens.none { same(it, n) } }
+            needs.clear(); needs += givens; needs += rest
+        }
         val type = (if (row == null) fn else if (row.rowVar != null && row.allEffectNames.isEmpty()) fn.copy(effects = null)
             else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))).let { if (needs.isEmpty()) it else it.copy(abilityConstraints = needs) }
         // A use met before this body gave the method a type of its own: the body's is that type.

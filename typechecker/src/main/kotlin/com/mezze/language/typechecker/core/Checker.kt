@@ -1221,12 +1221,21 @@ class Checker(internal val input: CoreInput) {
             val p = s.record(param)
             val a = s.record(at)
             if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
-            if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) throw Unsupported("a partial application")
-            uncarried(e, ft, p, a)
-            // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
-            meet(param, fitted(p, a) ?: at) { called(e, fn.ty, arg.ty) }
-            include(ft.effects)
-            ret = ft.returnType
+            if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
+                // A partial application: the fields given are met now; the result asks for the rest, and performs
+                // what the function does when it is called with them — nothing is performed here.
+                for ((k, t) in a.fields) meet(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
+                // A function that takes extra fields still takes them: the rest is open, for whoever uses the result too.
+                val rest = RecordType(p.fields.filterKeys { it !in a.fields }, rowVar = if (p.rowVar != null) s.freshRow() else null)
+                if (rest.rowVar != null) s.keepOpen(rest)
+                ret = FunctionType(rest, ft.returnType, ft.effects)
+            } else {
+                uncarried(e, ft, p, a)
+                // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
+                meet(param, fitted(p, a) ?: at) { called(e, fn.ty, arg.ty) }
+                include(ft.effects)
+                ret = ft.returnType
+            }
         } else {
             if (ft is FunctionType) { meet(ft.paramType, at) { called(e, fn.ty, arg.ty) }; include(ft.effects); ret = ft.returnType }
             else {
@@ -1550,7 +1559,6 @@ class Checker(internal val input: CoreInput) {
             if (Hash.computeOpHash(mi.implContentHash, ma.member) in finishedMethods) s.instantiate(known, true) as FunctionType else known
         } else {
             requireFirstOrder(mi.methodType)
-            if (allImpls[mi.implContentHash]?.operationConstraints?.isNotEmpty() == true) throw Unsupported("an inherent method with constraints")
             val used = s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
             // What the operation's body needed of its impl's variables, this use is asked for.
             for (c in used.abilityConstraints) {
@@ -1559,7 +1567,14 @@ class Checker(internal val input: CoreInput) {
             }
             used
         }
-        if (local != null && fn.abilityConstraints.isNotEmpty()) throw Unsupported("an inherent method with constraints")
+        if (local != null && fn.abilityConstraints.isNotEmpty()) {
+            // A use of this module's own method asks what its type asks — once its body has said what that is.
+            if (Hash.computeOpHash(mi.implContentHash, ma.member) !in finishedMethods) throw Unsupported("an inherent method with constraints used before its body is typed")
+            for (c in fn.abilityConstraints) {
+                if (c.associatedTypeBindings.isNotEmpty()) throw Unsupported("an inherent method with constraints")
+                abilities.require(c)
+            }
+        }
         val open = s.mentionsMeta(fn.returnType)
         functions += fn
         passReceiver(fn, recv.ty, at, e, ma.member, true)
