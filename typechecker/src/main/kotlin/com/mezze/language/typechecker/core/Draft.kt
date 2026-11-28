@@ -58,7 +58,8 @@ class DRecord(val entries: List<DEntry>, loc: Loc, ty: MezzeType) : D(loc, ty)
 class DIf(val cond: D, val then: D, val otherwise: D, loc: Loc, ty: MezzeType) : D(loc, ty)
 
 class DIfLet(val pattern: ParsedPattern, val expr: D, val loc: Loc)
-class DCase(val parsed: ParsedMatchCase, val bindings: Map<String, MezzeType>, val guard: D?, val ifLets: List<DIfLet>, val body: D)
+/** [altGuards]: a guard per alternative, as the case writes them (`A | B if g -> …`), or empty. */
+class DCase(val parsed: ParsedMatchCase, val bindings: Map<String, MezzeType>, val guard: D?, val ifLets: List<DIfLet>, val body: D, val altGuards: List<D?> = emptyList())
 class DMatch(val scrutinee: D, val cases: List<DCase>, val bool: Boolean, loc: Loc, ty: MezzeType) : D(loc, ty)
 
 sealed class DStmt(val loc: Loc)

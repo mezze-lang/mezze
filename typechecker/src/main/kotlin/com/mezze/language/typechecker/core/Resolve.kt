@@ -497,7 +497,13 @@ class Resolve(
             return TypedIf(scrutinee, then, expr(branch(BuiltinTypes.FALSE).body, then.type), then.type, d.loc)
         }
         val shape = scrutinee.type
-        val cases = d.cases.map { c -> case(c, ctx, shape) }
+        // A guard per alternative: one case per alternative, each with its own guard and the case's body — as the current core builds it.
+        val cases = d.cases.flatMap { c ->
+            if (c.altGuards.isEmpty()) listOf(case(c, ctx, shape))
+            else c.parsed.patterns.mapIndexed { i, p ->
+                case(DCase(c.parsed.copy(patterns = listOf(p), guard = c.parsed.altGuards.getOrNull(i), altGuards = emptyList()), c.bindings, c.altGuards.getOrNull(i), c.ifLets, c.body), ctx, shape)
+            }
+        }
         val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
         // A name's type at a use has rows of its own, as the current core's generator gives it.
         val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.types.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }

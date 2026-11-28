@@ -1424,4 +1424,21 @@ class NewCoreTest {
         )
         assertEquals("V0511_SCOPED_HANDLER_ESCAPES", escaped?.code?.name)
     }
+
+    @Test
+    fun `a guard per alternative reads the names every alternative binds`() = same(
+        """
+        type C = | Red { n: Int }, Pink { n: Int }, Blue |
+        let h = { c: C, k: Int } -> match c is
+          Red { n } | Pink { n } if n > k -> n
+          _ -> 0
+        """
+    )
+
+    @Test
+    fun `a known result no impl gives, over operands nothing determines, is the current core's to keep`() {
+        // The current core keeps `with NumAdd 'b 'a having 'out = Str`: a function no caller can call. Not this core's to decide.
+        assertEquals("a constraint whose known result no impl gives, over operands nothing determines",
+            fallback("let g = { x, y } -> do\n  let s: Str = x + y\n  s\n"))
+    }
 }

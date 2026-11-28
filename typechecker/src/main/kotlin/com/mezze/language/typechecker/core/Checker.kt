@@ -620,6 +620,8 @@ class Checker(internal val input: CoreInput) {
         // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.
         // One no impl could give is the program's fault.
         for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
+            // Over operands nothing determines the current core keeps such a constraint, and the function no caller can call stands.
+            if (o.args.all { s.isUnbound(s.prune(it)) }) throw Unsupported("a constraint whose known result no impl gives, over operands nothing determines")
             if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be")
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
@@ -1958,7 +1960,6 @@ class Checker(internal val input: CoreInput) {
             e.cases.any { c -> c.patterns.any { it is ParsedWildcardPattern || it is ParsedVariablePattern || (it is ParsedRecordPattern && it.isOpen) } }
         if (partial) viewed += scrutinee.ty
         val cases = e.cases.map { c ->
-            if (c.altGuards.isNotEmpty()) throw Unsupported("a case with a guard per alternative")
             val bindings = LinkedHashMap<String, MezzeType>()
             pattern(c.patterns[0], scrutinee.ty, bindings, arms, partial)
             // Every alternative binds the same names, each at one type.
@@ -1972,13 +1973,14 @@ class Checker(internal val input: CoreInput) {
             val since = useCount
             var scope = env.with(bindings.mapValues { Local(it.value, false) })
             tail = false
-            val guard = c.guard?.let { g ->
-                infer(g, scope, PrimitiveTypes.BOOL_TYPE).also {
-                    // A guard that is all that says what its value is makes it the two constructors, not the declared Bool.
-                    if (s.isUnbound(s.prune(it.ty))) s.unify(it.ty, VariantType(linkedMapOf(BuiltinTypes.TRUE to null, BuiltinTypes.FALSE to null)))
-                    else meet(it.ty, PrimitiveTypes.BOOL_TYPE) { guarded(g) }
-                }
+            fun guarding(g: ParsedExpr): D = infer(g, scope, PrimitiveTypes.BOOL_TYPE).also {
+                // A guard that is all that says what its value is makes it the two constructors, not the declared Bool.
+                if (s.isUnbound(s.prune(it.ty))) s.unify(it.ty, VariantType(linkedMapOf(BuiltinTypes.TRUE to null, BuiltinTypes.FALSE to null)))
+                else meet(it.ty, PrimitiveTypes.BOOL_TYPE) { guarded(g) }
             }
+            val guard = c.guard?.let(::guarding)
+            // A guard per alternative reads the names every alternative binds, each at its one type.
+            val altGuards = c.altGuards.map { g -> g?.let(::guarding) }
             val ifLets = c.ifLetBindings.map { g ->
                 val d = infer(g.expr, scope, null)
                 val more = LinkedHashMap<String, MezzeType>()
@@ -1996,7 +1998,7 @@ class Checker(internal val input: CoreInput) {
                 for (p in c.patterns) bindingLocs(p, where)
                 for (n in bound) reportUnused(n, since, where[n] ?: c.body.loc, Unused.Kind.PATTERN, c.patterns)
             }
-            DCase(c, bindings, guard, ifLets, body)
+            DCase(c, bindings, guard, ifLets, body, altGuards)
         }
         tail = wasTail
         val bool = e.cases.size == 2 &&
