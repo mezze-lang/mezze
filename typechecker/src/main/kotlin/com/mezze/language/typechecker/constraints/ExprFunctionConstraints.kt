@@ -818,6 +818,13 @@ internal fun ExpressionConstraintGenerator.generateFunctionCall(expr: ParsedFunc
              context.performerToEffect.containsKey(receiverName) ||
              BuiltInAbilities.isBuiltInAbility(receiverName))
 
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        if (receiverName != null && context.typingContext.lookup(receiverName) is TypingContext.LookupResult.NotFound) {
+            context.performerToEffect[receiverName]?.let { effect ->
+                throw com.mezze.language.typechecker.printing.Faults.operationThroughPerformer(memberAccess, receiverName, effect, expr.arguments)
+            }
+        }
+
         if (isAbilityOrEffect && receiverName != null) {
             val isUserAbility = context.typingContext.getAbilityOperationType(receiverName) != null
             val isBuiltInAb = BuiltInAbilities.isBuiltInAbility(receiverName)

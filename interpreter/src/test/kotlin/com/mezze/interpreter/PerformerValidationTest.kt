@@ -194,4 +194,22 @@ class PerformerValidationTest {
 
         assertTrue(MezzeTestHelper.isUnit(result))
     }
+
+    /** A performer is no value: `BasicLogger.info { … }` is refused, and the form the hint gives runs. */
+    @Test
+    fun `an operation called through a performer's name is refused, and the effect's name runs`() {
+        val decls = """
+            effect Log where {
+              info : {msg: Str} -> Int <Log>
+            }
+            impl Log for BasicLogger where {
+              info = {msg} -> cont.resume { val = 7 }
+            }
+        """.trimIndent()
+        val refused = assertThrows(TypeCheckError::class.java) { MezzeTestHelper.typeCheck(decls + "\nlet main = {} -> BasicLogger.info { msg = \"a\" }\nmain {}\n") }
+        assertTrue(refused.message!!.startsWith("'BasicLogger' is a performer, not a value"), refused.message)
+        assertTrue(refused.hints.any { it.contains("`Log.info { msg = \"a\" }`") && it.contains("perform BasicLogger in") }, refused.hints.toString())
+        assertEquals(7L, eval(decls + "\nlet main = {} -> perform BasicLogger in Log.info { msg = \"a\" }\nmain {}\n"))
+    }
+
 }

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertFailsWith
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 
 class EffectHandlerUsageValidationTest {
     private lateinit var parser: MezzeParser
@@ -45,8 +46,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -70,8 +72,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -93,8 +96,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -118,7 +122,7 @@ class EffectHandlerUsageValidationTest {
     }
 
     @Test
-    fun `test effect handler call inside same type impl should succeed`() {
+    fun `test effect handler call inside same type impl is refused`() {
         val source = """
             effect Log where {
               info : {msg: Str} -> {} <Log>,
@@ -138,8 +142,10 @@ class EffectHandlerUsageValidationTest {
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         
-        // This should succeed because BasicLogger.info is called inside another Log impl
-        typeChecker.typeCheck(parsedModule, Paths.get("."))
+        // Calling BasicLogger.info is calling the impl, which no program may do: perform Log.info instead.
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -170,13 +176,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val result = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(result)
-        
-        
-        // assertFailsWith<TypeCheckError> {
-        //     typeChecker.typeCheck(parsedModule, Paths.get("."))
-        // }
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("'Terminal' is a performer, not a value"), e.message)
     }
 
     @Test
@@ -227,8 +229,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -251,8 +254,9 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
@@ -278,12 +282,13 @@ class EffectHandlerUsageValidationTest {
         
         
         
-        val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
-        assertNotNull(typedProgram) // Should type check successfully for now
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test
-    fun `test multiple effect handlers of same type should succeed`() {
+    fun `test multiple effect handlers of same type called directly are refused`() {
         val source = """
             effect Log where {
               info : {msg: Str} -> {} <Log>
@@ -306,9 +311,10 @@ class EffectHandlerUsageValidationTest {
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         
-        // This should succeed because BasicLogger.info and FileLogger.info
-        // are called inside another Log impl (CompositeLogger)
-        typeChecker.typeCheck(parsedModule, Paths.get("."))
+        // Calling BasicLogger.info and FileLogger.info is calling the impls, which no program may do.
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        val e = assertFailsWith<TypeCheckError> { typeChecker.typeCheck(parsedModule, Paths.get(".")) }
+        assertTrue(e.message!!.contains("is a performer, not a value"), e.message)
     }
 
     @Test

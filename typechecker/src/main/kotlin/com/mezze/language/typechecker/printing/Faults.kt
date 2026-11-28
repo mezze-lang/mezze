@@ -317,6 +317,39 @@ internal object Faults {
     )
 
     /** `recv.m {}` where [method] is an inherent method of other types only. */
+    /**
+     * `Performer.op { … }`: a performer is no value whose operations can be called. Its operations run when the effect
+     * it handles is performed, through the effect's name, under `perform Performer in …`.
+     */
+    fun operationThroughPerformer(access: ParsedMemberAccess, performer: String, effect: String, args: ParsedExpr?): TypeCheckError {
+        fun shown(e: ParsedExpr?): String = when (e) {
+            is ParsedStringLit -> if (e.parts.all { it is ParsedStringPart.Literal }) "\"" + e.parts.joinToString("") { (it as ParsedStringPart.Literal).value } + "\"" else "…"
+            is ParsedIntLit -> e.value.toString()
+            is ParsedIdentifier -> if (e.qualifier == null) e.localName else "…"
+            else -> "…"
+        }
+        val written = when (args) {
+            is ParsedRecordLit -> if (args.entries.isEmpty()) "{}" else args.entries.joinToString(", ", "{ ", " }") { en ->
+                when (en) {
+                    is ParsedRecordEntry.Field -> if (en.value == null) en.name else "${en.name} = ${shown(en.value)}"
+                    else -> "…"
+                }
+            }
+            else -> "{ … }"
+        }
+        val call = "$effect.${access.member} $written"
+        return TypeCheckError(
+            message = "'$performer' is a performer, not a value: its operations cannot be called. " +
+                "An effect's operation is performed through the effect's name — `$call` — and '$performer' " +
+                "handles it where the call runs under `perform $performer in …`.",
+            loc = access.loc,
+            errorType = ErrorType.GENERAL,
+            code = ErrorCode.T0209_ABILITY_AS_VALUE,
+            hints = listOf("write `$call`, and handle it with `perform $performer in …`"),
+            fixHints = listOf(FixHint.Rename(access.receiver.loc, listOf(effect))),
+        )
+    }
+
     /** A float literal pattern: equality on floats may not hold where it reads as if it should. */
     fun floatPatternWarning(value: Any, loc: Loc?): String {
         val locationInfo = loc?.let { " at line ${it.startLine}" } ?: ""

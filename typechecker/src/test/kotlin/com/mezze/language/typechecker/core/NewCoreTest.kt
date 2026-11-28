@@ -1605,4 +1605,22 @@ class NewCoreTest {
         assertTrue(refusal(code)!!.message!!.startsWith("Type annotation for 'f' is missing `*`"), refusal(code)?.message)
     }
 
+
+    @Test
+    fun `an operation called through a performer's name is refused`() {
+        val code = """
+            effect Log where { info : {msg: Str} -> {} <Log> }
+            impl Log for BasicLogger where { info = {msg} -> cont.resume { val = {} } }
+            let x = {} -> BasicLogger.info { msg = "a" }
+        """
+        assertNull(fallback(code))
+        val e = refusal(code)!!
+        assertEquals("T0209_ABILITY_AS_VALUE", e.code.name)
+        assertEquals("'BasicLogger' is a performer, not a value: its operations cannot be called. An effect's operation is performed " +
+            "through the effect's name — `Log.info { msg = \"a\" }` — and 'BasicLogger' handles it where the call runs under `perform BasicLogger in …`.", e.message)
+        assertEquals(listOf("write `Log.info { msg = \"a\" }`, and handle it with `perform BasicLogger in …`"), e.hints)
+        // The form the hint gives is accepted.
+        assertNull(refusal(code.replace("BasicLogger.info { msg = \"a\" }", "perform BasicLogger in Log.info { msg = \"a\" }")))
+    }
+
 }

@@ -218,50 +218,6 @@ internal fun ExpressionConstraintGenerator.buildTypeVarMappingHelper(original: M
         }
     }
 }
-internal fun ExpressionConstraintGenerator.tryGeneratePerformerMethodCall(
-    expr: ParsedMemberAccess,
-    performerName: String,
-    effectName: String,
-    effectBinding: TypingContext.Binding,
-    context: ConstraintContext
-): ConstraintResult? {
-    val effectType = when (effectBinding) {
-        is TypingContext.Binding.Monomorphic -> effectBinding.type
-        is TypingContext.Binding.Polymorphic -> {
-            effectBinding.scheme.instantiate().type
-        }
-    }
-
-    if (effectType !is MezzeType.RecordType) {
-        return null
-    }
-
-    val operationName = expr.member
-    val operationType = effectType.fields[operationName] ?: return null
-
-    var instantiatedOperationType = operationType
-    val performerInfos = context.typingContext.getPerformerTypeInfosByName(performerName)
-    if (performerInfos.isNotEmpty()) {
-        val performerInfo = performerInfos.first()
-        val performerType = performerInfo.associatedTypes
-
-        if (performerType is MezzeType.RecordType) {
-            instantiatedOperationType = substituteAssociatedTypesInType(
-                instantiatedOperationType,
-                performerType.fields
-            )
-        }
-    }
-
-    instantiatedOperationType = instantiateTypeWithFreshVars(instantiatedOperationType)
-
-    return ConstraintResult(
-        type = instantiatedOperationType,
-        constraints = emptyList(),
-        effects = setOf(effectName),
-        undefinedVariables = emptyList()
-    )
-}
 
 internal fun ExpressionConstraintGenerator.substituteAssociatedTypesInType(
     type: MezzeType,

@@ -454,16 +454,9 @@ internal fun ExpressionConstraintGenerator.generateMemberAccess(expr: ParsedMemb
             }
         }
 
-        val effectName = context.performerToEffect[receiverName]
-        if (effectName != null) {
-            val effectOpsType = context.typingContext.getEffectOperationType(effectName)
-            if (effectOpsType != null) {
-                val effectBinding = TypingContext.Binding.Monomorphic(effectOpsType)
-                val performerResult = tryGeneratePerformerMethodCall(expr, receiverName, effectName, effectBinding, context)
-                if (performerResult != null) {
-                    return performerResult
-                }
-            }
+        // A performer is no value: its operations run when its effect is performed, never by calling it.
+        context.performerToEffect[receiverName]?.let { effectName ->
+            throw com.mezze.language.typechecker.printing.Faults.operationThroughPerformer(expr, receiverName, effectName, null)
         }
 
         if (receiverName.first().isUpperCase()) {

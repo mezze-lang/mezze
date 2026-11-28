@@ -1271,7 +1271,10 @@ class Checker(internal val input: CoreInput) {
                 if (named != null && env.lookup(named) == null && named !in tops) {
                     if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) return effectOp(e, f, named, env)
                     registry.lookupAbility(named)?.let { return staticOp(e, f, abilities.of(it), env) }
-                    if (input.build.performerToEffect.containsKey(named)) throw Unsupported("an operation called through its performer")
+                    // A performer is no value: its operations run when its effect is performed, never by calling it.
+                    input.build.performerToEffect[named]?.let { effect ->
+                        throw TypeError("performer-call", "an operation called through its performer").worded { Faults.operationThroughPerformer(f, named, effect, e.arguments) }
+                    }
                     if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
                     if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined").worded {
