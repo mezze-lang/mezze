@@ -1542,4 +1542,33 @@ class NewCoreTest {
         }
     }
 
+
+    @Test
+    fun `a field read off a value that is no record is refused in the current core's words`() {
+        val cases = listOf(
+            "let g = { p: Int } -> p\nlet f = {} -> g.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNonRecordMessage("n",
+                com.mezze.language.ast.MezzeType.FunctionType(com.mezze.language.ast.MezzeType.RecordType(mapOf("p" to com.mezze.language.ast.MezzeType.IntType)), com.mezze.language.ast.MezzeType.IntType)),
+            "newtype Key = { s: Str }\nlet f = { k: Key } -> k.s\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNewtypeMessage("s", "Key"),
+            "type C = | Red, Blue |\nlet f = { c: C } -> c.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnVariantMessage("n", "C"),
+        )
+        for ((code, message) in cases) {
+            val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+            assertNull(seen.fallback, code)
+            val e = refusal(code)
+            assertEquals("T0205_FIELD_NOT_FOUND", e?.code?.name, code)
+            assertEquals(message, e?.message, code)
+        }
+    }
+
+
+    @Test
+    fun `a constraint over types its function reaches only through another constraint stays on the scheme`() = same(
+        """
+        let is_pythagorean = { triple } -> match triple is
+          { a, b, c } if a * a + b * b == c * c -> True
+          _ -> False
+        let result = is_pythagorean { triple = { a = 3, b = 4, c = 5 } }
+        """
+    )
+
 }

@@ -1508,9 +1508,7 @@ class ConstraintSolver(
                     // to the underlying value is an unwrap `match x is Name.(v)`.
                     // Do NOT recurse into the wrapped payload here.
                     return ConstraintResult.Failure(
-                        "Field access '.$fieldName' on an opaque newtype '${recordType.constructor}': " +
-                        "a newtype hides its underlying value. Unwrap it first with " +
-                        "`match x is ${recordType.constructor}.(v) -> ...`, then access the field on `v`.",
+                        com.mezze.language.typechecker.printing.Faults.fieldOnNewtypeMessage(fieldName, recordType.constructor),
                         code = ErrorCode.T0205_FIELD_NOT_FOUND,
                     )
                 }
@@ -1568,9 +1566,7 @@ class ConstraintSolver(
             // anything arriving here really does need to choose a constructor.
             val variantShown = prettyPrintType(recordType)
             return ConstraintResult.Failure(
-                "Field access '.$fieldName' on the variant `$variantShown`: a variant has no " +
-                    "fields of its own — only a constructor's PAYLOAD does. Match a " +
-                    "constructor first: `match x is Ctor { $fieldName } -> ...`.",
+                com.mezze.language.typechecker.printing.Faults.fieldOnVariantMessage(fieldName, variantShown),
                 code = ErrorCode.T0205_FIELD_NOT_FOUND,
             )
         }
@@ -1720,22 +1716,8 @@ class ConstraintSolver(
         // Safe to reword: `ImplValidator`'s swallow of this diagnostic was moved
         // off the message text onto the constraint's shape precisely so that this
         // could change (its comment says so), and no test asserts the old string.
-        val shown = prettyPrintType(recordType)
-        val primitiveName = PrimitiveTypes.toName(recordType)
         return ConstraintResult.Failure(
-            when {
-                primitiveName != null ->
-                    "Field access '.$fieldName' on '$primitiveName': a primitive type has no " +
-                        "fields. Its operations are functions and ability methods, not fields " +
-                        "— e.g. `x.to_str {}`, or a function from the module that defines them."
-                recordType is MezzeType.FunctionType ->
-                    "Field access '.$fieldName' on a function, `$shown`: a function has no " +
-                        "fields. Call it first, then read the field off the result " +
-                        "— `f { … }.$fieldName`."
-                else ->
-                    "Field access '.$fieldName' on `$shown`, which is not a record and has no " +
-                        "fields."
-            },
+            com.mezze.language.typechecker.printing.Faults.fieldOnNonRecordMessage(fieldName, recordType),
             code = ErrorCode.T0205_FIELD_NOT_FOUND,
         )
     }

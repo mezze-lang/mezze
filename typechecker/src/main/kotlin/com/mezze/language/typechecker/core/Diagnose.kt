@@ -83,6 +83,15 @@ internal class Diagnosis(private val c: Checker) {
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
 
+    /** A field read off a value that is no record: reported as the current core's solver finds it, and typing goes on past it. */
+    fun fieldOff(message: String, loc: Loc?) {
+        family("member")
+        solving += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = message, loc = loc,
+            code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND,
+        ))
+    }
+
     /** Whether a fault of the group being typed is already reported: what it left half-typed says nothing more. */
     fun faulted(): Boolean = solving.any { it.group == group } || typing.any { it.group == group }
     private val undefined = ArrayList<UndefinedVariable>()

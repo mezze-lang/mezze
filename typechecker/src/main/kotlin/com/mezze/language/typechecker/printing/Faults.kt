@@ -317,6 +317,37 @@ internal object Faults {
     )
 
     /** `recv.m {}` where [method] is an inherent method of other types only. */
+    /** `.field` on an opaque newtype: the message names the newtype and the unwrap. */
+    fun fieldOnNewtypeMessage(field: String, newtype: String): String =
+        "Field access '.$field' on an opaque newtype '$newtype': " +
+            "a newtype hides its underlying value. Unwrap it first with " +
+            "`match x is $newtype.(v) -> ...`, then access the field on `v`."
+
+    /** `.field` on a variant of several constructors: a payload has fields, the variant does not. */
+    fun fieldOnVariantMessage(field: String, shown: String): String =
+        "Field access '.$field' on the variant `$shown`: a variant has no " +
+            "fields of its own — only a constructor's PAYLOAD does. Match a " +
+            "constructor first: `match x is Ctor { $field } -> ...`."
+
+    /** `.field` on a value that is no record, no variant and no newtype: what it is, and the way in. */
+    fun fieldOnNonRecordMessage(field: String, type: com.mezze.language.ast.MezzeType): String {
+        val shown = com.mezze.language.ast.prettyPrintType(type)
+        val primitiveName = com.mezze.language.ast.PrimitiveTypes.toName(type)
+        return when {
+            primitiveName != null ->
+                "Field access '.$field' on '$primitiveName': a primitive type has no " +
+                    "fields. Its operations are functions and ability methods, not fields " +
+                    "— e.g. `x.to_str {}`, or a function from the module that defines them."
+            type is com.mezze.language.ast.MezzeType.FunctionType ->
+                "Field access '.$field' on a function, `$shown`: a function has no " +
+                    "fields. Call it first, then read the field off the result " +
+                    "— `f { … }.$field`."
+            else ->
+                "Field access '.$field' on `$shown`, which is not a record and has no " +
+                    "fields."
+        }
+    }
+
     /** An inherent method called on a receiver whose type nothing determined: no impl can be chosen. */
     fun undeterminedReceiver(method: String, loc: Loc?): TypeCheckError = TypeCheckError(
         "Cannot resolve inherent method '$method': the receiver's type could not be determined. " +

@@ -653,7 +653,9 @@ class Checker(internal val input: CoreInput) {
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
-        for (o in mine) if ((o.args + o.assoc.values).none { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) }) {
+        // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
+        // when it can, as the current core keeps it. One reaching none of them is the current core's to say.
+        for (o in mine) if ((o.args + o.assoc.values).none { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } && !linked(o, mine, fn)) {
             throw Unsupported("an ability use at a type its function does not mention")
         }
         if (groupSize > 1) throw Unsupported("constrained mutually recursive functions")
@@ -693,6 +695,21 @@ class Checker(internal val input: CoreInput) {
             else -> return false
         }
         return parts.any { carriesRow(TypeAnnotationConverter.convertWith(it, config), seen) }
+    }
+
+    /** Whether [o] shares a variable with a constraint of [all] that its function mentions, through any chain of them. */
+    private fun linked(o: Obligation, all: List<Obligation>, fn: FunctionType): Boolean {
+        fun vars(x: Obligation): Set<Int> = HashSet<Int>().also { into -> (x.args + x.assoc.values).forEach { s.metas(it, into) } }
+        val reached = HashSet<Obligation>()
+        val frontier = ArrayDeque<Obligation>()
+        for (x in all) if ((x.args + x.assoc.values).any { a -> s.mentionsGeneric(a) && sharesGeneric(a, fn) }) { reached += x; frontier += x }
+        val seen = HashSet<Int>()
+        while (frontier.isNotEmpty()) {
+            val x = frontier.removeFirst()
+            seen += vars(x)
+            for (y in all) if (y !in reached && vars(y).any { it in seen }) { reached += y; frontier += y }
+        }
+        return o in reached
     }
 
     /** Whether a generic variable of [a] occurs in [fn]'s parameters or result. */
@@ -1546,16 +1563,52 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A member read off a value known not to be a record: what that means, if anything, is the current core's rule. */
-    private fun notARecord(t: MezzeType) {
+    /** Whether [t] is no record a member can be read off: the program's fault, reported where [e] reads it. */
+    private fun notARecord(t: MezzeType, e: ParsedMemberAccess, called: Boolean = false): Boolean {
+        class Reported : RuntimeException(null, null, false, false)
+        // A method no impl declares, called on such a value: what the current core makes of it is its own.
+        fun fault(message: () -> String): Nothing {
+            if (called) throw Unsupported("a member read off a value that is not a record")
+            // The walk that reports faults goes on past this one, as the current core's solver does.
+            diag?.let { it.fieldOff(message(), e.loc); throw Reported() }
+            throw TypeError("record-fields", "a member read off a value that is not a record")
+        }
+        try { readable(t, e, ::fault) } catch (r: Reported) { return true }
+        return false
+    }
+
+    private fun readable(t: MezzeType, e: ParsedMemberAccess, fault: (() -> String) -> Nothing) {
+        fun shown(x: MezzeType) = diag?.shown(x) ?: s.resolve(x)
+        fun variant(v: VariantType) {
+            // A variant of one constructor reads its payload's field: the current core's rule.
+            if (s.variant(v).constructors.size <= 1 || s.variant(v).rowVar != null) throw Unsupported("a member read off a value that is not a record")
+            fault { Faults.fieldOnVariantMessage(e.member, com.mezze.language.ast.prettyPrintType(shown(v))) }
+        }
         when (val x = s.prune(t)) {
             is RecordType, is VarType -> Unit
-            is TypeApplication -> if (s.expand(x) !is RecordType) throw Unsupported("a member read off a value that is not a record")
-            else -> throw Unsupported("a member read off a value that is not a record")
+            is TypeApplication -> {
+                if (com.mezze.language.typechecker.types.expandTypeApplication(x, registry) is com.mezze.language.typechecker.types.TypeExpansionResult.Newtype) {
+                    fault { Faults.fieldOnNewtypeMessage(e.member, x.constructor) }
+                }
+                when (val ex = s.expand(x)) {
+                    is RecordType -> Unit
+                    is VariantType -> variant(ex)
+                    else -> throw Unsupported("a member read off a value that is not a record")
+                }
+            }
+            is VariantType -> variant(x)
+            is EffectRow -> throw Unsupported("a member read off a value that is not a record")
+            else -> {
+                // A primitive's fields read where its type came from a conversion the read then leaves unresolved: the current core
+                // reports what that leaves behind as well, which this core does not have.
+                if (diag != null && com.mezze.language.ast.PrimitiveTypes.toName(x) != null) diag!!.unworded("a field read off a primitive, and what the current core makes follow from it")
+                fault { Faults.fieldOnNonRecordMessage(e.member, shown(x)) }
+            }
         }
     }
 
     private fun fieldCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, env: Env): D {
-        notARecord(recv.ty)
+        notARecord(recv.ty, ma, called = true)
         val field = s.fresh()
         s.unify(recv.ty, RecordType(mapOf(ma.member to field), s.readRow(recv.ty)))
         return apply(e, DField(recv, ma.member, ma.loc, field), env, false)
@@ -1777,8 +1830,7 @@ class Checker(internal val input: CoreInput) {
         val field = s.fresh()
         val known = (s.prune(recv.ty) as? RecordType)?.let { s.record(it).fields.containsKey(e.member) } == true
         diag?.member(e, recv)
-        notARecord(recv.ty)
-        s.unify(recv.ty, RecordType(mapOf(e.member to field), s.readRow(recv.ty)))
+        if (!notARecord(recv.ty, e)) s.unify(recv.ty, RecordType(mapOf(e.member to field), s.readRow(recv.ty)))
         s.drain()
         return DField(recv, e.member, e.loc, field).also { it.open = !known || s.isUnbound(s.prune(field)) }
     }
