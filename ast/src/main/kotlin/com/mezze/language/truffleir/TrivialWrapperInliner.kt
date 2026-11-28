@@ -515,10 +515,11 @@ object TrivialWrapperInliner {
     private fun collapseWalk(node: NodeIR): NodeIR =
         maybeCollapseInlineOp(recurseChildren(node) { collapseWalk(it) })
 
-    private fun rewrite(node: NodeIR, wrappers: Map<Hash, FunctionIR>, stats: InlineStats, self: Hash): NodeIR {
+    /** [expanding]: the wrappers whose bodies [node] came from — two that call each other are not expanded forever. */
+    private fun rewrite(node: NodeIR, wrappers: Map<Hash, FunctionIR>, stats: InlineStats, self: Hash, expanding: Set<Hash> = emptySet()): NodeIR {
         // Top-level case: this node is itself a wrappable call.
         if (node is CallDirectIR && node.isScalarABI) {
-            val wrapper = if (node.targetHash == self) null else wrappers[node.targetHash]
+            val wrapper = if (node.targetHash == self || node.targetHash in expanding) null else wrappers[node.targetHash]
             if (wrapper != null && wrapper.paramSlots.size == node.args.size) {
                 // Recursively rewrite the args first (the caller's
                 // arguments may themselves contain wrappable calls), so
@@ -530,7 +531,7 @@ object TrivialWrapperInliner {
                 // zero, and the fixpoint burned all MAX_INLINE_PASSES passes on
                 // every run — MEASURED: 0 call sites inlined across the stdlib and
                 // still 8 passes, reporting 744 functions "changed".
-                val rewrittenArgs = mapIfChanged(node.args) { rewrite(it, wrappers, stats, self) }
+                val rewrittenArgs = mapIfChanged(node.args) { rewrite(it, wrappers, stats, self, expanding) }
                 // Closure-capture gate: a `MakeLambdaIR` arg that captures values
                 // (`__dict_<m>` closures like a `cmp = {a,b}-> a<b`) reads those from
                 // the CALLER's frame slots. Substituting it into the wrapper body
@@ -574,7 +575,7 @@ object TrivialWrapperInliner {
                         val collapsed = maybeCollapseInlineOp(substituted)
                         // Recurse in case the wrapper body referenced
                         // another wrapper (chain of trivial forwarders).
-                        return rewrite(collapsed, wrappers, stats, self)
+                        return rewrite(collapsed, wrappers, stats, self, expanding + node.targetHash)
                     } else {
                         stats.sitesSkippedHeavyArg++
                     }
@@ -604,7 +605,7 @@ object TrivialWrapperInliner {
         // loop with the operands positional, because the record both allocates
         // per iteration AND makes FusedLongTailLoop refuse the function.
         return maybeCollapseInlineOp(
-            recurseChildren(node) { rewrite(it, wrappers, stats, self) }
+            recurseChildren(node) { rewrite(it, wrappers, stats, self, expanding) }
         )
     }
 
