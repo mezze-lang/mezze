@@ -40,6 +40,26 @@ object CoreSwitch {
 
     val mode: Mode get() = watch.get()?.mode ?: asked
 
+    private val forcing = ThreadLocal<String?>()
+
+    /**
+     * For tests that compare the two routes: while [body] runs on this thread, a module declaring a top-level [name] is
+     * left to the current core, as one with a construct the new core does not handle would be.
+     */
+    fun <T> fallingBackOn(name: String, body: () -> T): T {
+        val before = forcing.get()
+        forcing.set(name)
+        try { return body() } finally { forcing.set(before) }
+    }
+
+    /** Why [module] is left to the current core by [fallingBackOn], or null. */
+    internal fun forced(module: com.mezze.language.parsedast.ParsedModule): String? {
+        val name = forcing.get() ?: return null
+        val declares = module.decls.any { it is com.mezze.language.parsedast.ParsedLetDecl && it.isSimpleBinding && it.variableName == name }
+        return if (declares) FORCED else null
+    }
+    const val FORCED = "a module a test sends back"
+
     /** `-Dmezze.dump.constraints=true` asks for the current core's constraints, which only that core has: it checks the module. */
     val dumpingConstraints: Boolean get() = System.getProperty("mezze.dump.constraints", "false") == "true"
 

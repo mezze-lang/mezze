@@ -25,10 +25,11 @@ class CoreAgreementTest {
         val accepted: Boolean get() = error == null
     }
 
-    /** A declaration the new core leaves to the current one: with it, the module is the current core's. */
-    private val poison = "\nlet poison_a = { poison_x } -> if poison_x == poison_x then poison_b { poison_x = poison_x } else 0\nlet poison_b = { poison_x } -> poison_a { poison_x = poison_x }\n"
-    private val poisonReason = "constrained mutually recursive functions"
-    private val poisonNames = setOf("poison_a", "poison_b")
+    /** A declaration that, under [CoreSwitch.fallingBackOn], leaves the module to the current core. */
+    private val poisonName = "poison_marker"
+    private val poison = "\nlet $poisonName = 0\n"
+    private val poisonReason = CoreSwitch.FORCED
+    private val poisonNames = setOf(poisonName)
 
     /** [text] with each type variable and row named by where it first appears: two types equal up to renaming read the same. */
     private fun normal(text: String): String {
@@ -41,7 +42,9 @@ class CoreAgreementTest {
     private fun judge(mode: CoreSwitch.Mode, code: String): Judged {
         val seen = ArrayList<CoreSwitch.Outcome>()
         val result = CoreSwitch.watching(mode, { seen += it }) {
-            runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }
+            CoreSwitch.fallingBackOn(poisonName) {
+                runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }
+            }
         }
         val failure = result.exceptionOrNull()
         if (failure != null && failure !is TypeCheckError) throw failure

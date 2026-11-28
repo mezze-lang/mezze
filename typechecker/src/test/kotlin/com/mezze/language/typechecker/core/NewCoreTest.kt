@@ -76,16 +76,27 @@ class NewCoreTest {
 
     @Test
     fun `a construct the new core does not handle sends the module back with its reason`() {
-        val seen = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val seen = ArrayList<CoreSwitch.Outcome>()
+        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+            CoreSwitch.fallingBackOn("unhandled") {
+                TypeChecker().typeCheck(MezzeParser().parseParsedModule("let unhandled = 1\nlet main = {} -> unhandled", "test.mz"), Paths.get("."))
+            }
+        }
+        // The modules it imports are checked first; the program itself is the last.
+        assertEquals(CoreSwitch.FORCED, seen.last().fallback)
+    }
+
+    @Test
+    fun `constrained mutually recursive functions share their constraints`() {
+        val code = """
             let even = { x } -> if x == x then odd { x = x } else 0
             let odd = { x } -> even { x = x }
-            let main = {} -> {}
-            """,
-        )
-        // The modules it imports are checked first; the program itself is the last.
-        assertEquals("constrained mutually recursive functions", seen.last().fallback)
+            let main = {} -> even { x = "a" }
+            """
+        assertNull(fallback(code), "the group goes through the new core")
+        // The current core types `odd` as `{x: 'a} -> 'b`, without the `Eq` it reaches through `even`: its answer is not this core's.
+        assertEquals("{ x: 'a } with Eq 'a -> Int", printed(code, "even"))
+        assertEquals("{ x: 'a } with Eq 'a -> Int", printed(code, "odd"))
     }
 
     @Test
@@ -952,7 +963,7 @@ class NewCoreTest {
             TypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearTypeCheckingStack()
-            return CoreSwitch.watching(mode, {}) {
+            return CoreSwitch.watching(mode, {}) { CoreSwitch.fallingBackOn("poison_marker") {
                 val printed = runCatching {
                     TypeChecker().typeCheck(MezzeParser().parseParsedModule(lib.trimIndent(), "lib.mz"), dir).getVariableType(name)
                 }.getOrNull()?.let { com.mezze.language.ast.prettyPrintType(it) }
@@ -960,7 +971,7 @@ class NewCoreTest {
                     TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir).getVariableType("r") != null
                 }.getOrDefault(false)
                 accepted to printed
-            }
+            } }
         } finally { dir.toFile().deleteRecursively() }
     }
 
@@ -972,8 +983,8 @@ class NewCoreTest {
                 {width, height} if width > 0 && height > 0 -> True
                 _ -> False
         """
-        // Constrained mutually recursive functions are the current core's: this copy of the module does not go through the new one.
-        val poisoned = lib.trimIndent() + "\nlet poison_a = { poison_x } -> if poison_x == poison_x then poison_b { poison_x = poison_x } else 0\nlet poison_b = { poison_x } -> poison_a { poison_x = poison_x }\n"
+        // This copy of the module is sent back to the current core (`CoreSwitch.fallingBackOn`).
+        val poisoned = lib.trimIndent() + "\nlet poison_marker = 0\n"
         val app = """
             use lib::{ is_valid }
             let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }

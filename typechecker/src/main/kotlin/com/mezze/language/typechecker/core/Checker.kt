@@ -309,6 +309,7 @@ class Checker(internal val input: CoreInput) {
 
     private fun checked(): CoreOutput {
         val module = input.module
+        CoreSwitch.forced(module)?.let { throw Unsupported(it) }
         val lets = ArrayList<ParsedDecl>()
         for (decl in module.decls) when (decl) {
             is ParsedLetDecl -> {
@@ -484,6 +485,7 @@ class Checker(internal val input: CoreInput) {
         abilities.writtenHere = null
         s.level--
         unpinnedReceivers()
+        val shared = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Obligation, Boolean>())
         for (t in members) {
             if (!t.decl.isSimpleBinding) {
                 // Neither the record nor a name bound out of it is generalised.
@@ -493,9 +495,17 @@ class Checker(internal val input: CoreInput) {
             else if (generalizes(t.decl.value, t.type)) {
                 s.generalize(t.type)
                 t.type = s.shared(t.type)
-                t.scheme = withConstraints(t.type, members.size)
+                t.scheme = withConstraints(t.type, members.size, shared.takeIf { members.size > 1 })
             } else t.scheme = t.type
             t.done = true
+        }
+        // Mutually recursive functions share their constraints: each takes those over the variables its own type mentions,
+        // and one over none of theirs is the current core's to say.
+        if (members.size > 1 && shared.isNotEmpty()) {
+            val mine = abilities.open.filter { o -> o.asked || (o.args + o.assoc.values).any { s.mentionsGeneric(it) } }
+            if (mine.any { it !in shared }) throw Unsupported("an ability use at a type its function does not mention")
+            abilities.open.removeAll(shared)
+            for (o in shared) o.resolved = true
         }
     }
 
@@ -631,7 +641,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** [ty], generalised, with the open obligations over its generic variables as its constraints. */
-    private fun withConstraints(ty: MezzeType, groupSize: Int): MezzeType {
+    private fun withConstraints(ty: MezzeType, groupSize: Int, group: MutableSet<Obligation>? = null): MezzeType {
         if (abilities.open.isEmpty()) return ty
         // A use an impl for any type waits on, over this binding's variables a function's type does not mention, or under a value, is that
         // impl's: no caller chooses it.
@@ -661,24 +671,27 @@ class Checker(internal val input: CoreInput) {
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
         // when it can, as the current core keeps it. One reaching none of them is the current core's to say.
-        for (o in mine) if ((o.args + o.assoc.values).none { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } && !linked(o, mine, fn)) {
-            throw Unsupported("an ability use at a type its function does not mention")
-        }
-        if (groupSize > 1) throw Unsupported("constrained mutually recursive functions")
-        // One constraint per ability and arguments: the same use twice has the same associated types.
+        // In a group of mutually recursive functions it may be another member's: each takes those its own type reaches.
+        val reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } || linked(o, mine, fn) }
+        if (group == null && reached.size < mine.size) throw Unsupported("an ability use at a type its function does not mention")
+        if (group != null) { group += reached; return if (reached.isEmpty()) ty else fn.copy(abilityConstraints = keyed(reached)) }
+        val constraints = keyed(mine)
+        abilities.open.removeAll(mine.toSet())
+        for (o in mine) o.resolved = true
+        return fn.copy(abilityConstraints = constraints)
+    }
+
+    /** One constraint per ability and arguments — the same use twice has the same associated types — those that decide an associated type first, each kind in the order it arose. */
+    private fun keyed(mine: List<Obligation>): List<FunctionAbilityConstraint> {
         val byKey = LinkedHashMap<String, Obligation>()
         for (o in mine) {
             val key = if (mine.size == 1) "" else o.ability.name + o.args.joinToString { TypeText.of(s.resolve(it)) }
             val first = byKey.putIfAbsent(key, o)
             if (first != null) for ((k, v) in o.assoc) s.unify(first.assoc.getValue(k), v)
         }
-        abilities.open.removeAll(mine.toSet())
-        for (o in mine) o.resolved = true
-        // Those that decide an associated type first, each kind in the order it arose.
-        val constraints = byKey.values.sortedBy { if (it.assoc.isEmpty()) 1 else 0 }.map { o ->
+        return byKey.values.sortedBy { if (it.assoc.isEmpty()) 1 else 0 }.map { o ->
             FunctionAbilityConstraint(o.ability.name, o.args, o.assoc, o.ability.hash)
         }
-        return fn.copy(abilityConstraints = constraints)
     }
 
     /** Whether a value of [t] can hold a function whose row is open: such a result carries what a callback performs. */
