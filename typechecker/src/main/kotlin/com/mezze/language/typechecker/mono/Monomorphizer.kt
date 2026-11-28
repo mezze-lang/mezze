@@ -668,6 +668,28 @@ class Monomorphizer(
      * Returns args in callee-typeParam order, or null if we can't
      * confidently derive a full set (upstream falls back to dict-passing).
      */
+    /**
+     * Whether [typeArgs], read as [callee]'s own type parameters, agree with the
+     * site's function type.
+     *
+     * A METHOD call's instantiation is not that: it carries the ABILITY's
+     * arguments — the receiver type (`ExprMethodConstraints`: `listOf(receiver)`)
+     * — and an impl op over `['t]` has one parameter too, so the sizes matched
+     * and `[].concat { ys }` on a `[Int]` specialized `concat` at `'t = [Int]`:
+     * its `seq::concat` call was cut at `[[Int]]` (the native contract caught
+     * it). Read by name into the callee's RESULT, a wrong reading contradicts
+     * the site's result where that is known; the right one never does. Only the
+     * result is asked: it is what the specialization hands back, and a parameter
+     * record may legitimately differ in shape (a receiver riding in the callee).
+     */
+    private fun instantiationFitsSite(callee: TypedLetDecl, typeArgs: List<MezzeType>, siteType: MezzeType?): Boolean {
+        val siteRet = (siteType as? MezzeType.FunctionType)?.returnType ?: return true
+        val calleeRet = (callee.scheme.type as? MezzeType.FunctionType)?.returnType ?: return true
+        val bindings = HashMap<String, MezzeType>()
+        callee.typeParams.zip(typeArgs).forEach { (tp, arg) -> bindings[tp.name] = arg }
+        return unify(calleeRet, siteRet, bindings)
+    }
+
     private fun deriveTransitiveTypeArgs(
         callee: TypedLetDecl,
         inst: TypeInstantiation?,
@@ -678,7 +700,8 @@ class Monomorphizer(
         if (typeParams.isEmpty()) return null
 
         if (inst != null && inst.typeArgs.size == typeParams.size &&
-            inst.typeArgs.all { isConcreteEnough(it) }
+            inst.typeArgs.all { isConcreteEnough(it) } &&
+            instantiationFitsSite(callee, inst.typeArgs, siteType)
         ) {
             return inst.typeArgs
         }

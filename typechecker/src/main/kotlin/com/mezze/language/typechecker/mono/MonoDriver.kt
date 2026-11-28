@@ -733,7 +733,21 @@ object MonoDriver {
             ?.takeIf { receiverParam != null && receiverParam !in it.fields }
             ?.let { it.copy(fields = mapOf(receiverParam!! to receiverType) + it.fields) }
             ?: callArg.type
-        val baseArgs = deriveTypeArgs(opParamType, opTypeParams.dropLast(extraForallArgs.size), appliedArgType)
+        // The impl's own variables, read off its TARGET against the receiver. The
+        // op's laundered surface may name none of them in its parameter —
+        // `Iterable for Map 'k 'v`'s `to_iter` is typed `{it: 'it} -> Iter {k: 'k,
+        // v: 'v}` — so the argument alone binds only `'it`, and `'k`/`'v`, absent
+        // from the parameter, read as PHANTOM and were filled with `Int`: the
+        // specialization for a `Map Str Int` was cut at `{k: Int, v: Int}`, and its
+        // `map::to_seq` call carried that type (the native contract caught it).
+        // The phantom test reads the op's WHOLE type for the same reason.
+        val fromTarget = HashMap<String, MezzeType>()
+        for (target in match.impl.targetTypes) {
+            val b = HashMap<String, MezzeType>()
+            if (unify(target, receiverType, b)) b.forEach { (k, v) -> fromTarget.putIfAbsent(k, v) }
+        }
+        val baseArgs = deriveTypeArgs(opParamType, opTypeParams.dropLast(extraForallArgs.size), appliedArgType,
+            fullSchemeType = opBody.type, seed = fromTarget)
         val args = if (baseArgs != null) baseArgs + extraForallArgs else null
         if (args != null && args.all { isConcrete(it) }) {
             // #424: harvest closure args from the method-style call too.
@@ -885,10 +899,13 @@ object MonoDriver {
         // resolved ability impl). The caller is responsible for the final
         // all-concrete check.
         allowPartial: Boolean = false,
+        // Bindings already known from elsewhere (an impl target against its
+        // receiver); the site must agree with them.
+        seed: Map<String, MezzeType> = emptyMap(),
     ): List<MezzeType>? {
         if (typeParams.isEmpty()) return emptyList()
         val phantomProbe = fullSchemeType ?: genericType
-        val nameToBinding = HashMap<String, MezzeType>()
+        val nameToBinding = HashMap<String, MezzeType>(seed)
         if (!unify(genericType, siteType, nameToBinding)) return null
         val args = ArrayList<MezzeType>(typeParams.size)
         for (tp in typeParams) {

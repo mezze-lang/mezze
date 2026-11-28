@@ -257,6 +257,7 @@ class MonomorphizerTest {
         val gh = Hash("a".repeat(64))
         val tv = TypeVar("'a", 0, 1)
         val varT = MezzeType.VarType(tv)
+        val listOfA = MezzeType.TypeApplication("List", listOf(varT))
         val recDecl = TypedLetDecl(
             hash = gh,
             name = "rec",
@@ -265,10 +266,12 @@ class MonomorphizerTest {
             value = TypedLambda(
                 params = listOf(TypedParam("x", varT, loc)),
                 body = TypedCall(
-                    function = TypedVar("rec", BindingRef.ByHash(gh), MezzeType.FunctionType(varT, varT), loc),
+                    // The callee typed at its instantiation, as the type checker writes it: a site
+                    // whose type contradicts its instantiation is not trusted (instantiationFitsSite).
+                    function = TypedVar("rec", BindingRef.ByHash(gh), MezzeType.FunctionType(listOfA, listOfA), loc),
                     arg = TypedVar("x", BindingRef.Param(0), varT, loc),
                     instantiation = TypeInstantiation(
-                        typeArgs = listOf(MezzeType.TypeApplication("List", listOf(varT))),
+                        typeArgs = listOf(listOfA),
                         abilityImpls = emptyList()
                     ),
                     isTailCall = false,
