@@ -619,9 +619,9 @@ class Checker(internal val input: CoreInput) {
         for (o in mine) if (o.unmatched) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.
         // One no impl could give is the program's fault.
-        for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
-            // Over operands nothing determines the current core keeps such a constraint, and the function no caller can call stands.
-            if (o.args.all { s.isUnbound(s.prune(it)) }) throw Unsupported("a constraint whose known result no impl gives, over operands nothing determines")
+        // Over operands nothing determines, the constraint stays: an impl another module writes can give that result, and a call with
+        // operands none fits is refused where it is made.
+        for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !o.args.all { s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
             if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be")
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }

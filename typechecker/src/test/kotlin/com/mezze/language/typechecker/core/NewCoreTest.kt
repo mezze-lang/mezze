@@ -1436,9 +1436,26 @@ class NewCoreTest {
     )
 
     @Test
-    fun `a known result no impl gives, over operands nothing determines, is the current core's to keep`() {
-        // The current core keeps `with NumAdd 'b 'a having 'out = Str`: a function no caller can call. Not this core's to decide.
-        assertEquals("a constraint whose known result no impl gives, over operands nothing determines",
-            fallback("let g = { x, y } -> do\n  let s: Str = x + y\n  s\n"))
+    fun `a known result no impl gives yet, over operands nothing determines, stays a constraint a call must meet`() {
+        val g = "pub let g = { x, y } -> do\n  let s: Str = x + y\n  s\n"
+        // Another module may write the impl: unless it is called, g is a fine generic function.
+        assertEquals("{ x: 'a, y: 'b } with NumAdd 'b 'a having 'out = Str -> Str", printed(g, "g"))
+        // A call whose operands no impl fits is refused where it is made, as `let s: Str = 1 + 2` is.
+        val bad = refusal(g + "let bad = {} -> g { x = 1, y = 2 }\n")
+        assertEquals("T0201_TYPE_MISMATCH", bad?.code?.name, bad?.message)
+        // An operand that is known leaves nothing for another module to give.
+        assertEquals("V0408_NO_IMPLEMENTATION", refusal("let g = { x } -> do\n  let s: Str = x + 1\n  s\n")?.code?.name)
+        val app = """
+            use std::abilities::numeric::{ NumAdd }
+            use lib::{ g }
+            newtype Money = Int
+            impl NumAdd Money for Money having 'out = Str where {
+              add = { it, r } -> "m"
+            }
+            let r = {} -> g { x = Money.(1), y = Money.(2) }
+        """
+        val (accepted, type) = twoModules(CoreSwitch.Mode.NEW, g, app, "g")
+        assertTrue(accepted, "a module that writes the impl can call g")
+        assertEquals("{ x: 'a, y: 'b } with NumAdd 'b 'a having 'out = Str -> Str", type)
     }
 }
