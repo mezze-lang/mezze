@@ -381,10 +381,12 @@ class Checker(internal val input: CoreInput) {
         }
     }
 
-    /** What a value typed outside any function performed, or null when nothing; a row left open there is no one's to close. */
+    /** What a value typed outside any function performed, or null when nothing; a row left open there closes on what it names. */
     private fun loaded(a: Ambient): Loads? {
         a.tail?.let { t ->
-            val rest = s.effects(EffectRow(emptySet(), rowVar = t))
+            var rest = s.effects(EffectRow(emptySet(), rowVar = t))
+            // Outside any function nothing can add to a row left open: it performs only what it names.
+            rest.rowVar?.takeIf { s.isMeta(it) }?.let { r -> s.unify(EffectRow(emptySet(), rowVar = r), EffectRow(emptySet())); rest = s.effects(EffectRow(emptySet(), rowVar = t)) }
             if (rest.rowVar != null) throw Unsupported("an effect performed outside any function")
             a.names += rest.effects
             for (i in rest.effectInstances) instance(a, i)

@@ -1337,4 +1337,26 @@ class NewCoreTest {
         )
         assertEquals("V0408_NO_IMPLEMENTATION", bad?.code?.name, "no NumDiv gives a Result: ${bad?.message}")
     }
+
+    @Test
+    fun `a module's own expression closes a row nothing can add to`() {
+        val code = """
+        use std::effects::parallel::{ Parallel, LoomParallel, chunk_fold }
+        use std::collections::iter
+        use std::collections::seq
+        use std::abilities::iter::{ Iterable }
+        perform LoomParallel in chunk_fold {
+          xs = seq::range { start = 1, end = 101 },
+          zero = 0,
+          f = { xs } -> xs.to_iter {}.map { f = { x } -> x / 10 }.sum {},
+          combine = { l, r } -> l + r,
+        }
+        """
+        val seen = outcomes(CoreSwitch.Mode.DIFF, code)
+        // The stdlib modules it imports are checked on the way; the program is the one module not of the stdlib.
+        val own = seen.singleOrNull { o -> o.path?.let { it.startsWith("std") || "stdlib" in it } != true } ?: error("the program was not checked: ${refusal(code)}")
+        assertNull(own.fallback, "the new core handles the module")
+        // A call's recorded type arguments are a difference of their own, open for every module.
+        assertEquals(emptyList(), own.differences.filter { it.kind != "TypedCall.instantiation" }.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
+    }
 }
