@@ -398,7 +398,7 @@ object HoverInfo {
                         catch (_: Exception) { null }
                     }
                 val bindingType = annotated ?: typedBinding.scheme.type
-                if (bindingType !is MezzeType.VarType) {
+                if (bindingType !is MezzeType.VarType || (annotated == null && typedBinding.scheme.abilityConstraints.isNotEmpty())) {
                     val doc = findDocForDecl(state.parsedModule, word)
                     val meta = findMetadataForDecl(state.parsedModule, word)
                     // Surface the scheme's ability constraints (`with Eq 'a`) —

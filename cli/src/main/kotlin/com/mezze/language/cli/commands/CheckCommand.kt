@@ -662,7 +662,7 @@ class CheckCommand {
 
         for (decl in letDecls) {
             val vis = if (decl.isPublic) "pub " else ""
-            val typeStr = prettyPrintType(decl.scheme.type)
+            val typeStr = com.mezze.language.typechecker.compiler.ConstrainedValues.shown(decl, module)
             println("${vis}${decl.name} : $typeStr")
         }
     }

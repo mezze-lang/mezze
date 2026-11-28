@@ -874,7 +874,7 @@ private fun printTypedModuleSuccess(module: com.mezze.language.typedast.TypedMod
         println()
         for (decl in letDecls) {
             val vis = if (decl.isPublic) "pub " else ""
-            val typeStr = prettyPrintType(decl.scheme.type)
+            val typeStr = com.mezze.language.typechecker.compiler.ConstrainedValues.shown(decl, module)
             val hashStr = decl.hash.hex.take(8)
             println("${vis}${decl.name} : $typeStr  [#$hashStr]")
         }

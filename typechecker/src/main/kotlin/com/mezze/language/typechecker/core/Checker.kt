@@ -45,6 +45,15 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
     /** What its value performs where it stands, outside any function. */
     var loads: Loads? = null
 
+    /** How many times the module names it after it is typed. */
+    var uses = 0
+
+    /**
+     * A value whose ability use nothing in its module settled keeps it: `'a with Convert 'a Int`, [scheme] its type,
+     * these its constraints. Each use settles them; lowering alone builds it as a function taking the dictionaries.
+     */
+    var constraints: List<FunctionAbilityConstraint> = emptyList()
+
     /** Each variable its annotation writes that an effect's or ability's operation took as its own: the current core writes the operation's there. */
     val taken = HashSet<TypeVar>()
     val typed: Boolean get() = ::type.isInitialized
@@ -352,12 +361,20 @@ class Checker(internal val input: CoreInput) {
         }
 
         s.drain()
-        diag?.let { it.partial = partial(top); throw Diagnosed }
+        diag?.let { d ->
+            // A module whose only fault is found once every declaration is typed: its expression a value nothing determines.
+            if (d.clean()) try {
+                abilities.settle(); s.drain()
+                if (abilities.open.isNotEmpty()) constrainedValues(top)
+            } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
+            d.partial = partial(top); throw Diagnosed
+        }
         abilities.settle(); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
         }
+        if (abilities.open.isNotEmpty()) constrainedValues(top)
         if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
         for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.
@@ -496,7 +513,11 @@ class Checker(internal val input: CoreInput) {
                 s.generalize(t.type)
                 t.type = s.shared(t.type)
                 t.scheme = withConstraints(t.type, members.size, shared.takeIf { members.size > 1 })
-            } else t.scheme = t.type
+            } else {
+                // A value is not generalised: what its type leaves open is the module's, and no later function takes it as its own.
+                t.scheme = t.type
+                s.lower(t.type)
+            }
             t.done = true
         }
         // Mutually recursive functions share their constraints: each takes those over the variables its own type mentions,
@@ -743,6 +764,49 @@ class Checker(internal val input: CoreInput) {
         val theirs = HashSet<Int>()
         collect(fn.paramType, theirs); collect(fn.returnType, theirs)
         return mine.any { it in theirs }
+    }
+
+    /**
+     * Ability uses nothing in the module determined, once every declaration is typed. One over the type of a top-level
+     * value — what only that value's type holds — is the value's: it keeps a constrained type, `'a with Convert 'a Int`,
+     * and each use settles it. The module's own expression being such a value is refused: nothing would choose the impl
+     * it runs with.
+     */
+    private fun constrainedValues(top: Map<ParsedTopLevelExpr, D>) {
+        fun metasOf(t: MezzeType): Set<Int> = HashSet<Int>().also { s.metas(t, it) }
+        val byValue = LinkedHashMap<Top, ArrayList<Obligation>>()
+        for (o in abilities.open.toList()) {
+            val m = HashSet<Int>()
+            for (a in o.args + o.assoc.values) s.metas(a, m)
+            if (m.isEmpty()) continue
+            for ((e, d) in top) if (s.prune(d.ty) !is FunctionType && metasOf(d.ty).any { it in m }) {
+                val constraint = (listOf(o.ability.name) + o.args.map { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }).joinToString(" ")
+                throw TypeError("undetermined", "a module expression whose type nothing determines").worded {
+                    Faults.undeterminedValue(constraint, com.mezze.language.ast.prettyPrintType(s.resolve(d.ty)), e.loc)
+                }
+            }
+            val holders = tops.values.filter { it.typed && metasOf(it.type).any { v -> v in m } }
+            val v = holders.singleOrNull() ?: continue
+            if (!v.decl.isSimpleBinding || v.annotated || v.part || v.uses > 0 || s.prune(v.type) is FunctionType) continue
+            // An importer has to settle it at each use: not yet.
+            if (v.decl.visibility == Visibility.PUBLIC) continue
+            if (!metasOf(v.type).containsAll(m)) continue
+            byValue.getOrPut(v) { ArrayList() } += o
+        }
+        if (byValue.isEmpty()) return
+        val at = s.level
+        s.level = at - 1
+        try {
+            for ((v, mine) in byValue) {
+                s.generalize(v.type)
+                for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
+                v.type = s.shared(v.type)
+                v.scheme = v.type
+                v.constraints = keyed(mine)
+                abilities.open.removeAll(mine.toSet())
+                for (o in mine) o.resolved = true
+            }
+        } finally { s.level = at }
     }
 
     private fun generalizes(value: ParsedExpr, ty: MezzeType): Boolean = when (value) {
@@ -1106,6 +1170,7 @@ class Checker(internal val input: CoreInput) {
                     t.self?.used = true
                 }
                 if (t.done) {
+                    t.uses++
                     // An inherent operation written before an annotated declaration reads it as written: the declaration's own variables.
                     val early = earlyUses?.takeIf { t.annotated && (declAt[t.decl] ?: 0) > currentAt }
                     if (early == null) return variable(name, null, e.loc, use(t.scheme, quirk = false))

@@ -239,6 +239,43 @@ fun prettyPrintType(type: MezzeType): String {
 }
 
 /**
+ * A value's type with the constraints its scheme keeps — `'a with Convert 'a Int` — one naming of the variables
+ * for both. A value whose ability use nothing settled has no function in its type: the constraints are the scheme's.
+ */
+fun prettyPrintScheme(type: MezzeType, constraints: List<MezzeType.FunctionAbilityConstraint>): String {
+    if (constraints.isEmpty()) return prettyPrintType(type)
+    val parts = LinkedHashMap<String, MezzeType>()
+    parts["0"] = type
+    constraints.forEachIndexed { i, c ->
+        c.typeArgs.forEachIndexed { j, a -> parts["c${i}_$j"] = a }
+        c.associatedTypeBindings.entries.forEachIndexed { j, (_, a) -> parts["c${i}_b$j"] = a }
+    }
+    val mapping = collectTypeVariables(MezzeType.RecordType(parts))
+    return prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping)
+}
+
+/** ` with Ability 'a, …` for [constraints], or nothing. */
+private fun withClause(constraints: List<MezzeType.FunctionAbilityConstraint>, typeVarMapping: MutableMap<TypeVar, String>): String {
+    if (constraints.isEmpty()) return ""
+    return " with " + constraints.joinToString(", ") { constraint ->
+        val typeArgs = constraint.typeArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintTypeWithMapping(it, typeVarMapping)) }
+        val head = if (typeArgs.isNotEmpty()) "${constraint.abilityName} $typeArgs" else constraint.abilityName
+        if (constraint.associatedTypeBindings.isEmpty()) {
+            head
+        } else {
+            // Mirror the effect-row printer: `having 'a = T, 'b = U`,
+            // comma-joined, sorted by key.
+            val bindingsStr = constraint.associatedTypeBindings.entries
+                .sortedBy { it.key.removePrefix("'") }
+                .joinToString(", ") { (name, ty) ->
+                    "'${name.removePrefix("'")} = ${prettyPrintTypeWithMapping(ty, typeVarMapping)}"
+                }
+            "$head having $bindingsStr"
+        }
+    }
+}
+
+/**
  * Two types printed against ONE shared naming of their type variables.
  *
  * For "expected X but got Y": printed separately, each side numbers its
@@ -326,26 +363,7 @@ private fun prettyPrintTypeWithMapping(type: MezzeType, typeVarMapping: MutableM
             constraint.typeArgs.any { arg -> arg is MezzeType.VarType }
         }
 
-        val abilityConstraints = if (filteredConstraints.isNotEmpty()) {
-            " with " + filteredConstraints.joinToString(", ") { constraint ->
-                val typeArgs = constraint.typeArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintTypeWithMapping(it, typeVarMapping)) }
-                val head = if (typeArgs.isNotEmpty()) "${constraint.abilityName} $typeArgs" else constraint.abilityName
-                if (constraint.associatedTypeBindings.isEmpty()) {
-                    head
-                } else {
-                    // Mirror the effect-row printer: `having 'a = T, 'b = U`,
-                    // comma-joined, sorted by key.
-                    val bindingsStr = constraint.associatedTypeBindings.entries
-                        .sortedBy { it.key.removePrefix("'") }
-                        .joinToString(", ") { (name, ty) ->
-                            "'${name.removePrefix("'")} = ${prettyPrintTypeWithMapping(ty, typeVarMapping)}"
-                        }
-                    "$head having $bindingsStr"
-                }
-            }
-        } else {
-            ""
-        }
+        val abilityConstraints = withClause(filteredConstraints, typeVarMapping)
 
         val returnTypeStr = prettyPrintTypeWithMapping(type.returnType, typeVarMapping)
 

@@ -199,7 +199,8 @@ class AbilityMethodCallTest {
 
             let test = 42.convert {}
 
-            test
+            # Another module may write another impl for Int: a use settles what it converts to.
+            let shown: Str = test
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")

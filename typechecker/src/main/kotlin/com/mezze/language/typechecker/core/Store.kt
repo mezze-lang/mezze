@@ -237,6 +237,9 @@ class Store(private val registry: DeclarationRegistry) {
         try { return body(w) } finally { steps += w.visits; w.visits = 0; w.done = null; spare = w }
     }
 
+    /** Every variable in [t] brought up to the current level: a binding of this level holds it, and no deeper one generalises it. */
+    fun lower(t: MezzeType) = adjust(t, null, level)
+
     /** The occurs check, and every variable in [t0] brought up to [lvl]: it is now reachable from a variable of that level. */
     private fun adjust(t0: MezzeType, v: VarType?, lvl: Int) {
         val t = prune(t0)

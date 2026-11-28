@@ -305,7 +305,7 @@ private fun compileModule(
     /** Per-call-site instantiated callee arrows — see `TypedASTCompiler.callSiteArrows`. */
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),
 ): CompileResult {
-    val wrapped = EntryFunctionBuilder.wrapTopLevel(typedModule)
+    val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(EntryFunctionBuilder.wrapTopLevel(typedModule))
 
     val allAbilityImpls = mutableListOf<TypedAbilityImpl>()
     allAbilityImpls.addAll(wrapped.abilityImpls)
@@ -355,7 +355,7 @@ private fun compileModule(
         if (stdlibModule.hash in preludeModuleHashes) continue
         if (stdlibModule.hash in seenHashes) continue
         seenHashes.add(stdlibModule.hash)
-        importedModules.add(stdlibModule)
+        importedModules.add(com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(stdlibModule))
         importedPerformers.addAll(stdlibModule.performerDecls)
     }
     for ((_, cached) in ModuleTypeChecker.getAllCachedModules()) {
@@ -363,7 +363,7 @@ private fun compileModule(
         if (stdlibModule.hash in preludeModuleHashes) continue
         if (stdlibModule.hash in seenHashes) continue
         seenHashes.add(stdlibModule.hash)
-        importedModules.add(stdlibModule)
+        importedModules.add(com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(stdlibModule))
         importedPerformers.addAll(stdlibModule.performerDecls)
     }
 

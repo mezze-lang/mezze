@@ -210,8 +210,9 @@ class Resolve(
         names[name] = type
         types[name] = type
         val free = collectTypeVarsInOrder(type, sortFields = false).distinctBy { it.name }.map { TypeParam(it.name, TypeKind.Star) }
-        val constraints = (type as? FunctionType)?.abilityConstraints
-            ?.mapNotNull { c -> c.abilityHash?.let { h -> TypedAbilityConstraint(h, c.typeArgs) } } ?: emptyList()
+        // A value nothing in its module settled carries its constraints on its scheme: there is no function in its type.
+        val written = (type as? FunctionType)?.abilityConstraints ?: top.constraints.map { c -> c.copy(typeArgs = c.typeArgs.map(::z), associatedTypeBindings = c.associatedTypeBindings.mapValues { z(it.value) }) }
+        val constraints = written.mapNotNull { c -> c.abilityHash?.let { h -> TypedAbilityConstraint(h, c.typeArgs) } }
         return TypedLetDecl(decl.identity, name, free, value, TypeScheme(free, constraints, type), decl.visibility == Visibility.PUBLIC, decl.loc)
     }
 
