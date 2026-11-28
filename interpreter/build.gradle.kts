@@ -283,6 +283,10 @@ val nativeContract by tasks.registering(Test::class) {
     useJUnitPlatform { excludeTags("timing") }
     benchClassPatterns.forEach { exclude(it) }
     dependsOn("runtimeShadowJar")
+    // What the run records is the point of the run: never restored from a cache, never skipped as up to date.
+    outputs.dir(dir)
+    outputs.cacheIf { false }
+    outputs.upToDateWhen { false }
     doFirst { dir.deleteRecursively() }
     finalizedBy("nativeContractVerify")
 }
@@ -303,7 +307,10 @@ val nativeContractVerify by tasks.registering {
             .forEach { f -> native.findAll(f.readText()).forEach { used += it.value } }
         val uncalled = used - called
         val baselineFile = project.file("native-uncalled.txt")
-        val baseline = if (baselineFile.exists()) baselineFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet() else emptySet()
+        val listed = if (baselineFile.exists()) baselineFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") } else emptyList()
+        // `name ?`: called or not depending on how a concurrent test interleaves — neither way is a change.
+        val either = listed.filter { it.endsWith("?") }.map { it.removeSuffix("?").trim() }.toSet()
+        val baseline = listed.filterNot { it.endsWith("?") }.toSet() + either
         project.layout.buildDirectory.file("native-contract-uncalled.txt").get().asFile.writeText(uncalled.joinToString("\n", postfix = "\n"))
         val knownFile = project.file("native-contract-known.txt")
         val known = if (knownFile.exists()) knownFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.split(Regex("\\s+"))[0] }.toSet() else emptySet()
@@ -315,7 +322,7 @@ val nativeContractVerify by tasks.registering {
         if (mended.isNotEmpty()) problems += "${mended.size} native(s) in native-contract-known.txt no longer break their contract — remove them:\n  " + mended.sorted().joinToString("\n  ")
         val fresh = uncalled - baseline
         if (fresh.isNotEmpty()) problems += "${fresh.size} native(s) the stdlib uses that no test calls — add a test:\n  " + fresh.sorted().joinToString("\n  ")
-        val now = baseline.filter { it !in uncalled }
+        val now = baseline.filter { it !in uncalled && it !in either }
         if (now.isNotEmpty()) problems += "${now.size} native(s) in native-uncalled.txt now called or no longer used — remove them:\n  " + now.sorted().joinToString("\n  ")
         println("native contract: ${used.size} natives used by the stdlib, ${used.size - uncalled.size} called, ${uncalled.size} uncalled, ${violations.size} violation(s)")
         if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))

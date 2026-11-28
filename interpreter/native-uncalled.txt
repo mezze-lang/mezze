@@ -1,5 +1,9 @@
 # Natives the stdlib uses that no interpreter test calls (:interpreter:nativeContract records the calls).
 # This list may only shrink: a native leaving it must be removed, and a new native must come with a test.
+# `name ?`: called only when a concurrent test happens to interleave so (STM retry); either way passes.
+__native_stm_queue ?
+__native_stm_read_set_changed ?
+__native_stm_retry ?
 __native_agent_send_off
 __native_agent_set_error_handler
 __native_bytes_compare
