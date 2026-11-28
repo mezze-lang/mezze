@@ -82,6 +82,9 @@ internal class Diagnosis(private val c: Checker) {
 
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
+
+    /** Whether a fault of the group being typed is already reported: what it left half-typed says nothing more. */
+    fun faulted(): Boolean = solving.any { it.group == group } || typing.any { it.group == group }
     private val undefined = ArrayList<UndefinedVariable>()
     private val after = ArrayList<TypeChecker.TypeCheckError>()
     private var unworded: String? = null

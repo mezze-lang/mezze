@@ -451,6 +451,7 @@ class Checker(internal val input: CoreInput) {
             if (t.annotated) {
                 val written = t.type
                 val native = com.mezze.language.typechecker.types.bodyContainsNativeCall(t.decl.value)
+                if (!native) overpromised(t.decl.value.loc, t.name, draft.ty, t.type)
                 trying(draft.ty, t.type, { annotated(t.decl, draft.ty, t.type) }) { t.type = checkAgainst(draft.ty, t.type, native) }
                 // A bare `<...>` with nothing to carry from would drop what the body performs.
                 if (!native) com.mezze.language.typechecker.validation.AnnotationAsWritten(registry)
@@ -537,6 +538,24 @@ class Checker(internal val input: CoreInput) {
         return if (row == null || (row.effects.isEmpty() && row.rowVar == null)) fn.copy(effects = EffectRow(emptySet())) else own
     }
 
+    /** An annotation whose closed row names an effect the body never performs, all it does perform named: refused in the current core's words. */
+    private fun overpromised(at: Loc, name: String, inferred0: MezzeType, annotated: MezzeType, under: Boolean = false) {
+        if (diag?.faulted() == true) return
+        val inferred = s.resolve(inferred0) as? FunctionType ?: return
+        val ann = annotated as? FunctionType ?: return
+        val declared = ann.effects
+        if (declared?.rowVar != null) return
+        val says = declared?.allEffectNames ?: emptySet()
+        val has = inferred.effects?.let(s::effects)?.allEffectNames ?: emptySet()
+        // A local annotation is held to what its value performs both ways, as the current core checks it where the binding is written.
+        if (says == has || !(says.containsAll(has) || under)) return
+        try {
+            com.mezze.language.typechecker.constraints.AnnotationValidator(registry).validateEffectsNotOverpromised(ann, inferred, name, at)
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            throw TypeError("effects", e.message).worded { e }
+        }
+    }
+
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
     private fun checkAgainst(inferred0: MezzeType, annotated: MezzeType, native: Boolean = false): MezzeType {
         val inferred = s.prune(inferred0)
@@ -556,10 +575,15 @@ class Checker(internal val input: CoreInput) {
                 if (!s.rowIsUnbound(tail)) throw Unsupported("two written effect row variables in one function")
                 s.joinTails(tail, open)
             }
-        } else if ((has?.effects ?: emptySet<String>()) != (declared?.effects ?: emptySet<String>())) {
+        } else if ((has?.allEffectNames ?: emptySet<String>()) != (declared?.allEffectNames ?: emptySet<String>())) {
             // A function over a native says what the native performs: its row may name more than its body shows.
-            val over = native && (declared?.effects ?: emptySet<String>()).containsAll(has?.effects ?: emptySet<String>())
-            if (!over)
+            val over = native && (declared?.allEffectNames ?: emptySet<String>()).containsAll(has?.allEffectNames ?: emptySet<String>())
+            if (!over) throw TypeError("effects", "the body performs other effects than its annotation's closed row says").also {
+                it.left = has ?: EffectRow(emptySet()); it.right = declared ?: EffectRow(emptySet())
+                if (s.explaining) it.path.add(MismatchStep(MismatchStep.Kind.EFFECTS))
+            }
+        } else if ((has?.effects ?: emptySet<String>()) != (declared?.effects ?: emptySet<String>())) {
+            // The same effects, one side naming an effect's associated types the other leaves unsaid.
             throw Unsupported("an annotated row that is not what the body performs")
         }
         if (declared == null || has == null || declared.effectInstances.isEmpty() || has.effectInstances.isEmpty()) return annotated
@@ -2198,7 +2222,7 @@ class Checker(internal val input: CoreInput) {
                         val mark = ambient?.log?.size ?: 0
                         val value = infer(st.value, scope, ann)
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
-                        if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
+                    if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
                         else consume(value.ty)
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
@@ -2235,6 +2259,7 @@ class Checker(internal val input: CoreInput) {
                     ambient?.let { a ->
                         if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
                     }
+                    if (ann != null && !com.mezze.language.typechecker.types.bodyContainsNativeCall(st.value)) overpromised(st.value.loc, name, value.ty, ann, under = true)
                     if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
                     // Once bound, a local annotation's rows name their effects without the hashes its value's type carries.
                     var ty = ann?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty

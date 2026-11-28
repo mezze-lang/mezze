@@ -1519,4 +1519,27 @@ class NewCoreTest {
         """
     )
 
+
+    @Test
+    fun `a closed annotated row that is not what the body performs is refused in the current core's words`() {
+        val log = "effect Log where { log : {msg: Str} -> {} <Log> }\n"
+        val cases = listOf(
+            log + "let f: {} -> Str = {} -> do\n  Log.log { msg = \"x\" }\n  \"done\"\n" to
+                "Type annotation mismatch for 'f': the body performs effect <Log> but the annotation doesn't allow it. " +
+                "Either add it to the annotation (`... -> Str <Log>`), or handle it inside the body with `perform <Performer> in …`.",
+            log + "effect Boom where { boom : {} -> {} <Boom> }\nlet f: {} -> Str <Boom> = {} -> do\n  Log.log { msg = \"x\" }\n  \"done\"\n" to
+                "Type annotation mismatch for 'f': effect rows don't match — annotation expects <Boom>; body performs <Log>.",
+            log + "let f: {} -> Str <Log> = {} -> \"done\"\n" to
+                "Type annotation mismatch for 'f': Annotation declares effects Log which are not used in the implementation.",
+            log + "let g = {} -> do\n  let f: {} -> Str = {} -> do\n    Log.log { msg = \"x\" }\n    \"done\"\n  f {}\n" to
+                "Type annotation for 'f' doesn't match inferred type: annotation is missing effects Log performed by the body.",
+        )
+        for ((code, message) in cases) {
+            val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+            assertNull(seen.fallback, code)
+            assertTrue(seen.rejected, code)
+            assertEquals(message, refusal(code)?.message)
+        }
+    }
+
 }
