@@ -218,6 +218,9 @@ tasks.test {
     // Everything that does not read the clock runs in parallel forks; each fork
     // is its own JVM with its own shared Engine, so the isolation below holds.
     maxParallelForks = (System.getenv("MEZZE_TEST_FORKS")?.toIntOrNull() ?: 4)
+    // `MEZZE_TEST_FORK_EVERY=1`: every class in a fresh JVM — each checked cold, so a
+    // verdict that depends on what an earlier class left behind shows.
+    System.getenv("MEZZE_TEST_FORK_EVERY")?.toLongOrNull()?.let { forkEvery = it }
     // Classes annotated @TimingSensitive (tag "timing") read the clock and need
     // the machine to themselves: they run alone afterwards, in `testTiming`.
     useJUnitPlatform { excludeTags("timing") }
@@ -250,6 +253,7 @@ val testTiming by tasks.registering(Test::class) {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     systemProperty("mezze.test.isolation", "true")
+    System.getenv("MEZZE_TEST_FORK_EVERY")?.toLongOrNull()?.let { forkEvery = it }
     useJUnitPlatform { includeTags("timing") }
     benchClassPatterns.forEach { exclude(it) }
     mustRunAfter(tasks.test)
