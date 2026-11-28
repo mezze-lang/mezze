@@ -172,12 +172,13 @@ public final class NativeDispatch extends MezzeNode {
         registerAllHandlers();
         // What contract mode routes every native call through; never reached when it is off.
         HANDLERS.put("__native_contract", (r, c) -> com.mezze.interpreter.runtime.NativeContract.check(r));
+        HANDLERS.put("__native_contract_fused", (r, c) -> com.mezze.interpreter.runtime.NativeContract.checkFused(r));
         // Contract mode also records each handler as it runs, whichever route reached it.
         if (com.mezze.interpreter.runtime.NativeContract.ENABLED) {
             for (Map.Entry<String, NativeHandler> e : HANDLERS.entrySet()) {
                 String name = e.getKey();
                 NativeHandler h = e.getValue();
-                if (!name.equals("__native_contract")) e.setValue((r, c) -> { com.mezze.interpreter.runtime.NativeContract.ran(name); return h.handle(r, c); });
+                if (!name.startsWith("__native_contract")) e.setValue((r, c) -> { com.mezze.interpreter.runtime.NativeContract.ran(name); return h.handle(r, c); });
             }
         }
         loadPluginsViaServiceLoader();
@@ -3605,7 +3606,7 @@ public final class NativeDispatch extends MezzeNode {
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_bytes_to_immut expects MutableBytes");
             }
-            return mutBytes.toImmutable();
+            return new BytesNatives.MezzeBytes(mutBytes.toImmutable());
         });
 
         // Primitive conversions
@@ -4428,7 +4429,8 @@ public final class NativeDispatch extends MezzeNode {
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_mut_bytes_slice expects MutableBytes");
             }
-            return mutBytes.slice((int) start, (int) end);
+            // A `Bytes`, not the bare array: every bytes operation reads a MezzeBytes.
+            return new BytesNatives.MezzeBytes(mutBytes.slice((int) start, (int) end));
         });
 
         HANDLERS.put("__native_mut_bytes_resize", (r, c) -> {

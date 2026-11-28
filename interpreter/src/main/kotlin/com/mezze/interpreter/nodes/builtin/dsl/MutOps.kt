@@ -735,7 +735,9 @@ object MutOps {
             Param("end", SlotKind.LONG),
         ), SlotKind.OBJECT,
     ) { a ->
-        mutBytes(a, "__native_mut_bytes_slice").slice(a.long(1).toInt(), a.long(2).toInt())
+        // A `Bytes`, not the bare array: every bytes operation reads a MezzeBytes.
+        com.mezze.interpreter.nodes.builtin.io.BytesNatives.MezzeBytes(
+            mutBytes(a, "__native_mut_bytes_slice").slice(a.long(1).toInt(), a.long(2).toInt()))
     }
 
     private val BYTES_SWAP = NativeOp("__native_mut_bytes_swap",
