@@ -342,7 +342,7 @@ class NewCoreTest {
     }
 
     @Test
-    fun `an effect a body performs is in its signature: a closed row refuses it, an open one takes it`() {
+    fun `an effect a body performs is in its signature - a closed row refuses it, an open one takes it`() {
         val seen = outcomes(
             CoreSwitch.Mode.DIFF,
             """
