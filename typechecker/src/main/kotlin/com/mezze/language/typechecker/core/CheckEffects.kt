@@ -100,8 +100,27 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     val toEffect = input.build.performerToEffect
     val handled = LinkedHashSet<String>()
     for (h in e.handlers) {
-        val effect = toEffect[h.performer.localName] ?: throw Unsupported("a handler that is not a performer in scope")
-        if (!handled.add(effect)) throw TypeError("handler", "two handlers for effect '$effect'")
+        val name = h.performer.localName
+        val effect = toEffect[name] ?: run {
+            if (context.lookup(BindingKey.unqualified(name)) is TypingContext.LookupResult.Found || context.getPerformerTypeInfosByName(name).isNotEmpty()) {
+                throw Unsupported("a handler that is not a performer in scope")
+            }
+            throw com.mezze.language.typechecker.TypeCheckError(
+                message = "Unknown performer '$name'. Performer has not been defined with 'impl Effect for $name'.",
+                loc = e.loc, errorType = com.mezze.language.typechecker.ErrorType.UNDEFINED_VARIABLE,
+                code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE,
+                hints = listOf("declare a performer: `impl SomeEffect for $name { ... }`", "or import it from the module that defines it"),
+            )
+        }
+        if (!handled.add(effect)) throw TypeError("handler", "two handlers for effect '$effect'").worded {
+            val names = e.handlers.map { it.performer.localName }.filter { toEffect[it] == effect }.joinToString(", ")
+            com.mezze.language.typechecker.TypeCheckError(
+                message = "Multiple handlers for the same effect '$effect': $names. Each effect can only be handled by one performer.",
+                loc = e.loc, errorType = com.mezze.language.typechecker.ErrorType.CONSTRAINT_VIOLATION,
+                code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0507_HANDLER_DUPLICATE,
+                hints = listOf("keep only one handler for `$effect` in this `perform` block"),
+            )
+        }
     }
     (e.body as? ParsedPerform)?.let { inner ->
         for (effect in handled) {

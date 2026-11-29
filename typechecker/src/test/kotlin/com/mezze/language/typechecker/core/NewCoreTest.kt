@@ -1931,4 +1931,16 @@ class NewCoreTest {
             assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE, refusal(code)!!.code)
         }
     }
+
+    /** A `perform` naming a performer nothing declares, or two performers for one effect, is refused by the new core in the current core's words. */
+    @Test
+    fun `an unknown performer and two handlers for one effect are worded`() {
+        val unknown = "effect Log where { log : {msg: Str} -> {} <Log> }\nlet f = {} -> perform Nowhere in Log.log { msg = \"m\" }\n"
+        assertNull(outcomes(CoreSwitch.Mode.NEW, unknown).last().fallback)
+        assertTrue(refusal(unknown)!!.message!!.startsWith("Unknown performer 'Nowhere'"))
+        val two = "effect Log where { log : {msg: Str} -> {} <Log> }\nimpl Log for A where { log = {msg} -> {} }\nimpl Log for B where { log = {msg} -> {} }\n" +
+            "let f = {} -> perform A, B in Log.log { msg = \"m\" }\n"
+        assertNull(outcomes(CoreSwitch.Mode.NEW, two).last().fallback)
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0507_HANDLER_DUPLICATE, refusal(two)!!.code)
+    }
 }
