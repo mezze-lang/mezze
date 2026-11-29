@@ -749,6 +749,12 @@ class ModuleTypeChecker(
                             if (inferredType != null) export.copy(mezzeType = inferredType) else export
                         }
                     } else module.exports
+                    // A value whose type keeps a constraint: an importer settles it at each use.
+                    val kept = result.typedModule?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
+                        ?.filter { com.mezze.language.typechecker.compiler.ConstrainedValues.isConstrainedValue(it) }?.associateBy { it.name }.orEmpty()
+                    val exportsOut = if (kept.isEmpty()) updatedExports else updatedExports.mapValues { (_, e) ->
+                        kept[e.originalName]?.let { d -> e.copy(mezzeType = d.scheme.type, valueConstraints = d.scheme.abilityConstraints) } ?: e
+                    }
 
                     val resolvedModule = result.resolvedParsedModule ?: parsedModule
 
@@ -756,7 +762,7 @@ class ModuleTypeChecker(
                     val typedModule = TypedModuleResult(
                         cutoff = cutoffOf(module, { made!! }, resolvedModule),
                         modulePath = module.modulePath,
-                        exports = updatedExports,
+                        exports = exportsOut,
                         context = moduleContext,
                         substitution = result.substitution,
                         typedModule = result.typedModule?.copy(sourceIdentity = module.identity),

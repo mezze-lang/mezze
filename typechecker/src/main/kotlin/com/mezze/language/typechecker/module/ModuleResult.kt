@@ -44,7 +44,9 @@ data class ExportedItem(
     val mezzeType: MezzeType,
     val originalName: String,
     val visibility: Visibility = Visibility.PUBLIC,
-    val contentHash: Hash
+    val contentHash: Hash,
+    /** A value whose type keeps a constraint (`'a with Convert 'a Int`): its scheme's constraints, which each use settles. */
+    val valueConstraints: List<com.mezze.language.typedast.TypedAbilityConstraint> = emptyList(),
 )
 
 enum class ExportedItemType {
@@ -334,7 +336,7 @@ class TypedModuleResult(
         if (kept != null) ofKept(kept.value) else given ?: default
 
     val exports: Map<String, ExportedItem> by lazy {
-        pick(exports, emptyMap()) { c -> c.exports.associate { e -> e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash) } }
+        pick(exports, emptyMap()) { c -> c.exports.associate { e -> e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash, e.valueConstraints) } }
     }
     val typeContext: Map<String, MezzeType> by lazy { pick(typeContext, emptyMap()) { it.typeContext } }
     val loweredFunctions: List<com.mezze.language.truffleir.FunctionIR> by lazy { pick(loweredFunctions, emptyList()) { it.loweredFunctions } }
@@ -545,6 +547,8 @@ data class ImportedBinding(
     val type: MezzeType,
     val isQualified: Boolean = false,
     val loc: Loc? = null,
-    val contentHash: Hash
+    val contentHash: Hash,
+    /** A value whose type keeps a constraint (`'a with Convert 'a Int`): its scheme's constraints, which each use settles. */
+    val valueConstraints: List<com.mezze.language.typedast.TypedAbilityConstraint> = emptyList(),
 )
 

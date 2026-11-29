@@ -1774,6 +1774,12 @@ class NewCoreTest {
         assertEquals("'a with Convert 'a Int", shown(convert + "impl Convert Float for Int where {\n  convert = {it} -> 1.5\n}\nlet result = 42.convert {}\n", "result"))
     }
 
+    /** A pub one keeps it too: each importer's use settles it (ConstrainedValueAcrossModulesTest runs that). */
+    @Test
+    fun `a pub value nothing settles keeps its constraint`() {
+        assertEquals("'a with Convert 'a Int", shown(convert + "pub let result = 42.convert {}\n", "result"))
+    }
+
     /** The module's expression is a value nothing settles: running it would need an impl nothing chooses. */
     @Test
     fun `a module expression whose value nothing settles is refused`() {

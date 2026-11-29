@@ -221,6 +221,14 @@ class Resolve(
         return TypedLetDecl(decl.identity, "__toplevel_expr_$n", emptyList(), expr(d, type), TypeScheme(emptyList(), emptyList(), type), false, decl.loc)
     }
 
+    /** Whether [name] is an imported value whose type keeps a constraint: each use is at the type it settled. */
+    private fun constrainedImport(name: String, qualifier: ParsedModulePath?): Boolean {
+        if (qualifier == null && (names.containsKey(name) || tops.containsKey(name))) return false
+        val all = imports?.importedBindings ?: return false
+        val b = (if (qualifier != null) all["${qualifier.shortName}::$name"] ?: all[name] else all[name]) ?: return false
+        return b.valueConstraints.isNotEmpty()
+    }
+
     private fun identifierType(name: String, qualifier: ParsedModulePath?, expected: MezzeType?): MezzeType {
         fun giveUp(reason: String): MezzeType =
             if (expected != null && !expected.holdsUnknownPlaceholder()) expected else unknown(reason)
@@ -242,7 +250,8 @@ class Resolve(
         is DStr -> TypedStringLit(d.parts.map { p ->
             if (p is String) TypedStringPart.Literal(p) else TypedStringPart.Interpolation(expr(p as D, StringType))
         }, StringType, d.loc)
-        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(identifierType(d.name, d.qualifier, ctx), s.kept), d.loc)
+        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(
+            if (constrainedImport(d.name, d.qualifier)) z(d.ty) else identifierType(d.name, d.qualifier, ctx), s.kept), d.loc)
         is DLambda -> lambda(d, ctx)
         is DCall -> call(d, ctx)
         is DMethod -> method(d, ctx)

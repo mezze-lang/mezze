@@ -37,17 +37,21 @@ object ConstrainedValues {
     }
 
     /** [m] with each constrained value a thunk, and each use of one in [values] a call of it at the use's type. */
-    internal fun lowered(m: TypedModule, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>): TypedModule {
+    internal fun lowered(
+        m: TypedModule,
+        values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>,
+        arrows: MutableMap<com.mezze.language.parsedast.Loc, MezzeType>,
+    ): TypedModule {
         if (values.isEmpty()) return m
         return m.copy(decls = m.decls.map { d ->
             if (d !is TypedLetDecl) return@map d
-            val used = d.copy(value = com.mezze.language.typechecker.mono.TypeSubstitution.mapVars(d.value) { v -> use(v, values) })
+            val used = d.copy(value = com.mezze.language.typechecker.mono.TypeSubstitution.mapVars(d.value) { v -> use(v, values, arrows) })
             if (isConstrainedValue(d)) thunk(used) else used
         })
     }
 
-    /** A use of a constrained value: a call of its thunk, its constraints at the types the use settled. */
-    private fun use(v: TypedVar, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>): TypedExpr? {
+    /** A use of a constrained value: a call of its thunk, its constraints at the types the use settled — the call's arrow, as a call site's. */
+    private fun use(v: TypedVar, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>, arrows: MutableMap<com.mezze.language.parsedast.Loc, MezzeType>): TypedExpr? {
         val h = (v.binding as? BindingRef.ByHash)?.hash ?: return null
         val d = values[h] ?: return null
         val at = HashMap<com.mezze.language.ast.TypeVar, MezzeType>()
@@ -55,6 +59,7 @@ object ConstrainedValues {
         val sub = com.mezze.language.ast.solving.Substitution(at)
         val constraints = d.scheme.abilityConstraints.map { c -> MezzeType.FunctionAbilityConstraint("", c.typeArgs.map { sub.apply(it) }, abilityHash = c.abilityHash) }
         val arrow = MezzeType.FunctionType(MezzeType.RecordType(emptyMap()), v.type, null, constraints)
+        arrows[v.loc] = arrow
         return TypedCall(v.copy(type = arrow), TypedRecord(emptyList(), MezzeType.RecordType(emptyMap()), v.loc), null, false, v.type, v.loc)
     }
 
@@ -77,6 +82,7 @@ object ConstrainedValues {
     private fun thunk(d: TypedLetDecl): TypedLetDecl {
         val constraints = d.scheme.abilityConstraints.map { c -> MezzeType.FunctionAbilityConstraint("", c.typeArgs, abilityHash = c.abilityHash) }
         val type = MezzeType.FunctionType(MezzeType.RecordType(emptyMap()), d.scheme.type, null, constraints)
-        return d.copy(value = TypedLambda(emptyList(), d.value, emptyList(), type, d.value.loc))
+        // Its scheme is the thunk's too: a use is specialised like any call of a constrained function.
+        return d.copy(value = TypedLambda(emptyList(), d.value, emptyList(), type, d.value.loc), scheme = d.scheme.copy(type = type))
     }
 }

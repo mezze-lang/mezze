@@ -51,6 +51,7 @@ data class CachedModule(
         val originalName: String,
         val visibility: Visibility,
         val contentHash: Hash,
+        val valueConstraints: List<com.mezze.language.typedast.TypedAbilityConstraint> = emptyList(),
     )
 
     /** The result an importer reads, with [typed] the module [typedModule] names. */
@@ -60,7 +61,7 @@ data class CachedModule(
     fun toResult(body: Lazy<Pair<TypedModule?, ParsedModule?>>, cutoff: Lazy<Cutoff?>? = null, reused: Boolean = false): TypedModuleResult = TypedModuleResult(
         modulePath = modulePath,
         exports = exports.associate { e ->
-            e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash)
+            e.key to ExportedItem(e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash, e.valueConstraints)
         },
         context = TypingContext.empty,
         substitution = Substitution.empty,
@@ -117,7 +118,7 @@ data class CachedModule(
                 typedModule = typed.hash,
                 parsedModule = result.parsedModule,
                 exports = result.exports.map { (k, e) ->
-                    Export(k, e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash)
+                    Export(k, e.name, e.type, e.mezzeType, e.originalName, e.visibility, e.contentHash, e.valueConstraints)
                 },
                 typeContext = result.typeContext,
                 filePath = result.filePath,

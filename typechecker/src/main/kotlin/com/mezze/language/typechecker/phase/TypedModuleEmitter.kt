@@ -365,13 +365,16 @@ private fun compileModule(
 
     // A constrained value is built as a function taking the dictionaries, and each use calls it: lowering's own form.
     val constrainedValues = com.mezze.language.typechecker.compiler.ConstrainedValues.of(listOf(unthunked) + importedModules + PrecompiledStdlib.stdlibTypedModules.values)
-    val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(unthunked, constrainedValues)
-    for (i in importedModules.indices) importedModules[i] = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(importedModules[i], constrainedValues)
+    val thunkArrows = HashMap<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType>()
+    val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(unthunked, constrainedValues, thunkArrows)
+    for (i in importedModules.indices) importedModules[i] = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(importedModules[i], constrainedValues, thunkArrows)
 
     val declIndex = mutableMapOf<Hash, TypedLetDecl>()
     for (d in wrapped.decls) {
         if (d is TypedLetDecl) declIndex[d.hash] = d
     }
+    // An imported constrained value is specialised at each use like a local function: its impl is the use's type's.
+    for (m in importedModules) for (d in m.decls) if (d is TypedLetDecl && d.hash in constrainedValues) declIndex.putIfAbsent(d.hash, d)
     val stdlibModulesForMono = PrecompiledStdlib.stdlibTypedModules.values.toList()
     // BUG B / #333: collect declared record-type field shapes from the UN-wrapped
     // modules (wrapTopLevel strips TypedTypeDecls from `wrapped`) so mono can
@@ -411,7 +414,7 @@ private fun compileModule(
     // FunctionType's ability constraints too, so one whose constraint operand is
     // still open says no more than the scheme does.
     val resolvedCallSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType.FunctionType> =
-        callSiteArrows.mapNotNull { (loc, ty) ->
+        (if (thunkArrows.isEmpty()) callSiteArrows else callSiteArrows + thunkArrows).mapNotNull { (loc, ty) ->
             val applied = substitution.apply(ty)
             if (applied is com.mezze.language.ast.MezzeType.FunctionType &&
                 !applied.holdsTypeVar()

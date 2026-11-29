@@ -444,7 +444,8 @@ class ImportResolver(
                                 modulePath = originModulePath,
                                 type = export.mezzeType,
                                 isQualified = false,
-                                contentHash = export.contentHash
+                                contentHash = export.contentHash,
+                                valueConstraints = export.valueConstraints,
                             )
                             // #275: fold the re-exported ability/effect decl (and, for
                             // an ability, every impl the origin knows) into the context
@@ -676,7 +677,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = isQualified,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                 }
                 ExportedItemType.TYPE -> {
@@ -694,7 +696,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = isQualified,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                 }
                 ExportedItemType.CONSTRUCTOR -> {
@@ -704,7 +707,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = isQualified,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                     val typeDecl = module?.index?.typeDeclarations?.get(export.originalName)
                     if (typeDecl != null) {
@@ -729,7 +733,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = isQualified,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                 }
                 ExportedItemType.EFFECT -> {
@@ -748,7 +753,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = isQualified,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                 }
             }
@@ -868,7 +874,8 @@ class ImportResolver(
                         modulePath = modulePath,
                         type = export.mezzeType,
                         isQualified = false,
-                        contentHash = export.contentHash
+                        contentHash = export.contentHash,
+                        valueConstraints = export.valueConstraints,
                     )
                     if (export.type == ExportedItemType.CONSTRUCTOR) {
                         val typeDecl = module?.index?.typeDeclarations?.get(item.name)

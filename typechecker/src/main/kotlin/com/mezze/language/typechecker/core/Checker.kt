@@ -810,8 +810,7 @@ class Checker(internal val input: CoreInput) {
             for (h in holders) {
                 if (!h.decl.isSimpleBinding || h.annotated || h.part) return
                 if (s.prune(h.type) is FunctionType && s.prune(h.scheme) !is FunctionType) return
-                // An importer has to settle it at each use: not yet.
-                if (h.decl.visibility == Visibility.PUBLIC) return
+                // A pub function over one: its importers' calls settle it as they would any constrained function's.
                 if (!metasOf(h.type).containsAll(m) || !names.containsAll(h.usedBy)) return
             }
             for (h in holders) byValue.getOrPut(h) { ArrayList() } += o
@@ -1226,7 +1225,22 @@ class Checker(internal val input: CoreInput) {
             if (MagicParams.isIntrinsicSymbol(name)) throw Unsupported("a native intrinsic")
             throw TypeError("unknown-name", "'$name' is not defined")
         }
+        imported(name, q)?.takeIf { it.valueConstraints.isNotEmpty() }?.let { b ->
+            val constraints = b.valueConstraints.map { c ->
+                val def = registry.lookupAbility("", c.abilityHash) ?: throw Unsupported("an imported value constrained by an ability not in scope")
+                FunctionAbilityConstraint(def.name, c.typeArgs, abilityHash = c.abilityHash)
+            }
+            // Its type and constraints instantiated together: each use settles them.
+            val at = use(FunctionType(RecordType(emptyMap()), b.type, null, constraints), quirk = false) as FunctionType
+            return variable(name, q, e.loc, at.returnType)
+        }
         return variable(name, q, e.loc, use(importedType(found.binding)))
+    }
+
+    /** The import [name] (written under [q]) names. */
+    private fun imported(name: String, q: ParsedModulePath?): com.mezze.language.typechecker.module.ImportedBinding? {
+        val all = input.imports?.importedBindings ?: return null
+        return if (q != null) all["${q.shortName}::$name"] ?: all[name] else all[name]
     }
 
     private fun variable(name: String, q: ParsedModulePath?, loc: Loc, ty: MezzeType): D =
