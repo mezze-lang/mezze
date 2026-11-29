@@ -1781,7 +1781,7 @@ class NewCoreTest {
             assertNull(fallback(code), code)
             val e = refusal(code)!!
             assertEquals("T0215_AMBIGUOUS_ABILITY_TYPE", e.code.name)
-            assertTrue(e.message!!.contains("`Convert 'a Int` is needed"), e.message)
+            assertTrue(e.message!!.contains("'Convert' is needed at") && e.message!!.contains("nothing here determines that type"), e.message)
             assertTrue(e.hints.any { "let s: Str" in it }, e.hints.toString())
         }
         // A function it evaluates to is the caller's to settle.
@@ -1791,8 +1791,10 @@ class NewCoreTest {
     /** A function using a value is no use that settles it, and does not take the value's variable as its own. */
     @Test
     fun `a function over an unsettled value does not generalise the value's variable`() {
+        // Nothing settles r: f's type carries r's constraint, and the caller of f decides.
         val code = convert + "let r = 42.convert {}\nlet f = {} -> r\n"
-        assertEquals("an ability use nothing determines", fallback(code))
+        assertEquals("'a with Convert 'a Int", shown(code, "r"))
+        assertEquals("{} with Convert 'a Int -> 'a", shown(code, "f"))
         assertEquals("Str", shown(convert + "let r = 42.convert {}\nlet f = {} -> r\nlet s: Str = f {}\n", "r"))
     }
 }

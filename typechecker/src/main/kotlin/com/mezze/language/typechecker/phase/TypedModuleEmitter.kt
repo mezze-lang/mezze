@@ -305,10 +305,10 @@ private fun compileModule(
     /** Per-call-site instantiated callee arrows — see `TypedASTCompiler.callSiteArrows`. */
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),
 ): CompileResult {
-    val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(EntryFunctionBuilder.wrapTopLevel(typedModule))
+    val unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
 
     val allAbilityImpls = mutableListOf<TypedAbilityImpl>()
-    allAbilityImpls.addAll(wrapped.abilityImpls)
+    allAbilityImpls.addAll(unthunked.abilityImpls)
     allAbilityImpls.addAll(PrecompiledStdlib.stdlibAbilityImpls)
     for ((_, loaded) in loadedModules) {
         val stdlibModule = loaded.typedModule ?: continue
@@ -324,7 +324,7 @@ private fun compileModule(
     // op name are still different abilities. Declarations, not impls: an ability
     // nobody has implemented in this step still has its operations.
     val abilityOpNames = buildMap {
-        val decls = wrapped.abilityDecls.asSequence() +
+        val decls = unthunked.abilityDecls.asSequence() +
             PrecompiledStdlib.stdlibTypedModules.values.asSequence().flatMap { it.abilityDecls } +
             loadedModules.values.asSequence().mapNotNull { it.typedModule }.flatMap { it.abilityDecls } +
             ModuleTypeChecker.getAllCachedModules().values.asSequence()
@@ -332,10 +332,6 @@ private fun compileModule(
         for (decl in decls) put(decl.hash, decl.operations.mapTo(HashSet()) { it.name })
     }
 
-    val declIndex = mutableMapOf<Hash, TypedLetDecl>()
-    for (d in wrapped.decls) {
-        if (d is TypedLetDecl) declIndex[d.hash] = d
-    }
 
     val preludeHashes = mutableSetOf<Hash>()
     preludeHashes.addAll(PrecompiledStdlib.preloweredFunctions.keys)
@@ -355,7 +351,7 @@ private fun compileModule(
         if (stdlibModule.hash in preludeModuleHashes) continue
         if (stdlibModule.hash in seenHashes) continue
         seenHashes.add(stdlibModule.hash)
-        importedModules.add(com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(stdlibModule))
+        importedModules.add(stdlibModule)
         importedPerformers.addAll(stdlibModule.performerDecls)
     }
     for ((_, cached) in ModuleTypeChecker.getAllCachedModules()) {
@@ -363,10 +359,19 @@ private fun compileModule(
         if (stdlibModule.hash in preludeModuleHashes) continue
         if (stdlibModule.hash in seenHashes) continue
         seenHashes.add(stdlibModule.hash)
-        importedModules.add(com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(stdlibModule))
+        importedModules.add(stdlibModule)
         importedPerformers.addAll(stdlibModule.performerDecls)
     }
 
+    // A constrained value is built as a function taking the dictionaries, and each use calls it: lowering's own form.
+    val constrainedValues = com.mezze.language.typechecker.compiler.ConstrainedValues.of(listOf(unthunked) + importedModules + PrecompiledStdlib.stdlibTypedModules.values)
+    val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(unthunked, constrainedValues)
+    for (i in importedModules.indices) importedModules[i] = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(importedModules[i], constrainedValues)
+
+    val declIndex = mutableMapOf<Hash, TypedLetDecl>()
+    for (d in wrapped.decls) {
+        if (d is TypedLetDecl) declIndex[d.hash] = d
+    }
     val stdlibModulesForMono = PrecompiledStdlib.stdlibTypedModules.values.toList()
     // BUG B / #333: collect declared record-type field shapes from the UN-wrapped
     // modules (wrapTopLevel strips TypedTypeDecls from `wrapped`) so mono can

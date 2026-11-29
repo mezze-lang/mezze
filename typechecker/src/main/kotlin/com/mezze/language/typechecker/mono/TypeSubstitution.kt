@@ -75,6 +75,16 @@ import com.mezze.language.typedast.forEachChild
  */
 object TypeSubstitution {
 
+    /** While [mapVars] runs: what each variable reference becomes, or null to keep it. */
+    private val varHook = ThreadLocal<((TypedVar) -> TypedExpr?)?>()
+
+    /** [expr] with each variable reference [f] answers for replaced, the rest of the tree as it is. */
+    fun mapVars(expr: TypedExpr, f: (TypedVar) -> TypedExpr?): TypedExpr {
+        val was = varHook.get()
+        varHook.set(f)
+        try { return applyExpr(expr, emptyMap()) } finally { varHook.set(was) }
+    }
+
     /** Apply the substitution to a single MezzeType. Public so the worklist
      *  can rewrite TypeInstantiation entries and specialization keys.
      *
@@ -88,7 +98,7 @@ object TypeSubstitution {
     /** Apply substitution to a TypedExpr, rewriting every `type:` field and
      *  any TypeInstantiation type-arg lists. Tree shape is preserved. */
     fun applyExpr(expr: TypedExpr, sub: Map<TypeVar, MezzeType>): TypedExpr {
-        if (sub.isEmpty()) return expr
+        if (sub.isEmpty() && varHook.get() == null) return expr
         return when (expr) {
             is TypedIntLit -> expr.copy(type = applyType(expr.type, sub))
             is TypedNatLit -> expr.copy(type = applyType(expr.type, sub))
@@ -102,7 +112,7 @@ object TypeSubstitution {
                 type = applyType(expr.type, sub)
             )
 
-            is TypedVar -> expr.copy(type = applyType(expr.type, sub))
+            is TypedVar -> varHook.get()?.invoke(expr) ?: expr.copy(type = applyType(expr.type, sub))
 
             is TypedLambda -> expr.copy(
                 params = expr.params.map { it.copy(type = applyType(it.type, sub)) },

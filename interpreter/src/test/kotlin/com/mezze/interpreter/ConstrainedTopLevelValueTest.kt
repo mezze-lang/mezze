@@ -33,4 +33,12 @@ class ConstrainedTopLevelValueTest {
             s
         """))
     }
+
+    @Test fun `a function over a value nothing settles does not stop the module from loading`() {
+        assertEquals("7", run("""
+            let unused = 42.convert {}
+            let later = {} -> unused
+            int::to_str { n = 7 }
+        """))
+    }
 }

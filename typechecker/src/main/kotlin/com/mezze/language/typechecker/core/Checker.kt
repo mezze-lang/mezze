@@ -48,6 +48,9 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
     /** How many times the module names it after it is typed. */
     var uses = 0
 
+    /** The top-level declarations that name it after it is typed; "" for the module's own expression, "<decl>" for any other declaration. */
+    val usedBy = HashSet<String>()
+
     /**
      * A value whose ability use nothing in its module settled keeps it: `'a with Convert 'a Int`, [scheme] its type,
      * these its constraints. Each use settles them; lowering alone builds it as a function taking the dictionaries.
@@ -277,6 +280,9 @@ class Checker(internal val input: CoreInput) {
     /** The module's top-level expression is being typed, not a binding. */
     internal var inExpression = false
 
+    /** The top-level declaration being typed, as [Top.usedBy] names it. */
+    private var typingTop = ""
+
     /** Each name's most recent use, as a count of uses: a binder is unused when none came after it opened. */
     private val lastUse = HashMap<String, Int>()
     private var useCount = 0
@@ -343,6 +349,7 @@ class Checker(internal val input: CoreInput) {
         val order = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/groups") { groups(lets) }
         com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/infer") { for (group in order) { val d = diag; if (d == null) inferGroup(group) else d.group(group) { inferGroup(group) } } }
         val top = java.util.IdentityHashMap<ParsedTopLevelExpr, D>()
+        typingTop = ""
         for (e in expressions) {
             annotationVars = HashMap()
             enclosingFn = null; tail = false
@@ -427,6 +434,7 @@ class Checker(internal val input: CoreInput) {
         if (group.any { it !is ParsedLetDecl }) {
             val one = group.singleOrNull() ?: throw Unsupported("a performer or impl in a cycle with other declarations")
             currentAt = declAt[one] ?: 0
+            typingTop = "<decl>"
             when (one) {
                 is ParsedPerformerDecl -> performer(one)
                 is ParsedImplAbilityDecl -> impl(one)
@@ -448,6 +456,7 @@ class Checker(internal val input: CoreInput) {
             annotationVars = HashMap()
             enclosingFn = if (t.decl.value is ParsedLambda) t.name else null
             enclosingValue = t.decl.value
+            typingTop = t.name
             diag?.top = t
             currentAt = declAt[t.decl] ?: 0
             abilities.givens = emptyList()
@@ -775,24 +784,41 @@ class Checker(internal val input: CoreInput) {
     private fun constrainedValues(top: Map<ParsedTopLevelExpr, D>) {
         fun metasOf(t: MezzeType): Set<Int> = HashSet<Int>().also { s.metas(t, it) }
         val byValue = LinkedHashMap<Top, ArrayList<Obligation>>()
+        val callers = ArrayList<Obligation>()
+        var refused: TypeError? = null
         for (o in abilities.open.toList()) {
             val m = HashSet<Int>()
             for (a in o.args + o.assoc.values) s.metas(a, m)
-            if (m.isEmpty()) continue
-            for ((e, d) in top) if (s.prune(d.ty) !is FunctionType && metasOf(d.ty).any { it in m }) {
-                val constraint = (listOf(o.ability.name) + o.args.map { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }).joinToString(" ")
-                throw TypeError("undetermined", "a module expression whose type nothing determines").worded {
-                    Faults.undeterminedValue(constraint, com.mezze.language.ast.prettyPrintType(s.resolve(d.ty)), e.loc)
-                }
-            }
+            // One this cannot say whose it is stays open, and the module is left to the current core whole.
+            if (m.isEmpty()) return
+            val exprs = top.entries.filter { (_, d) -> metasOf(d.ty).any { it in m } }
             val holders = tops.values.filter { it.typed && metasOf(it.type).any { v -> v in m } }
-            val v = holders.singleOrNull() ?: continue
-            if (!v.decl.isSimpleBinding || v.annotated || v.part || v.uses > 0 || s.prune(v.type) is FunctionType) continue
-            // An importer has to settle it at each use: not yet.
-            if (v.decl.visibility == Visibility.PUBLIC) continue
-            if (!metasOf(v.type).containsAll(m)) continue
-            byValue.getOrPut(v) { ArrayList() } += o
+            if (exprs.isNotEmpty()) {
+                // A value the expression reads, nothing else settling it, is that expression's to settle.
+                if (holders.any { !it.decl.isSimpleBinding || it.annotated || it.part || s.prune(it.type) is FunctionType }) return
+                val value = exprs.firstOrNull { (_, d) -> s.prune(d.ty) !is FunctionType }
+                // A function the module's expression evaluates to: whoever calls it supplies the impl.
+                if (value == null) { callers += o; continue }
+                if (refused == null) refused = TypeError("undetermined", "a module expression whose type nothing determines").worded {
+                    Faults.undeterminedValue(o.ability.name, com.mezze.language.ast.prettyPrintType(s.resolve(value.value.ty)), value.key.loc)
+                }
+                continue
+            }
+            // The values holding it, and the functions over them: each takes it, and names only the others.
+            if (holders.isEmpty() || holders.none { s.prune(it.type) !is FunctionType }) return
+            val names = holders.mapTo(HashSet()) { it.name }
+            for (h in holders) {
+                if (!h.decl.isSimpleBinding || h.annotated || h.part) return
+                if (s.prune(h.type) is FunctionType && s.prune(h.scheme) !is FunctionType) return
+                // An importer has to settle it at each use: not yet.
+                if (h.decl.visibility == Visibility.PUBLIC) return
+                if (!metasOf(h.type).containsAll(m) || !names.containsAll(h.usedBy)) return
+            }
+            for (h in holders) byValue.getOrPut(h) { ArrayList() } += o
         }
+        refused?.let { throw it }
+        abilities.open.removeAll(callers.toSet())
+        for (o in callers) o.resolved = true
         if (byValue.isEmpty()) return
         val at = s.level
         s.level = at - 1
@@ -801,11 +827,11 @@ class Checker(internal val input: CoreInput) {
                 s.generalize(v.type)
                 for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
                 v.type = s.shared(v.type)
-                v.scheme = v.type
-                v.constraints = keyed(mine)
-                abilities.open.removeAll(mine.toSet())
-                for (o in mine) o.resolved = true
+                val fn = s.prune(v.scheme) as? FunctionType
+                if (fn == null) { v.scheme = v.type; v.constraints = keyed(mine) }
+                else { s.generalize(fn); v.scheme = s.shared(fn.copy(abilityConstraints = fn.abilityConstraints + keyed(mine))) }
             }
+            for (mine in byValue.values) { abilities.open.removeAll(mine.toSet()); for (o in mine) o.resolved = true }
         } finally { s.level = at }
     }
 
@@ -1171,6 +1197,7 @@ class Checker(internal val input: CoreInput) {
                 }
                 if (t.done) {
                     t.uses++
+                    t.usedBy += typingTop
                     // An inherent operation written before an annotated declaration reads it as written: the declaration's own variables.
                     val early = earlyUses?.takeIf { t.annotated && (declAt[t.decl] ?: 0) > currentAt }
                     if (early == null) return variable(name, null, e.loc, use(t.scheme, quirk = false))

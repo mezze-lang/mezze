@@ -45,7 +45,9 @@ class ComprehensiveAbilitiesAndEffectsInterpreterTest {
               convert = {it} -> int::to_str {n = it}
             }
 
-            123.convert {}
+            # Another module may write another impl for Int: the use says what it converts to.
+            let s: Str = 123.convert {}
+            s
         """.trimIndent()
 
         val result = eval(source)

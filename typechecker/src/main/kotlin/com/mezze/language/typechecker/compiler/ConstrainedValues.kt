@@ -1,9 +1,14 @@
 package com.mezze.language.typechecker.compiler
 
 import com.mezze.language.ast.MezzeType
+import com.mezze.language.typedast.BindingRef
+import com.mezze.language.typedast.TypedCall
+import com.mezze.language.typedast.TypedExpr
 import com.mezze.language.typedast.TypedLambda
 import com.mezze.language.typedast.TypedLetDecl
 import com.mezze.language.typedast.TypedModule
+import com.mezze.language.typedast.TypedRecord
+import com.mezze.language.typedast.TypedVar
 
 /**
  * A top-level value whose type keeps a constraint (`r : 'a with Convert 'a Int`) needs the impl a use settles,
@@ -24,9 +29,49 @@ object ConstrainedValues {
         return com.mezze.language.ast.prettyPrintScheme(d.scheme.type, constraints)
     }
 
-    internal fun lowered(m: TypedModule): TypedModule {
-        if (m.decls.none { it is TypedLetDecl && isConstrainedValue(it) }) return m
-        return m.copy(decls = m.decls.map { d -> if (d is TypedLetDecl && isConstrainedValue(d)) thunk(d) else d })
+    /** Each constrained value of [modules], by its declaration's hash. */
+    internal fun of(modules: Iterable<TypedModule>): Map<com.mezze.language.typedast.Hash, TypedLetDecl> {
+        val out = HashMap<com.mezze.language.typedast.Hash, TypedLetDecl>()
+        for (m in modules) for (d in m.decls) if (d is TypedLetDecl && isConstrainedValue(d)) out[d.hash] = d
+        return out
+    }
+
+    /** [m] with each constrained value a thunk, and each use of one in [values] a call of it at the use's type. */
+    internal fun lowered(m: TypedModule, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>): TypedModule {
+        if (values.isEmpty()) return m
+        return m.copy(decls = m.decls.map { d ->
+            if (d !is TypedLetDecl) return@map d
+            val used = d.copy(value = com.mezze.language.typechecker.mono.TypeSubstitution.mapVars(d.value) { v -> use(v, values) })
+            if (isConstrainedValue(d)) thunk(used) else used
+        })
+    }
+
+    /** A use of a constrained value: a call of its thunk, its constraints at the types the use settled. */
+    private fun use(v: TypedVar, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>): TypedExpr? {
+        val h = (v.binding as? BindingRef.ByHash)?.hash ?: return null
+        val d = values[h] ?: return null
+        val at = HashMap<com.mezze.language.ast.TypeVar, MezzeType>()
+        bind(d.scheme.type, v.type, at)
+        val sub = com.mezze.language.ast.solving.Substitution(at)
+        val constraints = d.scheme.abilityConstraints.map { c -> MezzeType.FunctionAbilityConstraint("", c.typeArgs.map { sub.apply(it) }, abilityHash = c.abilityHash) }
+        val arrow = MezzeType.FunctionType(MezzeType.RecordType(emptyMap()), v.type, null, constraints)
+        return TypedCall(v.copy(type = arrow), TypedRecord(emptyList(), MezzeType.RecordType(emptyMap()), v.loc), null, false, v.type, v.loc)
+    }
+
+    /** Each variable of [pattern] as [actual] has it, where the two have one shape. */
+    private fun bind(pattern: MezzeType, actual: MezzeType, out: MutableMap<com.mezze.language.ast.TypeVar, MezzeType>) {
+        when (pattern) {
+            is MezzeType.VarType -> out.putIfAbsent(pattern.variable, actual)
+            is MezzeType.FunctionType -> if (actual is MezzeType.FunctionType) { bind(pattern.paramType, actual.paramType, out); bind(pattern.returnType, actual.returnType, out) }
+            is MezzeType.RecordType -> if (actual is MezzeType.RecordType) for ((k, t) in pattern.fields) actual.fields[k]?.let { bind(t, it, out) }
+            is MezzeType.TypeApplication -> if (actual is MezzeType.TypeApplication && actual.args.size == pattern.args.size) pattern.args.indices.forEach { bind(pattern.args[it], actual.args[it], out) }
+            is MezzeType.VariantType -> if (actual is MezzeType.VariantType) {
+                if (actual.typeArgs.size == pattern.typeArgs.size) pattern.typeArgs.indices.forEach { bind(pattern.typeArgs[it], actual.typeArgs[it], out) }
+                for ((k, t) in pattern.constructors) { val a = actual.constructors[k]; if (t != null && a != null) bind(t, a, out) }
+            }
+            is MezzeType.NewtypeType -> if (actual is MezzeType.NewtypeType) bind(pattern.wrappedType, actual.wrappedType, out)
+            else -> Unit
+        }
     }
 
     private fun thunk(d: TypedLetDecl): TypedLetDecl {

@@ -367,7 +367,10 @@ class LazyEffectsTest {
         val source = """
             use std::effects::exception::{Exception, ExceptionToResult}
 
-            let will_fail = {} -> Exception.throw {error = "failed"}
+            # What it would have returned is what `+ 1` adds to: nothing else says, and `+` has impls for more than one type.
+            let will_fail = {} -> do
+                let never: Int = Exception.throw {error = "failed"}
+                never
             let use_value = {x} -> x + 1
 
             let handle = {} -> perform ExceptionToResult in Ok {val = use_value {x = will_fail {}}}
@@ -533,7 +536,10 @@ class LazyEffectsTest {
         val source = """
             use std::effects::exception::{Exception, ExceptionToResult}
 
-            let will_fail = {} -> Exception.throw {error = "recursion fail"}
+            # What it would have returned is what `sum +` adds to: nothing else says, and `+` has impls for more than one type.
+            let will_fail = {} -> do
+                let never: Int = Exception.throw {error = "recursion fail"}
+                never
 
             let sum_to = {n, acc} ->
                 if n <= 0 then acc

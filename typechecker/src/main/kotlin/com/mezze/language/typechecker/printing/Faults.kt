@@ -398,17 +398,19 @@ internal object Faults {
     }
 
     /**
-     * The module's expression is a value of [shown], whose use of [constraint] nothing determines: no impl may be
+     * The module's expression is a value of [shown], whose use of [abilityName] nothing determines: no impl may be
      * picked for it, and running it needs one. T0215.
      */
-    fun undeterminedValue(constraint: String, shown: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        message = "`$constraint` is needed, and nothing here determines its types: this expression is a value of type " +
-            "`$shown`, so running it would need an implementation nothing chooses.",
-        loc = loc,
-        errorType = ErrorType.CONSTRAINT_VIOLATION,
-        code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
-        hints = listOf("use it at a type, so that type chooses the implementation: `let s: Str = <the value>`"),
-    )
+    fun undeterminedValue(abilityName: String, shown: String, loc: Loc?): TypeCheckError {
+        val base = ambiguousAbilityType(abilityName, null, shown, loc)
+        return TypeCheckError(
+            message = base.message,
+            loc = loc,
+            errorType = ErrorType.CONSTRAINT_VIOLATION,
+            code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
+            hints = listOf("use it at a type, so that type chooses the implementation: `let s: Str = <the value>`") + base.hints,
+        )
+    }
 
     /** A float literal pattern: equality on floats may not hold where it reads as if it should. */
     fun floatPatternWarning(value: Any, loc: Loc?): String {
