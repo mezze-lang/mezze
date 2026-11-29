@@ -689,23 +689,6 @@ class NewCoreTest {
             ),
         )
         assertEquals(
-            "branches whose functions perform different effects",
-            fallback(
-                """
-                effect Log where { log : {msg: Str} -> {} <Log> }
-                let a: {} -> Str <Log> = {} -> do
-                  Log.log { msg = "z" }
-                  "a"
-                let b: {} -> Str = {} -> "b"
-                let f = {} -> do
-                  let chosen = match True is
-                    True -> a
-                    False -> b
-                  chosen {}
-                """,
-            ),
-        )
-        assertEquals(
             "a closed record met by a record whose annotation leaves it open",
             fallback(
                 """
@@ -1924,5 +1907,16 @@ class NewCoreTest {
             "impl Return for WithSome having 'result = 'r where {\n  return = {val} -> Some {val = val}\n}\n" +
             "pub let find : {x: Int} -> Int <*> = {x} -> perform WithSome in do\n  if x > 10 then Return.return {val = x} else -1\n"
         assertEquals("{ x: Int } -> Int <*>", printed(ok, "find"))
+    }
+
+    /** Branches that are functions performing different effects make one that performs what either does. */
+    @Test
+    fun `branches whose functions perform different effects make a function that performs both`() {
+        val defs = "effect Log where { log : {msg: Str} -> {} <Log> }\n" +
+            "let a: {} -> Str <Log> = {} -> do\n  Log.log { msg = \"z\" }\n  \"a\"\nlet b: {} -> Str = {} -> \"b\"\n"
+        assertEquals("{} -> Str <Log>", printed(defs + "let f = {} -> do\n  let chosen = match True is\n    True -> a\n    False -> b\n  chosen {}\n", "f"))
+        assertEquals("{} -> Str <Log>", printed(defs + "let f = {} -> (if True then b else a) {}\n", "f"))
+        // A pure annotation does not launder it.
+        assertTrue(refusal(defs + "let f: {} -> Str = {} -> (if True then a else b) {}\n")!!.message!!.contains("Log"))
     }
 }

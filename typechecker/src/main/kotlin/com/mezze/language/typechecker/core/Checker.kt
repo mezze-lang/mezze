@@ -1123,9 +1123,9 @@ class Checker(internal val input: CoreInput) {
             val t = infer(e.thenBranch, env, expected)
             tail = wasTail
             val f = infer(e.elseBranch, env, expected)
-            joined { meet(t.ty, f.ty) { arms(e) } }
+            val ty = join(t.ty, f.ty) { arms(e) }
             s.drain()
-            DIf(c, t, f, e.loc, t.ty).also { it.open = t.open }
+            DIf(c, t, f, e.loc, ty).also { it.open = t.open }
         }
         is ParsedMatch -> match(e, env, expected)
         is ParsedDo -> block(e, env, expected)
@@ -1172,6 +1172,35 @@ class Checker(internal val input: CoreInput) {
         is ParsedEffectCall -> throw Unsupported("an effect operation written with perform")
         is ParsedQuote -> throw Unsupported("a quote")
         is ParsedMacroCall -> throw Unsupported("a macro call")
+    }
+
+    /**
+     * Two branches made one type, [a] then [b]: the type both have. Functions whose closed rows name different effects meet
+     * in their parameters and results, and the one they make performs what either does — a call of the branch's result
+     * may perform either's effects.
+     */
+    private inline fun join(a: MezzeType, b: MezzeType, site: () -> Site): MezzeType {
+        val fa = s.prune(a) as? FunctionType
+        val fb = s.prune(b) as? FunctionType
+        if (fa != null && fb != null && fa.abilityConstraints.isEmpty() && fb.abilityConstraints.isEmpty()) {
+            val ra = fa.effects?.let(s::effects) ?: EffectRow(emptySet())
+            val rb = fb.effects?.let(s::effects) ?: EffectRow(emptySet())
+            if (ra.rowVar == null && rb.rowVar == null && ra.allEffectNames != rb.allEffectNames) {
+                meet(fa.paramType, fb.paramType, site)
+                meet(fa.returnType, fb.returnType, site)
+                val instances = LinkedHashMap<String, EffectInstance>()
+                for (i in ra.effectInstances + rb.effectInstances) {
+                    val had = instances[i.name]
+                    if (had == null) { instances[i.name] = i; continue }
+                    for ((k, v) in i.associatedTypes) had.associatedTypes[k]?.let { meet(it, v, site) }
+                }
+                val named = (ra.effects + rb.effects).filterTo(LinkedHashSet()) { it !in instances }
+                return FunctionType(fa.paramType, fa.returnType,
+                    EffectRow(named, instances.values.toSet(), ra.effectHashes + rb.effectHashes, null, ra.performed || rb.performed))
+            }
+        }
+        joined { meet(a, b, site) }
+        return a
     }
 
     /** Two branches made one type: where they are functions that perform different effects, the current core gives the result both. */
@@ -2369,6 +2398,7 @@ class Checker(internal val input: CoreInput) {
 
     private fun cases(e: ParsedMatch, env: Env, expected: MezzeType?, scrutinee: D, wasTail: Boolean): D {
         val result = s.fresh()
+        var joinedArms: MezzeType? = null
         val arms = java.util.IdentityHashMap<ParsedTypeDecl, Instance>()
         // A case for anything else, over a value nothing has said the type of: a record pattern beside it views part of the value.
         val partial = s.isUnbound(s.prune(scrutinee.ty)) &&
@@ -2406,7 +2436,7 @@ class Checker(internal val input: CoreInput) {
             }
             tail = wasTail
             val body = infer(c.body, scope, expected)
-            joined { meet(result, body.ty) { arms(e) } }
+            joinedArms = joinedArms?.let { join(it, body.ty) { arms(e) } } ?: body.ty
             s.drain()
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
@@ -2416,6 +2446,7 @@ class Checker(internal val input: CoreInput) {
             DCase(c, bindings, guard, ifLets, body, altGuards)
         }
         tail = wasTail
+        joinedArms?.let { meet(result, it) { arms(e) } }
         val bool = e.cases.size == 2 &&
             e.cases.any { c -> c.patterns.any { it is ParsedConstructorPattern && it.constructor == BuiltinTypes.TRUE } } &&
             e.cases.any { c -> c.patterns.any { it is ParsedConstructorPattern && it.constructor == BuiltinTypes.FALSE } }
