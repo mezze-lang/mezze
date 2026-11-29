@@ -1416,7 +1416,7 @@ class Checker(internal val input: CoreInput) {
                         throw TypeError("performer-call", "an operation called through its performer").worded { Faults.operationThroughPerformer(f, named, effect, e.arguments) }
                     }
                     if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
-                    if (r is ParsedVariantConstruct && claiming(named).isEmpty()) {
+                    if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined").worded {
                             Faults.undefinedReceiver(f, named, registry.abilityNames + input.imports?.importedAbilities?.keys.orEmpty(),
                                 registry.effectNames + input.imports?.importedEffects?.keys.orEmpty())
@@ -2018,9 +2018,28 @@ class Checker(internal val input: CoreInput) {
         val r = e.receiver
         val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
             ?: (r as? ParsedVariantConstruct)?.takeIf { it.value == null }?.constructor
-        if (named != null && env.lookup(named) == null && named !in tops &&
-            (registry.lookupEffect(named) != null || registry.lookupAbility(named) != null || r is ParsedVariantConstruct)
-        ) throw Unsupported("an effect's or ability's operation as a value")
+        if (named != null && env.lookup(named) == null && named !in tops) {
+            // An ability's operation is no value, built-in or written: it is called on a value, or through the ability with `it`.
+            if (registry.lookupAbility(named) != null) throw TypeError("ability-as-value", "an ability's operation used as a value").worded {
+                com.mezze.language.typechecker.TypeCheckError(
+                    message = "Direct ability access '$named.${e.member}' is not allowed. " +
+                        "Use 'value.${e.member} { args }' or '$named.${e.member} { it = value, ... }' instead.",
+                    loc = e.loc, errorType = com.mezze.language.typechecker.ErrorType.MISSING_FIELD,
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0209_ABILITY_AS_VALUE,
+                )
+            }
+            if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) throw Unsupported("an effect's operation as a value")
+            input.build.performerToEffect[named]?.let { effect ->
+                throw TypeError("performer-call", "an operation read off its performer").worded { Faults.operationThroughPerformer(e, named, effect, null) }
+            }
+            if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
+                throw TypeError("unknown-name", "'$named' is not defined").worded {
+                    Faults.undefinedReceiver(e, named, registry.abilityNames + input.imports?.importedAbilities?.keys.orEmpty(),
+                        registry.effectNames + input.imports?.importedEffects?.keys.orEmpty())
+                }
+            }
+            if (r is ParsedVariantConstruct) throw Unsupported("a member read off a constructor")
+        }
         val wasTail = tail
         tail = false
         val recv = infer(r, env, null)
