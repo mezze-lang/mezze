@@ -1022,3 +1022,27 @@ class LazyEffectsTest {
         assertEquals("big", payload.getField("error"))
     }
 }
+
+/**
+ * A function annotated `<Exception having 'error = Str>` performs Exception: a `perform`
+ * whose body calls it handles that throw. The current core called that body effect-free
+ * (V0510); the new core reads the written associated type as the effect's own.
+ */
+class AnnotatedAssociatedTypeRowRunTest {
+    @Test
+    fun `a call to a function annotated with an effect's associated type is handled by the perform around it`() {
+        val source = """
+            use std::effects::exception::{Exception, ExceptionToResult}
+
+            let will_fail: {} -> Int <Exception having 'error = Str> = {} -> Exception.throw {error = "failed"}
+            let use_value = {x: Int} -> x + 1
+
+            let handle = {} -> perform ExceptionToResult in Ok {val = use_value {x = will_fail {}}}
+            match handle {} is
+              Ok {val} -> val.to_str {}
+              Err {error} -> error
+        """.trimIndent()
+        val result = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { MezzeTestHelper.run(source) }
+        assertEquals("failed", result)
+    }
+}

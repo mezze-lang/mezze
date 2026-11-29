@@ -628,18 +628,17 @@ class Checker(internal val input: CoreInput) {
                 it.left = has ?: EffectRow(emptySet()); it.right = declared ?: EffectRow(emptySet())
                 if (s.explaining) it.path.add(MismatchStep(MismatchStep.Kind.EFFECTS))
             }
-        } else if ((has?.effects ?: emptySet<String>()) != (declared?.effects ?: emptySet<String>())) {
-            // The same effects, one side naming an effect's associated types the other leaves unsaid.
-            throw Unsupported("an annotated row that is not what the body performs")
         }
         if (declared == null || has == null || declared.effectInstances.isEmpty() || has.effectInstances.isEmpty()) return annotated
         // An effect the annotation names without its associated types has the ones the body gives it.
         val written = annotationVars.values.toHashSet()
         val instances = declared.effectInstances.mapTo(LinkedHashSet()) { d ->
             val h = has.effectInstances.firstOrNull { it.name == d.name } ?: return@mapTo d
-            d.copy(associatedTypes = d.associatedTypes.mapValues { (k, v) ->
-                val body = h.associatedTypes[k] ?: h.associatedTypes[if (k.startsWith("'")) k.substring(1) else "'$k"] ?: return@mapValues v
-                if (v is VarType && v.variable !in written) body else { s.unify(body, v); v }
+            // Keyed as the body keys it: a written `'error` is the associated type `error`.
+            d.copy(associatedTypes = d.associatedTypes.entries.associate { (k, v) ->
+                val key = if (k in h.associatedTypes) k else if (k.startsWith("'")) k.substring(1) else "'$k"
+                val body = h.associatedTypes[key] ?: return@associate k to v
+                key to (if (v is VarType && v.variable !in written) body else { s.unify(body, v); v })
             })
         }
         return annotated.copy(effects = declared.copy(effectInstances = instances))

@@ -1835,4 +1835,16 @@ class NewCoreTest {
         // Without the `...` an extra field is refused.
         assertNotNull(refusal("let f = {x} -> x\nlet a = f {x = 1, y = 2}\n"))
     }
+
+    /** `<Exception having 'error = Str>` written on a function is the Exception its body throws: a `perform` around a call to it handles it. */
+    @Test
+    fun `an effect's associated type written in a function's row is the one its body performs`() {
+        val use = "use std::effects::exception::{Exception, ExceptionToResult}\n"
+        val fn = "let will_fail: {} -> Int <Exception having 'error = Str> = {} -> Exception.throw {error = \"failed\"}\n"
+        val code = use + fn + "let handle = {} -> perform ExceptionToResult in Ok {val = will_fail {} + 1}\n"
+        assertEquals("{} -> Int <Exception having 'error = Str>", printed(code, "will_fail"))
+        assertEquals("{} -> Result Int Str <*>", printed(code, "handle"))
+        // A thrown Str under a written `'error = Int` is refused.
+        assertNotNull(refusal(use + "let will_fail: {} -> Int <Exception having 'error = Int> = {} -> Exception.throw {error = \"failed\"}\n"))
+    }
 }
