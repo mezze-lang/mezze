@@ -1862,14 +1862,19 @@ class NewCoreTest {
         assertEquals("{} -> {} <*>", printed("use std::effects::log::{Log, Console}\nlet main = {} -> perform Console in Log.log { level = MyCustomLevel, msg = \"m\" }\n", "main"))
     }
 
-    /** A declared open type may hold a tag its declaration does not list: a match may name one, annotated or not. */
+    /**
+     * An open variant's `...` is reached by `_` only: a match arm may name only a listed constructor, for a declared
+     * open type (annotated or met through the arms) and an inline open annotation alike (V0704). A value of a tag the
+     * declaration does not list may still be passed where the open type is asked.
+     */
     @Test
-    fun `a match over a declared open type may name a tag the declaration does not list`() {
+    fun `a match arm over an open variant may name only its listed constructors`() {
         val color = "type Color = | Red, Blue, Green, ... |\n"
-        assertEquals("{ c: Color } -> Int", printed(color + "let f = {c: Color} -> match c is\n  Red -> 1\n  Pink -> 4\n  _ -> 5\n", "f"))
-        assertEquals("{ c: Color } -> Int", printed(color + "let f = {c} -> match c is\n  Red -> 1\n  Pink -> 4\n  _ -> 5\n", "f"))
-        // An annotation's own `...` is reached by `_`, not by name (5.8).
-        assertNotNull(refusal("let f = {c: | Red, Pink, ... |} -> match c is\n  Red -> 1\n  Blue -> 3\n  _ -> 4\n"))
+        val arms = " match c is\n  Red -> 1\n  Pink -> 4\n  _ -> 5\n"
+        for (code in listOf(color + "let f = {c: Color} ->" + arms, color + "let f = {c} ->" + arms, "let f = {c: | Red, Blue, ... |} ->" + arms)) {
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR, refusal(code)?.code, code)
+        }
+        assertEquals("Str", printed("type Level = | Low, High, ... |\nlet name = {l: Level} -> match l is\n  Low -> \"low\"\n  _ -> \"other\"\nlet m = name { l = Medium }\n", "m"))
     }
 
     /** Another module's group, its name not imported here, is its constructors: an `if` joins it with a bare tag, or with another such group whose tags it does not share. */

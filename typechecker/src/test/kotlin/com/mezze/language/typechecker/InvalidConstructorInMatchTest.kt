@@ -104,7 +104,10 @@ class InvalidConstructorInMatchTest {
     // ========== OPEN VARIANT - EXTRA CONSTRUCTOR TESTS ==========
 
     @Test
-    fun `test extra constructor in open variant match should pass`() {
+    fun `test extra constructor in open variant match is refused`() {
+        // An open variant's `...` is reached by `_` only: an arm may name only a listed constructor (user decision),
+        // whether the scrutinee's type is annotated or comes from the arms. The current core accepted this
+        // unannotated form; the new core's answer is held here.
         val code = """
             type Color = | Red, Blue, Green, ... |
 
@@ -117,8 +120,10 @@ class InvalidConstructorInMatchTest {
                     _ -> -99
         """.trimIndent()
 
-        val program = parseAndTypeCheck(code)
-        assertNotNull(program)
+        val error = assertThrows<TypeCheckError> {
+            com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { parseAndTypeCheck(code) }
+        }
+        assertTrue(error.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR, error.message)
     }
 
     @Test
