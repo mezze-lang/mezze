@@ -342,7 +342,7 @@ class NewCoreTest {
     }
 
     @Test
-    fun `an effect a body performs is not absorbed by a written row that does not name it`() {
+    fun `an effect a body performs is in its signature: a closed row refuses it, an open one takes it`() {
         val seen = outcomes(
             CoreSwitch.Mode.DIFF,
             """
@@ -351,14 +351,16 @@ class NewCoreTest {
             """,
         )
         assertTrue(seen.none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } }, "the new core accepted a missing effect")
-        val open = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
-            effect Tick where { tick: {} -> Int }
-            let loud: { f: {} -> Int <...> } -> Int <...> = { f } -> f {} + Tick.tick {}
-            """,
-        )
-        assertTrue(open.last().fallback != null, "a `...` stands for the callback's effects, not the body's own")
+        // An effect the body performs itself that a written open row does not name is in its `...`: the function's type
+        // says it performs it, so a pure caller is stopped. The current core dropped it (`loud: { f: {} -> Int } -> Int`)
+        // and let `pure_caller` through.
+        val loud = "effect Tick where { tick: {} -> Int <Tick> }\nlet loud: { f: {} -> Int <...> } -> Int <...> = { f } -> f {} + Tick.tick {}\n"
+        assertTrue(printed(loud, "loud").contains("Tick"), "the absorbed effect is in the signature")
+        assertNotNull(refusal(loud + "let pure_caller: {} -> Int = {} -> loud { f = {} -> 1 }\n"))
+        val both = "effect Foo where { foo: {} -> {} <Foo> }\neffect Bar where { bar: {} -> {} <Bar> }\n" +
+            "let use_both : {} -> {} <Foo, ...> = {} -> do\n  Foo.foo {}\n  Bar.bar {}\n"
+        val shown = printed(both, "use_both")
+        assertTrue(shown.contains("Foo") && shown.contains("Bar"), shown)
     }
 
     @Test

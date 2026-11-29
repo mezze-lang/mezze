@@ -603,18 +603,26 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
-    private fun checkAgainst(inferred0: MezzeType, annotated: MezzeType, native: Boolean = false): MezzeType {
+    private fun checkAgainst(inferred0: MezzeType, annotated0: MezzeType, native: Boolean = false): MezzeType {
         val inferred = s.prune(inferred0)
-        if (inferred !is FunctionType || annotated !is FunctionType) { fits(inferred, annotated); return annotated }
+        if (inferred !is FunctionType || annotated0 !is FunctionType) { fits(inferred, annotated0); return annotated0 }
+        var annotated: FunctionType = annotated0
         try { takes(inferred.paramType, annotated.paramType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.PARAM)); throw e }
         try { s.unify(inferred.returnType, annotated.returnType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.RETURN)); throw e }
-        val declared = annotated.effects
+        var declared = annotated.effects
         val has = inferred.effects?.let(s::effects)
         val open = declared?.rowVar
         if (open != null) {
-            // A written `...` stands for what the callbacks perform: an effect the body performs itself is one the row must name.
+            // An effect the body performs that a written open row does not name is in its `...`: the function performs it,
+            // and its type says so. A bare `<...>` that nothing carries from is refused after ([AnnotationAsWritten]).
             if (has != null && !declared.allEffectNames.containsAll(has.allEffectNames)) {
-                throw Unsupported("an annotated open row that would absorb an effect the body performs")
+                val extra = has.allEffectNames - declared.allEffectNames
+                declared = declared.copy(
+                    effects = declared.effects + has.effects.filter { it in extra && has.effectInstances.none { i -> i.name == it } },
+                    effectInstances = declared.effectInstances + has.effectInstances.filter { it.name in extra },
+                    effectHashes = declared.effectHashes + has.effectHashes.filterKeys { it in extra },
+                )
+                annotated = annotated.copy(effects = declared)
             }
             val tail = has?.rowVar
             if (tail != null && tail != open) {
