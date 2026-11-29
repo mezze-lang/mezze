@@ -1273,7 +1273,7 @@ class Checker(internal val input: CoreInput) {
                 if (sc.constraints.isEmpty() || (fn != null && fn.abilityConstraints.isNotEmpty())) sc.type
                 else throw Unsupported("an imported scheme whose constraints are not on its type")
             }
-        }.also(::requireFirstOrder)
+        }.also(::requireFirstOrder).let(s::produced)
     }
 
     /** A finished binding's type for one use: fresh variables, and an obligation per constraint. */
@@ -1416,7 +1416,7 @@ class Checker(internal val input: CoreInput) {
                         throw TypeError("performer-call", "an operation called through its performer").worded { Faults.operationThroughPerformer(f, named, effect, e.arguments) }
                     }
                     if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
-                    if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
+                    if (r is ParsedVariantConstruct && claiming(named).isEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined").worded {
                             Faults.undefinedReceiver(f, named, registry.abilityNames + input.imports?.importedAbilities?.keys.orEmpty(),
                                 registry.effectNames + input.imports?.importedEffects?.keys.orEmpty())
@@ -2135,7 +2135,7 @@ class Checker(internal val input: CoreInput) {
         if (e.value == null && (registry.lookupAbility(e.constructor) != null || registry.lookupEffect(e.constructor) != null ||
                 input.imports?.importedEffects?.containsKey(e.constructor) == true || com.mezze.language.typechecker.abilities.BuiltInAbilities.isBuiltInAbility(e.constructor))
         ) throw TypeError("unknown-name", "'${e.constructor}' is an ability or effect, not a value")
-        if (registry.variantConstructorIndex[e.constructor].isNullOrEmpty() && !builtinList(e.constructor)) {
+        if (claiming(e.constructor).isEmpty() && !builtinList(e.constructor)) {
             // `Name { fields }` where no constructor is named so is a tag of that name carrying what is written, whatever type
             // `Name` also names: records are structural, and a type alias does not make the tag special.
             return structural(e, env)
@@ -2211,16 +2211,44 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun builtinList(constructor: String) =
-        (constructor == BuiltinTypes.CONS || constructor == BuiltinTypes.NIL) && registry.variantConstructorIndex[constructor].isNullOrEmpty()
+        (constructor == BuiltinTypes.CONS || constructor == BuiltinTypes.NIL) && claiming(constructor).isEmpty()
 
     /** One use's copy of a declared variant with parameters: its type, and each parameter's variable for that use. */
     internal class Instance(val type: MezzeType, val fresh: Map<TypeVar, MezzeType>, val identity: com.mezze.language.ast.TypeIdentity)
+
+    /**
+     * The declarations that claim a bare tag here: those this module names — declared here, imported by name, or builtin.
+     * A type merely loaded, reaching this module through another's signature, claims nothing: its tags are structural (rule 4).
+     */
+    private var inPattern = false
+    private var scopedArms = false
+
+    /** Whether one declaration loaded anywhere holds every tag [e]'s cases name. */
+    private fun oneLoadedHolds(e: ParsedMatch): Boolean {
+        var decls: Set<ParsedTypeDecl>? = null
+        for (c in e.cases) for (p in c.patterns) {
+            if (p !is ParsedConstructorPattern || p.constructor == BuiltinTypes.TRUE || p.constructor == BuiltinTypes.FALSE) continue
+            val mine = registry.variantConstructorIndex[p.constructor].orEmpty().mapTo(HashSet()) { it.first }
+            decls = decls?.let { it intersect mine } ?: mine
+            if (decls.isEmpty()) return false
+        }
+        return true
+    }
+
+    private fun claiming(constructor: String): List<Pair<ParsedTypeDecl, com.mezze.language.parsedast.ParsedVariantDef>> {
+        val all = registry.variantConstructorIndex[constructor] ?: return emptyList()
+        // A pattern selects within the group its value already has, which may have arrived through a signature; over a
+        // value nothing has said the type of, the arms decide the group, and a loaded one decides it only if it holds them all.
+        if (inPattern && !scopedArms) return all
+        val here = com.mezze.language.typechecker.types.namedHereTypeNamesOrNull() ?: return all
+        return all.filter { it.first.name in here }
+    }
 
     /** The declared type [constructor] belongs to, its parameters fresh, and that constructor's payload; [given] says whether the use has one. */
     private fun declaredVariant(
         constructor: String, given: Boolean, arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null,
     ): Triple<MezzeType, MezzeType?, Boolean> {
-        val declaring = registry.variantConstructorIndex[constructor].orEmpty()
+        val declaring = claiming(constructor)
         // `Cons`/`Nil` that no declaration in scope claims are the builtin `List`'s.
         if (declaring.isEmpty() && builtinList(constructor)) {
             val elem = s.fresh()
@@ -2315,6 +2343,12 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun matchCases(e: ParsedMatch, env: Env, expected: MezzeType?, scrutinee: D, wasTail: Boolean): D {
+        val wasScoped = scopedArms
+        scopedArms = s.isUnbound(s.prune(scrutinee.ty)) && !oneLoadedHolds(e)
+        try { return cases(e, env, expected, scrutinee, wasTail) } finally { scopedArms = wasScoped }
+    }
+
+    private fun cases(e: ParsedMatch, env: Env, expected: MezzeType?, scrutinee: D, wasTail: Boolean): D {
         val result = s.fresh()
         val arms = java.util.IdentityHashMap<ParsedTypeDecl, Instance>()
         // A case for anything else, over a value nothing has said the type of: a record pattern beside it views part of the value.
@@ -2374,6 +2408,15 @@ class Checker(internal val input: CoreInput) {
         p: ParsedPattern, ty: MezzeType, bindings: MutableMap<String, MezzeType>,
         arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null, partial: Boolean = false,
     ) {
+        val was = inPattern
+        inPattern = true
+        try { patternOf(p, ty, bindings, arms, partial) } finally { inPattern = was }
+    }
+
+    private fun patternOf(
+        p: ParsedPattern, ty: MezzeType, bindings: MutableMap<String, MezzeType>,
+        arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>?, partial: Boolean,
+    ) {
         when (p) {
             is ParsedWildcardPattern -> Unit
             is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
@@ -2398,8 +2441,10 @@ class Checker(internal val input: CoreInput) {
                     if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, PrimitiveTypes.BOOL_TYPE)
                     return
                 }
-                // A constructor no type declares: the value matched has it, among whatever others the other cases name.
-                if (registry.variantConstructorIndex[p.constructor].isNullOrEmpty() && !builtinList(p.constructor)) {
+                // A constructor no type declares: the value matched has it, among whatever others the other cases name. So is one
+                // of a group no declaration here names that the value already is: the pattern selects within it.
+                val within = (s.prune(ty) as? VariantType)?.let { s.variant(it) }?.takeIf { it.identity == com.mezze.language.ast.TypeIdentity.Anonymous && !it.ascriptionWall }
+                if ((within != null && p.constructor in within.constructors) || (claiming(p.constructor).isEmpty() && !builtinList(p.constructor))) {
                     val payload = p.payload?.let { s.fresh() }
                     val made = VariantType(mapOf(p.constructor to payload), s.freshRow(Store.VARIANT))
                     matched?.add(made)

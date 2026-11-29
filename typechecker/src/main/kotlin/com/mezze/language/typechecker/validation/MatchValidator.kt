@@ -241,7 +241,10 @@ class MatchValidator(
                 .map { it.constructor }
                 .distinct()
             val foreign = namedArms.filterNot { it in allConstructors }
-            if (foreign.isNotEmpty()) {
+            // A declared open type (`type Color = | Red, Blue, Green, ... |`) may hold a tag its declaration does not
+            // list: an arm naming one is a value the type can carry.
+            val declaredOpen = expandedType.identity != com.mezze.language.ast.TypeIdentity.Anonymous
+            if (foreign.isNotEmpty() && !declaredOpen) {
                 errors.add(ValidationError.ConstructorNotFound(
                     variantType = expandedType,
                     constructorName = foreign.sorted().first(),

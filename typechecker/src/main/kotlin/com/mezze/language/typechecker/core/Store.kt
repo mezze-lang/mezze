@@ -652,9 +652,9 @@ class Store(private val registry: DeclarationRegistry) {
         val metaB = tb != null && isMeta(tb)
         // A written open group met by another: left to the current core.
         fun differ(): Nothing = throw Unsupported("a group of constructors met by another group")
-        // Constructors a closed group does not hold, where the group is one a declaration or a match fixed: the program's fault.
-        fun fixed(closed: VariantType): Nothing =
-            if (closed.rowVar == null && (closed.ascriptionWall || closed.identity != TypeIdentity.Anonymous)) mismatch(a, b) else differ()
+        // A closed group holds no constructor it does not list: the program's fault, whether a declaration, a match, a
+        // binding or an annotation fixed it.
+        fun fixed(closed: VariantType): Nothing = if (closed.rowVar == null) mismatch(a, b) else differ()
         // An open anonymous variant met by a declared one becomes the declared one.
         fun ext(only: Map<String, MezzeType?>?, tail: RowVar?, from: VariantType) =
             VariantType(only ?: emptyMap(), tail, from.typeArgs, from.identity)
@@ -662,18 +662,31 @@ class Store(private val registry: DeclarationRegistry) {
             metaA && metaB -> {
                 if (ta == tb) { if (onlyA != null || onlyB != null) differ(); return }
                 if (onlyA == null && onlyB == null) { bindRow(ta!!, ext(null, tb, b)); return }
-                val tail = freshRowAt(minOf(rowLevels[index(ta!!)], rowLevels[index(tb!!)]), VARIANT)
+                // Two declarations' groups another module produced combine when their tags are disjoint, or one holds the
+                // other; sharing a tag otherwise, the one name would stand for two groups' members.
+                val fromA = index(ta!!) in projected
+                val fromB = index(tb!!) in projected
+                if (fromA && fromB && onlyA != null && onlyB != null && a.constructors.keys.any { it in b.constructors }) mismatch(a, b)
+                val tail = freshRowAt(minOf(rowLevels[index(ta)], rowLevels[index(tb)]), VARIANT)
+                if (fromA || fromB) projected += index(tail)
                 // Two groups each left open: what both take beyond their constructors, the one they make takes too.
                 if (rowKept[index(ta)] && rowKept[index(tb)]) rowKept[index(tail)] = true
                 bindRow(ta, ext(onlyB, tail, b))
                 bindRow(tb, ext(onlyA, tail, a))
             }
-            // A value passed where a declared type left open (`type Color = | Red, Blue, ... |`) is asked: a constructor no
-            // declaration names is in its `...`. A pattern naming one is no such value: the match says what it holds.
-            metaA -> { if (onlyA != null && !((directing || annotating) && declaredOpen(b))) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
-            metaB -> { if (onlyB != null && !((directing || annotating) && declaredOpen(a))) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
+            // A group still being made meets one with constructors it lacks: it takes them, and what it has beyond them is in
+            // the other's written `...` ([admits]) — a closed group has no room for it.
+            metaA -> { if (onlyA != null && !admits(b)) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
+            metaB -> { if (onlyB != null && !admits(a)) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
             else -> {
-                if (ta != tb) { if (onlyA != null || onlyB != null) differ(); return }
+                if (ta != tb) {
+                    if (onlyA == null && onlyB == null) return
+                    // A closed group missing a constructor the other has.
+                    if ((ta == null && onlyB != null) || (tb == null && onlyA != null)) mismatch(a, b)
+                    // Each side written open (`...`): what one lists the other's `...` may hold.
+                    if (ta == null || tb == null || (writtenOpen(a) && writtenOpen(b))) return
+                    differ()
+                }
                 if (onlyA == null && onlyB == null) return
                 // Two closed groups: one within the other meets it, as a value meets the position it is passed to — which
                 // way it may go is checked where the direction is known ([into]). Neither within the other, or a declared
@@ -688,8 +701,51 @@ class Store(private val registry: DeclarationRegistry) {
     /** A value is being checked against the annotation it is bound under: it is passed where the annotation's type is asked. */
     var annotating = false
 
-    /** A declared variant whose declaration leaves it open: its row is the declaration's, not a variable anything binds. */
-    private fun declaredOpen(v: VariantType): Boolean = v.identity != TypeIdentity.Anonymous && v.rowVar.let { it != null && !isMeta(it) }
+    /**
+     * [t], another module's scheme, for this module's uses: a closed group of constructors a function produces, that no
+     * declaration in scope names and nothing walled, is the group a local function producing it would be — each use's
+     * own, and an inferred join (`if c then Pink else calc {}`) adds to it. A pattern still only reads it.
+     */
+    fun produced(t: MezzeType): MezzeType = when (t) {
+        is FunctionType -> { val r = producedGroup(t.returnType); if (r === t.returnType) t else t.copy(returnType = r) }
+        else -> t
+    }
+
+    private fun namedHere(id: TypeIdentity): Boolean {
+        val here = com.mezze.language.typechecker.types.namedHereTypeNamesOrNull() ?: return true
+        if (id is TypeIdentity.Builtin) return true
+        return id.displayNameOrNull()?.let { it in here } ?: true
+    }
+
+    /** The rows [produced] gave another module's groups, and each use's copy of them. */
+    private val projected = HashSet<Int>()
+
+    private fun producedGroup(t: MezzeType): MezzeType = when (t) {
+        is VariantType -> {
+            // A declared group this module does not name is its constructors alone here (rule 4).
+            val unnamed = t.identity != TypeIdentity.Anonymous && !namedHere(t.identity)
+            if (t.rowVar == null && !t.ascriptionWall && (t.identity == TypeIdentity.Anonymous || unnamed) && t.constructors.isNotEmpty())
+                VariantType(t.constructors, freshRowAt(GENERIC, VARIANT).also { projected += index(it) }, if (unnamed) emptyList() else t.typeArgs, TypeIdentity.Anonymous, false)
+            else t
+        }
+        is FunctionType -> produced(t)
+        is TypeApplication -> if (t.identity is TypeIdentity.Declared && !namedHere(t.identity)) (expand(t) as? VariantType)?.let(::producedGroup) ?: t else t
+        is RecordType -> {
+            val fields = t.fields.mapValues { producedGroup(it.value) }
+            if (fields.entries.all { (k, v) -> v === t.fields[k] }) t else RecordType(fields, t.rowVar, t.identity, t.typeArgs)
+        }
+        else -> t
+    }
+
+    /** A group whose row was written open (`...`): its row is the writing's, not a variable anything binds. */
+    private fun writtenOpen(v: VariantType): Boolean = v.rowVar.let { it != null && !isMeta(it) }
+
+    /**
+     * Constructors [open] does not list, met by a group still being made: a written `...` (`let y: | Red, Blue, ... | =
+     * Green`, a declared `type Color = | Red, Blue, Green, ... |`) holds them. Whether a match may name one is the
+     * match validator's to say: a declared open type may hold it, an annotation's own `...` is reached by `_` (5.8).
+     */
+    private fun admits(open: VariantType): Boolean = writtenOpen(open)
 
     /** Two type arguments: a group of constructors there may not differ from the other by a subset, as the container may be written as well as read. */
     private fun sameGroups(x0: MezzeType, y0: MezzeType) {
@@ -963,7 +1019,7 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
-        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)] } } as RowVar else r
+        isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)]; if (index(r) in projected) projected += index(it) } } as RowVar else r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r

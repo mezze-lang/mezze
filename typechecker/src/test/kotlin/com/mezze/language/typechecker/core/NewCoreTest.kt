@@ -1847,4 +1847,66 @@ class NewCoreTest {
         // A thrown Str under a written `'error = Int` is refused.
         assertNotNull(refusal(use + "let will_fail: {} -> Int <Exception having 'error = Int> = {} -> Exception.throw {error = \"failed\"}\n"))
     }
+
+    /** [libs] beside `app`, checked by the new core alone: what checking `app` threw, and why the module was sent back, if it was. */
+    private fun appUnderNew(libs: Map<String, String>, app: String): Pair<Throwable?, String?> {
+        val dir = java.nio.file.Files.createTempDirectory("core-app")
+        try {
+            val src = java.nio.file.Files.createDirectories(dir.resolve("src"))
+            for ((n, t) in libs) java.nio.file.Files.writeString(src.resolve("$n.mz"), t.trimIndent())
+            java.nio.file.Files.writeString(src.resolve("app.mz"), app.trimIndent())
+            com.mezze.language.typechecker.ModuleResolver.clearCache()
+            TypeChecker.clearCache()
+            com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
+            com.mezze.language.typechecker.module.ModuleTypeChecker.clearTypeCheckingStack()
+            val seen = ArrayList<CoreSwitch.Outcome>()
+            val error = CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+                runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir) }.exceptionOrNull()
+            }
+            return error to seen.last().fallback
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    /** A written `...` holds a constructor its group does not list; a closed group does not. */
+    @Test
+    fun `a value with a tag an annotation's open group does not list is in its dots`() {
+        assertEquals("| Red, Blue, ... |", printed("let y: | Red, Blue, ... | = Green\n", "y"))
+        assertEquals("Int", printed("let g = {c: | Red, Blue, ... |} -> 1\nlet h = g {c = Green}\n", "h"))
+        assertNotNull(refusal("let y: | Red, Blue | = Green\n"))
+        // A declared open parameter of an effect operation takes a tag it does not list.
+        assertEquals("{} -> {} <*>", printed("use std::effects::log::{Log, Console}\nlet main = {} -> perform Console in Log.log { level = MyCustomLevel, msg = \"m\" }\n", "main"))
+    }
+
+    /** A declared open type may hold a tag its declaration does not list: a match may name one, annotated or not. */
+    @Test
+    fun `a match over a declared open type may name a tag the declaration does not list`() {
+        val color = "type Color = | Red, Blue, Green, ... |\n"
+        assertEquals("{ c: Color } -> Int", printed(color + "let f = {c: Color} -> match c is\n  Red -> 1\n  Pink -> 4\n  _ -> 5\n", "f"))
+        assertEquals("{ c: Color } -> Int", printed(color + "let f = {c} -> match c is\n  Red -> 1\n  Pink -> 4\n  _ -> 5\n", "f"))
+        // An annotation's own `...` is reached by `_`, not by name (5.8).
+        assertNotNull(refusal("let f = {c: | Red, Pink, ... |} -> match c is\n  Red -> 1\n  Blue -> 3\n  _ -> 4\n"))
+    }
+
+    /** Another module's group, its name not imported here, is its constructors: an `if` joins it with a bare tag, or with another such group whose tags it does not share. */
+    @Test
+    fun `an unimported declared group another module produces joins structurally`() {
+        val colors = mapOf("colors" to "pub type Color = | Red, Green, Blue |\npub let calc : { x: Int } -> Color = { x } -> match x is\n  1 -> Red\n  _ -> Blue\n")
+        val (e1, f1) = appUnderNew(colors, "use colors::{ calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\nlet r = ans { num = 0 }\n")
+        assertNull(e1); assertNull(f1, "the new core handles the module")
+        // With the name imported it is a wall.
+        val (e2, _) = appUnderNew(colors, "use colors::{ Color, calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\n")
+        assertNotNull(e2)
+        val two = mapOf(
+            "hx" to "pub type HttpErr = | NotFound, BadRequest |\npub let mk_http : {} -> HttpErr = {} -> NotFound\n",
+            "ax" to "pub type AsyncErr = | Cancelled, TimedOut |\npub let mk_async : {} -> AsyncErr = {} -> Cancelled\n",
+            "hy" to "pub type HttpErr2 = | Timeout, BadRequest |\npub let mk_http2 : {} -> HttpErr2 = {} -> BadRequest\n",
+            "ay" to "pub type AsyncErr2 = | Timeout, Cancelled |\npub let mk_async2 : {} -> AsyncErr2 = {} -> Cancelled\n",
+        )
+        val (e3, f3) = appUnderNew(two, "use hx::{ mk_http }\nuse ax::{ mk_async }\nlet pick = { h } -> if h then mk_http {} else mk_async {}\n" +
+            "let describe = { v } -> match v is\n  NotFound -> 1\n  BadRequest -> 2\n  Cancelled -> 3\n  TimedOut -> 4\nlet r = describe { v = pick { h = True } }\n")
+        assertNull(e3); assertNull(f3, "the new core handles the module")
+        // Two groups sharing a tag do not merge: one name cannot stand for two groups' members.
+        val (e4, _) = appUnderNew(two, "use hy::{ mk_http2 }\nuse ay::{ mk_async2 }\nlet pick = { h } -> if h then mk_http2 {} else mk_async2 {}\n")
+        assertNotNull(e4)
+    }
 }
