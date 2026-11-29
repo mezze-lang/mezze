@@ -793,6 +793,15 @@ class Store(private val registry: DeclarationRegistry) {
             value is FunctionType && demand is FunctionType -> {
                 path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, depth + 1); path.removeAt(path.size - 1)
                 path.add(MismatchStep(MismatchStep.Kind.RETURN)); directed(value.returnType, demand.returnType, path, flipped, depth + 1); path.removeAt(path.size - 1)
+                // A position written `<*>` asks for a function that performs: one whose row is closed and performs nothing is not one.
+                val asked = demand.effects?.let(::effects)
+                val given = value.effects?.let(::effects)
+                if (asked?.performed == true && (given == null || (given.rowVar == null && !given.performed))) {
+                    throw TypeError("mismatch", "Type mismatch: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
+                        if (flipped) { it.left = value; it.right = demand } else { it.left = demand; it.right = value }
+                        it.path.addAll(path); it.path.add(MismatchStep(MismatchStep.Kind.EFFECTS))
+                    }
+                }
             }
         }
     }

@@ -1178,8 +1178,9 @@ class Checker(internal val input: CoreInput) {
         is ParsedPipe, is ParsedPipePlaceholder -> throw Unsupported("a pipe")
         is ParsedPerform -> perform(e, env, expected)
         is ParsedEffectCall -> throw Unsupported("an effect operation written with perform")
-        is ParsedQuote -> throw Unsupported("a quote")
-        is ParsedMacroCall -> throw Unsupported("a macro call")
+        // A quote is typed as the value it builds; a macro call as the code it expanded to.
+        is ParsedQuote -> infer(e.value, env, expected)
+        is ParsedMacroCall -> infer(e.compiled(), env, expected)
     }
 
     /**

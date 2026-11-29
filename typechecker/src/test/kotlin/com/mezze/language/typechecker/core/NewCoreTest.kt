@@ -1945,4 +1945,29 @@ class NewCoreTest {
         assertNull(outcomes(CoreSwitch.Mode.NEW, two).last().fallback)
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0507_HANDLER_DUPLICATE, refusal(two)!!.code)
     }
+
+    /** A quote is typed as the value it builds, a macro call as its expansion; neither sends its module back. */
+    @Test
+    fun `a quote is typed as the code value it builds`() {
+        val code = "use std::syntax::{ Expr }\nlet q = {} -> `(1 + 2)\n"
+        assertNull(outcomes(CoreSwitch.Mode.NEW, code).last().fallback, "the new core handles the module")
+        assertNotNull(printed(code, "q"))
+    }
+
+    /** A callback position written `<*>` asks for a function that performs: a pure one is refused, as by the current core. */
+    @Test
+    fun `a pure callback is refused where a performing one is asked`() {
+        val f = "let f: {g: {} -> Int <*>} -> Int <*> = {g} -> g {}\n"
+        assertNotNull(refusal(f + "let h = {} -> f {g = {} -> 1}\n"))
+        assertNull(refusal(f))
+    }
+
+    /** An effect operation's own constraint (`comptime: … with Embeddable 'a -> 'a`) is asked at each use's types. */
+    @Test
+    fun `an effect operation's constraint is asked where it is performed`() {
+        val use = "use std::comptime::{ Comptime, ComptimeEval }\nuse std::effects::noop::{ noop }\n"
+        val ok = use + "let v = {} -> perform ComptimeEval in Comptime.comptime { eval = {} -> do\n  noop {}\n  2 + 2 }\n"
+        assertNull(outcomes(CoreSwitch.Mode.NEW, ok).last().fallback, "the new core handles the module")
+        assertEquals("{} -> Int <*>", printed(ok, "v"))
+    }
 }

@@ -44,10 +44,15 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     val map = HashMap<Any, Any>()
     val fn = s.instantiate(under, true, map) as FunctionType
     val arg = infer(e.arguments, env, fn.paramType)
-    s.unify(fn.paramType, arg.ty)
+    // The arguments are passed to the operation as to a function: a callback slot's `<*>` asks a callback that performs.
+    s.into(fn.paramType, arg.ty)
     took(map.values, arg)
     val own = decl.operations.firstOrNull { it.name == ma.member }
-    if (own != null && own.abilityConstraints.isNotEmpty()) throw Unsupported("an effect operation with ability constraints")
+    // What the operation asks of its own variables (`comptime: … with Embeddable 'a -> 'a`), this use asks at its types.
+    if (own != null && own.abilityConstraints.isNotEmpty()) {
+        if (fn.abilityConstraints.size != own.abilityConstraints.size) throw Unsupported("an effect operation with ability constraints")
+        for (c in fn.abilityConstraints) abilities.require(c)
+    }
     val names = own?.effects?.toSet()?.takeIf { effect in it } ?: setOf(effect)
     val a = ambient ?: throw Unsupported("an effect performed outside any function")
     for (n in names) { a.names += n; a.log += n; registry.resolveEffectHash(n)?.let { a.hashes[n] = it } }
