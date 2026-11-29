@@ -1919,4 +1919,16 @@ class NewCoreTest {
         // A pure annotation does not launder it.
         assertTrue(refusal(defs + "let f: {} -> Str = {} -> (if True then a else b) {}\n")!!.message!!.contains("Log"))
     }
+
+    /** A native named outside the standard library is a name nothing defines: in a let, and in an impl's operation alike. */
+    @Test
+    fun `a native in user code is a name nothing defines`() {
+        for (code in listOf(
+            "let t = {} -> __native_instant_now {}\n",
+            "ability Sz for 'a where { sz: { it: 'a } -> Int }\nimpl Sz for Int where { sz = { it } -> __native_instant_now {} }\n",
+        )) {
+            assertNull(outcomes(CoreSwitch.Mode.NEW, code).last().fallback, "the new core handles the module")
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE, refusal(code)!!.code)
+        }
+    }
 }

@@ -1256,7 +1256,7 @@ class Checker(internal val input: CoreInput) {
                 }
                 return variable(name, null, e.loc, ty).also { (it as DVar).native = true }
             }
-            if (MagicParams.isIntrinsicSymbol(name)) throw Unsupported("a native intrinsic")
+            // A native outside the standard library is a name nothing defines here (#109).
             throw TypeError("unknown-name", "'$name' is not defined")
         }
         imported(name, q)?.takeIf { it.valueConstraints.isNotEmpty() }?.let { b ->
