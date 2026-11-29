@@ -29,6 +29,19 @@ object ConstrainedValues {
         return com.mezze.language.ast.prettyPrintScheme(d.scheme.type, constraints)
     }
 
+    /**
+     * A module precompiled once for every program — the standard library's — is lowered with no use in sight, so
+     * nothing could choose the impl a constrained value of its runs with: such a value is refused there, by name.
+     */
+    fun refusePrecompiled(m: TypedModule, path: String) {
+        val d = m.decls.firstOrNull { it is TypedLetDecl && isConstrainedValue(it) } as TypedLetDecl? ?: return
+        throw IllegalStateException(
+            "$path: `${d.name}` is a value whose type keeps a constraint (${shown(d, m)}), and a precompiled module " +
+                "cannot hold one: nothing where it is lowered chooses the impl it runs with. Say its type " +
+                "(`let ${d.name}: <Type> = …`), or make it a function (`let ${d.name} = {} -> …`)."
+        )
+    }
+
     /** Each constrained value of [modules], by its declaration's hash. */
     internal fun of(modules: Iterable<TypedModule>): Map<com.mezze.language.typedast.Hash, TypedLetDecl> {
         val out = HashMap<com.mezze.language.typedast.Hash, TypedLetDecl>()

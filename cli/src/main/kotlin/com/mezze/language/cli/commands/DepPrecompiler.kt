@@ -80,7 +80,10 @@ object DepPrecompiler {
             // (see TypedASTCompiler); without them, an ability-heavy dep's methods
             // would be re-lowered by every consumer instead of served from here.
             val ownHashes = buildSet {
-                typed.decls.filterIsInstance<TypedLetDecl>().forEach { add(it.hash) }
+                // A value whose type keeps a constraint is lowered by each consumer, where its uses say the impl.
+                typed.decls.filterIsInstance<TypedLetDecl>()
+                    .filterNot { com.mezze.language.typechecker.compiler.ConstrainedValues.isConstrainedValue(it) }
+                    .forEach { add(it.hash) }
                 typed.abilityImpls.forEach { impl ->
                     impl.operations.keys.forEach { opName -> add(Hash.computeOpHash(impl.hash, opName)) }
                 }

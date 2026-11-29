@@ -447,7 +447,9 @@ internal object Interfaces {
                         name, d.visibility.name,
                         d.typeAnnotation?.let { Canon.of(ParsedTypeAnnotation.serializer(), it, n) } ?: "-",
                         d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-",
-                        result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${type(it.mezzeType)}" } ?: "-",
+                        result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${type(it.mezzeType)}" +
+                            // A value whose type keeps a constraint: what each importer's use asks is part of what it sees.
+                            it.valueConstraints.joinToString("") { c -> " with ${n.norm(c.abilityHash.hex)} ${c.typeArgs.joinToString(" ") { a -> type(a) }}" } } ?: "-",
                         type(result.typeContext[name]),
                     ).joinToString("\n"))
                 }

@@ -320,6 +320,8 @@ object PrecompiledStdlib {
                 val loweredBy = HashMap<Hash, String>()
                 val collisions = mutableListOf<String>()
                 val dictDrift = mutableListOf<String>()
+                // A constrained value is lowered where its uses are; this lowering has none to ask.
+                for ((_, typedMod) in allModulesForPrelower) com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(typedMod, typedMod.path)
                 for ((modHash, typedMod) in allModulesForPrelower) {
                     try {
                         val compiler = TypedASTCompiler(

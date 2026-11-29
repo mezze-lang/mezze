@@ -262,6 +262,42 @@ class EditCheckTest {
         assertTrue(said(outcome) != said(was), outcome)
     }
 
+    /**
+     * A `pub` value whose type keeps a constraint (`r : 'a with Convert 'a Int`): an edit to what it reads changes only
+     * what the constraint asks — its own text, identity and type `'a` stay — and its importer is checked again, here to
+     * find no impl for what it now asks.
+     */
+    @Test
+    fun `a constrained value whose constraint changed leaves its importer to be checked`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW)
+        write("nums", "pub let n = 42")
+        write("conv", """
+            use std::int
+            use nums::{n}
+            ability Convert 'b for 'a where {
+              convert : {it: 'a} -> 'b
+            }
+            impl Convert Str for Int where {
+              convert = {it} -> int::to_str {n = it}
+            }
+            impl Convert Int for Float where {
+              convert = {it} -> 1
+            }
+            pub let r = n.convert {}
+        """)
+        val app = """
+            use conv::{r, Convert}
+            let s: Str = r
+        """
+        val kept = first(app)
+        edit("nums", "42", "4.2")
+        val (now, _) = recheck(kept, "nums")
+        assertNull(now, "the importer is checked")
+        val (outcome, _) = check(app)
+        assertTrue(outcome.startsWith("ERR"), outcome)
+        assertEquals(cold(app).first, outcome)
+    }
+
     @Test
     fun `an exported type that changed leaves the program to be checked`() {
         writeChain()
