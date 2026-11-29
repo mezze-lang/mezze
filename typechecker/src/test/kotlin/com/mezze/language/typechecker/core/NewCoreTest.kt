@@ -14,6 +14,7 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typedast.BindingRef
 import com.mezze.language.typedast.TypedVar
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Paths
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -1802,5 +1803,26 @@ class NewCoreTest {
         assertEquals("'a with Convert 'a Int", shown(code, "r"))
         assertEquals("{} with Convert 'a Int -> 'a", shown(code, "f"))
         assertEquals("Str", shown(convert + "let r = 42.convert {}\nlet f = {} -> r\nlet s: Str = f {}\n", "r"))
+    }
+
+    /** A declared type left open takes, as a value bound under it, a constructor no declaration names: its `...`. */
+    @Test
+    fun `a declared open variant takes a constructor no declaration names`() {
+        assertEquals("Color", printed("type Color = | Red, Blue, ... |\nlet y: Color = Green\n", "y"))
+        assertNotNull(refusal("type Color = | Red, Blue |\nlet y: Color = Green\n"))
+        assertNotNull(refusal("type Color = | Red, Blue, ... |\ntype Animal = | Cat, Green |\nlet y: Color = Green\n"))
+    }
+
+    /** The standard library is lowered once, with no use in sight: a constrained value there is refused by name. */
+    @Test
+    fun `a precompiled module refuses a constrained value by name`() {
+        var m: com.mezze.language.typedast.TypedModule? = null
+        CoreSwitch.watching(CoreSwitch.Mode.NEW, { }) {
+            m = TypeChecker().typeCheck(MezzeParser().parseParsedModule((convert + "pub let r = 42.convert {}\n").trimIndent(), "test.mz"), Paths.get(".")).typedModule
+        }
+        val e = assertThrows<IllegalStateException> { com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(m!!, "std::x") }
+        assertTrue(e.message!!.contains("`r` is a value whose type keeps a constraint ('a with Convert 'a Int)"), e.message)
+        // One with no such value passes.
+        com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(m!!.copy(decls = emptyList()), "std::x")
     }
 }

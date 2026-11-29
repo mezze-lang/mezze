@@ -662,8 +662,10 @@ class Store(private val registry: DeclarationRegistry) {
                 bindRow(ta, ext(onlyB, tail, b))
                 bindRow(tb, ext(onlyA, tail, a))
             }
-            metaA -> { if (onlyA != null) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
-            metaB -> { if (onlyB != null) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
+            // A value passed where a declared type left open (`type Color = | Red, Blue, ... |`) is asked: a constructor no
+            // declaration names is in its `...`. A pattern naming one is no such value: the match says what it holds.
+            metaA -> { if (onlyA != null && !((directing || annotating) && declaredOpen(b))) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
+            metaB -> { if (onlyB != null && !((directing || annotating) && declaredOpen(a))) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
             else -> {
                 if (ta != tb) { if (onlyA != null || onlyB != null) differ(); return }
                 if (onlyA == null && onlyB == null) return
@@ -676,6 +678,12 @@ class Store(private val registry: DeclarationRegistry) {
             }
         }
     }
+
+    /** A value is being checked against the annotation it is bound under: it is passed where the annotation's type is asked. */
+    var annotating = false
+
+    /** A declared variant whose declaration leaves it open: its row is the declaration's, not a variable anything binds. */
+    private fun declaredOpen(v: VariantType): Boolean = v.identity != TypeIdentity.Anonymous && v.rowVar.let { it != null && !isMeta(it) }
 
     /** Two type arguments: a group of constructors there may not differ from the other by a subset, as the container may be written as well as read. */
     private fun sameGroups(x0: MezzeType, y0: MezzeType) {

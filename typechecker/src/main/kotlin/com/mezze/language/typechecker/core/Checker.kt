@@ -661,6 +661,12 @@ class Checker(internal val input: CoreInput) {
      * that leaves its row open (`{ x: Int, ... }`) by having the fields it names.
      */
     private fun fits(inferred: MezzeType, annotated: MezzeType) {
+        val was = s.annotating
+        s.annotating = true
+        try { fitsRecord(inferred, annotated) } finally { s.annotating = was }
+    }
+
+    private fun fitsRecord(inferred: MezzeType, annotated: MezzeType) {
         val have = s.prune(inferred) as? RecordType
         val want = annotated as? RecordType
         val row = want?.rowVar
