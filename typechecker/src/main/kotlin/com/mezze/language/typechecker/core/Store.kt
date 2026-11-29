@@ -386,6 +386,12 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
+    /** A record tail the program writes open where it writes no type (`{ a, ... } -> …`): it takes what it is passed, as `...` says. */
+    fun freshUserRow(): RowVar = freshRow(RECORD).also { rowUser[index(it)] = true; patternOpen += index(it) }
+
+    /** The rows [freshUserRow] made: left unbound, each reads as the `...` it was written as. */
+    private val patternOpen = HashSet<Int>()
+
     /** Whether [r] is a tail the program wrote open (`{ a: Int, ... }`): what is passed there is the callee's choice, at least the fields named. */
     fun userOpen(r: RowVar?): Boolean = r != null && (r.isUserSpecified() || (isMeta(r) && rowUser[index(r)]))
 
@@ -1214,6 +1220,7 @@ class Store(private val registry: DeclarationRegistry) {
         r == null || !isMeta(r) -> r
         // A use's copy of a group a scheme left open (`{ x: | A, ... | } -> Int`) is open for this binding's users too.
         rowKept[index(r)] || (rowKinds[index(r)] == VARIANT && rowWritten[index(r)]) -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
+        index(r) in patternOpen -> keptRows.getOrPut(r) { RowVar.userOpen() }
         else -> null
     }
 

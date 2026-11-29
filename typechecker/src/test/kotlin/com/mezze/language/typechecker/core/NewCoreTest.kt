@@ -1825,4 +1825,14 @@ class NewCoreTest {
         // One with no such value passes.
         com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(m!!.copy(decls = emptyList()), "std::x")
     }
+
+    /** `{ x, ... }` takes more fields than it names, each use its own: its type says so with the `...` it was written with. */
+    @Test
+    fun `an open parameter pattern takes more fields than it names`() {
+        val code = "let f = {x, ...} -> x\nlet a = f {x = 1, y = 2}\nlet b = f {x = \"s\", z = True}\n"
+        assertEquals("{ x: 'a, ... } -> 'a", printed(code, "f"))
+        assertEquals("Str", printed(code, "b"))
+        // Without the `...` an extra field is refused.
+        assertNotNull(refusal("let f = {x} -> x\nlet a = f {x = 1, y = 2}\n"))
+    }
 }

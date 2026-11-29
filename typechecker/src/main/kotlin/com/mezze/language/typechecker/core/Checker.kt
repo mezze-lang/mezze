@@ -1311,7 +1311,6 @@ class Checker(internal val input: CoreInput) {
         }
         val params = when (val p = e.params) {
             is ParsedLambdaParams.Untyped -> {
-                if (p.isOpen) throw Unsupported("an open parameter pattern")
                 p.names.mapIndexed { i, n -> DParam(n, p.nameLocs.getOrNull(i) ?: e.loc, null, expFields?.get(n) ?: s.fresh()) }
             }
             // One written parameter list is one signature: each `<...>` in it, a written alias's too, is one row.
@@ -1363,7 +1362,9 @@ class Checker(internal val input: CoreInput) {
         if (asked != null && asked.rowVar == null && !asked.performed && open == null && !mine.performed && mine.instances.isEmpty() &&
             asked.allEffectNames.containsAll(mine.names) && asked.allEffectNames != mine.names.toSet()
         ) row = exp!!.effects
-        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields), body.ty, row)).also { functions += it.ty }
+        // `{ a, ... }`: the parameter record takes more fields than it names.
+        val tail = (e.params as? ParsedLambdaParams.Untyped)?.takeIf { it.isOpen }?.let { s.freshUserRow() }
+        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields, rowVar = tail), body.ty, row)).also { functions += it.ty }
     }
 
     /** What a call performs, added to the enclosing function's row. */

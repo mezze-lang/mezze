@@ -42,3 +42,10 @@ class ConstrainedTopLevelValueTest {
         """))
     }
 }
+
+/** `{ x, y, ... } -> …` runs on a record with more fields than it names. */
+class OpenParameterPatternRunTest {
+    @Test fun `an open parameter pattern runs on a wider record`() {
+        assertEquals(1L, MezzeTestHelper.run("let my_func = {x, y, ...} -> x + y\nmy_func {x = 1, y = 0, z = \"\"}"))
+    }
+}
