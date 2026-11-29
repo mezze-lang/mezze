@@ -339,11 +339,31 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         try { s.unify(fn.paramType, param); meet(fn.returnType, ret) { Site(op.loc, null) } } finally { s.recording = true }
         s.drain()
         val row = fn.effects?.let(s::effects)
-        // The operation's own variable stays a variable here; when an implementation may make it a type is the current core's to say.
+        // The operation's own variable stays a variable. One its result writes is the site's to choose (`throw: … -> 'a`): a body
+        // that resumes with a type of its own (`throw = { error } -> error`) hands that type back where every site expects
+        // its own — refused. A type still open (`Some { val }`, a group still being made) works for every site.
+        val returns = HashSet<TypeVar>().also { collectTypeVariables(ret0, it) }
         for ((v, copy) in free) {
             val made = s.prune(copy)
-            if (made !is VarType) throw Unsupported("a performer operation that makes its declaration's own variable a type")
-            if (s.isUnbound(made)) { s.recording = false; try { s.unify(made, VarType(v)) } finally { s.recording = true } }
+            if (made is VarType) {
+                if (s.isUnbound(made)) { s.recording = false; try { s.unify(made, VarType(v)) } finally { s.recording = true } }
+                continue
+            }
+            val pinned = s.resolve(made)
+            if (v in returns && pinned.isGround) {
+                val shown = com.mezze.language.ast.prettyPrintType(pinned)
+                val label = "impl '${d.performerName}'"
+                // Worded where it is found, as the current core words it: the operation's own fault.
+                throw com.mezze.language.typechecker.TypeCheckError(
+                    "Operation '${op.name}' in $label is declared to return ${v.name}, but the body resumes with $shown. " +
+                        "That type is the call site's to choose, so the body has to work for every site.\n" +
+                        "To make $shown the result of the `perform` block instead of a value handed back where the effect was " +
+                        "performed, return `cont.abort { val = … }`.",
+                    op.loc,
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                    hints = listOf("return `cont.abort { val = … }` to end the `perform` block with that value, or declare the op as returning $shown if it always does"),
+                )
+            }
         }
         abilities.settle(); s.drain()
         if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")

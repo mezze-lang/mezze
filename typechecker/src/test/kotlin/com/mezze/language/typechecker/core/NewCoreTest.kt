@@ -1909,4 +1909,20 @@ class NewCoreTest {
         val (e4, _) = appUnderNew(two, "use hy::{ mk_http2 }\nuse ay::{ mk_async2 }\nlet pick = { h } -> if h then mk_http2 {} else mk_async2 {}\n")
         assertNotNull(e4)
     }
+
+    /** A performer operation that resumes may not pin a variable its declared result leaves to the site; one still open is fine. */
+    @Test
+    fun `a resumed value of a type of the handler's own is refused, one open to every site is not`() {
+        val ex = "effect Ex having 'error where {\n  throw: { error: 'error } -> 'a <Ex>\n}\n"
+        val bad = ex + "impl Ex for StringHandler having 'error = Str where {\n  throw = { error } -> error\n}\n"
+        val out = outcomes(CoreSwitch.Mode.NEW, bad).last()
+        assertNull(out.fallback, "the new core handles the module")
+        val e = refusal(bad)!!
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, e.code)
+        assertTrue(e.message!!.contains("is declared to return 'a, but the body resumes with Str"), e.message)
+        val ok = "effect Return having 'result where {\n  return: {val: 'result} -> 'a <Return>\n}\n" +
+            "impl Return for WithSome having 'result = 'r where {\n  return = {val} -> Some {val = val}\n}\n" +
+            "pub let find : {x: Int} -> Int <*> = {x} -> perform WithSome in do\n  if x > 10 then Return.return {val = x} else -1\n"
+        assertEquals("{ x: Int } -> Int <*>", printed(ok, "find"))
+    }
 }
