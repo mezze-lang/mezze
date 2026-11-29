@@ -82,4 +82,15 @@ class SortedMapValueOrdTest {
         """.trimIndent()
         assertEquals(true, MezzeTestHelper.run(twoKeys), "key 1 sorts before key 2")
     }
+
+    /** The new core types the inherent `insert` its receiver chooses late, and asks its `Ord` at the value's type. */
+    @Test
+    fun `the new core keeps a late-chosen method's constraint`() {
+        val seen = ArrayList<com.mezze.language.typechecker.core.CoreSwitch.Outcome>()
+        val r = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, { seen += it }) {
+            MezzeTestHelper.run("$prelude\nm { v = 12 } < m { v = 3 }")
+        }
+        assertEquals(true, r)
+        assertEquals(emptyList<String>(), seen.mapNotNull { it.fallback }.filter { "inherent" in it })
+    }
 }

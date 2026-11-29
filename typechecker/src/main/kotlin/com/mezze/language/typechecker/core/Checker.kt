@@ -1935,7 +1935,7 @@ class Checker(internal val input: CoreInput) {
         val (arg, at) = arguments(e, env)
         for (c in candidates) {
             val f = c.methodType as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
-            if (f.effects != null || f.abilityConstraints.isNotEmpty()) throw Unsupported("a deferred inherent method with effects or constraints")
+            if (f.effects != null) throw Unsupported("a deferred inherent method with effects")
         }
         val ret = s.fresh()
         val info = MethodInfo(null, null, FunctionType(arg.ty, ret, EffectRow(emptySet())), emptyList(), candidates)
@@ -1950,6 +1950,11 @@ class Checker(internal val input: CoreInput) {
                 val fn = s.instantiate(picked.methodType, true) as FunctionType
                 passReceiver(fn, receiver, at)
                 s.unify(ret, fn.returnType)
+                // What the chosen method asks of its impl's variables (`with Ord 'v`), this use is asked for, at its types.
+                if (fn.abilityConstraints.isNotEmpty()) {
+                    for (c in fn.abilityConstraints) abilities.require(c)
+                    info.fnType = fn
+                }
                 info.implHash = picked.implContentHash
             }
         })
@@ -2040,7 +2045,7 @@ class Checker(internal val input: CoreInput) {
         val (arg, at) = arguments(e, env)
         for (c in candidates) {
             val f = c.methodType as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
-            if (f.effects != null || f.abilityConstraints.isNotEmpty()) throw Unsupported("a deferred inherent method with effects or constraints")
+            if (f.effects != null) throw Unsupported("a deferred inherent method with effects")
         }
         if (localMethods.containsKey(picked.implContentHash)) throw Unsupported("a deferred inherent method of this module")
         val ret = s.fresh()
@@ -2048,6 +2053,10 @@ class Checker(internal val input: CoreInput) {
         val fn = s.instantiate(picked.methodType, true) as FunctionType
         passReceiver(fn, recv.ty, at)
         s.unify(ret, fn.returnType)
+        if (fn.abilityConstraints.isNotEmpty()) {
+            for (c in fn.abilityConstraints) abilities.require(c)
+            info.fnType = fn
+        }
         s.drain()
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also { it.open = true }
     }
