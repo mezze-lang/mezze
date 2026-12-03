@@ -156,7 +156,13 @@ class Checker(internal val input: CoreInput) {
     internal val boundToAssociated = HashSet<TypeVar>()
 
     /** Each impl of this module whose operations' bodies need an ability its signatures do not write. */
+    /** Where among the module's ability uses those of the declarations being typed begin. */
+    private var groupFrom = 0
+
     internal val needy = HashSet<Hash>()
+
+    /** What each of [needy]'s bodies needs: an ability, of the impl's variable so named. */
+    internal val needs = HashMap<Hash, LinkedHashSet<Pair<String, String>>>()
 
     /** What each performer's operations perform beyond the effect it handles. */
     internal val performerAdded = HashMap<String, Set<String>>(input.performerAdded)
@@ -325,6 +331,19 @@ class Checker(internal val input: CoreInput) {
     private fun checked(): CoreOutput {
         val module = input.module
         CoreSwitch.forced(module)?.let { throw Unsupported(it) }
+        // A `with` that names no ability in scope is the module's first fault, before anything is typed.
+        for (decl in module.decls) {
+            val written = ((decl as? ParsedLetDecl)?.typeAnnotation as? ParsedFunctionType)?.abilityConstraints ?: continue
+            for (k in written) {
+                if (registry.abilityDeclarations.containsKey(k.abilityName) || k.abilityName in com.mezze.language.typechecker.abilities.BuiltInAbilities.getAllAbilityNames()) continue
+                throw com.mezze.language.typechecker.TypeCheckError(
+                    "Ability '${k.abilityName}' referenced in 'with' constraint is not defined or not imported. " +
+                        "Did you forget to import it with 'use'?",
+                    k.loc,
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED,
+                )
+            }
+        }
         val lets = ArrayList<ParsedDecl>()
         for (decl in module.decls) when (decl) {
             is ParsedLetDecl -> {
@@ -372,11 +391,14 @@ class Checker(internal val input: CoreInput) {
             // A module whose only fault is found once every declaration is typed: its expression a value nothing determines.
             if (d.clean()) try {
                 abilities.settle(); s.drain()
-                if (abilities.open.isNotEmpty()) constrainedValues(top)
+                abilities.regrown(); s.drain()
+                if (d.clean()) requireOfNeedy()
+                if (abilities.open.isNotEmpty() && d.clean()) constrainedValues(top)
             } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
             d.partial = partial(top); throw Diagnosed
         }
         abilities.settle(); s.drain()
+        abilities.regrown(); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
@@ -390,7 +412,7 @@ class Checker(internal val input: CoreInput) {
             if (VERBOSE) for (o in abilities.open) System.err.println("CORE undetermined ${o.ability.name} ${o.args.joinToString { TypeText.of(s.resolve(it)) }} at ${o.site} resolved=${o.resolved} blanket=${o.blanket} asked=${o.asked} generic=${o.args.map { val p = s.prune(it); p is VarType && s.isGeneric(p) }} req=${o.required} parent=${o.parent?.ability?.name}")
             throw Unsupported("an ability use nothing determines")
         }
-        for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
+        requireOfNeedy()
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.
         for (uses in earlyUsesOf.values) {
             val byMine = HashMap<TypeVar, TypeVar>()
@@ -459,6 +481,7 @@ class Checker(internal val input: CoreInput) {
             // A callback's bare `<...>` that the result cannot carry means it performs nothing.
             if (ann != null) t.type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(havingNamed(havingImplied(convert(ann)))) { carriesRow(it, HashSet()) } else { t.self = selfOf(t.decl.value); t.type = t.self!!.type }
         }
+        groupFrom = abilities.useCount
         for (t in members) {
             annotationVars = HashMap()
             enclosingFn = if (t.decl.value is ParsedLambda) t.name else null
@@ -526,11 +549,14 @@ class Checker(internal val input: CoreInput) {
                 // Neither the record nor a name bound out of it is generalised.
                 t.scheme = t.type
                 for (n in t.decl.pattern.extractBindings()) tops.getValue(n).done = true
-            } else if (t.annotated) t.scheme = t.type
-            else if (generalizes(t.decl.value, t.type)) {
+            } else if (t.annotated) {
+                t.scheme = t.type
+                // An operation with no receiver, used at a type the body never settles: the annotation holds no variable a caller could settle it by.
+                for (o in abilities.open) if (o.static != null && o.seq >= groupFrom && !o.resolved && s.prune(o.args[0]).let { it is VarType && s.isUnbound(it) && s.mentionsDeeper(it) }) throw staticUndetermined(o)
+            } else if (generalizes(t.decl.value, t.type)) {
                 s.generalize(t.type)
                 t.type = s.shared(t.type)
-                t.scheme = withConstraints(t.type, members.size, shared.takeIf { members.size > 1 })
+                t.scheme = withConstraints(t.type, members.size, shared.takeIf { members.size > 1 }, t)
             } else {
                 // A value is not generalised: what its type leaves open is the module's, and no later function takes it as its own.
                 t.scheme = t.type
@@ -693,7 +719,9 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** [ty], generalised, with the open obligations over its generic variables as its constraints. */
-    private fun withConstraints(ty: MezzeType, groupSize: Int, group: MutableSet<Obligation>? = null): MezzeType {
+    private fun withConstraints(ty: MezzeType, groupSize: Int, group: MutableSet<Obligation>? = null, top: Top? = null): MezzeType {
+        if (abilities.open.isEmpty()) return ty
+        abilities.regrown(); s.drain()
         if (abilities.open.isEmpty()) return ty
         // A use an impl for any type waits on, over this binding's variables a function's type does not mention, or under a value, is that
         // impl's: no caller chooses it.
@@ -711,7 +739,6 @@ class Checker(internal val input: CoreInput) {
         if (mine.isEmpty()) return ty
         // A use no impl in scope meets, over a variable a caller chooses, stays a constraint: another module may write the impl,
         // and a call with types none is for is refused where it is made. A format's impl is generated for the types it is asked of.
-        for (o in mine) if (o.unmatched && com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.
         // One no impl could give is the program's fault.
         // Over operands nothing determines, the constraint stays: an impl another module writes can give that result, and a call with
@@ -721,6 +748,13 @@ class Checker(internal val input: CoreInput) {
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
+        for (o in mine) if (o.unmatched && com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) {
+            // What a format's use decodes into, said nowhere in the function's type: no caller can say it either.
+            if (top != null && o.seq >= groupFrom && producedUnreached(o, fn)) {
+                throw TypeError("unmentioned", "an ability use at a type its function does not mention").worded { Faults.abilityAtUnmentionedType(asked(o).ability.name, top.name, top.decl.loc) }
+            }
+            throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+        }
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
         // when it can, as the current core keeps it. One reaching none of them is the current core's to say.
         // In a group of mutually recursive functions it may be another member's: each takes those its own type reaches.
@@ -736,12 +770,72 @@ class Checker(internal val input: CoreInput) {
                 reached = reached.filter { it !in gone }
             }
         }
-        if (group == null && reached.size < mine.size) throw Unsupported("an ability use at a type its function does not mention")
+        if (group == null && reached.size < mine.size) {
+            // A type an operation produces, that neither the function's parameters nor its result mention: the body chooses an
+            // impl by it and no caller can. One only taken has no value ever made to take, which is the current core's to say.
+            // A use an earlier declaration's annotation left open is not this function's.
+            if (top != null) for (o in mine) if (o !in reached && o.seq >= groupFrom) {
+                // An operation with no receiver is chosen by the type it is used at alone.
+                if (o.static != null) throw staticUndetermined(o)
+                if (producedUnreached(o, fn)) {
+                    throw TypeError("unmentioned", "an ability use at a type its function does not mention").worded { Faults.abilityAtUnmentionedType(o.ability.name, top.name, top.decl.loc) }
+                }
+            }
+            throw Unsupported("an ability use at a type its function does not mention")
+        }
         if (group != null) { group += reached; return if (reached.isEmpty()) ty else fn.copy(abilityConstraints = keyed(reached)) }
         val constraints = keyed(mine)
         abilities.open.removeAll(mine.toSet())
         for (o in mine) o.resolved = true
         return fn.copy(abilityConstraints = constraints)
+    }
+
+    /**
+     * What the bodies of an impl in this module turned out to need of its variables, asked of each use the impl answered,
+     * at that use's types. A use whose types are not all known by now is the current core's.
+     */
+    private fun requireOfNeedy() {
+        if (needy.isEmpty()) return
+        val asked = HashMap<Hash, Int>()
+        while (true) {
+            var more = false
+            for (h in needy) {
+                val uses = abilities.answers[h] ?: continue
+                val from = asked[h] ?: 0
+                if (from >= uses.size) continue
+                asked[h] = uses.size
+                for (i in from until uses.size) {
+                    val (map, o) = uses[i]
+                    for ((ability, v) in needs[h].orEmpty()) {
+                        val arg = map.entries.firstOrNull { it.key.name.removePrefix("'") == v }?.value?.let(s::resolve)
+                        if (arg == null || s.mentionsMeta(arg) || arg.holdsTypeVar()) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
+                        abilities.requireOf(ability, arg, o)
+                        more = true
+                    }
+                }
+            }
+            if (!more) return
+            abilities.settle(); s.drain()
+        }
+    }
+
+    /** The use the program wrote that [o] was brought by: an impl's requirement is reported as the use that chose the impl. */
+    private fun asked(o: Obligation): Obligation { var x = o; while (true) x = x.parent ?: return x }
+
+    /** A receiver-less operation's use at a type nothing determines and no caller can supply: T0215. */
+    private fun staticUndetermined(o: Obligation): TypeError {
+        val op = o.static
+        val shown = com.mezze.language.ast.prettyPrintType(s.resolve(o.args[0]))
+        return TypeError("unmentioned", "a receiver-less operation used at a type nothing determines").worded { Faults.ambiguousAbilityType(o.ability.name, op, shown, o.site) }
+    }
+
+    /** Whether [o] has an argument other than its receiver that some operation of its ability produces and [fn]'s type does not reach. */
+    private fun producedUnreached(o: Obligation, fn: FunctionType): Boolean {
+        val a = o.ability
+        val receiver = a.decl.receiverTypeParam?.let { rp -> a.params.indexOfFirst { it.name.removePrefix("'") == rp.removePrefix("'") } } ?: 0
+        return o.args.withIndex().any { (i, x) ->
+            i != receiver && s.mentionsGeneric(x) && !sharesGeneric(x, fn) && abilities.producedBySomeOp(a, i)
+        }
     }
 
     /**
@@ -821,6 +915,8 @@ class Checker(internal val input: CoreInput) {
         collect(a, mine)
         val theirs = HashSet<Int>()
         collect(fn.paramType, theirs); collect(fn.returnType, theirs)
+        // What handles an effect says what its associated types are: a caller chooses those too.
+        fn.effects?.let(s::effects)?.effectInstances?.forEach { i -> i.associatedTypes.values.forEach { collect(it, theirs) } }
         return mine.any { it in theirs }
     }
 
@@ -1261,9 +1357,22 @@ class Checker(internal val input: CoreInput) {
             s.drain()
             DNewtype(value, e.loc, fn.returnType)
         }
-        is ParsedPipe, is ParsedPipePlaceholder -> throw Unsupported("a pipe")
+        // A pipe is rewritten into the call it stands for before a module is typed: `@` left over is one written outside any pipe.
+        is ParsedPipePlaceholder -> throw com.mezze.language.typechecker.TypeCheckError(
+            "'@' can only be used inside a pipe expression (|>).\n\n" +
+                "  hint: Use '@' to refer to the piped value:\n" +
+                "        value |> func { arg = @ }",
+            e.loc,
+            code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0402_PIPE_PLACEHOLDER_MISUSE,
+            hints = listOf("`@` is only valid in pipe rhs: `x |> f { arg = @ }`"),
+        )
+        is ParsedPipe -> throw Unsupported("a pipe")
         is ParsedPerform -> perform(e, env, expected)
-        is ParsedEffectCall -> throw Unsupported("an effect operation written with perform")
+        is ParsedEffectCall -> {
+            // `perform op { … }` with no effect named: there is none to look the operation up in.
+            if (e.operation.qualifier == null) throw TypeError("effect", "an effect operation performed with no effect named")
+            throw Unsupported("an effect operation written with perform")
+        }
         // A quote is typed as the value it builds; a macro call as the code it expanded to.
         is ParsedQuote -> infer(e.value, env, expected)
         is ParsedMacroCall -> infer(e.compiled(), env, expected)
@@ -1847,6 +1956,7 @@ class Checker(internal val input: CoreInput) {
                 ?: throw Unsupported("an operation that takes a receiver, called through its ability")
             return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args[0]), null), false, e.loc, fn.returnType).also { it.open = true }
         }
+        ob.static = ma.member
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
     }
 
@@ -1907,7 +2017,8 @@ class Checker(internal val input: CoreInput) {
         class Reported : RuntimeException(null, null, false, false)
         // A method no impl declares, called on such a value: what the current core makes of it is its own.
         fun fault(message: () -> String): Nothing {
-            if (called) throw Unsupported("a member read off a value that is not a record")
+            // Inside an impl's operation the current core lets such a call stand, which is its own to say.
+            if (called && abilities.strict) throw Unsupported("a member read off a value that is not a record")
             // The walk that reports faults goes on past this one, as the current core's solver does.
             diag?.let { it.fieldOff(message(), e.loc); throw Reported() }
             throw TypeError("record-fields", "a member read off a value that is not a record")
@@ -1947,9 +2058,8 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun fieldCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, env: Env): D {
-        notARecord(recv.ty, ma, called = true)
         val field = s.fresh()
-        s.unify(recv.ty, RecordType(mapOf(ma.member to field), s.readRow(recv.ty)))
+        if (!notARecord(recv.ty, ma, called = true)) s.unify(recv.ty, RecordType(mapOf(ma.member to field), s.readRow(recv.ty)))
         return apply(e, DField(recv, ma.member, ma.loc, field), env, false)
     }
 
@@ -2247,7 +2357,10 @@ class Checker(internal val input: CoreInput) {
                 val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record").worded {
                     Faults.spreadOfNonRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(base))
                 }
-                if (r.rowVar != null) throw Unsupported("a spread of an open record")
+                // A row is not carried forward: the other fields of a record whose type is written open are named nowhere.
+                if (r.rowVar != null) throw TypeError("spread", "a spread of a record whose type is written open").worded {
+                    Faults.spreadOfOpenRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(en.expr.ty))
+                }
                 for ((k, v) in explicit) s.unify(v, r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
                     Faults.fieldAddedBySpread(e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }, r.fields.keys.toList())
                 })
@@ -2279,7 +2392,7 @@ class Checker(internal val input: CoreInput) {
         val a = com.mezze.language.ast.adoptRecordAlias(RecordType(seen), closedRecordAliases)
         if (a.identity == com.mezze.language.ast.TypeIdentity.Anonymous) return RecordType(fields)
         // A generic alias's arguments are what the literal's fields are where the alias writes its variables.
-        if (a.typeArgs.isNotEmpty()) return RecordType(fields, null, a.identity, genericArgs(a, fields) ?: throw Unsupported("a record literal that adopts a generic alias"))
+        if (a.typeArgs.isNotEmpty()) return RecordType(fields, null, a.identity, genericArgs(a, fields) ?: fittedArgs(a, fields) ?: throw Unsupported("a record literal that adopts a generic alias"))
         return RecordType(fields, null, a.identity)
     }
 
@@ -2292,6 +2405,18 @@ class Checker(internal val input: CoreInput) {
             val field = def.fields.firstOrNull { f -> (f.type as? ParsedNamedType)?.name?.removePrefix("'") == p.removePrefix("'") } ?: return null
             fields[field.name] ?: return null
         }
+    }
+
+    /** The arguments of [a]'s generic alias where a variable is written inside a field's type (`items: ['a]`): what makes the alias's fields the literal's. */
+    private fun fittedArgs(a: RecordType, fields: Map<String, MezzeType>): List<MezzeType>? {
+        val hash = (a.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash ?: return null
+        val name = closedRecordAliases.firstOrNull { it.second == hash }?.first ?: return null
+        val decl = registry.typeDeclarations[name] ?: return null
+        val args = decl.typeParams.map { s.fresh() }
+        val body = s.expand(TypeApplication(name, args, a.identity)) as? RecordType ?: return null
+        if (body.fields.keys != fields.keys) return null
+        for ((k, t) in body.fields) s.unify(fields.getValue(k), t)
+        return args
     }
 
     private fun variant(e: ParsedVariantConstruct, env: Env): D {
@@ -2724,9 +2849,12 @@ class Checker(internal val input: CoreInput) {
                     // `let _ = value`: bound under a name nothing can read.
                     val discarded = shape is ParsedWildcardPattern
                     val name = if (discarded) "__pattern__" else (st.pattern as? ParsedVariablePattern)?.name ?: throw Unsupported("a destructuring local let")
+                    val isLambda = st.value is ParsedLambda && !discarded
+                    val namedBefore = if (isLambda && st.typeAnnotation != null) HashSet(annotationVars.keys) else null
                     val ann = st.typeAnnotation?.let { convert(it) }
                     if (ann != null) requireFirstOrder(ann)
-                    val isLambda = st.value is ParsedLambda && !discarded
+                    // A variable a local function's annotation is the first to write is that function's own: each use has its own.
+                    val ownWritten = namedBefore?.let { before -> annotationVars.filterKeys { it !in before } }.orEmpty()
                     val outerFn = enclosingFn
                     val outerValue = enclosingValue
                     if (isLambda) { enclosingFn = name; enclosingValue = st.value }
@@ -2741,12 +2869,29 @@ class Checker(internal val input: CoreInput) {
                     }
                     val opened = abilities.open.size
                     val mark = ambient?.log?.size ?: 0
-                    val value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
-                    ambient?.let { a ->
-                        if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
+                    val outerGivens = abilities.givens
+                    val outerAnnotated = abilities.annotated
+                    val outerWrittenHere = abilities.writtenHere
+                    if (isLambda && ann is FunctionType) {
+                        // What its annotation asks of its variables is given to its body, and what the body asks of them the annotation must.
+                        if (ann.abilityConstraints.isNotEmpty()) abilities.givens = outerGivens + ann.abilityConstraints
+                        if (ownWritten.isNotEmpty()) {
+                            val own = ownWritten.values.toHashSet()
+                            abilities.annotated = (outerAnnotated ?: emptySet()) + own
+                            abilities.writtenHere = outerWrittenHere?.let { w -> { v -> v !in own && w(v) } }
+                        }
                     }
-                    if (ann != null && !com.mezze.language.typechecker.types.bodyContainsNativeCall(st.value)) overpromised(st.value.loc, name, value.ty, ann, under = true)
-                    if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
+                    val value: D
+                    try {
+                        value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
+                        ambient?.let { a ->
+                            if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
+                        }
+                        if (ann != null && !com.mezze.language.typechecker.types.bodyContainsNativeCall(st.value)) overpromised(st.value.loc, name, value.ty, ann, under = true)
+                        if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
+                        // What the annotation settles of the body's uses is answered while what it gives is still given.
+                        if (abilities.givens !== outerGivens) s.drain()
+                    } finally { abilities.givens = outerGivens; abilities.annotated = outerAnnotated; abilities.writtenHere = outerWrittenHere }
                     // Once bound, a local annotation's rows name their effects without the hashes its value's type carries.
                     var ty = ann?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty
                     self?.row?.let { selfRows.remove(it) }
@@ -2785,6 +2930,20 @@ class Checker(internal val input: CoreInput) {
                             if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
                             continue
                         }
+                    }
+                    if (ann != null && ownWritten.isNotEmpty()) {
+                        s.level++
+                        val copies = ownWritten.values.associateWith { s.fresh() as MezzeType }
+                        s.level--
+                        val general = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), copies)
+                        s.generalize(general)
+                        for (n in ownWritten.keys) annotationVars.remove(n)
+                        if (!discarded) frame[name] = Local(general, true)
+                        // The binding's type is written over variables of its own, named as the annotation wrote them.
+                        val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), ownWritten.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
+                        statements += DLet(name, ann, value, isLambda, bound, st.loc)
+                        if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
+                        continue
                     }
                     // A value bound without being generalised is this level's: a function bound after it does not generalise what it holds.
                     if (!poly) {

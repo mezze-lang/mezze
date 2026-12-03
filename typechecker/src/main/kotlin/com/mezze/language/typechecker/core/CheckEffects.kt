@@ -189,9 +189,8 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         val info = context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()
         val given = h.params
         if (info == null) {
-            // A performer of no fields, handed none: `{}`.
-            if (given is ParsedRecordLit && given.entries.isEmpty()) return@map infer(given, env, null)
-            if (given != null) throw Unsupported("handler params of a performer whose fields are not recorded")
+            // A performer nothing recorded the fields of: what it is handed is typed for itself and held to nothing.
+            if (given != null) return@map infer(given, env, null)
             return@map null
         }
         val map = HashMap<Any, Any>()
@@ -284,13 +283,29 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         when {
             op.name == ScopedEffectConstants.INITIALIZE_SCOPE -> initialize = op
             op.name == ScopedEffectConstants.FINALIZE_SCOPE -> finalize = op
-            ScopedEffectConstants.isScopeHook(op.name) -> throw Unsupported("a performer with scheduler hooks")
+            ScopedEffectConstants.isScopeHook(op.name) -> Unit
             op.effects?.effects?.contains(d.effect.localName) == true -> throw TypeError("hermetic", "a performer operation that performs the effect it handles")
         }
     }
     if ((initialize == null) != (finalize == null)) throw TypeError("scope-hooks", "a performer with one scope hook and not the other")
+    // A hook's written result is looked at for its shape alone, as the current core looks: a record, and for `finalize_scope` the empty one.
+    initialize?.returnType?.let { r ->
+        if (r !is ParsedRecordType) throw com.mezze.language.typechecker.TypeCheckError(
+            "initialize_scope must return a record type like { field1 = value1, ... }. " +
+                "The returned record becomes the 'scope' variable available in operations.",
+            initialize.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+        )
+    }
+    if (initialize != null) finalize?.returnType?.let { r ->
+        if (r !is ParsedRecordType || r.entries.isNotEmpty()) throw com.mezze.language.typechecker.TypeCheckError(
+            "finalize_scope must return {} (unit). " +
+                "It's for cleanup side effects only, not for returning values.",
+            finalize.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+        )
+    }
     for (hook in listOfNotNull(initialize, finalize)) {
-        if (hook.paramType != null || hook.returnType != null || hook.effects != null) throw Unsupported("a scope hook with a written signature")
+        val p = hook.paramType
+        if ((p != null && !(p is ParsedRecordType && p.entries.isEmpty() && !p.isOpen)) || hook.effects != null) throw Unsupported("a scope hook with a written signature")
     }
     annotationVars = HashMap()
     enclosingFn = null
@@ -327,6 +342,45 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     val scopeType = initialize?.let { hook(it, scope) }
     if (scopeType != null) scope[ScopedEffectConstants.SCOPE] = Checker.Local(scopeType, false)
     finalize?.let { hook(it, scope) }
+    for (op in d.operations) when (op.name) {
+        // The scheduler's selector: one of the runnable tasks, chosen while the perform body is parked.
+        ScopedEffectConstants.DRIVE -> {
+            val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(
+                "`drive` in impl '${d.performerName}' must be a function `{ runnable } -> …` that " +
+                    "returns one of the runnable tasks (`runnable.first {}`, `.last {}`, `.at { i }`).",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+            )
+            val runQueue = EffectHandlerBindings.stdlibType("RunQueue")
+            val task = EffectHandlerBindings.stdlibType("Task")
+            if (runQueue == null || task == null) throw com.mezze.language.typechecker.TypeCheckError(
+                "`drive` needs the task machine's handle types `RunQueue` and `Task` from " +
+                    "`std::effects::async`, which this build did not load.",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0213_UNKNOWN_TYPE,
+            )
+            schedulerHook(d, op, lam, RecordType(mapOf(ScopedEffectConstants.DRIVE_RUNNABLE to runQueue)), task, scope, null)
+        }
+        // The stall report: after how long, and what to do with the tasks still waiting. What the report performs the perform site handles.
+        ScopedEffectConstants.STALL_AFTER_HOOK -> {
+            val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(
+                "`stall_after` in impl '${d.performerName}' must be a function `{} -> Duration`.",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+            )
+            val duration = EffectHandlerBindings.stdlibType("Duration") ?: throw com.mezze.language.typechecker.TypeCheckError(
+                "`stall_after` needs `Duration` from `std::datetime`, which this module cannot see — import it.",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0213_UNKNOWN_TYPE,
+            )
+            schedulerHook(d, op, lam, RecordType(emptyMap()), duration, scope, null)
+        }
+        ScopedEffectConstants.ON_STALL -> {
+            val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(
+                "`on_stall` in impl '${d.performerName}' must be a function `{ waiting } -> {}`.",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+            )
+            val entry = RecordType(mapOf(ScopedEffectConstants.STALL_TASK_ID to IntType as MezzeType, ScopedEffectConstants.STALL_TASK_ON to StringType))
+            val waiting = com.mezze.language.typechecker.util.WellKnownTypeApp.of("Seq", listOf(entry))
+            schedulerHook(d, op, lam, RecordType(mapOf(ScopedEffectConstants.STALL_WAITING to waiting)), RecordType(emptyMap()), scope, added)
+        }
+    }
     for (op in d.operations) {
         if (ScopedEffectConstants.isScopeHook(op.name)) continue
         // A scope nothing has said the type of is each operation's own to decide, as the current core solves each operation alone.
@@ -367,6 +421,13 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         // that resumes with a type of its own (`throw = { error } -> error`) hands that type back where every site expects
         // its own — refused. A type still open (`Some { val }`, a group still being made) works for every site.
         val returns = HashSet<TypeVar>().also { collectTypeVariables(ret0, it) }
+        // What the body asks of a variable each site chooses, and of nothing else, is asked of no type here: the value a site passes answers it.
+        val sites = free.values.mapNotNullTo(HashSet()) { (s.prune(it) as? VarType)?.takeIf(s::isUnbound)?.variable?.id }
+        if (sites.isNotEmpty() && abilities.open.size > opened) {
+            for (o in abilities.open.subList(opened, abilities.open.size).toList()) {
+                if (!o.resolved && o.assoc.isEmpty() && o.args.all { val p = s.prune(it); p is VarType && p.variable.id in sites }) abilities.done(o)
+            }
+        }
         for ((v, copy) in free) {
             val made = s.prune(copy)
             if (made is VarType) {
@@ -398,3 +459,40 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     }
     performerAdded[d.performerName] = added
 }
+
+/**
+ * One of a performer's scheduler hooks — `drive`, `stall_after`, `on_stall` — typed as a function from [param] to [ret].
+ * No operation of the effect: the task machine calls it. What it performs goes to [added], where the perform site handles it.
+ */
+private fun Checker.schedulerHook(
+    d: ParsedPerformerDecl, op: ParsedPerformerOp, lam: ParsedLambda, param: RecordType, ret: MezzeType,
+    scope: Map<String, Checker.Local>, added: MutableSet<String>?,
+) {
+    diag?.operation(d, op)
+    val names = when (val p = lam.params) {
+        is ParsedLambdaParams.Untyped -> p.names
+        is ParsedLambdaParams.Typed -> p.fields.map { it.name }
+    }
+    // The hook may leave what it is passed unnamed; a name it is not passed is a value of its own.
+    val taken = RecordType(names.associateWith { param.fields[it] ?: s.fresh() })
+    val opened = abilities.open.size
+    declaration()
+    val draft = lambda(lam, empty.with(scope), FunctionType(taken, ret))
+    val fn = s.prune(draft.ty) as FunctionType
+    s.recording = false
+    try { s.unify(fn.paramType, taken); meet(fn.returnType, ret) { Site(op.loc, null) } } finally { s.recording = true }
+    s.drain()
+    val row = fn.effects?.let(s::effects)
+    if (row != null) {
+        if (row.rowVar != null) throw Unsupported("a scheduler hook whose row is open")
+        val performs = row.allEffectNames.filter { it != d.effect.localName }
+        if (performs.isNotEmpty() && added == null) throw Unsupported("a scheduler hook that performs an effect")
+        added?.addAll(performs)
+    }
+    abilities.settle(); s.drain()
+    if (abilities.open.size > opened) throw Unsupported("a scheduler hook with an ability use its body leaves open")
+    declared()
+    opDrafts[op.implementation] = draft
+    opKinds[op.implementation] = OpKind.PERFORMER
+}
+

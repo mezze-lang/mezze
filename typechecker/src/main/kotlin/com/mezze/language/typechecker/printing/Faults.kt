@@ -266,6 +266,21 @@ internal object Faults {
         hints = listOf("rename one of the duplicate bindings, or use `_` for the one you don't need"),
     )
 
+    /** [ability] needed, in the function bound as [name], at a type one of its operations produces and the function's own type does not mention. */
+    fun abilityAtUnmentionedType(ability: String, name: String, loc: com.mezze.language.parsedast.Loc?): TypeCheckError = TypeCheckError(
+        "'$ability' is needed at a type `$name` does not " +
+            "mention: the body chooses an implementation by a type that appears " +
+            "in neither its parameters nor its result, so no caller can choose " +
+            "it either. Use the value so its type is fixed, or return it so the " +
+            "caller fixes it.",
+        loc,
+        code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
+        hints = listOf(
+            "consume the value at a known type, or give the function a result " +
+                "type that mentions it",
+        ),
+    )
+
     fun duplicateParam(lambda: ParsedLambda, name: String): TypeCheckError = TypeCheckError(
         message = "Duplicate parameter '$name' in lambda. Each parameter must have a distinct name.",
         loc = lambda.loc,
@@ -303,6 +318,17 @@ internal object Faults {
         fixHints = listOf(
             FixHint.RemoveRange(entry.loc, "Remove field `${entry.name}`")
         ),
+    )
+
+    /** A spread of a record whose [type] is written open: its other fields are named nowhere, so no result type could carry them. */
+    fun spreadOfOpenRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(
+        message = "Cannot spread `${prettyPrintType(type)}`: its row is " +
+            "open, so this spread would carry fields no type can name. " +
+            "A row is not carried forward — spread a source whose " +
+            "fields are known.",
+        loc = entry.expr.loc,
+        errorType = ErrorType.TYPE_MISMATCH,
+        code = ErrorCode.V0714_OPEN_ROW_NOT_CARRIED,
     )
 
     fun spreadOfNonRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(

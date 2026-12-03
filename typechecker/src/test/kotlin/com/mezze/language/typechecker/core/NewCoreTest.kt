@@ -633,8 +633,9 @@ class NewCoreTest {
                 """,
             ),
         )
-        // A row the program wrote open is not carried forward: the current core's rule, and its diagnostic.
-        assertTrue(fallback("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }") != null)
+        // A row the program wrote open is not carried forward: refused, in the current core's words.
+        assertNull(fallback("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }")?.code)
         // A field the record turns out not to have: the new core's own rejection.
         assertTrue(
             outcomes(
@@ -690,8 +691,8 @@ class NewCoreTest {
                 """,
             ),
         )
-        assertEquals(
-            "a closed record met by a record whose annotation leaves it open",
+        // A closed record with more fields than an open-written type names is one that type may be: this core's own now.
+        assertNull(
             fallback(
                 """
                 type Loose = { x: Int, ... }
@@ -1993,7 +1994,8 @@ class NewCoreTest {
         // A value of it the program can make is one the use may be asked of: still the module's fault.
         val make = "ability Make for 'a where {\n  make : {} -> 'a,\n  same : {it: 'a, other: 'a} -> Bool\n}\n" +
             "let main = {} -> do\n  let a = Make.make {}\n  a.same { other = a }\n"
-        assertNotNull(fallback(make))
+        assertNull(fallback(make))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(make)?.code)
     }
 
     /** A written constraint's associated type it leaves unnamed is the body's to decide, and the scheme says what it decided. */
@@ -2049,5 +2051,171 @@ class NewCoreTest {
         val own = "let my_func: { x: Int, ... } -> Int = { x, w } -> x + w\n"
         assertNull(fallback(own))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH, refusal(own)?.code)
+    }
+
+    /** A variable a local function's annotation is the first to write is that function's own: each use has its own. */
+    @Test
+    fun `a local annotated function is generalised over the variables its annotation writes`() {
+        val twice = "let outer = {} -> do\n  let id: { x: 'a } -> 'a = { x } -> x\n  let a = id { x = 1 }\n  let b = id { x = \"s\" }\n  a\n"
+        assertNull(fallback(twice))
+        assertEquals("{} -> Int", printed(twice, "outer"))
+        // One the enclosing annotation wrote first is the enclosing function's, and stays one type.
+        val shared = "let outer: { y: 'a } -> 'a = { y } -> do\n  let id: { x: 'a } -> 'a = { x } -> x\n  id { x = y }\n"
+        assertNull(fallback(shared))
+        // What its annotation asks of its variable is given to its body, and asked of each use.
+        val asked = "use std::abilities::default::{ Default }\nlet go: {} with Default 'b -> 'b = {} -> do\n" +
+            "  let d: {} with Default 'a -> 'a = {} -> Default.default {}\n  d {}\n"
+        assertNull(fallback(asked))
+        assertEquals("{} with Default 'a -> 'a", printed(asked, "go"))
+    }
+
+    /** A type an operation produces that its function's type does not mention, and a receiver-less operation's type nothing settles: T0215. */
+    @Test
+    fun `an ability use at a type no caller can choose is refused here`() {
+        val into = "ability Into2 'b for 'a where {\n  conv2: {it: 'a} -> 'b\n}\nimpl Into2 Str for Int where {\n  conv2 = { it } -> \"x\"\n}\n" +
+            "impl Into2 Bool for Int where {\n  conv2 = { it } -> True\n}\nlet f = {} -> do\n  let s = 5.conv2 {}\n  0\nf {}\n"
+        assertNull(fallback(into))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(into)?.code)
+        assertTrue(refusal(into)!!.message!!.contains("is needed at a type `f` does not mention"))
+        val tag = "type Light = | LitRed {}, LitGreen {} |\ntype Dark = | DarkRed {}, DarkGreen {} |\nability Tag for 'a where { tag: { n: Int } -> Int }\n" +
+            "impl Tag for Light where { tag = { n } -> n + 1 }\nimpl Tag for Dark where { tag = { n } -> n + 2 }\n"
+        for (use in listOf("let use_it: {} -> Int = {} -> Tag.tag { n = 1 }\n", "pub let main = {} -> do\n  let r = Tag.tag { n = 1 }\n  {}\n")) {
+            assertNull(fallback(tag + use), use)
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(tag + use)?.code, use)
+        }
+        // Returned, the type is the caller's to choose: the constraint stays.
+        val kept = "ability Mystery for 'a where {\n  conjure: { n: Int } -> 'a\n}\nimpl Mystery for Int where { conjure = { n } -> n }\n" +
+            "let f = {} -> Mystery.conjure { n = 1 }\nlet g: {} -> Int = {} -> f {}\n"
+        assertNull(fallback(kept))
+        assertNull(refusal(kept))
+    }
+
+    /** An effect's associated type in a function's row is one whoever handles the effect chooses: a use over it is the function's constraint. */
+    @Test
+    fun `a use over an effect's associated type is its function's constraint`() {
+        val code = "effect State having 'state where {\n    get: {} -> 'state <State>,\n    put: {value: 'state} -> {} <State>\n}\n" +
+            "let increment = {} -> do\n    let current = State.get {}\n    State.put { value = current + 1 }\n"
+        assertNull(fallback(code))
+        assertEquals("{} with NumAdd Int 'a having 'out = 'a -> {} <State having 'state = 'a>", printed(code, "increment"))
+    }
+
+    /** What an impl's bodies turn out to need of its variables is asked of each use of the impl, at the use's types. */
+    @Test
+    fun `a use of an impl is asked for what the impl's bodies need`() {
+        val wrap = "type Wrap 'a = { inner: 'a }\nability Desc for 'a where { desc: { it: 'a } -> Str }\nimpl Desc for Int where { desc = { it } -> \"int\" }\n" +
+            "impl Desc for Wrap 'a where { desc = { it } -> it.inner.desc {} }\n"
+        val ok = wrap + "let render: {} -> Str = {} -> do\n  let w: Wrap (Wrap Int) = { inner = { inner = 3 } }\n  w.desc {}\n"
+        assertNull(fallback(ok))
+        assertNull(refusal(ok))
+        val bad = wrap + "let render: {} -> Str = {} -> do\n  let w: Wrap (Wrap Str) = { inner = { inner = \"s\" } }\n  w.desc {}\n"
+        assertNull(fallback(bad))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED, refusal(bad)?.code)
+    }
+
+    /** `drive`, `stall_after` and `on_stall` are no operations of the effect: each is typed as the function the task machine calls. */
+    @Test
+    fun `a performer's scheduler hooks are typed here`() {
+        val head = "effect Tick where { tick: {} -> Int <Tick>, }\nimpl Tick for Fair where {\n  initialize_scope = {} -> {},\n  finalize_scope = {} -> {},\n"
+        val wrong = head + "  drive = 5,\n  tick = {} -> 1,\n}\n"
+        assertNull(fallback(wrong))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
+    }
+
+    /** A use over a record whose fields are still being found is its function's to ask; over a variable each perform site chooses, no type's here. */
+    @Test
+    fun `a use over a record still being found or a site's variable stays open`() {
+        val grows = "let g = { n } -> n + 1 + n.foo\n"
+        assertNull(fallback(grows))
+        assertNull(refusal(grows))
+        val called = grows + "g { n = { foo = 2 } }\n"
+        assertNull(fallback(called))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED, refusal(called)?.code)
+        val site = "effect Chk where { chk: { v: 'a } -> Bool <Chk>, }\nimpl Chk for C where {\n  initialize_scope = {} -> {},\n  finalize_scope = {} -> {},\n  chk = { v } -> v == v,\n}\n"
+        assertNull(fallback(site))
+        assertNull(refusal(site))
+    }
+
+    /** A method called on a value of a newtype, which has no fields: T0205, reported once. */
+    @Test
+    fun `a method called on a newtype's value is refused here`() {
+        val code = "newtype UserId = Int\nUserId.(1).zzz {}\n"
+        assertNull(fallback(code))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, refusal(code)?.code)
+    }
+
+    /** A closed record is one an open-written type may be when it has every field the type names; passed where exactly its fields are taken, an open one must name them all. */
+    @Test
+    fun `a closed record meets a type written open by having the fields it names`() {
+        val person = "type Person = { name: Str, age: Int, ... }\n"
+        val more = person + "let greet: { person: Person } -> Str = { person } -> person.name\nlet result = greet { person = { name = \"Diana\", age = 28, city = \"LA\" } }\n"
+        assertNull(fallback(more))
+        assertNull(refusal(more))
+        val made = person + "let makePerson: { name: Str, age: Int, city: Str } -> Person =\n    { name, age, city } -> { name = name, age = age, city = city }\n"
+        assertNull(fallback(made))
+        assertNull(refusal(made))
+        val joined = person + "let pick = { c: Bool, a: Person } -> if c then a else { name = \"x\", age = 1, zip = 2 }\n"
+        assertNull(fallback(joined))
+        assertEquals("{ c: Bool, a: Person } -> Person", printed(joined, "pick"))
+        val fewer = person + "let greet: { person: Person } -> Str = { person } -> person.name\nlet result = greet { person = { name = \"Diana\" } }\n"
+        assertNull(fallback(fewer))
+        assertNotNull(refusal(fewer))
+        val asked = person + "let f = { p: { name: Str, age: Int, city: Str } } -> p.name\nlet g = { q: Person } -> f { p = q }\n"
+        assertNull(fallback(asked))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(asked)?.code)
+    }
+
+    /** A field its annotation does not list is not one an open-written record has; nor may such a record be spread. */
+    @Test
+    fun `an open-written record has the fields it lists`() {
+        val read = "type OpenPoint = {x: Int, y: Int, ...}\nlet p: OpenPoint = {x = 10, y = 20}\nlet result = p.z\n"
+        assertNull(fallback(read))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING, refusal(read)?.code)
+        val spread = "type Loose = { x: Int, ... }\npub let bump2 = { r: Loose } -> { ...r, x = r.x + 1 }\n"
+        assertNull(fallback(spread))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal(spread)?.code)
+    }
+
+    /** A scope hook's written result is held to its shape; `@` outside a pipe, an unknown ability in a `with`, and a decode nothing says the target of are refused. */
+    @Test
+    fun `hook signatures, a stray placeholder, an unknown constraint and an undetermined decode are judged here`() {
+        val db = "effect DB where {\n    query: { sql: Str } -> Str <DB>\n}\nimpl DB for PostgresDB where {\n"
+        val wrong = db + "    initialize_scope: {} -> Int = {} -> 42,\n    finalize_scope = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
+        assertNull(fallback(wrong))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
+        val right = db + "    initialize_scope: {} -> { n: Int } = {} -> { n = 42 },\n    finalize_scope: {} -> {} = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
+        assertNull(fallback(right))
+        assertNull(refusal(right))
+        val at = "let r = @\nr\n"
+        assertNull(fallback(at))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0402_PIPE_PLACEHOLDER_MISUSE, refusal(at)?.code)
+        val unknown = "let x : {m: 'a} with TotallyMadeUpAbility 'a -> Int = {m} -> 0\n"
+        assertNull(fallback(unknown))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED, refusal(unknown)?.code)
+        val decode = "use std::codec::query::{ FromQuery }\nlet f = {} -> do\n  let q = \"a=1\".from_query {}\n  0\nf {}\n"
+        assertNull(fallback(decode))
+        assertTrue(refusal(decode)!!.message!!.contains("'FromQuery' is needed at a type `f` does not mention"))
+    }
+
+    /** An impl written for this very ability answers its use; one for another ability of the same name does not make two. */
+    @Test
+    fun `an ability that shares a standard one's name has its own impls`() {
+        val code = "ability Same for 'a where {\n    same: {it: 'a, r: 'a} -> Bool\n}\nability Ord for 'a where {\n    compare: {it: 'a, r: 'a} with Same 'a -> Int\n}\n" +
+            "impl Same for Int where { same = {it, r} -> it == r }\nimpl Ord for Int where { compare = {r} -> 0 }\nlet compareInts = {} -> 1.compare {r = 2}\n"
+        assertNull(fallback(code))
+        assertEquals("{} -> Int", printed(code, "compareInts"))
+    }
+
+    /** A literal adopts a generic alias whose variable is written inside a field's type; a performer nothing recorded the fields of takes what it is handed. */
+    @Test
+    fun `a generic alias with its variable inside a field is adopted, and an unrecorded performer's params are typed`() {
+        val alias = "type Container 'a = { items: ['a] }\nlet bare_all = { xs: Container 'a, p: { x: 'a } -> Bool } ->\n  True\n" +
+            "impl Container 'a where {\n  all = { it, p } -> bare_all { xs = it, p = p }\n}\nlet c: Container Int = { items = [1, 2, 3] }\n"
+        assertNull(fallback(alias + "let good = c.all { p = { x } -> True }\n"))
+        assertNull(refusal(alias + "let good = c.all { p = { x } -> True }\n"))
+        assertNull(fallback(alias + "let bad = c.all { p = 5 }\n"))
+        assertNotNull(refusal(alias + "let bad = c.all { p = 5 }\n"))
+        val handled = "type H = { tag: Int }\neffect E where { op: {} -> Int <E> }\nimpl E for H where { op = {} -> 1 }\nlet handled = {} -> perform H { tag = 0 } in E.op {}\n"
+        assertNull(fallback(handled))
+        assertNull(refusal(handled))
     }
 }

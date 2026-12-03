@@ -51,6 +51,12 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** It has waited so at least once. */
     var waited = false
 
+    /** The receiver-less operation it is the use of (`Ability.op { … }`): only the type it is used at chooses its impl. */
+    var static: String? = null
+
+    /** No impl fits what is known of the arguments, one of them a record whose fields are still being found. */
+    var grew = false
+
     /** Asked of a variable the declaration being typed wrote in its own parameters: whoever uses the declaration answers it. */
     var asked = false
 
@@ -124,6 +130,13 @@ class Abilities(
         val v = a.params.getOrNull(i) ?: return false
         fun mentions(t: MezzeType): Boolean = (t is VarType && t.variable == v) || t.anyChild { mentions(it) }
         return a.ops.values.all { mentions(it.paramType) }
+    }
+
+    /** Whether some operation of [a] gives back a value of its [i]th parameter's type and takes none: the type a use produces. */
+    fun producedBySomeOp(a: AbilityDef, i: Int): Boolean {
+        val v = a.params.getOrNull(i) ?: return false
+        fun mentions(t: MezzeType): Boolean = (t is VarType && t.variable == v) || t.anyChild { mentions(it) }
+        return a.ops.values.any { mentions(it.returnType) && !mentions(it.paramType) }
     }
 
     fun of(decl: ParsedAbilityDecl): AbilityDef = byDecl.getOrPut(decl) { build(decl) }
@@ -266,6 +279,9 @@ class Abilities(
     val needOrder = java.util.IdentityHashMap<FunctionAbilityConstraint, Int>()
     private var uses = 0
 
+    /** How many uses have arisen so far: the next one's [Obligation.seq]. */
+    val useCount: Int get() = uses
+
     /** While an inherent operation is typed: what its body needs of the impl's variables, as its type will say, in the order it arose. */
     var inherentNeeds: ArrayList<FunctionAbilityConstraint>? = null
 
@@ -274,6 +290,16 @@ class Abilities(
 
     /** Each impl an obligation was answered by, by its hash. */
     val answeredBy = HashSet<Hash>()
+
+    /** Each use an impl answered outside an impl's own operations, with what the impl's variables were for it, by the impl's hash. */
+    val answers = HashMap<Hash, ArrayList<Pair<Map<TypeVar, MezzeType>, Obligation>>>()
+
+    /** [ability] asked of [arg] for the impl that answered [by]: what that impl's bodies need. */
+    fun requireOf(ability: String, arg: MezzeType, by: Obligation) {
+        val a = named(ability) ?: throw Unsupported("an impl that requires an ability not in scope")
+        site = by.site
+        require(a, listOf(arg), emptyMap(), required = true, parent = by)
+    }
 
     /** Where the expression being typed is: an obligation is recorded as arising there. */
     var site: com.mezze.language.parsedast.Loc? = null
@@ -296,6 +322,12 @@ class Abilities(
         if (waiting.isEmpty()) return
         settling = true
         try { for (o in waiting) attempt(o) } finally { settling = false }
+    }
+
+    /** Each use left open over a record still being found, whose fields are all found now: answered by an impl for it, or the program's fault. */
+    fun regrown() {
+        val waiting = open.filter { it.grew && !it.resolved }
+        for (o in waiting) if (o.args.none { growingHead(s.resolve(it)) }) { o.grew = false; attempt(o) }
     }
 
     private fun attempt(o: Obligation) {
@@ -349,6 +381,9 @@ class Abilities(
         var specific: ImplDef? = null
         var specificMap: HashMap<TypeVar, MezzeType>? = null
         var specifics = 0
+        var own: ImplDef? = null
+        var ownMap: HashMap<TypeVar, MezzeType>? = null
+        var owns = 0
         var wait: VarType? = null
         var waiting = 0
         var waitingImpl: ImplDef? = null
@@ -372,7 +407,10 @@ class Abilities(
             if (waitOn != null) { if (wait == null) wait = waitOn; waiting++; waitingImpl = impl; waitingMap = map; continue }
             matches++; chosen = impl; chosenMap = map
             if (!impl.general) { specifics++; specific = impl; specificMap = map }
+            if (impl.info.abilityDeclHash != null && impl.info.abilityDeclHash == o.ability.hash) { owns++; own = impl; ownMap = map }
         }
+        // An impl written for this very ability is its impl; one for another ability of the same name is not.
+        if (matches > 1 && owns == 1) { chosen = own; chosenMap = ownMap; matches = 1; if (specific !== own) { specifics = 0; specific = null } }
         // One impl alone fits what is known of the arguments, and something is known: the rest are that impl's.
         if (wait != null && waiting == 1 && matches == 0 && !strict && o.args.size > 1 &&
             o.args.any { !s.isUnbound(s.prune(it)) } && o.args.all { val p = s.prune(it); s.isUnbound(p) || !s.mentionsMeta(p) }
@@ -412,6 +450,11 @@ class Abilities(
                 if (unmet?.invoke(o) == true) { done(o); return }
                 throw TypeError("unasked-ability", "the body needs `with ${o.ability.name}`, which the annotation does not declare")
             }
+            // With concrete types beside it too: no impl is for a variable the annotation writes, whatever the rest are.
+            if (annotated != null && o.args.any { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
+                if (unmet?.invoke(o) == true) { done(o); return }
+                throw TypeError("unasked-ability", "the body needs `with ${o.ability.name}`, which the annotation does not declare")
+            }
             throw Unsupported("an ability asked of a written variable no requirement covers")
         }
         if (matches == 0) {
@@ -438,7 +481,8 @@ class Abilities(
             // No impl written for these types — one may be derived for them, which is not handled yet.
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
             // A record whose fields are still being found may yet be the shape an impl is for: not a fault yet.
-            if (o.args.any { growing(s.resolve(it)) }) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+            // It stays open: its function's to ask of whoever calls it, as a use over a variable is.
+            if (o.args.any { growingHead(s.resolve(it)) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
             // Over types not all known, none a function, the current core does not check the use: no fault it reports.
@@ -446,10 +490,15 @@ class Abilities(
             if (shown.none { it is FunctionType } && shown.any { s.mentionsMeta(it) || it.holdsTypeVar() }) { done(o); return }
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
-        if (matches != 1) throw Unsupported("an ability use several impls match")
+        if (matches != 1) {
+            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE several impls of ${o.ability.name} (${o.ability.hash}) for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}: " +
+                indexOf(o.ability).all.joinToString { "${it.info.abilityName}#${it.info.abilityDeclHash} ${it.info.sourceModule} ${it.patterns.joinToString { p -> TypeText.of(p) }} @${it.info.contentHash}" })
+            throw Unsupported("an ability use several impls match")
+        }
         val impl = chosen!!
         val map = chosenMap!!
         answeredBy += impl.info.contentHash
+        answers.getOrPut(impl.info.contentHash) { ArrayList() } += map to o
         done(o)
         fun inst(t: MezzeType): MezzeType = substituteTypeVars(t, map.also { m -> freeVars(t) { v -> m.getOrPut(v) { s.fresh() } } })
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
@@ -592,10 +641,11 @@ class Abilities(
     }
 
     /** Whether [t] holds a record or variant whose row inference has not closed. */
-    private fun growing(t: MezzeType): Boolean = when (t) {
-        is RecordType -> s.rowIsInferred(t.rowVar) || t.fields.values.any(::growing)
-        is VariantType -> s.rowIsInferred(t.rowVar) || t.constructors.values.any { it != null && growing(it) }
-        else -> t.anyChild { growing(it) }
+    /** Whether [t] is itself a record or a group of constructors still being found: what it holds says nothing of which impl is for it. */
+    private fun growingHead(t: MezzeType): Boolean = when (t) {
+        is RecordType -> s.rowIsInferred(t.rowVar)
+        is VariantType -> s.rowIsInferred(t.rowVar)
+        else -> false
     }
 
     private fun declaredLeaf(type: MezzeType, seen: MutableSet<String>): Boolean {
@@ -717,7 +767,7 @@ class Abilities(
         else -> emptyList()
     }
 
-    private fun done(o: Obligation) { o.resolved = true; open.remove(o) }
+    internal fun done(o: Obligation) { o.resolved = true; open.remove(o) }
 
     private fun freeVars(t: MezzeType, f: (TypeVar) -> Unit) {
         if (t is VarType) f(t.variable) else t.anyChild { freeVars(it, f); false }

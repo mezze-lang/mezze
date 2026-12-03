@@ -115,6 +115,8 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
                 throw Unsupported("an impl operation that needs an ability of a variable its parameters do not mention")
             }
             needy += hash
+            val mine = needs.getOrPut(hash) { LinkedHashSet() }
+            for ((ability, v, _) in abilities.used) mine += ability to v.removePrefix("'")
         }
         declared()
         opDrafts[op.implementation] = draft

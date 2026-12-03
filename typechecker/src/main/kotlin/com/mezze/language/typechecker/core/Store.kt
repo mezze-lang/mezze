@@ -588,7 +588,7 @@ class Store(private val registry: DeclarationRegistry) {
                 if (ta == tb) { if (onlyA != null || onlyB != null) differ(); return }
                 if (onlyA == null && onlyB == null) { bindRow(ta!!, RecordType(emptyMap(), tb)); return }
                 if ((onlyB != null && rowWritten[index(ta!!)]) || (onlyA != null && rowWritten[index(tb!!)])) {
-                    throw Unsupported("a field asked of an open record whose annotation does not list it")
+                    throw TypeError("record-fields", "a field asked of an open record whose annotation does not list it").also { it.left = a; it.right = b }
                 }
                 val tail = freshRowAt(minOf(rowLevels[index(ta!!)], rowLevels[index(tb!!)]), RECORD)
                 bindRow(ta, RecordType(onlyB ?: emptyMap(), tail))
@@ -600,7 +600,12 @@ class Store(private val registry: DeclarationRegistry) {
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
-                if ((ta == null) != (tb == null) && onlyA == null && onlyB == null && (ta ?: tb)!!.isUserSpecified()) return
+                // With more fields than the open type names, too: its `...` is where they go. Which of the two is passed to which
+                // is asked where a value is passed ([into]).
+                if ((ta == null) != (tb == null) && (ta ?: tb)!!.isUserSpecified()) {
+                    if ((if (ta != null) onlyA else onlyB) == null) return
+                    differ()
+                }
                 if ((ta == null) != (tb == null)) throw Unsupported("a closed record met by a record whose annotation leaves it open")
                 differ()
             }
@@ -790,6 +795,14 @@ class Store(private val registry: DeclarationRegistry) {
             }
             value is RecordType && demand is RecordType -> {
                 val v = record(value); val d = record(demand)
+                // A value whose type is written open has the fields it names and no others anyone can count on: a position that
+                // takes exactly its fields asks for one of them it may not have.
+                if (d.rowVar == null && v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified() && d.fields.keys.any { it !in v.fields }) {
+                    throw TypeError("record-fields", "Record fields differ: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
+                        if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
+                        it.path.addAll(path)
+                    }
+                }
                 for ((k, t) in d.fields) v.fields[k]?.let { path.add(MismatchStep(MismatchStep.Kind.FIELD, k)); directed(it, t, path, flipped, depth + 1); path.removeAt(path.size - 1) }
             }
             value is FunctionType && demand is FunctionType -> {
