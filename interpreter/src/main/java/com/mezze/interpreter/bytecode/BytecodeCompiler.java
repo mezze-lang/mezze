@@ -4017,7 +4017,13 @@ public final class BytecodeCompiler {
         // inspect it since the receiver comes from the ReadField's
         // record slot. But require the shape so we don't fold
         // unrelated calls.
-        if (!(ci.getArg() instanceof MakeRecordIR)) return null;
+        if (!(ci.getArg() instanceof MakeRecordIR mr)) return null;
+        // The derived printer's desugar passes the receiver as `it`. A call
+        // that passes none is a call of the record's OWN field of that name
+        // (`{ to_str = {} -> … }.to_str {}`), which must run the field.
+        boolean passesReceiver = false;
+        for (FieldIR fld : mr.getFields()) if ("it".equals(fld.getName())) passesReceiver = true;
+        if (!passesReceiver) return null;
         return rf.getRecord();
     }
 

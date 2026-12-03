@@ -1752,7 +1752,9 @@ class TypedASTCompiler(
             // `UnsupportedSpecializationException … [MezzeRecord, Object[]]`.
             // Reachable from any `to_dbg` on a value whose type stayed
             // polymorphic, e.g. a match arm binding on an undeclared variant.
-            if (opHash == null
+            // A record that HAS a field of that name is not asking for the derived printer: the call is a call of its field.
+            val ownField = (receiverType as? MezzeType.RecordType)?.fields?.containsKey(methodName) == true
+            if (opHash == null && !ownField
                 && (methodName == Keywords.TO_DBG || methodName == Keywords.TO_STR)) {
                 val printType = PrintTypeBuilder(printTypeDefs).build(receiverType)
                 val receiverIR = compileReceiverExpr(fn.record)
