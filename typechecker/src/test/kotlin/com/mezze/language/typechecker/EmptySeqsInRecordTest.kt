@@ -165,7 +165,7 @@ class EmptySeqsInRecordTest {
         }
         assertNotNull(message, "the two arms disagree, so this must be refused")
         assertTrue(
-            message!!.contains("not compatible with"),
+            message!!.contains("not compatible with") || (message.contains("expected") && message.contains("but got")),
             "the two arms' types must be compared; got: $message",
         )
     }

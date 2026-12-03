@@ -27,6 +27,12 @@ class TypeError(val kind: String, message: String) : RuntimeException(message, n
 
     /** The code and hints the fault is reported with, where the raise site knows them and words nothing more. */
     var code: com.mezze.language.parsedast.diagnostics.ErrorCode? = null
+
+    /** The use of an ability the fault is about, where it is about one. */
+    var use: Obligation? = null
+
+    /** Whether the raise site worded [message] for a reader, where the unifier's own is a log's. */
+    val said: Boolean get() = code != null && message?.let { it.startsWith("Type mismatch: ") || it.startsWith("Record fields differ: ") || it.startsWith("Effect rows differ: ") } != true
     var hints: List<String> = emptyList()
     fun coded(code: com.mezze.language.parsedast.diagnostics.ErrorCode, vararg hints: String): TypeError { this.code = code; this.hints = hints.toList(); return this }
 

@@ -292,6 +292,13 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     val effect = (q?.let { registry.effectDeclarations["${it.segments.last()}::${d.effect.localName}"] })
         ?: registry.effectDeclarations[d.effect.localName]
         ?: throw Faults.effectNotDefined(q?.let { "${it.segments.last()}::${d.effect.localName}" } ?: d.effect.localName, d.effect.localName, d.loc)
+    // Every associated type the effect declares is bound by the performer, and no other: asked before any operation is typed against them.
+    com.mezze.language.typechecker.validation.EffectValidator(context).validateEffectImpl(d, effect)
+        .filter { it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0413_MISSING_ASSOCIATED_TYPE_BINDING || it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0414_EXTRA_ASSOCIATED_TYPE_BINDING }
+        .let { faults ->
+            if (faults.isNotEmpty()) throw faults.map { com.mezze.language.typechecker.TypeCheckError(it.message(), it.location() ?: d.loc, code = it.code, hints = it.hints, fixHints = it.fixHints) }
+                .let { all -> com.mezze.language.typechecker.TypeCheckError(all[0].message, all[0].loc, code = all[0].code, hints = all[0].hints, fixHints = all[0].fixHints, additional = all.drop(1)) }
+        }
     var initialize: ParsedPerformerOp? = null
     var finalize: ParsedPerformerOp? = null
     for (op in d.operations) {

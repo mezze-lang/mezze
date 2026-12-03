@@ -36,8 +36,9 @@ class PerformerBodySolveErrorsSpecTest : AbilityEffectSpecBase() {
             let c = mk {}
             let x: Int = c.f { nope = 1 }
             x"""),
-            "T0201",
-            "`{ nope }` is not `{ val }` under any instantiation of `'v`; an ability impl body already said so",
+            "T0203",
+            "`{ nope }` is not `{ val }` under any instantiation of `'v`; an ability impl body already said so. " +
+                "Reported as the field the call passes that the function does not take, as the same call outside an operation is",
         )
     }
 

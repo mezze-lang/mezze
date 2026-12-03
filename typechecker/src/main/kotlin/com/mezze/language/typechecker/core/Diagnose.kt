@@ -118,7 +118,7 @@ internal class Diagnosis(private val c: Checker) {
      */
     fun notAVariant(ctors: List<String>, ty: MezzeType, at: Loc?): Boolean {
         val t = shown(ty)
-        if (t is VarType || t is VariantType || t is TypeApplication || t is EffectRow || t.holdsTypeVar()) return false
+        if (t is VarType || t is VariantType || t is TypeApplication || t is EffectRow || (t !is FunctionType && t.holdsTypeVar())) return false
         family("constructor")
         for (k in ctors) solving += Entry(group, 0, seq++, classifyFault(SolveFault(
             com.mezze.language.typechecker.printing.Faults.constructorOnNonVariant(k, t), at, ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
@@ -246,7 +246,9 @@ internal class Diagnosis(private val c: Checker) {
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
         // What about the two types differs: the place the unifier found them to differ, as the types are written out.
-        val failure = MismatchText.of(left, right, site.prefix + x.path, x.kind, c.registry, then?.first ?: left, then?.second ?: right)
+        val failure = x.takeIf { it.said }?.let { Mismatch(it.message!!, left, right, it.code!!) }
+            ?: hermetic(x)?.let { Mismatch(it.message, left, right, it.code) }
+            ?: MismatchText.of(left, right, site.prefix + x.path, x.kind, c.registry, then?.first ?: left, then?.second ?: right)
             // No place the two are written to differ at: the two as they are, one asked for and one given.
             ?: Mismatch(MismatchText.expectedButGot(right, left), left, right)
         val message = ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
@@ -612,6 +614,7 @@ internal class Diagnosis(private val c: Checker) {
     /** A fault whose raise site gives no wording of its own: the two types that did not meet, or what the raise site said. */
     private fun plain(x: TypeError, decl: ParsedDecl?): com.mezze.language.typechecker.TypeCheckError {
         val at = (x.node as? ParsedExpr)?.loc ?: (x.node as? ParsedPattern)?.loc ?: (x.node as? Loc) ?: current?.loc ?: decl?.loc
+        hermetic(x)?.let { return it }
         val l = x.left?.let(::shown)
         val r = x.right?.let(::shown)
         val m = if (l != null && r != null) MismatchText.of(l, r, x.path, x.kind, c.registry) ?: Mismatch(MismatchText.expectedButGot(r, l), l, r) else null
@@ -620,12 +623,37 @@ internal class Diagnosis(private val c: Checker) {
         val said = (x.message ?: x.kind).replaceFirstChar { it.uppercase() }
         val message = when {
             // What the unifier says of two types is for a log; a raise site that names a code words its own.
-            m != null && (x.code == null || x.message?.let { it.startsWith("Type mismatch: ") || it.startsWith("Record fields differ: ") } == true) -> m.message
+            m != null && !x.said -> m.message
+            annotation != null && x.kind == "unasked-ability" && x.use != null && annotation.type is FunctionType -> {
+                val o = x.use!!
+                val written = annotation.type as FunctionType
+                val inferred = written.copy(abilityConstraints = written.abilityConstraints + FunctionAbilityConstraint(o.ability.name, o.args.map(::shown), abilityHash = o.ability.hash))
+                val (a, i) = com.mezze.language.ast.prettyPrintTypePair(written, inferred)
+                "Type annotation for '${annotation.decl.variableName}' doesn't match inferred type: annotation says $a, but inferred $i " +
+                    "(the body needs `with ${o.ability.name}`, which the annotation does not declare)"
+            }
             annotation != null -> "Type annotation ${if (x.kind == "assoc") "for" else "mismatch for"} '${annotation.decl.variableName}': ${x.message}"
             else -> said
         }
         return com.mezze.language.typechecker.TypeCheckError(
             message, annotation?.decl?.value?.loc ?: at, code = x.code ?: m?.code ?: CODES[x.kind] ?: ErrorCode.T0201_TYPE_MISMATCH, hints = x.hints,
+        )
+    }
+
+    /** Two rows that differ where one performs the hermetic mutation effect and the other does not take it. */
+    private fun hermetic(x: TypeError): com.mezze.language.typechecker.TypeCheckError? {
+        if (x.kind != "effects") return null
+        val l = x.left as? EffectRow ?: return null
+        val r = x.right as? EffectRow ?: return null
+        fun mut(e: EffectRow) = e.allEffectNames.firstOrNull { com.mezze.language.typechecker.WellKnownHashConstants.isMut(e.effectHashes[it] ?: c.registry.resolveEffectHash(it)) }
+        val (name, other) = mut(l)?.let { it to r } ?: mut(r)?.let { it to l } ?: return null
+        if (mut(other) != null) return null
+        val taken = if (other.allEffectNames.isEmpty()) "no effects" else "<${other.allEffectNames.sorted().joinToString(", ")}>"
+        return com.mezze.language.typechecker.TypeCheckError(
+            "$name effect is hermetic: a function that performs it cannot be passed where one performing $taken is taken. " +
+                "$name must be the only effect in scope to prevent data races. Either handle it inside the function " +
+                "(`perform LocalMut in …`), or restructure the code to separate mutation from other effectful operations.",
+            (x.node as? ParsedExpr)?.loc ?: current?.loc, code = ErrorCode.V0504_HERMETIC_EFFECT_CONFLICT,
         )
     }
 

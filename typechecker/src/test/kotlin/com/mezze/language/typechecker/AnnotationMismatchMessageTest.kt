@@ -80,11 +80,11 @@ class AnnotationMismatchMessageTest {
     }
 
     @Test
-    fun `a concrete constraint the printer hides is still named`() {
-        // `(5).into {}` cannot resolve its target through `.numerator`, so the
-        // body's error leaves `with Into Frac Int` on `peek`'s type. Every type
-        // arg is concrete, so the printer drops it and both sides read `{} -> Int`.
-        val msgs = annotationErrorsFor(
+    fun `a body's own fault is reported alone, with no annotation mismatch that shows no difference`() {
+        // `q.numerator` reads a field off a Frac: that is the fault. The current core went on to report a T0210 for the
+        // constraint the half-typed body left behind — "annotation says {} -> Int, but inferred {} -> Int", a difference
+        // asserted and not shown. The declaration's typing ends at its fault, so there is no such follow-on to word.
+        val parsed = parser.parseParsedModule(
             """
             use std::int
             use std::frac
@@ -93,16 +93,12 @@ class AnnotationMismatchMessageTest {
               let q: Frac = (5).into {}
               q.numerator
             pub let main = {} -> {}
-            """,
+            """.trimIndent(), "test.mz",
         )
-        val msg = msgs.first()
-        assertNotSelfContradictory(msg)
-        assertTrue(
-            msg.contains("Into"),
-            "the message must name the ability whose constraint differs — that is " +
-                "the ONLY difference between the two sides, and the printer hides " +
-                "it. Got:\n$msg",
-        )
+        val failure = typeChecker.checkParsedModule(parsed, Paths.get("."), enablePrelude = true) as? TypeChecker.TypeCheckResult.Failure
+            ?: fail("expected the typecheck to fail")
+        assertTrue(failure.errors.any { it.code == ErrorCode.T0205_FIELD_NOT_FOUND }, "the field read is the fault: ${failure.errors.map { it.code }}")
+        for (e in failure.errors) assertNotSelfContradictory(e.message)
     }
 
     @Test

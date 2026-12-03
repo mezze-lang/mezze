@@ -2106,6 +2106,10 @@ class Checker(internal val input: CoreInput) {
 
     private fun fieldCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, env: Env): D {
         val field = s.fresh()
+        // A record whose fields are all known has no other: one it lacks is named, with the ones it has.
+        (s.prune(recv.ty) as? RecordType)?.let(s::record)?.let { r ->
+            if (r.rowVar == null && ma.member !in r.fields) throw TypeError("record-fields", "no field '${ma.member}' in the receiver").at(e).worded { Faults.fieldNotFound(ma, r.fields.keys, false) }
+        }
         if (!notARecord(recv.ty, ma, called = true)) s.unify(recv.ty, RecordType(mapOf(ma.member to field), s.readRow(recv.ty)))
         return apply(e, DField(recv, ma.member, ma.loc, field), env, false)
     }
