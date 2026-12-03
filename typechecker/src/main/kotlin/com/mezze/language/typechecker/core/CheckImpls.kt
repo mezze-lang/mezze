@@ -97,7 +97,10 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
             }
         }
         abilities.settle(); s.drain()
-        if (abilities.open.size > opened) throw Unsupported("an impl operation with an ability use its body leaves open")
+        if (abilities.open.size > opened) {
+            if (System.getenv("MEZZE_CORE_VERBOSE") != null) for (o in abilities.open.subList(opened, abilities.open.size)) System.err.println("CORE impl-open op=${op.name} site=${o.site} parent=${o.parent?.ability?.name} ${o.ability.name} ${o.args.joinToString { TypeText.of(s.resolve(it)) }} givens=${abilities.givens.joinToString { g -> g.abilityName + " " + g.typeArgs.joinToString { TypeText.of(it) } }} resolved=${o.resolved} waited=${o.waited}")
+            throw Unsupported("an impl operation with an ability use its body leaves open")
+        }
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
             // As the current core records them: on the impl's variables as the operation's own parameters mention them.

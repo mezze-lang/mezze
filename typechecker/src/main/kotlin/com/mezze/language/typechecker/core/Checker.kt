@@ -747,6 +747,17 @@ class Checker(internal val input: CoreInput) {
         // not the variable reaches its type.
         var mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
         if (mine.isEmpty()) return ty
+        // A use at a type the binding's own type does not reach is settled here or never: no caller can say more of it. With
+        // something known of each argument and one impl it can still be for, the value's structure chose that impl.
+        run {
+            val reachable = HashSet<Int>().also { s.metas(ty, it) }
+            val stuck = mine.filter { o -> !o.asked && o.static == null && (o.args + o.assoc.values).none { a -> HashSet<Int>().also { s.metas(a, it) }.any { it in reachable } } }
+            if (stuck.isNotEmpty()) {
+                abilities.close(stuck); s.drain()
+                mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
+                if (mine.isEmpty()) return ty
+            }
+        }
         // A use no impl in scope meets, over a variable a caller chooses, stays a constraint: another module may write the impl,
         // and a call with types none is for is refused where it is made. A format's impl is generated for the types it is asked of.
         // An associated type already known that no single impl answers stays what the constraint says of it: each use asks for it.

@@ -197,9 +197,14 @@ class Abilities(
         val patterns = anns.mapIndexed { i, ann -> tagged(convert(ann, cache), hashes.getOrNull(i - (anns.size - hashes.size))) }
         val assoc = HashMap<String, MezzeType>()
         for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = bound(ann, cache)
+        val own = cache.values.toHashSet()
         val where = info.operationConstraints.mapNotNull { c ->
             val wa = named(c.abilityName) ?: throw Unsupported("an impl that requires an ability not in scope")
             val args = c.typeArgs.map { convert(it, cache) }
+            // One over a variable an operation writes for itself is asked of each use of that operation, not of whoever picks the impl.
+            val vars = HashSet<TypeVar>()
+            for (x in args) com.mezze.language.ast.collectTypeVariables(x, vars)
+            if (vars.any { it !in own }) return@mapNotNull null
             if (args.size != wa.params.size) throw Unsupported("an impl's requirement that does not fill its ability's parameters")
             wa to args
         }
@@ -355,8 +360,8 @@ class Abilities(
      * is that impl's — the value's own structure chose it, and the impl says what the value left unsaid (`None`'s type).
      * A use with an argument nothing is known of is not chosen for: no value decides among its impls.
      */
-    fun close() {
-        val waiting = open.filter { o -> !o.resolved && o.args.none { s.isUnbound(s.prune(it)) } }
+    fun close(only: Collection<Obligation>? = null) {
+        val waiting = (only ?: open).filter { o -> !o.resolved && o.args.none { s.isUnbound(s.prune(it)) } }
         if (waiting.isEmpty()) return
         closing = true
         try { for (o in waiting) attempt(o) } finally { closing = false }
