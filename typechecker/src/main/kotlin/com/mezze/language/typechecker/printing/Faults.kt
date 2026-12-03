@@ -771,4 +771,59 @@ internal object Faults {
             "and are both kept. Add an `impl Hash for $shown` whose `hash` agrees with this `Eq`.",
         loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
     )
+
+    /**
+     * A constructor used with a payload where it has none, or without where it has one ([has]): built so ([pattern]
+     * false) or matched so. [owner] is the type that declares it and [fields] its payload's, where known.
+     */
+    fun constructorPayload(constructor: String, owner: String?, has: Boolean, fields: List<String>?, pattern: Boolean, loc: Loc?): TypeCheckError = when {
+        pattern && has -> TypeCheckError(
+            "Constructor '$constructor' has a payload that must be destructured. Use '$constructor { ... }' to match the payload.",
+            loc, code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
+        )
+        pattern -> TypeCheckError(
+            "Constructor '$constructor' does not have a payload. Remove the pattern '{ ... }' after '$constructor' since it's a unit variant.",
+            loc, code = ErrorCode.V0604_CONSTRUCTOR_NO_PAYLOAD,
+        )
+        has -> TypeCheckError(
+            "Constructor '$constructor'${owner?.let { " from type '$it'" } ?: ""} requires a payload. " +
+                "Use '$constructor { ${fields?.joinToString(", ") ?: "..."} }' instead of bare '$constructor'.",
+            loc, code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
+        )
+        else -> TypeCheckError(
+            "Constructor '$constructor'${owner?.let { " from type '$it'" } ?: ""} does not take a payload. Use '$constructor' without '{ ... }'.",
+            loc, code = ErrorCode.V0604_CONSTRUCTOR_NO_PAYLOAD,
+        )
+    }
+
+    /** A record literal with more than one spread. */
+    fun twoSpreads(count: Int, loc: Loc?): TypeCheckError = TypeCheckError(
+        "A record may spread at most one source, but this one spreads $count. A spread carries its source's name and its open " +
+            "tail, so two sources have no single answer for either.",
+        loc, code = ErrorCode.T0220_RECORD_MULTIPLE_SPREADS,
+    )
+
+    /** An operation its ability declares with no `it`, called on a value with a dot. */
+    fun receiverlessAsMethod(method: String, ability: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "`$method` on '$ability' declares no `it` parameter, so it takes no receiver and cannot be called with method syntax.\n" +
+            "The value before the dot would only choose the implementation and then be discarded — nothing in the operation can read it.\n" +
+            "Call it as `$ability.$method { … }` and let the type the call produces choose the impl, or declare the receiver: " +
+            "`$method: { it: … , … } -> …`.",
+        loc = loc, code = ErrorCode.V0424_RECEIVERLESS_OP_METHOD_CALL,
+    )
+
+    /** A use whose result is known, where no impl of its ability gives that result. */
+    fun noImplProduces(ability: String, result: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "No implementation of ability '$ability' produces the required result type '$result'. The result was forced to that type externally " +
+            "(e.g. by a `perform … in` handler expecting a wrapped value), but the operation yields a different associated result — " +
+            "wrap it (e.g. with `Ok`/`Some`) or adjust the types.",
+        loc, code = ErrorCode.V0408_NO_IMPLEMENTATION,
+    )
+
+    /** A performer that aborts with one type where its `perform` block is used as another. */
+    fun abortPayload(performer: String, payload: MezzeType, used: MezzeType, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Performer '$performer' aborts with ${prettyPrintType(payload)}, but this `perform` block is used as ${prettyPrintType(used)}.\n" +
+            "`cont.abort { val = … }` decides what the whole block yields, so the payload and the block's type are the same thing.",
+        loc, code = ErrorCode.T0201_TYPE_MISMATCH,
+    )
 }

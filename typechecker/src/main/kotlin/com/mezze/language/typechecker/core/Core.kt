@@ -102,9 +102,9 @@ object CoreRun {
             CoreSwitch.fellBack(input.path, e.reason)
             null
         } catch (e: TypeError) {
-            rejected(input, scope, t0, e.kind)
+            rejected(input, scope, t0, e.kind, e)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            rejected(input, scope, t0, "a diagnostic of the shared front end")
+            rejected(input, scope, t0, "a diagnostic of the shared front end", e)
         }
     }
 
@@ -120,14 +120,27 @@ object CoreRun {
         )
     }
 
-    private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, t0: Long, kind: String): CoreResult? {
+    private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, t0: Long, kind: String, first: Throwable): CoreResult? {
         val rejection = diagnose(input, scope)
         CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
         if (rejection.unworded == null) return CoreResult.Rejected(rejection)
         if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) {
             if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE only-unworded ${input.path}: $kind: ${rejection.unworded}")
             if (rejection.typing.isNotEmpty() || rejection.solving.isNotEmpty() || rejection.undefined.isNotEmpty() || rejection.after.isNotEmpty()) return CoreResult.Rejected(rejection)
-            return CoreResult.Rejected(unhandled(input, "a rejected program ($kind): ${rejection.unworded}"))
+            // A fault only the first walk came to: reported as that walk found it.
+            val found = when (first) {
+                is com.mezze.language.typechecker.TypeCheckError -> first.all()
+                is TypeError -> listOf(first.worded?.invoke() ?: com.mezze.language.typechecker.TypeCheckError(
+                    (first.message ?: first.kind).replaceFirstChar { it.uppercase() }, (first.node as? com.mezze.language.parsedast.ParsedExpr)?.loc ?: input.module.decls.firstOrNull()?.loc,
+                    code = first.code ?: com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, hints = first.hints,
+                ))
+                else -> return CoreResult.Rejected(unhandled(input, "a rejected program ($kind): ${rejection.unworded}"))
+            }
+            return CoreResult.Rejected(Rejection(found.map { e ->
+                com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                    phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints,
+                )
+            }, emptyList(), emptyList(), emptyList(), emptyList(), null, rejection.partial, rejection.expectedTypeAt))
         }
         // A fault this core does not word yet: the current core reports the module.
         CoreSwitch.fellBack(input.path, "a rejected program ($kind)")

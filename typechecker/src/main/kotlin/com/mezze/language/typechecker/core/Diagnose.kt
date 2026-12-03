@@ -615,7 +615,17 @@ internal class Diagnosis(private val c: Checker) {
         val l = x.left?.let(::shown)
         val r = x.right?.let(::shown)
         val m = if (l != null && r != null) MismatchText.of(l, r, x.path, x.kind, c.registry) ?: Mismatch(MismatchText.expectedButGot(r, l), l, r) else null
-        return com.mezze.language.typechecker.TypeCheckError(m?.message ?: (x.message ?: x.kind).replaceFirstChar { it.uppercase() }, at, code = m?.code ?: ErrorCode.T0201_TYPE_MISMATCH)
+        // What an annotation writes or leaves out is the annotated declaration's fault, reported at its value.
+        val annotation = top?.takeIf { x.kind == "assoc" || x.kind == "unasked-ability" }
+        val said = (x.message ?: x.kind).replaceFirstChar { it.uppercase() }
+        val message = when {
+            m != null && x.code == null -> m.message
+            annotation != null -> "Type annotation ${if (x.kind == "assoc") "for" else "mismatch for"} '${annotation.decl.variableName}': ${x.message}"
+            else -> said
+        }
+        return com.mezze.language.typechecker.TypeCheckError(
+            message, annotation?.decl?.value?.loc ?: at, code = x.code ?: m?.code ?: CODES[x.kind] ?: ErrorCode.T0201_TYPE_MISMATCH, hints = x.hints,
+        )
     }
 
     /** [fault] met in an impl's or a performer's operation, worded as that operation's. */
@@ -705,6 +715,13 @@ internal inline fun Checker.trying(a: MezzeType, b: MezzeType, site: () -> Site,
     val woken = s.wokenCount
     try { body() } catch (x: TypeError) { val at = site(); val then = d.then(a, b, at); s.rollback(mark, woken); d.mismatch(a, b, at, x, then) }
 }
+
+/** The code a fault of each kind is reported with, where its raise site names none. */
+private val CODES: Map<String, ErrorCode> = mapOf(
+    "no-impl" to ErrorCode.V0402_ABILITY_NOT_SATISFIED, "no-method" to ErrorCode.T0206_METHOD_NOT_FOUND,
+    "record-fields" to ErrorCode.T0205_FIELD_NOT_FOUND, "unknown-name" to ErrorCode.V0702_UNDEFINED_VARIABLE,
+    "infinite" to ErrorCode.T0207_INFINITE_TYPE, "effects" to ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+)
 
 /** Kinds of place where this core's diagnostics are not yet the current core's: see [Diagnosis.family]. */
 private val UNSETTLED: Set<String> = System.getenv("MEZZE_CORE_UNSETTLED")?.split(',')?.toSet() ?: setOf(

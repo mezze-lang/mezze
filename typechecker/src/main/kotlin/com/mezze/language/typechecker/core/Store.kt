@@ -25,6 +25,11 @@ class TypeError(val kind: String, message: String) : RuntimeException(message, n
     /** The way from the two types first made equal to [left] and [right]: noted only while a diagnosis asks ([Store.explaining]). */
     val path = ArrayList<MismatchStep>(0)
 
+    /** The code and hints the fault is reported with, where the raise site knows them and words nothing more. */
+    var code: com.mezze.language.parsedast.diagnostics.ErrorCode? = null
+    var hints: List<String> = emptyList()
+    fun coded(code: com.mezze.language.parsedast.diagnostics.ErrorCode, vararg hints: String): TypeError { this.code = code; this.hints = hints.toList(); return this }
+
     var worded: (() -> com.mezze.language.typechecker.TypeCheckError)? = null
     fun worded(by: () -> com.mezze.language.typechecker.TypeCheckError): TypeError { worded = by; return this }
 }

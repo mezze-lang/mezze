@@ -274,7 +274,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         outer.performed = true
         if (open != null) include(EffectRow(emptySet(), rowVar = open))
     }
-    for (h in e.handlers) performSites += h.performer.localName to result
+    for (h in e.handlers) performSites += Triple(h.performer.localName, result, e.loc)
     return DPerform(e, params, body, captures, e.loc, result)
 }
 

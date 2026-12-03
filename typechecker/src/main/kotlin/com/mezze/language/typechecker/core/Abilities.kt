@@ -464,12 +464,14 @@ class Abilities(
             }
             if (annotated != null && o.args.all { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
                 if (unmet?.invoke(o) == true) { done(o); return }
-                throw TypeError("unasked-ability", "the body needs `with ${o.ability.name}`, which the annotation does not declare")
+                throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${o.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }}`, but the annotation does not declare that constraint.")
+                    .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY)
             }
             // With concrete types beside it too: no impl is for a variable the annotation writes, whatever the rest are.
             if (annotated != null && o.args.any { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
                 if (unmet?.invoke(o) == true) { done(o); return }
-                throw TypeError("unasked-ability", "the body needs `with ${o.ability.name}`, which the annotation does not declare")
+                throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${o.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }}`, but the annotation does not declare that constraint.")
+                    .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY)
             }
             throw Unsupported("an ability asked of a written variable no requirement covers")
         }

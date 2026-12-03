@@ -14,6 +14,7 @@ import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.types.constraintConversionConfigFor
 import com.mezze.language.typechecker.printing.Faults
+import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
 import com.mezze.language.typechecker.util.pickByReceiverHash
@@ -169,7 +170,7 @@ class Checker(internal val input: CoreInput) {
 
     /** What each performer of this module hands `cont.abort`, and each `perform` that installs one with its block's type. */
     internal val abortPayloads = HashMap<String, MezzeType>()
-    internal val performSites = ArrayList<Pair<String, MezzeType>>()
+    internal val performSites = ArrayList<Triple<String, MezzeType, Loc>>()
 
     /** Under each performer in the declaration being typed: the one variable that stands for each variable it binds an associated type to. */
     internal val performerVars = HashMap<Pair<String, String>, MezzeType>()
@@ -426,11 +427,11 @@ class Checker(internal val input: CoreInput) {
                 }
             }
         }
-        for ((performer, block) in performSites) {
+        for ((performer, block, at) in performSites) {
             val payload = abortPayloads[performer]?.let(s::resolve) ?: continue
             val used = s.resolve(block)
             if (s.mentionsMeta(payload) || s.mentionsMeta(used) || payload.holdsTypeVar() || used.holdsTypeVar()) continue
-            if (payload != used) throw TypeError("abort-payload", "a performer aborts with a type its perform block is not used as")
+            if (payload != used) throw Faults.abortPayload(performer, payload, used, at)
         }
         val resolve = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build-init") {
             Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf, boundToAssociated, abilities)
@@ -750,7 +751,10 @@ class Checker(internal val input: CoreInput) {
         // Over operands nothing determines, the constraint stays: an impl another module writes can give that result, and a call with
         // operands none fits is refused where it is made.
         for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !o.args.all { s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
-            if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be")
+            if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be").worded {
+                val result = o.assoc.values.firstOrNull { !s.isUnbound(s.prune(it)) }?.let { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) }
+                Faults.noImplProduces(o.ability.name, result ?: "?", o.site)
+            }
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
         val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
@@ -1121,11 +1125,21 @@ class Checker(internal val input: CoreInput) {
                     if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
                     for ((k, v) in c.associatedTypeBindings) {
                         val name = k.removePrefix("'")
-                        if (a.assoc.none { it.first == name }) throw TypeError("assoc", "ability '${a.name}' has no associated type '$k'")
+                        if (a.assoc.none { it.first == name }) {
+                            val known = if (a.assoc.isEmpty()) "none" else a.assoc.map { it.first }.sorted().joinToString(", ") { "'$it" }
+                            throw TypeError("assoc", "ability '${a.name}' has no associated type '${if (k.startsWith("'")) k else "'$k"}'. Declared associated types: $known.").coded(
+                                com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                                if (a.assoc.isEmpty()) "'${a.name}' declares no `having` types; drop the `having` clause" else "use one of the declared associated types: $known",
+                            )
+                        }
                         // A written value no impl gives the associated type is one no use can meet.
                         val declared = abilities.impls(a).mapNotNull { it.assoc[name] }.filter { it !is VarType }
                         if (v.isGround && declared.isNotEmpty() && declared.none { it == v || meets(v, it) }) {
-                            throw TypeError("assoc", "no impl of '${a.name}' binds '$k' so")
+                            val expected = declared.map { prettyPrintType(it) }.distinct().sorted().joinToString(" | ")
+                            throw TypeError("assoc", "`having '$name = ${prettyPrintType(v)}` but no impl of ability '${a.name}' declares '$name = ${prettyPrintType(v)} (declared: $expected).").coded(
+                                com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                                "change the `having` binding to one of: $expected, or drop it to let it be inferred",
+                            )
                         }
                     }
                 }
@@ -1957,6 +1971,7 @@ class Checker(internal val input: CoreInput) {
         if (a.params.size != 1) throw Unsupported("a receiver-less operation of an ability with several parameters")
         abilities.site = e.loc
         if (a.decl.operations.none { it.name == ma.member }) throw TypeError("no-method", "no operation '${ma.member}' in ability '${a.name}'")
+            .worded { Faults.operationNotFound(ma, "Method", "ability '${a.name}'", "methods", a.decl.operations.map { it.name }) }
         val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
         val params = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("an operation whose parameters are not a record")
         // Called so with its receiver given (`A.op { it = v, … }`), the receiver among the arguments chooses the impl.
@@ -2107,7 +2122,7 @@ class Checker(internal val input: CoreInput) {
         abilities.site = e.loc
         val declared = a.ops[ma.member]?.paramType as? RecordType
         if (declared != null && declared.rowVar == null && !declared.fields.containsKey("it")) {
-            throw TypeError("receiverless", "operation '${ma.member}' takes no receiver")
+            throw TypeError("receiverless", "operation '${ma.member}' takes no receiver").worded { Faults.receiverlessAsMethod(ma.member, a.name, e.loc) }
         }
         val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
         val receiver = ob.args.last()
@@ -2348,7 +2363,7 @@ class Checker(internal val input: CoreInput) {
                 entries += DFieldEntry(entry.name, d, v == null, entry.loc)
             }
             is ParsedRecordEntry.Spread -> {
-                if (spreads) throw TypeError("spread", "two spreads in one record")
+                if (spreads) throw Faults.twoSpreads(e.entries.count { it is ParsedRecordEntry.Spread }, e.loc)
                 spreads = true
                 entries += DSpread(infer(entry.expr, env, null), entry.loc)
             }
@@ -2461,7 +2476,11 @@ class Checker(internal val input: CoreInput) {
         if (value is ParsedRecordLit) diag?.constructed(e, value, payload)
         val d = value?.let { infer(it, env, payload) }
         tail = wasTail
-        if ((d == null) == has) throw TypeError("payload", "constructor '${e.constructor}' payload mismatch")
+        if ((d == null) == has) throw TypeError("payload", "constructor '${e.constructor}' payload mismatch").worded {
+            val shown = diag?.shown(type) ?: s.resolve(type)
+            val owner = ((shown as? VariantType)?.identity ?: (shown as? TypeApplication)?.identity)?.displayNameOrNull()
+            Faults.constructorPayload(e.constructor, owner, has, (payload?.let { s.prune(it) } as? RecordType)?.fields?.keys?.toList(), false, e.loc)
+        }
         if (d != null) { s.unify(d.ty, payload!!); s.drain() }
         return DVariant(e.constructor, d, e.loc, type)
     }
@@ -2777,6 +2796,7 @@ class Checker(internal val input: CoreInput) {
                 if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, type)
                 val sub = p.payload
                 if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")
+                    .worded { Faults.constructorPayload(p.constructor, null, has, null, true, p.loc) }
                 if (sub != null) pattern(sub, payload!!, bindings)
             }
             is ParsedSeqPattern -> {
