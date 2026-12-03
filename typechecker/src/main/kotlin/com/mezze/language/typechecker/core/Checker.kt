@@ -80,8 +80,6 @@ class Checker(internal val input: CoreInput) {
     internal val config = constraintConversionConfigFor(registry)
     internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
 
-    init { s.methodsOf = ::methodsOn }
-
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
 
@@ -1976,39 +1974,6 @@ class Checker(internal val input: CoreInput) {
         }
         ob.static = ma.member
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
-    }
-
-    /**
-     * A record only method calls gave its fields — the receiver of calls typed before anything said what it is — met by
-     * [type], which is no record: each field is the method of that name on [type], chosen now that a call says the type.
-     */
-    private fun methodsOn(grown: RecordType, type: MezzeType): Boolean {
-        val known = s.resolve(type)
-        if (known is FunctionType || known is VarType) return false
-        if (known is TypeApplication && s.expand(known) is RecordType) return false
-        // Only what the compiled call can find on the value itself: the derived `to_str` and `to_dbg`, printed from the value's
-        // shape. Any other method would need the call compiled for the type each caller passes, which it is not.
-        if (s.record(grown).fields.keys.any { it != Keywords.TO_STR && it != Keywords.TO_DBG }) return false
-        for ((m, f) in s.record(grown).fields) {
-            val field = s.prune(f) as? FunctionType ?: return false
-            val (inherent, able) = methodsNamed.getOrPut(m) {
-                context.findAnonymousMethodsByName(m) to context.findAbilitiesByMethodName(m).mapNotNull { abilities.named(it.first) }.distinct()
-            }
-            val picked = pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash }
-                ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> inherent.filter { it.targetTypeName == n }.singleOrNull() }
-            val fn: FunctionType = if (picked != null) {
-                (s.instantiate(picked.methodType, true) as? FunctionType ?: return false).also { for (c in it.abilityConstraints) abilities.require(c) }
-            } else {
-                val a = able.singleOrNull() ?: return false
-                val (op, ob) = abilities.operation(a, m) ?: return false
-                s.unify(ob.args.last(), type)
-                op
-            }
-            val p = (s.prune(fn.paramType) as? RecordType)?.let(s::record) ?: return false
-            p.fields[Keywords.IT]?.let { s.unify(it, type) }
-            s.unify(field, FunctionType(RecordType(p.fields - Keywords.IT, p.rowVar), fn.returnType, fn.effects))
-        }
-        return true
     }
 
     /** The inherent methods and the abilities with an operation of each name asked for so far. */

@@ -57,42 +57,39 @@ class InspectPolymorphicReceiverTest {
         assertEquals("ToTaste", r.toString());
     }
 
-    @Test
-    void toStrOnMatchArmBindingStillWorks() {
-        // Never broken — to_str produced no Inspect constraint — but it shares
-        // the lowering branch now, so it is pinned alongside.
-        Object r = MezzeTestHelper.run("""
-            let show = { a } -> match a is
-              Grams { n } -> n.to_str {}
-            show { a = Grams { n = 4 } }
-            """);
-        assertEquals("4", r.toString());
+    // `to_str` is an inherent method, declared per type: nothing abstracts over it. On a receiver its function does not
+    // determine it asks for a record with a `to_str` field, so an Int is refused at the call — as the module's
+    // expression as much as under a `let`. `to_dbg` (the `Inspect` ability, above) is the one that works for every type.
+    private static boolean newCore() {
+        String core = System.getenv("MEZZE_CORE");
+        return "new".equals(core) || "only".equals(core);
     }
 
     @Test
-    void toStrOnMatchArmBindingRunsUnderALetToo() {
-        // The new core's rule: the current core refuses this call under a `let`.
-        org.junit.jupiter.api.Assumptions.assumeTrue("new".equals(System.getenv("MEZZE_CORE")));
-        // The call says what the receiver is, bound under a `let` as much as when it is the module's expression.
-        Object r = MezzeTestHelper.run("""
+    void toStrOnAReceiverNothingDeterminesRefusesAnInt() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(newCore());
+        String onArm = """
             let show = { a } -> match a is
               Grams { n } -> n.to_str {}
-            let ok = show { a = Grams { n = 4 } }
-            ok
-            """);
-        assertEquals("4", r.toString());
-    }
-
-    @Test
-    void toStrOnAParameterIsResolvedAtTheCall() {
-        // The new core's rule: the current core refuses this call under a `let`.
-        org.junit.jupiter.api.Assumptions.assumeTrue("new".equals(System.getenv("MEZZE_CORE")));
-        Object r = MezzeTestHelper.run("""
+            """;
+        assertThrows(Exception.class, () -> MezzeTestHelper.run(onArm + "show { a = Grams { n = 4 } }\n"));
+        assertThrows(Exception.class, () -> MezzeTestHelper.run(onArm + "let ok = show { a = Grams { n = 4 } }\nok\n"));
+        assertThrows(Exception.class, () -> MezzeTestHelper.run("""
             let show = { n } -> n.to_str {}
             let ok = show { n = 4 }
             ok
+            """));
+    }
+
+    @Test
+    void toStrOnAReceiverNothingDeterminesIsAFieldOfIt() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(newCore());
+        Object r = MezzeTestHelper.run("""
+            let show = { n } -> n.to_str {}
+            let ok = show { n = { to_str = {} -> "rec" } }
+            ok
             """);
-        assertEquals("4", r.toString());
+        assertEquals("rec", r.toString());
     }
 
     @Test

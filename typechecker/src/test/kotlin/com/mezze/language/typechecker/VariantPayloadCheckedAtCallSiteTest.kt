@@ -112,9 +112,8 @@ class VariantPayloadCheckedAtCallSiteTest {
      * { to_str: {} -> 'a }".
      */
     @Test fun `a method call on a grown receiver is checked at the call`() {
-        // The new core's rule: the payload the call passes says what the receiver is. Only the derived `to_str`/`to_dbg`
-        // can be found on the value by the compiled call, so any other method is refused where the call passes a value
-        // that is not a record with that field — the current core accepted these and left them to fail at runtime.
+        // An inherent method on a receiver nothing determines asks for a record with that field: a payload that is no
+        // such record is refused at the call — the current core accepted these and left them to fail at runtime.
         val describe = """
             let describe = { r } -> match r is
               Ok { val } -> val.to_upper {}
@@ -122,7 +121,7 @@ class VariantPayloadCheckedAtCallSiteTest {
         """.trimIndent()
         com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) {
             assertNotNull(err(describe + "\ndescribe { r = Ok { val = 5 } }"), "Int has no to_upper")
-            assertNotNull(err(describe + "\ndescribe { r = Ok { val = \"s\" } }"), "to_upper is not found on the value at runtime")
+            assertNotNull(err(describe + "\ndescribe { r = Ok { val = \"s\" } }"), "a Str is no record with a to_upper field: inherent methods do not abstract")
             assertNull(err(describe + "\ndescribe { r = Ok { val = { to_upper = {} -> \"S\" } } }"), "a record with the field is what was asked for")
         }
     }

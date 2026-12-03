@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.core
 
+import com.mezze.language.typechecker.printing.Faults
 import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
@@ -34,11 +35,11 @@ private fun Checker.written(op: ParsedImplOp): List<FunctionAbilityConstraint> {
 private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarget.Named) {
     val name = target.ability.localName
     val decl = registry.lookupAbility(name) ?: input.imports?.importedAbilities?.get(name)
-        ?: throw TypeError("ability", "ability '$name' is not defined")
+        ?: throw Faults.abilityNotDefined(target.ability.qualifier?.let { "${it.segments.joinToString("::")}::$name" } ?: name, d.loc)
     val a = abilities.of(decl)
     annotationVars = HashMap()
     val args = d.allTypeArgs.map { convert(it) }
-    if (!d.derived) coherent(d, decl, args.lastOrNull())
+    if (!d.derived) coherent(d, decl, args.lastOrNull(), name)
     if (args.size != a.params.size) throw TypeError("impl-arity", "an impl whose arguments do not fill its ability's parameters")
     val map = HashMap<TypeVar, MezzeType>()
     for (i in args.indices) map[a.params[i]] = args[i]
@@ -85,13 +86,13 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         val performs = row?.allEffectNames ?: emptySet()
         val says = declared.effects
         when {
-            says == null -> if (performs.isNotEmpty() || row?.rowVar != null) throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
+            says == null -> if (performs.isNotEmpty() || row?.rowVar != null) throw Faults.implOpEffects(op.name, name, null, false, performs, op.loc)
             // `<...>` alone: whatever the implementation performs.
             says.isPolymorphic && says.allEffectNames.isEmpty() -> Unit
             // `<E, ...>`: at least what is named.
-            says.isPolymorphic -> if (!performs.containsAll(says.allEffectNames)) throw TypeError("impl-effects", "an impl operation that does not perform what its ability names")
+            says.isPolymorphic -> if (!performs.containsAll(says.allEffectNames)) throw Faults.implOpEffects(op.name, name, says.allEffectNames, true, says.allEffectNames - performs, op.loc)
             else -> {
-                if (!says.allEffectNames.containsAll(performs)) throw TypeError("impl-effects", "an impl operation performs effects its ability does not declare")
+                if (!says.allEffectNames.containsAll(performs)) throw Faults.implOpEffects(op.name, name, says.allEffectNames, false, performs - says.allEffectNames, op.loc)
                 if (row?.rowVar != null) throw Unsupported("an impl operation whose row is open where its ability's is closed")
             }
         }
@@ -245,17 +246,17 @@ private fun declaredName(t: MezzeType): String? = com.mezze.language.ast.Primiti
         as? com.mezze.language.ast.TypeIdentity.Declared)?.displayName
 
 /** A written impl of an ability the compiler derives for its receiver is a second instance: the program is at fault. */
-private fun Checker.coherent(d: ParsedImplAbilityDecl, ability: ParsedAbilityDecl, receiver: MezzeType?) {
+private fun Checker.coherent(d: ParsedImplAbilityDecl, ability: ParsedAbilityDecl, receiver: MezzeType?, abilityName: String) {
     if (receiver == null || d.targetTypes.isEmpty()) return
     val hash = ability.identity
     val generated = WellKnownHashConstants.isEq(hash) || WellKnownHashConstants.isHash(hash)
     if (com.mezze.language.ast.PrimitiveTypes.isPrimitiveType(receiver) && !generated) return
-    declaredName(receiver) ?: return
+    val shown = declaredName(receiver) ?: return
     // A written Hash stands or falls with the Eq it pairs with.
     val asked = if (WellKnownHashConstants.isHash(hash)) registry.lookupAbility("Eq") ?: input.imports?.importedAbilities?.get("Eq") else ability
     asked ?: return
     if (abilities.derivable(abilities.of(asked), receiver)) {
-        throw TypeError("overlap", "a written impl of an ability the compiler derives for its receiver")
+        throw Faults.implOfDerived(abilityName, shown, asked === ability, d.loc)
     }
 }
 
@@ -268,12 +269,13 @@ internal fun Checker.eqHashPaired(decls: List<ParsedDecl>) {
         com.mezze.language.ast.collectTypeVariables(t, vars)
         if (vars.isEmpty()) t else substituteTypeVars(t, vars.associateWith { one })
     }
-    val eq = ArrayList<List<MezzeType>>()
+    val eq = LinkedHashMap<List<MezzeType>, ParsedImplAbilityDecl>()
     val hashed = HashSet<List<MezzeType>>()
     for (d in decls) {
         if (d !is ParsedImplAbilityDecl || d.isInherent || d.derived) continue
         val h = registry.resolveAbilityHash((d.target as ParsedImplTarget.Named).ability.localName)
-        if (WellKnownHashConstants.isEq(h)) eq += key(d) else if (WellKnownHashConstants.isHash(h)) hashed += key(d)
+        if (WellKnownHashConstants.isEq(h)) eq.putIfAbsent(key(d), d) else if (WellKnownHashConstants.isHash(h)) hashed += key(d)
     }
-    if (eq.any { it !in hashed }) throw TypeError("eq-hash", "a written Eq with no written Hash for the same type")
+    val alone = eq.filterKeys { it !in hashed }.map { (k, d) -> Faults.eqWithoutHash(k.joinToString(" ") { t -> declaredName(t) ?: com.mezze.language.ast.prettyPrintType(t) }, d.loc) }
+    if (alone.isNotEmpty()) throw alone.first().let { f -> com.mezze.language.typechecker.TypeCheckError(f.message, f.loc, code = f.code, additional = alone.drop(1)) }
 }

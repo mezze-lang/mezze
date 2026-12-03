@@ -78,7 +78,7 @@ object MismatchText {
                 val x = asRecord(p1, registry)?.fields?.get(k) ?: return null
                 val y = asRecord(p2, registry)?.fields?.get(k) ?: return null
                 val inner = walk(x, y, x, y, path, i + 1, kind, registry) ?: return null
-                Mismatch(fieldMismatch(k, y, x, inner.message), a, b, inner.code)
+                Mismatch(fieldMismatch(k, y, x, inner.message), a, b, inner.code.takeUnless { it == ErrorCode.V0704_UNKNOWN_CONSTRUCTOR } ?: ErrorCode.T0201_TYPE_MISMATCH)
             }
             MismatchStep.Kind.CONSTRUCTOR -> {
                 val a = asVariant(t1, registry) ?: return null
@@ -132,12 +132,12 @@ object MismatchText {
     }
 
     /** Where the two types differ: [t1] is the one given, [t2] the one asked for. */
-    private fun leaf(t1: MezzeType, t2: MezzeType, kind: String, registry: DeclarationRegistry): Mismatch? {
+    private fun leaf(t1: MezzeType, t2: MezzeType, kind: String, registry: DeclarationRegistry, atPlace: Boolean = true): Mismatch? {
         when {
             t1 is VariantType && t2 is TypeApplication ->
-                return expandTypeApplicationToVariant(t2, registry)?.let { leaf(t1, it, kind, registry) } ?: Mismatch(incompatible(t1, t2), t1, t2)
+                return expandTypeApplicationToVariant(t2, registry)?.let { leaf(t1, it, kind, registry, atPlace) } ?: Mismatch(incompatible(t1, t2), t1, t2)
             t1 is TypeApplication && t2 is VariantType ->
-                return expandTypeApplicationToVariant(t1, registry)?.let { leaf(it, t2, kind, registry) } ?: Mismatch(incompatible(t1, t2), t1, t2)
+                return expandTypeApplicationToVariant(t1, registry)?.let { leaf(it, t2, kind, registry, atPlace) } ?: Mismatch(incompatible(t1, t2), t1, t2)
             t1 is RecordType && t2 is TypeApplication -> {
                 when (val x = expandTypeApplication(t2, registry)) {
                     is TypeExpansionResult.Record -> return leaf(t1, x.recordType, kind, registry)
@@ -167,7 +167,7 @@ object MismatchText {
             // A variable stands for any type: what differs is not said by the two as they are written.
             t1 is VarType || t2 is VarType -> null
             t1 is RecordType && t2 is RecordType -> records(t1, t2, registry)
-            t1 is VariantType && t2 is VariantType -> variants(t1, t2, kind)
+            t1 is VariantType && t2 is VariantType -> variants(t1, t2, kind, atPlace)
             t1 is TypeApplication && t2 is TypeApplication -> when {
                 distinct(t1.identity, t2.identity) ->
                     Mismatch("Type constructor mismatch: ${t1.constructor} is a different declaration than ${t2.constructor} (content hash differs)", t1, t2)
@@ -222,7 +222,7 @@ object MismatchText {
     private fun shared(a: RecordType, b: RecordType, registry: DeclarationRegistry): Mismatch? {
         for ((k, x) in a.fields) {
             val y = b.fields[k] ?: continue
-            val inner = leaf(x, y, "mismatch", registry) ?: continue
+            val inner = leaf(x, y, "mismatch", registry, atPlace = false) ?: continue
             return Mismatch(fieldMismatch(k, y, x, inner.message), a, b, inner.code)
         }
         return null
@@ -255,12 +255,20 @@ object MismatchText {
         return null
     }
 
-    private fun variants(a: VariantType, b: VariantType, kind: String): Mismatch? {
+    private fun variants(a: VariantType, b: VariantType, kind: String, atPlace: Boolean): Mismatch? {
         if (distinct(a.identity, b.identity)) {
             return Mismatch("Cannot unify ${describeVariant(a)} with ${describeVariant(b)} (distinct declarations — content hash differs)", a, b)
         }
         if (kind == "payload") {
             for ((k, x) in a.constructors) if (k in b.constructors && (x == null) != (b.constructors[k] == null)) return Mismatch("Constructor '$k' data mismatch", a, b)
+        }
+        // A closed group met by constructors it does not hold: the one asked for first, then the one given.
+        if (atPlace) for ((closed, other) in listOf(b to a, a to b)) {
+            if (closed.rowVar != null) continue
+            val extra = other.constructors.keys.filter { it !in closed.constructors }
+            if (extra.isNotEmpty()) {
+                return Mismatch("Constructor(s) '${extra.sorted().joinToString(", ")}' not found in ${describeVariant(closed)}.", a, b, ErrorCode.V0704_UNKNOWN_CONSTRUCTOR)
+            }
         }
         return null
     }

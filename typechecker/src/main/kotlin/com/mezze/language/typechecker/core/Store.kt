@@ -408,10 +408,6 @@ class Store(private val registry: DeclarationRegistry) {
             bind(a, b, via(b0)); return
         }
         if (b is VarType && b.variable.id < 0) { bind(b, a, via(a0)); return }
-        methodsOf?.let { resolve ->
-            if (a is RecordType && b !is RecordType && grownByCalls(a)) { if (resolve(a, b)) return }
-            else if (b is RecordType && a !is RecordType && grownByCalls(b)) { if (resolve(b, a)) return }
-        }
         when (a) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> mismatch(a, b)
             is VarType -> if (b !is VarType || b.variable.id != a.variable.id) mismatch(a, b)
@@ -481,19 +477,6 @@ class Store(private val registry: DeclarationRegistry) {
     var explaining = false
 
     private fun on(e: TypeError, step: MismatchStep): TypeError { if (explaining) e.path.add(0, step); return e }
-
-    /**
-     * Set by the checker. A record whose fields only method calls named, met by a type that is no record: whether each
-     * field is a method that type has, made the method's type.
-     */
-    var methodsOf: ((RecordType, MezzeType) -> Boolean)? = null
-
-    /** Whether [t] is a record still open by inference whose every field is a function: the shape a receiver's method calls give it. */
-    private fun grownByCalls(t: RecordType): Boolean {
-        val r = record(t)
-        val row = r.rowVar ?: return false
-        return isMeta(row) && !rowWritten[index(row)] && !rowUser[index(row)] && r.fields.isNotEmpty() && r.fields.values.all { prune(it) is FunctionType }
-    }
 
     private fun mismatch(a: MezzeType, b: MezzeType): Nothing {
         rigid?.let { if (a is VarType || b is VarType) throw TypeError("pinned-variable", it) }

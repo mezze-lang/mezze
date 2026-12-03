@@ -629,4 +629,146 @@ internal object Faults {
             code = ErrorCode.T0212_NOT_A_NEWTYPE,
         )
     }
+
+    /** A performer for an effect nothing in scope declares. */
+    fun effectNotDefined(key: String, name: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Effect '$key' is not defined or not imported. Did you forget to import it with 'use'?",
+        loc, code = ErrorCode.V0505_EFFECT_NOT_DEFINED,
+        hints = listOf("declare `effect $name { ... }` or import it with `use module::$name`"),
+    )
+
+    /** A performer with one of the two scope hooks: the one it has says which is missing. */
+    fun scopeHookAlone(initialize: ParsedPerformerOp?, finalize: ParsedPerformerOp?): TypeCheckError = TypeCheckError(
+        if (initialize != null) "initialize_scope requires finalize_scope for resource safety. " +
+            "Add 'finalize_scope = {} -> {}' to clean up resources when the perform block exits."
+        else "finalize_scope requires initialize_scope. Add initialize_scope to create the scope that finalize_scope cleans up.",
+        (initialize ?: finalize)?.loc, code = ErrorCode.V0506_SCOPED_EFFECT_INIT_FINALIZE_REQUIRED,
+        hints = listOf("scoped effects need both `initialize_scope` and `finalize_scope` operations"),
+    )
+
+    /** A performer's operation binding other parameters than its effect declares. */
+    fun performerOpParams(performer: String, op: String, effect: String, declared: Set<String>, bound: Set<String>, loc: Loc?): TypeCheckError {
+        val missing = (declared - bound).sorted()
+        val unexpected = (bound - declared).sorted()
+        val detail = buildList {
+            if (missing.isNotEmpty()) add("does not bind " + missing.joinToString(", ") { "`$it`" })
+            if (unexpected.isNotEmpty()) add("binds " + unexpected.joinToString(", ") { "`$it`" } + ", which the operation does not declare")
+        }.joinToString("; ")
+        return TypeCheckError(
+            "Effect impl '$performer' operation '$op' destructures the wrong parameters: it $detail.\n" +
+                "The operation declares " + declared.sorted().joinToString(", ") { "`$it`" } + " (from effect '$effect'). " +
+                "Parameter names and types must match exactly.",
+            loc, code = ErrorCode.T0201_TYPE_MISMATCH,
+        )
+    }
+
+    /** A performer's operation writing a closed group of constructors that is not its declaration's, at the top or in a field. */
+    fun performerOpConstructors(performer: String, op: String, effect: String, mine: MezzeType, theirs: MezzeType, what: String, loc: Loc?): TypeCheckError? {
+        fun disagree(a: MezzeType, b: MezzeType): Pair<Set<String>, Set<String>>? {
+            if (a is MezzeType.VariantType && b is MezzeType.VariantType && a.rowVar == null && b.rowVar == null && a.constructors.keys != b.constructors.keys) {
+                return a.constructors.keys to b.constructors.keys
+            }
+            if (a is MezzeType.RecordType && b is MezzeType.RecordType) for ((n, x) in a.fields) disagree(x, b.fields[n] ?: continue)?.let { return it }
+            return null
+        }
+        val (has, declares) = disagree(mine, theirs) ?: return null
+        return TypeCheckError(
+            "Effect impl '$performer' operation '$op' declares a $what with a different constructor set than the operation: " +
+                "impl has " + has.sorted().joinToString(", ") { "`$it`" } + ", the operation declares " +
+                declares.sorted().joinToString(", ") { "`$it`" } + " (from effect '$effect').\n" +
+                "An operation's data types must match exactly — a caller only ever sees the operation's declaration.",
+            loc, code = ErrorCode.T0201_TYPE_MISMATCH,
+        )
+    }
+
+    /** A performer's operation writing a parameter or result type that is not its declaration's. */
+    fun performerOpSignature(performer: String, op: String, effect: String, expected: String, written: String, result: Boolean, loc: Loc?): TypeCheckError =
+        if (result) TypeCheckError(
+            "Effect impl '$performer' operation '$op' has wrong return type: expected $expected (from effect '$effect'), but impl declares $written.",
+            loc, code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+            hints = listOf(com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY),
+        ) else TypeCheckError(
+            "Effect impl '$performer' operation '$op' has wrong parameter type: expected $expected (from effect '$effect'), " +
+                "but impl declares $written. Parameter names and types must match exactly.",
+            loc, code = ErrorCode.T0201_TYPE_MISMATCH,
+        )
+
+    /** A performer's operation whose written row names the effect the performer handles. */
+    fun performerRequiresOwnEffect(performer: String, op: String, effect: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Effect impl '$performer' operation '$op' cannot require the same effect '$effect' it is implementing. " +
+            "The impl should handle the effect, not propagate it. " +
+            "Either remove '$effect' from the effect annotation or transform it to a different effect.",
+        loc, code = ErrorCode.V0504_HERMETIC_EFFECT_CONFLICT,
+    )
+
+    /** An operation [access] names that its effect or ability does not declare. */
+    fun operationNotFound(access: ParsedMemberAccess, what: String, owner: String, plural: String, available: Collection<String>): TypeCheckError {
+        val suggestion = com.mezze.language.typechecker.util.StringDistance.findSimilar(access.member, available.toList(), 3, maxResults = 1).firstOrNull()
+        val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
+        return TypeCheckError(
+            message = "$what '${access.member}' not found in $owner.$didYouMean Available $plural: ${available.joinToString(", ")}",
+            loc = access.loc, errorType = ErrorType.MISSING_FIELD, code = ErrorCode.T0206_METHOD_NOT_FOUND,
+            fixHints = suggestion?.let { listOf(FixHint.Rename(access.loc, listOf(it))) }.orEmpty(),
+        )
+    }
+
+    /** A handler whose `perform` wraps another `perform` that takes the same effect, with nothing between the two. */
+    fun handlerBackToBack(outer: String, inner: String, effect: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        message = "Handler '$outer' handles '$effect', but the `perform` it wraps installs '$inner' for the same effect with nothing in between — " +
+            "the inner one takes every operation, so '$outer' can never fire.",
+        loc = loc, errorType = ErrorType.CONSTRAINT_VIOLATION, code = ErrorCode.V0507_HANDLER_DUPLICATE,
+        hints = listOf(
+            "keep whichever of '$outer' / '$inner' you meant, and delete the other.",
+            "to let both matter, put the code they each handle between them: `perform $outer in do … perform $inner in …`.",
+        ),
+    )
+
+    /** A performer that declares parameters, installed with none. */
+    fun performerNeedsParams(performer: String, fields: Collection<String>, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Performer '$performer' needs " + fields.sorted().joinToString(", ") { "'$it'" } + ", but this `perform` supplies none.\n" +
+            "Give them at the handler: `perform $performer { ${fields.sorted().joinToString(", ") { "$it = …" }} } in …`",
+        loc, code = ErrorCode.T0201_TYPE_MISMATCH,
+    )
+
+    /** An impl of an ability nothing in scope declares. */
+    fun abilityNotDefined(name: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "Ability '$name' is not defined or not imported. Did you forget to import it with 'use'?", loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+    )
+
+    /**
+     * An impl operation's body against the row its ability declares for it: [declared] null for one declared pure,
+     * [open] for a row written `<E, ...>` — then [names] are the effects it must perform and does not, else those it
+     * performs beyond what is declared.
+     */
+    fun implOpEffects(op: String, ability: String, declared: Set<String>?, open: Boolean, names: Set<String>, loc: Loc?): TypeCheckError = TypeCheckError(
+        when {
+            declared == null -> "Operation '$op' in ability '$ability' is declared pure (no effect annotation), " +
+                "but the impl body uses effects: ${names.sorted().joinToString(", ")}. " +
+                "Either remove the effectful calls from the impl body, or add an effect annotation to the ability operation."
+            open -> "Operation '$op' in ability '$ability' declares effects <${declared.sorted().joinToString(", ")}, ...>, " +
+                "but the impl body is missing: ${names.sorted().joinToString(", ")}. The impl must at least use the declared effects."
+            else -> "Operation '$op' in ability '$ability' declares effects <${declared.sorted().joinToString(", ")}>, " +
+                "but the impl body also uses: ${names.sorted().joinToString(", ")}. " +
+                "Either add the extra effects to the ability operation's annotation, or handle them within the impl body."
+        },
+        loc, code = ErrorCode.V0421_IMPL_EFFECT_MISMATCH,
+    )
+
+    /** A written impl of an ability the compiler derives for [receiver]; [itself] false for a `Hash` beside a derived `Eq`. */
+    fun implOfDerived(ability: String, receiver: String, itself: Boolean, loc: Loc?): TypeCheckError = TypeCheckError(
+        if (itself) "Duplicate ability impl: `$ability` is derived by the compiler for `$receiver`, so it is " +
+            "already implemented — a hand-written impl is a second instance for the same type."
+        else "`Hash` cannot be hand-written for `$receiver`: its `Eq` is the compiler-derived structural one, and a custom hash paired " +
+            "with a structural equality breaks the invariant every hash container relies on — two values that compare equal would " +
+            "hash apart and both be kept. Write `Eq` and `Hash` together, or neither.",
+        loc, code = ErrorCode.V0407_OVERLAPPING_INSTANCE,
+    )
+
+    /** A written `Eq` for a type with no written `Hash` beside it. */
+    fun eqWithoutHash(shown: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "`$shown` writes its own `Eq` but not a `Hash`. They are one decision: a hash container buckets by `hash` and compares by `eq`, " +
+            "so a custom equality left with the derived structural hash means two values that ARE equal hash apart, never meet, " +
+            "and are both kept. Add an `impl Hash for $shown` whose `hash` agrees with this `Eq`.",
+        loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+    )
 }

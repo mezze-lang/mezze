@@ -12,6 +12,7 @@ import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.printing.ErrorMessageBuilder
 import com.mezze.language.typechecker.printing.MismatchStep
 import com.mezze.language.typechecker.printing.MismatchText
+import com.mezze.language.typechecker.printing.Mismatch
 import com.mezze.language.typechecker.printing.SolveFault
 import com.mezze.language.typechecker.printing.AbilityFaults
 import com.mezze.language.typechecker.printing.abilityImplsFor
@@ -246,7 +247,8 @@ internal class Diagnosis(private val c: Checker) {
         val right = shown(site.right ?: if (site.flip) a else b)
         // What about the two types differs: the place the unifier found them to differ, as the types are written out.
         val failure = MismatchText.of(left, right, site.prefix + x.path, x.kind, c.registry, then?.first ?: left, then?.second ?: right)
-        if (failure == null) { unworded("types that differ (${x.kind}) where the current core's wording finds none, at ${site.loc?.startLine}:${site.loc?.startCol} (${site.context})"); return }
+            // No place the two are written to differ at: the two as they are, one asked for and one given.
+            ?: Mismatch(MismatchText.expectedButGot(right, left), left, right)
         val message = ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
         val fault = classifyFault(SolveFault(message, site.loc, failure.code, left = left, right = right, errorContext = site.errorContext))
         // The current core solves an operation's body alone and reports its first fault as the operation's.
@@ -607,14 +609,31 @@ internal class Diagnosis(private val c: Checker) {
         ))
     }
 
+    /** A fault whose raise site gives no wording of its own: the two types that did not meet, or what the raise site said. */
+    private fun plain(x: TypeError, decl: ParsedDecl?): com.mezze.language.typechecker.TypeCheckError {
+        val at = (x.node as? ParsedExpr)?.loc ?: (x.node as? ParsedPattern)?.loc ?: (x.node as? Loc) ?: current?.loc ?: decl?.loc
+        val l = x.left?.let(::shown)
+        val r = x.right?.let(::shown)
+        val m = if (l != null && r != null) MismatchText.of(l, r, x.path, x.kind, c.registry) ?: Mismatch(MismatchText.expectedButGot(r, l), l, r) else null
+        return com.mezze.language.typechecker.TypeCheckError(m?.message ?: (x.message ?: x.kind).replaceFirstChar { it.uppercase() }, at, code = m?.code ?: ErrorCode.T0201_TYPE_MISMATCH)
+    }
+
+    /** [fault] met in an impl's or a performer's operation, worded as that operation's. */
+    private fun inOperation(fault: com.mezze.language.typechecker.TypeCheckError): com.mezze.language.typechecker.TypeCheckError? {
+        if (inLets) return null
+        val o = op
+        if (impl != null && o != null) return com.mezze.language.typechecker.printing.Faults.inAbilityOperation(ability, o.name, fault.message, o.loc)
+        val p = performerOp ?: return null
+        return com.mezze.language.typechecker.printing.Faults.inPerformerOperation(performerName, p.name, fault.message, fault.loc ?: p.implementation.loc, fault.code, fault.hints)
+    }
+
     /** A fault that ended a declaration's typing: worded by its raise site, where that knows how. */
     private fun raised(x: TypeError, decl: ParsedDecl?) {
         fixed(x)?.let { thrown(it, decl); return }
         skolem(x)?.let { thrown(it, decl); return }
-        val worded = x.worded
-        if (worded == null || !inLets) { unworded("${x.kind} at ${(x.node as? ParsedExpr)?.loc?.let { "${it.startLine}:${it.startCol}" }}"); return }
-        thrown(worded(), decl)
-        family(x.kind)
+        val fault = x.worded?.invoke() ?: plain(x, decl)
+        thrown(inOperation(fault) ?: fault, decl)
+        families += x.kind
     }
 }
 

@@ -143,35 +143,35 @@ class MethodOnExtractedReceiverTest {
         assertNotNull(e, "function receiver via variant payload must be rejected")
     }
 
-    // ── a method on a receiver nothing in the function determines is resolved at the call ──
+    // ── an inherent method on a receiver nothing in the function determines is a field of it ──
     //
-    // `.to_str {}` on a receiver whose type the function does not know asks for "something
-    // with a `to_str`", and the call says what: an Int has `to_str`, so the call is typed
-    // with Int's — whether the receiver is a parameter, a field of one, or bound by a
-    // pattern, and whether the call is the module's expression or under a `let`. No
-    // annotation is needed. A value with no such method (a function) is still refused,
-    // above. This is the new core's rule; the current core refused the Int under `let`
-    // and accepted it as the module's expression.
+    // `.to_str {}` is an inherent method, declared per type: nothing can abstract over it. On a
+    // receiver whose type the function does not know it asks for "a record with a `to_str`
+    // field", and that is the function's type. An Int is no such record, so passing one is a
+    // type error at the call — whether the receiver is a parameter, a field of one, or bound by
+    // a pattern, and whether the call is the module's expression or under a `let`. `to_dbg` is
+    // the ability (`Inspect`, derived for every type): that one abstracts.
 
     private fun underNew(src: String): String? = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { err(src) }
 
-    @Test fun `an Int is accepted for a to_str receiver that is a parameter or a field of one`() {
-        assertNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "Int has to_str: resolved at the call")
-        assertNull(underNew("""
+    @Test fun `an Int is refused for a to_str receiver that is a parameter or a field of one`() {
+        assertNotNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "an Int is not a record with a to_str field")
+        assertNotNull(underNew("""
             let x = { r } -> r.n.to_str {}
             let ok = x { r = { n = 400 } }
         """), "the same through a field")
+        assertNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = { to_str = {} -> \"rec\" } }"), "a record with the field is what was asked for")
     }
 
-    @Test fun `an Int payload is accepted for a pattern-bound to_str receiver, under let and as the module's expression`() {
+    @Test fun `an Int payload is refused for a pattern-bound to_str receiver, under let and as the module's expression`() {
         val show = """
             let show = { qty } -> match qty is
               Grams { n } -> n.to_str {}
               other -> "u"
         """.trimIndent()
-        assertNull(underNew(show + "\nlet ok = show { qty = Grams { n = 400 } }"), "under a let")
-        assertNull(underNew(show + "\nshow { qty = Grams { n = 400 } }"), "as the module's expression")
-        assertNull(underNew("""
+        assertNotNull(underNew(show + "\nlet ok = show { qty = Grams { n = 400 } }"), "under a let")
+        assertNotNull(underNew(show + "\nshow { qty = Grams { n = 400 } }"), "as the module's expression: the same rule")
+        assertNotNull(underNew("""
             let x = { r } -> do
               let { n } = r
               n.to_str {}
@@ -179,11 +179,16 @@ class MethodOnExtractedReceiverTest {
         """), "let-destructured")
     }
 
-    @Test fun `a method the passed type does not have is refused at the call`() {
-        assertNotNull(underNew("let x = { y } -> y.to_upper {}\nlet r = x { y = 5 }"), "Int has no to_upper")
-        // A method other than the derived `to_str`/`to_dbg` is still refused at the call even where the passed type has
-        // it: the compiled call cannot find it on the value (#216). Lifting this needs the call compiled per caller.
-        assertNotNull(underNew("let x = { y } -> y.abs {}\nlet r = x { y = 5 }"), "abs is not found on the value at runtime")
+    @Test fun `any other inherent method is a field of the receiver too`() {
+        assertNotNull(underNew("let x = { y } -> y.to_upper {}\nlet r = x { y = 5 }"), "Int is no record with to_upper")
+        assertNotNull(underNew("let x = { y } -> y.abs {}\nlet r = x { y = 0 - 5 }"), "nor one with abs, though Int has an inherent abs")
+    }
+
+    @Test fun `to_dbg on a receiver nothing determines is the Inspect ability, for every type`() {
+        val t = underNew("let show = { x } -> x.to_dbg {}\nlet a = show { x = 5 }\nlet b = show { x = \"hi\" }\nlet c = show { x = { p = 1 } }")
+        assertNull(t, "Inspect is derived for every type")
+        val ty = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { typeOf("show", "let show = { x } -> x.to_dbg {}") }
+        assertTrue(ty!!.contains("Inspect"), "an ordinary ability constraint; got: $ty")
     }
 
     // ── the explicit int::to_str form is how you stringify a concrete Int ─────

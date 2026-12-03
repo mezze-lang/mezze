@@ -51,10 +51,7 @@ class DMethod(
 /** `Ability.op { args }` of an operation that takes no receiver: [chooses] is the ability's own parameter, which picks the impl. */
 class DStatic(val ability: AbilityDef, val op: String, val opLoc: Loc, val arg: D, val fnType: MezzeType, val chooses: MezzeType, loc: Loc, ty: MezzeType) : D(loc, ty)
 
-class DField(val recv: D, val member: String, loc: Loc, ty: MezzeType) : D(loc, ty) {
-    /** The callee of a method call on a receiver nothing in its function determines: which method runs is the value's to say. */
-    var method = false
-}
+class DField(val recv: D, val member: String, loc: Loc, ty: MezzeType) : D(loc, ty)
 
 sealed class DEntry(val loc: Loc)
 class DFieldEntry(val name: String, val value: D, val shorthand: Boolean, loc: Loc) : DEntry(loc)

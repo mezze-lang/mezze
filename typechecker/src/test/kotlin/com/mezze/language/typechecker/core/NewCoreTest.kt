@@ -1462,13 +1462,12 @@ class NewCoreTest {
     }
 
     @Test
-    fun `a method on a name nothing determines reads a field of it`() {
-        // The receiver is a value of any type to what runs the call, which finds the method on the value: the tree says so,
-        // where the current core's has the record the call grew.
-        val code = "let show = { p, q } -> \"v = \$(p.to_str {})\"\nlet raw = { p } -> p.to_str {}\n"
-        assertNull(fallback(code))
-        assertEquals("{ p: { to_str: {} -> 'a } } -> 'a", printed(code, "raw"))
-    }
+    fun `a method on a name nothing determines reads a field of it`() = same(
+        """
+        let show = { p, q } -> "v = $(p.to_str {})"
+        let raw = { p } -> p.to_str {}
+        """
+    )
 
     @Test
     fun `a method only one impl could be for, on a receiver nothing determines, is refused`() {
