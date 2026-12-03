@@ -1,6 +1,5 @@
 package com.mezze.language.typechecker.solving
 
-import com.mezze.language.typechecker.types.compose
 import com.mezze.language.ast.PrimitiveTypes
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeVar
@@ -103,30 +102,6 @@ class SubstitutionPropertyTest {
             rowVar = null
         )
         assertEquals(expected, result)
-    }
-
-    @Test
-    fun `compose right identity`() {
-        val tv = freshVar()
-        val sub = Substitution.single(tv, MezzeType.IntType)
-        val composed = sub.compose(Substitution.empty)
-
-        for (seed in 0..10) {
-            val type = randomType(2, seed)
-            assertEquals(sub.apply(type), composed.apply(type))
-        }
-    }
-
-    @Test
-    fun `compose left identity`() {
-        val tv = freshVar()
-        val sub = Substitution.single(tv, MezzeType.IntType)
-        val composed = Substitution.empty.compose(sub)
-
-        for (seed in 0..10) {
-            val type = randomType(2, seed)
-            assertEquals(sub.apply(type), composed.apply(type))
-        }
     }
 
     @Test

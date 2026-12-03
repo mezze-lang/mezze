@@ -158,7 +158,7 @@ class MutationEffectTest {
 
             let test = {} -> perform DebugLocalMut in Mut.mutate {}
         """.trimIndent()
-        val e = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) {
+        val e = run {
             org.junit.jupiter.api.Assertions.assertThrows(TypeCheckError::class.java) { typeChecker.typeCheck(parser.parseParsedModule(source, "test.mz"), Paths.get(".")) }
         }
         org.junit.jupiter.api.Assertions.assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)

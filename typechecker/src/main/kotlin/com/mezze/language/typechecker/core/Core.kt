@@ -136,13 +136,13 @@ object CoreRun {
     }
 }
 
-/** How many unifications and node visits inference took over the modules checked on this thread: what a scaling test reads. */
+/** How many unifications and node visits inference took over the module last checked on this thread: what a scaling test reads. */
 object CoreSteps {
     private val taken = ThreadLocal<LongArray?>()
 
-    internal fun counted(steps: Long) { taken.get()?.let { it[0] += steps } }
+    internal fun counted(steps: Long) { taken.get()?.let { it[0] = steps } }
 
-    /** [body] run, and the steps inference took meanwhile on this thread. */
+    /** [body] run, and the steps inference took over the last module it checked on this thread — the one [body] asked about, its imports coming first. */
     fun <T> counting(body: () -> T): Pair<T, Long> {
         val before = taken.get()
         val mine = LongArray(1)

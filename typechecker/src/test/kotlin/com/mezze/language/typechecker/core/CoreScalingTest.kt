@@ -18,25 +18,14 @@ import kotlin.test.assertTrue
  * doubles with each step, misses these bounds many times over.
  */
 class CoreScalingTest {
-    private fun check(mode: CoreSwitch.Mode, code: String): CoreSwitch.Outcome {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(mode, { seen += it }) {
-            TypeChecker().typeCheck(MezzeParser().parseParsedModule(code, "test.mz"), Paths.get("."))
-        }
-        return seen.last()
-    }
+    /** The steps inference takes over [code]. */
+    private fun steps(code: String): Long =
+        CoreSteps.counting { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code, "test.mz"), Paths.get(".")) }.second
 
-    /** The new core's steps over [code], which it must handle itself. */
-    private fun steps(code: String): Long {
-        val own = check(CoreSwitch.Mode.NEW, code)
-        assertNull(own.fallback, "the new core handles the module")
-        return own.steps
-    }
-
-    /** The best of three timings of the new core over [code], in nanoseconds. */
+    /** The best of three timings of a check of [code], in nanoseconds. */
     private fun time(code: String): Long = (1..3).minOf {
         val t0 = System.nanoTime()
-        assertNull(check(CoreSwitch.Mode.NEW, code).fallback, "the new core handles the module")
+        TypeChecker().typeCheck(MezzeParser().parseParsedModule(code, "test.mz"), Paths.get("."))
         System.nanoTime() - t0
     }
 

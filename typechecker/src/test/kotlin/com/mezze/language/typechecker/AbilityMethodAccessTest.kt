@@ -2,7 +2,6 @@ package com.mezze.language.typechecker
 
 import java.nio.file.Paths
 import com.mezze.language.parser.MezzeParser
-import com.mezze.language.typechecker.core.CoreSwitch
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -28,7 +27,7 @@ class AbilityMethodAccessTest {
         parser = MezzeParser()
     }
 
-    private fun parseAndTypeCheck(code: String) = CoreSwitch.watching(CoreSwitch.Mode.NEW, {}) {
+    private fun parseAndTypeCheck(code: String) = run {
         TypeChecker().typeCheck(parser.parseParsedModule(code, "test.mz"), Paths.get("."))
     }
 

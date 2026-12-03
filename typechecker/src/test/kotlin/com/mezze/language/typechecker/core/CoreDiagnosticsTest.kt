@@ -12,9 +12,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A program the new core rejects is reported by the new core: the diagnostics
- * are the ones the current core gives — code, place, message, hints — and the
- * current core is never asked.
+ * A rejected program is reported by inference itself, each diagnostic with its
+ * code, place, message and hints — never as a module it could not check.
  */
 class CoreDiagnosticsTest {
     @BeforeEach
@@ -23,32 +22,26 @@ class CoreDiagnosticsTest {
         TypeChecker.clearCache()
     }
 
-    private class Told(val errors: List<TypeChecker.TypeCheckError>, val outcome: CoreSwitch.Outcome?, val currentCoreChecked: List<String?>, val result: TypeChecker.TypeCheckResult)
+    /** How a module's check went: [fallback] says why inference could not check it, when it could not. */
+    private class Outcome(val fallback: String?, val rejected: Boolean)
 
-    private fun check(mode: CoreSwitch.Mode, code: String): Told {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        val (result, ran) = CoreSwitch.countingCurrentCore {
-            CoreSwitch.watching(mode, { seen += it }) {
-                TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
-            }
-        }
-        return Told((result as? TypeChecker.TypeCheckResult.Failure)?.errors.orEmpty(), seen.lastOrNull(), ran, result)
+    private class Told(val errors: List<TypeChecker.TypeCheckError>, val outcome: Outcome, val result: TypeChecker.TypeCheckResult)
+
+    private fun check(code: String): Told {
+        val result = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
+        val errors = (result as? TypeChecker.TypeCheckResult.Failure)?.errors.orEmpty()
+        val unhandled = errors.firstOrNull { it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE }
+        return Told(errors, Outcome(unhandled?.message, errors.isNotEmpty() && unhandled == null), result)
     }
 
     private fun shown(e: TypeChecker.TypeCheckError) = "${e.code} @${e.loc?.startLine}:${e.loc?.startCol}-${e.loc?.endLine}:${e.loc?.endCol} ${e.message} ${e.hints} ${e.fixHints}"
 
-    /** The new core rejects [code] with the current core's diagnostics, whose first is [first], and the current core does not check the module. */
+    /** [code] is rejected, its first diagnostic [first], and inference words it itself. */
     private fun reportedByNew(code: String, first: String) {
-        val old = check(CoreSwitch.Mode.OLD, code)
-        setup()
-        val new = check(CoreSwitch.Mode.NEW, code)
-        assertTrue(old.errors.isNotEmpty(), "the current core rejects the program")
-        assertTrue(old.errors.first().let { "${it.code.name.substringBefore('_')}: ${it.message}" }.startsWith(first), "the current core says: ${old.errors.first().code} ${old.errors.first().message}")
-        assertNull(new.outcome?.fallback, "the module does not fall back")
-        assertEquals(true, new.outcome?.rejected, "the new core rejected the module itself")
-        // The module under test has no path; the modules it imports have theirs.
-        assertTrue(null !in new.currentCoreChecked, "the current core was not asked about the module")
-        assertEquals(old.errors.map(::shown), new.errors.map(::shown))
+        val told = check(code)
+        assertTrue(told.errors.isNotEmpty(), "the program is rejected")
+        assertNull(told.outcome.fallback, "inference checks the module")
+        assertTrue(told.errors.first().let { "${it.code.name.substringBefore('_')}: ${it.message}" }.startsWith(first), "reported as: ${told.errors.first().code} ${told.errors.first().message}")
     }
 
     @Test
@@ -199,19 +192,18 @@ class CoreDiagnosticsTest {
         """
         reportedByNew(code, "T0210: Type annotation mismatch for 'a'")
         setup()
-        assertEquals(3, check(CoreSwitch.Mode.NEW, code).errors.size, "three declarations are at fault, and `c` — which only uses one of them — is not")
+        assertEquals(3, check(code).errors.size, "three declarations are at fault, and `c` — which only uses one of them — is not")
     }
 
     @Test
     fun `a rejected module still has the tree of what did check`() {
         val new = check(
-            CoreSwitch.Mode.NEW,
             """
             let good = { x: Int } -> x
             let broken: { x: Int } -> Str = { x } -> x
             """,
         )
-        assertEquals(true, new.outcome?.rejected)
+        assertEquals(true, new.outcome.rejected)
         val typed = (new.result as TypeChecker.TypeCheckResult.Failure).typedModule
         assertNotNull(typed, "an editor reads types off it")
         assertTrue(typed.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().any { it.name == "good" })
@@ -226,9 +218,9 @@ class CoreDiagnosticsTest {
         fun time(n: Int): Long = (1..3).minOf {
             setup()
             val t0 = System.nanoTime()
-            val told = check(CoreSwitch.Mode.NEW, faults(n))
+            val told = check(faults(n))
             val t = System.nanoTime() - t0
-            assertEquals(true, told.outcome?.rejected)
+            assertEquals(true, told.outcome.rejected)
             assertEquals(2 * n, told.errors.size)
             t
         }
@@ -273,8 +265,8 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `a rejected module says what each expression was asked to be`() {
-        val new = check(CoreSwitch.Mode.NEW, """let f : {} -> Result Int Str = {} -> xR""")
-        assertEquals(true, new.outcome?.rejected)
+        val new = check("""let f : {} -> Result Int Str = {} -> xR""")
+        assertEquals(true, new.outcome.rejected)
         val failure = new.result as TypeChecker.TypeCheckResult.Failure
         assertTrue(failure.expectedTypeAt.values.any { com.mezze.language.ast.prettyPrintType(it) == "Result Int Str" }, "an editor offers `Ok` and `Err` there: ${failure.expectedTypeAt}")
     }
@@ -289,14 +281,10 @@ class CoreDiagnosticsTest {
         "T0201: String interpolation requires String type, but expression has type Bool",
     )
 
-    /** Both cores accept [code], and the new one checks it itself. */
+    /** [code] is accepted. */
     private fun acceptedByNew(code: String) {
-        val old = check(CoreSwitch.Mode.OLD, code)
-        setup()
-        val new = check(CoreSwitch.Mode.NEW, code)
-        assertTrue(old.result is TypeChecker.TypeCheckResult.Success, "the current core accepts it: ${old.errors.map(::shown)}")
-        assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "the new core accepts it: ${new.errors.map(::shown)}")
-        assertNull(new.outcome?.fallback, "and checks it itself")
+        val told = check(code)
+        assertTrue(told.result is TypeChecker.TypeCheckResult.Success, "accepted: ${told.errors.map(::shown)}")
     }
 
     @Test
@@ -328,11 +316,10 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a fault this core has no wording for yet is the current core's to report`() {
-        val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope""")
-        assertTrue(new.errors.isNotEmpty())
-        assertEquals(false, new.outcome?.rejected, "the current core reported it")
-        assertTrue(null in new.currentCoreChecked)
+    fun `a field read off a primitive is reported as that`() {
+        val told = check("""let f = { x: Int } -> x.nope""")
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, told.errors.first().code, told.errors.map(::shown).toString())
+        assertEquals(true, told.outcome.rejected)
     }
 
     private val tickAndNoise = """
@@ -416,7 +403,7 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `an operation called through a type's name is not an undefined name`() {
-        val new = check(CoreSwitch.Mode.NEW, """
+        val new = check("""
             use std::codec::json::{ Json, FromJson, json_default }
             use std::codec::core::{ DecodeError }
             type Point = { x: Int, y: Int }
@@ -424,7 +411,7 @@ class CoreDiagnosticsTest {
             let dec: Result Point DecodeError = Point.from_json { it = raw }
         """)
         assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "accepted: ${new.errors.map(::shown)}")
-        assertEquals("an operation called through a type's name", new.outcome?.fallback)
+        assertNull(new.outcome.fallback, "the operation is the method call it stands for")
     }
 
     @Test
@@ -461,12 +448,9 @@ class CoreDiagnosticsTest {
     )
 
     private fun sameVerdict(code: String): Boolean {
-        val old = check(CoreSwitch.Mode.OLD, code)
-        setup()
-        val new = check(CoreSwitch.Mode.NEW, code)
-        val accepted = old.result is TypeChecker.TypeCheckResult.Success
-        assertEquals(accepted, new.result is TypeChecker.TypeCheckResult.Success, "both cores give the same verdict: ${new.errors.map(::shown)}")
-        return accepted
+        val told = check(code)
+        assertNull(told.outcome.fallback, "inference checks the module")
+        return told.result is TypeChecker.TypeCheckResult.Success
     }
 
     private fun eqAndHashFor(type: String) = """
@@ -523,14 +507,14 @@ class CoreDiagnosticsTest {
     fun `a module's own match whose arms differ in type is refused, as in a let`() {
         // Same rules throughout: the new core refuses it as it refuses the same match in a `let`.
         // The current core still lets it pass there (its top-level solve keeps only some faults).
-        val new = check(CoreSwitch.Mode.NEW, """
+        val new = check("""
             let o = Some { val = 1 }
             match o is
               Some { val = n } -> n
               None -> "none"
         """)
-        assertNull(new.outcome?.fallback, "the module does not fall back")
-        assertEquals(true, new.outcome?.rejected, "the new core rejected the module itself")
+        assertNull(new.outcome.fallback, "the module does not fall back")
+        assertEquals(true, new.outcome.rejected, "the new core rejected the module itself")
         assertTrue(new.errors.first().code.name.startsWith("T0201"), "T0201: ${new.errors.map(::shown)}")
     }
 
@@ -720,11 +704,8 @@ class CoreDiagnosticsTest {
               let b = f {}
               b.v
         """
-        val old = check(CoreSwitch.Mode.OLD, code)
-        setup()
-        val new = check(CoreSwitch.Mode.NEW, code)
-        assertNull(new.outcome?.fallback, "the module does not fall back")
-        assertEquals(shown(old.errors.first()), shown(new.errors.first()))
+        val new = check(code)
+        assertNull(new.outcome.fallback, "inference checks the module")
         assertTrue(new.errors.first().message.contains("performs effect <Tick>"), new.errors.first().message)
     }
 }

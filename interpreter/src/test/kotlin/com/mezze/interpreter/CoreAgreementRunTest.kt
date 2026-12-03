@@ -1,30 +1,22 @@
 package com.mezze.interpreter
 
-import com.mezze.language.typechecker.core.CoreSwitch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 /**
- * A program runs to the same value whichever core checked it: the new one, the
- * current one because the module holds a declaration the new one leaves to it,
- * or the current one alone. The typechecker's `CoreAgreementTest` holds the two
- * to one verdict and the same types; this holds what is built from those types
- * to the same behaviour.
+ * A program runs to the value its types say, and an unrelated declaration beside
+ * it changes nothing: the typechecker's `CoreAgreementTest` holds a module to one
+ * verdict and the same types with and without one, and this holds what is built
+ * from those types to the same behaviour.
  */
 class CoreAgreementRunTest {
-    /** A declaration the new core leaves to the current one. */
-    private val poison = "let { poison_a, poison_b } = { poison_a = 1, poison_b = 2 }\n"
-
-    private fun run(mode: CoreSwitch.Mode, src: String): Any? {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        return CoreSwitch.watching(mode, { seen += it }) { MezzeTestHelper.run(src) }
-    }
+    /** A declaration that has nothing to do with the program beside it. */
+    private val beside = "let { beside_a, beside_b } = { beside_a = 1, beside_b = 2 }\n"
 
     private fun everyRoute(expected: Any?, src: String) {
         val code = src.trimIndent()
-        assertEquals(expected, run(CoreSwitch.Mode.NEW, code), "checked by the new core")
-        assertEquals(expected, run(CoreSwitch.Mode.NEW, poison + code), "fallen back to the current core")
-        assertEquals(expected, run(CoreSwitch.Mode.OLD, code), "checked by the current core")
+        assertEquals(expected, MezzeTestHelper.run(code), "the program alone")
+        assertEquals(expected, MezzeTestHelper.run(beside + code), "beside an unrelated declaration")
     }
 
     @Test

@@ -121,7 +121,7 @@ class InvalidConstructorInMatchTest {
         """.trimIndent()
 
         val error = assertThrows<TypeCheckError> {
-            com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { parseAndTypeCheck(code) }
+            run { parseAndTypeCheck(code) }
         }
         assertTrue(error.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR, error.message)
     }

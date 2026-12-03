@@ -119,7 +119,7 @@ class VariantPayloadCheckedAtCallSiteTest {
               Ok { val } -> val.to_upper {}
               Err { ... } -> "bad"
         """.trimIndent()
-        com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) {
+        run {
             assertNotNull(err(describe + "\ndescribe { r = Ok { val = 5 } }"), "Int has no to_upper")
             assertNotNull(err(describe + "\ndescribe { r = Ok { val = \"s\" } }"), "a Str is no record with a to_upper field: inherent methods do not abstract")
             assertNull(err(describe + "\ndescribe { r = Ok { val = { to_upper = {} -> \"S\" } } }"), "a record with the field is what was asked for")

@@ -12,24 +12,19 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A program is judged the same whichever core judges it. A module the new core
- * does not handle goes to the current one whole, so wherever the two differ a
- * program's verdict would turn on an unrelated declaration elsewhere in its
- * file. Each case here is checked three ways — by the new core, by the current
- * core because the module holds a declaration the new one leaves to it, and by
- * the current core alone — and must come out the same: accepted or refused, and
- * every binding at the same type.
+ * A program's verdict and types are its own: an unrelated declaration elsewhere
+ * in its file changes neither. Each case is checked alone and beside such a
+ * declaration, and must come out the same: accepted or refused, with the same
+ * code, and every binding at the same type.
  */
 class CoreAgreementTest {
-    private class Judged(val error: TypeCheckError?, val types: Map<String, String>, val tree: String, val fallback: String?, val rejected: Boolean = false) {
+    private class Judged(val error: TypeCheckError?, val types: Map<String, String>, val tree: String) {
         val accepted: Boolean get() = error == null
     }
 
-    /** A declaration that, under [CoreSwitch.fallingBackOn], leaves the module to the current core. */
-    private val poisonName = "poison_marker"
-    private val poison = "\nlet $poisonName = 0\n"
-    private val poisonReason = CoreSwitch.FORCED
-    private val poisonNames = setOf(poisonName)
+    /** A declaration that has nothing to do with the program beside it. */
+    private val besideName = "beside_marker"
+    private val beside = "\nlet $besideName = 0\n"
 
     /** [text] with each type variable and row named by where it first appears: two types equal up to renaming read the same. */
     private fun normal(text: String): String {
@@ -39,36 +34,24 @@ class CoreAgreementTest {
         }
     }
 
-    private fun judge(mode: CoreSwitch.Mode, code: String): Judged {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        val result = CoreSwitch.watching(mode, { seen += it }) {
-            CoreSwitch.fallingBackOn(poisonName) {
-                runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }
-            }
-        }
+    private fun judge(code: String): Judged {
+        val result = runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }
         val failure = result.exceptionOrNull()
         if (failure != null && failure !is TypeCheckError) throw failure
         val typed = result.getOrNull()?.typedModule
-        val types = typed?.decls.orEmpty().filterIsInstance<TypedLetDecl>().filter { it.name !in poisonNames && !it.name.startsWith("__") }
+        val types = typed?.decls.orEmpty().filterIsInstance<TypedLetDecl>().filter { it.name != besideName && !it.name.startsWith("__") }
             .associate { it.name to normal(TypeText.of(it.scheme.type)) }
-        return Judged(failure as TypeCheckError?, types, typed?.let { TreeDump.of(it) } ?: "", seen.lastOrNull()?.fallback, seen.lastOrNull()?.rejected == true)
+        return Judged(failure as TypeCheckError?, types, typed?.let { TreeDump.of(it) } ?: "")
     }
 
-    /** [code] judged by each route, which must agree; the new core's own judgement is handed back. */
+    /** [code] judged alone and beside an unrelated declaration, which must agree; its own judgement is handed back. */
     private fun agree(code: String): Judged {
-        val own = judge(CoreSwitch.Mode.NEW, code)
-        val fellBack = judge(CoreSwitch.Mode.NEW, code.trimIndent() + poison)
-        val current = judge(CoreSwitch.Mode.OLD, code)
-        // By the poison's own reason, or — where the program is at fault before the poison is reached — as a program the new core rejected and could not word.
-        assertTrue(fellBack.fallback == poisonReason || fellBack.fallback?.startsWith("a rejected program") == true, "the poisoned module is the current core's: ${fellBack.fallback}")
-        if (own.accepted) assertNull(own.fallback, "the new core judges the module itself")
-        // It reports the module itself, or — a fault it has no wording for yet — hands it back as one it rejected.
-        else assertTrue(own.rejected || own.fallback?.startsWith("a rejected program") == true, "the new core refuses the module itself: ${own.fallback}")
-        assertEquals(own.accepted, fellBack.accepted, "new core: ${own.error?.message}; fallen back: ${fellBack.error?.message}")
-        assertEquals(own.accepted, current.accepted, "new core: ${own.error?.message}; current core: ${current.error?.message}")
-        assertEquals(own.types, fellBack.types, "the new core's types against the fallen-back module's")
-        assertEquals(own.types, current.types, "the new core's types against the current core's")
-        assertEquals(fellBack.error?.code, current.error?.code)
+        val own = judge(code)
+        val other = judge(code.trimIndent() + beside)
+        assertEquals(own.accepted, other.accepted, "alone: ${own.error?.message}; beside another declaration: ${other.error?.message}")
+        assertEquals(own.types, other.types, "the module's types against those beside another declaration")
+        assertEquals(own.error?.code, other.error?.code)
+        assertTrue(own.error?.code != com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE, "inference handles the module: ${own.error?.message}")
         return own
     }
 
@@ -131,11 +114,9 @@ class CoreAgreementTest {
         )
         assertTrue(j.accepted, "${j.error?.message}")
         assertEquals("({} -> Str)", j.types["main"])
-        for (route in listOf(CoreSwitch.Mode.NEW, CoreSwitch.Mode.OLD)) {
-            val call = judge(route, "let promote = { r } -> { ...r, port = 5 }\nlet main = {} -> (promote { r = { host = \"h\", port = 1 } }).host")
-                .tree.lines().first { it.trim().startsWith("Call ") }
-            assertTrue(call.contains("{host: Str, port: Int}") || call.contains("{port: Int, host: Str}"), "the call's type under $route: $call")
-        }
+        val call = judge("let promote = { r } -> { ...r, port = 5 }\nlet main = {} -> (promote { r = { host = \"h\", port = 1 } }).host")
+            .tree.lines().first { it.trim().startsWith("Call ") }
+        assertTrue(call.contains("{host: Str, port: Int}") || call.contains("{port: Int, host: Str}"), "the call's type: $call")
     }
 
     @Test
@@ -230,7 +211,6 @@ class CoreAgreementTest {
             """,
         )
         assertTrue(j.accepted, "${j.error?.message}")
-        assertNull(j.fallback, "the new core types it itself")
         assertTrue(j.types.getValue("is_valid").contains("height: Int |"), "the parameter's record is written open: ${j.types["is_valid"]}")
     }
 

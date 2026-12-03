@@ -8,8 +8,8 @@ import com.mezze.language.typedast.Hash
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.types.identityVerdict
 import com.mezze.language.typechecker.types.IdentityVerdict
-import com.mezze.language.typechecker.types.unify
-import com.mezze.language.typechecker.types.UnificationResult
+import com.mezze.language.typechecker.core.unify
+import com.mezze.language.typechecker.core.UnificationResult
 import com.mezze.language.typechecker.mono.typeMatchesTarget as monoTypeMatchesTarget
 import com.mezze.language.typechecker.mono.unify as monoUnify
 import org.junit.jupiter.api.Test

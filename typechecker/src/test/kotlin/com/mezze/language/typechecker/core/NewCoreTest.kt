@@ -22,18 +22,29 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The new inference core: what it is compared by, what it sends back to the
- * current core, and the two rules of its unifier that the current core's
- * substitution does not have — rigid variables and levels.
+ * The inference core: what it types and how, what it refuses, and the two rules
+ * of its unifier a substitution does not have — rigid variables and levels.
  */
 class NewCoreTest {
-    private fun outcomes(mode: CoreSwitch.Mode, code: String): List<CoreSwitch.Outcome> {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(mode, { seen += it }) {
-            // A rejected program throws; what the cores made of it is in [seen] either way.
-            runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }
-        }
-        return seen
+    /** How a module's check went: [fallback] says why inference could not check it, when it could not. */
+    private class Outcome(val fallback: String?, val rejected: Boolean, val error: com.mezze.language.typechecker.TypeCheckError?)
+
+    private val unhandled = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE
+
+    /** [body] run, and how the check it made went noted in [seen]. */
+    private fun <T> watched(seen: MutableList<Outcome>, body: () -> T): T {
+        val r = runCatching(body)
+        val error = r.exceptionOrNull() as? com.mezze.language.typechecker.TypeCheckError
+        seen += Outcome(error?.takeIf { it.code == unhandled }?.message, error != null && error.code != unhandled, error)
+        return r.getOrThrow()
+    }
+
+    /** [code] checked: one outcome, the module's own. */
+    private fun outcomes(code: String): List<Outcome> {
+        val e = runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }.exceptionOrNull()
+        if (e != null && e !is com.mezze.language.typechecker.TypeCheckError) throw e
+        val error = e as com.mezze.language.typechecker.TypeCheckError?
+        return listOf(Outcome(error?.takeIf { it.code == unhandled }?.message, error != null && error.code != unhandled, error))
     }
 
     private val shapes = """
@@ -60,31 +71,10 @@ class NewCoreTest {
     """
 
     @Test
-    fun `both cores build the same typed tree for the shapes the benchmark is made of`() {
-        val seen = outcomes(CoreSwitch.Mode.DIFF, shapes)
-        // The modules it imports are checked first when nothing has checked them yet; the program itself is the last.
-        assertTrue(seen.isNotEmpty(), "the module was checked")
-        assertNull(seen.last().fallback, "the new core handles every shape here")
-        assertEquals(emptyList(), seen.last().differences.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
-    }
-
-    @Test
-    fun `under the new core the module does not fall back`() {
-        val seen = outcomes(CoreSwitch.Mode.NEW, shapes)
-        // The modules it imports are checked first; the program itself is the last.
-        assertNull(seen.last().fallback)
-    }
-
-    @Test
-    fun `a construct the new core does not handle sends the module back with its reason`() {
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
-            CoreSwitch.fallingBackOn("unhandled") {
-                TypeChecker().typeCheck(MezzeParser().parseParsedModule("let unhandled = 1\nlet main = {} -> unhandled", "test.mz"), Paths.get("."))
-            }
-        }
-        // The modules it imports are checked first; the program itself is the last.
-        assertEquals(CoreSwitch.FORCED, seen.last().fallback)
+    fun `the shapes the benchmark is made of are checked`() {
+        val seen = outcomes(shapes)
+        assertNull(seen.last().fallback, "inference handles every shape here")
+        assertNull(seen.last().error, "and accepts them")
     }
 
     @Test
@@ -102,40 +92,13 @@ class NewCoreTest {
 
     @Test
     fun `a program the current core rejects is not accepted by the new one`() {
-        val seen = outcomes(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x + "a"""")
+        val seen = outcomes("""let f = { x: Int } -> x + "a"""")
         // An operator no impl is for: the new core words the rejection itself.
         assertTrue(seen.isNotEmpty() && (seen.last().rejected || seen.last().fallback != null), "a type error is not accepted")
     }
 
     private val loc = Loc("t.mz", 1, 1, 1, 2)
     private fun v(name: String, id: Int) = VarType(TypeVar(name, 0, id))
-
-    @Test
-    fun `trees equal up to a renaming of type variables are equal`() {
-        val d = TreeDiff()
-        d.expr(
-            TypedVar("f", BindingRef.Local(0, 0), FunctionType(RecordType(mapOf("x" to v("'a", 1))), v("'a", 1)), loc),
-            TypedVar("f", BindingRef.Local(0, 0), FunctionType(RecordType(mapOf("x" to v("'q", 9))), v("'q", 9)), loc),
-        )
-        assertEquals(0, d.total)
-    }
-
-    @Test
-    fun `a renaming that is not one to one is a difference`() {
-        val d = TreeDiff()
-        d.expr(
-            TypedVar("f", BindingRef.Local(0, 0), FunctionType(RecordType(mapOf("x" to v("'a", 1))), v("'b", 2)), loc),
-            TypedVar("f", BindingRef.Local(0, 0), FunctionType(RecordType(mapOf("x" to v("'q", 9))), v("'q", 9)), loc),
-        )
-        assertEquals(listOf("TypedVar.type"), d.found.map { it.kind })
-    }
-
-    @Test
-    fun `a different binding is a difference even when the types agree`() {
-        val d = TreeDiff()
-        d.expr(TypedVar("x", BindingRef.Local(0, 0), IntType, loc), TypedVar("x", BindingRef.Local(1, 0), IntType, loc))
-        assertEquals(listOf("binding"), d.found.map { it.kind })
-    }
 
     @Test
     fun `a variable the program wrote is rigid until its declaration is used from outside`() {
@@ -166,11 +129,11 @@ class NewCoreTest {
     }
 
     /** [code] goes through the new core and both cores build the same tree for it. */
+    /** [code] is checked by inference and accepted. */
     private fun same(code: String) {
-        val seen = outcomes(CoreSwitch.Mode.DIFF, code)
-        val own = seen.last()
-        assertNull(own.fallback, "the new core handles the module")
-        assertEquals(emptyList(), own.differences.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
+        val own = outcomes(code).last()
+        assertNull(own.fallback, "inference handles the module")
+        assertNull(own.error, "and accepts it: ${own.error?.message}")
     }
 
     @Test
@@ -325,9 +288,7 @@ class NewCoreTest {
 
     @Test
     fun `a variable an impl writes is rigid in its operations`() {
-        val seen = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val seen = outcomes("""
             type Box 'a = { v: 'a }
             ability Weight for 'a where {
               weight: { it: 'a } -> Int
@@ -343,14 +304,12 @@ class NewCoreTest {
 
     @Test
     fun `an effect a body performs is in its signature - a closed row refuses it, an open one takes it`() {
-        val seen = outcomes(
-            CoreSwitch.Mode.DIFF,
-            """
+        val seen = outcomes("""
             effect Tick where { tick: {} -> Int }
             let quiet: {} -> Int = {} -> Tick.tick {}
             """,
         )
-        assertTrue(seen.none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } }, "the new core accepted a missing effect")
+        assertTrue(seen.last().error != null, "the new core accepted a missing effect")
         // An effect the body performs itself that a written open row does not name is in its `...`: the function's type
         // says it performs it, so a pure caller is stopped. The current core dropped it (`loud: { f: {} -> Int } -> Int`)
         // and let `pure_caller` through.
@@ -366,16 +325,14 @@ class NewCoreTest {
     @Test
     fun `an ability asked at a type no impl is written for is answered by derivation, and not for a function`() {
         same("""let eq = { a: Int, b: Int } -> a == b""")
-        val seen = outcomes(CoreSwitch.Mode.NEW, """let bad = { f: { x: Int } -> Int, g: { x: Int } -> Int } -> f + g""")
+        val seen = outcomes("""let bad = { f: { x: Int } -> Int, g: { x: Int } -> Int } -> f + g""")
         assertNull(seen.last().fallback, "the new core decides the module")
         assertTrue(seen.last().rejected, "no impl is derived for a function")
     }
 
     @Test
     fun `an inherent operation that builds a variant or branches on a parameter is typed by the new core`() {
-        val seen = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val seen = outcomes("""
             type Money = { cents: Int }
             type Kind = | Small, Large |
             impl Money where {
@@ -400,11 +357,11 @@ class NewCoreTest {
         """,
     )
 
-    private fun fallback(code: String): String? = outcomes(CoreSwitch.Mode.NEW, code).last().fallback
+    private fun fallback(code: String): String? = outcomes(code).last().fallback
 
     @Test
     fun `the new core refuses a bare open row with nothing to carry from itself`() {
-        val last = outcomes(CoreSwitch.Mode.NEW, "pub let q: {} -> Bool <...> = {} -> True").last()
+        val last = outcomes("pub let q: {} -> Bool <...> = {} -> True").last()
         assertEquals(null, last.fallback, "the module is the new core's")
         assertTrue(last.rejected, "and it rejects it")
     }
@@ -412,7 +369,7 @@ class NewCoreTest {
     @Test
     fun `an impl reaching a module along two imports is one impl`() {
         // `Arbitrary` imported here and by `std::effects::exception`: the generated `impl Arbitrary for Bool` arrives twice.
-        val seen = outcomes(CoreSwitch.Mode.NEW, """
+        val seen = outcomes("""
             use std::abilities::arbitrary::{ Arbitrary }
             use std::effects::exception::{ Exception }
             pub type Coin = | Heads, Tails { lucky: Bool } |
@@ -423,9 +380,9 @@ class NewCoreTest {
 
     @Test
     fun `a native no declaration gives a type is refused, and a typed wrapper's is not`() {
-        fun outcome(code: String): Pair<String?, CoreSwitch.Outcome> {
-            val seen = ArrayList<CoreSwitch.Outcome>()
-            val message = CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+        fun outcome(code: String): Pair<String?, Outcome> {
+            val seen = ArrayList<Outcome>()
+            val message = watched(seen) {
                 runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."), modulePath = "std::probe") ; null }
                     .getOrElse { (it as? com.mezze.language.typechecker.TypeCheckError)?.code?.name ?: it.toString() }
             }
@@ -487,7 +444,7 @@ class NewCoreTest {
     @Test
     fun `an inherent method of other types only, called on a known receiver, is refused by the new core`() {
         for (code in listOf("let x0 = [1, 2]\nlet x1 = x0.to_str {}", "let x0 = { a = 1, b = 2 }\nlet x1 = x0.to_str {}")) {
-            val last = outcomes(CoreSwitch.Mode.NEW, code).last()
+            val last = outcomes(code).last()
             assertNull(last.fallback, "the module is the new core's: $code")
             assertTrue(last.rejected, "and it refuses it: $code")
         }
@@ -571,9 +528,7 @@ class NewCoreTest {
             """,
         )
         // A variable an enclosing function wrote is not the local function's to generalise.
-        val seen = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val seen = outcomes("""
             let f = { k: 'a } -> do
               let mk = { z: 'b } -> do
                 let r: 'a = k
@@ -638,9 +593,7 @@ class NewCoreTest {
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }")?.code)
         // A field the record turns out not to have: the new core's own rejection.
         assertTrue(
-            outcomes(
-                CoreSwitch.Mode.NEW,
-                """
+            outcomes("""
                 let bump = { r } -> { ...r, v = r.v + 1 }
                 let top = {} -> bump { r = { w = 1 } }
                 """,
@@ -722,9 +675,7 @@ class NewCoreTest {
 
     @Test
     fun `a match with no case for anything else takes the constructors its cases name and no others`() {
-        val last = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val last = outcomes("""
             let color_value = {c} -> match c is
               Red -> 1
               Blue -> 2
@@ -741,7 +692,7 @@ class NewCoreTest {
             "pub let u = {} -> do\n  let v = Red\n  match v is\n    Red -> 1\n    Pink -> 2",
             "pub let v = Some { val = Red }\npub let u = {} -> match v is\n  Some { val = Red } -> 1\n  Some { val = Pink } -> 2\n  None -> 3",
         )) {
-            val last = outcomes(CoreSwitch.Mode.NEW, code).last()
+            val last = outcomes(code).last()
             assertTrue(last.rejected || last.fallback != null, "the new core does not accept the case for `Pink`: $code")
         }
     }
@@ -755,12 +706,12 @@ class NewCoreTest {
             impl Metric for StatsD where { count = { name } -> {} }
             let logOnly = {} -> Log.info { msg = "hi" }
         """.trimIndent()
-        val pure = outcomes(CoreSwitch.Mode.NEW, "$effects\npub let main = {} -> perform StatsD in 1 + 2").last()
+        val pure = outcomes("$effects\npub let main = {} -> perform StatsD in 1 + 2").last()
         assertNull(pure.fallback, "the module is the new core's")
         assertTrue(pure.rejected, "a handler over a body that performs nothing is V0510")
         var warnings: List<String> = emptyList()
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+        val seen = ArrayList<Outcome>()
+        watched(seen) {
             warnings = TypeChecker().typeCheck(MezzeParser().parseParsedModule("$effects\npub let main = {} -> perform ConsoleLog, StatsD in logOnly {}", "test.mz"), Paths.get("."))
                 .warnings.filter { it.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER }.map { it.message }
         }
@@ -780,9 +731,7 @@ class NewCoreTest {
             }
             """,
         )
-        val last = outcomes(
-            CoreSwitch.Mode.NEW,
-            """
+        val last = outcomes("""
             pub newtype UserId = Str
             pub let take = { u: UserId } -> 42
             pub let f = {} -> take { u = "just a string" }
@@ -832,9 +781,7 @@ class NewCoreTest {
 
     @Test
     fun `an impl operation that performs what its ability does not declare is the program's fault`() {
-        val seen = outcomes(
-            CoreSwitch.Mode.DIFF,
-            """
+        val seen = outcomes("""
             effect Tick where {
               tick: {} -> Int
             }
@@ -850,7 +797,7 @@ class NewCoreTest {
             """,
         )
         // Refused by both, nothing is handed over: an outcome is only seen when the new core lets it through.
-        assertTrue(seen.none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } }, "both cores refuse it")
+        assertTrue(seen.last().error != null, "both cores refuse it")
     }
 
     @Test
@@ -938,8 +885,8 @@ class NewCoreTest {
         """,
     )
 
-    /** [lib] and [app] in a directory of their own, checked under [mode]: whether `app` checks, and `lib`'s type for [name] as printed. */
-    private fun twoModules(mode: CoreSwitch.Mode, lib: String, app: String, name: String): Pair<Boolean, String?> {
+    /** [lib] and [app] in a directory of their own: whether `app` checks, and `lib`'s type for [name] as printed. */
+    private fun twoModules(lib: String, app: String, name: String): Pair<Boolean, String?> {
         val dir = java.nio.file.Files.createTempDirectory("core-two")
         try {
             val src = java.nio.file.Files.createDirectories(dir.resolve("src"))
@@ -949,44 +896,39 @@ class NewCoreTest {
             TypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearTypeCheckingStack()
-            return CoreSwitch.watching(mode, {}) { CoreSwitch.fallingBackOn("poison_marker") {
-                val printed = runCatching {
-                    TypeChecker().typeCheck(MezzeParser().parseParsedModule(lib.trimIndent(), "lib.mz"), dir).getVariableType(name)
-                }.getOrNull()?.let { com.mezze.language.ast.prettyPrintType(it) }
-                val accepted = runCatching {
-                    TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir).getVariableType("r") != null
-                }.getOrDefault(false)
-                accepted to printed
-            } }
+            val printed = runCatching {
+                TypeChecker().typeCheck(MezzeParser().parseParsedModule(lib.trimIndent(), "lib.mz"), dir).getVariableType(name)
+            }.getOrNull()?.let { com.mezze.language.ast.prettyPrintType(it) }
+            val accepted = runCatching {
+                TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir).getVariableType("r") != null
+            }.getOrDefault(false)
+            return accepted to printed
         } finally { dir.toFile().deleteRecursively() }
     }
 
     @Test
-    fun `a record pattern beside a case for anything else views part of its value, whichever core checked the module`() {
+    fun `a record pattern beside a case for anything else views part of its value, with or without another declaration beside it`() {
         val lib = """
             pub let is_valid = {rect} ->
               match rect is
                 {width, height} if width > 0 && height > 0 -> True
                 _ -> False
         """
-        // This copy of the module is sent back to the current core (`CoreSwitch.fallingBackOn`).
-        val poisoned = lib.trimIndent() + "\nlet poison_marker = 0\n"
+        val beside = lib.trimIndent() + "\nlet beside_marker = 0\n"
         val app = """
             use lib::{ is_valid }
             let r = {} -> is_valid { rect = { width = 10, height = 20, depth = 3 } }
         """
-        val old = twoModules(CoreSwitch.Mode.OLD, lib, app, "is_valid")
-        val new = twoModules(CoreSwitch.Mode.NEW, lib, app, "is_valid")
-        val back = twoModules(CoreSwitch.Mode.NEW, poisoned, app, "is_valid")
-        assertTrue(old.first, "the current core takes a record wider than the pattern")
-        assertEquals(old, new, "the new core's verdict and type are the current core's")
-        assertEquals(old, back, "and so are they when the module falls back")
-        assertTrue(old.second!!.contains("..."), "the parameter's record is written open: ${old.second}")
-        assertNull(outcomes(CoreSwitch.Mode.NEW, lib).last().fallback, "the module itself goes through the new core")
+        val alone = twoModules(lib, app, "is_valid")
+        val other = twoModules(beside, app, "is_valid")
+        assertTrue(alone.first, "a record wider than the pattern is taken")
+        assertEquals(alone, other, "an unrelated declaration changes neither the verdict nor the type")
+        assertTrue(alone.second!!.contains("..."), "the parameter's record is written open: ${alone.second}")
+        assertNull(outcomes(lib).last().fallback, "inference handles the module")
     }
 
     @Test
-    fun `an ability asked of a written variable nothing determines is left to the current core, which refuses it`() {
+    fun `an ability asked of a written variable nothing determines is refused`() {
         val code = """
             ability Blank for 'a where {
               blank: {} -> 'a
@@ -998,15 +940,15 @@ class NewCoreTest {
               let x: 'a = Blank.blank {}
               7
         """
-        assertEquals("an ability asked of a written variable no requirement covers", fallback(code))
-        assertTrue(outcomes(CoreSwitch.Mode.DIFF, code).none { o -> o.differences.any { it.kind.startsWith("accepts-what-old-rejects") } })
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(code)?.code)
+        assertTrue(outcomes(code).last().error != null)
     }
 
     /** [name]'s type as the new core gives it, printed; the module must not fall back. */
     private fun printed(code: String, name: String): String {
         var type: String? = null
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+        val seen = ArrayList<Outcome>()
+        watched(seen) {
             type = TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
                 .getVariableType(name)?.let { com.mezze.language.ast.prettyPrintType(it) }
         }
@@ -1149,7 +1091,7 @@ class NewCoreTest {
 
     private fun refusal(code: String): com.mezze.language.typechecker.TypeCheckError? {
         var error: Throwable? = null
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { }) {
+        run {
             error = runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")) }.exceptionOrNull()
         }
         return error as com.mezze.language.typechecker.TypeCheckError?
@@ -1186,7 +1128,7 @@ class NewCoreTest {
             use lib::{ both }
             let r = both {z = C}
         """
-        val (accepted, both) = twoModules(CoreSwitch.Mode.NEW, lib, app, "both")
+        val (accepted, both) = twoModules(lib, app, "both")
         assertEquals("{ z: | A, B, ... | } -> Int", both, "both functions take any other constructor, so `both` does")
         assertTrue(accepted, "an importer hands `both` a constructor neither function names")
         assertEquals("{ z: | A, ... | } -> Int", printed(lib, "one"))
@@ -1354,12 +1296,10 @@ class NewCoreTest {
           combine = { l, r } -> l + r,
         }
         """
-        val seen = outcomes(CoreSwitch.Mode.DIFF, code)
-        // The stdlib modules it imports are checked on the way; the program is the one module not of the stdlib.
-        val own = seen.singleOrNull { o -> o.path?.let { it.startsWith("std") || "stdlib" in it } != true } ?: error("the program was not checked: ${refusal(code)}")
-        assertNull(own.fallback, "the new core handles the module")
-        // A call's recorded type arguments are a difference of their own, open for every module.
-        assertEquals(emptyList(), own.differences.filter { it.kind != "TypedCall.instantiation" }.map { "${it.kind} at ${it.where}: ${it.old} / ${it.new}" })
+        val seen = outcomes(code)
+        val own = seen.last()
+        assertNull(own.fallback, "inference handles the module")
+        assertNull(own.error, "and accepts it: ${own.error?.message}")
     }
 
     @Test
@@ -1456,7 +1396,7 @@ class NewCoreTest {
             }
             let r = {} -> g { x = Money.(1), y = Money.(2) }
         """
-        val (accepted, type) = twoModules(CoreSwitch.Mode.NEW, g, app, "g")
+        val (accepted, type) = twoModules(g, app, "g")
         assertTrue(accepted, "a module that writes the impl can call g")
         assertEquals("{ x: 'a, y: 'b } with NumAdd 'b 'a having 'out = Str -> Str", type)
     }
@@ -1491,7 +1431,7 @@ class NewCoreTest {
     @Test
     fun `an operator on a function is refused in the current core's words`() {
         val code = "let x0 = { p, q } -> True\nlet x1 = x0 + x0\n"
-        val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+        val seen = outcomes(code).last()
         assertNull(seen.fallback, "the new core decides the module")
         assertTrue(seen.rejected, "and words its rejection")
         assertEquals("Cannot use '+' with a function. Functions cannot implement NumAdd.", refusal(code)?.message)
@@ -1536,7 +1476,7 @@ class NewCoreTest {
                 "Type annotation for 'f' doesn't match inferred type: annotation is missing effects Log performed by the body.",
         )
         for ((code, message) in cases) {
-            val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+            val seen = outcomes(code).last()
             assertNull(seen.fallback, code)
             assertTrue(seen.rejected, code)
             assertEquals(message, refusal(code)?.message)
@@ -1553,7 +1493,7 @@ class NewCoreTest {
             "type C = | Red, Blue |\nlet f = { c: C } -> c.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnVariantMessage("n", "C"),
         )
         for ((code, message) in cases) {
-            val seen = outcomes(CoreSwitch.Mode.NEW, code).last()
+            val seen = outcomes(code).last()
             assertNull(seen.fallback, code)
             val e = refusal(code)
             assertEquals("T0205_FIELD_NOT_FOUND", e?.code?.name, code)
@@ -1736,8 +1676,8 @@ class NewCoreTest {
     /** [name]'s type in the tree as `mez check` prints it: a constrained value with its scheme's constraints. */
     private fun shown(code: String, name: String): String {
         var out: String? = null
-        val seen = ArrayList<CoreSwitch.Outcome>()
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+        val seen = ArrayList<Outcome>()
+        watched(seen) {
             val m = TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get(".")).typedModule!!
             out = m.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().firstOrNull { it.name == name }
                 ?.let { com.mezze.language.typechecker.compiler.ConstrainedValues.shown(it, m) }
@@ -1802,7 +1742,7 @@ class NewCoreTest {
     @Test
     fun `a precompiled module refuses a constrained value by name`() {
         var m: com.mezze.language.typedast.TypedModule? = null
-        CoreSwitch.watching(CoreSwitch.Mode.NEW, { }) {
+        run {
             m = TypeChecker().typeCheck(MezzeParser().parseParsedModule((convert + "pub let r = 42.convert {}\n").trimIndent(), "test.mz"), Paths.get(".")).typedModule
         }
         val e = assertThrows<IllegalStateException> { com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(m!!, "std::x") }
@@ -1844,8 +1784,8 @@ class NewCoreTest {
             TypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearTypeCheckingStack()
-            val seen = ArrayList<CoreSwitch.Outcome>()
-            val error = CoreSwitch.watching(CoreSwitch.Mode.NEW, { seen += it }) {
+            val seen = ArrayList<Outcome>()
+            val error = watched(seen) {
                 runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir) }.exceptionOrNull()
             }
             return error to seen.last().fallback
@@ -1905,7 +1845,7 @@ class NewCoreTest {
     fun `a resumed value of a type of the handler's own is refused, one open to every site is not`() {
         val ex = "effect Ex having 'error where {\n  throw: { error: 'error } -> 'a <Ex>\n}\n"
         val bad = ex + "impl Ex for StringHandler having 'error = Str where {\n  throw = { error } -> error\n}\n"
-        val out = outcomes(CoreSwitch.Mode.NEW, bad).last()
+        val out = outcomes(bad).last()
         assertNull(out.fallback, "the new core handles the module")
         val e = refusal(bad)!!
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, e.code)
@@ -1934,7 +1874,7 @@ class NewCoreTest {
             "let t = {} -> __native_instant_now {}\n",
             "ability Sz for 'a where { sz: { it: 'a } -> Int }\nimpl Sz for Int where { sz = { it } -> __native_instant_now {} }\n",
         )) {
-            assertNull(outcomes(CoreSwitch.Mode.NEW, code).last().fallback, "the new core handles the module")
+            assertNull(outcomes(code).last().fallback, "the new core handles the module")
             assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE, refusal(code)!!.code)
         }
     }
@@ -1943,11 +1883,11 @@ class NewCoreTest {
     @Test
     fun `an unknown performer and two handlers for one effect are worded`() {
         val unknown = "effect Log where { log : {msg: Str} -> {} <Log> }\nlet f = {} -> perform Nowhere in Log.log { msg = \"m\" }\n"
-        assertNull(outcomes(CoreSwitch.Mode.NEW, unknown).last().fallback)
+        assertNull(outcomes(unknown).last().fallback)
         assertTrue(refusal(unknown)!!.message!!.startsWith("Unknown performer 'Nowhere'"))
         val two = "effect Log where { log : {msg: Str} -> {} <Log> }\nimpl Log for A where { log = {msg} -> {} }\nimpl Log for B where { log = {msg} -> {} }\n" +
             "let f = {} -> perform A, B in Log.log { msg = \"m\" }\n"
-        assertNull(outcomes(CoreSwitch.Mode.NEW, two).last().fallback)
+        assertNull(outcomes(two).last().fallback)
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0507_HANDLER_DUPLICATE, refusal(two)!!.code)
     }
 
@@ -1955,7 +1895,7 @@ class NewCoreTest {
     @Test
     fun `a quote is typed as the code value it builds`() {
         val code = "use std::syntax::{ Expr }\nlet q = {} -> `(1 + 2)\n"
-        assertNull(outcomes(CoreSwitch.Mode.NEW, code).last().fallback, "the new core handles the module")
+        assertNull(outcomes(code).last().fallback, "the new core handles the module")
         assertNotNull(printed(code, "q"))
     }
 
@@ -1972,7 +1912,7 @@ class NewCoreTest {
     fun `an effect operation's constraint is asked where it is performed`() {
         val use = "use std::comptime::{ Comptime, ComptimeEval }\nuse std::effects::noop::{ noop }\n"
         val ok = use + "let v = {} -> perform ComptimeEval in Comptime.comptime { eval = {} -> do\n  noop {}\n  2 + 2 }\n"
-        assertNull(outcomes(CoreSwitch.Mode.NEW, ok).last().fallback, "the new core handles the module")
+        assertNull(outcomes(ok).last().fallback, "the new core handles the module")
         assertEquals("{} -> Int <*>", printed(ok, "v"))
     }
 

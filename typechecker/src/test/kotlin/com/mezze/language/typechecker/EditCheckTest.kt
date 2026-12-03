@@ -269,7 +269,6 @@ class EditCheckTest {
      */
     @Test
     fun `a constrained value whose constraint changed leaves its importer to be checked`() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW)
         write("nums", "pub let n = 42")
         write("conv", """
             use std::int

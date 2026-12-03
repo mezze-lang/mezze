@@ -1042,7 +1042,7 @@ class AnnotatedAssociatedTypeRowRunTest {
               Ok {val} -> val.to_str {}
               Err {error} -> error
         """.trimIndent()
-        val result = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { MezzeTestHelper.run(source) }
+        val result = run { MezzeTestHelper.run(source) }
         assertEquals("failed", result)
     }
 }

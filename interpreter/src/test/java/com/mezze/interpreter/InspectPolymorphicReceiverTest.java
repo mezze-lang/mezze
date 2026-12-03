@@ -60,14 +60,8 @@ class InspectPolymorphicReceiverTest {
     // `to_str` is an inherent method, declared per type: nothing abstracts over it. On a receiver its function does not
     // determine it asks for a record with a `to_str` field, so an Int is refused at the call — as the module's
     // expression as much as under a `let`. `to_dbg` (the `Inspect` ability, above) is the one that works for every type.
-    private static boolean newCore() {
-        String core = System.getenv("MEZZE_CORE");
-        return "new".equals(core) || "only".equals(core);
-    }
-
     @Test
     void toStrOnAReceiverNothingDeterminesRefusesAnInt() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(newCore());
         String onArm = """
             let show = { a } -> match a is
               Grams { n } -> n.to_str {}
@@ -83,7 +77,6 @@ class InspectPolymorphicReceiverTest {
 
     @Test
     void toStrOnAReceiverNothingDeterminesIsAFieldOfIt() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(newCore());
         Object r = MezzeTestHelper.run("""
             let show = { n } -> n.to_str {}
             let ok = show { n = { to_str = {} -> "rec" } }

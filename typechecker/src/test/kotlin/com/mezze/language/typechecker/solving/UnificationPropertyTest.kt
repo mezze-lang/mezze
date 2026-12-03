@@ -7,9 +7,8 @@ import com.mezze.language.ast.solving.Substitution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import com.mezze.language.typechecker.types.clearUnificationCache
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.core.UnificationResult
+import com.mezze.language.typechecker.core.unify
 
 class UnificationPropertyTest {
 
@@ -38,7 +37,6 @@ class UnificationPropertyTest {
         )
 
         for (concrete in concreteTypes) {
-            clearUnificationCache()
             val result = unify(MezzeType.VarType(tv), concrete)
             assertIs<UnificationResult.Success>(result)
             assertEquals(concrete, result.substitution.apply(MezzeType.VarType(tv)))
@@ -48,12 +46,8 @@ class UnificationPropertyTest {
     @Test
     fun `unification is symmetric for variables`() {
         val tv = freshVar()
-
-        clearUnificationCache()
         val lr = unify(MezzeType.VarType(tv), MezzeType.IntType)
         assertIs<UnificationResult.Success>(lr)
-
-        clearUnificationCache()
         val rl = unify(MezzeType.IntType, MezzeType.VarType(tv))
         assertIs<UnificationResult.Success>(rl)
 
@@ -125,7 +119,6 @@ class UnificationPropertyTest {
         )
 
         for ((left, right) in cases) {
-            clearUnificationCache()
             val result = unify(left, right)
             if (result is UnificationResult.Success) {
                 val appliedLeft = result.substitution.apply(left)

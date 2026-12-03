@@ -39,11 +39,8 @@ class ElaborationInvariantGateTest {
 
     private fun baseline(): Set<String> = lines().map { it.removePrefix(currentCoreOnly) }.toSet()
 
-    /** What must still occur: a current-core-only gap only when the current core typed the stdlib. */
-    private fun expected(): Set<String> =
-        if (com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW) {
-            lines().filterNot { it.startsWith(currentCoreOnly) }.toSet()
-        } else baseline()
+    /** What must still occur: the gaps only the deleted core left are gone with it. */
+    private fun expected(): Set<String> = lines().filterNot { it.startsWith(currentCoreOnly) }.toSet()
 
     private fun currentFindings(): List<ElaborationInvariants.Finding> {
         // The WHOLE stdlib, not only what the prelude reaches: a test JVM compiles

@@ -152,7 +152,7 @@ class MethodOnExtractedReceiverTest {
     // a pattern, and whether the call is the module's expression or under a `let`. `to_dbg` is
     // the ability (`Inspect`, derived for every type): that one abstracts.
 
-    private fun underNew(src: String): String? = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { err(src) }
+    private fun underNew(src: String): String? = run { err(src) }
 
     @Test fun `an Int is refused for a to_str receiver that is a parameter or a field of one`() {
         assertNotNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "an Int is not a record with a to_str field")
@@ -187,7 +187,7 @@ class MethodOnExtractedReceiverTest {
     @Test fun `to_dbg on a receiver nothing determines is the Inspect ability, for every type`() {
         val t = underNew("let show = { x } -> x.to_dbg {}\nlet a = show { x = 5 }\nlet b = show { x = \"hi\" }\nlet c = show { x = { p = 1 } }")
         assertNull(t, "Inspect is derived for every type")
-        val ty = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { typeOf("show", "let show = { x } -> x.to_dbg {}") }
+        val ty = run { typeOf("show", "let show = { x } -> x.to_dbg {}") }
         assertTrue(ty!!.contains("Inspect"), "an ordinary ability constraint; got: $ty")
     }
 

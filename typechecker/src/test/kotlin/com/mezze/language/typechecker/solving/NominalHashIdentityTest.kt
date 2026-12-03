@@ -9,9 +9,8 @@ import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.typedast.Hash
 import org.junit.jupiter.api.Test
 import kotlin.test.assertIs
-import com.mezze.language.typechecker.types.isOpaqueWall
-import com.mezze.language.typechecker.types.UnificationResult
-import com.mezze.language.typechecker.types.unify
+import com.mezze.language.typechecker.core.UnificationResult
+import com.mezze.language.typechecker.core.unify
 
 /**
  * #280/F8 + #278/F0 regression: nominal type identity in unification must key on
@@ -188,32 +187,6 @@ class NominalHashIdentityTest {
         val r1 = MezzeType.RecordType(mapOf("x" to MezzeType.IntType))
         val r2 = MezzeType.RecordType(mapOf("x" to MezzeType.IntType))
         assertIs<UnificationResult.Success>(unify(r1, r2), "hashless records unify by structure")
-    }
-
-    // ---- S3.2: isOpaqueWall — the single predicate that decides wall-ness ----
-    // Wall-ness is keyed on NODE-KIND + ascriptionWall ONLY, never on identity shape.
-    // A `Declared` record is TRANSPARENT; only newtype nodes and ascriptionWall
-    // variants are opaque. These lock the two behaviours the consolidation preserves:
-    // transparent-alias fall-through, and opaque-wall rejection on identity mismatch.
-
-    @Test fun `isOpaqueWall true only for newtype nodes and ascriptionWall variants`() {
-        val newtype = MezzeType.NewtypeType("Token", "Token", MezzeType.StringType, identity = TypeIdentity.Declared(hashA, "Token"))
-        val walledVariant = MezzeType.VariantType(mapOf("A" to null), ascriptionWall = true)
-        assert(isOpaqueWall(newtype)) { "a newtype node is an opaque wall" }
-        assert(isOpaqueWall(walledVariant)) { "an ascriptionWall variant is an opaque wall" }
-    }
-
-    @Test fun `isOpaqueWall false for records and non-walled variants regardless of identity shape`() {
-        // A DECLARED record is still transparent — wall-ness must NOT key on `identity is Declared`.
-        val declaredRecord = MezzeType.RecordType(mapOf("n" to MezzeType.IntType), identity = TypeIdentity.Declared(hashA, "Wrapper"))
-        val anonRecord = MezzeType.RecordType(mapOf("n" to MezzeType.IntType))
-        // A DECLARED but non-ascription variant (an alias-resolved shape) is transparent too.
-        val declaredVariant = MezzeType.VariantType(mapOf("A" to null, "B" to null), identity = TypeIdentity.Declared(hashA, "E"))
-        val anonVariant = MezzeType.VariantType(mapOf("A" to null))
-        assert(!isOpaqueWall(declaredRecord)) { "a Declared record is TRANSPARENT, not an opaque wall" }
-        assert(!isOpaqueWall(anonRecord)) { "an anonymous record is transparent" }
-        assert(!isOpaqueWall(declaredVariant)) { "a non-ascriptionWall variant is transparent" }
-        assert(!isOpaqueWall(anonVariant)) { "an anonymous non-walled variant is transparent" }
     }
 
     @Test fun `transparent alias — Declared record unifies structurally with a bare Anonymous record literal`() {

@@ -57,7 +57,6 @@ class ConstrainedValueAcrossModulesTest {
     }
 
     private fun run(main: String): Any? {
-        newCoreOnly()
         val checked = check(main)
         val engine = Engine.newBuilder().allowExperimentalOptions(true)
             .option("engine.WarnInterpreterOnly", "false").option("engine.Compilation", "false").build()
@@ -73,13 +72,8 @@ class ConstrainedValueAcrossModulesTest {
         }
     }
 
-    /** The current core takes an impl for the value where it is written; with two for Int it has no answer to compare. */
-    private fun newCoreOnly() = org.junit.jupiter.api.Assumptions.assumeTrue(
-        com.mezze.language.typechecker.core.CoreSwitch.mode == com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW)
-
     @Test
     fun `the exporter keeps the constraint on the value`() {
-        newCoreOnly()
         val checked = check("use conv::{r, Convert}\nlet s: Str = r\ns")
         val module = checked.loadedModules.values.single { it.path.endsWith("conv.mz") }
         val r = module.decls.filterIsInstance<TypedLetDecl>().single { it.name == "r" }
