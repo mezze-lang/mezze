@@ -22,6 +22,7 @@ object CoreSwitch {
     private val asked: Mode = when (System.getenv("MEZZE_CORE")) {
         "new" -> Mode.NEW
         "diff" -> Mode.DIFF
+        "only" -> Mode.NEW
         else -> Mode.OLD
     }
 
@@ -39,6 +40,9 @@ object CoreSwitch {
     private val watch = ThreadLocal<Watch?>()
 
     val mode: Mode get() = watch.get()?.mode ?: asked
+
+    /** The new core alone checks every module: nothing is left to the current core. */
+    val only: Boolean = System.getenv("MEZZE_CORE") == "only"
 
     private val forcing = ThreadLocal<String?>()
 

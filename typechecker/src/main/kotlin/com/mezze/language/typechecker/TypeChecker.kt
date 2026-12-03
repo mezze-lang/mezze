@@ -707,7 +707,7 @@ class TypeChecker(
         }
         if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.DIFF) pass.rejected = coreRejected
         // A dump of the current core's constraints is asked for: only that core has them.
-        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && importFailureErrors.isEmpty() && !CoreSwitch.dumpingConstraints && pass.newCore) {
+        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && (importFailureErrors.isEmpty() || (CoreSwitch.only && !pass.deferred)) && !CoreSwitch.dumpingConstraints && (pass.newCore || CoreSwitch.only)) {
             pass.ranNewCore = true
             when (val core = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }) {
                 is CoreResult.Checked -> {
@@ -719,14 +719,25 @@ class TypeChecker(
                     }
                     if (done is TypeCheckResult.Failure) CoreSwitch.rejectedNew(currentModulePath)
                     if (done is TypeCheckResult.Success) CoreSwitch.handledNew(currentModulePath)
-                    if (done != null) { pass.byNewCore = true; return done }
+                    if (done != null) {
+                        pass.byNewCore = true
+                        if (importFailureErrors.isNotEmpty()) return TypeCheckResult.Failure(
+                            errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
+                            typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
+                        )
+                        return done
+                    }
+                    if (CoreSwitch.only) return TypeCheckResult.Failure(errors = importFailureErrors + TypeCheckError(
+                        phase = "Type Checking", message = "The typechecker produced no typed module.", loc = null,
+                        code = ErrorCode.I0002_PIPELINE_NO_TYPED_MODULE,
+                    ), typedModule = null, importContext = importContext)
                     CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
                 }
                 is CoreResult.Rejected -> {
                     CoreSwitch.rejectedNew(currentModulePath)
                     pass.byNewCore = true
                     return TypeCheckResult.Failure(
-                        errors = coreWorded(core.rejection), typedModule = core.rejection.partial?.typed,
+                        errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
                         expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
                     )
                 }
@@ -735,6 +746,7 @@ class TypeChecker(
         }
         // The current core reads its imports merged.
         if (pass.deferred) throw NeedsMergedImports
+        if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) error("the current core is not to run: $currentModulePath")
         CoreSwitch.currentCoreRan(currentModulePath)
         return checkWithCurrentCore(
             module = module, parsedModule = parsedModule, context = context, buildResult = buildResult,

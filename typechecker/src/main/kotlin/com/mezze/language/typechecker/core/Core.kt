@@ -98,6 +98,7 @@ object CoreRun {
             CoreResult.Checked(scope { Checker(input).check() }).also { CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0) }
         } catch (e: Unsupported) {
             CoreSwitch.unsupportedNanos.addAndGet(System.nanoTime() - t0)
+            if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) return CoreResult.Rejected(unhandled(input, e.reason))
             CoreSwitch.fellBack(input.path, e.reason)
             null
         } catch (e: TypeError) {
@@ -107,10 +108,27 @@ object CoreRun {
         }
     }
 
+    /** A module the core has no diagnostic for: reported as one it cannot check, saying why. */
+    private fun unhandled(input: CoreInput, reason: String): Rejection {
+        if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE only-unhandled ${input.path}: $reason")
+        return Rejection(
+            listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = input.module.decls.firstOrNull()?.loc,
+                code = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
+            )),
+            emptyList(), emptyList(), emptyList(), emptyList(), null,
+        )
+    }
+
     private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, t0: Long, kind: String): CoreResult? {
         val rejection = diagnose(input, scope)
         CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
         if (rejection.unworded == null) return CoreResult.Rejected(rejection)
+        if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) {
+            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE only-unworded ${input.path}: $kind: ${rejection.unworded}")
+            if (rejection.typing.isNotEmpty() || rejection.solving.isNotEmpty() || rejection.undefined.isNotEmpty() || rejection.after.isNotEmpty()) return CoreResult.Rejected(rejection)
+            return CoreResult.Rejected(unhandled(input, "a rejected program ($kind): ${rejection.unworded}"))
+        }
         // A fault this core does not word yet: the current core reports the module.
         CoreSwitch.fellBack(input.path, "a rejected program ($kind)")
         return null
