@@ -2830,8 +2830,11 @@ class Checker(internal val input: CoreInput) {
             if (x.worded == null && x.code == null && before != null && before.rowVar == null && p.constructor !in before.constructors && patternDepth <= 1) {
                 val names = before.constructors.keys.toList()
                 x.at(p).worded {
+                    val owner = before.identity.displayNameOrNull()
+                    val meant = com.mezze.language.typechecker.util.StringDistance.suggestDidYouMean(p.constructor, names)?.let { " ($it)" } ?: ""
                     com.mezze.language.typechecker.TypeCheckError(
-                        "Variant type does not have constructor '${p.constructor}'. ${com.mezze.language.typechecker.util.StringDistance.suggestOrList(p.constructor, names, "constructors")}",
+                        if (owner != null) "Constructor '${p.constructor}'$meant not found in closed variant '$owner'. Available constructors: ${names.joinToString(", ")}"
+                        else "Variant type does not have constructor '${p.constructor}'. ${com.mezze.language.typechecker.util.StringDistance.suggestOrList(p.constructor, names, "constructors")}",
                         p.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
                     )
                 }

@@ -608,7 +608,8 @@ class Store(private val registry: DeclarationRegistry) {
             metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)); ordered(a, b, ta) }
             metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)); ordered(b, a, tb) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
-                if (oneDeclaration && onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
+                // Two records each written open over the same fields: a written `...` names no row, so neither says more than the other.
+                if (onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
