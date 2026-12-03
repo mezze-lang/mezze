@@ -145,7 +145,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     val own = localMethods.getOrPut(hash) { HashMap() }
     for (op in d.operations) {
         val lam = op.implementation as? ParsedLambda ?: continue
-        diag?.inherent(op)
+        diag?.inherent(op, abilities.implVars)
         val opened = abilities.open.size
         annotationVars = HashMap()
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()

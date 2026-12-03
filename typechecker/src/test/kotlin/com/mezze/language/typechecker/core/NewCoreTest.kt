@@ -538,7 +538,7 @@ class NewCoreTest {
               n
             """,
         )
-        assertTrue(seen.last().fallback != null, "the outer variable stays one type")
+        assertTrue(seen.last().error != null, "the outer variable stays one type")
     }
 
     @Test
@@ -1064,7 +1064,7 @@ class NewCoreTest {
     @Test
     fun `an ability a body asks of a variable its annotation writes, and the annotation does not, is the program's fault`() {
         val code = "let same: { a: 't, b: 't } -> Bool = { a, b } -> a == b"
-        assertEquals("a rejected program (unasked-ability)", fallback(code))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, refusal(code)?.code)
         // A list of them compared is taken, as the current core takes it.
         assertNull(fallback("let same: { a: 't } -> Bool = { a } -> [a] == [a]"))
     }

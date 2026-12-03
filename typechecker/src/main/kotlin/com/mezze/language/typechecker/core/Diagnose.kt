@@ -476,7 +476,8 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     /** An inherent impl's operation is about to be typed. */
-    fun inherent(o: ParsedImplOp) { inherentOp = o }
+    private var inherentVars: Set<String> = emptySet()
+    fun inherent(o: ParsedImplOp, vars: Set<String> = emptySet()) { inherentOp = o; inherentVars = vars }
 
     /** A name nothing defines in an operation's body: the current core reports it as the operation's, and types no more of it. */
     private fun undefinedInOperation(name: String, at: Loc?): com.mezze.language.typechecker.TypeCheckError? {
@@ -499,14 +500,14 @@ internal class Diagnosis(private val c: Checker) {
      * the operation is not.
      */
     private fun fixed(x: TypeError): com.mezze.language.typechecker.TypeCheckError? {
-        val d = impl ?: return null
-        val o = op ?: return null
+        // An inherent impl's variables are held to the same rule as an ability impl's.
+        val o = (if (impl != null) op else null) ?: inherentOp ?: return null
         if (x.kind != "mismatch") return null
-        val own = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
+        val own = impl?.forallVars?.mapTo(HashSet()) { it.removePrefix("'") } ?: inherentVars
         fun written(t: MezzeType?): String? = (t as? VarType)?.takeIf { it.variable.id >= 0 }?.variable?.name?.removePrefix("'")?.takeIf { it in own }
         val l = written(x.left)
         val r = written(x.right)
-        val label = "ability '$ability'"
+        val label = if (impl != null) "ability '$ability'" else "inherent impl"
         return when {
             l != null && r != null && l != r -> com.mezze.language.typechecker.printing.Faults.implJoinsVariables(o.name, label, l, r, o.loc)
             l != null && r == null && x.right !is VarType -> com.mezze.language.typechecker.printing.Faults.implFixesVariable(o.name, label, l, shown(x.right!!), o.loc)
@@ -607,6 +608,14 @@ internal class Diagnosis(private val c: Checker) {
     private fun plain(x: TypeError, decl: ParsedDecl?): com.mezze.language.typechecker.TypeCheckError {
         val at = (x.node as? ParsedExpr)?.loc ?: (x.node as? ParsedPattern)?.loc ?: (x.node as? Loc) ?: current?.loc ?: decl?.loc
         hermetic(x)?.let { return it }
+        inherentOp?.takeIf { x.kind == "pinned-variable" }?.let { o ->
+            return com.mezze.language.typechecker.TypeCheckError(
+                "Operation '${o.name}' of this inherent impl only works when the impl's type variable is one particular type, but the impl is written " +
+                    "for every type. Its operations must work for all of them.",
+                o.loc, code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                hints = listOf("write the impl for the type the body needs, or change the body so it does not depend on what the variable is"),
+            )
+        }
         val l = x.left?.let(::shown)
         val r = x.right?.let(::shown)
         val m = if (l != null && r != null) MismatchText.of(l, r, x.path, x.kind, c.registry) ?: Mismatch(MismatchText.expectedButGot(r, l), l, r) else null
@@ -749,4 +758,5 @@ private val CODES: Map<String, ErrorCode> = mapOf(
     "no-impl" to ErrorCode.V0402_ABILITY_NOT_SATISFIED, "no-method" to ErrorCode.T0206_METHOD_NOT_FOUND,
     "record-fields" to ErrorCode.T0205_FIELD_NOT_FOUND, "unknown-name" to ErrorCode.V0702_UNDEFINED_VARIABLE,
     "infinite" to ErrorCode.T0207_INFINITE_TYPE, "effects" to ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+    "pinned-variable" to ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
 )

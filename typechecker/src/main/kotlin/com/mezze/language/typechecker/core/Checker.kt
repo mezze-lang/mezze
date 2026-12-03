@@ -1362,7 +1362,7 @@ class Checker(internal val input: CoreInput) {
             val elements = e.elements.map { el ->
                 when (el) {
                     // Elements meet as a branch's results do: functions that perform different effects make one that performs either's.
-                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) } }
+                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) }.let { j -> if (j === d.second.ty) had else j } }
                     is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { meet(it.second.ty, seq) { element(e, el) } }
                 }
             }

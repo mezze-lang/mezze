@@ -449,7 +449,8 @@ class Store(private val registry: DeclarationRegistry) {
             }
             is TypeApplication -> when (b) {
                 is TypeApplication -> {
-                    if (a.constructor == b.constructor && sameIdentity(a.identity, b.identity) && a.args.size == b.args.size) {
+                    // One declaration, under one name or — an import may rename it — two.
+                    if (((a.constructor == b.constructor && sameIdentity(a.identity, b.identity)) || sameDeclaration(a.identity, b.identity)) && a.args.size == b.args.size) {
                         for (i in a.args.indices) try { unify(a.args[i], b.args[i]); sameGroups(a.args[i], b.args[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.ARG, index = i)) }
                     } else {
                         val x = expand(a); val y = expand(b)
