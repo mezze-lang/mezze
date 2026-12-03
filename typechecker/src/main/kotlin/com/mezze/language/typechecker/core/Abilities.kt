@@ -84,6 +84,8 @@ class Abilities(
     private val config: TypeAnnotationConverter.ConversionConfig,
     /** Which ability each imported impl is of, by the impl's hash. */
     private val implAbility: Map<Hash, Hash>,
+    /** Abilities the module's imports are declared over that it does not itself name, by identity. */
+    private val unnamed: Map<Hash, ParsedAbilityDecl> = emptyMap(),
 ) {
     private val byDecl = java.util.IdentityHashMap<ParsedAbilityDecl, AbilityDef>()
     private val implsOf = java.util.IdentityHashMap<AbilityDef, List<ImplDef>>()
@@ -120,8 +122,7 @@ class Abilities(
 
     /** The ability a hash identifies; by name only where no hash was given. */
     fun named(name: String, hash: Hash? = null): AbilityDef? {
-        val decl = registry.lookupAbility(name, hash) ?: return null
-        if (hash != null && decl.contentHash != hash) return null
+        val decl = registry.lookupAbility(name, hash)?.takeIf { hash == null || it.contentHash == hash } ?: hash?.let { unnamed[it] } ?: return null
         return byDecl.getOrPut(decl) { build(decl) }
     }
 

@@ -79,7 +79,7 @@ class Checker(internal val input: CoreInput) {
     internal val context = input.context
     internal val s = Store(registry)
     internal val config = constraintConversionConfigFor(registry)
-    internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
+    internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty(), input.imports?.let { it.moduleAbilitiesByHash + it.abilitiesByHash }.orEmpty())
 
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
@@ -498,6 +498,8 @@ class Checker(internal val input: CoreInput) {
                 if (c.typeArgs.all { it.isGround }) { abilities.site = t.decl.loc; abilities.require(c, written = true) }
             }
             abilities.annotated = if (t.annotated) HashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(t.type, it) } else null
+            // A variable the declaration's annotation writes is that variable wherever its body writes the name again.
+            abilities.annotated?.let { written -> for (v in written) if (v.name.startsWith("'") && !v.name.startsWith("'_")) annotationVars.putIfAbsent(v.name, v) }
             if (t.annotated) t.type = unwrittenAssociated(t.type)
             abilities.givens = if (t.annotated) (t.type as? FunctionType)?.abilityConstraints.orEmpty() else emptyList()
             abilities.writtenHere = if (t.annotated) null else { v -> annotationVars.containsValue(v) }
@@ -1433,23 +1435,66 @@ class Checker(internal val input: CoreInput) {
                     EffectRow(named, instances.values.toSet(), ra.effectHashes + rb.effectHashes, null, ra.performed || rb.performed))
             }
         }
-        // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both.
-        val va = (s.prune(a) as? VariantType)?.let { s.variant(it) }
-        val vb = (s.prune(b) as? VariantType)?.let { s.variant(it) }
-        if (va != null && vb != null && va.identity == com.mezze.language.ast.TypeIdentity.Anonymous && vb.identity == com.mezze.language.ast.TypeIdentity.Anonymous &&
-            !va.ascriptionWall && !vb.ascriptionWall && va.typeArgs.isEmpty() && vb.typeArgs.isEmpty() &&
-            ((va.rowVar == null && vb.constructors.keys.any { it !in va.constructors }) || (vb.rowVar == null && va.constructors.keys.any { it !in vb.constructors })) &&
-            listOfNotNull(va.rowVar, vb.rowVar).all { s.isMeta(it) } &&
-            va.constructors.all { (k, x) -> k !in vb.constructors || (x == null) == (vb.constructors[k] == null) }
-        ) {
+        // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both —
+        // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
+        if (widens(a, b, 0)) return widened(a, b, site)
+        joined { meet(a, b, site) }
+        return a
+    }
+
+    /** The two groups of [a] and [b] where a branch that gives either holds both: neither declared nor walled, and one closed without a tag the other has. */
+    private fun groups(a: MezzeType, b: MezzeType): Pair<VariantType, VariantType>? {
+        val va = (s.prune(a) as? VariantType)?.let { s.variant(it) } ?: return null
+        val vb = (s.prune(b) as? VariantType)?.let { s.variant(it) } ?: return null
+        val anonymous = com.mezze.language.ast.TypeIdentity.Anonymous
+        if (va.identity != anonymous || vb.identity != anonymous || va.ascriptionWall || vb.ascriptionWall || va.typeArgs.isNotEmpty() || vb.typeArgs.isNotEmpty()) return null
+        if (!((va.rowVar == null && vb.constructors.keys.any { it !in va.constructors }) || (vb.rowVar == null && va.constructors.keys.any { it !in vb.constructors }))) return null
+        if (!listOfNotNull(va.rowVar, vb.rowVar).all { s.isMeta(it) }) return null
+        if (!va.constructors.all { (k, x) -> k !in vb.constructors || (x == null) == (vb.constructors[k] == null) }) return null
+        return va to vb
+    }
+
+    private fun application(t: MezzeType): TypeApplication? = when (val p = s.prune(t)) {
+        is TypeApplication -> p
+        is VariantType -> (p.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.takeIf { p.typeArgs.isNotEmpty() }?.let { TypeApplication(it.displayName, p.typeArgs, it) }
+        else -> null
+    }
+
+    /** Whether joining [a] and [b] makes a group that holds both's tags, at the top or in an argument. */
+    private fun widens(a: MezzeType, b: MezzeType, depth: Int): Boolean {
+        if (depth > 4) return false
+        if (groups(a, b) != null) return true
+        val x = application(a) ?: return false
+        val y = application(b) ?: return false
+        if (x.constructor != y.constructor || x.identity != y.identity || x.args.size != y.args.size) return false
+        return x.args.indices.any { widens(x.args[it], y.args[it], depth + 1) }
+    }
+
+    private inline fun widened(a: MezzeType, b: MezzeType, site: () -> Site): MezzeType {
+        val made = widenedAt(a, b, 0)
+        for ((x, y) in toMeet) meet(x, y, site)
+        toMeet.clear()
+        return made
+    }
+
+    private val toMeet = ArrayList<Pair<MezzeType, MezzeType>>()
+
+    /** The join of [a] and [b] where [widens] says there is one; what is to be made equal beside it is left in [toMeet]. */
+    private fun widenedAt(a: MezzeType, b: MezzeType, depth: Int): MezzeType {
+        groups(a, b)?.let { (va, vb) ->
             val both = LinkedHashMap<String, MezzeType?>(va.constructors)
             for ((k, y) in vb.constructors) {
                 val x = both[k]
-                if (k !in both) both[k] = y else if (x != null && y != null) meet(x, y, site)
+                if (k !in both) both[k] = y else if (x != null && y != null) toMeet += x to y
             }
             return VariantType(both, if (va.rowVar == null && vb.rowVar == null) null else s.freshRow(Store.VARIANT))
         }
-        joined { meet(a, b, site) }
+        val x = application(a)
+        val y = application(b)
+        if (x != null && y != null && widens(a, b, depth)) {
+            return TypeApplication(x.constructor, x.args.indices.map { i -> if (widens(x.args[i], y.args[i], depth + 1)) widenedAt(x.args[i], y.args[i], depth + 1) else x.args[i].also { toMeet += it to y.args[i] } }, x.identity)
+        }
+        toMeet += a to b
         return a
     }
 
@@ -1511,7 +1556,7 @@ class Checker(internal val input: CoreInput) {
         }
         imported(name, q)?.takeIf { it.valueConstraints.isNotEmpty() }?.let { b ->
             val constraints = b.valueConstraints.map { c ->
-                val def = registry.lookupAbility("", c.abilityHash) ?: throw Unsupported("an imported value constrained by an ability not in scope")
+                val def = registry.lookupAbility("", c.abilityHash) ?: abilities.named("", c.abilityHash)?.decl ?: throw Unsupported("an imported value constrained by an ability not in scope")
                 FunctionAbilityConstraint(def.name, c.typeArgs, abilityHash = c.abilityHash)
             }
             // Its type and constraints instantiated together: each use settles them.

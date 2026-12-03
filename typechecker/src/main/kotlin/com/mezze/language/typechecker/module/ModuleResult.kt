@@ -467,6 +467,8 @@ data class ModuleImportContext(
     val importedAbilityImpls: Map<Hash, ParsedImplAbilityDecl>,
     val effectsByHash: Map<Hash, ParsedEffectDecl> = emptyMap(),
     val abilitiesByHash: Map<Hash, ParsedAbilityDecl> = emptyMap(),
+    /** Every ability an imported module declares, by identity: what an imported value's constraint is on, named here or not. */
+    val moduleAbilitiesByHash: Map<Hash, ParsedAbilityDecl> = emptyMap(),
     val inherentImplOpReturnTypes: Map<Hash, Map<String, MezzeType>> = emptyMap(),
     // #230: without pre-inferred param types, imported impl ops get fresh TypeVars
     // instead of solver-discovered record types, causing spurious type matches.
@@ -525,6 +527,7 @@ data class ModuleImportContext(
             importedAbilityImpls = importedAbilityImpls + other.importedAbilityImpls,
             effectsByHash = effectsByHash + other.effectsByHash,
             abilitiesByHash = abilitiesByHash + other.abilitiesByHash,
+            moduleAbilitiesByHash = moduleAbilitiesByHash + other.moduleAbilitiesByHash,
             inherentImplOpReturnTypes = inherentImplOpReturnTypes + other.inherentImplOpReturnTypes,
             inherentImplOpParamTypes = inherentImplOpParamTypes + other.inherentImplOpParamTypes,
             inherentImplOpEffects = inherentImplOpEffects + other.inherentImplOpEffects,

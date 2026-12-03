@@ -783,7 +783,8 @@ class Store(private val registry: DeclarationRegistry) {
         val x = prune(x0) as? VariantType ?: return
         val y = prune(y0) as? VariantType ?: return
         val vx = variant(x); val vy = variant(y)
-        if (vx.rowVar == null && vy.rowVar == null && vx.constructors.keys != vy.constructors.keys) mismatch(x, y)
+        // A value passed where the container is asked may hold fewer tags in its elements than the position takes ([into] holds it to that).
+        if (!directing && vx.rowVar == null && vy.rowVar == null && vx.constructors.keys != vy.constructors.keys) mismatch(x, y)
     }
 
     /**
@@ -828,6 +829,9 @@ class Store(private val registry: DeclarationRegistry) {
                     }
                 }
                 for ((k, t) in d.fields) v.fields[k]?.let { path.add(MismatchStep(MismatchStep.Kind.FIELD, k)); directed(it, t, path, flipped, depth + 1); path.removeAt(path.size - 1) }
+            }
+            value is TypeApplication && demand is TypeApplication -> if (value.args.size == demand.args.size) for (i in value.args.indices) {
+                path.add(MismatchStep(MismatchStep.Kind.ARG, null, i)); directed(value.args[i], demand.args[i], path, flipped, depth + 1); path.removeAt(path.size - 1)
             }
             value is FunctionType && demand is FunctionType -> {
                 path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, depth + 1); path.removeAt(path.size - 1)

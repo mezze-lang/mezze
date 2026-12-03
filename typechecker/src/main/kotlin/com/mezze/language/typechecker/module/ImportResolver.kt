@@ -815,6 +815,7 @@ class ImportResolver(
             importedAbilityImpls = abilityImpls,
             effectsByHash = effectsByHash,
             abilitiesByHash = abilitiesByHash,
+            moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
             abilityDeclHashByImpl = module?.let { abilityIdentityForImpls(it.index) } ?: emptyMap(),
             metadataByHash = module?.let { exportMetadata(it) } ?: emptyMap(),
         )
@@ -1013,6 +1014,7 @@ class ImportResolver(
             importedAbilityImpls = abilityImpls,
             effectsByHash = effectsByHash,
             abilitiesByHash = abilitiesByHash,
+            moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
             abilityDeclHashByImpl = module?.let { abilityIdentityForImpls(it.index) } ?: emptyMap(),
             metadataByHash = module?.let { exportMetadata(it) } ?: emptyMap(),
         )
