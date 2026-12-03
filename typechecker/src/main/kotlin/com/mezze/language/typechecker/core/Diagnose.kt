@@ -624,6 +624,13 @@ internal class Diagnosis(private val c: Checker) {
         val message = when {
             // What the unifier says of two types is for a log; a raise site that names a code words its own.
             m != null && !x.said -> m.message
+            // A value's annotation has nowhere to ask an ability of its variable: nothing determines the type the use is at.
+            annotation != null && x.kind == "unasked-ability" && x.use != null && annotation.type !is FunctionType -> {
+                val o = x.use!!
+                return com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(
+                    o.ability.name, o.static, com.mezze.language.ast.prettyPrintType(shown(o.args.firstOrNull { shown(it).holdsTypeVar() } ?: o.args.last())), o.site ?: annotation.decl.value.loc,
+                )
+            }
             annotation != null && x.kind == "unasked-ability" && x.use != null && annotation.type is FunctionType -> {
                 val o = x.use!!
                 val written = annotation.type as FunctionType

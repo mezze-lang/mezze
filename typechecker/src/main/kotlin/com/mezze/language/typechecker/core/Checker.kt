@@ -1356,12 +1356,17 @@ class Checker(internal val input: CoreInput) {
             tail = false
             val elem = s.fresh()
             val seq = BuiltinTypes.seqApp(elem)
+            val outerJoined = joinedElement
+            joinedElement = null
             val elements = e.elements.map { el ->
                 when (el) {
-                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { meet(it.second.ty, elem) { element(e, el) } }
+                    // Elements meet as a branch's results do: functions that perform different effects make one that performs either's.
+                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) } }
                     is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { meet(it.second.ty, seq) { element(e, el) } }
                 }
             }
+            joinedElement?.let { s.unify(elem, it) }
+            joinedElement = outerJoined
             s.drain()
             tail = wasTail
             DSeq(elements, e.loc, seq)
@@ -1505,6 +1510,9 @@ class Checker(internal val input: CoreInput) {
             throw e
         }
     }
+
+    /** What the elements of the list literal being typed have come to so far. */
+    private var joinedElement: MezzeType? = null
 
     private fun identifier(e: ParsedIdentifier, env: Env): D {
         val name = e.localName
@@ -1758,7 +1766,20 @@ class Checker(internal val input: CoreInput) {
                     input.build.performerToEffect[named]?.let { effect ->
                         throw TypeError("performer-call", "an operation called through its performer").worded { Faults.operationThroughPerformer(f, named, effect, e.arguments) }
                     }
-                    if (registry.lookupType(named) != null || input.imports?.importedTypes?.containsKey(named) == true) throw Unsupported("an operation called through a type's name")
+                    val typeDecl = registry.lookupType(named) ?: input.imports?.importedTypes?.get(named)
+                    if (typeDecl != null) {
+                        // `Type.op { it = v, … }`: the operation `v.op { … }` of the ability that produces a `Type` — the type named chooses the impl.
+                        val args = e.arguments as? ParsedRecordLit
+                        val given = args?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name == Keywords.IT } as? ParsedRecordEntry.Field
+                        if (args != null && given != null && context.findAbilitiesByMethodName(f.member).isNotEmpty()) {
+                            val receiver = given.value ?: ParsedIdentifier(qualifier = null, localName = Keywords.IT, loc = given.loc)
+                            val access = ParsedMemberAccess(receiver = receiver, member = f.member, loc = f.loc)
+                            val rest = ParsedRecordLit(args.entries.filter { it !== given }, args.loc)
+                            pinFirst = com.mezze.language.typechecker.util.WellKnownTypeApp.of(constructor = named, args = emptyList(), typeHash = typeDecl.identity)
+                            return methodCall(ParsedFunctionCall(function = access, arguments = rest, loc = e.loc), access, env)
+                        }
+                        throw TypeError("no-method", "an operation called through a type's name").at(e).worded { Faults.operationThroughType(f, named, e.loc) }
+                    }
                     if (r is ParsedVariantConstruct && registry.variantConstructorIndex[named].isNullOrEmpty()) {
                         throw TypeError("unknown-name", "'$named' is not defined").worded {
                             Faults.undefinedReceiver(f, named, registry.abilityNames + input.imports?.importedAbilities?.keys.orEmpty(),
@@ -2044,9 +2065,9 @@ class Checker(internal val input: CoreInput) {
         s.drain()
         // The receiver given among the arguments: the call is the method call it stands for, the receiver's type its impl's.
         if (params.fields.containsKey(Keywords.IT)) {
+            // With the receiver inside a spread (`A.op { ...args }`) the whole record is passed to the impl the receiver's type chooses.
             val given = ((arg as? DRecord)?.entries?.firstOrNull { it is DFieldEntry && it.name == Keywords.IT } as? DFieldEntry)?.value
-                ?: throw Unsupported("an operation that takes a receiver, called through its ability")
-            return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args[0]), null), false, e.loc, fn.returnType).also { it.open = true }
+            if (given != null) return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args[0]), null), false, e.loc, fn.returnType).also { it.open = true }
         }
         ob.static = ma.member
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
@@ -2056,7 +2077,12 @@ class Checker(internal val input: CoreInput) {
     private val methodsNamed = HashMap<String, Pair<List<TypingContext.InherentMethodInfo>, List<AbilityDef>>>()
 
     /** `recv.m { args }`: the receiver's own field; else the inherent method of its type; else the one ability operation named so. */
+    /** Set for the one method call `Type.op { it = v }` stands for: the type its ability's first parameter is. */
+    private var pinFirst: MezzeType? = null
+
     private fun methodCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, env: Env): D {
+        val pin = pinFirst
+        pinFirst = null
         val m = ma.member
         val recv = infer(ma.receiver, env, null)
         consume(recv.ty)
@@ -2100,7 +2126,7 @@ class Checker(internal val input: CoreInput) {
             }
         }
         if (able.size != 1) throw Unsupported("a method several abilities declare")
-        return abilityCall(e, ma, recv, able[0], env)
+        return abilityCall(e, ma, recv, able[0], env, pin)
     }
 
     /** A member read off a value known not to be a record: what that means, if anything, is the current core's rule. */
@@ -2182,7 +2208,7 @@ class Checker(internal val input: CoreInput) {
         s.unify(p, full)
     }
 
-    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env): D {
+    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env, pin: MezzeType? = null): D {
         val (arg, at) = arguments(e, env)
         abilities.site = e.loc
         val declared = a.ops[ma.member]?.paramType as? RecordType
@@ -2191,6 +2217,7 @@ class Checker(internal val input: CoreInput) {
         }
         val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
         val receiver = ob.args.last()
+        if (pin != null) s.unify(ob.args[0], pin)
         s.unify(receiver, recv.ty)
         passReceiver(fn, recv.ty, at, e, ma.member)
         include(fn.effects)

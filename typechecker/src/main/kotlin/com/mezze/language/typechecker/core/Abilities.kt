@@ -470,7 +470,12 @@ class Abilities(
             if (o.required) {
                 // Under an annotation, what an impl requires of a variable the annotation writes is not asked again.
                 if (annotated != null && o.args.all { val p = s.prune(it); p !is VarType || p.variable in annotated!! }) { done(o); return }
-                throw Unsupported("an ability an impl requires of a written variable")
+                throw TypeError("ambiguous", "'${o.ability.name}' is needed at a type nothing determines").also { it.use = o }.worded {
+                    var root = o
+                    while (true) root = root.parent ?: break
+                    val shown = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
+                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
+                }
             }
             val here = writtenHere
             if (here != null && o.args.all { val p = s.prune(it); p is VarType && (s.isUnbound(p) || here(p.variable)) }) {
@@ -480,17 +485,26 @@ class Abilities(
                 return
             }
             if (annotated != null && o.args.all { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
+                // Every type can be inspected: the value says how at run time, so no annotation has to ask for it.
+                if (com.mezze.language.typechecker.WellKnownHashConstants.isInspect(o.ability.hash ?: registry.resolveAbilityHash(o.ability.name))) { done(o); return }
                 if (unmet?.invoke(o) == true) { done(o); return }
                 throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${o.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }}`, but the annotation does not declare that constraint.")
                     .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY).also { it.use = o }
             }
             // With concrete types beside it too: no impl is for a variable the annotation writes, whatever the rest are.
             if (annotated != null && o.args.any { val p = s.prune(it); p is VarType && p.variable in annotated!! }) {
+                // Every type can be inspected: the value says how at run time, so no annotation has to ask for it.
+                if (com.mezze.language.typechecker.WellKnownHashConstants.isInspect(o.ability.hash ?: registry.resolveAbilityHash(o.ability.name))) { done(o); return }
                 if (unmet?.invoke(o) == true) { done(o); return }
                 throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${o.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }}`, but the annotation does not declare that constraint.")
                     .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY).also { it.use = o }
             }
-            throw Unsupported("an ability asked of a written variable no requirement covers")
+            throw TypeError("ambiguous", "'${o.ability.name}' is needed at a type nothing determines").also { it.use = o }.worded {
+                    var root = o
+                    while (true) root = root.parent ?: break
+                    val shown = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
+                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
+                }
         }
         if (matches == 0) {
             val known = o.args.map { s.resolve(it) }

@@ -51,6 +51,8 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         val given = (s.prune(arg.ty) as? RecordType)?.let(s::record)
         if (given != null && given.rowVar == null && p.fields.keys.any { it !in given.fields }) {
             val missing = p.fields.keys.filter { it !in given.fields }
+            // `comptime` applied in part is `comptime` used as a value: its own rule says so.
+            if (com.mezze.language.typechecker.comptime.ComptimeRules.isComptime(registry.resolveEffectHash(effect), ma.member)) com.mezze.language.typechecker.comptime.ComptimeRules.rejectNonCallReference(e.loc)
             throw TypeError("record-fields", "an effect operation called without all its arguments").worded { Faults.operationMissingArguments(effect, ma.member, missing, e.loc) }
         }
     }

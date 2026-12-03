@@ -834,4 +834,13 @@ internal object Faults {
         loc, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
         hints = listOf("pass ${missing.joinToString(", ") { "`$it = …`" }}, or wrap the call in a function that takes ${if (missing.size == 1) "it" else "them"}: `{ ${missing.joinToString(", ")} } -> $effect.$op { … }`"),
     )
+
+    /** `Type.op { … }` where no `it` is given, or no ability declares `op`: a type's name has no operations of its own. */
+    fun operationThroughType(access: ParsedMemberAccess, type: String, loc: Loc?): TypeCheckError = TypeCheckError(
+        "'$type' is a type, not a value: it has no operation '${access.member}' to call. " +
+            "`$type.${access.member} { it = value, … }` asks an ability's operation for a `$type` made from `value` — it needs the `it`, " +
+            "and an ability in scope that declares `${access.member}`.",
+        loc, code = ErrorCode.T0206_METHOD_NOT_FOUND,
+        hints = listOf("call the operation on a value (`value.${access.member} { … }`), or import the ability that declares `${access.member}`"),
+    )
 }
