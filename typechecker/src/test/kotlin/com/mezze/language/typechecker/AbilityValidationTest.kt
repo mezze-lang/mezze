@@ -50,7 +50,7 @@ class AbilityValidationTest {
             impl Hash for Key where {
               hash: {it: Key} -> Int = {it} ->
                 match it is
-                  Key.(s) -> s.length {}
+                  Key.(s) -> if stringEquals {a = s, b = ""} then 0 else 1
             }
 
             impl Same for Key where {
@@ -61,7 +61,7 @@ class AbilityValidationTest {
               not_same: {it: Key, r: Key} -> Bool = {it, r} ->
                 match it is
                   Key.(a) -> match r is
-                    Key.(b) -> (stringEquals {a = a, b = b}).not {}
+                    Key.(b) -> if stringEquals {a = a, b = b} then False else True
             }
 
             let areEqual = {x, y} -> x.same {r = y}

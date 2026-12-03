@@ -258,7 +258,7 @@ class InherentImplTest {
     fun `inherent impl coexists with ability impl on same type`() {
         val source = """
             ability Describe for 'a where {
-                describe: {} -> Str
+                describe: {it: 'a} -> Str
             }
 
             type Animal = {name: Str}
@@ -710,7 +710,7 @@ class InherentImplTest {
     fun `ability impl for local type with local ability is allowed`() {
         val source = """
             ability Hashable for 'a where {
-                digest: {} -> Int
+                digest: {it: 'a} -> Int
             }
 
             type MyRecord = {x: Int, y: Int}

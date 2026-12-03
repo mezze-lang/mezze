@@ -677,20 +677,19 @@ class NewCoreTest {
 
     @Test
     fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
-        assertEquals(
-            "an impl operation that names a receiver its ability leaves unsaid",
-            fallback(
-                """
-                ability Hashable for 'a where {
-                    digest: {} -> Int
-                }
-                type MyRecord = {x: Int, y: Int}
-                impl Hashable for MyRecord where {
-                    digest = {it} -> it.x + it.y
-                }
-                """,
-            ),
-        )
+        // An operation its ability declares with no `it` has no receiver for an impl to bind: refused, in this core's own words.
+        val unsaid = """
+            ability Hashable for 'a where {
+                digest: {} -> Int
+            }
+            type MyRecord = {x: Int, y: Int}
+            impl Hashable for MyRecord where {
+                digest = {it} -> it.x + it.y
+            }
+        """
+        assertNull(fallback(unsaid))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(unsaid)?.code)
+        assertTrue(refusal(unsaid)!!.message!!.contains("`digest` binds `it`, which the ability does not declare"))
         // A closed record with more fields than an open-written type names is one that type may be: this core's own now.
         assertNull(
             fallback(
@@ -2217,5 +2216,30 @@ class NewCoreTest {
         val handled = "type H = { tag: Int }\neffect E where { op: {} -> Int <E> }\nimpl E for H where { op = {} -> 1 }\nlet handled = {} -> perform H { tag = 0 } in E.op {}\n"
         assertNull(fallback(handled))
         assertNull(refusal(handled))
+    }
+
+    /** A type an operation produces that the body of an annotated function never settles: no caller can choose it either, as without the annotation. */
+    @Test
+    fun `a produced type nothing settles is refused inside an annotated function too`() {
+        val impls = "ability Make 'b for 'a where { make: { it: 'a } -> 'b }\ntype Src = { n: Int }\n" +
+            "impl Make Int for Src where {\n  make: { it: Src } -> Int = { it } -> 111\n}\nimpl Make Str for Src where {\n  make: { it: Src } -> Str = { it } -> \"222\"\n}\n"
+        val unpinned = impls + "pub let unpinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v = s.make {}\n  7\n"
+        assertNull(fallback(unpinned))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(unpinned)?.code)
+        assertTrue(refusal(unpinned)!!.message!!.contains("'Make' is needed at a type `unpinned` does not mention"))
+        // Said by a use, it is settled.
+        val pinned = impls + "pub let pinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v: Int = s.make {}\n  v\n"
+        assertNull(fallback(pinned))
+        assertNull(refusal(pinned))
+    }
+
+    /** A method no impl declares, called on a primitive inside an impl's operation: T0205 there as anywhere. */
+    @Test
+    fun `an unknown method on a primitive is refused inside an impl operation`() {
+        val code = "ability Girth for 'a where {\n  girth: {it: 'a} -> Int\n}\nnewtype Key = Str\nimpl Girth for Key where {\n" +
+            "  girth: {it: Key} -> Int = {it} ->\n    match it is\n      Key.(s) -> s.length {}\n}\n"
+        assertNull(fallback(code))
+        val e = refusal(code)
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, e?.code)
     }
 }

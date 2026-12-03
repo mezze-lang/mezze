@@ -247,7 +247,7 @@ class MethodLevelAbilityConstraintTest {
         val code = """
             type Wrapper = { val: Int }
 
-            ability MyEq for 'a where { my_eq: {r: 'a} -> Bool }
+            ability MyEq for 'a where { my_eq: {it: 'a, r: 'a} -> Bool }
             impl MyEq for Int where { my_eq = {it, r} -> it == r }
 
             ability Comparable for 'a where {

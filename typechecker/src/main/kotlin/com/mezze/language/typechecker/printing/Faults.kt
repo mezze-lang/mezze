@@ -320,6 +320,19 @@ internal object Faults {
         ),
     )
 
+    /** An impl of [ability] whose operation [op] binds `it` where the ability's declaration of it has no `it`. */
+    fun implBindsUndeclaredReceiver(ability: String, op: String, loc: com.mezze.language.parsedast.Loc?): TypeCheckError = TypeCheckError(
+        message = "`$op` binds `it`, which the ability does not declare: '$ability.$op' takes no receiver, " +
+            "so there is no value for `it` to be when it is called.",
+        loc = loc,
+        errorType = ErrorType.TYPE_MISMATCH,
+        code = ErrorCode.T0201_TYPE_MISMATCH,
+        hints = listOf(
+            "remove `it` from the operation's parameters",
+            "or declare the receiver in the ability: `$op: { it: 'a, … } -> …`",
+        ),
+    )
+
     /** A spread of a record whose [type] is written open: its other fields are named nowhere, so no result type could carry them. */
     fun spreadOfOpenRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(
         message = "Cannot spread `${prettyPrintType(type)}`: its row is " +

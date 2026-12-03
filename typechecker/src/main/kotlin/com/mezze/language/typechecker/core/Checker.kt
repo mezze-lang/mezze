@@ -553,6 +553,10 @@ class Checker(internal val input: CoreInput) {
                 t.scheme = t.type
                 // An operation with no receiver, used at a type the body never settles: the annotation holds no variable a caller could settle it by.
                 for (o in abilities.open) if (o.static != null && o.seq >= groupFrom && !o.resolved && s.prune(o.args[0]).let { it is VarType && s.isUnbound(it) && s.mentionsDeeper(it) }) throw staticUndetermined(o)
+                // Nor has it one for a type an operation produces that the body never settles: the body would choose an impl by it, and nothing can.
+                for (o in abilities.open) if (o.seq >= groupFrom && !o.resolved && producedUnsettled(o)) {
+                    throw TypeError("unmentioned", "an ability use at a type its function does not mention").worded { Faults.abilityAtUnmentionedType(asked(o).ability.name, t.name, t.decl.loc) }
+                }
             } else if (generalizes(t.decl.value, t.type)) {
                 s.generalize(t.type)
                 t.type = s.shared(t.type)
@@ -827,6 +831,16 @@ class Checker(internal val input: CoreInput) {
         val op = o.static
         val shown = com.mezze.language.ast.prettyPrintType(s.resolve(o.args[0]))
         return TypeError("unmentioned", "a receiver-less operation used at a type nothing determines").worded { Faults.ambiguousAbilityType(o.ability.name, op, shown, o.site) }
+    }
+
+    /** Whether [o] has an argument other than its receiver that some operation of its ability produces and nothing in the declaration just typed settled. */
+    private fun producedUnsettled(o: Obligation): Boolean {
+        val a = o.ability
+        val receiver = a.decl.receiverTypeParam?.let { rp -> a.params.indexOfFirst { it.name.removePrefix("'") == rp.removePrefix("'") } } ?: 0
+        return o.args.withIndex().any { (i, x) ->
+            val p = s.prune(x)
+            i != receiver && p is VarType && s.isUnbound(p) && s.mentionsDeeper(p) && abilities.producedBySomeOp(a, i)
+        }
     }
 
     /** Whether [o] has an argument other than its receiver that some operation of its ability produces and [fn]'s type does not reach. */
@@ -2017,17 +2031,17 @@ class Checker(internal val input: CoreInput) {
         class Reported : RuntimeException(null, null, false, false)
         // A method no impl declares, called on such a value: what the current core makes of it is its own.
         fun fault(message: () -> String): Nothing {
-            // Inside an impl's operation the current core lets such a call stand, which is its own to say.
-            if (called && abilities.strict) throw Unsupported("a member read off a value that is not a record")
             // The walk that reports faults goes on past this one, as the current core's solver does.
+            // A method no impl declares, called inside an impl's or a performer's operation: that operation's fault, worded here.
+            diag?.let { if (called && !it.inLets) throw com.mezze.language.typechecker.TypeCheckError(message(), e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND) }
             diag?.let { it.fieldOff(message(), e.loc); throw Reported() }
             throw TypeError("record-fields", "a member read off a value that is not a record")
         }
-        try { readable(t, e, ::fault) } catch (r: Reported) { return true }
+        try { readable(t, e, called, ::fault) } catch (r: Reported) { return true }
         return false
     }
 
-    private fun readable(t: MezzeType, e: ParsedMemberAccess, fault: (() -> String) -> Nothing) {
+    private fun readable(t: MezzeType, e: ParsedMemberAccess, called: Boolean, fault: (() -> String) -> Nothing) {
         fun shown(x: MezzeType) = diag?.shown(x) ?: s.resolve(x)
         fun variant(v: VariantType) {
             // A variant has no fields, however many constructors it has: a payload's are reached by matching it.
@@ -2051,7 +2065,7 @@ class Checker(internal val input: CoreInput) {
             else -> {
                 // A primitive's fields read where its type came from a conversion the read then leaves unresolved: the current core
                 // reports what that leaves behind as well, which this core does not have.
-                if (diag != null && com.mezze.language.ast.PrimitiveTypes.toName(x) != null) diag!!.unworded("a field read off a primitive, and what the current core makes follow from it")
+                if (diag != null && !called && com.mezze.language.ast.PrimitiveTypes.toName(x) != null) diag!!.unworded("a field read off a primitive, and what the current core makes follow from it")
                 fault { Faults.fieldOnNonRecordMessage(e.member, shown(x)) }
             }
         }

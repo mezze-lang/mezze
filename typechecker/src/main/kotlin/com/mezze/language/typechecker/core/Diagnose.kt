@@ -104,7 +104,8 @@ internal class Diagnosis(private val c: Checker) {
 
     /** The group being typed, as a count of groups; and whether it is one of `let`s — an impl's or a performer's faults are worded as its own. */
     var group = 0
-    private var inLets = true
+    internal var inLets = true
+        private set
 
     var partial: CoreOutput? = null
     private val expectedAt = HashMap<Loc, MezzeType>()
@@ -171,7 +172,11 @@ internal class Diagnosis(private val c: Checker) {
         if (!inLets && name != "thrown") unworded("a fault in an operation ($name)")
     }
 
-    fun unworded(why: String) { if (unworded == null) unworded = why }
+    fun unworded(why: String) {
+        if (unworded != null) return
+        unworded = why
+        if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE unworded: $why")
+    }
 
     // ---- types as a diagnostic shows them ---------------------------------------
 

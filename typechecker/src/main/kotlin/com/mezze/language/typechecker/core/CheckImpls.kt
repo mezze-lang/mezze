@@ -67,8 +67,9 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         }
         val fields = (expected.paramType as? RecordType)?.fields ?: throw Unsupported("an operation whose parameters are not a record")
         for (n in names) if (n !in fields) {
-            // The current core lets an operation name the receiver its ability leaves unsaid, and types it loosely.
-            if (n == Keywords.IT) throw Unsupported("an impl operation that names a receiver its ability leaves unsaid")
+            // An operation its ability declares with no `it` takes no receiver: there is none for the impl to bind.
+            // Worded where it is found: the operation's own fault.
+            if (n == Keywords.IT) throw com.mezze.language.typechecker.printing.Faults.implBindsUndeclaredReceiver(name, op.name, lam.loc)
             throw TypeError("impl-op", "an impl operation binds '$n', which its ability does not declare")
         }
         // The operation may leave parameters it does not use unbound.

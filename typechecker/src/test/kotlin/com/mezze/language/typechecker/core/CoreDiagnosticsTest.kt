@@ -329,7 +329,7 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `a fault this core has no wording for yet is the current core's to report`() {
-        val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope {}""")
+        val new = check(CoreSwitch.Mode.NEW, """let f = { x: Int } -> x.nope""")
         assertTrue(new.errors.isNotEmpty())
         assertEquals(false, new.outcome?.rejected, "the current core reported it")
         assertTrue(null in new.currentCoreChecked)

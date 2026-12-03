@@ -219,25 +219,25 @@ class ClassParamDispatchSpecTest : VariantSpecBase() {
         )
     }
 
-    @Test fun `an unpinned target inside an ANNOTATED decl is accepted`() {
-        accepts(
-            """
-            $returnImpls
-            pub let unpinned: {} -> Int = {} -> do
-              let s: Src = { n = 1 }
-              let v = s.make {}
-              7
-            $MAIN
-            """,
-            "THE LIMIT OF THE REFUSAL ABOVE, measured rather than assumed — I " +
-                "expected T0215 here too. The decl's own annotation absorbs the " +
-                "result, so nothing escapes and the obligation is discharged " +
-                "against whichever impl the solver reached. So a call whose target " +
-                "is genuinely undetermined DOES reach the compiler; it is harmless " +
-                "only because the value is discarded. Runs and returns 7. A shape " +
-                "where the arbitrary choice is observable — impls that differ by " +
-                "effect rather than by value — is worth probing and has not been.",
-        )
+    @Test fun `an unpinned target inside an ANNOTATED decl is refused too`() {
+        // The new core's rule; the current core accepts this and runs whichever impl its solver reached.
+        com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) {
+            rejects(
+                """
+                $returnImpls
+                pub let unpinned: {} -> Int = {} -> do
+                  let s: Src = { n = 1 }
+                  let v = s.make {}
+                  7
+                $MAIN
+                """,
+                "T0215",
+                "An annotation that mentions no variable gives a caller nothing to choose the " +
+                    "target by, exactly as the unannotated form above: the body would pick an " +
+                    "impl by a type nothing determines. Never resolved silently — say what " +
+                    "`s.make {}` produces.",
+            )
+        }
     }
 
     @Test fun `no impl for the combination is refused`() {
