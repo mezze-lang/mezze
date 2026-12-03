@@ -342,7 +342,6 @@ class TypeChecker(
         }
 
         var importContext: ModuleImportContext? = null
-        // Under `MEZZE_CORE=diff`, the context the new core is given: the imports unmerged, as when it runs alone.
         var loadedModules: Map<ModulePath, TypedModuleResult> = emptyMap()
         // Import-resolution errors from a module whose imports only partially
         // resolved. Folded into `collectedErrors` once it exists, so they are
@@ -436,7 +435,7 @@ class TypeChecker(
                     }
                 }
                 val inScopeNames = localTypeNames + importContext!!.explicitlyImportedTypeNames + builtinNames
-                // A module whose imports did not all resolve is not the new core's.
+                // A module whose imports did not all resolve reads them merged: what did resolve is all there is to look up.
                 if (pass.defer && complete) {
                     pass.deferred = true
                     return PhaseTiming.phase(currentModulePath, "defer-imports") { deferImportContext(parentContext, importContext!!, inScopeNames) }
@@ -694,8 +693,8 @@ class TypeChecker(
         }
 
     /**
-     * What follows inference for a module the new core checked: the same lints,
-     * validators and lowering the current core's tree goes through. A fault one of
+     * What follows inference for a module this core checked: the same lints,
+     * validators and lowering the old solver's tree goes through. A fault one of
      * them finds is the module's diagnostic.
      */
     private fun finishCore(
@@ -722,14 +721,14 @@ class TypeChecker(
         )
         val emitResult = try {
             emitTypedModuleAndLower(
-                parsedModule = parsedModule, module = module, solved = solved, constraintTypes = out.types,
+                parsedModule = parsedModule, module = module, solved = solved,
                 context = context, buildResult = buildResult, importContext = importContext, registry = registry,
-                solver = null, loadedModules = loadedModules,
+                loadedModules = loadedModules,
                 isStdlibModule = ModulePathConventions.isStdlib(currentModulePath),
-                currentModulePath = currentModulePath, identityNames = identityNames, prebuilt = out.typed,
+                currentModulePath = currentModulePath, identityNames = identityNames, typed = out.typed,
             )
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            // Inference found nothing wrong, so this is the module's diagnostic: thrown, as the current core throws it.
+            // Inference found nothing wrong, so this is the module's diagnostic: thrown, as the old solver throws it.
             throw e
         }
         emitResult.internalFailure?.let { throw it }
@@ -856,7 +855,7 @@ class TypeChecker(
         )
     }
 
-    /** An unused binding's warning: what to write instead, by what bound it. One wording for both cores. */
+    /** An unused binding's warning: what to write instead, by what bound it. */
     /** An unused binding's warning: each kind has its own fix, and a pattern's depends on its [slot]. */
     internal fun unusedWarning(
         name: String, loc: Loc?, kind: com.mezze.language.typechecker.core.Unused.Kind,

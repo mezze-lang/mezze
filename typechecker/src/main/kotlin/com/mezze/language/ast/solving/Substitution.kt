@@ -435,7 +435,7 @@ data class Substitution(
     // A binding unification already produced is never overwritten here: extras go
     // in only for variables neither side had bound, so the merge cannot clobber
     // while fixing clobbering.
-    /** This substitution over [other], with [extras] for variables neither binds: the current core's compose passes the bindings a collision implies. */
+    /** This substitution over [other], with [extras] for variables neither binds: the old solver's compose passes the bindings a collision implies. */
     fun composeWith(other: Substitution, extras: Map<TypeVar, MezzeType>?): Substitution {
         // [other] is the accumulated substitution, usually large; this step is
         // small. Copying [other] at every step made solving a module quadratic in

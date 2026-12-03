@@ -17,7 +17,6 @@ import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.tree.EntryFunctionBuilder
-import com.mezze.language.typechecker.tree.TypedAstBuilder
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.ModuleTypeChecker
 import com.mezze.language.typechecker.module.TypedModuleResult
@@ -45,32 +44,20 @@ internal data class EmitResult(
     val internalFailure: com.mezze.language.typechecker.TypeCheckError? = null,
 )
 
-/**
- * What the current core's solver hands the build besides types: the codec and
- * derived impls it registered, and whether a format implements an ability.
- */
-interface GeneratedCodecs {
-    fun getGeneratedCodecImpls(): Collection<com.mezze.language.typechecker.derive.GeneratedCodecImpl>
-    fun implementsAbility(abilityName: String, configType: com.mezze.language.ast.MezzeType): Boolean
-}
-
 internal fun emitTypedModuleAndLower(
     parsedModule: ParsedModule,
     module: ParsedModule, // original module (pre-resolution) for type decl scanning
     solved: SolvedModule,
-    /** Each binding's inferred type, as the current core's build reads it. */
-    constraintTypes: Map<String, com.mezze.language.ast.MezzeType>,
     context: TypingContext,
     buildResult: ContextBuilder.BuildResult,
     importContext: ModuleImportContext?,
     registry: DeclarationRegistry,
-    solver: GeneratedCodecs?,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     isStdlibModule: Boolean,
     currentModulePath: String?,
     identityNames: com.mezze.language.parsedast.DeclIdentity.NameResolver,
-    /** The new core's typed module: built already, so only what follows the build runs. */
-    prebuilt: TypedModule? = null,
+    /** The module's typed tree, as inference built it. */
+    typed: TypedModule,
 ): EmitResult {
     val substitution = solved.substitution
     var emittedTypedModule: TypedModule? = null
@@ -83,93 +70,7 @@ internal fun emitTypedModuleAndLower(
         }
     }
 
-    if (prebuilt != null) {
-        emittedTypedModule = markBuildTimeUnits(prebuilt, importContext)
-    } else try {
-        val builder = TypedAstBuilder(
-            solved = solved,
-            constraintTypes = constraintTypes,
-            abilityImpls = context.getAllAbilityImpls(),
-            registry = registry,
-            performerToEffect = buildResult.performerToEffect,
-            importContext = importContext,
-            identifierContentHashes = context.getContentHashes(),
-            implDeclarations = buildResult.implDeclarations,
-            identityNames = identityNames,
-        )
-        val typed = builder.build(parsedModule)
-
-        val codecImpls = solver!!.getGeneratedCodecImpls()
-        // Pass the solver's impl-presence predicate so the generator can route a
-        // scalar-element sequence through the bulk ScalarSequence fast path when the
-        // format implements it, and fall back to the generic Sequence walk otherwise.
-        val codecGen = CodecGenerator(registry, implementsAbility = { ability, config ->
-            solver.implementsAbility(ability, config)
-        })
-        val extraImpls = mutableListOf<TypedAbilityImpl>()
-
-        // New codec ability shape (docs/codec/redesign-2026-09.md):
-        //   Encode 'config for 'a          — targetTypes = [config, data]
-        //   Decode 'config 'a for 'in      — targetTypes = [config, data, in]
-        // The primitive-seed pass the old codec used is gone: with the new
-        // Tier-3 abilities every derivation is triggered at a concrete call
-        // site, and the constraint solver registers all three positional
-        // types for us to consume here.
-        for (ci in codecImpls) {
-            try {
-                val abilityHash = registry.resolveAbilityHash(ci.abilityName)
-                val parsedImpl = when {
-                    WellKnownHashConstants.isEncodeFlavoredCodec(abilityHash) -> {
-                        if (ci.targetTypes.size != 2) continue
-                        codecGen.generateEncodeImpl(ci.targetTypes[0], ci.targetTypes[1])
-                    }
-                    WellKnownHashConstants.isDecodeFlavoredCodec(abilityHash) -> {
-                        if (ci.targetTypes.size != 3) continue
-                        codecGen.generateDecodeImpl(ci.targetTypes[0], ci.targetTypes[1], ci.targetTypes[2])
-                    }
-                    // Derived Eq for an anonymous record shape (AbilityChecker.registerDerivedShapeImpl).
-                    WellKnownHashConstants.isEq(abilityHash) -> {
-                        val shape = ci.targetTypes.singleOrNull() as? com.mezze.language.ast.MezzeType.RecordType ?: continue
-                        com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(shape)
-                    }
-                    else -> continue
-                }
-                // Generated here, so stamped here: as the module would resolve its names.
-                builder.buildCodecImpl(
-                    com.mezze.language.parsedast.DeclIdentity.stampSynthetic(
-                        parsedImpl, registry.identityScope(), currentModulePath ?: "",
-                    ),
-                    extraImpls,
-                )
-            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-                // A diagnostic is never "this codec simply does not apply" — it is a
-                // message written for the person compiling, at a location they can
-                // act on. Swallowing one replaces it with silence and a failure much
-                // further downstream. See the same split on the two handlers below.
-                throw e
-            } catch (e: Exception) {
-                // "Does not apply to this target" is decided ABOVE, by the `continue`
-                // branches — wrong arity, not a codec ability, not a record shape.
-                // Anything that reaches here got past all of them and then crashed,
-                // which is a compiler failure, not a shrug.
-                recordInternalFailure("deriving the ${ci.abilityName} codec impl for ${ci.targetTypes}", e)
-            }
-        }
-
-        val withImpls = if (extraImpls.isNotEmpty()) {
-            typed.copy(abilityImpls = typed.abilityImpls + extraImpls)
-        } else {
-            typed
-        }
-        emittedTypedModule = markBuildTimeUnits(withImpls, importContext)
-    } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-        // A TypeCheckError is a DIAGNOSTIC — a message written for the person
-        // compiling, at a location they can act on. It propagates unchanged; the
-        // handler below is for everything that is NOT one.
-        throw e
-    } catch (e: Exception) {
-        recordInternalFailure("building the typed AST", e)
-    }
+    emittedTypedModule = markBuildTimeUnits(typed, importContext)
 
     // #311: anonymous variant constructors must have a single shape per module.
     if (!isStdlibModule && emittedTypedModule != null) {

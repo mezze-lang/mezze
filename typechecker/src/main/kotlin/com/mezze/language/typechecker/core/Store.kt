@@ -11,7 +11,7 @@ import com.mezze.language.typechecker.types.TypeExpansionResult
 import com.mezze.language.typechecker.types.expandTypeApplication
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
-/** Two types that cannot be made equal, or another fault in the program: the current core words the diagnostic. */
+/** Two types that cannot be made equal, or another fault in the program: the old solver words the diagnostic. */
 class TypeError(val kind: String, message: String) : RuntimeException(message, null, false, false) {
     /** The syntax it is about: what the raise site names, else the innermost expression being typed. Only a diagnosis reads it. */
     var node: Any? = null
@@ -498,7 +498,7 @@ class Store(private val registry: DeclarationRegistry) {
     /** While set: a written variable that would have to be a type — or one with another — is the program's fault, as this. */
     var rigid: String? = null
 
-    /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written is the current core's order. */
+    /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written is the old solver's order. */
     val namedByImpl = java.util.IdentityHashMap<TypeApplication, Boolean>()
 
     private fun byName(app: TypeApplication) {
@@ -611,7 +611,7 @@ class Store(private val registry: DeclarationRegistry) {
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // Two records each written open over the same fields: a written `...` names no row, so neither says more than the other.
                 if (onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
-                // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
+                // A record with no row where the other's annotation leaves its row open: the old solver lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
                 // With more fields than the open type names, too: its `...` is where they go. Which of the two is passed to which
@@ -678,7 +678,7 @@ class Store(private val registry: DeclarationRegistry) {
         val tb = b.rowVar
         val metaA = ta != null && isMeta(ta)
         val metaB = tb != null && isMeta(tb)
-        // A written open group met by another: left to the current core.
+        // A written open group met by another: left to the old solver.
         fun differ(): Nothing = throw Unsupported("a group of constructors met by another group")
         // A closed group holds no constructor it does not list: the program's fault, whether a declaration, a match, a
         // binding or an annotation fixed it.
@@ -824,6 +824,16 @@ class Store(private val registry: DeclarationRegistry) {
                 val v = record(value); val d = record(demand)
                 // A value whose type is written open has the fields it names and no others anyone can count on: a position that
                 // takes exactly its fields asks for one of them it may not have.
+                // With the very fields the position takes, too: written open, it may hold more, and the position takes no more.
+                if (d.rowVar == null && v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified() && d.fields.keys.none { it !in v.fields }) {
+                    val names = d.fields.keys.joinToString(", ")
+                    throw TypeError("record-fields", "A value whose type is written open (`{ $names, ... }`) may hold more fields than it names, and this position takes exactly `{ $names }`. " +
+                        "Pass a record of exactly those fields, or let the position take more by writing its type open: `{ $names, ... }`.",
+                    ).coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, "build the record the position asks for from the value's fields: `{ ${d.fields.keys.joinToString(", ") { "$it = v.$it" }} }`").also {
+                        if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
+                        it.path.addAll(path)
+                    }
+                }
                 if (d.rowVar == null && v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified() && d.fields.keys.any { it !in v.fields }) {
                     throw TypeError("record-fields", "Record fields differ: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
                         if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
@@ -1029,7 +1039,7 @@ class Store(private val registry: DeclarationRegistry) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> return x
             is VarType -> return when {
                 x.variable.id < 0 -> if (levels[-x.variable.id - 1] == GENERIC) map.getOrPut(x.variable.id) { fresh() } as MezzeType else x
-                // A polyglot foreign handle may be another handle and never a structure: the current core keeps that rule.
+                // A polyglot foreign handle may be another handle and never a structure: the old solver keeps that rule.
                 all -> map.getOrPut(x.variable.id) { if (x.variable.isForeignKinded) foreignHandle(fresh()) else fresh() } as MezzeType
                 else -> x
             }
@@ -1308,15 +1318,15 @@ class Store(private val registry: DeclarationRegistry) {
         val r = if (r0.effectInstances.isEmpty()) r0
             else r0.copy(effectInstances = r0.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> zonk(v, w) }) })
         val tail = r.rowVar
-        // A use's copy of a declaration's written row that nothing bound is written as that row: the current core does not copy it.
+        // A use's copy of a declaration's written row that nothing bound is written as that row: the old solver does not copy it.
         if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { rowOrigin[index(tail)] ?: RowVar.userOpen() })
         if (r === e) return e
         val nothing = r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null
-        // A declared callback's row that a pure callback met is still written open, as the current core leaves it.
+        // A declared callback's row that a pure callback met is still written open, as the old solver leaves it.
         val written = e.rowVar
         if (nothing && written != null && isMeta(written)) {
             if (e.declaredOnCallback) return e.copy(rowVar = namedRows.getOrPut(written) { rowOrigin[index(written)] ?: RowVar.userOpen() })
-            // A use's copy of a written row that only pure functions met: the current core never binds it, and writes the row it copied.
+            // A use's copy of a written row that only pure functions met: the old solver never binds it, and writes the row it copied.
             if (!r.performed) rowOrigin[index(written)]?.let { origin -> return e.copy(rowVar = namedRows.getOrPut(written) { origin }) }
         }
         if (nothing && !r.performed && !e.declaredOnCallback) return null

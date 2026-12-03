@@ -43,12 +43,12 @@ class Resolve(
     private val boundToAssociated: Set<TypeVar> = emptySet(),
     private val abilities: Abilities? = null,
 ) {
-    /** Inside an impl's or performer's operation: each variable's copy for that operation, which the current core solves on its own. */
+    /** Inside an impl's or performer's operation: each variable's copy for that operation, which the old solver solves on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
     private val opRenames = java.util.IdentityHashMap<ParsedExpr, HashMap<TypeVar, MezzeType>>()
     private val shared = HashMap<TypeVar, MezzeType>()
 
-    /** Inside a top-level binding: each variable its annotation writes that the current core writes as another, with that other. */
+    /** Inside a top-level binding: each variable its annotation writes that the old solver writes as another, with that other. */
     private var taken: Map<TypeVar, MezzeType>? = null
 
     private fun z(t: MezzeType): MezzeType {
@@ -162,7 +162,7 @@ class Resolve(
         return out
     }
 
-    /** [m] with each requirement an operation's body used written on the operation once more, as the current core hands it to the tree builder. */
+    /** [m] with each requirement an operation's body used written on the operation once more, as the old solver hands it to the tree builder. */
     private fun repeated(m: ParsedModule): ParsedModule {
         if (again.isEmpty()) return m
         return m.copy(decls = m.decls.map { decl ->
@@ -329,7 +329,7 @@ class Resolve(
         }
     }
 
-    /** A performer operation's lambda: its untyped parameters are written as variables of their own, as the current core leaves them. */
+    /** A performer operation's lambda: its untyped parameters are written as variables of their own, as the old solver leaves them. */
     private var bare: DLambda? = null
 
     /** The parameter types an ability impl's operation is given from its ability's declaration. */
@@ -395,7 +395,7 @@ class Resolve(
                 val declared = pattern.fields[en.name] ?: continue
                 if (!declared.holdsTypeVar()) continue
                 if (en.value is DLambda) {
-                    // A callback's effects' associated types are the ones this use gives them, as the current core writes the callback.
+                    // A callback's effects' associated types are the ones this use gives them, as the old solver writes the callback.
                     val actual = taken?.get(en.name) ?: continue
                     if (!actual.holdsUnknownPlaceholder()) associatedBindings(declared, actual, bindings)
                     continue
@@ -535,7 +535,7 @@ class Resolve(
             return TypedIf(scrutinee, then, expr(branch(BuiltinTypes.FALSE).body, then.type), then.type, d.loc)
         }
         val shape = scrutinee.type
-        // A guard per alternative: one case per alternative, each with its own guard and the case's body — as the current core builds it.
+        // A guard per alternative: one case per alternative, each with its own guard and the case's body — as the old solver builds it.
         val cases = d.cases.flatMap { c ->
             if (c.altGuards.isEmpty()) listOf(case(c, ctx, shape))
             else c.parsed.patterns.mapIndexed { i, p ->
@@ -543,7 +543,7 @@ class Resolve(
             }
         }
         val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
-        // A name's type at a use has rows of its own, as the current core's generator gives it.
+        // A name's type at a use has rows of its own, as the old solver's generator gives it.
         val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.types.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }
         return TypedMatch(scrutinee, cases, result, d.loc, source)
     }

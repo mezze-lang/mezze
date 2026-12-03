@@ -53,7 +53,7 @@ internal object Faults {
         hints = listOf("use one variable in the impl's header if the two must agree"),
     )
 
-    /** A fault in an ability impl's operation [opName]: the current core solves the body alone and reports its first fault so. */
+    /** A fault in an ability impl's operation [opName]: the old solver solves the body alone and reports its first fault so. */
     fun inAbilityOperation(ability: String, opName: String, message: String, opLoc: Loc?): TypeCheckError = TypeCheckError(
         "Type error in ability '$ability' operation '$opName' implementation: $message",
         opLoc,
@@ -68,7 +68,7 @@ internal object Faults {
         hints = hints,
     )
 
-    /** A name nothing defines, in [label]'s operation [opName]: the current core types an operation's body alone and reports it so. */
+    /** A name nothing defines, in [label]'s operation [opName]: the old solver types an operation's body alone and reports it so. */
     fun undefinedInOperation(label: String, opName: String, name: String, loc: Loc?): TypeCheckError = TypeCheckError(
         "Type error in $label operation '$opName' implementation: Undefined variable '$name'",
         loc,

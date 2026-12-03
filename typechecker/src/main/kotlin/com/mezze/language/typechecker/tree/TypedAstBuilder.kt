@@ -465,7 +465,7 @@ class TypedAstBuilder(
     private val effectiveContentHashes: Map<BindingKey, Hash>
         get() = precomputedHashes ?: identifierContentHashes
 
-    /** When set, a simple top-level `let` is built by this instead of from [solved]: the new core's. */
+    /** When set, a simple top-level `let` is built by this instead of from [solved]: this core's. */
     internal var letBuilder: ((ParsedLetDecl) -> TypedLetDecl)? = null
     internal var expressionBuilder: ((ParsedTopLevelExpr, Int) -> TypedLetDecl?)? = null
     /** Builds an impl's or performer's operation from its implementation, context type and seeded parameter types; null leaves it to this builder. */

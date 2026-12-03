@@ -27,7 +27,7 @@ fun containsVarType(type: MezzeType): Boolean = type is MezzeType.VarType || typ
 /**
  * Whether a use's ability has an impl: a written one, one its structure derives, or — a format's `Encode` and
  * `Decode`, and the `Eq` of a record shape holding a newtype — one generated for the use and recorded in
- * [generatedCodecImpls]. One rule, asked by both cores.
+ * [generatedCodecImpls]. One rule.
  */
 class ImplDerivation(
     private val context: TypingContext,

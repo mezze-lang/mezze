@@ -15,7 +15,7 @@ import com.mezze.language.typedast.TypedExpr
  * typed tree once the module's variables are settled.
  */
 sealed class D(val loc: Loc, val ty: MezzeType) {
-    /** The current core's generator has only a type variable for this expression: what it decides while generating does not see [ty]. */
+    /** The old solver's generator has only a type variable for this expression: what it decides while generating does not see [ty]. */
     var open = false
 }
 

@@ -78,10 +78,6 @@ subprojects {
         // came to stand for two different declarations.
         systemProperty("mezze.store.verify", "1")
 
-        // The typechecker core a run uses (`MEZZE_CORE=new|old|diff`, and its `MEZZE_CORE_*` switches) changes what
-        // the tests see, so it is an input: without it the build cache handed one core's results to a run of the other.
-        inputs.property("mezzeCore", System.getenv().filterKeys { it.startsWith("MEZZE_CORE") }.toSortedMap().toString())
-
         // GATE MEMORY GUARD (2026-11-20). A test task is `maxParallelForks` JVMs of
         // `maxHeapSize` each, plus ~1 GB per fork of metaspace, Truffle code and
         // off-heap. Several sessions run gates on one machine at once; when their

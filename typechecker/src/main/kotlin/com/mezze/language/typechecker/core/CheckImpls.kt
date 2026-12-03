@@ -102,7 +102,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         }
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
-            // As the current core records them: on the impl's variables as the operation's own parameters mention them.
+            // As the old solver records them: on the impl's variables as the operation's own parameters mention them.
             val mentioned = HashSet<TypeVar>()
             com.mezze.language.ast.collectTypeVariables(expected.paramType, mentioned)
             val forall = d.forallVars.mapTo(HashSet()) { it.removePrefix("'") }
@@ -113,7 +113,7 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
             }
             if (again.isNotEmpty()) usedRequirements.getOrPut(hash) { HashMap() }[op.name] = again
         }
-        // A use of this impl in its own module is asked for what its bodies turned out to need, which is the current core's to do.
+        // A use of this impl in its own module is asked for what its bodies turned out to need, which is the old solver's to do.
         if (abilities.unwritten) {
             if (hash == null || abilities.used.any { it.second.removePrefix("'") !in mentionedBy(expected.paramType) }) {
                 throw Unsupported("an impl operation that needs an ability of a variable its parameters do not mention")
@@ -213,7 +213,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             o.resolved = true
             abilities.open.removeAt(abilities.open.size - 1)
         }
-        // The row as the current core writes an inherent operation's: names only, and closed — what a callback adds is the call's.
+        // The row as the old solver writes an inherent operation's: names only, and closed — what a callback adds is the call's.
         // What the body needs of the impl's variables, the operation's type asks of whoever uses it.
         needs.sortBy { c -> order[c] ?: Int.MAX_VALUE }
         // The written constraints come first, as written; a need the body found that one of them already says is that one.
