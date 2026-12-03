@@ -189,14 +189,14 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         val info = context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()
         val given = h.params
         if (info == null) {
-            // A performer nothing recorded the fields of: what it is handed is typed for itself and held to nothing.
-            if (given != null) return@map infer(given, env, null)
+            // A performer that declares no fields takes none.
+            if (given != null) { unexpectedParams(h, given); return@map infer(given, env, null) }
             return@map null
         }
         val map = HashMap<Any, Any>()
         val fields = info.performerFields as? RecordType
         val d = if (given != null) {
-            if (fields == null) throw Unsupported("handler params of a performer whose fields are not a record")
+            if (fields == null) { unexpectedParams(h, given); return@map infer(given, env, null) }
             val want = s.instantiate(fields, true, map)
             infer(given, env, want).also { s.unify(it.ty, want) }
         } else {
@@ -337,6 +337,17 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         if (mine.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)).rowVar } != null) throw Unsupported("a scope hook whose row is open")
         for (n in mine.names + mine.instances.keys) if (n != d.effect.localName) added += n
         mine.tail?.let { t -> for (n in s.effects(EffectRow(emptySet(), rowVar = t)).allEffectNames) if (n != d.effect.localName) added += n }
+        // What the hook writes of its result is what its body gives: worded here, the hook's own fault.
+        op.returnType?.let { written ->
+            val want = convert(written)
+            try { s.unify(body.ty, want) } catch (x: TypeError) {
+                throw com.mezze.language.typechecker.TypeCheckError(
+                    "`${op.name}` in impl '${d.performerName}' is written to return ${com.mezze.language.ast.prettyPrintType(want)}, " +
+                        "but its body returns ${com.mezze.language.ast.prettyPrintType(s.resolve(body.ty))}.",
+                    op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+                )
+            }
+        }
         return body.ty
     }
     val scopeType = initialize?.let { hook(it, scope) }
@@ -496,3 +507,14 @@ private fun Checker.schedulerHook(
     opKinds[op.implementation] = OpKind.PERFORMER
 }
 
+/** [given] handed to the performer of [h], which declares no fields: each field written is one it does not take. */
+private fun unexpectedParams(h: ParsedPerformHandler, given: ParsedExpr) {
+    val names = (given as? ParsedRecordLit)?.entries?.mapNotNull { (it as? ParsedRecordEntry.Field)?.name }
+    if (given is ParsedRecordLit && given.entries.isEmpty()) return
+    val what = if (names.isNullOrEmpty()) "parameters" else names.joinToString(", ") { "`$it`" }
+    throw com.mezze.language.typechecker.TypeCheckError(
+        "Performer '${h.performer.localName}' declares no parameters, but this `perform` passes $what. " +
+            "Write `perform ${h.performer.localName} in …`, or declare the fields on the impl.",
+        given.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+    )
+}

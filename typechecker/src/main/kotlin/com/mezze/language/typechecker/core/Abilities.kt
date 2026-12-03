@@ -330,6 +330,21 @@ class Abilities(
         for (o in waiting) if (o.args.none { growingHead(s.resolve(it)) }) { o.grew = false; attempt(o) }
     }
 
+    /** While [close] runs. */
+    private var closing = false
+
+    /**
+     * Once every declaration is typed: a use with something known of each argument that exactly one impl can still be for
+     * is that impl's — the value's own structure chose it, and the impl says what the value left unsaid (`None`'s type).
+     * A use with an argument nothing is known of is not chosen for: no value decides among its impls.
+     */
+    fun close() {
+        val waiting = open.filter { o -> !o.resolved && o.args.none { s.isUnbound(s.prune(it)) } }
+        if (waiting.isEmpty()) return
+        closing = true
+        try { for (o in waiting) attempt(o) } finally { closing = false }
+    }
+
     private fun attempt(o: Obligation) {
         if (o.resolved) return
         o.unmatched = false
@@ -415,6 +430,7 @@ class Abilities(
         if (wait != null && waiting == 1 && matches == 0 && !strict && o.args.size > 1 &&
             o.args.any { !s.isUnbound(s.prune(it)) } && o.args.all { val p = s.prune(it); s.isUnbound(p) || !s.mentionsMeta(p) }
         ) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
+        if (closing && wait != null && waiting == 1 && matches == 0 && !strict) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
         if (blind && index.blind == Index.UNASKED) index.blind = if (wait == null) Index.UNSETTLED else heads.indexOfFirst { it === wait }
         if (wait != null) { s.watch(wait, Retry(o)); return }
         if (matches > 1 && specifics == 1) { chosen = specific; chosenMap = specificMap; matches = 1 }

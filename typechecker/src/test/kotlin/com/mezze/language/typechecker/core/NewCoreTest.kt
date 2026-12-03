@@ -1462,12 +1462,13 @@ class NewCoreTest {
     }
 
     @Test
-    fun `a method on a name nothing determines reads a field of it`() = same(
-        """
-        let show = { p, q } -> "v = $(p.to_str {})"
-        let raw = { p } -> p.to_str {}
-        """
-    )
+    fun `a method on a name nothing determines reads a field of it`() {
+        // The receiver is a value of any type to what runs the call, which finds the method on the value: the tree says so,
+        // where the current core's has the record the call grew.
+        val code = "let show = { p, q } -> \"v = \$(p.to_str {})\"\nlet raw = { p } -> p.to_str {}\n"
+        assertNull(fallback(code))
+        assertEquals("{ p: { to_str: {} -> 'a } } -> 'a", printed(code, "raw"))
+    }
 
     @Test
     fun `a method only one impl could be for, on a receiver nothing determines, is refused`() {
@@ -2213,9 +2214,12 @@ class NewCoreTest {
         assertNull(refusal(alias + "let good = c.all { p = { x } -> True }\n"))
         assertNull(fallback(alias + "let bad = c.all { p = 5 }\n"))
         assertNotNull(refusal(alias + "let bad = c.all { p = 5 }\n"))
-        val handled = "type H = { tag: Int }\neffect E where { op: {} -> Int <E> }\nimpl E for H where { op = {} -> 1 }\nlet handled = {} -> perform H { tag = 0 } in E.op {}\n"
+        // A performer that declares no fields takes none: what it is handed is named and refused.
+        val handled = "effect E where { op: {} -> Int <E> }\nimpl E for H where { op = {} -> 1 }\nlet handled = {} -> perform H { tag = 0 } in E.op {}\n"
         assertNull(fallback(handled))
-        assertNull(refusal(handled))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(handled)?.code)
+        assertTrue(refusal(handled)!!.message!!.contains("declares no parameters, but this `perform` passes `tag`"))
+        assertNull(refusal(handled.replace("perform H { tag = 0 } in", "perform H in")))
     }
 
     /** A type an operation produces that the body of an annotated function never settles: no caller can choose it either, as without the annotation. */
@@ -2241,5 +2245,27 @@ class NewCoreTest {
         assertNull(fallback(code))
         val e = refusal(code)
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, e?.code)
+    }
+
+    /** A use the value's own structure leaves one impl for is that impl's, and the impl says what the value left unsaid; two that could be for it are not chosen between. */
+    @Test
+    fun `a literal one impl alone can be for is that impl's`() {
+        val head = "ability Into for 'x where { conv: { it: 'x } -> Str }\ntype Resp = { status: Int, url: Str, chunks: Option Str }\n" +
+            "impl Into for Resp where { conv = { it } -> \"resp\" }\nimpl Into for Str where { conv = { it } -> \"str\" }\n"
+        val one = head + "{ status = 203, url = \"\", chunks = None }.conv {}\n"
+        assertNull(fallback(one))
+        assertNull(refusal(one))
+        val two = head + "type Other = { status: Int, url: Str, chunks: Option Int }\nimpl Into for Other where { conv = { it } -> \"other\" }\n" +
+            "{ status = 203, url = \"\", chunks = None }.conv {}\n"
+        assertTrue(fallback(two) != null || refusal(two) != null, "nothing chooses between two impls the value could be for")
+    }
+
+    /** A scope hook's written result is what its body gives, in full. */
+    @Test
+    fun `a hook's written result is checked in full`() {
+        val db = "effect DB where {\n    query: { sql: Str } -> Str <DB>\n}\nimpl DB for PostgresDB where {\n"
+        val wrong = db + "    initialize_scope: {} -> { n: Str } = {} -> { n = 42 },\n    finalize_scope: {} -> {} = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
+        assertNull(fallback(wrong))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
     }
 }

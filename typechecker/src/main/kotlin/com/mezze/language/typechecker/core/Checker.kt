@@ -80,6 +80,8 @@ class Checker(internal val input: CoreInput) {
     internal val config = constraintConversionConfigFor(registry)
     internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty())
 
+    init { s.methodsOf = ::methodsOn }
+
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
 
@@ -392,6 +394,7 @@ class Checker(internal val input: CoreInput) {
             if (d.clean()) try {
                 abilities.settle(); s.drain()
                 abilities.regrown(); s.drain()
+                abilities.close(); s.drain()
                 if (d.clean()) requireOfNeedy()
                 if (abilities.open.isNotEmpty() && d.clean()) constrainedValues(top)
             } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
@@ -399,6 +402,7 @@ class Checker(internal val input: CoreInput) {
         }
         abilities.settle(); s.drain()
         abilities.regrown(); s.drain()
+        abilities.close(); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
@@ -1605,7 +1609,7 @@ class Checker(internal val input: CoreInput) {
         val body = try {
             infer(e.body, env.with(scope), exp?.returnType ?: writtenRet).also { b ->
                 if (writtenRet != null) trying(b.ty, writtenRet, { Site(e.body.loc, "Lambda return type annotation") }) { s.unify(b.ty, writtenRet) }
-                if (free) unpinnedParams(mine, scope.keys)
+                if (free) unpinnedParams(mine, scope.keys, fields.values)
             }
         } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult; lambdaParams = outerParams; abilities.givens = outerGivens }
         // What a lambda performs is the enclosing function's to know only once the lambda is called, if it is.
@@ -1974,6 +1978,39 @@ class Checker(internal val input: CoreInput) {
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
     }
 
+    /**
+     * A record only method calls gave its fields — the receiver of calls typed before anything said what it is — met by
+     * [type], which is no record: each field is the method of that name on [type], chosen now that a call says the type.
+     */
+    private fun methodsOn(grown: RecordType, type: MezzeType): Boolean {
+        val known = s.resolve(type)
+        if (known is FunctionType || known is VarType) return false
+        if (known is TypeApplication && s.expand(known) is RecordType) return false
+        // Only what the compiled call can find on the value itself: the derived `to_str` and `to_dbg`, printed from the value's
+        // shape. Any other method would need the call compiled for the type each caller passes, which it is not.
+        if (s.record(grown).fields.keys.any { it != Keywords.TO_STR && it != Keywords.TO_DBG }) return false
+        for ((m, f) in s.record(grown).fields) {
+            val field = s.prune(f) as? FunctionType ?: return false
+            val (inherent, able) = methodsNamed.getOrPut(m) {
+                context.findAnonymousMethodsByName(m) to context.findAbilitiesByMethodName(m).mapNotNull { abilities.named(it.first) }.distinct()
+            }
+            val picked = pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash }
+                ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> inherent.filter { it.targetTypeName == n }.singleOrNull() }
+            val fn: FunctionType = if (picked != null) {
+                (s.instantiate(picked.methodType, true) as? FunctionType ?: return false).also { for (c in it.abilityConstraints) abilities.require(c) }
+            } else {
+                val a = able.singleOrNull() ?: return false
+                val (op, ob) = abilities.operation(a, m) ?: return false
+                s.unify(ob.args.last(), type)
+                op
+            }
+            val p = (s.prune(fn.paramType) as? RecordType)?.let(s::record) ?: return false
+            p.fields[Keywords.IT]?.let { s.unify(it, type) }
+            s.unify(field, FunctionType(RecordType(p.fields - Keywords.IT, p.rowVar), fn.returnType, fn.effects))
+        }
+        return true
+    }
+
     /** The inherent methods and the abilities with an operation of each name asked for so far. */
     private val methodsNamed = HashMap<String, Pair<List<TypingContext.InherentMethodInfo>, List<AbilityDef>>>()
 
@@ -2207,8 +2244,10 @@ class Checker(internal val input: CoreInput) {
      * A free-standing lambda's calls on a parameter of its own that nothing in its body determined, a method only one
      * impl could be for aside: each reads a field of the parameter, a function that performs what its row will say.
      */
-    private fun unpinnedParams(mine: Ambient, params: Set<String>) {
+    private fun unpinnedParams(mine: Ambient, params: Set<String>, types: Collection<MezzeType>) {
         if (unpinned.isEmpty()) return
+        // A name taken out of a parameter — a field, a pattern's binding — is a part of what the function is passed.
+        val parts by lazy { HashSet<Int>().also { into -> for (t in types) s.metas(t, into) } }
         val it = unpinned.iterator()
         while (it.hasNext()) {
             val u = it.next()
@@ -2216,7 +2255,7 @@ class Checker(internal val input: CoreInput) {
             val d = u.call
             if (d.info.implHash != null) { it.remove(); continue }
             val r = s.prune(d.recv.ty)
-            if (!s.isUnbound(r) || root(u.receiver) !in params || onlyOne(u)) continue
+            if (!s.isUnbound(r) || (root(u.receiver) !in params && (r as VarType).variable.id !in parts) || onlyOne(u)) continue
             it.remove()
             val fn = d.info.fnType as FunctionType
             val row = EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))

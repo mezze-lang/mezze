@@ -143,33 +143,47 @@ class MethodOnExtractedReceiverTest {
         assertNotNull(e, "function receiver via variant payload must be rejected")
     }
 
-    // ── an Int is (correctly) REJECTED, same as a top-level receiver ──────────
+    // ── a method on a receiver nothing in the function determines is resolved at the call ──
     //
-    // `.to_str {}` on an unconstrained receiver requires a STRUCTURAL `to_str`
-    // method (`{ to_str: {} -> _ }`). An Int does NOT have a `to_str` field — it
-    // has `int::to_str` as a free function — so it is rejected, EXACTLY as the
-    // top-level `{ x } -> x.to_str {}` then `x = 5` case is rejected. To
-    // stringify an Int, call `int::to_str { n = n }` explicitly. These assert the
-    // extracted position stays consistent with the top-level one (both reject),
-    // rather than the extracted one silently accepting anything (the old bug).
+    // `.to_str {}` on a receiver whose type the function does not know asks for "something
+    // with a `to_str`", and the call says what: an Int has `to_str`, so the call is typed
+    // with Int's — whether the receiver is a parameter, a field of one, or bound by a
+    // pattern, and whether the call is the module's expression or under a `let`. No
+    // annotation is needed. A value with no such method (a function) is still refused,
+    // above. This is the new core's rule; the current core refused the Int under `let`
+    // and accepted it as the module's expression.
 
-    @Test fun `an Int is rejected for a field-accessed to_str receiver, like top-level`() {
-        // Reference: the top-level `{ x } -> x.to_str {}` also rejects x = 5.
-        assertNotNull(err("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"),
-            "sanity: top-level to_str rejects an Int")
-        assertNotNull(err("""
+    private fun underNew(src: String): String? = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) { err(src) }
+
+    @Test fun `an Int is accepted for a to_str receiver that is a parameter or a field of one`() {
+        assertNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "Int has to_str: resolved at the call")
+        assertNull(underNew("""
             let x = { r } -> r.n.to_str {}
             let ok = x { r = { n = 400 } }
-        """), "an Int field has no structural to_str — rejected, same as top-level")
+        """), "the same through a field")
     }
 
-    @Test fun `an Int payload is rejected for a variant-pattern to_str receiver`() {
-        assertNotNull(err("""
+    @Test fun `an Int payload is accepted for a pattern-bound to_str receiver, under let and as the module's expression`() {
+        val show = """
             let show = { qty } -> match qty is
               Grams { n } -> n.to_str {}
               other -> "u"
-            let ok = show { qty = Grams { n = 400 } }
-        """), "an Int variant payload has no structural to_str — rejected")
+        """.trimIndent()
+        assertNull(underNew(show + "\nlet ok = show { qty = Grams { n = 400 } }"), "under a let")
+        assertNull(underNew(show + "\nshow { qty = Grams { n = 400 } }"), "as the module's expression")
+        assertNull(underNew("""
+            let x = { r } -> do
+              let { n } = r
+              n.to_str {}
+            let ok = x { r = { n = 400 } }
+        """), "let-destructured")
+    }
+
+    @Test fun `a method the passed type does not have is refused at the call`() {
+        assertNotNull(underNew("let x = { y } -> y.to_upper {}\nlet r = x { y = 5 }"), "Int has no to_upper")
+        // A method other than the derived `to_str`/`to_dbg` is still refused at the call even where the passed type has
+        // it: the compiled call cannot find it on the value (#216). Lifting this needs the call compiled per caller.
+        assertNotNull(underNew("let x = { y } -> y.abs {}\nlet r = x { y = 5 }"), "abs is not found on the value at runtime")
     }
 
     // ── the explicit int::to_str form is how you stringify a concrete Int ─────

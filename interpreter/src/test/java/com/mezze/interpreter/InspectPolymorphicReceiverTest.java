@@ -70,6 +70,28 @@ class InspectPolymorphicReceiverTest {
     }
 
     @Test
+    void toStrOnMatchArmBindingRunsUnderALetToo() {
+        // The call says what the receiver is, bound under a `let` as much as when it is the module's expression.
+        Object r = MezzeTestHelper.run("""
+            let show = { a } -> match a is
+              Grams { n } -> n.to_str {}
+            let ok = show { a = Grams { n = 4 } }
+            ok
+            """);
+        assertEquals("4", r.toString());
+    }
+
+    @Test
+    void toStrOnAParameterIsResolvedAtTheCall() {
+        Object r = MezzeTestHelper.run("""
+            let show = { n } -> n.to_str {}
+            let ok = show { n = 4 }
+            ok
+            """);
+        assertEquals("4", r.toString());
+    }
+
+    @Test
     void toDbgOnDeclaredVariantStillWorks() {
         // The concrete path: declaring the type gave a real PrintType and
         // always worked. It must keep working.

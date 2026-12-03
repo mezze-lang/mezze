@@ -257,7 +257,8 @@ class Resolve(
         is DMethod -> method(d, ctx)
         is DStatic -> static(d)
         is DField -> {
-            val receiver = expr(d.recv, null)
+            // A method's receiver nothing determined is a value of any type to what runs the call: it finds the method on the value.
+            val receiver = expr(d.recv, null).let { r -> if (d.method && r is TypedVar && r.type is RecordType) r.copy(type = VarType(TypeVar.freshInternal("receiver_${r.name}"))) else r }
             val receiverType = closeGeneratedRowVars(receiver.type, s.kept)
             val type = when {
                 ctx != null && ctx !is VarType -> ctx
@@ -476,7 +477,7 @@ class Resolve(
     private fun method(d: DMethod, ctx: MezzeType?): TypedExpr {
         val info = d.info
         // Nothing chose the receiver's type: the call reads a field of it.
-        info.field?.let { f -> return expr(DCall(DField(d.recv, d.member, d.accessLoc, f), d.arg, false, f, d.loc, d.ty), ctx) }
+        info.field?.let { f -> return expr(DCall(DField(d.recv, d.member, d.accessLoc, f).also { it.method = true }, d.arg, false, f, d.loc, d.ty), ctx) }
         val inherent = info.ability == null
         val receiver = expr(d.recv, null)
         val solvedFn = info.fnType?.let(::z)

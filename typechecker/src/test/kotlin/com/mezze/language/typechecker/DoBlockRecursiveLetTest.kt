@@ -107,7 +107,7 @@ class DoBlockRecursiveLetTest {
             effect E where { op: {} -> Int <E> }
             impl E for H where { op = {} -> 1 }
 
-            let handled = {} -> perform H { tag = 0 } in E.op {}
+            let handled = {} -> perform H in E.op {}
 
             let local_loop = { n } -> do
               let go = { i, acc } ->
@@ -126,7 +126,7 @@ class DoBlockRecursiveLetTest {
             effect E where { op: {} -> Int <E> }
             impl E for H where { op = {} -> 1 }
 
-            let handled = {} -> perform H { tag = 0 } in E.op {}
+            let handled = {} -> perform H in E.op {}
 
             let go_top = { i, acc } ->
               if i <= 0 then acc
