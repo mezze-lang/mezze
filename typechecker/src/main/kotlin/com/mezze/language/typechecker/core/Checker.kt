@@ -382,7 +382,7 @@ class Checker(internal val input: CoreInput) {
             currentAt = Int.MAX_VALUE
             top[e] = infer(e.expression, empty, null)
             ambient = null
-            loaded(outside)
+            loaded(outside, expression = true)
             s.drain()
             declared()
         }
@@ -447,12 +447,13 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** What a value typed outside any function performed, or null when nothing; a row left open there closes on what it names. */
-    private fun loaded(a: Ambient): Loads? {
+    private fun loaded(a: Ambient, expression: Boolean = false): Loads? {
         a.tail?.let { t ->
             var rest = s.effects(EffectRow(emptySet(), rowVar = t))
             // Outside any function nothing can add to a row left open: it performs only what it names.
             rest.rowVar?.takeIf { s.isMeta(it) }?.let { r -> s.unify(EffectRow(emptySet(), rowVar = r), EffectRow(emptySet())); rest = s.effects(EffectRow(emptySet(), rowVar = t)) }
-            if (rest.rowVar != null) throw Unsupported("an effect performed outside any function")
+            // The module's own expression performs what whoever runs the module handles: a row still open there is theirs to close.
+            if (rest.rowVar != null && !expression) throw Unsupported("an effect performed outside any function")
             a.names += rest.effects
             for (i in rest.effectInstances) instance(a, i)
         }
@@ -2860,7 +2861,7 @@ class Checker(internal val input: CoreInput) {
                     val owner = before.identity.displayNameOrNull()
                     val meant = com.mezze.language.typechecker.util.StringDistance.suggestDidYouMean(p.constructor, names)?.let { " ($it)" } ?: ""
                     com.mezze.language.typechecker.TypeCheckError(
-                        if (owner != null) "Constructor '${p.constructor}'$meant not found in closed variant '$owner'. Available constructors: ${names.joinToString(", ")}"
+                        if (owner != null) "The closed variant '$owner' does not have constructor '${p.constructor}'$meant. Constructor '${p.constructor}' not found; available constructors: ${names.joinToString(", ")}"
                         else "Variant type does not have constructor '${p.constructor}'. ${com.mezze.language.typechecker.util.StringDistance.suggestOrList(p.constructor, names, "constructors")}",
                         p.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
                     )
@@ -2894,6 +2895,12 @@ class Checker(internal val input: CoreInput) {
                 for (en in p.entries) pattern(en.pattern ?: ParsedVariablePattern(en.name, en.loc), fields.getValue(en.name), bindings)
             }
             is ParsedConstructorPattern -> {
+                // `N { … }` over a newtype's name: a newtype is erased to its payload, so there is no `N` tag to match.
+                if (registry.typeDeclarations[p.constructor]?.definition is ParsedNewtypeDef) throw com.mezze.language.typechecker.TypeCheckError(
+                    "`${p.constructor}` is a newtype, not a variant constructor. Match it with `${p.constructor}.(inner)`: a newtype is erased to its " +
+                        "payload at runtime, so there is no `${p.constructor}` tag for `${p.constructor} { … }` to match.",
+                    p.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
+                )
                 if (p.payload == null && (p.constructor == BuiltinTypes.TRUE || p.constructor == BuiltinTypes.FALSE)) {
                     if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, PrimitiveTypes.BOOL_TYPE)
                     return
