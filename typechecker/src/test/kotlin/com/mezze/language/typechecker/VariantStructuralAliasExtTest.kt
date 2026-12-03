@@ -363,7 +363,9 @@ class VariantStructuralAliasExtTest {
     // welcome and don't fire the alias-arms-equal heuristic.
     // =====================================================================
     @Test
-    fun `wildcard arm keeps variant open — extra arms allowed`() {
+    fun `a wildcard arm does not open a declared group`() {
+        // `Red` is `Color`'s constructor, so `count` takes a `Color`; the wildcard covers Green and Blue, not tags `Color`
+        // does not hold. The module's own expression is checked as a `let`'s value is: `Pink` is refused there too.
         val main = """
             pub type Color = | Red, Green, Blue |
 
@@ -371,13 +373,11 @@ class VariantStructuralAliasExtTest {
               Red -> 1
               _ -> 0
 
-            ## Pink is fine here because the wildcard keeps the variant open.
             count { v = Pink }
         """
         val r = checkMain(main)
-        assertTrue(r.isSuccess) {
-            "Wildcard should keep variant open and accept Pink; got: ${r.exceptionOrNull()?.message}"
-        }
+        assertTrue(r.isFailure) { "Pink is not a Color, whatever the wildcard covers" }
+        assertTrue(checkMain(main.replace("count { v = Pink }", "count { v = Green }")).isSuccess) { "a Color the wildcard covers is taken" }
     }
 
     // =====================================================================

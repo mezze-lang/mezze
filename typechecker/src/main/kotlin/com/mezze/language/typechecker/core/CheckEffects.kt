@@ -46,6 +46,14 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     val map = HashMap<Any, Any>()
     val fn = s.instantiate(under, true, map) as FunctionType
     val arg = infer(e.arguments, env, fn.paramType)
+    // An operation is performed with every argument it declares: there is no performing it in part.
+    ((s.prune(fn.paramType) as? RecordType)?.let(s::record))?.let { p ->
+        val given = (s.prune(arg.ty) as? RecordType)?.let(s::record)
+        if (given != null && given.rowVar == null && p.fields.keys.any { it !in given.fields }) {
+            val missing = p.fields.keys.filter { it !in given.fields }
+            throw TypeError("record-fields", "an effect operation called without all its arguments").worded { Faults.operationMissingArguments(effect, ma.member, missing, e.loc) }
+        }
+    }
     // The arguments are passed to the operation as to a function: a callback slot's `<*>` asks a callback that performs.
     s.into(fn.paramType, arg.ty)
     took(map.values, arg)

@@ -158,7 +158,16 @@ class Abilities(
             ops[op.name] = if (op.effects == null && op.abilityConstraints.isEmpty()) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
                 // A row naming an effect this module does not import cannot be written here: the operation is then the current core's.
                 else try { convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, op.abilityConstraints, op.loc), cache) as FunctionType }
-                    catch (e: com.mezze.language.typechecker.TypeCheckError) { continue }
+                    catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                        // Its row names an effect this module does not import: the operation as its own module converted it, over this ability's variables.
+                        val theirs = ((decl.contentHash?.let(context::getAbilityOperationTypeByHash) ?: context.getAbilityOperationType(decl.name)) as? RecordType)
+                            ?.fields?.get(op.name) as? FunctionType ?: continue
+                        val vars = HashSet<TypeVar>()
+                        com.mezze.language.ast.collectTypeVariables(theirs, vars)
+                        val mine = HashMap<TypeVar, MezzeType>()
+                        for (v in vars) cache[v.name]?.let { mine[v] = VarType(it) }
+                        (if (mine.isEmpty()) theirs else substituteTypeVars(theirs, mine)) as FunctionType
+                    }
         }
         return AbilityDef(decl, decl.contentHash, params, assoc, ops)
     }

@@ -619,7 +619,8 @@ internal class Diagnosis(private val c: Checker) {
         val annotation = top?.takeIf { x.kind == "assoc" || x.kind == "unasked-ability" }
         val said = (x.message ?: x.kind).replaceFirstChar { it.uppercase() }
         val message = when {
-            m != null && x.code == null -> m.message
+            // What the unifier says of two types is for a log; a raise site that names a code words its own.
+            m != null && (x.code == null || x.message?.let { it.startsWith("Type mismatch: ") || it.startsWith("Record fields differ: ") } == true) -> m.message
             annotation != null -> "Type annotation ${if (x.kind == "assoc") "for" else "mismatch for"} '${annotation.decl.variableName}': ${x.message}"
             else -> said
         }

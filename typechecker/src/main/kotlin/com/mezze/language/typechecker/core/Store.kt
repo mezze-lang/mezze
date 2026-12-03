@@ -602,6 +602,7 @@ class Store(private val registry: DeclarationRegistry) {
             metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)); ordered(a, b, ta) }
             metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)); ordered(b, a, tb) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
+                if (oneDeclaration && onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
@@ -634,6 +635,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun freshRowAt(lvl: Int, kind: Byte): RowVar = freshRow(kind).also { rowLevels[index(it)] = lvl }
 
+    /** Inside two uses of one declared variant: an open row its payload writes is the declaration's one row, however each conversion named it. */
+    private var oneDeclaration = false
+
     private fun unifyVariants(a0: VariantType, b0: VariantType) {
         val a = variant(a0)
         val b = variant(b0)
@@ -644,7 +648,11 @@ class Store(private val registry: DeclarationRegistry) {
             if (wide && met(a0, b0)) return
             if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) try { unify(a.typeArgs[i], b.typeArgs[i]); sameGroups(a.typeArgs[i], b.typeArgs[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.VARIANT_ARG, index = i)) }
             // One declaration: its constructors are the same, whichever written row each side carries.
-            for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.CONSTRUCTOR, k)) } }
+            val within = oneDeclaration
+            oneDeclaration = true
+            try {
+                for ((k, x) in a.constructors) { val y = b.constructors[k]; if (x != null && y != null) try { unify(x, y) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.CONSTRUCTOR, k)) } }
+            } finally { oneDeclaration = within }
             if (wide) unified.getOrPut(a0) { java.util.IdentityHashMap() }[b0] = true
             return
         }
@@ -678,7 +686,12 @@ class Store(private val registry: DeclarationRegistry) {
                 // other; sharing a tag otherwise, the one name would stand for two groups' members.
                 val fromA = index(ta!!) in projected
                 val fromB = index(tb!!) in projected
-                if (fromA && fromB && onlyA != null && onlyB != null && a.constructors.keys.any { it in b.constructors }) mismatch(a, b)
+                if (fromA && fromB && onlyA != null && onlyB != null && a.constructors.keys.any { it in b.constructors }) {
+                    val shared = a.constructors.keys.filter { it in b.constructors }.sorted().joinToString(", ")
+                    throw TypeError("mismatch", "Constructor(s) '$shared' belong to both ${com.mezze.language.typechecker.printing.MismatchText.describeVariant(a)} and " +
+                        "${com.mezze.language.typechecker.printing.MismatchText.describeVariant(b)}, so these groups cannot combine: the shared name would have to mean both at once. " +
+                        "Groups with no tag in common combine freely").coded(com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR)
+                }
                 val tail = freshRowAt(minOf(rowLevels[index(ta)], rowLevels[index(tb)]), VARIANT)
                 if (fromA || fromB) projected += index(tail)
                 // Two groups each left open: what both take beyond their constructors, the one they make takes too.

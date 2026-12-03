@@ -826,4 +826,12 @@ internal object Faults {
             "`cont.abort { val = … }` decides what the whole block yields, so the payload and the block's type are the same thing.",
         loc, code = ErrorCode.T0201_TYPE_MISMATCH,
     )
+
+    /** An effect's operation performed with some of the arguments it declares left out. */
+    fun operationMissingArguments(effect: String, op: String, missing: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
+        "`$effect.$op` needs ${missing.joinToString(", ") { "`$it`" }}, which this call does not give. " +
+            "An effect's operation is performed with every argument it declares — it cannot be applied in part.",
+        loc, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
+        hints = listOf("pass ${missing.joinToString(", ") { "`$it = …`" }}, or wrap the call in a function that takes ${if (missing.size == 1) "it" else "them"}: `{ ${missing.joinToString(", ")} } -> $effect.$op { … }`"),
+    )
 }

@@ -1433,6 +1433,22 @@ class Checker(internal val input: CoreInput) {
                     EffectRow(named, instances.values.toSet(), ra.effectHashes + rb.effectHashes, null, ra.performed || rb.performed))
             }
         }
+        // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both.
+        val va = (s.prune(a) as? VariantType)?.let { s.variant(it) }
+        val vb = (s.prune(b) as? VariantType)?.let { s.variant(it) }
+        if (va != null && vb != null && va.identity == com.mezze.language.ast.TypeIdentity.Anonymous && vb.identity == com.mezze.language.ast.TypeIdentity.Anonymous &&
+            !va.ascriptionWall && !vb.ascriptionWall && va.typeArgs.isEmpty() && vb.typeArgs.isEmpty() &&
+            ((va.rowVar == null && vb.constructors.keys.any { it !in va.constructors }) || (vb.rowVar == null && va.constructors.keys.any { it !in vb.constructors })) &&
+            listOfNotNull(va.rowVar, vb.rowVar).all { s.isMeta(it) } &&
+            va.constructors.all { (k, x) -> k !in vb.constructors || (x == null) == (vb.constructors[k] == null) }
+        ) {
+            val both = LinkedHashMap<String, MezzeType?>(va.constructors)
+            for ((k, y) in vb.constructors) {
+                val x = both[k]
+                if (k !in both) both[k] = y else if (x != null && y != null) meet(x, y, site)
+            }
+            return VariantType(both, if (va.rowVar == null && vb.rowVar == null) null else s.freshRow(Store.VARIANT))
+        }
         joined { meet(a, b, site) }
         return a
     }
@@ -2750,7 +2766,29 @@ class Checker(internal val input: CoreInput) {
     ) {
         val was = inPattern
         inPattern = true
-        try { patternOf(p, ty, bindings, arms, partial) } finally { inPattern = was }
+        patternDepth++
+        try { patternOf(p, ty, bindings, arms, partial) } finally { inPattern = was; patternDepth-- }
+    }
+
+    /** How deep in a pattern the part being typed is: 0 for the pattern a case is written as. */
+    private var patternDepth = 0
+
+    /** A constructor pattern [p] over a value of type [ty]: the value's group must hold it. One it does not is the pattern's fault, named there. */
+    private fun constructorOf(p: ParsedConstructorPattern, ty: MezzeType, asked: MezzeType) {
+        val before = (s.prune(ty) as? VariantType)?.let { s.variant(it) }
+        try { s.unify(ty, asked) } catch (x: TypeError) {
+            // At depth the fault is the field's the group is the type of, worded with the way to it by whoever catches it.
+            if (x.worded == null && x.code == null && before != null && before.rowVar == null && p.constructor !in before.constructors && patternDepth <= 1) {
+                val names = before.constructors.keys.toList()
+                x.at(p).worded {
+                    com.mezze.language.typechecker.TypeCheckError(
+                        "Variant type does not have constructor '${p.constructor}'. ${com.mezze.language.typechecker.util.StringDistance.suggestOrList(p.constructor, names, "constructors")}",
+                        p.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
+                    )
+                }
+            } else if (x.code == null && x.worded == null && patternDepth > 1) x.coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH)
+            throw x
+        }
     }
 
     private fun patternOf(
@@ -2788,12 +2826,12 @@ class Checker(internal val input: CoreInput) {
                     val payload = p.payload?.let { s.fresh() }
                     val made = VariantType(mapOf(p.constructor to payload), s.freshRow(Store.VARIANT))
                     matched?.add(made)
-                    if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, made)
+                    if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) constructorOf(p, ty, made)
                     p.payload?.let { pattern(it, payload!!, bindings) }
                     return
                 }
                 val (type, payload, has) = declaredVariant(p.constructor, p.payload != null, arms)
-                if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) s.unify(ty, type)
+                if (diag?.notAVariant(listOf(p.constructor), ty, p.loc) != true) constructorOf(p, ty, type)
                 val sub = p.payload
                 if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")
                     .worded { Faults.constructorPayload(p.constructor, null, has, null, true, p.loc) }

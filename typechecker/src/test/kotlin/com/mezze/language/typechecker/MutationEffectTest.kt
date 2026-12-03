@@ -141,12 +141,28 @@ class MutationEffectTest {
         val source = """
             use std::effects::mutation::{Mut, DebugLocalMut}
 
-            let test = {} -> perform DebugLocalMut in Mut.mutate {}
+            let test = {} -> perform DebugLocalMut in Mut.mutate { act = {} -> 1 }
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         val result = typeChecker.typeCheck(parsedModule, Paths.get("."))
         assertNotNull(result)
+    }
+
+    @Test
+    fun `an effect operation is performed with every argument it declares`() {
+        // `Mut.mutate {}` leaves out `act`. A function called so is applied in part; an operation is performed or it is not,
+        // so the call is refused and names what it left out. (The current core typed it as a function of the rest.)
+        val source = """
+            use std::effects::mutation::{Mut, DebugLocalMut}
+
+            let test = {} -> perform DebugLocalMut in Mut.mutate {}
+        """.trimIndent()
+        val e = com.mezze.language.typechecker.core.CoreSwitch.watching(com.mezze.language.typechecker.core.CoreSwitch.Mode.NEW, {}) {
+            org.junit.jupiter.api.Assertions.assertThrows(TypeCheckError::class.java) { typeChecker.typeCheck(parser.parseParsedModule(source, "test.mz"), Paths.get(".")) }
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
+        assertTrue(e.message.contains("`act`"), e.message)
     }
 
     // ========================================================================
