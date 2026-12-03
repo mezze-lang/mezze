@@ -1,5 +1,8 @@
 package com.mezze.language.typechecker.core
 
+import com.mezze.language.ast.TypeVar
+import com.mezze.language.ast.TypeIdentity
+import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.typedast.*
 
@@ -97,5 +100,77 @@ object TreeDump {
         is TypedRecordPattern -> "{${p.fields.joinToString { f -> f.name + (f.pattern?.let { " = " + pattern(it) } ?: "") }}${if (p.isOpen) ", ..." else ""}}: ${TypeText.of(p.type)}"
         is TypedSeqPattern -> "[${p.elements.joinToString { pattern(it) }}${p.rest?.let { ", ...$it" } ?: ""}]: ${TypeText.of(p.type)}"
         is TypedStringInterpPattern -> "str${p.parts}"
+    }
+}
+
+/** A type as text with everything two types can differ in: identities, rows, flags, variable ids. */
+object TypeText {
+    fun of(t: MezzeType): String = StringBuilder().also { put(t, it, 0) }.toString()
+
+    private fun id(i: TypeIdentity): String = when (i) {
+        is TypeIdentity.Declared -> "@${i.displayName}#${i.hash.hex.take(6)}"
+        is TypeIdentity.Builtin -> "@!${i.name}"
+        TypeIdentity.Anonymous -> ""
+    }
+
+    private fun put(t: MezzeType, sb: StringBuilder, depth: Int) {
+        if (depth > 12) { sb.append("…"); return }
+        when (t) {
+            MezzeType.IntType -> sb.append("Int")
+            MezzeType.FloatType -> sb.append("Float")
+            MezzeType.StringType -> sb.append("Str")
+            MezzeType.FracType -> sb.append("Frac")
+            MezzeType.CharType -> sb.append("Char")
+            MezzeType.BytesType -> sb.append("Bytes")
+            is MezzeType.VarType -> sb.append(t.variable.name).append('#').append(t.variable.id)
+            is MezzeType.RecordType -> {
+                sb.append('{')
+                var first = true
+                for ((k, v) in t.fields) { if (!first) sb.append(", "); first = false; sb.append(k).append(": "); put(v, sb, depth + 1) }
+                t.rowVar?.let { sb.append(" | ").append(it.name) }
+                sb.append('}').append(id(t.identity))
+                if (t.typeArgs.isNotEmpty()) args(t.typeArgs, sb, depth)
+            }
+            is MezzeType.VariantType -> {
+                sb.append('|')
+                var first = true
+                for ((k, v) in t.constructors) { if (!first) sb.append(", "); first = false; sb.append(k); if (v != null) { sb.append(' '); put(v, sb, depth + 1) } }
+                t.rowVar?.let { sb.append(" | ").append(it.name) }
+                sb.append('|').append(id(t.identity))
+                if (t.ascriptionWall) sb.append("!wall")
+                if (t.typeArgs.isNotEmpty()) args(t.typeArgs, sb, depth)
+            }
+            is MezzeType.NewtypeType -> { sb.append("newtype ").append(t.name).append('.').append(t.constructor).append('('); put(t.wrappedType, sb, depth + 1); sb.append(')').append(id(t.identity)) }
+            is MezzeType.TypeApplication -> { sb.append(t.constructor).append(id(t.identity)); if (t.args.isNotEmpty()) args(t.args, sb, depth) }
+            is MezzeType.FunctionType -> {
+                sb.append('('); put(t.paramType, sb, depth + 1); sb.append(" -> "); put(t.returnType, sb, depth + 1)
+                t.effects?.let { sb.append(' '); put(it, sb, depth + 1) }
+                for (c in t.abilityConstraints) {
+                    sb.append(" with ").append(c.abilityName).append(c.abilityHash?.let { "#${it.hex.take(6)}" } ?: "#?")
+                    args(c.typeArgs, sb, depth)
+                    for ((k, v) in c.associatedTypeBindings) { sb.append(" having ").append(k).append(" = "); put(v, sb, depth + 1) }
+                }
+                sb.append(')')
+            }
+            is MezzeType.EffectRow -> {
+                sb.append('<').append(t.effects.sorted().joinToString(", "))
+                for (i in t.effectInstances.sortedBy { it.name }) {
+                    sb.append(", ").append(i.name).append(" having")
+                    for ((k, v) in i.associatedTypes) { sb.append(' ').append(k).append(" = "); put(v, sb, depth + 1) }
+                }
+                if (t.effectHashes.isNotEmpty()) sb.append(" #").append(t.effectHashes.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value.hex.take(6)}" })
+                t.rowVar?.let { sb.append(" | ").append(it.name) }
+                if (t.performed) sb.append(" *")
+                if (t.caughtByAncestor.isNotEmpty()) sb.append(" caught=").append(t.caughtByAncestor.sorted())
+                if (t.declaredOnCallback) sb.append(" cb")
+                sb.append('>')
+            }
+        }
+    }
+
+    private fun args(a: List<MezzeType>, sb: StringBuilder, depth: Int) {
+        sb.append('[')
+        for ((i, x) in a.withIndex()) { if (i > 0) sb.append(", "); put(x, sb, depth + 1) }
+        sb.append(']')
     }
 }

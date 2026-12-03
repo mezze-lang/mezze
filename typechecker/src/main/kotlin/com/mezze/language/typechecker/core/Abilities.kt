@@ -465,7 +465,6 @@ class Abilities(
         }
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
             if (unmet?.invoke(o) == true) { done(o); return }
-            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE ability of a function at ${o.site} (asked by ${o.parent?.ability?.name} at ${o.parent?.site}): ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
             // No impl is for a function: the program's fault, worded by the walk that reports it.
             if (unmet == null) throw TypeError("no-impl", "no impl of ${o.ability.name} is for a function")
             throw Unsupported("an ability asked of a function")
@@ -533,7 +532,6 @@ class Abilities(
         if (matches == 0) {
             // Rigid variables only a given could have answered, or types no impl is for.
             // No impl written for these types — one may be derived for them, which is not handled yet.
-            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE no impl of ${o.ability.name} for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}")
             // A record whose fields are still being found may yet be the shape an impl is for: not a fault yet.
             // It stays open: its function's to ask of whoever calls it, as a use over a variable is.
             if (o.args.any { growingHead(s.resolve(it)) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
@@ -545,8 +543,6 @@ class Abilities(
             throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         if (matches != 1) {
-            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE several impls of ${o.ability.name} (${o.ability.hash}) for ${o.args.joinToString { TypeText.of(s.resolve(it)) }}: " +
-                indexOf(o.ability).all.joinToString { "${it.info.abilityName}#${it.info.abilityDeclHash} ${it.info.sourceModule} ${it.patterns.joinToString { p -> TypeText.of(p) }} @${it.info.contentHash}" })
             throw Unsupported("an ability use several impls match")
         }
         val impl = chosen!!

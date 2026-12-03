@@ -54,8 +54,6 @@ class Rejection(
     val peers: List<String>,
     /** Faults found once every declaration is typed. */
     val after: List<TypeChecker.TypeCheckError>,
-    /** A fault this core has no wording for yet: the current core reports the module. */
-    val unworded: String?,
     /** The module's tree as far as it could be built: what an editor reads types off while the module does not check. */
     val partial: CoreOutput? = null,
     /** What each expression was asked to be, where something asked: an editor offers what fits. */
@@ -100,7 +98,6 @@ internal class Diagnosis(private val c: Checker) {
     fun clean(): Boolean = solving.isEmpty() && typing.isEmpty() && undefined.isEmpty() && after.isEmpty()
     private val undefined = ArrayList<UndefinedVariable>()
     private val after = ArrayList<TypeChecker.TypeCheckError>()
-    private var unworded: String? = null
     private var seq = 0
 
     /** The group being typed, as a count of groups; and whether it is one of `let`s — an impl's or a performer's faults are worded as its own. */
@@ -158,25 +155,21 @@ internal class Diagnosis(private val c: Checker) {
         solving.sortedWith(compareBy<Entry> { it.group }.thenBy { it.rank }.thenBy { it.seq }).map { it.error },
         undefined, c.tops.keys.filterNot { it.startsWith("_") },
         after,
-        // A fault only the first walk meets — one found once inference is over — is not worded by this one.
-        unworded ?: if (typing.isEmpty() && solving.isEmpty() && undefined.isEmpty() && after.isEmpty()) "a fault the second walk does not come to" else null,
         partial, expectedAt.mapValues { shown(it.value) }, families,
     )
 
     private val families = LinkedHashSet<String>()
 
-    /** Kinds of place whose wording is not the current core's yet: a module with a fault at one is left to it. */
-    private fun family(name: String) {
-        families += name
-        if (name in UNSETTLED) unworded("a fault at a place not worded yet ($name)")
-        // The current core words a fault in an impl's or a performer's operation as that operation's.
-        if (!inLets && name != "thrown") unworded("a fault in an operation ($name)")
-    }
+    /** The kinds of place faults were found at. */
+    private fun family(name: String) { families += name }
 
-    fun unworded(why: String) {
-        if (unworded != null) return
-        unworded = why
-        if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE unworded: $why")
+    /** A construct inference does not handle, met on this walk: said so where nothing else is found at fault. */
+    fun unhandled(reason: String) {
+        if (!clean()) return
+        typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
+            phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = c.input.module.decls.firstOrNull()?.loc,
+            code = ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
+        ))
     }
 
     // ---- types as a diagnostic shows them ---------------------------------------
@@ -379,7 +372,6 @@ internal class Diagnosis(private val c: Checker) {
                 reported = true
             }
         }
-        if (!reported) unworded("types that differ until what impls decided is set aside")
         return true
     }
 
@@ -758,10 +750,3 @@ private val CODES: Map<String, ErrorCode> = mapOf(
     "record-fields" to ErrorCode.T0205_FIELD_NOT_FOUND, "unknown-name" to ErrorCode.V0702_UNDEFINED_VARIABLE,
     "infinite" to ErrorCode.T0207_INFINITE_TYPE, "effects" to ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
 )
-
-/** Kinds of place where this core's diagnostics are not yet the current core's: see [Diagnosis.family]. */
-private val UNSETTLED: Set<String> = System.getenv("MEZZE_CORE_UNSETTLED")?.split(',')?.toSet() ?: setOf(
-    // A literal against a declared variant is a fault the current core finds by looking, with a message of its own.
-    "Literal pattern must match scrutinee type", "String interpolation pattern requires String type",
-)
-

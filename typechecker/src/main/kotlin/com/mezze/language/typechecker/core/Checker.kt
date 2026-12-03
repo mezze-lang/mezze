@@ -321,17 +321,7 @@ class Checker(internal val input: CoreInput) {
     private var at: Loc? = null
 
     fun check(): CoreOutput {
-        if (!VERBOSE) return checked()
-        try { return checked() } catch (e: Unsupported) {
-            System.err.println("CORE at ${input.path ?: input.module.path}:${at?.startLine}: ${e.reason}"); throw e
-        } catch (e: TypeError) {
-            System.err.println("CORE at ${input.path ?: input.module.path}:${at?.startLine}: rejected (${e.kind}) ${e.message}"); throw e
-        }
-    }
-
-    private fun checked(): CoreOutput {
         val module = input.module
-        CoreSwitch.forced(module)?.let { throw Unsupported(it) }
         // A `with` that names no ability in scope is the module's first fault, before anything is typed.
         for (decl in module.decls) {
             val written = ((decl as? ParsedLetDecl)?.typeAnnotation as? ParsedFunctionType)?.abilityConstraints ?: continue
@@ -412,7 +402,6 @@ class Checker(internal val input: CoreInput) {
         }
         if (abilities.open.isNotEmpty()) constrainedValues(top)
         if (abilities.open.isNotEmpty()) {
-            if (VERBOSE) for (o in abilities.open) System.err.println("CORE undetermined ${o.ability.name} ${o.args.joinToString { TypeText.of(s.resolve(it)) }} at ${o.site} resolved=${o.resolved} blanket=${o.blanket} asked=${o.asked} generic=${o.args.map { val p = s.prune(it); p is VarType && s.isGeneric(p) }} req=${o.required} parent=${o.parent?.ability?.name}")
             throw Unsupported("an ability use nothing determines")
         }
         requireOfNeedy()
@@ -437,7 +426,7 @@ class Checker(internal val input: CoreInput) {
             Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf, boundToAssociated, abilities)
         }
         return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") { resolve.module() }.also { out ->
-            CoreSwitch.counted(s.steps)
+            CoreSteps.counted(s.steps)
             val loads = HashMap<String, Loads>()
             for (t in tops.values) t.loads?.let { loads[t.name] = it }
             out.loads = loads
@@ -641,7 +630,7 @@ class Checker(internal val input: CoreInput) {
         val hidden = inferred.effects?.let(s::effects)?.performed == true && declared?.performed != true && says.containsAll(has)
         if (!hidden && (says == has || !(says.containsAll(has) || under))) return
         try {
-            com.mezze.language.typechecker.constraints.AnnotationValidator(registry).validateEffectsNotOverpromised(ann, inferred, name, at)
+            com.mezze.language.typechecker.validation.AnnotationEffects(registry).validateEffectsNotOverpromised(ann, inferred, name, at)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
             throw TypeError("effects", e.message).worded { e }
         }
@@ -2179,9 +2168,6 @@ class Checker(internal val input: CoreInput) {
             is VariantType -> variant(x)
             is EffectRow -> throw Unsupported("a member read off a value that is not a record")
             else -> {
-                // A primitive's fields read where its type came from a conversion the read then leaves unresolved: the current core
-                // reports what that leaves behind as well, which this core does not have.
-                if (diag != null && !called && com.mezze.language.ast.PrimitiveTypes.toName(x) != null) diag!!.unworded("a field read off a primitive, and what the current core makes follow from it")
                 fault { Faults.fieldOnNonRecordMessage(e.member, shown(x)) }
             }
         }
@@ -3141,6 +3127,5 @@ class Checker(internal val input: CoreInput) {
 
 }
 
-private val VERBOSE = System.getenv("MEZZE_CORE_VERBOSE") != null
 
 private val BOOL_CTORS = listOf(BuiltinTypes.TRUE, BuiltinTypes.FALSE)

@@ -12,7 +12,6 @@ import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.FixHint
 import com.mezze.language.truffleir.FunctionIR
 import com.mezze.language.typechecker.cache.TypeCheckCache
-import com.mezze.language.typechecker.constraints.checkWithCurrentCore
 import com.mezze.language.typechecker.context.ContextBuilder
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypeScheme
@@ -27,7 +26,6 @@ import com.mezze.language.typechecker.types.withInScopeAliasNames
 import com.mezze.language.typechecker.core.CoreInput
 import com.mezze.language.typechecker.core.CoreOutput
 import com.mezze.language.typechecker.core.CoreRun
-import com.mezze.language.typechecker.core.CoreSwitch
 import com.mezze.language.typechecker.core.CoreResult
 import com.mezze.language.typechecker.core.Rejection
 import com.mezze.language.typechecker.validation.TypeValidator
@@ -254,29 +252,18 @@ class TypeChecker(
     /**
      * How one pass over a module reads its imports, and how far it got.
      *
-     * The new core looks a small part of a module's imports up, so a pass for it
-     * leaves them unmerged ([deferImportContext]). That pass answers only with a
-     * module the new core checked: anything else — a module it leaves to the
-     * current core, a fault found on the way there — is checked again by a pass
-     * with the imports merged, which is what the current core has always read.
+     * Inference looks a small part of a module's imports up, so the first pass
+     * leaves them unmerged ([deferImportContext]). A fault met before inference
+     * on that pass is worded by a second pass with the imports merged, which is
+     * what the phases before inference read.
      */
-    internal class ImportsPass(val defer: Boolean, val newCore: Boolean = true) {
+    internal class ImportsPass(val defer: Boolean) {
         /** The imports were left unmerged. */
         var deferred = false
-        /** The new core was run. */
-        var ranNewCore = false
-        /** The new core's result is this pass's answer. */
-        var byNewCore = false
+        /** Inference was reached. */
+        var ranCore = false
         /** The module with its identities, once it has them: a second pass starts from it. */
         var stamped: ParsedModule? = null
-        /** Under `diff`: hands the new core a module the current core rejected, once inference is reached; and whether it was. */
-        var rejected: ((List<TypeCheckError>) -> Unit)? = null
-        var compared = false
-    }
-
-    /** Thrown out of a pass that left the imports unmerged, once the module turns out to be the current core's. */
-    private object NeedsMergedImports : RuntimeException(null, null, false, false) {
-        private fun readResolve(): Any = NeedsMergedImports
     }
 
     private fun checkParsedModuleInner(
@@ -285,34 +272,17 @@ class TypeChecker(
         currentModulePath: String? = null,
         enablePrelude: Boolean = false
     ): TypeCheckResult {
-        if (CoreSwitch.mode == CoreSwitch.Mode.DIFF) {
-            val pass = ImportsPass(defer = false)
-            try {
-                return checkModulePass(module, currentPath, currentModulePath, pass)
-            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-                // A diagnostic the current core threw rather than collected: the new core must reject the module too.
-                val thrown = e.all().map { TypeCheckError(phase = "Thrown", message = it.message, loc = it.loc, code = it.code, hints = it.hints, fixHints = it.fixHints) }
-                val rejected = pass.rejected
-                if (rejected != null && !pass.compared) rejected(thrown)
-                throw e
-            }
-        }
-        if (CoreSwitch.mode != CoreSwitch.Mode.NEW) {
-            return checkModulePass(module, currentPath, currentModulePath, ImportsPass(defer = false))
-        }
         val first = ImportsPass(defer = true)
         val result = try {
             checkModulePass(module, currentPath, currentModulePath, first)
-        } catch (e: NeedsMergedImports) {
-            null
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            // A diagnostic met before inference is worded by the pass the current core
-            // has always run. One of the new core's own, past inference, is reported as it was.
-            if (!first.deferred || first.ranNewCore) throw e
+            // A diagnostic met before inference is worded by a pass with the imports merged, which is what
+            // the phases before inference have always read. One past inference is reported as it was.
+            if (!first.deferred || first.ranCore) throw e
             null
         }
-        if (result != null && (!first.deferred || first.byNewCore)) return result
-        return checkModulePass(first.stamped ?: module, currentPath, currentModulePath, ImportsPass(defer = false, newCore = !first.ranNewCore))
+        if (result != null) return result
+        return checkModulePass(first.stamped ?: module, currentPath, currentModulePath, ImportsPass(defer = false))
     }
 
     private fun checkModulePass(
@@ -373,7 +343,6 @@ class TypeChecker(
 
         var importContext: ModuleImportContext? = null
         // Under `MEZZE_CORE=diff`, the context the new core is given: the imports unmerged, as when it runs alone.
-        var deferredImports: TypingContext? = null
         var loadedModules: Map<ModulePath, TypedModuleResult> = emptyMap()
         // Import-resolution errors from a module whose imports only partially
         // resolved. Folded into `collectedErrors` once it exists, so they are
@@ -471,9 +440,6 @@ class TypeChecker(
                 if (pass.defer && complete) {
                     pass.deferred = true
                     return PhaseTiming.phase(currentModulePath, "defer-imports") { deferImportContext(parentContext, importContext!!, inScopeNames) }
-                }
-                if (complete && CoreSwitch.mode == CoreSwitch.Mode.DIFF) {
-                    deferredImports = deferImportContext(parentContext, importContext!!, inScopeNames)
                 }
                 return PhaseTiming.phase(currentModulePath, "merge-imports") { mergeImportContext(parentContext, importContext!!, inScopeNames) }
             }
@@ -650,31 +616,14 @@ class TypeChecker(
             .toSet() +
             (importContext?.explicitlyImportedTypeNames ?: emptySet()) +
             BuiltinTypes.allBuiltinTypeNames
-        // The new core's context: under `diff` this module's declarations over the unmerged imports, as when it runs alone.
-        val coreContext = deferredImports?.let { unmerged ->
-            try {
-                ContextBuilder().build(
-                    module = module, parentContext = unmerged,
-                    importedImpls = importContext?.importedImpls ?: emptyMap(),
-                    importedAbilities = importContext?.importedAbilities ?: emptyMap(),
-                    importedTypes = importContext?.importedTypes ?: emptyMap(),
-                    importedEffects = (importContext?.importedEffects ?: emptyMap()) +
-                        (importContext?.effectsByHash?.values?.associateBy { it.name } ?: emptyMap()),
-                    currentModulePath = currentModulePath,
-                ).context
-            } catch (e: Exception) {
-                CoreSwitch.crash(currentModulePath, e)
-                null
-            }
-        } ?: context
-        val coreInput = if (CoreSwitch.mode == CoreSwitch.Mode.OLD) null else CoreInput(
-            parsedModule, coreContext, registry, buildResult, importContext, identityNames, currentModulePath,
+        val coreInput = CoreInput(
+            parsedModule, context, registry, buildResult, importContext, identityNames, currentModulePath,
             importsPerformerEffects.byName + buildResult.performerAddedEffects,
         )
         val coreScope: (() -> CoreOutput) -> CoreOutput = { body ->
             withInScopeAliasNames(inScopeAliasNames, namedHereTypeNames) { body() }
         }
-        // What the new core's inference found, as the module's diagnostics: in the order the current core lists its own.
+        // What inference found, as the module's diagnostics, in the order they are listed.
         val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
             val found = (
                 r.typing + r.solving + checkUndefinedVariables(
@@ -682,7 +631,7 @@ class TypeChecker(
                     implDeclarations = buildResult.implDeclarations, loadedModules = loadedModules, importContext = importContext,
                 ) + r.after
             ).toMutableList()
-            // With every type solved for, the validators still look at what was typed — as they do after the current core's solve.
+            // With every type solved for, the validators still look at what was typed.
             val partial = r.partial
             if (r.solving.isEmpty() && partial != null) try {
                 val results = partial.types.mapValues { (_, t) -> com.mezze.language.typechecker.validation.BindingFacts(t) }
@@ -693,70 +642,26 @@ class TypeChecker(
             }
             distinctDiagnostics(found)
         }
-        val coreRejected: (List<TypeCheckError>) -> Unit = { errors ->
-            pass.compared = true
-            // A module whose imports did not all resolve is never the new core's (see the pass
-            // that runs it): what it would make of the rest says nothing about the two cores.
-            if (importFailureErrors.isEmpty()) CoreRun.diffRejected(coreInput!!, distinctDiagnostics(errors), coreScope, coreWorded) { out ->
-                val done = finishNewCore(
-                    out, parsedModule, module, coreContext, buildResult, importContext, registry, loadedModules,
-                    currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
-                )
-                (done as? TypeCheckResult.Failure)?.errors
-            }
-        }
-        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.DIFF) pass.rejected = coreRejected
-        // A dump of the current core's constraints is asked for: only that core has them.
-        if (coreInput != null && CoreSwitch.mode == CoreSwitch.Mode.NEW && (importFailureErrors.isEmpty() || (CoreSwitch.only && !pass.deferred)) && !CoreSwitch.dumpingConstraints && (pass.newCore || CoreSwitch.only)) {
-            pass.ranNewCore = true
-            when (val core = PhaseTiming.phase(currentModulePath, "core") { CoreRun.tryNew(coreInput, coreScope) }) {
-                is CoreResult.Checked -> {
-                    val done = PhaseTiming.phase(currentModulePath, "core-finish") {
-                        finishNewCore(
-                            core.out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
-                            currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
-                        )
-                    }
-                    if (done is TypeCheckResult.Failure) CoreSwitch.rejectedNew(currentModulePath)
-                    if (done is TypeCheckResult.Success) CoreSwitch.handledNew(currentModulePath)
-                    if (done != null) {
-                        pass.byNewCore = true
-                        if (importFailureErrors.isNotEmpty()) return TypeCheckResult.Failure(
-                            errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
-                            typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
-                        )
-                        return done
-                    }
-                    if (CoreSwitch.only) return TypeCheckResult.Failure(errors = importFailureErrors + TypeCheckError(
-                        phase = "Type Checking", message = "The typechecker produced no typed module.", loc = null,
-                        code = ErrorCode.I0002_PIPELINE_NO_TYPED_MODULE,
-                    ), typedModule = null, importContext = importContext)
-                    CoreSwitch.fellBack(currentModulePath, "a fault found after inference (the current core reports it)")
-                }
-                is CoreResult.Rejected -> {
-                    CoreSwitch.rejectedNew(currentModulePath)
-                    pass.byNewCore = true
-                    return TypeCheckResult.Failure(
-                        errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
-                        expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
+        pass.ranCore = true
+        // Import failures are reported first: they are the root of whatever else the body's check turns up.
+        return when (val core = PhaseTiming.phase(currentModulePath, "core") { CoreRun.check(coreInput, coreScope) }) {
+            is CoreResult.Checked -> {
+                val done = PhaseTiming.phase(currentModulePath, "core-finish") {
+                    finishCore(
+                        core.out, parsedModule, module, context, buildResult, importContext, registry, loadedModules,
+                        currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
                     )
                 }
-                null -> Unit
+                if (importFailureErrors.isEmpty()) done else TypeCheckResult.Failure(
+                    errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
+                    typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
+                )
             }
+            is CoreResult.Rejected -> TypeCheckResult.Failure(
+                errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
+                expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
+            )
         }
-        // The current core reads its imports merged.
-        if (pass.deferred) throw NeedsMergedImports
-        if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) error("the current core is not to run: $currentModulePath")
-        CoreSwitch.currentCoreRan(currentModulePath)
-        return checkWithCurrentCore(
-            module = module, parsedModule = parsedModule, context = context, buildResult = buildResult,
-            importContext = importContext, registry = registry, loadedModules = loadedModules,
-            currentModulePath = currentModulePath, identityNames = identityNames,
-            importsBuildTime = importsBuildTime, importsPerformerEffects = importsPerformerEffects,
-            importFailureErrors = importFailureErrors, inScopeAliasNames = inScopeAliasNames,
-            namedHereTypeNames = namedHereTypeNames, abilityNames = abilityNames, effectNames = effectNames,
-            coreInput = coreInput, coreScope = coreScope, coreRejected = coreRejected, pass = pass,
-        )
         } // end withHashResolver
     }
 
@@ -791,10 +696,9 @@ class TypeChecker(
     /**
      * What follows inference for a module the new core checked: the same lints,
      * validators and lowering the current core's tree goes through. A fault one of
-     * them finds is the module's diagnostic, as it is the current core's. Null when
-     * lowering gave no tree.
+     * them finds is the module's diagnostic.
      */
-    private fun finishNewCore(
+    private fun finishCore(
         out: CoreOutput,
         parsedModule: ParsedModule,
         module: ParsedModule,
@@ -807,7 +711,7 @@ class TypeChecker(
         identityNames: com.mezze.language.parsedast.DeclIdentity.NameResolver,
         importsBuildTime: com.mezze.language.typechecker.comptime.BuildTimeSummary,
         importsPerformerEffects: com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary,
-    ): TypeCheckResult? {
+    ): TypeCheckResult {
         val substitution = Substitution.empty
         val results = out.types.mapValues { (name, t) ->
             val loads = out.loads[name] ?: return@mapValues com.mezze.language.typechecker.validation.BindingFacts(t)
@@ -829,7 +733,9 @@ class TypeChecker(
             throw e
         }
         emitResult.internalFailure?.let { throw it }
-        val typed = emitResult.typedModule ?: return null
+        val typed = emitResult.typedModule ?: return TypeCheckResult.Failure(errors = listOf(TypeCheckError(
+            phase = "Type Checking", message = "The typechecker produced no typed module.", loc = null, code = ErrorCode.I0002_PIPELINE_NO_TYPED_MODULE,
+        )), typedModule = null, importContext = importContext)
         InvariantChecker.checkEffectConservation(typed)
         val errors = mutableListOf<TypeCheckError>()
         errors.addAll(effectConservationErrors(typed))

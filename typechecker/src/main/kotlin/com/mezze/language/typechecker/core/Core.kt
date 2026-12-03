@@ -10,6 +10,9 @@ import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typedast.TypedModule
 
+/** A construct inference does not handle: the module is reported as one it cannot check, saying [reason]. */
+class Unsupported(val reason: String) : RuntimeException(reason, null, false, false)
+
 /** What a module's inference reads: its syntax and the declarations in scope. */
 class CoreInput(
     val module: ParsedModule,
@@ -57,15 +60,15 @@ class Unused(val name: String, val loc: Loc, val kind: Kind, val patterns: List<
 /** What evaluating a top-level value performs: the effects left unhandled, and whether a `perform` discharged any. */
 class Loads(val effects: Set<String>, val instances: Set<MezzeType.EffectInstance>, val performed: Boolean)
 
-/** What the new core made of a module: its typed tree, or the faults it rejects it for. */
+/** What inference made of a module: its typed tree, or the faults it rejects it for. */
 sealed class CoreResult {
     class Checked(val out: CoreOutput) : CoreResult()
     class Rejected(val rejection: Rejection) : CoreResult()
 }
 
-/** Runs the new core beside or instead of the current one, as [CoreSwitch] says. */
+/** Runs inference over a module and words what it rejects. */
 object CoreRun {
-    /** The module walked again to report it: what the new core rejects it for. */
+    /** The module walked again to report it: what it is rejected for. */
     private fun diagnose(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): Rejection {
         var found: Rejection? = null
         try {
@@ -79,7 +82,7 @@ object CoreRun {
                 } catch (e: TypeError) {
                     diagnosis.outside(e)
                 } catch (e: Unsupported) {
-                    diagnosis.unworded("in a rejected program, ${e.reason}")
+                    diagnosis.unhandled(e.reason)
                 } catch (e: com.mezze.language.typechecker.TypeCheckError) {
                     diagnosis.thrown(e)
                 }
@@ -91,125 +94,59 @@ object CoreRun {
         return found!!
     }
 
-    /** The new core's result for [input], or null when the module is the current core's: counted either way. */
-    fun tryNew(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): CoreResult? {
-        val t0 = System.nanoTime()
+    /** [input] checked: its typed tree, or the faults it is rejected for. */
+    fun check(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): CoreResult {
         return try {
-            CoreResult.Checked(scope { Checker(input).check() }).also { CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0) }
+            CoreResult.Checked(scope { Checker(input).check() })
         } catch (e: Unsupported) {
-            CoreSwitch.unsupportedNanos.addAndGet(System.nanoTime() - t0)
-            if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) return CoreResult.Rejected(unhandled(input, e.reason))
-            CoreSwitch.fellBack(input.path, e.reason)
-            null
+            CoreResult.Rejected(unhandled(input, e.reason))
         } catch (e: TypeError) {
-            rejected(input, scope, t0, e.kind, e)
+            rejected(input, scope, e)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            rejected(input, scope, t0, "a diagnostic of the shared front end", e)
+            rejected(input, scope, e)
         }
     }
 
-    /** A module the core has no diagnostic for: reported as one it cannot check, saying why. */
-    private fun unhandled(input: CoreInput, reason: String): Rejection {
-        if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE only-unhandled ${input.path}: $reason")
-        return Rejection(
-            listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-                phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = input.module.decls.firstOrNull()?.loc,
-                code = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
-            )),
-            emptyList(), emptyList(), emptyList(), emptyList(), null,
-        )
-    }
+    /** A module with a construct inference does not handle: reported as one it cannot check, saying why. */
+    private fun unhandled(input: CoreInput, reason: String): Rejection = Rejection(
+        listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+            phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = input.module.decls.firstOrNull()?.loc,
+            code = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
+        )),
+        emptyList(), emptyList(), emptyList(), emptyList(),
+    )
 
-    private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, t0: Long, kind: String, first: Throwable): CoreResult? {
+    private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, first: Throwable): CoreResult {
         val rejection = diagnose(input, scope)
-        CoreSwitch.rejectedNanos.addAndGet(System.nanoTime() - t0)
-        if (rejection.unworded == null) return CoreResult.Rejected(rejection)
-        if (CoreSwitch.only && CoreSwitch.mode == CoreSwitch.Mode.NEW) {
-            if (System.getenv("MEZZE_CORE_VERBOSE") != null) System.err.println("CORE only-unworded ${input.path}: $kind: ${rejection.unworded}")
-            if (rejection.typing.isNotEmpty() || rejection.solving.isNotEmpty() || rejection.undefined.isNotEmpty() || rejection.after.isNotEmpty()) return CoreResult.Rejected(rejection)
-            // A fault only the first walk came to: reported as that walk found it.
-            val found = when (first) {
-                is com.mezze.language.typechecker.TypeCheckError -> first.all()
-                is TypeError -> listOf(first.worded?.invoke() ?: com.mezze.language.typechecker.TypeCheckError(
-                    (first.message ?: first.kind).replaceFirstChar { it.uppercase() }, (first.node as? com.mezze.language.parsedast.ParsedExpr)?.loc ?: input.module.decls.firstOrNull()?.loc,
-                    code = first.code ?: com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, hints = first.hints,
-                ))
-                else -> return CoreResult.Rejected(unhandled(input, "a rejected program ($kind): ${rejection.unworded}"))
-            }
-            return CoreResult.Rejected(Rejection(found.map { e ->
-                com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-                    phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints,
-                )
-            }, emptyList(), emptyList(), emptyList(), emptyList(), null, rejection.partial, rejection.expectedTypeAt))
+        if (rejection.typing.isNotEmpty() || rejection.solving.isNotEmpty() || rejection.undefined.isNotEmpty() || rejection.after.isNotEmpty()) return CoreResult.Rejected(rejection)
+        // A fault only the first walk came to: reported as that walk found it.
+        val found = when (first) {
+            is com.mezze.language.typechecker.TypeCheckError -> first.all()
+            is TypeError -> listOf(first.worded?.invoke() ?: com.mezze.language.typechecker.TypeCheckError(
+                (first.message ?: first.kind).replaceFirstChar { it.uppercase() }, (first.node as? com.mezze.language.parsedast.ParsedExpr)?.loc ?: input.module.decls.firstOrNull()?.loc,
+                code = first.code ?: com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, hints = first.hints,
+            ))
+            else -> throw first
         }
-        // A fault this core does not word yet: the current core reports the module.
-        CoreSwitch.fellBack(input.path, "a rejected program ($kind)")
-        return null
+        return CoreResult.Rejected(Rejection(found.map { e ->
+            com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints,
+            )
+        }, emptyList(), emptyList(), emptyList(), emptyList(), rejection.partial, rejection.expectedTypeAt))
     }
+}
 
-    /** Both cores' trees for a module the current core accepted, compared. Nothing the new core does breaks the check. */
-    fun diff(input: CoreInput, old: TypedModule?, norm: (MezzeType) -> MezzeType, scope: (() -> CoreOutput) -> CoreOutput) {
-        if (old == null) return
-        val t0 = System.nanoTime()
-        val out = try {
-            scope { Checker(input).check() }
-        } catch (e: Unsupported) {
-            CoreSwitch.dump(input.path, "old", old, norm)
-            CoreSwitch.fellBack(input.path, e.reason); return
-        } catch (e: TypeError) {
-            CoreSwitch.dump(input.path, "old", old, norm)
-            // Where the new core would report it: what to look at when the rejection is the new core's mistake.
-            val where = if (System.getenv("MEZZE_CORE_ORIGIN") == null) "" else try {
-                val r = diagnose(input, scope)
-                val first = (r.typing + r.solving).firstOrNull()
-                " — reported as ${first?.let { "${it.code} @${it.loc?.startLine}:${it.loc?.startCol} ${it.message.take(160)}" } ?: r.undefined.firstOrNull()?.let { "undefined ${it.name} @${it.loc?.startLine}" }}; unworded: ${r.unworded}"
-            } catch (x: Throwable) { " — not diagnosed: $x" }
-            CoreSwitch.rejectedByNew(input.path, e.kind, (e.message ?: "") + where); return
-        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            CoreSwitch.rejectedByNew(input.path, "diagnostic", e.message ?: ""); return
-        } catch (e: Throwable) {
-            CoreSwitch.dump(input.path, "old", old, norm)
-            CoreSwitch.crash(input.path, e); return
-        }
-        CoreSwitch.coreNanos.addAndGet(System.nanoTime() - t0)
-        try {
-            CoreSwitch.compared(input.path, old, out.typed, norm)
-        } catch (e: Throwable) {
-            CoreSwitch.crash(input.path, e)
-        }
-    }
+/** How many unifications and node visits inference took over the modules checked on this thread: what a scaling test reads. */
+object CoreSteps {
+    private val taken = ThreadLocal<LongArray?>()
 
-    /**
-     * A module the current core rejected with [old]: the new core must reject it
-     * too — by its inference, or by what [finish] runs after it — and with the
-     * same diagnostics, which [worded] makes of what its inference found.
-     */
-    fun diffRejected(
-        input: CoreInput, old: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>, scope: (() -> CoreOutput) -> CoreOutput,
-        worded: (Rejection) -> List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
-        finish: (CoreOutput) -> List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>?,
-    ) {
-        val first = old.firstOrNull()
-        val why = "${first?.code}: ${first?.message?.take(160)} @${first?.loc?.startLine}"
-        var new: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>? = null
-        var outcome: String
-        try {
-            new = finish(scope { Checker(input).check() })
-            outcome = if (new == null) "accepted" else "finish"
-        } catch (e: Unsupported) {
-            outcome = "unsupported\t${e.reason}"
-        } catch (e: TypeError) {
-            val rejection = try { diagnose(input, scope) } catch (x: Throwable) { CoreSwitch.crash(input.path, x); return }
-            if (rejection.unworded == null) { new = worded(rejection); outcome = "diagnosed\t${e.kind}\t${rejection.families.joinToString(",")}" }
-            else outcome = "unworded\t${e.kind}\t${rejection.unworded}\t${e.message}"
-        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            val rejection = try { diagnose(input, scope) } catch (x: Throwable) { CoreSwitch.crash(input.path, x); return }
-            if (rejection.unworded == null) { new = worded(rejection); outcome = "diagnosed\tthrown\t${rejection.families.joinToString(",")}" }
-            else outcome = "unworded\tthrown\t${rejection.unworded}\t${e.message}"
-        } catch (e: Throwable) {
-            CoreSwitch.crash(input.path, e); return
-        }
-        CoreSwitch.rejectedByOld(input.path, outcome == "accepted", why)
-        CoreSwitch.diagnostics(input.path, old, new, outcome)
+    internal fun counted(steps: Long) { taken.get()?.let { it[0] += steps } }
+
+    /** [body] run, and the steps inference took meanwhile on this thread. */
+    fun <T> counting(body: () -> T): Pair<T, Long> {
+        val before = taken.get()
+        val mine = LongArray(1)
+        taken.set(mine)
+        try { return body() to mine[0] } finally { taken.set(before) }
     }
 }
