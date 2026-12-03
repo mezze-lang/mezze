@@ -1409,7 +1409,10 @@ class Checker(internal val input: CoreInput) {
         is ParsedEffectCall -> {
             // `perform op { … }` with no effect named: there is none to look the operation up in.
             if (e.operation.qualifier == null) throw TypeError("effect", "an effect operation performed with no effect named")
-            throw Unsupported("an effect operation written with perform")
+            // `perform Effect::op { … }` is the operation `Effect.op { … }`.
+            val effect = e.operation.qualifier!!.segments.last()
+            val access = ParsedMemberAccess(ParsedIdentifier(qualifier = null, localName = effect, loc = e.loc), e.operation.localName, e.loc)
+            effectOp(ParsedFunctionCall(access, e.arguments, e.loc), access, effect, env)
         }
         // A quote is typed as the value it builds; a macro call as the code it expanded to.
         is ParsedQuote -> infer(e.value, env, expected)
