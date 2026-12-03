@@ -1975,4 +1975,79 @@ class NewCoreTest {
         assertNull(outcomes(CoreSwitch.Mode.NEW, ok).last().fallback, "the new core handles the module")
         assertEquals("{} -> Int <*>", printed(ok, "v"))
     }
+
+    /** A value a block binds without generalising is the enclosing function's: a local function after it does not generalise what it holds. */
+    @Test
+    fun `a local function does not generalise what an earlier local value holds`() {
+        val code = "let outer = {x} -> do\n    let y = x * 2\n    let inner = {z} -> x + y + z\n    inner {z = 5}\n"
+        assertEquals("{ x: 'a } with NumMul Int 'a having 'out = 'c, NumAdd 'c 'a having 'out = 'd, NumAdd Int 'd having 'out = 'b -> 'b", printed(code, "outer"))
+        assertNull(fallback(code + "outer {x = 10}\n"))
+    }
+
+    /** A use whose operations all take a value of a type nothing determines has none to take, at the top level or inside a function. */
+    @Test
+    fun `a use over a type nothing determines that no value of reaches is asked of nothing`() {
+        val seq = "use std::collections::seq\n"
+        assertNull(fallback(seq + "let r = seq::map {xs = [], f = {x} -> x * 2}\nseq::size {xs = r}\n"))
+        assertEquals("{} -> Int", printed(seq + "let main = {} -> seq::size { xs = seq::sort { xs = [] } }\n", "main"))
+        // A value of it the program can make is one the use may be asked of: still the module's fault.
+        val make = "ability Make for 'a where {\n  make : {} -> 'a,\n  same : {it: 'a, other: 'a} -> Bool\n}\n" +
+            "let main = {} -> do\n  let a = Make.make {}\n  a.same { other = a }\n"
+        assertNotNull(fallback(make))
+    }
+
+    /** A written constraint's associated type it leaves unnamed is the body's to decide, and the scheme says what it decided. */
+    @Test
+    fun `a written constraint's unnamed associated type is what the body decides`() {
+        val code = "use std::codec::json::{ Json, JsonC, json_default, to_str }\nuse std::codec::core::{ Encode }\n" +
+            "let enc: { x: 'a } with Encode JsonC 'a -> Str = { x } ->\n  to_str { json = x.encode { config = json_default } }\n"
+        assertEquals("{ x: 'a } with Encode JsonC 'a having 'out = Json -> Str", printed(code, "enc"))
+        assertNull(fallback(code + "let main = {} -> enc { x = { a = 1 } }\nmain {}\n"))
+    }
+
+    /** A `let` rebinding a name of its own scope, a pattern binding a name twice: this core's to refuse, in the words they have. */
+    @Test
+    fun `a rebinding let and a pattern binding a name twice are refused here`() {
+        val shadow = "let f = {x: Int} -> do\n  let x = 99\n  x\n"
+        assertNull(fallback(shadow))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0306_SHADOWED_BINDING_IN_SCOPE, refusal(shadow)?.code)
+        val again = "let g = {} -> do\n  let y = 5\n  let y = 10\n  y\n"
+        assertNull(fallback(again))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0306_SHADOWED_BINDING_IN_SCOPE, refusal(again)?.code)
+        // Hiding an outer block's name is no rebinding, and the outer name is back once the inner block ends.
+        val hide = "let h = {} -> do\n  let y = 5\n  let z = do\n    let w = \"s\"\n    w\n  y + 1\n"
+        assertNull(fallback(hide))
+        assertNull(refusal(hide))
+        val twice = "type T = | A { x: Str, y: Int } |\nlet f = { t: T } ->\n  match t is\n    A { x = n, y = n } -> 1\n"
+        assertNull(fallback(twice))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0606_NON_LINEAR_PATTERN, refusal(twice)?.code)
+    }
+
+    /** A lambda that writes its result type and its constraints is typed against them. */
+    @Test
+    fun `a lambda writing its return type and constraints is typed here`() {
+        val ok = "ability Encoder for 'a where {\n    encode : {} -> Str\n}\n\n{ val: 'a } with Encoder 'a -> Str = {val} -> \"test\"\n"
+        assertNull(fallback(ok))
+        assertNull(refusal(ok))
+        val bad = "ability Encoder for 'a where {\n    encode : {} -> Str\n}\n\n{ val: 'a } with Encoder 'a -> Str = {val} -> 1\n"
+        assertNull(fallback(bad))
+        assertNotNull(refusal(bad))
+    }
+
+    /** A callback against an open callback type: it names only what the type guarantees and says `...`; a closed record with the same fields is one the open type may be. */
+    @Test
+    fun `a callback against an open callback type is judged here`() {
+        val apply1 = "let apply1: { f: { a: Int, ... } -> Int } -> Int = { f } -> f { a = 1 }\n"
+        val more = apply1 + "let g = {} -> apply1 { f = { a, ... } -> a }\n"
+        assertNull(fallback(more))
+        assertNull(refusal(more))
+        for (f in listOf("{ a, b } -> a + b", "{ a } -> a")) {
+            val code = apply1 + "let g = {} -> apply1 { f = $f }\n"
+            assertNull(fallback(code), f)
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH, refusal(code)?.code, f)
+        }
+        val own = "let my_func: { x: Int, ... } -> Int = { x, w } -> x + w\n"
+        assertNull(fallback(own))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH, refusal(own)?.code)
+    }
 }

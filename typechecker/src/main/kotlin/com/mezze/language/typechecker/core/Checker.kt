@@ -381,8 +381,15 @@ class Checker(internal val input: CoreInput) {
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
         }
+        // Nor is one whose every operation takes a value of a type nothing determines: no such value is ever made to pass it.
+        if (abilities.open.isNotEmpty()) neverGiven(abilities.open) { s.isUnbound(it) && !s.isGeneric(it) }.let { gone ->
+            if (gone.isNotEmpty()) { abilities.open.removeAll(gone); for (o in gone) o.resolved = true }
+        }
         if (abilities.open.isNotEmpty()) constrainedValues(top)
-        if (abilities.open.isNotEmpty()) throw Unsupported("an ability use nothing determines")
+        if (abilities.open.isNotEmpty()) {
+            if (VERBOSE) for (o in abilities.open) System.err.println("CORE undetermined ${o.ability.name} ${o.args.joinToString { TypeText.of(s.resolve(it)) }} at ${o.site} resolved=${o.resolved} blanket=${o.blanket} asked=${o.asked} generic=${o.args.map { val p = s.prune(it); p is VarType && s.isGeneric(p) }} req=${o.required} parent=${o.parent?.ability?.name}")
+            throw Unsupported("an ability use nothing determines")
+        }
         for (h in needy) if (h in abilities.answeredBy) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
         // The current core makes such a use's types the declaration's own: one variable each, or the trees part ways.
         for (uses in earlyUsesOf.values) {
@@ -464,8 +471,9 @@ class Checker(internal val input: CoreInput) {
             if (t.annotated) for (c in (t.type as? FunctionType)?.abilityConstraints.orEmpty()) {
                 if (c.typeArgs.all { it.isGround }) { abilities.site = t.decl.loc; abilities.require(c, written = true) }
             }
-            abilities.givens = if (t.annotated) (t.type as? FunctionType)?.abilityConstraints.orEmpty() else emptyList()
             abilities.annotated = if (t.annotated) HashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(t.type, it) } else null
+            if (t.annotated) t.type = unwrittenAssociated(t.type)
+            abilities.givens = if (t.annotated) (t.type as? FunctionType)?.abilityConstraints.orEmpty() else emptyList()
             abilities.writtenHere = if (t.annotated) null else { v -> annotationVars.containsValue(v) }
             if (t.annotated) requireFirstOrder(t.type)
             tail = false
@@ -501,6 +509,7 @@ class Checker(internal val input: CoreInput) {
                 for ((n, ty) in bound) tops.getValue(n).let { it.type = ty; it.scheme = ty }
             }
             s.drain()
+            if (t.annotated) t.type = writtenAssociated(t.type)
             if (members.size == 1) { functions += t.type; improve() }
             declared()
             t.draft = draft
@@ -698,7 +707,7 @@ class Checker(internal val input: CoreInput) {
         }
         // An obligation over a variable this binding made is the binding's, whether or
         // not the variable reaches its type.
-        val mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
+        var mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
         if (mine.isEmpty()) return ty
         // A use no impl in scope meets, over a variable a caller chooses, stays a constraint: another module may write the impl,
         // and a call with types none is for is refused where it is made. A format's impl is generated for the types it is asked of.
@@ -715,13 +724,40 @@ class Checker(internal val input: CoreInput) {
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
         // when it can, as the current core keeps it. One reaching none of them is the current core's to say.
         // In a group of mutually recursive functions it may be another member's: each takes those its own type reaches.
-        val reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } || linked(o, mine, fn) }
+        var reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } || linked(o, mine, fn) }
+        if (reached.size < mine.size) {
+            // One that takes a value of a type the function neither is given nor makes has none to take: no value of it reaches the use.
+            val gone = neverGiven(abilities.open) { v -> s.isGeneric(v) && mine.none { o -> o in reached && (o.args + o.assoc.values).any { a -> HashSet<Int>().also { s.metas(a, it) }.contains(v.variable.id) } } && !sharesGeneric(v, fn) }
+                .filter { it in mine && it !in reached }.toSet()
+            if (gone.isNotEmpty()) {
+                abilities.open.removeAll(gone); for (o in gone) o.resolved = true
+                mine = mine.filter { it !in gone }
+                if (mine.isEmpty()) return ty
+                reached = reached.filter { it !in gone }
+            }
+        }
         if (group == null && reached.size < mine.size) throw Unsupported("an ability use at a type its function does not mention")
         if (group != null) { group += reached; return if (reached.isEmpty()) ty else fn.copy(abilityConstraints = keyed(reached)) }
         val constraints = keyed(mine)
         abilities.open.removeAll(mine.toSet())
         for (o in mine) o.resolved = true
         return fn.copy(abilityConstraints = constraints)
+    }
+
+    /**
+     * Of [uses], those with an argument a variable [candidate] accepts that every operation of its ability takes a value of,
+     * where no use makes a value of that variable or holds it inside another type: no value of it is ever made to pass.
+     */
+    private fun neverGiven(uses: List<Obligation>, candidate: (VarType) -> Boolean): Set<Obligation> {
+        val made = HashSet<Int>()
+        for (o in uses) {
+            if (o.resolved) continue
+            for ((i, a) in o.args.withIndex()) { val p = s.prune(a); if (p !is VarType || !abilities.takenByEveryOp(o.ability, i)) s.metas(p, made) }
+            for (x in o.assoc.values) s.metas(x, made)
+        }
+        return uses.filterTo(java.util.Collections.newSetFromMap(java.util.IdentityHashMap())) { o ->
+            !o.resolved && o.args.any { a -> val p = s.prune(a); p is VarType && p.variable.id < 0 && p.variable.id !in made && candidate(p) }
+        }
     }
 
     /** One constraint per ability and arguments — the same use twice has the same associated types — those that decide an associated type first, each kind in the order it arose. */
@@ -847,6 +883,30 @@ class Checker(internal val input: CoreInput) {
         } finally { s.level = at }
     }
 
+    /**
+     * What a use since [from] decides of its associated types, its arguments all the enclosing function's, is that
+     * function's too: a local function typed after it does not generalise it, whichever level it was made at.
+     */
+    private fun lowerDetermined(from: Int) {
+        var changed = true
+        while (changed) {
+            changed = false
+            for (i in from until abilities.open.size) {
+                val o = abilities.open[i]
+                if (o.resolved || o.assoc.isEmpty() || o.args.any { s.mentionsDeeper(it) }) continue
+                for (x in o.assoc.values) if (s.mentionsDeeper(x)) { s.lower(x); changed = true }
+            }
+        }
+    }
+
+    /** The parameters of the lambda whose body is being typed: a `let` anywhere in that body may not rebind one. */
+    private var lambdaParams: Set<String> = emptySet()
+
+    /** A `let` of [name] where the block ([frame]) or its function's parameters already bind it: refused. Hiding an outer name is not. */
+    private fun shadows(name: String, frame: Map<String, Local>, loc: Loc) {
+        if (name in frame || name in lambdaParams) throw TypeError("shadow", "a let that rebinds a name of its own scope").worded { Faults.shadowedInScope(name, loc) }
+    }
+
     private fun generalizes(value: ParsedExpr, ty: MezzeType): Boolean = when (value) {
         is ParsedLambda -> true
         is ParsedParens -> generalizes(value.expr, ty)
@@ -881,6 +941,32 @@ class Checker(internal val input: CoreInput) {
      * A signature that writes an associated type's name where `having` says what that type is: the name there is that type.
      * `{ x: 'a } with Producer 'a having 'out = Str -> 'out` returns a `Str`.
      */
+    /**
+     * A written constraint's associated type it does not name is one type for every use the body makes of it, the body's
+     * to decide: what it decides is said of the constraint, as if written there ([writtenAssociated]).
+     */
+    private fun unwrittenAssociated(t: MezzeType): MezzeType {
+        val fn = t as? FunctionType ?: return t
+        var changed = false
+        val constraints = fn.abilityConstraints.map { c ->
+            val a = abilities.named(c.abilityName, c.abilityHash) ?: return@map c
+            val missing = a.decl.associatedTypes.filter { n -> c.associatedTypeBindings.keys.none { it.removePrefix("'") == n.removePrefix("'") } }
+            if (missing.isEmpty()) c else { changed = true; c.copy(associatedTypeBindings = c.associatedTypeBindings + missing.associateWith { s.fresh() }) }
+        }
+        return if (changed) fn.copy(abilityConstraints = constraints) else t
+    }
+
+    /** Each associated type [unwrittenAssociated] supplied that the body left undecided taken back off its constraint: it stays unwritten. */
+    private fun writtenAssociated(t: MezzeType): MezzeType {
+        val fn = t as? FunctionType ?: return t
+        var changed = false
+        val constraints = fn.abilityConstraints.map { c ->
+            val left = c.associatedTypeBindings.filterValues { v -> val p = s.prune(v); p is VarType && s.isUnbound(p) }
+            if (left.isEmpty()) c else { changed = true; c.copy(associatedTypeBindings = c.associatedTypeBindings - left.keys) }
+        }
+        return if (changed) fn.copy(abilityConstraints = constraints) else t
+    }
+
     private fun havingNamed(t: MezzeType): MezzeType {
         val fn = t as? FunctionType ?: return t
         if (fn.abilityConstraints.none { it.associatedTypeBindings.isNotEmpty() }) return t
@@ -1336,7 +1422,6 @@ class Checker(internal val input: CoreInput) {
     }
 
     internal fun lambda(e: ParsedLambda, env: Env, expected: MezzeType?): D {
-        if (e.abilityConstraints.isNotEmpty() || e.returnType != null) throw Unsupported("a lambda with a return type or constraints")
         val exp = expected?.let { s.prune(it) } as? FunctionType
         val expFields = (exp?.paramType?.let { s.prune(it) } as? RecordType)?.let { s.record(it).fields }
         // An open callback type (`{ a: Int, ... } -> R`): the callee passes at least the fields it names, maybe more. A callback
@@ -1344,7 +1429,14 @@ class Checker(internal val input: CoreInput) {
         // Only an annotated definition naming no more than its own open annotation guarantees is this core's.
         exp?.paramType?.let { s.prune(it) as? RecordType }?.let { s.record(it) }?.takeIf { s.userOpen(it.rowVar) }?.let { slot ->
             val names = when (val p = e.params) { is ParsedLambdaParams.Untyped -> p.names; is ParsedLambdaParams.Typed -> p.fields.map { it.name } }
-            if (e !== enclosingValue || names.any { it !in slot.fields }) throw Unsupported("a callback against an open callback type")
+            val extra = names.filter { it !in slot.fields }
+            if (extra.isNotEmpty()) throw TypeError("callback-names", "a callback naming a field its open type does not guarantee").worded { Faults.callbackNeedsUnguaranteed(e, extra, slot.fields.keys) }
+            val p = e.params
+            // An annotated definition's own annotation already says "maybe more"; a callback handed to a call says it with `...`.
+            if (p is ParsedLambdaParams.Untyped && !p.isOpen && e in handed && e !== enclosingValue) {
+                throw TypeError("callback-names", "a closed callback pattern against an open callback type").worded { Faults.callbackClosedAgainstOpen(e, names, slot.fields.keys) }
+            }
+            if (e !== enclosingValue && !(p is ParsedLambdaParams.Untyped && p.isOpen)) throw Unsupported("a callback against an open callback type")
         }
         val params = when (val p = e.params) {
             is ParsedLambdaParams.Untyped -> {
@@ -1360,6 +1452,10 @@ class Checker(internal val input: CoreInput) {
                 DParam(f.name, f.loc, t, t)
             } }
         }
+        // `{ v: 'a } with Show 'a -> Str = { v } -> …`: what the lambda writes of its result and its constraints, over its parameters' variables.
+        val writtenRet = e.returnType?.let { convert(it) }
+        val writtenConstraints = if (e.abilityConstraints.isEmpty()) emptyList()
+            else (convert(com.mezze.language.parsedast.ParsedFunctionType(com.mezze.language.parsedast.ParsedRecordType(emptyList(), false, e.loc), com.mezze.language.parsedast.ParsedRecordType(emptyList(), false, e.loc), null, e.abilityConstraints, e.loc)) as FunctionType).abilityConstraints
         val scope = LinkedHashMap<String, Local>()
         val fields = LinkedHashMap<String, MezzeType>()
         for (p in params) {
@@ -1379,7 +1475,16 @@ class Checker(internal val input: CoreInput) {
         val since = useCount
         val free = exp == null && e !in handed
         if (!free) shaped += mine
-        val body = try { infer(e.body, env.with(scope), exp?.returnType).also { if (free) unpinnedParams(mine, scope.keys) } } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult }
+        val outerParams = lambdaParams
+        lambdaParams = scope.keys
+        val outerGivens = abilities.givens
+        if (writtenConstraints.isNotEmpty()) abilities.givens = outerGivens + writtenConstraints
+        val body = try {
+            infer(e.body, env.with(scope), exp?.returnType ?: writtenRet).also { b ->
+                if (writtenRet != null) trying(b.ty, writtenRet, { Site(e.body.loc, "Lambda return type annotation") }) { s.unify(b.ty, writtenRet) }
+                if (free) unpinnedParams(mine, scope.keys)
+            }
+        } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult; lambdaParams = outerParams; abilities.givens = outerGivens }
         // What a lambda performs is the enclosing function's to know only once the lambda is called, if it is.
         if (mine.tail != null || mine.names.isNotEmpty() || mine.instances.isNotEmpty() || mine.polymorphic) outer?.polymorphic = true
         // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
@@ -1401,7 +1506,7 @@ class Checker(internal val input: CoreInput) {
         ) row = exp!!.effects
         // `{ a, ... }`: the parameter record takes more fields than it names.
         val tail = (e.params as? ParsedLambdaParams.Untyped)?.takeIf { it.isOpen }?.let { s.freshUserRow() }
-        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields, rowVar = tail), body.ty, row)).also { functions += it.ty }
+        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields, rowVar = tail), body.ty, row, writtenConstraints)).also { functions += it.ty }
     }
 
     /** What a call performs, added to the enclosing function's row. */
@@ -2422,6 +2527,11 @@ class Checker(internal val input: CoreInput) {
         val partial = s.isUnbound(s.prune(scrutinee.ty)) &&
             e.cases.any { c -> c.patterns.any { it is ParsedWildcardPattern || it is ParsedVariablePattern || (it is ParsedRecordPattern && it.isOpen) } }
         if (partial) viewed += scrutinee.ty
+        for (c in e.cases) for (p in c.patterns) {
+            val seen = HashSet<String>()
+            val dupes = p.extractBindings().filterTo(LinkedHashSet()) { !seen.add(it) }
+            if (dupes.isNotEmpty()) throw TypeError("non-linear", "a pattern that binds a name twice").worded { Faults.nonLinearPattern(dupes, e.loc) }
+        }
         val cases = e.cases.map { c ->
             val bindings = LinkedHashMap<String, MezzeType>()
             pattern(c.patterns[0], scrutinee.ty, bindings, arms, partial)
@@ -2603,7 +2713,7 @@ class Checker(internal val input: CoreInput) {
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
                         s.drain()
-                        for (n in bound.keys) if (scope.lookup(n) != null) throw Unsupported("a let that rebinds a local name")
+                        for (n in bound.keys) shadows(n, frame, shape.loc)
                         for ((n, t) in bound) frame[n] = Local(t, false)
                         statements += DDestructure(shape, ann, value, st.loc)
                         val where = HashMap<String, Loc>()
@@ -2620,7 +2730,7 @@ class Checker(internal val input: CoreInput) {
                     val outerFn = enclosingFn
                     val outerValue = enclosingValue
                     if (isLambda) { enclosingFn = name; enclosingValue = st.value }
-                    if (!discarded && scope.lookup(name) != null) throw Unsupported("a let that rebinds a local name")
+                    if (!discarded) shadows(name, frame, st.pattern.loc)
                     val writtenBefore = if (isLambda && ann == null) HashSet(annotationVars.keys) else null
                     s.level++
                     val self = if (isLambda && ann == null) selfOf(st.value) else null
@@ -2648,6 +2758,7 @@ class Checker(internal val input: CoreInput) {
                     var asked: List<FunctionAbilityConstraint> = emptyList()
                     if (ann == null && generalizes(st.value, ty)) {
                         unpinnedReceivers()
+                        lowerDetermined(opened)
                         // An ability its body asks of its own variables is asked of each use, as a top-level function's is.
                         val constrained = abilities.open.size > opened && abilities.open.any { o -> o.args.any { s.mentionsDeeper(it) } }
                         s.generalize(ty)
@@ -2674,6 +2785,11 @@ class Checker(internal val input: CoreInput) {
                             if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
                             continue
                         }
+                    }
+                    // A value bound without being generalised is this level's: a function bound after it does not generalise what it holds.
+                    if (!poly) {
+                        s.lower(ty)
+                        for (i in opened until abilities.open.size) abilities.open[i].let { o -> for (x in o.args) s.lower(x); for (x in o.assoc.values) s.lower(x) }
                     }
                     if (!discarded) frame[name] = Local(ty, poly)
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }

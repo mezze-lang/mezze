@@ -221,6 +221,51 @@ internal object Faults {
         )
     }
 
+    /** A callback naming [extra], fields its open parameter type does not guarantee ([guaranteed] are all it does). */
+    fun callbackNeedsUnguaranteed(lambda: ParsedLambda, extra: List<String>, guaranteed: Set<String>): TypeCheckError {
+        val shown = guaranteed.sorted().joinToString(", ")
+        return TypeCheckError(
+            message = "This callback needs ${extra.joinToString(", ") { "`$it`" }}, but its type only guarantees " +
+                "${guaranteed.sorted().joinToString(", ") { "`$it`" }.ifEmpty { "no fields" }}: the caller may pass just those. " +
+                "Use only the guaranteed fields and end with `...`: `{ ${if (shown.isEmpty()) "" else "$shown, "}... }`.",
+            loc = lambda.loc,
+            errorType = ErrorType.TYPE_MISMATCH,
+            code = ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH,
+        )
+    }
+
+    /** A callback handed to a call whose parameter type is open, its closed pattern naming [names]: it must say "maybe more". */
+    fun callbackClosedAgainstOpen(lambda: ParsedLambda, names: List<String>, guaranteed: Set<String>): TypeCheckError {
+        val shown = guaranteed.sorted().joinToString(", ")
+        return TypeCheckError(
+            message = "This callback may receive more fields than it names — its type is open " +
+                "(`{ ${if (shown.isEmpty()) "" else "$shown, "}... }`). Say so with `...`: " +
+                "`{ ${names.joinToString(", ").let { if (it.isEmpty()) "" else "$it, " }}... }`.",
+            loc = lambda.loc,
+            errorType = ErrorType.TYPE_MISMATCH,
+            code = ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH,
+        )
+    }
+
+    /** A `let` binding [name] where this function's parameter or an earlier `let` of the same block already binds it. */
+    fun shadowedInScope(name: String, loc: com.mezze.language.parsedast.Loc): TypeCheckError = TypeCheckError(
+        message = "'$name' is already bound in this scope. This `let` " +
+            "silently overwrites the earlier binding (a parameter or an " +
+            "earlier `let` in the same block). Rename one of them.",
+        loc = loc,
+        errorType = ErrorType.TYPE_MISMATCH,
+        code = ErrorCode.T0306_SHADOWED_BINDING_IN_SCOPE,
+    )
+
+    /** A case's pattern binding each of [dupes] more than once. */
+    fun nonLinearPattern(dupes: Collection<String>, loc: com.mezze.language.parsedast.Loc): TypeCheckError = TypeCheckError(
+        "Pattern binds the same variable more than once: ${dupes.joinToString(", ")}. " +
+            "Each binding in a pattern must use a distinct name (use `_` to ignore a value).",
+        loc,
+        code = ErrorCode.V0606_NON_LINEAR_PATTERN,
+        hints = listOf("rename one of the duplicate bindings, or use `_` for the one you don't need"),
+    )
+
     fun duplicateParam(lambda: ParsedLambda, name: String): TypeCheckError = TypeCheckError(
         message = "Duplicate parameter '$name' in lambda. Each parameter must have a distinct name.",
         loc = lambda.loc,

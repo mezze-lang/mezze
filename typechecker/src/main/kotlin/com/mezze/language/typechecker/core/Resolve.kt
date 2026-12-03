@@ -585,11 +585,15 @@ class Resolve(
         val block = b.doBlocksInDecl++
         val pushedScope = b.lambdaParamScopes.isEmpty()
         if (pushedScope) b.pushScope(mutableListOf(), isLambdaBoundary = false)
+        // A name a block binds hides an outer one only to the block's end.
+        val hidden = HashMap<String, MezzeType?>()
         fun declare(name: String) { b.lambdaParamScopes.lastOrNull()?.let { if (name !in it) it.add(name) } }
+        fun hide(name: String) { if (name !in hidden) hidden[name] = names[name] }
         val statements = ArrayList<TypedStatement>(d.statements.size)
         for ((i, st) in d.statements.withIndex()) when (st) {
             is DLet -> {
                 val valueType = st.annotated?.let(::z) ?: VarType(TypeVar.freshInternal("let_${st.name}"))
+                hide(st.name)
                 if (st.lambda) { names[st.name] = valueType; declare(st.name) }
                 val value = expr(st.value, valueType)
                 val type = z(st.solved)
@@ -603,6 +607,7 @@ class Resolve(
                 val hash = b.localIdentity(name, block, i)
                 val value = expr(st.value, st.annotated?.let(::z) ?: VarType(TypeVar.freshInternal("let_destr")))
                 val type = value.type
+                hide(name)
                 names[name] = type
                 declare(name)
                 statements += TypedStatement.Let(name, hash, type, value, st.loc)
@@ -611,6 +616,7 @@ class Resolve(
             is DExprStmt -> statements += TypedStatement.Expr(expr(st.expr, null), st.loc)
         }
         val result = expr(d.result, ctx)
+        for ((n, prev) in hidden) if (prev != null) names[n] = prev else names.remove(n)
         if (pushedScope) b.popScope()
         return TypedBlock(statements, result, result.type, d.loc)
     }

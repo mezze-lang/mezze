@@ -119,6 +119,13 @@ class Abilities(
         return byDecl.getOrPut(decl) { build(decl) }
     }
 
+    /** Whether every operation of [a] takes a value of its [i]th parameter's type among its arguments. */
+    fun takenByEveryOp(a: AbilityDef, i: Int): Boolean {
+        val v = a.params.getOrNull(i) ?: return false
+        fun mentions(t: MezzeType): Boolean = (t is VarType && t.variable == v) || t.anyChild { mentions(it) }
+        return a.ops.values.all { mentions(it.paramType) }
+    }
+
     fun of(decl: ParsedAbilityDecl): AbilityDef = byDecl.getOrPut(decl) { build(decl) }
 
     private fun key(n: String) = n.removePrefix("'")

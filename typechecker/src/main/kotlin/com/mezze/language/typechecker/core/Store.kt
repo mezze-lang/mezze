@@ -599,6 +599,8 @@ class Store(private val registry: DeclarationRegistry) {
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // A record with no row where the other's annotation leaves its row open: the current core lets one stand for
                 // the other where it is the value, or the pattern, which this core cannot tell from here.
+                // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
+                if ((ta == null) != (tb == null) && onlyA == null && onlyB == null && (ta ?: tb)!!.isUserSpecified()) return
                 if ((ta == null) != (tb == null)) throw Unsupported("a closed record met by a record whose annotation leaves it open")
                 differ()
             }
