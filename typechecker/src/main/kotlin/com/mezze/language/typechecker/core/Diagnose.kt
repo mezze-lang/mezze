@@ -567,6 +567,10 @@ internal class Diagnosis(private val c: Checker) {
             raised(x, members.firstOrNull())
         } catch (x: com.mezze.language.typechecker.TypeCheckError) {
             thrown(x, members.firstOrNull())
+        } finally {
+            // What is typed after a group — the next declaration, the module's own expression, what the module's end
+            // settles — is not in that group's operation: a fault there is not worded as the last impl's.
+            left()
         }
         faulty(members)
         // A declaration's typing stops at such a fault: what was found in it before is not reported beside it.
@@ -575,6 +579,15 @@ internal class Diagnosis(private val c: Checker) {
         s.level = level
         while (c.abilities.open.size > opened) c.abilities.open.removeAt(c.abilities.open.size - 1)
         c.abandon(members)
+    }
+
+    /** No impl's or performer's operation is being typed. */
+    private fun left() {
+        inLets = true
+        impl = null
+        op = null
+        performerOp = null
+        inherentOp = null
     }
 
     /** The top-level names whose declarations were found at fault: what is known of them is not what they were written to be. */
