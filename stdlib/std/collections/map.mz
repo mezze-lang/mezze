@@ -125,8 +125,12 @@ pub let fold
   = { m, init, f } -> __native_map_fold { m = m, init = init, f = f }
 
 ## Builds a map from a list of keys using f to compute values.
-pub let from_keys: { ks: List 'k, f: { val: 'k } -> 'v <...> } with Eq 'k -> Map 'k 'v <...> = { ks, f } ->
-  __native_map_from_keys { ks = ks, f = f }
+pub let from_keys: { ks: List 'k, f: { val: 'k } -> 'v <...> } with Eq 'k, Hash 'k -> Map 'k 'v <...> = { ks, f } ->
+  from_list { xs = keyed { ks = ks, f = { x } -> { k = x, v = f { val = x } } } }
+
+# Each key beside its value, in the keys' order: the map is then built from entries, by the key's own `Hash` and `Eq`.
+let keyed: { ks: List 'k, f: { x: 'k } -> { k: 'k, v: 'v } <...> } -> List { k: 'k, v: 'v } <...> = { ks, f } ->
+  __native_list_map { xs = ks, f = f }
 
 ## Merges two maps; values from m2 override m1 on key conflict.
 pub let merge: { m1: Map 'k 'v, m2: Map 'k 'v } with Eq 'k -> Map 'k 'v = { m1, m2 } ->
@@ -324,8 +328,9 @@ pub let to_list: { m: Map 'k 'v } -> List { k: 'k, v: 'v } = { m } ->
   __native_map_to_list { m = m }
 
 ## Creates a map from a List of {k, v} records.
-pub let from_list: { xs: List { k: 'k, v: 'v } } with Eq 'k -> Map 'k 'v = { xs } ->
-  __native_map_from_list { xs = xs }
+# Buckets by the key's own `Hash` and `Eq`, as `seq::to_map` does: with `Eq` alone it bucketed by representation.
+pub let from_list: { xs: List { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v = { xs } ->
+  __native_list_to_map { xs = xs }
 
 ## Maps each entry to a Map and merges all results.
 pub let flat_map
@@ -392,7 +397,7 @@ impl Sized for Map 'k 'v where {
 
 # Lives here, not in `iter`, because `map` imports `iter` for its `Iterable` impl.
 ## Collects an `Iter` of `{k, v}` into a Map.
-pub let from_iter: { it: Iter { k: 'k, v: 'v } } with Eq 'k -> Map 'k 'v = { it } ->
+pub let from_iter: { it: Iter { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v = { it } ->
   from_list { xs = iter::to_list { it = it } }
 
 impl Iterable for Map 'k 'v having 'elem = { k: 'k, v: 'v } where {
