@@ -136,9 +136,10 @@ object CheckedModuleCache {
         kept.add(module.modulePath)
         // Decided here, on the thread that checked it: a module checked as a build checks it is lowered.
         val release = releaseBodies && !built
+        // Encoded without the store: on a first check it is still being created, and only the put needs it.
+        val (_, key) = entryFor(module, open = false) ?: return
+        val cacheStore = ModuleResolver.cacheStore ?: return
         pending.add(writers.submit {
-            val (opened, key) = entryFor(module) ?: return@submit
-            val store = opened ?: return@submit
             // No interface, no entry: a module kept without one could be taken
             // by nothing but its identity, which is what checking it again costs.
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
@@ -152,6 +153,7 @@ object CheckedModuleCache {
                 if (result.bodyReleased) bodiesReleased.incrementAndGet()
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
+                val store = cacheStore.value
                 PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
                 if (release && result.bodyReleased) result.releaseBody { readBackTyped(path) { store.getCheckedBody(path, key) } }
                 // Its own trace and encoding are what keeping it needed; importers read its interface.

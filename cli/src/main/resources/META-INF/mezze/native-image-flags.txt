@@ -199,3 +199,17 @@ com.mezze.language.store
 # interrupts the running program gracefully, a second force-kills.
 # (CLI-only: user-app binaries have no such forwarder and want defaults.)
 -H:-InstallExitHandlers
+
+# The serial collector stops every thread to collect. Its default policy starts
+# the young generation small and grows it by what each collection finds; a cold
+# `mez check` of 100 modules on 16 threads was stopped a dozen times while it
+# grew, each stop longer the more modules were in flight, and ended later than
+# the same check on one thread. This policy collects the young generation when
+# it holds its maximum, from the start, and that maximum is 512 MB (the
+# policy's own 256 MB made a 1,600-module check on all threads slower than
+# before). Memory is touched as it is allocated: a small check uses what it
+# did. Sizes can only be given at start-up (`mez -Xmn256m check`); setting them
+# from the program once it runs changes nothing.
+# (CLI-only: a built app keeps the defaults.)
+-H:InitialCollectionPolicy=BySpaceAndTime
+-R:MaxNewSize=536870912
