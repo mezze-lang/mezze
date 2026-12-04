@@ -38,7 +38,6 @@ __native_fs_poll
 __native_fs_set_owner
 __native_fs_unwatch
 __native_fs_watch
-__native_int_lt
 __native_int_modulo
 __native_map_remove_with_evidence
 __native_memfs_unwatch

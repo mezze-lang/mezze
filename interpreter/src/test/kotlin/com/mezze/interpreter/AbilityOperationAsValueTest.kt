@@ -66,6 +66,18 @@ class AbilityOperationAsValueTest {
         """))
     }
 
+    /** A built-in ability's operation too: the value runs Float's `NumMul` impl, and Int's at an Int call. */
+    @Test
+    fun `a built-in operator's operation is a value run by each operand type's impl`() = assertEquals(
+        "[3.0, 6]",
+        run("""
+            let times = NumMul.mul
+            let f: Float = times { it = 1.5, r = 2.0 }
+            let i: Int = times { it = 2, r = 3 }
+            [f.to_str {}, i.to_str {}]
+        """),
+    )
+
     @Test
     fun `a receiver-less operation as a value is built by the type each call is used at`() = assertEquals(
         "[0, -]",
