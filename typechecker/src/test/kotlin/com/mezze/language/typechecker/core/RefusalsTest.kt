@@ -492,7 +492,8 @@ class RefusalsTest {
         // A shape over a variable the annotation writes: no impl is generated for a shape not all known.
         val rigid = refused("$tens\nlet f: { x: 'a } -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "`{ n: Tens, t: 'a }`")
         assertEquals(11, rigid.loc!!.startLine)
-        refused("$tens\nlet f: { x: 'a } with Eq 'a -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "holds a newtype with an equality of its own")
+        // Where the annotation declares `Eq 'a`, the shape's impl is generated over the variable and asks it of the caller.
+        assertTrue("-> Bool" in typeOf("$tens\nlet f: { x: 'a } with Eq 'a -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", "f"))
         // Constructors no type declares, holding a newtype: their equality is generated for the group, as a record shape's is.
         assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> Foo { n = Tens.(11) } == Foo { n = Tens.(12) }", "f"))
         assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { k = Foo { n = Tens.(11) } } == { k = Foo { n = Tens.(12) } }", "f"))

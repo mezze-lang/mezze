@@ -128,20 +128,19 @@ class ReceiverlessOpFunctionReturnTest {
      * Still refused when genuinely undeterminable — the fix must not turn an
      * honest "nothing here says what this produces" into a silent guess.
      */
+    /**
+     * `let f = Mk5.mk5 {}` is a value whose type keeps its constraint (`{} -> 'a with Mk5 'a`): nothing is chosen for
+     * it where it is declared, and it is built at each use with the impl that use settles. Unused, it is never built,
+     * so the program runs. It used to be built where declared, with no type to choose by, and was refused there.
+     */
     @Test
-    fun `an unpinned receiver-less op is still refused`() {
-        val t = assertThrows<Throwable> {
-            MezzeTestHelper.run("""
-                ability Mk5 for 'a where { mk5: {} -> ({} -> 'a) }
-                type P = { x: Int }
-                impl Mk5 for P where { mk5 = {} -> {} -> { x = 1 } }
-                let f = Mk5.mk5 {}
-                1
-            """.trimIndent())
-        }
-        assertTrue(
-            (t.message ?: "").contains("takes no receiver"),
-            "an undeterminable call must still be refused: ${t.message}",
-        )
+    fun `an unpinned receiver-less op kept as a value is built only where a use settles it`() {
+        assertEquals("1", MezzeTestHelper.run("""
+            ability Mk5 for 'a where { mk5: {} -> ({} -> 'a) }
+            type P = { x: Int }
+            impl Mk5 for P where { mk5 = {} -> {} -> { x = 1 } }
+            let f = Mk5.mk5 {}
+            1
+        """.trimIndent()).toString())
     }
 }

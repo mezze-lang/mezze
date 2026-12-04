@@ -309,7 +309,8 @@ class EmitFileSizeRatchetTest {
             // (`compileVar` asks `tryWrapDictFunction`, which takes another module's parameters from its
             // lowered form), and a declared type is found by identity (`declaredTypes`). The rule that
             // chooses the dictionaries is `dictOpFromUse`, in DictEvidence.kt.
-            C + "TypedASTCompiler.kt" to 5112,   // was 5,580 before the split
+            // 5112 -> 5115: the called op's own constraint is asked before the pile (`ownDictTypes`, in DictEvidence.kt).
+            C + "TypedASTCompiler.kt" to 5115,   // was 5,580 before the split
             // +42 for `contextRowWithBodyAssocTypes`: an INLINE lambda was stamped
             // with the row from the pushed CONTEXT, so a callback's associated
             // type was the CALLEE's variable rather than what the body threw, and
