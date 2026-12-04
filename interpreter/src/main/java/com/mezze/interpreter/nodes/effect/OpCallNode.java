@@ -323,11 +323,7 @@ public final class OpCallNode extends MezzeNode {
      */
     @TruffleBoundary
     private Object handlePicAbort(AbortPerformException abort, Object args) {
-        if (HandlerChainRegistry.insideBdslHandle()) {
-            throw abort;
-        }
-        throw new TaskUnhandledOpException(
-            new OpCall(operationName, args, effectHash));
+        throw HandlerChainRegistry.routeAbort(abort, effectHash, operationName, args);
     }
 
     /**
@@ -447,11 +443,7 @@ public final class OpCallNode extends MezzeNode {
                 try {
                     return callNode.call(op.getCallTarget(), callArgs);
                 } catch (AbortPerformException abort) {
-                    if (HandlerChainRegistry.insideBdslHandle()) {
-                        throw abort;
-                    }
-                    throw new TaskUnhandledOpException(
-                        new OpCall(operationName, args, effectHash));
+                    throw HandlerChainRegistry.routeAbort(abort, effectHash, operationName, args);
                 }
             }
         }

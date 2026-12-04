@@ -46,6 +46,13 @@ public final class EffectHandlerDriver {
     // plain RuntimeException would escape the catch branch entirely).
     public static final class AbortPerformException extends com.oracle.truffle.api.exception.AbstractTruffleException {
         public final Object value;
+        /**
+         * The chain slot of the handler whose operation aborted: the `perform` that pushed that slot
+         * is the one this abort ends. Set where the abort first passes the operation's call
+         * ({@code HandlerChainRegistry.routeAbort}); {@link #UNOWNED} until then.
+         */
+        public int owner = UNOWNED;
+        public static final int UNOWNED = -1;
         public AbortPerformException(Object value) {
             // Suppress stack trace capture — never read, costs ~1-5µs per abort. #57.
             super(null, null, 0, null);

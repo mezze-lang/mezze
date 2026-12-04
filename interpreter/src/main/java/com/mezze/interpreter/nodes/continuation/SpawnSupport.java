@@ -301,11 +301,8 @@ public final class SpawnSupport {
                     //     for parent await re-issue.
                     // Diverging from YieldDispatch here would let abort
                     // escape as TUE past a Handle boundary.
-                    if (HandlerChainRegistry.insideBdslHandle()) {
-                        throw abort;
-                    }
-                    throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.TaskUnhandledOpException(
-                        new OpCall(opName, args, effectHash));
+                    // The abort ends the block that installed this handler, whichever blocks lie between.
+                    throw HandlerChainRegistry.routeAbort(abort, effectHash, opName, args);
                 } finally {
                     HandlerChainRegistry.exitDispatch(prev);
                     dispatchFiber.popEffectHandles();

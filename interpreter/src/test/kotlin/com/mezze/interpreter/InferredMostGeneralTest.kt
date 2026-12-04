@@ -180,4 +180,19 @@ class InferredMostGeneralTest {
         val given = "$tens\nlet given = { x } -> { n = Tens.(11), t = x } == { n = Tens.(19), t = A }\n"
         assertEquals(true, run(given + "given { x = A }"))
     }
+
+    @Test
+    fun `records holding a newtype and an option are compared field by field`() {
+        assertEquals(true, run("$tens\nlet same = {} -> { n = Tens.(11), t = Some { val = A } } == { n = Tens.(12), t = Some { val = A } }\nsame {}"))
+        assertEquals(false, run("$tens\nlet other = {} -> { n = Tens.(11), t = Some { val = A } } == { n = Tens.(12), t = None }\nother {}"))
+        assertEquals(false, run("$tens\nlet other = {} -> { n = Tens.(11), t = Some { val = A } } == { n = Tens.(21), t = Some { val = A } }\nother {}"))
+    }
+
+    @Test
+    fun `records holding a newtype and a declared variant are compared by the newtype's equality`() {
+        val t = "$tens\ntype T = | A, B |\n"
+        assertEquals(true, run(t + "let a: T = A\nlet same = {} -> { n = Tens.(11), t = a } == { n = Tens.(12), t = a }\nsame {}"))
+        assertEquals(false, run(t + "let a: T = A\nlet b: T = B\nlet other = {} -> { n = Tens.(11), t = a } == { n = Tens.(12), t = b }\nother {}"))
+        assertEquals(false, run(t + "let a: T = A\nlet other = {} -> { n = Tens.(11), t = a } == { n = Tens.(21), t = a }\nother {}"))
+    }
 }

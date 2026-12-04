@@ -69,6 +69,9 @@ public final class HandlerChainRegistry {
         // Scope hook data — only non-null for scoped effects.
         Object[] scopes = new Object[INITIAL_CAPACITY];
         Object[] prevScopes = new Object[INITIAL_CAPACITY];
+        // Whether the slot was pushed by something that catches an abort (a `perform` block, a forced
+        // suspend) — not a chain a spawned task merely inherited, which has no catch on this thread.
+        boolean[] caught = new boolean[INITIAL_CAPACITY];
         int depth = 0;
         // Separate BDSL Handle depth — counts only pushes from BDSL
         // PushHandlerChain* @Operations (not from installHandlerChainEntries
@@ -161,6 +164,7 @@ public final class HandlerChainRegistry {
             com.mezze.language.typedast.Hash[] e = new com.mezze.language.typedast.Hash[newCap];
             Object[] s = new Object[newCap];
             Object[] ps = new Object[newCap];
+            caught = java.util.Arrays.copyOf(caught, newCap);
             System.arraycopy(handlers, 0, h, 0, handlers.length);
             System.arraycopy(effectHashes, 0, e, 0, effectHashes.length);
             System.arraycopy(scopes, 0, s, 0, scopes.length);
@@ -462,6 +466,7 @@ public final class HandlerChainRegistry {
         if (d >= s.handlers.length) s.grow();
         s.handlers[d] = handler;
         s.effectHashes[d] = effectHash;
+        s.caught[d] = true;
         // scopes[d] and prevScopes[d] stay null — no scope hooks.
         s.depth = d + 1;
         s.generation++;
@@ -525,6 +530,7 @@ public final class HandlerChainRegistry {
         s.effectHashes[d] = effectHash;
         s.scopes[d] = scope;
         s.prevScopes[d] = prevScope;
+        s.caught[d] = true;
         s.depth = d + 1;
         s.generation++;
         s.bdslHandleDepth++;
@@ -590,6 +596,9 @@ public final class HandlerChainRegistry {
             MezzeRecord handler,
             com.mezze.language.typedast.Hash effectHash) {
         pushChainOnly(handler, effectHash);
+        // Its one caller, a forced suspend, catches the aborts of what it pushes.
+        EffectState s = STATE.get();
+        s.caught[s.depth - 1] = true;
     }
 
     @TruffleBoundary
@@ -606,6 +615,7 @@ public final class HandlerChainRegistry {
         if (d >= s.handlers.length) s.grow();
         s.handlers[d] = handler;
         s.effectHashes[d] = effectHash;
+        s.caught[d] = false;
         s.depth = d + 1;
         s.generation++;
         invalidateAssumptions(effectHash);
@@ -707,6 +717,60 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     public static boolean insideBdslHandle() {
         return STATE.get().bdslHandleDepth > 0;
+    }
+
+    /**
+     * An abort thrown out of the operation {@code opName} of the handler for {@code effectHash}, at the
+     * operation's call: what the call throws on.
+     *
+     * <p>The abort ends the `perform` block that installed that handler — the block whose slot the call
+     * found — and no other: blocks between the call and that one are passed ({@link #ownsAbort}). The
+     * first call the abort passes is the aborting operation's own, so that call names the owner.
+     *
+     * <p>With no block on this thread to end — none at all, or a handler the task inherited — the
+     * operation is handed to whoever runs the task, as before.
+     */
+    @TruffleBoundary
+    public static RuntimeException routeAbort(
+            com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort,
+            com.mezze.language.typedast.Hash effectHash, String opName, Object args) {
+        EffectState s = STATE.get();
+        if (s.bdslHandleDepth > 0) {
+            if (abort.owner != com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED) return abort;
+            int floor = s.taskChain != null ? s.taskChainBaseDepth : 0;
+            int slot = -1;
+            if (effectHash != null) {
+                for (int i = s.depth - 1; i >= floor; i--) {
+                    com.mezze.language.typedast.Hash eh = s.effectHashes[i];
+                    if (eh != null && eh.equals(effectHash)) { slot = i; break; }
+                }
+            }
+            // A handler found nowhere on the stack was reached some other way: the nearest block takes it, as it always did.
+            if (slot < 0) {
+                boolean inherited = false;
+                if (effectHash != null && s.taskChain != null) {
+                    for (HandlerChainEntry e : s.taskChain) {
+                        if (e.effectHash() != null && e.effectHash().equals(effectHash)) { inherited = true; break; }
+                    }
+                }
+                if (!inherited) return abort;
+            } else if (s.caught[slot]) {
+                abort.owner = slot;
+                return abort;
+            }
+        }
+        return new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.TaskUnhandledOpException(
+            new OpCall(opName, args, effectHash));
+    }
+
+    /**
+     * Whether the `perform` block that has just popped its slot is the one {@code abort} ends: the
+     * chain is back at the depth the block pushed at, which is the owner's slot.
+     */
+    @TruffleBoundary
+    public static boolean ownsAbort(com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
+        return abort.owner == com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED
+            || abort.owner == STATE.get().depth;
     }
 
     // ----------------------------------------------------------------
@@ -927,6 +991,7 @@ public final class HandlerChainRegistry {
             int d = s.depth;
             s.handlers[d] = chain[i].handler();
             s.effectHashes[d] = chain[i].effectHash();
+            s.caught[d] = false;
             s.depth = d + 1;
         }
         // Single generation bump for snapshot cache invalidation.

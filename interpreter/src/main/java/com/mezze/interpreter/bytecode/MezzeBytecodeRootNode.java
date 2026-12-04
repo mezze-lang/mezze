@@ -5474,11 +5474,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     }
                 };
             } catch (com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
-                if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.insideBdslHandle()) {
-                    throw abort;
-                }
-                throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.TaskUnhandledOpException(
-                    new com.mezze.interpreter.nodes.continuation.OpCall(opName, arg, effectHash));
+                throw com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.routeAbort(abort, effectHash, opName, arg);
             }
         }
 
@@ -5994,7 +5990,10 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
         public static Object doUnwrap(Object exception) {
             if (exception instanceof com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
-                return abort.value;
+                // The block has popped its slot by now. An abort from a handler installed further out
+                // ends that handler's block: this one is passed, like any other frame.
+                if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.ownsAbort(abort)) return abort.value;
+                throw abort;
             }
             // Not an abort — rethrow. Wrap in RuntimeException only if the
             // exception isn't already unchecked (it always is in practice —
@@ -7297,11 +7296,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             try {
                 return callNode.call(opArgs);
             } catch (com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
-                if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.insideBdslHandle()) {
-                    throw abort;
-                }
-                throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.TaskUnhandledOpException(
-                    new com.mezze.interpreter.nodes.continuation.OpCall("mutate", wrapper, effectHash));
+                throw com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.routeAbort(abort, effectHash, "mutate", wrapper);
             }
         }
 

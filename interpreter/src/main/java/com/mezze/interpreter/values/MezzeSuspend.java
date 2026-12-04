@@ -225,6 +225,9 @@ public final class MezzeSuspend implements TruffleObject {
             }
             return out;
         } catch (com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
+            // One of the handlers pushed above aborted, or one nothing names: an abort owned further out passes.
+            if (abort.owner != com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED
+                    && abort.owner < depthBefore) throw abort;
             return abort.value;
         } finally {
             com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.truncateHandlerChainTo(depthBefore);

@@ -166,14 +166,8 @@ public final class YieldDispatch {
             // enterBdslHandle. If insideBdslHandle() is true we rethrow the
             // abort for that catch to read via UnwrapAbortValue; otherwise
             // convert to TUE so SpawnSupport stashes on the promise.
-            boolean insideD8 = HandlerChainRegistry.insideBdslHandle();
-            if (TRACE) trace("  impl aborted with val=" + summarize(abort.value)
-                + " (insideD8=" + insideD8
-                + " → " + (!insideD8 ? "throw TUE" : "rethrow abort") + ")");
-            if (!insideD8) {
-                throw new TaskUnhandledOpException(new OpCall(opName, arg, effectHash));
-            }
-            throw abort;
+            if (TRACE) trace("  impl aborted with val=" + summarize(abort.value));
+            throw HandlerChainRegistry.routeAbort(abort, effectHash, opName, arg);
         }
     }
 
