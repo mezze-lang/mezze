@@ -1073,6 +1073,9 @@ class Store(private val registry: DeclarationRegistry) {
         return copy
     }
 
+    /** A copy, for one use, of an effect row a local function's annotation wrote (`<...>`): as a use of a top-level function has. */
+    fun writtenRowCopy(r: RowVar): RowVar = freshRow(EFFECT).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); rowOrigin[index(it)] = r }
+
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
         isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)]; if (index(r) in projected) projected += index(it) } } as RowVar else r
@@ -1382,6 +1385,16 @@ class Store(private val registry: DeclarationRegistry) {
             }
             is RecordType -> for (f in record(x).fields.values) closeBuilt(f, built)
             is TypeApplication -> for (a in x.args) closeBuilt(a, built)
+            else -> Unit
+        }
+    }
+
+    /** Each group in [t] whose tail is an inferred row nothing has kept open is fixed: those constructors alone. */
+    fun closeInferred(t: MezzeType) {
+        when (val x = prune(t)) {
+            is VariantType -> { val v = variant(x); close(v, wall = false); for (p in v.constructors.values) if (p != null) closeInferred(p) }
+            is RecordType -> for (f in record(x).fields.values) closeInferred(f)
+            is TypeApplication -> for (a in x.args) closeInferred(a)
             else -> Unit
         }
     }

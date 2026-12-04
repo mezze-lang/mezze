@@ -120,12 +120,12 @@ private fun scopeHookShape(op: ParsedPerformerOp): com.mezze.language.typechecke
     hints = listOf("write it as `${op.name} = {} -> …`; what it needs comes from the performer's own parameters, `impl Effect for Performer { param: Type } where { … }`"),
 )
 
-/** A hook that calls a function whose row is written open: what it performs is added to each `perform` that installs the performer, and must be known here. */
+/** A hook the scheduler calls, calling a function whose row is written open: nothing where it runs handles what that function performs. */
 private fun hookRowOpen(d: ParsedPerformerDecl, op: ParsedPerformerOp): com.mezze.language.typechecker.TypeCheckError = com.mezze.language.typechecker.TypeCheckError(
-    "Hook '${op.name}' of performer '${d.performerName}' calls a function whose effects are left open (`<...>`). What a hook performs is added to every " +
-        "`perform` that installs '${d.performerName}', so it has to be known where the performer is written.",
+    "Hook '${op.name}' of performer '${d.performerName}' calls a function whose effects are left open (`<...>`). The scheduler calls this hook, outside the code " +
+        "that installed '${d.performerName}', where nothing handles what that function performs.",
     op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED,
-    hints = listOf("give the function the hook calls a closed row — `{} -> T` for none, `{} -> T <Log>` for the effects it may perform"),
+    hints = listOf("give the function the hook calls a closed row that performs nothing — `{} -> T`"),
 )
 
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
@@ -165,11 +165,13 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     }
     val outer = ambient
     val inner = Checker.Ambient()
+    inner.handles = handled; inner.around = outer
     val wasTail = tail
     val around = performing
     ambient = inner; performing = e; tail = false
     val body = try { infer(e.body, env, null) } finally { ambient = outer; performing = around; tail = wasTail }
     s.drain()
+    inner.closed = true
     var open = inner.tail
     if (open != null) {
         val rest = s.effects(EffectRow(emptySet(), rowVar = open))
@@ -233,7 +235,8 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         val d = if (given != null) {
             if (fields == null) { unexpectedParams(h, given); return@map infer(given, env, null) }
             val want = s.instantiate(fields, true, map)
-            infer(given, env, want).also { s.unify(it.ty, want) }
+            // What a callback given for an open slot performs, the performer's operations and hooks perform where they run: here.
+            infer(given, env, want).also { s.unify(it.ty, want); charge(want) }
         } else {
             if (fields != null && fields.fields.isNotEmpty()) throw TypeError("handler", "performer '${h.performer.localName}' needs its params")
                 .worded { Faults.performerNeedsParams(h.performer.localName, fields.fields.keys, e.loc) }
@@ -375,7 +378,8 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         ambient = mine; tail = false; unused = ArrayList()
         val body = try { infer(lam.body, empty.with(names), null) } finally { ambient = null; unused = kept }
         s.drain()
-        if (mine.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)).rowVar } != null) throw hookRowOpen(d, op)
+        mine.closed = true
+        // A row the hook leaves open is that of a callback the performer is given: each `perform` that installs it performs what its callback does.
         for (n in mine.names + mine.instances.keys) if (n != d.effect.localName) added += n
         mine.tail?.let { t -> for (n in s.effects(EffectRow(emptySet(), rowVar = t)).allEffectNames) if (n != d.effect.localName) added += n }
         // What the hook writes of its result is what its body gives: worded here, the hook's own fault.
@@ -527,7 +531,8 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             }
         }
         abilities.settle(); s.drain()
-        leftOpen(opened)
+        // In a ring with the functions that install it, what the body leaves open those functions' bodies may settle: asked once they are typed.
+        if (inRing) { for (i in opened until abilities.open.size) abilities.open[i].inRing = true } else leftOpen(opened)
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
         declared()
         opDrafts[op.implementation] = draft
@@ -560,7 +565,7 @@ private fun Checker.schedulerHook(
     s.drain()
     val row = fn.effects?.let(s::effects)
     if (row != null) {
-        if (row.rowVar != null) throw hookRowOpen(d, op)
+        if (row.rowVar != null && added == null) throw hookRowOpen(d, op)
         val performs = row.allEffectNames.filter { it != d.effect.localName }
         if (performs.isNotEmpty() && added == null) refuse(
             "Hook '${op.name}' of performer '${d.performerName}' performs ${performs.sorted().joinToString(", ")}: it is called by the scheduler, outside the code " +

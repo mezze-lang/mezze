@@ -63,6 +63,9 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** Brought by the impl that answered another use: what that impl requires. */
     var required = false
 
+    /** Arose in an operation of a performer typed in a ring with the functions that install it: their bodies may yet settle it. */
+    var inRing = false
+
     /** Its place among the uses of its module, in the order they arose. */
     var seq = 0
     var site: com.mezze.language.parsedast.Loc? = null
@@ -531,6 +534,13 @@ class Abilities(
             if ((o.ability.assoc.isEmpty() || com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) && known.none { s.mentionsMeta(it) }) {
                 // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
                 if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
+                // Equality for a shape that holds a newtype is generated for the whole shape: with a group in it still being built,
+                // the use waits. Once its declarations are typed, such a group is the constructors it has, and no others.
+                if (o.args.size == 1 && wholeShape(o.ability.hash, known[0]) && building(known[0])) {
+                    if (!closing) { o.unmatched = true; o.waited = true; return }
+                    s.closeInferred(o.args[0])
+                    if (deriving().checkAbilityImplementation(o.ability.name, listOf(s.resolve(o.args[0])), o.ability.hash, o.site)) { done(o); return }
+                }
             } else if (o.args.size == 1 && derives(o.ability.name, known[0], o.ability.hash, HashSet())) {
                 // A bare variable is not yet a type anything is derived for: whoever chooses it is asked.
                 val v = s.prune(o.args[0])
@@ -676,15 +686,26 @@ class Abilities(
         return picked.map { index.all[it] }
     }
 
+    /** Whether a group in [t] is still being built: its tail an inferred row. */
+    private fun building(t: MezzeType): Boolean = when (t) {
+        is VariantType -> s.rowIsInferred(t.rowVar) || t.constructors.values.any { it != null && building(it) }
+        is RecordType -> t.fields.values.any { building(it) }
+        is TypeApplication -> t.args.any { building(it) }
+        else -> false
+    }
+
+    /** Whether [type] is a record shape holding a newtype, for which equality is an impl generated for the whole of it. */
+    private fun wholeShape(hash: Hash?, type: MezzeType): Boolean =
+        com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && type is RecordType &&
+            type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
+
     /** Whether [type] has [ability] by its structure alone, with no impl written. */
     private fun derives(ability: String, type: MezzeType, hash: Hash?, seen: MutableSet<Any>): Boolean {
         val can = com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability, type, hash, registry, seen) { n, c, h, on ->
             derives(n, c, h, on) || named(n, h)?.let { a -> a.params.size == 1 && impls(a).any { match(it.patterns[0], c, HashMap()) } } == true
         }
         // Equality for a shape that holds a newtype is an impl generated for the whole shape, which takes the whole of it known.
-        if (can && com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && type is RecordType &&
-            type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
-        ) throw com.mezze.language.typechecker.TypeCheckError(
+        if (can && wholeShape(hash, type)) throw com.mezze.language.typechecker.TypeCheckError(
             "This compares records of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
                 "where part of the record's type is not known yet: equality for the whole shape is built from the whole type.",
             site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,

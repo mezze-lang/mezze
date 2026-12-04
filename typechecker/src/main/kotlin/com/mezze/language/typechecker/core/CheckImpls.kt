@@ -5,6 +5,7 @@ import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.TypeVar
+import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.parsedast.*
 import com.mezze.language.typechecker.WellKnownHashConstants
 import com.mezze.language.typechecker.types.substituteTypeVars
@@ -157,11 +158,32 @@ private fun Checker.checkSignature(op: ParsedImplOp) {
 private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
     val hash = checkNotNull(d.contentHash) { "an impl is stamped with its identity before it is typed" }
     val own = localMethods.getOrPut(hash) { HashMap() }
+    val rings = rings(d.operations)
+    // The impl's variables as its target writes them: one variable for every operation of a ring.
+    annotationVars = HashMap()
+    d.targetTypes.firstOrNull()?.let { convert(it) }
+    val targetVars = HashMap(annotationVars)
+    var ring: Ring? = null
     for (op in calleesFirst(d.operations)) {
         val lam = op.implementation as? ParsedLambda ?: continue
         diag?.inherent(op, abilities.implVars)
+        // Operations that call each other in a ring are typed as one group: each call among them takes the one type its
+        // operation's body is typed against, and what any of them needs of the impl's variables, all of them ask of their callers.
+        if (ring == null) rings[op.name]?.let { names ->
+            // An operation something outside the impl called before now keeps the type that use gave it.
+            if (names.all { own[it] == null && Hash.computeOpHash(hash, it) !in earlyMethods }) {
+                val infos = names.map { context.findMethodOfImpl(hash, it) }
+                if (infos.all { it != null }) {
+                    s.level++
+                    try { for (mi in infos) own[mi!!.methodName] = s.instantiate(mi.methodType, true) } finally { s.level-- }
+                    ring = Ring(hash, names)
+                    activeRing = ring
+                }
+            }
+        }
+        val inRing = ring?.takeIf { op.name in it.names }
         val opened = abilities.open.size
-        annotationVars = HashMap()
+        annotationVars = if (inRing != null) HashMap(targetVars) else HashMap()
         val forward = ArrayList<Pair<TypeVar, MezzeType>>()
         earlyUses = forward
         // The target and the operation's own parameters are one signature: an alias's `<...>` in both is one row.
@@ -248,18 +270,80 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))).let { if (needs.isEmpty()) it else it.copy(abilityConstraints = needs) }
         // A use met before this body gave the method a type of its own: the body's is that type.
         (own[op.name] as? FunctionType)?.let { early ->
-            if (needs.isNotEmpty()) usedBeforeChecked(op.name, needs, op.loc)
+            if (needs.isNotEmpty() && inRing == null) usedBeforeChecked(op.name, needs, op.loc)
             s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain()
         }
         val opHash = Hash.computeOpHash(hash, op.name)
         // Not called before now, its type is finished: what its own level made is generic, and each use takes a copy.
-        if (opHash !in earlyMethods) { s.generalize(type); finishedMethods += opHash }
+        if (inRing == null && opHash !in earlyMethods) { s.generalize(type); finishedMethods += opHash }
         own[op.name] = type
         inherentTypes["_inherent_${d.loc}_${op.name}"] = op.implementation to type
         declared()
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.INHERENT
+        if (inRing != null) {
+            inRing.typed += Triple(op, type, needs.toList())
+            if (inRing.typed.size == inRing.names.size) { finish(inRing, own, d); ring = null; activeRing = null }
+        }
     }
+    activeRing = null
+}
+
+/** Operations of one inherent impl that call each other in a ring, while they are typed. */
+internal class Ring(val impl: Hash, val names: Set<String>) {
+    val typed = ArrayList<Triple<ParsedImplOp, FunctionType, List<FunctionAbilityConstraint>>>()
+
+    /** Each call of one of them written in another's body — or its own. */
+    val uses = ArrayList<Pair<String, MethodInfo>>()
+}
+
+/**
+ * A ring's operations, all typed: what any of them needs of the impl's variables, or of a variable they share, each of them
+ * asks of its callers — every one of them reaches the body that needs it. Their types are then finished, and each later use takes a copy.
+ */
+private fun Checker.finish(ring: Ring, own: HashMap<String, MezzeType>, d: ParsedImplAbilityDecl) {
+    fun key(c: FunctionAbilityConstraint) = c.abilityName + "/" + c.abilityHash + c.typeArgs.joinToString("") { a ->
+        " " + ((s.prune(a) as? VarType)?.variable?.id?.toString() ?: TypeText.of(s.resolve(a)))
+    }
+    val all = LinkedHashMap<String, FunctionAbilityConstraint>()
+    for ((_, _, needs) in ring.typed) for (n in needs) all.putIfAbsent(key(n), n)
+    for ((op, type, needs) in ring.typed) {
+        val mine = needs.mapTo(HashSet()) { key(it) }
+        val reach = HashSet<Int>().also { s.metas(type.paramType, it); s.metas(type.returnType, it) }
+        val more = all.filter { (k, n) ->
+            if (k in mine) return@filter false
+            val over = HashSet<Int>()
+            for (a in n.typeArgs) s.metas(a, over)
+            // One over types that are known is answered where it arose; one over a variable this operation's type does not reach, no caller of it can answer.
+            if (over.isEmpty() && n.typeArgs.none { s.resolve(it).holdsTypeVar() }) return@filter false
+            if (!over.all { it in reach }) usedBeforeChecked(op.name, listOf(n), op.loc)
+            true
+        }.values
+        val whole = if (more.isEmpty()) type else type.copy(abilityConstraints = type.abilityConstraints + more)
+        own[op.name] = whole
+        inherentTypes["_inherent_${d.loc}_${op.name}"] = op.implementation to whole
+    }
+    // Each call among them is a call of the finished operation: what it asks, the call is given by the operation it is written in.
+    for ((callee, info) in ring.uses) info.fnType = own[callee]
+    for ((op, _, _) in ring.typed) { s.generalize(own.getValue(op.name)); finishedMethods += Hash.computeOpHash(ring.impl, op.name) }
+}
+
+/** Each operation of [ops] that calls itself, straight or through others of them, with the operations of its ring. */
+private fun Checker.rings(ops: List<ParsedImplOp>): Map<String, Set<String>> {
+    val byName = ops.associateBy { it.name }
+    val calls = HashMap<String, Set<String>>()
+    for (op in ops) calls[op.name] = HashSet<String>().also { into -> members(op.implementation) { m -> if (m in byName) into += m } }
+    if (calls.values.all { it.isEmpty() }) return emptyMap()
+    val reach = HashMap<String, Set<String>>()
+    for (op in ops) {
+        val seen = HashSet<String>()
+        val todo = ArrayDeque(calls.getValue(op.name))
+        while (todo.isNotEmpty()) { val m = todo.removeFirst(); if (seen.add(m)) todo += calls.getValue(m) }
+        reach[op.name] = seen
+    }
+    val out = HashMap<String, Set<String>>()
+    for (op in ops) if (op.name in reach.getValue(op.name)) out[op.name] = reach.getValue(op.name).filterTo(LinkedHashSet()) { op.name in reach.getValue(it) }
+    return out
 }
 
 /** [ops] with each after those of them it calls as methods, where they do not call each other in a ring: a method is typed before its uses. */

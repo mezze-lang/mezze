@@ -133,17 +133,29 @@ class RefusalsTest {
             """,
             ErrorCode.V0506_SCOPED_EFFECT_INIT_FINALIZE_REQUIRED, "takes no parameters",
         )
-        refused(
-            """
+    }
+
+    @Test
+    fun `a scope hook may call a callback of open effects, and each perform site performs what its callback does`() {
+        val scoped = """
+            effect Tick where { tick: {} -> Int <Tick> }
             effect Res where { get: {} -> Int <Res> }
             impl Res for Scoped { f: {} -> { a: Int } <...> } where {
               initialize_scope = {} -> f {},
               finalize_scope = {} -> {},
               get = {} -> cont.resume { val = scope.a }
             }
-            """,
-            ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, "effects are left open",
-        )
+        """.trimIndent()
+        assertEquals("{} -> Int <*>", typeOf("$scoped\nlet r = {} -> perform Scoped { f = {} -> { a = 1 } } in Res.get {}", "r"))
+        assertEquals("{} -> Int <Tick, *>", typeOf("$scoped\nlet r = {} -> perform Scoped { f = {} -> { a = Tick.tick {} } } in Res.get {}", "r"))
+        // An operation's callback as a hook's: what it performs is performed where the performer is installed.
+        val plain = """
+            effect Tick where { tick: {} -> Int <Tick> }
+            effect Res where { get: {} -> Int <Res> }
+            impl Res for Plain { f: {} -> Int <...> } where { get = {} -> cont.resume { val = f {} } }
+        """.trimIndent()
+        assertEquals("{} -> Int <Tick, *>", typeOf("$plain\nlet r = {} -> perform Plain { f = {} -> Tick.tick {} } in Res.get {}", "r"))
+        assertEquals("{} -> Int <*>", typeOf("$plain\nlet r = {} -> perform Plain { f = {} -> 1 } in Res.get {}", "r"))
     }
 
     @Test
@@ -184,9 +196,29 @@ class RefusalsTest {
             "{ x: Box 'a } with Inspect 'a -> Str",
             typeOf("type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it } -> it.b {},\n  b = { it } -> it.v.to_dbg {}\n}\nlet f = { x: Box 'a } -> x.a {}", "f"),
         )
-        refused(
-            "type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it } -> it.b {},\n  b = { it } -> if it.v == it.v then \"\" else it.a {}\n}",
-            ErrorCode.V0402_ABILITY_NOT_SATISFIED, "before its own body is checked",
+    }
+
+    @Test
+    fun `methods of one impl that call each other each ask what any of them needs`() {
+        val ring = "type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it } -> it.b {},\n  b = { it } -> if it.v == it.v then \"\" else it.a {}\n}\n"
+        assertEquals("{ x: Box 'a } with Eq 'a -> Str", typeOf(ring + "let f = { x: Box 'a } -> x.a {}", "f"))
+        assertEquals("{ x: Box 'a } with Eq 'a -> Str", typeOf(ring + "let f = { x: Box 'a } -> x.b {}", "f"))
+        assertEquals("Str", typeOf(ring + "let f = { x: Box 'a } -> x.b {}\nlet r = f { x = { v = 1 } }", "r"))
+        // With nothing needed, the ring is typed all the same: the impl's variable is one variable for both.
+        assertEquals(
+            "{ x: Box 'a } -> Str",
+            typeOf("type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it } -> it.b {},\n  b = { it } -> if True then \"\" else it.a {}\n}\nlet f = { x: Box 'a } -> x.a {}", "f"),
+        )
+        // One that calls itself.
+        assertEquals(
+            "{ x: Box 'a } with Eq 'a -> Str",
+            typeOf("type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it } -> if it.v == it.v then \"\" else it.a {}\n}\nlet f = { x: Box 'a } -> x.a {}", "f"),
+        )
+        // What one needs of its own, the other asks too: each reaches the body that needs it.
+        assertEquals(
+            "{ x: Box 'a } with Eq 'a, Inspect 'a -> Str",
+            typeOf("type Box 'a = { v: 'a }\nimpl Box 'a where {\n  a = { it, n } -> if n > 3 then it.v.to_dbg {} else it.b { n = n + 1 },\n" +
+                "  b = { it, n } -> if it.v == it.v then it.a { n = n + 1 } else \"ne\"\n}\nlet f = { x: Box 'a } -> x.b { n = 0 }", "f"),
         )
     }
 
@@ -196,14 +228,21 @@ class RefusalsTest {
     }
 
     @Test
-    fun `a local function's own open row does not stand for an enclosing function's`() {
+    fun `a local function's open row is the enclosing function's where its body performs that`() {
+        val tick = "effect Tick where { tick: {} -> Int <Tick> }\n"
+        fun f(h: String, use: String) = tick + "let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n  let h: { k: {} -> Int <...> } -> Int <...> = { k } -> $h\n  $use"
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(f("g {}", "h { k = g }"), "f"))
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(f("g {} + k {}", "h { k = g }"), "f"))
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(f("k {} + g {}", "h { k = {} -> 1 }"), "f"))
+        // What a callback handed to it performs beyond that row, the call performs.
+        assertEquals("{ g: {} -> Int } -> Int <Tick, ...>", typeOf(f("k {} + g {}", "h { k = {} -> Tick.tick {} }"), "f"))
+        // A row of its own: each use has its own.
+        assertEquals("{ g: {} -> Int } -> Int <Tick, ...>", typeOf(f("k {}", "h { k = {} -> 1 } + h { k = g } + h { k = {} -> Tick.tick {} }"), "f"))
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(f("k {}", "h { k = {} -> 1 } + h { k = g }"), "f"))
+        // Written on the function's own parameters, with no annotation to say the two rows are one: refused.
         refused(
-            """
-            let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do
-              let h: { k: {} -> Int <...> } -> Int <...> = { k } -> g {}
-              h { k = g }
-            """,
-            ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "another open row",
+            "let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n  let h = { k: {} -> Int <...> } -> k {} + g {}\n  h { k = g }",
+            ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, "two different open rows",
         )
     }
 
@@ -217,19 +256,51 @@ class RefusalsTest {
         """.trimIndent()
         val use = "let f = { x } -> (Cons { head = x, tail = Nil }).op {}"
         assertEquals("{ x: 'a } with Eq 'a -> Bool", typeOf("$impl\n$use", "f"))
+        // Wherever the impl is written: it is typed before the functions that use it.
+        val after = "ability A for 'a where { op: {it: 'a} -> Bool }\n$use\n" + impl.substringAfter("\n")
+        assertEquals("{ x: 'a } with Eq 'a -> Bool", typeOf(after, "f"))
+        assertEquals("Bool", typeOf("$after\nlet r = f { x = 1 }", "r"))
+        // An impl whose own operation uses the function that uses it cannot be typed first.
         refused(
-            "ability A for 'a where { op: {it: 'a} -> Bool }\n$use\n" + impl.substringAfter("\n"),
-            ErrorCode.V0402_ABILITY_NOT_SATISFIED, "an impl written later in this module",
+            """
+            ability A for 'a where { op: {it: 'a} -> Bool }
+            let f = { x } -> (Cons { head = x, tail = Nil }).op {}
+            impl A for List 'e where { op = {it} -> match it is
+              Cons { head, tail } -> head == head && g { x = head }
+              Nil -> False }
+            let g = { x } -> f { x }
+            """,
+            ErrorCode.V0402_ABILITY_NOT_SATISFIED, "was checked before that was known",
         )
     }
 
     @Test
-    fun `a performer in a ring with a function that installs it is refused`() {
-        refused(
-            """
+    fun `a performer in a ring with the functions that install it is typed with them`() {
+        val ring = """
             effect Tick where { tick: {} -> Int <Tick> }
             impl Tick for P where { tick = {} -> cont.resume { val = helper { n = 0 } } }
             let helper = { n } -> if n > 0 then perform P in Tick.tick {} else 1
+        """.trimIndent()
+        assertEquals("{ n: Int } -> Int <*>", typeOf(ring, "helper"))
+        assertEquals("{} -> Int <*>", typeOf("$ring\nlet r = {} -> helper { n = 1 }", "r"))
+        // What the operation performs besides, each function that installs the performer performs.
+        val two = """
+            effect Tick where { tick: {} -> Int <Tick> }
+            effect Note where { note: { msg: Str } -> {} <Note> }
+            impl Tick for P where { tick = {} -> do
+              Note.note { msg = "t" }
+              cont.resume { val = helper { n = 0 } } }
+            let helper = { n } -> if n > 0 then perform P in Tick.tick {} else other { n }
+            let other = { n } -> if n > 5 then helper { n = n - 1 } else 1
+        """.trimIndent()
+        assertEquals("{ n: Int } -> Int <Note, *>", typeOf(two, "helper"))
+        assertEquals("{ n: Int } -> Int <Note, *>", typeOf(two, "other"))
+        // A value is made before anything reads it: one made by installing a performer whose operation reads it is not.
+        refused(
+            """
+            effect Tick where { tick: {} -> Int <Tick> }
+            impl Tick for P where { tick = {} -> cont.resume { val = v } }
+            let v = (perform P in Tick.tick {}) + 1
             """,
             ErrorCode.V0709_CIRCULAR_TYPE_DEPENDENCY, "defined in terms of each other",
         )
@@ -248,20 +319,25 @@ class RefusalsTest {
     }
 
     @Test
-    fun `a method that performs, on a receiver only settled later, is refused`() {
-        refused(
-            """
+    fun `a method on a receiver only settled later performs what that type's method performs`() {
+        val types = """
             effect Tick where { tick: {} -> Int <Tick> }
             type Box = { v: Int }
             type Bag = { w: Int }
             impl Box where { total = {it} -> Tick.tick {} }
             impl Bag where { total = {it} -> it.w }
             let want = { b: Box } -> b.v
-            let f = { x } -> do
-              let r = x.total {}
-              let z = want { b = x }
-              r + z
-            """,
+            let wantb = { b: Bag } -> b.w
+            impl Tick for One where { tick = {} -> cont.resume { val = 1 } }
+        """.trimIndent()
+        assertEquals("{ x: Box } -> Int <Tick>", typeOf("$types\nlet f = { x } -> do\n  let r = x.total {}\n  let z = want { b = x }\n  r + z", "f"))
+        assertEquals("{ x: Bag } -> Int", typeOf("$types\nlet f = { x } -> do\n  let r = x.total {}\n  let z = wantb { b = x }\n  r + z", "f"))
+        // A handler around the call takes it, the receiver settled inside its block or after it.
+        assertEquals("{ x: Box } -> Int <*>", typeOf("$types\nlet f = { x } -> perform One in do\n  let r = x.total {}\n  let z = want { b = x }\n  r + z", "f"))
+        assertEquals("{ x: Box } -> Int <*>", typeOf("$types\nlet f = { x } -> do\n  let r = perform One in x.total {}\n  let z = want { b = x }\n  r + z", "f"))
+        // A function written inside, already typed when the receiver is settled: its row was read off it by then.
+        refused(
+            "$types\nlet f = { x } -> do\n  let k = {} -> x.total {}\n  let z = want { b = x }\n  k {} + z",
             ErrorCode.T0206_METHOD_NOT_FOUND, "performs effects",
         )
     }
@@ -299,5 +375,24 @@ class RefusalsTest {
         val code = "use std::codec::json::{ Json, JsonC, json_default, to_str }\nuse std::codec::core::{ Encode }\n" +
             "let enc = { x } -> to_str { json = x.encode { config = json_default } }\n"
         assertEquals("{ x: 'a } with Encode JsonC 'a having 'out = Json -> Str", typeOf(code, "enc"))
+    }
+
+    @Test
+    fun `equality of records that hold a newtype with its own waits for a group still being built`() {
+        val tens = """
+            use std::abilities::compare::{ Eq, Hash }
+            newtype Tens = Int
+            impl Hash for Tens where { hash = {it} -> match it is
+              Tens.(a) -> a }
+            impl Eq for Tens where {
+              eq = {it, r} -> match it is
+                Tens.(a) -> match r is
+                  Tens.(b) -> a == b,
+              neq = {it, r} -> it.eq {r = r}.not {}
+            }
+        """.trimIndent()
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { n = Tens.(1), t = A } == { n = Tens.(1), t = A }", "f"))
+        assertEquals("{ x: | A | } -> Bool", typeOf("$tens\nlet f = { x } -> { n = Tens.(1), t = x } == { n = Tens.(1), t = A }", "f"))
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { n = Tens.(1), t = Some { val = A } } == { n = Tens.(1), t = None }", "f"))
     }
 }
