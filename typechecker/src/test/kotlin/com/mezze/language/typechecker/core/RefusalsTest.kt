@@ -463,4 +463,54 @@ class RefusalsTest {
         assertEquals("{ x: | A | } -> Bool", typeOf("$tens\nlet f = { x } -> { n = Tens.(1), t = x } == { n = Tens.(1), t = A }", "f"))
         assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { n = Tens.(1), t = Some { val = A } } == { n = Tens.(1), t = None }", "f"))
     }
+
+    private val tens = """
+        use std::abilities::compare::{ Eq, Hash }
+        newtype Tens = Int
+        impl Hash for Tens where { hash = {it} -> match it is
+          Tens.(a) -> a / 10 }
+        impl Eq for Tens where {
+          eq = {it, r} -> match it is
+            Tens.(a) -> match r is
+              Tens.(b) -> a / 10 == b / 10,
+          neq = {it, r} -> it.eq {r = r}.not {}
+        }
+    """.trimIndent()
+
+    @Test
+    fun `equality by structure never passes a newtype's own equality by`() {
+        // A shape over a variable the annotation writes: no impl is generated for a shape not all known.
+        val rigid = refused("$tens\nlet f: { x: 'a } -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "`{ n: Tens, t: 'a }`")
+        assertEquals(11, rigid.loc!!.startLine)
+        refused("$tens\nlet f: { x: 'a } with Eq 'a -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "holds a newtype with an equality of its own")
+        // Constructors no type declares, holding a newtype: no equality is built for them.
+        val tag = refused("$tens\nlet f = {} -> Foo { n = Tens.(11) } == Foo { n = Tens.(12) }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
+        assertEquals(11, tag.loc!!.startLine)
+        refused("$tens\nlet f = {} -> { k = Foo { n = Tens.(11) } } == { k = Foo { n = Tens.(12) } }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
+        refused("$tens\nlet f = {} -> [Foo { n = Tens.(11) }] == [Foo { n = Tens.(12) }]", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
+        // Declared, the same group has an equality of its own.
+        assertEquals("{} -> Bool", typeOf("$tens\ntype T = | Foo { n: Tens } |\nlet a: T = Foo { n = Tens.(11) }\nlet f = {} -> a == a", "f"))
+        // With no newtype inside, a variable nothing settles is compared by structure, as ever.
+        assertEquals("{} -> Bool", typeOf("let f = {} -> { t = None } == { t = None }", "f"))
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { n = Tens.(11), t = None } == { n = Tens.(12), t = None }", "f"))
+    }
+
+    @Test
+    fun `a comparison no impl answers is refused where it is written, whatever is left unknown of its type`() {
+        val open = refused("let f = {} -> { a = None } < { a = None }", ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, "'Ord' is needed at `{ a: Option 'a }`")
+        assertEquals(1, open.loc!!.startLine)
+        assertEquals(15, open.loc!!.startCol)
+        val rigid = refused("let f: { x: 'a } -> Bool = { x } -> { a = x } < { a = x }", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "Ord")
+        assertEquals(1, rigid.loc!!.startLine)
+        // Left to the caller, it is refused at the call that chooses a type with no impl.
+        val call = refused("let f = { x } -> { a = x } < { a = x }\nlet u = f { x = 1 }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "Ord", hinted = false)
+        assertEquals(2, call.loc!!.startLine)
+    }
+
+    @Test
+    fun `a group of constructors still being built is closed for the comparison that needs it whole`() {
+        assertEquals("{ x: | A | } -> Bool", typeOf("let g = { x } -> x == A", "g"))
+        assertEquals("{} -> Bool", typeOf("let f = {} -> Some { val = A } == Some { val = A }", "f"))
+        assertEquals("{} -> Bool", typeOf("let f = {} -> { n = 1, t = Some { val = A } } == { n = 1, t = Some { val = B } }", "f"))
+    }
 }

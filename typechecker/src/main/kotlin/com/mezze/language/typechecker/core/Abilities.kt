@@ -363,12 +363,24 @@ class Abilities(
      * is that impl's — the value's own structure chose it, and the impl says what the value left unsaid (`None`'s type).
      * A use with an argument nothing is known of is not chosen for: no value decides among its impls.
      */
-    fun close(only: Collection<Obligation>? = null) {
+    fun close(only: Collection<Obligation>? = null, unsettled: ((Int) -> Boolean)? = null) {
         val waiting = (only ?: open).filter { o -> !o.resolved && o.args.none { s.isUnbound(s.prune(it)) } }
         if (waiting.isEmpty()) return
         closing = true
-        try { for (o in waiting) attempt(o) } finally { closing = false }
+        closable = unsettled
+        try { for (o in waiting) attempt(o) } finally { closing = false; closable = null }
     }
+
+    /** While [close] runs: whether nothing can settle the variable of this id any more — no caller, no later use, no importer. */
+    private var closable: ((Int) -> Boolean)? = null
+
+    /**
+     * Whether [type] is compared by an impl generated for a shape somewhere in it — a record that holds a newtype, which has
+     * an equality of its own — with part of it not known yet. Its equality by structure alone would pass that newtype's by.
+     */
+    private fun shapeUnsettled(hash: Hash?, type: MezzeType): Boolean =
+        com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && (type is RecordType || type is VariantType) &&
+            (s.mentionsMeta(type) || type.holdsTypeVar()) && declaredLeaf(type, HashSet())
 
     private fun attempt(o: Obligation) {
         if (o.resolved) return
@@ -529,18 +541,42 @@ class Abilities(
                 }
         }
         if (matches == 0) {
-            val known = o.args.map { s.resolve(it) }
+            var known = o.args.map { s.resolve(it) }
+            // Once nothing more can be said of a use's types, a group in them still being built is the constructors it has, and
+            // no others; and a variable nothing ever settled, in a shape whose equality is generated for the whole of it, is
+            // settled as the empty record — no value of it is ever made, so nothing is compared at it.
+            if (closing && o.args.size == 1) {
+                var closed = false
+                if (building(known[0])) { s.closeInferred(o.args[0]); closed = true }
+                val may = closable
+                if (may != null && shapeUnsettled(o.ability.hash, s.resolve(o.args[0])) && s.closeUnsettled(o.args[0], may)) closed = true
+                if (closed) known = o.args.map { s.resolve(it) }
+            }
             // An ability with associated types is answered by an impl that says what they are — written, or a format's generated one — or not at all.
             if ((o.ability.assoc.isEmpty() || com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) && known.none { s.mentionsMeta(it) }) {
+                // A shape that holds a newtype, over a variable the program wrote: no impl is generated for a shape not all known,
+                // and its equality by structure would pass the newtype's own by.
+                if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) throw shapeNotWhole(known[0], o.site)
+                // An impl is generated for a record's shape, not for a group of constructors no type declares: compared by
+                // structure, a newtype inside such a group would have its own equality passed by.
+                if (o.args.size == 1 && com.mezze.language.typechecker.WellKnownHashConstants.isEq(o.ability.hash)) tagOverNewtype(known[0])?.let { tag ->
+                    throw com.mezze.language.typechecker.TypeCheckError(
+                        "This compares values of `${com.mezze.language.ast.prettyPrintType(tag)}`, constructors no type declares that hold a newtype with an equality of its own: " +
+                            "no equality is built for an undeclared group of constructors, and comparing it by structure would pass the newtype's equality by.",
+                        o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                        hints = listOf("declare the type (`type T = ${com.mezze.language.ast.prettyPrintType(tag)}`) and give the values that type, or match the constructors and compare what they hold"),
+                    )
+                }
                 // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
                 if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
-                // Equality for a shape that holds a newtype is generated for the whole shape: with a group in it still being built,
-                // the use waits. Once its declarations are typed, such a group is the constructors it has, and no others.
-                if (o.args.size == 1 && wholeShape(o.ability.hash, known[0]) && building(known[0])) {
-                    if (!closing) { o.unmatched = true; o.waited = true; return }
-                    s.closeInferred(o.args[0])
-                    if (deriving().checkAbilityImplementation(o.ability.name, listOf(s.resolve(o.args[0])), o.ability.hash, o.site)) { done(o); return }
-                }
+                // With a group in it still being built, the use waits: such a group may yet be given the constructors that decide it.
+                if (!closing && o.args.size == 1 && !growingHead(known[0]) && building(known[0])) { o.unmatched = true; o.waited = true; return }
+            } else if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) {
+                // Part of a shape that holds a newtype is not known yet: its equality is generated for the whole of it, so the use
+                // waits for the rest — asked of the function's caller where a parameter decides it.
+                o.unmatched = true; o.waited = true
+                s.someMeta(o.args[0])?.let { s.watch(it, Retry(o)) }
+                return
             } else if (o.args.size == 1 && derives(o.ability.name, known[0], o.ability.hash, HashSet())) {
                 // A bare variable is not yet a type anything is derived for: whoever chooses it is asked.
                 val v = s.prune(o.args[0])
@@ -560,11 +596,31 @@ class Abilities(
             // A record whose fields are still being found may yet be the shape an impl is for: not a fault yet.
             // It stays open: its function's to ask of whoever calls it, as a use over a variable is.
             if (o.args.any { growingHead(s.resolve(it)) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
+            // Over types not all known yet, none a function, the use is not judged here: it waits for the rest, and is asked of
+            // its function's caller where a parameter decides it.
+            val shown = o.args.map { s.resolve(it) }
+            // A function inside is one whatever the rest turns out to be: nothing later makes an impl fit it.
+            if (!closing && shown.none { holdsFunction(it) } && shown.any { s.mentionsMeta(it) }) {
+                o.unmatched = true; o.waited = true
+                for (x in o.args) s.someMeta(x)?.let { s.watch(it, Retry(o)); return }
+            }
+            // Nothing more will be known of them, and no impl is for what is: the use is at a type nothing determines.
+            if (closing && shown.none { holdsFunction(it) } && shown.any { s.mentionsMeta(it) }) {
+                throw TypeError("ambiguous", "'${o.ability.name}' is needed at a type nothing determines").also { it.use = o }.worded {
+                    var root = o
+                    while (true) root = root.parent ?: break
+                    val at = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
+                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(at), root.site)
+                }
+            }
+            // Over a variable the annotation writes: no impl is for it whatever a caller chooses, and the annotation asks for none.
+            if (annotated != null && !strict && shown.none { it is FunctionType } && shown.any { it.holdsTypeVar() } && unmet?.invoke(o) != true) {
+                throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${shown.joinToString(" ") { com.mezze.language.ast.prettyPrintType(it) }}`, but the annotation does not declare that constraint.")
+                    .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY).also { it.use = o }
+            }
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
-            // Over types not all known, none a function, the use is not checked here: its function's caller is asked.
-            val shown = o.args.map { s.resolve(it) }
-            if (shown.none { it is FunctionType } && shown.any { s.mentionsMeta(it) || it.holdsTypeVar() }) { done(o); return }
+            if (shown.none { it is FunctionType } && shown.any { it.holdsTypeVar() }) { done(o); return }
             throw com.mezze.language.typechecker.TypeCheckError(
                 "No impl of '${o.ability.name}' is for ${shown.joinToString(", ") { "`" + com.mezze.language.ast.prettyPrintType(it) + "`" }}, and none can be derived for it.",
                 o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
@@ -705,14 +761,26 @@ class Abilities(
             derives(n, c, h, on) || named(n, h)?.let { a -> a.params.size == 1 && impls(a).any { match(it.patterns[0], c, HashMap()) } } == true
         }
         // Equality for a shape that holds a newtype is an impl generated for the whole shape, which takes the whole of it known.
-        if (can && wholeShape(hash, type)) throw com.mezze.language.typechecker.TypeCheckError(
-            "This compares records of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
-                "where part of the record's type is not known yet: equality for the whole shape is built from the whole type.",
-            site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
-            hints = listOf("compare the fields themselves, or compare the records where their type is settled — after they are built, or inside a function that takes that record type"),
-        )
+        if (can && wholeShape(hash, type)) throw shapeNotWhole(type, site)
         return can
     }
+
+    /** The group of constructors no type declares, in [t] outside any declared type, that holds a newtype — or null. */
+    private fun tagOverNewtype(t: MezzeType): MezzeType? = when (t) {
+        is VariantType -> if (t.identity == TypeIdentity.Anonymous && t.constructors.isNotEmpty()) t.takeIf { declaredLeaf(it, HashSet()) } else null
+        is RecordType -> if (t.identity == TypeIdentity.Anonymous) t.fields.values.firstNotNullOfOrNull(::tagOverNewtype) else null
+        is TypeApplication -> t.args.firstNotNullOfOrNull(::tagOverNewtype)
+        else -> null
+    }
+
+    private fun holdsFunction(t: MezzeType): Boolean = t is FunctionType || t.anyChild { holdsFunction(it) }
+
+    private fun shapeNotWhole(type: MezzeType, at: com.mezze.language.parsedast.Loc?) = com.mezze.language.typechecker.TypeCheckError(
+        "This compares values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
+            "where part of the shape's type is not known: equality for the whole shape is built from the whole type.",
+        at, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+        hints = listOf("compare the fields themselves, or compare the values where their type is settled — after they are built, or inside a function that takes that type"),
+    )
 
     /**
      * Whether the compiler derives [ability] for [type] by its structure — what a written impl of it for

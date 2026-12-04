@@ -137,21 +137,14 @@ UNBOUND_TYPE_VAR	impl QueryC.decode_mapping
 UNBOUND_TYPE_VAR	impl QueryC.decode_option
 UNBOUND_TYPE_VAR	impl QueryC.decode_sequence
 UNBOUND_TYPE_VAR	impl QueryC.encode_mapping
-UNBOUND_TYPE_VAR	impl QueryC.encode_option
 UNBOUND_TYPE_VAR	impl Result.from_json
 UNBOUND_TYPE_VAR	impl RowC.decode_record_field
 UNBOUND_TYPE_VAR	impl RowC.decode_sequence
-UNBOUND_TYPE_VAR	let:body_json
 UNBOUND_TYPE_VAR	let:children
 UNBOUND_TYPE_VAR	let:chunk_map
 UNBOUND_TYPE_VAR	let:flatten
-UNBOUND_TYPE_VAR	let:fold_concurrent_ordered
-UNBOUND_TYPE_VAR	let:for_each_concurrent
-UNBOUND_TYPE_VAR	let:map_concurrent
-UNBOUND_TYPE_VAR	let:query_params
 UNBOUND_TYPE_VAR	let:return_err
 UNBOUND_TYPE_VAR	let:return_none
-UNBOUND_TYPE_VAR	let:router
 UNBOUND_TYPE_VAR	let:to_immut
 UNBOUND_TYPE_VAR	let:to_mut
 UNBOUND_TYPE_VAR	let:unwrap

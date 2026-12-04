@@ -216,4 +216,40 @@ class InferredMostGeneralTest {
         assertEquals(false, run("$w\nf { x = Some { val = A }, y = Some { val = B } }"))
         assertEquals(false, run("$w\nf { x = Some { val = A }, y = None }"))
     }
+
+    @Test
+    fun `a variable nothing ever settles does not keep a newtype's equality from the records around it`() {
+        fun eq(a: String, b: String) = run("$tens\nlet same = {} -> $a == $b\nsame {}")
+        assertEquals(true, eq("{ n = Tens.(11), t = Ok { val = 1 } }", "{ n = Tens.(12), t = Ok { val = 1 } }"))
+        assertEquals(false, eq("{ n = Tens.(11), t = Ok { val = 1 } }", "{ n = Tens.(12), t = Ok { val = 2 } }"))
+        assertEquals(false, eq("{ n = Tens.(11), t = Ok { val = 1 } }", "{ n = Tens.(21), t = Ok { val = 1 } }"))
+        assertEquals(true, eq("{ n = Tens.(11), t = None }", "{ n = Tens.(12), t = None }"))
+        assertEquals(true, eq("{ n = Tens.(11), t = [] }", "{ n = Tens.(12), t = [] }"))
+        assertEquals(true, eq("{ a = Ok { val = Tens.(11) }, b = 1 }", "{ a = Ok { val = Tens.(12) }, b = 1 }"))
+        assertEquals(true, eq("{ a = { n = Tens.(11), t = None } }", "{ a = { n = Tens.(12), t = None } }"))
+        assertEquals(true, eq("[{ n = Tens.(11), t = None }]", "[{ n = Tens.(12), t = None }]"))
+        assertEquals(true, eq("Some { val = { n = Tens.(11), t = None } }", "Some { val = { n = Tens.(12), t = None } }"))
+        assertEquals(false, run("$tens\nlet differ = {} -> { n = Tens.(11), t = Ok { val = 1 } } != { n = Tens.(12), t = Ok { val = 1 } }\ndiffer {}"))
+        assertEquals(true, run("$tens\nlet f = {} -> do\n  let b = { n = Tens.(11), t = None } == { n = Tens.(12), t = None }\n  b\nf {}"))
+        assertEquals(true, run("$tens\n{ n = Tens.(11), t = Ok { val = 1 } } == { n = Tens.(12), t = Ok { val = 1 } }"))
+    }
+
+    @Test
+    fun `a function comparing records that hold a newtype and its parameter asks each caller for that record's equality`() {
+        val given = "$tens\nlet given = { x, y } -> { n = Tens.(11), t = x } == { n = Tens.(19), t = y }\n"
+        assertEquals("True/False/True", run(given + "\"$((given { x = 1, y = 1 }).to_dbg {})/$((given { x = 1, y = 2 }).to_dbg {})/$((given { x = None, y = None }).to_dbg {})\""))
+        val local = "$tens\nlet f = { x } -> do\n  let b = { n = Tens.(11), t = x } == { n = Tens.(12), t = x }\n  b\n"
+        assertEquals("True/True", run(local + "\"$((f { x = 1 }).to_dbg {})/$((f { x = \"a\" }).to_dbg {})\""))
+    }
+
+    @Test
+    fun `a group of constructors still being built is, for every comparison, the constructors it has`() {
+        assertEquals(true, run("let f = {} -> Some { val = A } == Some { val = A }\nf {}"))
+        assertEquals(false, run("let f = {} -> Some { val = A } == Some { val = B }\nf {}"))
+        assertEquals(true, run("let f = {} -> { n = 1, t = Some { val = A } } == { n = 1, t = Some { val = A } }\nf {}"))
+        assertEquals(false, run("let f = {} -> { n = 1, t = Some { val = A } } == { n = 1, t = Some { val = B } }\nf {}"))
+        assertEquals(true, run("let f = {} -> [A] == [A]\nf {}"))
+        assertEquals(true, run("let g = { x } -> x == A\ng { x = A }"))
+        assertEquals(true, run("Some { val = A } == Some { val = A }"))
+    }
 }

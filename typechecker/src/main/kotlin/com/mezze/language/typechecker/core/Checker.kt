@@ -420,7 +420,7 @@ class Checker(internal val input: CoreInput) {
             if (d.clean()) try {
                 abilities.settle(); s.drain()
                 abilities.regrown(); s.drain()
-                abilities.close(); s.drain()
+                abilities.close(unsettled = unheld(top)); s.drain()
                 if (d.clean()) requireOfNeedy(last = true)
                 if (abilities.open.isNotEmpty() && d.clean()) constrainedValues(top)
             } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
@@ -428,7 +428,7 @@ class Checker(internal val input: CoreInput) {
         }
         abilities.settle(); s.drain()
         abilities.regrown(); s.drain()
-        abilities.close(); s.drain()
+        abilities.close(unsettled = unheld(top)); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
         abilities.open.removeAll { o ->
             (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
@@ -461,7 +461,18 @@ class Checker(internal val input: CoreInput) {
         }
     }
 
-    /** What a value typed outside any function performed, or null when nothing; a row left open there closes on what it names. */
+    /**
+     * Once every declaration is typed: whether nothing can settle a variable any more. One a declaration's type or the module's
+     * expression still holds is for a later use to settle — an importer's, or whoever runs the module.
+     */
+    private fun unheld(top: Map<ParsedTopLevelExpr, D>): (Int) -> Boolean {
+        val held = HashSet<Int>()
+        for (t in tops.values) if (t.typed) s.metas(t.type, held)
+        for (d in top.values) s.metas(d.ty, held)
+        return { it !in held }
+    }
+
+
     private fun loaded(a: Ambient, expression: Boolean = false): Loads? {
         a.tail?.let { t ->
             var rest = s.effects(EffectRow(emptySet(), rowVar = t))
@@ -925,7 +936,7 @@ class Checker(internal val input: CoreInput) {
             val reachable = HashSet<Int>().also { s.metas(ty, it) }
             val stuck = mine.filter { o -> !o.asked && o.static == null && (o.args + o.assoc.values).none { a -> HashSet<Int>().also { s.metas(a, it) }.any { it in reachable } } }
             if (stuck.isNotEmpty()) {
-                abilities.close(stuck); s.drain()
+                abilities.close(stuck) { s.deeper(it) && it !in reachable }; s.drain()
                 mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
                 if (mine.isEmpty()) return ty
             }

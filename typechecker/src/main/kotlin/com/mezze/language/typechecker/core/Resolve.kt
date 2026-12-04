@@ -286,6 +286,8 @@ class Resolve(
         is DBlock -> block(d, ctx)
         is DSeq -> {
             val elem = (ctx as? TypeApplication)?.takeIf { it.constructor == BuiltinTypes.SEQ && it.args.size == 1 }?.args?.get(0)
+                // With no elements and nothing around to say what they would be: what inference settled the literal's own type as.
+                ?: (if (d.elements.isEmpty()) (z(d.ty) as? TypeApplication)?.takeIf { it.constructor == BuiltinTypes.SEQ && it.args.size == 1 }?.args?.get(0)?.takeIf { it !is VarType } else null)
                 ?: VarType(TypeVar.freshInternal("elem"))
             val elements = d.elements.map { (spread, e) ->
                 if (spread) TypedSeqElement.Spread(expr(e, BuiltinTypes.seqApp(elem))) else TypedSeqElement.Regular(expr(e, elem))

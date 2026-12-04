@@ -1400,7 +1400,27 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
-    /** Each group in [t] whose tail is an inferred row nothing has kept open is fixed: those constructors alone. */
+    /**
+     * Each variable in [t] nothing has bound, and that [may] says nothing can bind any more, is the empty record: no value
+     * of that type is ever made — nothing said what it is — so any type stands for it, and this one every ability is known of.
+     * Whether any was.
+     */
+    fun closeUnsettled(t: MezzeType, may: (Int) -> Boolean): Boolean {
+        val ids = HashSet<Int>()
+        metas(t, ids)
+        var any = false
+        for (id in ids) {
+            if (levels[-id - 1] == GENERIC || foreign[-id - 1] || !may(id)) continue
+            unify(VarType(TypeVar("t", 0, id)), RecordType(emptyMap()))
+            any = true
+        }
+        return any
+    }
+
+    /** Whether the variable of [id] was made deeper than the level typing is at now: the binding being finished made it. */
+    fun deeper(id: Int): Boolean = levels[-id - 1] != GENERIC && levels[-id - 1] > level
+
+
     fun closeInferred(t: MezzeType) {
         when (val x = prune(t)) {
             is VariantType -> { val v = variant(x); close(v, wall = false); for (p in v.constructors.values) if (p != null) closeInferred(p) }
