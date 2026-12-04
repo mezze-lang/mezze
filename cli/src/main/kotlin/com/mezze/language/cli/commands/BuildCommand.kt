@@ -360,8 +360,8 @@ class BuildCommand {
             //      -XX:SharedArchiveFile=<jar>.jsa (if step 7 succeeded)
             //          → mmap the AppCDS archive at startup; ~50% cold-start
             //            reduction on hello-style apps.
-            //      -Xmx4g
-            //          → sane default heap; user can override.
+            //      -XX:MaxRAMPercentage=80
+            //          → the heap grows with the machine; no fixed size is written.
             //      --enable-native-access=ALL-UNNAMED
             //      --sun-misc-unsafe-memory-access=allow
             //          → silences the JVM warnings that SQLite (JNI load) and
@@ -619,7 +619,9 @@ class BuildCommand {
      *   -XX:+UseZGC                     → <2ms GC pauses (generational by
      *                                     default on JDK 24+; older flag
      *                                     +ZGenerational was removed in 24).
-     *   -Xmx4g                          → sane default heap
+     *   -XX:MaxRAMPercentage=80         → the heap may grow to most of the machine's
+     *                                     memory: a program's data is as large as it is,
+     *                                     and no fixed size is written into the launcher
      *   --enable-native-access=ALL-...  → silences the SQLite + sun.misc.Unsafe
      *                                     warnings that otherwise print on every
      *                                     JVM start. Truffle and SQLite both use
@@ -628,6 +630,13 @@ class BuildCommand {
      * Users override with env var MEZZE_JAVA_OPTS for one-off tuning.
      */
     companion object {
+        /**
+         * How large a built app's heap may grow, when `MEZZE_JAVA_OPTS` does not say: a share of the machine's
+         * memory, never a fixed size. A launcher that wrote `-Xmx4g` capped every program at 4 GB whatever it ran on.
+         * The class-data archive is trained with the same option, so the two agree on compressed pointers.
+         */
+        const val HEAP_OPT = "-XX:MaxRAMPercentage=80"
+
         /** Main class of the standalone jar (see createStandaloneJar's MANIFEST). */
         const val APP_MAIN_CLASS = "com.mezze.interpreter.standalone.MezzeAppMain"
 
@@ -654,7 +663,7 @@ class BuildCommand {
         }
     }
 
-    private fun writeUnixLauncher(
+    internal fun writeUnixLauncher(
         launcher: File, jarName: String, jsaName: String? = null,
         extraCp: List<String> = emptyList(),
     ) {
@@ -698,7 +707,9 @@ class BuildCommand {
             # Serial GC are compatible (only ZGC is not).
             # NewRatio=1: 50% of heap for young gen (default 33%). FP-style
             # code allocates many short-lived values; a larger nursery keeps
-            # minor GC frequency low. With 4g heap → ~2g nursery.
+            # minor GC frequency low.
+            # MaxRAMPercentage: no fixed heap size. The heap may grow to that share
+            # of the machine's memory (the JVM's own default is a quarter of it).
             # NOTE: the JVM prints "WARNING: Using incubator modules:
             # jdk.incubator.vector" at startup whenever that module is added.
             # It is unsuppressible — ModuleBootstrap writes it to stderr before
@@ -715,7 +726,7 @@ class BuildCommand {
             # Truffle uses for Mezze code — causing a 10-20× regression on
             # compute-heavy workloads (e.g. 12ms → 139ms for a 20M-iteration
             # tail loop). The Graal JIT requires at least tier 4 (C2 level).
-            DEFAULT_OPTS="-Xmx4g -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
+            DEFAULT_OPTS="$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
             OPTS="${'$'}{MEZZE_JAVA_OPTS:-${'$'}DEFAULT_OPTS}"
 
             $launchExec
@@ -725,7 +736,7 @@ class BuildCommand {
     }
 
     /** Windows .bat counterpart of [writeUnixLauncher]. */
-    private fun writeWindowsLauncher(
+    internal fun writeWindowsLauncher(
         launcher: File, jarName: String, jsaName: String? = null,
         extraCp: List<String> = emptyList(),
     ) {
@@ -747,7 +758,7 @@ class BuildCommand {
                 exit /b 1
             )
             if "%MEZZE_JAVA%"=="" set "MEZZE_JAVA=java"
-            if "%MEZZE_JAVA_OPTS%"=="" set "MEZZE_JAVA_OPTS=-Xmx4g -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
+            if "%MEZZE_JAVA_OPTS%"=="" set "MEZZE_JAVA_OPTS=$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
             $launchExec
         """.trimIndent() + "\r\n"
         launcher.writeText(script)
@@ -778,7 +789,7 @@ class BuildCommand {
         val cmd = listOf(
             javaBin,
             "-XX:ArchiveClassesAtExit=${jsaFile.absolutePath}",
-            "-XX:+UseSerialGC", "-XX:NewRatio=1",
+            HEAP_OPT, "-XX:+UseSerialGC", "-XX:NewRatio=1",
             // CDS training is a dry-run that exits immediately — TieredStopAtLevel=1
             // speeds up the training but must stay out of the production launcher
             // (it kills the Graal JIT). Using it here only is fine: CDS archives

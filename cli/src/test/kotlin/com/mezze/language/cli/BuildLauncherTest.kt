@@ -1,6 +1,7 @@
 package com.mezze.language.cli
 
 import com.mezze.language.cli.commands.BuildCommand
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -40,5 +41,64 @@ class BuildLauncherTest {
         assertTrue(line.contains("-cp \"%JAR%;%DIR%lib\\graalpy.jar\""),
             "windows uses ; separator and \\ path sep: $line")
         assertTrue(line.contains(BuildCommand.APP_MAIN_CLASS))
+    }
+}
+
+/**
+ * No launcher writes a fixed heap size. A built app's default was `-Xmx4g`: a program whose data is larger than that
+ * died of memory on a machine with plenty. The heap may grow to a share of the machine's memory, and
+ * `MEZZE_JAVA_OPTS` still replaces the defaults.
+ */
+class LauncherHeapTest {
+    private val fixedHeap = Regex("-Xmx|-Xms|MaxHeapSize")
+
+    @org.junit.jupiter.api.io.TempDir lateinit var dir: java.io.File
+
+    /** A stand-in `java` that prints the options it was started with. */
+    private fun echoJava(): java.io.File = java.io.File(dir, "java").apply {
+        writeText("#!/usr/bin/env sh\necho \"\$@\"\n")
+        setExecutable(true)
+    }
+
+    private fun launch(env: Map<String, String>): String {
+        val launcher = java.io.File(dir, "app")
+        java.io.File(dir, "app.jar").writeText("")
+        BuildCommand().writeUnixLauncher(launcher, "app.jar")
+        val pb = ProcessBuilder(launcher.absolutePath, "arg").redirectErrorStream(true)
+        pb.environment()["MEZZE_JAVA"] = echoJava().absolutePath
+        pb.environment().remove("MEZZE_JAVA_OPTS")
+        pb.environment().putAll(env)
+        val p = pb.start()
+        return p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }
+
+    @Test fun `a built app's heap is a share of the machine's memory, not a fixed size`() {
+        val opts = launch(emptyMap())
+        assertFalse(fixedHeap.containsMatchIn(opts), "no fixed heap size: $opts")
+        assertTrue("-XX:MaxRAMPercentage=80" in opts, opts)
+    }
+
+    @Test fun `MEZZE_JAVA_OPTS replaces a built app's defaults`() {
+        val opts = launch(mapOf("MEZZE_JAVA_OPTS" to "-Xmx123m"))
+        assertTrue("-Xmx123m" in opts, opts)
+        assertFalse("MaxRAMPercentage" in opts, opts)
+    }
+
+    @Test fun `the windows launcher writes no fixed heap size either`() {
+        val launcher = java.io.File(dir, "app.bat")
+        BuildCommand().writeWindowsLauncher(launcher, "app.jar")
+        val defaults = launcher.readLines().single { "set \"MEZZE_JAVA_OPTS=" in it }
+        assertFalse(fixedHeap.containsMatchIn(defaults), defaults)
+        assertTrue("-XX:MaxRAMPercentage=80" in defaults, defaults)
+        assertTrue("if \"%MEZZE_JAVA_OPTS%\"==\"\"" in defaults, "only when the variable is not set: $defaults")
+    }
+
+    @Test fun `the runtime a program is run in has no fixed heap size, and MEZZE_JAVA_OPTS has the last word`() {
+        val plain = com.mezze.language.cli.commands.WireSession.jvmArgs { null }
+        assertFalse(plain.any { fixedHeap.containsMatchIn(it) }, plain.toString())
+        assertTrue("-XX:MaxRAMPercentage=80" in plain, plain.toString())
+        val set = com.mezze.language.cli.commands.WireSession.jvmArgs { if (it == "MEZZE_JAVA_OPTS") "-Xmx2g  -XX:+UseZGC" else null }
+        assertEquals(listOf("-Xmx2g", "-XX:+UseZGC"), set.takeLast(2))
+        assertTrue(set.indexOf("-Xmx2g") > set.indexOf("-XX:MaxRAMPercentage=80"))
     }
 }

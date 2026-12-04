@@ -29,6 +29,10 @@ application {
         "--add-opens=java.base/java.nio=ALL-UNNAMED",
         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
 
+        // No fixed heap size: a project is as large as it is. The heap may grow to
+        // this share of the machine's memory (the JVM's own default is a quarter).
+        "-XX:MaxRAMPercentage=80",
+
         // GC tuning for short-lived CLI commands
         "-XX:+UseG1GC",
         "-XX:MaxGCPauseMillis=10",

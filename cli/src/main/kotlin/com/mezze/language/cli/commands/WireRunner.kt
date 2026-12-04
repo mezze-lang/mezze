@@ -1412,7 +1412,13 @@ internal class WireSession private constructor(
             return session
         }
 
-        private fun jvmArgs(): List<String> = listOf(
+        /**
+         * The runtime's JVM options. No fixed heap size: the program a user runs is as large as it is, so the heap may
+         * grow to a share of the machine's memory (the JVM's own default is a quarter of it). `MEZZE_JAVA_OPTS`, when
+         * set, comes last, and the JVM takes the last word on an option given twice.
+         */
+        internal fun jvmArgs(env: (String) -> String? = System::getenv): List<String> = listOf(
+            BuildCommand.HEAP_OPT,
             "--enable-native-access=ALL-UNNAMED",
             "--add-opens=java.base/java.lang=ALL-UNNAMED",
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
@@ -1420,7 +1426,7 @@ internal class WireSession private constructor(
             "--add-modules=jdk.incubator.vector",
             "--sun-misc-unsafe-memory-access=allow",
             "-Dpolyglot.engine.WarnInterpreterOnly=false",
-        )
+        ) + env("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }
     }
 
     /** Send HELLO, await WELCOME. Returns the agreed capability set, or null on failure. */
