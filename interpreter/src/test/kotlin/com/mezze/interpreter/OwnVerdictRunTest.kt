@@ -5,11 +5,11 @@ import org.junit.jupiter.api.Test
 
 /**
  * A program runs to the value its types say, and an unrelated declaration beside
- * it changes nothing: the typechecker's `CoreAgreementTest` holds a module to one
+ * it changes nothing: the typechecker's `OwnVerdictTest` holds a module to one
  * verdict and the same types with and without one, and this holds what is built
  * from those types to the same behaviour.
  */
-class CoreAgreementRunTest {
+class OwnVerdictRunTest {
     /** A declaration that has nothing to do with the program beside it. */
     private val beside = "let { beside_a, beside_b } = { beside_a = 1, beside_b = 2 }\n"
 

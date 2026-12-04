@@ -152,7 +152,7 @@ class MutationEffectTest {
     @Test
     fun `an effect operation is performed with every argument it declares`() {
         // `Mut.mutate {}` leaves out `act`. A function called so is applied in part; an operation is performed or it is not,
-        // so the call is refused and names what it left out. (The current core typed it as a function of the rest.)
+        // so the call is refused and names what it left out.
         val source = """
             use std::effects::mutation::{Mut, DebugLocalMut}
 

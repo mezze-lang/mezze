@@ -145,14 +145,6 @@ object BuiltInAbilities {
             )
         }
 
-        fun getAbilityMethodType(
-        abilityName: String,
-        methodName: String,
-        typeVar: MezzeType.VarType
-    ): MezzeType? {
-        return abilities[abilityName]?.get(methodName)?.invoke(typeVar)
-    }
-
         fun isBuiltInAbility(name: String): Boolean {
         return name in allBuiltInAbilityNames
     }
@@ -160,10 +152,6 @@ object BuiltInAbilities {
         fun isBoolVariant(type: MezzeType): Boolean = PrimitiveTypes.isBoolVariant(type)
 
         fun getBoolType(): MezzeType = boolType
-
-        fun getAvailableMethods(abilityName: String): List<String> {
-        return abilities[abilityName]?.keys?.toList() ?: emptyList()
-    }
 
         fun getAllAbilityNames(): Set<String> {
         return allBuiltInAbilityNames

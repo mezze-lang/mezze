@@ -73,7 +73,7 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** Waiting, the one impl that fits taking any type where an argument is not known: what chooses its argument may yet have an impl of its own. */
     var blanket = false
 
-    /** Asked by a constraint a signature writes with every argument a type: the old solver checks it where it is written. */
+    /** Asked by a constraint a signature writes with every argument a type: checked where it is written. */
     var written = false
 }
 
@@ -157,7 +157,7 @@ class Abilities(
         val ops = HashMap<String, FunctionType>()
         for (op in decl.operations) {
             ops[op.name] = if (op.effects == null && op.abilityConstraints.isEmpty()) FunctionType(convert(op.paramType, cache), convert(op.returnType, cache))
-                // A row naming an effect this module does not import cannot be written here: the operation is then the old solver's.
+                // A row naming an effect this module does not import cannot be written here: the operation is read as its own module converted it.
                 else try { convert(com.mezze.language.parsedast.ParsedFunctionType(op.paramType, op.returnType, op.effects, op.abilityConstraints, op.loc), cache) as FunctionType }
                     catch (e: com.mezze.language.typechecker.TypeCheckError) {
                         // Its row names an effect this module does not import: the operation as its own module converted it, over this ability's variables.
@@ -223,7 +223,7 @@ class Abilities(
 
     /**
      * What an impl binds an associated type to, over the impl's variables in [cache]:
-     * a declared type stays the name it was written as, as the old solver's solver reads it.
+     * a declared type stays the name it was written as.
      */
     private fun bound(a: ParsedTypeAnnotation, cache: MutableMap<String, TypeVar>): MezzeType {
         val own = HashMap<String, TypeVar>()
@@ -385,7 +385,6 @@ class Abilities(
                 if (fits > 0 && unknown != null && later == null) later = unknown
             }
             if (g.typeArgs.indices.all { written(s.prune(o.args[it]), g.typeArgs[it]) }) {
-                // The old solver writes what such a use decides about an associated type back onto the declaration.
                 // A written constraint that leaves an associated type unnamed has it decided by its body's uses as they are met;
                 // one found to fit only after waiting came too late to decide it.
                 if (o.waited && !strict && g.associatedTypeBindings.size < o.ability.assoc.size) throw com.mezze.language.typechecker.TypeCheckError(
@@ -396,7 +395,7 @@ class Abilities(
                 )
                 for ((k, v) in g.associatedTypeBindings) o.assoc[key(k)]?.let { s.unify(it, v) }
                 if (strict) {
-                    // As the old solver records it: the requirement's receiver, when that is one of the impl's variables.
+                    // Recorded by the requirement's receiver, when that is one of the impl's variables.
                     if (o.args.size == 1) {
                         (s.prune(o.args[0]) as? VarType)?.let { only -> used += Triple(o.ability.name, only.variable.name, o.site) }
                     }
@@ -485,7 +484,7 @@ class Abilities(
                 hints = listOf("pass the function's result, or a value built from it, where '${o.ability.name}' is needed"),
             )
         }
-        // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the old solver's to say.
+        // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is decided below.
         if (matches == 0 && !strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
             if (o.required) {
                 // Under an annotation, what an impl requires of a variable the annotation writes is not asked again.
@@ -553,7 +552,7 @@ class Abilities(
             if (o.args.any { growingHead(s.resolve(it)) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
-            // Over types not all known, none a function, the old solver does not check the use: no fault it reports.
+            // Over types not all known, none a function, the use is not checked here: its function's caller is asked.
             val shown = o.args.map { s.resolve(it) }
             if (shown.none { it is FunctionType } && shown.any { s.mentionsMeta(it) || it.holdsTypeVar() }) { done(o); return }
             throw com.mezze.language.typechecker.TypeCheckError(
@@ -677,7 +676,7 @@ class Abilities(
         return picked.map { index.all[it] }
     }
 
-    /** Whether [type] has [ability] by its structure alone, with no impl written: the rule the old solver derives by. */
+    /** Whether [type] has [ability] by its structure alone, with no impl written. */
     private fun derives(ability: String, type: MezzeType, hash: Hash?, seen: MutableSet<Any>): Boolean {
         val can = com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability, type, hash, registry, seen) { n, c, h, on ->
             derives(n, c, h, on) || named(n, h)?.let { a -> a.params.size == 1 && impls(a).any { match(it.patterns[0], c, HashMap()) } } == true
@@ -697,7 +696,7 @@ class Abilities(
     /**
      * Whether the compiler derives [ability] for [type] by its structure — what a written impl of it for
      * [type] would be a second instance of. Each component has the ability by its structure or by an impl
-     * whose own requirements it meets: the rule the old solver derives by.
+     * whose own requirements it meets.
      */
     fun derivable(ability: AbilityDef, type: MezzeType): Boolean =
         com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability.name, type, ability.hash, registry, HashSet(), ::holds)

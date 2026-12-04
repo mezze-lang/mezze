@@ -27,9 +27,6 @@ class ElaborationInvariantGateTest {
 
     private val baselineResource = "/elaboration-invariant-baseline.txt"
 
-    /** Marks a gap only the current core leaves: the new core types that declaration, so under it the line does not occur. */
-    private val currentCoreOnly = "current-core "
-
     private fun lines(): List<String> =
         (javaClass.getResourceAsStream(baselineResource)
             ?: fail("missing $baselineResource"))
@@ -37,10 +34,7 @@ class ElaborationInvariantGateTest {
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
 
-    private fun baseline(): Set<String> = lines().map { it.removePrefix(currentCoreOnly) }.toSet()
-
-    /** What must still occur: the gaps only the deleted core left are gone with it. */
-    private fun expected(): Set<String> = lines().filterNot { it.startsWith(currentCoreOnly) }.toSet()
+    private fun baseline(): Set<String> = lines().toSet()
 
     private fun currentFindings(): List<ElaborationInvariants.Finding> {
         // The WHOLE stdlib, not only what the prelude reaches: a test JVM compiles
@@ -78,7 +72,7 @@ class ElaborationInvariantGateTest {
     fun `the baseline has no stale entries`() {
         // Without this the ratchet only ever holds level: a fixed gap would leave
         // its line behind, quietly re-permitting the same gap later.
-        val allowed = expected()
+        val allowed = baseline()
         val found = currentFindings().map { it.key() }.toSet()
         val stale = allowed - found
         if (stale.isNotEmpty()) {

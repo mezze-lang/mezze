@@ -81,7 +81,7 @@ class AnnotationMismatchMessageTest {
 
     @Test
     fun `a body's own fault is reported alone, with no annotation mismatch that shows no difference`() {
-        // `q.numerator` reads a field off a Frac: that is the fault. The current core went on to report a T0210 for the
+        // `q.numerator` reads a field off a Frac: that is the fault.
         // constraint the half-typed body left behind — "annotation says {} -> Int, but inferred {} -> Int", a difference
         // asserted and not shown. The declaration's typing ends at its fault, so there is no such follow-on to word.
         val parsed = parser.parseParsedModule(

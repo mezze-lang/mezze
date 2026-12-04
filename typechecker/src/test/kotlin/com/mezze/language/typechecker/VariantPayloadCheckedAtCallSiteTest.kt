@@ -113,7 +113,6 @@ class VariantPayloadCheckedAtCallSiteTest {
      */
     @Test fun `a method call on a grown receiver is checked at the call`() {
         // An inherent method on a receiver nothing determines asks for a record with that field: a payload that is no
-        // such record is refused at the call — the current core accepted these and left them to fail at runtime.
         val describe = """
             let describe = { r } -> match r is
               Ok { val } -> val.to_upper {}

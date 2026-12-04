@@ -74,7 +74,7 @@ class TypeValidator(
         constraintResults: Map<String, BindingFacts>,
         substitution: Substitution,
         typedModule: TypedModule? = null,
-        /** What the old solver checks of each binding besides: its ability requirements. */
+        /** What is checked of each binding besides: its ability requirements. */
         perBinding: ((name: String, finalType: MezzeType) -> List<ValidationError>)? = null,
     ): ValidationResult {
         val errors = mutableListOf<ValidationError>()

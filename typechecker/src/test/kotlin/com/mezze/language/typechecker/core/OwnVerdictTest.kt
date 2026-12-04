@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
  * declaration, and must come out the same: accepted or refused, with the same
  * code, and every binding at the same type.
  */
-class CoreAgreementTest {
+class OwnVerdictTest {
     private class Judged(val error: TypeCheckError?, val types: Map<String, String>, val tree: String) {
         val accepted: Boolean get() = error == null
     }

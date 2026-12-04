@@ -693,9 +693,9 @@ class TypeChecker(
         }
 
     /**
-     * What follows inference for a module this core checked: the same lints,
-     * validators and lowering the old solver's tree goes through. A fault one of
-     * them finds is the module's diagnostic.
+     * What follows inference for a module it checked: the lints, validators and
+     * lowering its tree goes through. A fault one of them finds is the module's
+     * diagnostic.
      */
     private fun finishCore(
         out: CoreOutput,
@@ -728,7 +728,7 @@ class TypeChecker(
                 currentModulePath = currentModulePath, identityNames = identityNames, typed = out.typed,
             )
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            // Inference found nothing wrong, so this is the module's diagnostic: thrown, as the old solver throws it.
+            // Inference found nothing wrong, so this is the module's diagnostic.
             throw e
         }
         emitResult.internalFailure?.let { throw it }

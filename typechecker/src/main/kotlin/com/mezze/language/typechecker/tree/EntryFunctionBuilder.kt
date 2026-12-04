@@ -78,56 +78,6 @@ object EntryFunctionBuilder {
         )
     }
 
-        fun wrapTopLevelWithExprs(
-        module: TypedModule,
-        topLevelExprs: List<TypedExpr>
-    ): TypedModule {
-        val decls = module.decls.filterIsInstance<TypedLetDecl>()
-        val loc = if (decls.isNotEmpty()) decls.first().loc
-                  else if (topLevelExprs.isNotEmpty()) topLevelExprs.first().loc
-                  else Loc("<unknown>", 1, 1, 1, 1)
-
-        val statements = mutableListOf<TypedStatement>()
-        var lastType: MezzeType = MezzeType.VarType(TypeVar.freshInternal("unit"))
-
-        for (decl in decls) {
-            statements.add(TypedStatement.Let(decl.name, decl.hash, decl.scheme.type, decl.value, decl.loc))
-            lastType = decl.scheme.type
-        }
-
-        for (i in 0 until topLevelExprs.size - 1) {
-            statements.add(TypedStatement.Expr(topLevelExprs[i], topLevelExprs[i].loc))
-        }
-
-        val resultExpr: TypedExpr = if (topLevelExprs.isNotEmpty()) {
-            lastType = topLevelExprs.last().type
-            topLevelExprs.last()
-        } else if (decls.isNotEmpty()) {
-            TypedVar(
-                name = decls.last().name,
-                binding = BindingRef.ByHash(decls.last().hash),
-                type = lastType,
-                loc = decls.last().loc
-            )
-        } else {
-            TypedIntLit(0, MezzeType.IntType, loc)
-        }
-
-        val blockBody = TypedBlock(statements, resultExpr, lastType, loc)
-        val entryHash = computeHash("__entry__:" + module.hash.hex)
-        val entryDecl = TypedLetDecl(
-            hash = entryHash,
-            name = com.mezze.language.ast.MagicParams.ENTRY_FN,
-            typeParams = emptyList(),
-            value = blockBody,
-            scheme = TypeScheme(emptyList(), emptyList(), lastType),
-            isPublic = false,
-            loc = loc
-        )
-
-        return module.copy(decls = listOf(entryDecl))
-    }
-
     private fun computeHash(input: String): Hash {
         val builder = MezzeHashBuilder()
         builder.append(input)

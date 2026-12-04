@@ -65,9 +65,4 @@ object AbilityArityTable {
         return byName[name]
     }
 
-    /** Test seam only: the table is a pure fact about declarations, so production
-     *  code never needs to forget one. */
-    internal fun clearForTests() {
-        byHash.clear(); byName.clear(); ambiguousNames.clear()
-    }
 }

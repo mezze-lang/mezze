@@ -106,10 +106,6 @@ private fun argIdentityToken(arg: MezzeType): String? =
 fun receiverDispatchHashes(type: MezzeType): List<Hash> =
     listOfNotNull(appliedHashOf(type), declaredHashOf(type)).distinct()
 
-/** True when [candidateHash] identifies a declaration this receiver dispatches to. */
-fun receiverMatchesHash(receiver: MezzeType, candidateHash: Hash): Boolean =
-    candidateHash in receiverDispatchHashes(receiver)
-
 /**
  * The candidate whose target hash identifies [receiver]'s declaration, preferring
  * a specific `impl Result PyForeign IErr` over a generic `impl Result 'a 'e`.

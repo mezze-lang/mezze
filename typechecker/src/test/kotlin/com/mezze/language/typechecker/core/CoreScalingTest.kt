@@ -10,7 +10,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * How the new core's work grows with a program. Each shape is checked at two
+ * How inference's work grows with a program. Each shape is checked at two
  * sizes and the work compared: by the core's own count of unifications, nodes
  * walked and impls tried where the cost was there, and by time — the best of a
  * few runs, a size against one eight times it — where it was in a scope or a
@@ -40,7 +40,6 @@ class CoreScalingTest {
 
     @Test
     fun `a nested record through a chain of spreading functions grows with its depth, not as two to the depth`() {
-        // The current core, which a fallback would hand this to, does not finish at this depth.
         assertTimeoutPreemptively(Duration.ofSeconds(120)) {
             val shallow = steps(nested(8))
             val deep = steps(nested(40))

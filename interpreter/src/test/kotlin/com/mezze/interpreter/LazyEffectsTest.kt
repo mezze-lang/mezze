@@ -1025,8 +1025,7 @@ class LazyEffectsTest {
 
 /**
  * A function annotated `<Exception having 'error = Str>` performs Exception: a `perform`
- * whose body calls it handles that throw. The current core called that body effect-free
- * (V0510); the new core reads the written associated type as the effect's own.
+ * whose body calls it handles that throw.
  */
 class AnnotatedAssociatedTypeRowRunTest {
     @Test

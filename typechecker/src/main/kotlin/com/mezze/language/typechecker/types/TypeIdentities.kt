@@ -112,5 +112,3 @@ internal val namedHereOverride: ThreadLocal<Set<String>?> = ThreadLocal.withInit
 
 /** See [withInScopeAliasNames]. Null when scope is not known at this point. */
 fun namedHereTypeNamesOrNull(): Set<String>? = namedHereOverride.get()
-
-fun inScopeAliasNamesForSolverOrNull(): Set<String>? = inScopeAliasNamesOverride.get()

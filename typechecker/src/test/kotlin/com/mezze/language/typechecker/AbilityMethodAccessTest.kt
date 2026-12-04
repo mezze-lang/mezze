@@ -15,9 +15,8 @@ import kotlin.test.assertTrue
  * (`x.eq { r = y }`), through the ability with `it` (`Eq.eq { it = x, r = y }`), or
  * wrapped in a lambda.
  *
- * The current core accepted the built-in ones and built a field read off a tag that
  * nothing can run: `let e = Eq.eq` then `e {it = 1, r = 2}` failed at runtime with
- * "Expected record for field 'eq', got: MezzeVariant". These are the new core's answer.
+ * "Expected record for field 'eq', got: MezzeVariant".
  */
 class AbilityMethodAccessTest {
     private lateinit var parser: MezzeParser

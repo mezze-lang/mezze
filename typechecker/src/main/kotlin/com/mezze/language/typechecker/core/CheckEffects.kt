@@ -198,7 +198,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         val row = bodyFn.effects?.let(s::effects)
         if (row != null && row.allEffectNames.any { it in handled }) {
             captures = true
-            // As the old solver writes a discharged arrow: performed, its remaining effects by name, the value's own type (no scheme's constraints).
+            // A discharged arrow is written as performed, with its remaining effects by name and the value's own type (no scheme's constraints).
             bound = bodyFn.copy(effects = EffectRow(row.effects - handled, row.effectInstances.filterTo(LinkedHashSet()) { it.name !in handled },
                 emptyMap(), row.rowVar, true), abilityConstraints = emptyList())
         }
@@ -294,7 +294,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     for (n in added) if (n !in handled) left += n
     val instances = inner.instances.values.filter { it.name !in handled }
     if (outer == null) {
-        // Which of these the old solver lets stand is its own rule.
+        // No function is around to take what is left: only the module's own expression may perform, and only what its handlers take.
         if (!inExpression || left.isNotEmpty() || instances.isNotEmpty() || open != null) outsideAnyFunction()
     } else {
         for (n in left) { outer.names += n; outer.log += n; (inner.hashes[n] ?: registry.resolveEffectHash(n))?.let { outer.hashes[n] = it } }
@@ -329,7 +329,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         }
     }
     if ((initialize == null) != (finalize == null)) throw Faults.scopeHookAlone(initialize, finalize)
-    // A hook's written result is looked at for its shape alone, as the old solver looks: a record, and for `finalize_scope` the empty one.
+    // A hook's written result is looked at for its shape alone: a record, and for `finalize_scope` the empty one.
     initialize?.returnType?.let { r ->
         if (r !is ParsedRecordType) throw com.mezze.language.typechecker.TypeCheckError(
             "initialize_scope must return a record type like { field1 = value1, ... }. " +
@@ -435,7 +435,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     }
     for (op in d.operations) {
         if (ScopedEffectConstants.isScopeHook(op.name)) continue
-        // A scope nothing has said the type of is each operation's own to decide, as the old solver solves each operation alone.
+        // A scope nothing has said the type of is each operation's own to decide: each operation is typed alone.
         if (scopeType != null && s.isUnbound(s.prune(scopeType))) scope[ScopedEffectConstants.SCOPE] = Checker.Local(s.fresh(), false)
         val declared = effect.operations.firstOrNull { it.name == op.name } ?: continue
         val lam = op.implementation as? ParsedLambda ?: refuse(
@@ -514,7 +514,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             if (v in returns && pinned.isGround) {
                 val shown = com.mezze.language.ast.prettyPrintType(pinned)
                 val label = "impl '${d.performerName}'"
-                // Worded where it is found, as the old solver words it: the operation's own fault.
+                // Worded where it is found: the operation's own fault.
                 throw com.mezze.language.typechecker.TypeCheckError(
                     "Operation '${op.name}' in $label is declared to return ${v.name}, but the body resumes with $shown. " +
                         "That type is the call site's to choose, so the body has to work for every site.\n" +

@@ -11,7 +11,7 @@ import com.mezze.language.typechecker.types.TypeExpansionResult
 import com.mezze.language.typechecker.types.expandTypeApplication
 import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 
-/** Two types that cannot be made equal, or another fault in the program: the old solver words the diagnostic. */
+/** Two types that cannot be made equal, or another fault in the program: a diagnosis words it. */
 class TypeError(val kind: String, message: String) : RuntimeException(message, null, false, false) {
     /** The syntax it is about: what the raise site names, else the innermost expression being typed. Only a diagnosis reads it. */
     var node: Any? = null
@@ -361,13 +361,6 @@ class Store(private val registry: DeclarationRegistry) {
     /** Whether [r] is an unbound row inference made for itself, not a use's copy of a row the program wrote. */
     fun rowIsInferred(r: RowVar?): Boolean = r != null && isMeta(r) && rowBound[index(r)] == null && !rowWritten[index(r)]
 
-    /** Whether [t] is a variant no declaration names whose other constructors nothing has said. */
-    fun variantIsOpen(t: MezzeType): Boolean {
-        val v = prune(t) as? VariantType ?: return false
-        val r = variant(v)
-        return r.identity == TypeIdentity.Anonymous && rowIsUnbound(r.rowVar)
-    }
-
     /** Two effect row tails made one: what either stands for, both do. */
     fun joinTails(a: RowVar, b: RowVar) {
         if (a == b) return
@@ -504,7 +497,7 @@ class Store(private val registry: DeclarationRegistry) {
     /** While set: a written variable that would have to be a type — or one with another — is the program's fault, as this. */
     var rigid: String? = null
 
-    /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written is the old solver's order. */
+    /** Each newtype's name as an impl's associated type wrote it: met by the newtype itself, which of the two is written follows the order they are met in. */
     val namedByImpl = java.util.IdentityHashMap<TypeApplication, Boolean>()
 
     private fun byName(app: TypeApplication) {
@@ -617,8 +610,6 @@ class Store(private val registry: DeclarationRegistry) {
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // Two records each written open over the same fields: a written `...` names no row, so neither says more than the other.
                 if (onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
-                // A record with no row where the other's annotation leaves its row open: the old solver lets one stand for
-                // the other where it is the value, or the pattern, which this core cannot tell from here.
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
                 // With more fields than the open type names, too: its `...` is where they go. Which of the two is passed to which
                 // is asked where a value is passed ([into]).
@@ -961,9 +952,6 @@ class Store(private val registry: DeclarationRegistry) {
     /** Whether [t0] mentions a variable [generalize] would make generic, or has. */
     fun mentionsDeeper(t0: MezzeType): Boolean = mentions(t0, IS_DEEPER)
 
-    /** Whether [t0] mentions a variable the program wrote. */
-    fun mentionsWritten(t0: MezzeType): Boolean = mentions(t0, IS_WRITTEN)
-
     /** Whether [t0] mentions any unbound meta variable. */
     fun mentionsMeta(t0: MezzeType): Boolean = mentions(t0, IS_META)
 
@@ -1043,7 +1031,7 @@ class Store(private val registry: DeclarationRegistry) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> return x
             is VarType -> return when {
                 x.variable.id < 0 -> if (levels[-x.variable.id - 1] == GENERIC) map.getOrPut(x.variable.id) { fresh() } as MezzeType else x
-                // A polyglot foreign handle may be another handle and never a structure: the old solver keeps that rule.
+                // A polyglot foreign handle may be another handle and never a structure.
                 all -> map.getOrPut(x.variable.id) { if (x.variable.isForeignKinded) foreignHandle(fresh()) else fresh() } as MezzeType
                 else -> x
             }
@@ -1322,15 +1310,15 @@ class Store(private val registry: DeclarationRegistry) {
         val r = if (r0.effectInstances.isEmpty()) r0
             else r0.copy(effectInstances = r0.effectInstances.mapTo(LinkedHashSet()) { i -> i.copy(associatedTypes = i.associatedTypes.mapValues { (_, v) -> zonk(v, w) }) })
         val tail = r.rowVar
-        // A use's copy of a declaration's written row that nothing bound is written as that row: the old solver does not copy it.
+        // A use's copy of a declaration's written row that nothing bound is written as that row.
         if (tail != null && isMeta(tail)) return r.copy(rowVar = namedRows.getOrPut(tail) { rowOrigin[index(tail)] ?: RowVar.userOpen() })
         if (r === e) return e
         val nothing = r.effects.isEmpty() && r.effectInstances.isEmpty() && tail == null
-        // A declared callback's row that a pure callback met is still written open, as the old solver leaves it.
+        // A declared callback's row that a pure callback met is still written open.
         val written = e.rowVar
         if (nothing && written != null && isMeta(written)) {
             if (e.declaredOnCallback) return e.copy(rowVar = namedRows.getOrPut(written) { rowOrigin[index(written)] ?: RowVar.userOpen() })
-            // A use's copy of a written row that only pure functions met: the old solver never binds it, and writes the row it copied.
+            // A use's copy of a written row that only pure functions met: it is written as the row it copied.
             if (!r.performed) rowOrigin[index(written)]?.let { origin -> return e.copy(rowVar = namedRows.getOrPut(written) { origin }) }
         }
         if (nothing && !r.performed && !e.declaredOnCallback) return null

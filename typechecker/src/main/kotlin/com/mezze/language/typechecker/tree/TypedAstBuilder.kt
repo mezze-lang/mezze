@@ -178,29 +178,6 @@ class TypedAstBuilder(
         dictDemands.add(DictDemand(abilityName, abilityHash, args.map { substitution.apply(it) }, loc, frame, calleeVars, carried, opName))
     }
 
-    /**
-     * A top-level declaration's value. A lambda judges its own demands when it
-     * finishes; anything else is a VALUE — evaluated once, called by nobody — so
-     * it gets a root frame in which NOTHING is visible: no caller exists to
-     * supply a dictionary at any variable. Lambdas nested inside it chain onto
-     * that frame and are judged with it.
-     */
-    private fun buildTopLevelValue(value: ParsedExpr, file: String, type: MezzeType): TypedExpr {
-        if (value is ParsedLambda) return buildExpr(value, file, type)
-        val frame = DictFrame(null)
-        dictFrame = frame
-        val built = try {
-            buildExpr(value, file, type)
-        } catch (e: Throwable) {
-            dictFrame = null
-            dictDemands.clear()
-            throw e
-        }
-        dictFrame = null
-        judgeDictDemands()
-        return built
-    }
-
     private fun implsForDemand(name: String, hash: Hash?): List<TypingContext.AbilityImplInfo> =
         abilityImpls.values.filter { info ->
             if (hash != null && info.abilityDeclHash != null) info.abilityDeclHash == hash
@@ -465,8 +442,8 @@ class TypedAstBuilder(
     private val effectiveContentHashes: Map<BindingKey, Hash>
         get() = precomputedHashes ?: identifierContentHashes
 
-    /** When set, a simple top-level `let` is built by this instead of from [solved]: this core's. */
-    internal var letBuilder: ((ParsedLetDecl) -> TypedLetDecl)? = null
+    /** Builds a top-level `let`. */
+    internal lateinit var letBuilder: (ParsedLetDecl) -> TypedLetDecl
     internal var expressionBuilder: ((ParsedTopLevelExpr, Int) -> TypedLetDecl?)? = null
     /** Builds an impl's or performer's operation from its implementation, context type and seeded parameter types; null leaves it to this builder. */
     internal var opBuilder: ((ParsedExpr, MezzeType, Map<String, MezzeType>?) -> TypedExpr?)? = null
@@ -532,110 +509,17 @@ class TypedAstBuilder(
         decls: MutableList<TypedDecl>,
         exports: MutableMap<String, ExportEntry>
     ) {
-        letBuilder?.let { build ->
-            val built = build(decl)
-            val shape = decl.pattern
-            if (shape is ParsedRecordPattern) {
-                // The record under the name the fields are read off, then a declaration per name bound.
-                val destrName = "${com.mezze.language.ast.MagicParams.DESTRUCTURE_DECL_PREFIX}${decls.size}"
-                decls.add(built.copy(name = destrName))
-                emitRecordDestructureDeclFields(shape.entries, destrName, built.scheme.type, decl.loc, decl.visibility == ParsedVisibility.PUBLIC, decls, exports)
-                return
-            }
-            decls.add(built)
-            if (built.isPublic) exports[built.name] = ExportEntry(built.name, built.hash, built.scheme.type, ExportKind.FUNCTION)
-            return
-        }
-        if (!decl.isSimpleBinding && decl.pattern is ParsedRecordPattern) {
-            val pattern = decl.pattern as ParsedRecordPattern
+        val built = letBuilder(decl)
+        val shape = decl.pattern
+        if (shape is ParsedRecordPattern) {
+            // The record under the name the fields are read off, then a declaration per name bound.
             val destrName = "${com.mezze.language.ast.MagicParams.DESTRUCTURE_DECL_PREFIX}${decls.size}"
-            val loc = decl.loc
-            // Keyed the way the GENERATOR keys it. `ConstraintGenerator.getBindingName`
-            // files a destructuring `let` under its FIRST BOUND NAME — `theValue`
-            // for `let { only = theValue } = data`. Emit looked up
-            // `__destructured_<n>` and then `__destructured__`, and nothing has ever
-            // recorded under either, so both missed every time and the type came
-            // from a placeholder. Every field pulled out of the pattern was then
-            // typed from that placeholder.
-            //
-            // `__destructured_<n>` was doubly wrong: it counts `decls.size`, so the
-            // key moved when a prelude was prepended. Position is not identity.
-            val solveKey = pattern.extractBindings().firstOrNull()
-            val rawType = solveKey?.let { k -> constraintTypes[k]?.let { substitution.apply(it) } }
-                ?: error(
-                    "no solved type for the destructuring binding at ${decl.loc} " +
-                        "(looked under `$solveKey`, the first name it binds — the same " +
-                        "key ConstraintGenerator.getBindingName files it under). Emit " +
-                        "runs only on a module that type-checked, so it has one."
-                )
-            val type = closeGeneratedRowVars(rawType)
-            val value = buildTopLevelValue(decl.value, file, type)
-
-            val destrHash = decl.identity
-            val scheme = TypeScheme(emptyList(), emptyList(), type)
-            decls.add(TypedLetDecl(destrHash, destrName, emptyList(), value, scheme, false, loc))
-
-            val isPublic = decl.visibility == ParsedVisibility.PUBLIC
-            emitRecordDestructureDeclFields(pattern.entries, destrName, type, loc, isPublic, decls, exports)
+            decls.add(built.copy(name = destrName))
+            emitRecordDestructureDeclFields(shape.entries, destrName, built.scheme.type, decl.loc, decl.visibility == ParsedVisibility.PUBLIC, decls, exports)
             return
         }
-
-        val name = if (decl.isSimpleBinding) decl.variableName else "__destructured__"
-        val loc = decl.loc
-
-        val rawType = constraintTypes[name]?.let { substitution.apply(it) }
-            // MEASURED REACHABLE. Converting this to a hard error broke 58 tests
-            // across the newtype, STM and atom families, so "emit runs only on a
-            // module that type-checked, therefore every binding has a solved type"
-            // is FALSE — some binding reaches emit without one. Which, and why, is
-            // not yet known; until it is, this stays a named placeholder rather
-            // than a crash.
-            ?: noContextType("let binding with no solved type")
-        // Closes RECORD/VARIANT row vars only; effect rows pass through untouched
-        // (effect-row membership is owned by gen-time harvest + unifyEffectRows).
-        val closedType = closeGeneratedRowVars(rawType, mustBeOpenRowVars)
-        // If the binding's inferred type is a bare closed record whose shape
-        // exactly matches an in-scope closed alias, LABEL it with that alias name
-        // so `x` reads as `Lang` (hover, errors, signatures). Structural, so `x`
-        // still passes anywhere the bare record — open or closed — is accepted.
-        val type = (closedType as? MezzeType.RecordType)
-            ?.let { com.mezze.language.ast.adoptRecordAlias(it, closedRecordAliases) } ?: closedType
-
-        val value = buildTopLevelValue(decl.value, file, type)
-
-        identifierContext[name] = type
-
-        val hash = decl.identity
-
-        val freeVars = collectTypeVarsInOrder(type, sortFields = false)
-            .distinctBy { it.name }
-            .map { TypeParam(it.name, TypeKind.Star) }
-        // Carry the binding's ability constraints onto the mono scheme. Without this
-        // the scheme is constraint-free, so monomorphization can't resolve a
-        // `having 'out` / dict for a constrained fn propagated through a HOF
-        // (`g = wrap {f = addTen}`), and the dict never gets threaded at runtime.
-        val schemeConstraints = (type as? MezzeType.FunctionType)?.abilityConstraints
-            ?.mapNotNull { c ->
-                c.abilityHash?.let { h ->
-                    com.mezze.language.typedast.TypedAbilityConstraint(abilityHash = h, typeArgs = c.typeArgs)
-                }
-            } ?: emptyList()
-        val scheme = TypeScheme(freeVars, schemeConstraints, type)
-        val isPublic = decl.visibility == ParsedVisibility.PUBLIC
-
-        decls.add(TypedLetDecl(
-            hash = hash,
-            name = name,
-            typeParams = freeVars,
-            value = value,
-            scheme = scheme,
-            isPublic = isPublic,
-            loc = loc
-        ))
-
-        if (isPublic && decl.isSimpleBinding) {
-            exports[name] = ExportEntry(name, hash, type, ExportKind.FUNCTION)
-        }
+        decls.add(built)
+        if (built.isPublic) exports[built.name] = ExportEntry(built.name, built.hash, built.scheme.type, ExportKind.FUNCTION)
     }
 
     private fun buildTypeDecl(
@@ -2335,73 +2219,6 @@ class TypedAstBuilder(
             ?: importContext?.importedEffects?.get(effectName)
             ?: error("Effect '$effectName' not found in declarations or imports")
         return decl.identity
-    }
-
-    /**
-     * #378: build the effect row a do-block `let` binding's RHS PERFORMS, if any.
-     *
-     * The emitted RHS value carries no effect row on its own type (a
-     * TypedPerformOp emits the bare VALUE type; the row is harvested onto the
-     * enclosing arrow separately). To surface the performed effect on the
-     * binding's stored type we recover it structurally: every unhandled
-     * TypedPerformOp reachable from the RHS contributes its effect name. A
-     * perform is "handled" here only when wrapped by a TypedPerform whose
-     * handlers cover that effect hash — those are discharged and must NOT ride on
-     * the binding. Returns null when the RHS performs nothing (pure binding stays
-     * bare, no spurious `<*>` row).
-     */
-    private fun performedRowForBindingRhs(rhs: TypedExpr): MezzeType.EffectRow? {
-        val hashToName = mutableMapOf<Hash, String>()
-        fun registerName(name: String) {
-            val h = try { resolveEffectHash(name) } catch (e: IllegalStateException) { return }
-            hashToName[h] = name
-        }
-        registry.effectDeclarations.keys.forEach { registerName(it) }
-        importContext?.importedEffects?.keys?.forEach { registerName(it) }
-
-        val performed = linkedSetOf<String>()
-        fun walk(e: TypedExpr, handled: Set<Hash>) {
-            when (e) {
-                is TypedPerformOp -> {
-                    if (e.effectHash !in handled) {
-                        hashToName[e.effectHash]?.let { performed.add(it) }
-                    }
-                    walk(e.arg, handled)
-                }
-                is TypedPerform -> {
-                    val nowHandled = handled + e.handlers.map { it.effectHash }
-                    e.handlers.forEach { it.params?.let { p -> walk(p, handled) } }
-                    walk(e.body, nowHandled)
-                }
-                else -> e.forEachChild { walk(it, handled) }
-            }
-        }
-        walk(rhs, emptySet())
-        if (performed.isEmpty()) return null
-
-        // Keep only effects still UNHANDLED at the enclosing function boundary.
-        // An effect an enclosing `perform` discharges never reaches the arrow, so
-        // it is absent from this set and must NOT ride on the binding (e.g. a
-        // `let a = Async.spawn {..}` under `perform LoomAsync` stays bare — the
-        // #362 conservation counterpart: the binding advertises only what the
-        // function actually re-emits). No enclosing frame -> attach nothing.
-        val arrowRow = enclosingArrowEffects.lastOrNull() ?: return null
-        val unhandled = arrowRow.allEffectNames
-        val riders = performed.filter { it in unhandled }
-        if (riders.isEmpty()) return null
-
-        // Carry the arrow's associated-type bindings for these effects so the
-        // binding reads `Int <Exception having 'error = Str>`, matching the row
-        // the function boundary harvested rather than a bare `<Exception>`.
-        val arrowInstances = arrowRow.effectInstances.associateBy { it.name }
-        val instances = riders.mapNotNull { arrowInstances[it] }.toSet()
-        val simpleNames = riders.filter { it !in arrowInstances.keys }.toSet()
-        return MezzeType.EffectRow(
-            effects = simpleNames,
-            effectInstances = instances,
-            rowVar = null,
-            performed = true,
-        )
     }
 
 }

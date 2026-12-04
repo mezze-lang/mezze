@@ -413,89 +413,6 @@ data class Substitution(
         return current
     }
 
-    // s1's mappings take precedence — we DON'T apply this to other's values because
-    // that would bake in intermediate results (e.g. partial variant fields).
-    //
-    // On a COLLISION — both sides binding the same variable to different values —
-    // precedence is not enough. Discarding the loser is a choice between two
-    // answers rather than a union of information, and nothing checked the two
-    // agreed. Measured across a stdlib compile: 216 collisions, 164 of them one
-    // type in two representations (`Bool([True,False])` vs `BoolType`,
-    // `Option([Some,None])` vs `TypeApplication(Option 'a)`) and 52 of them two
-    // DIFFERENT type variables for one variable — the link between them simply
-    // dropped, which is the "one written 'a becomes two TypeVars" shape.
-    //
-    // So a collision now UNIFIES. Both sides claim to be this variable's value, so
-    // they are equal, and unification says what that costs: nothing for the two
-    // representation dualities (`unify` knows both), and the missing `'s -> 'z`
-    // link for two variables. Those extra bindings are ADDED; the winner for the
-    // colliding variable itself is unchanged, so this is monotone — it can only
-    // add information, never replace an answer.
-    //
-    // A binding unification already produced is never overwritten here: extras go
-    // in only for variables neither side had bound, so the merge cannot clobber
-    // while fixing clobbering.
-    /** This substitution over [other], with [extras] for variables neither binds: the old solver's compose passes the bindings a collision implies. */
-    fun composeWith(other: Substitution, extras: Map<TypeVar, MezzeType>?): Substitution {
-        // [other] is the accumulated substitution, usually large; this step is
-        // small. Copying [other] at every step made solving a module quadratic in
-        // its size, so it is extended in place of copied: a persistent map shares
-        // all but the path to each new binding. Precedence is unchanged — this
-        // step's bindings over [other]'s over the collision extras.
-        var merged = PersistentHashMap.of(other.mappings)
-        if (extras != null) for ((v, t) in extras) if (v !in other.mappings) merged = merged.plus(v, t)
-        return Substitution(
-            mappings = if (mappings.isEmpty()) merged else merged.plusAll(mappings),
-            rowVarMappings = union(other.rowVarMappings, rowVarMappings),
-            recordRowMappings = union(other.recordRowMappings, recordRowMappings)
-        )
-    }
-
-    /** [base] with [top]'s entries over it — sharing, not copying, the accumulated side. */
-    private fun <K, V> union(base: Map<K, V>, top: Map<K, V>): Map<K, V> = when {
-        top.isEmpty() -> base
-        base.isEmpty() -> top
-        else -> PersistentHashMap.of(base).plusAll(top)
-    }
-
-
-    // S0.4/#373 — make this substitution IDEMPOTENT by resolving each RHS through
-    // the substitution itself, so `apply(apply(t)) == apply(t)`.
-    //
-    // WHY IT'S NEEDED. `compose` (and the solver's step-by-step
-    // `result.compose(substitution)`) is a NON-saturating union: s1 wins, and
-    // neither side's RHS is re-applied. That keeps each NEW binding resolved
-    // against prior work (the solver pre-applies the accumulated substitution to
-    // every constraint before unifying), but it never RE-resolves an OLD RHS when
-    // a later binding pins a var that old RHS still mentions. Over a full solve the
-    // accumulated map therefore holds entries like `'d -> Fn(_ -> 'e)` alongside
-    // `'e -> Str`: `apply` still yields the fixpoint `Fn(_ -> Str)` in one pass
-    // (apply is fully recursive), but the STORED RHS is not itself a fixpoint, so
-    // `apply(apply(t)) != apply(t)` on the raw map.
-    //
-    // WHY IT'S SEMANTICALLY TRANSPARENT. `apply` already resolves var chains to the
-    // fixpoint, so `saturate` changes NO type any `apply(t)` produces — it only
-    // rewrites each stored RHS to the value `apply` would have reached anyway,
-    // collapsing the fixpoint into a single stored step. It reuses the SAME `apply`
-    // (including the OOM-guarded shallow handling of ability-constraint arg /
-    // associated-type-binding vars in `substituteConstraintArg`), so it cannot
-    // deep-re-enter a recursive effect type. One pass suffices because `apply` is
-    // recursive; a second `apply` over the rewritten RHSs is a no-op fixpoint,
-    // which is exactly the post-solve idempotence invariant.
-    fun saturate(): Substitution {
-        if (mappings.isEmpty()) return this
-        var changed = false
-        val saturated = HashMap<TypeVar, MezzeType>(mappings.size)
-        for ((tv, ty) in mappings) {
-            val applied = apply(ty)
-            if (applied !== ty && applied != ty) changed = true
-            saturated[tv] = applied
-        }
-        // The record-row bindings go with it: a type that is not a variable's value — a call's
-        // result read straight off its callee's arrow — reaches them only through this map.
-        return if (changed) Substitution(saturated, rowVarMappings, recordRowMappings) else this
-    }
-
     val isEmpty: Boolean
         get() = mappings.isEmpty() && rowVarMappings.isEmpty()
 
@@ -504,9 +421,6 @@ data class Substitution(
 
         fun single(typeVar: TypeVar, type: MezzeType) = Substitution(mapOf(typeVar to type))
 
-        // #274-B: single-binding constructor for row var → effect row.
-        fun singleRow(rowVar: RowVar, effects: MezzeType.EffectRow) =
-            Substitution(rowVarMappings = mapOf(rowVar to effects))
     }
 
     override fun toString(): String {

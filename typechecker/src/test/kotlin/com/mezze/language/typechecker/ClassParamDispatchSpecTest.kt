@@ -220,7 +220,6 @@ class ClassParamDispatchSpecTest : VariantSpecBase() {
     }
 
     @Test fun `an unpinned target inside an ANNOTATED decl is refused too`() {
-        // The new core's rule; the current core accepts this and runs whichever impl its solver reached.
         run {
             rejects(
                 """

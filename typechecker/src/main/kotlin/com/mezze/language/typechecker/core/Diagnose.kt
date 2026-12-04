@@ -71,8 +71,7 @@ internal object Diagnosed : RuntimeException(null, null, false, false) {
  * A second walk over a module the first walk rejected, made to report it. The
  * first walk stops at the first fault and keeps nothing a diagnostic needs;
  * this one notes every binding so that a unification that fails is taken back
- * whole, carries on past each fault as the old solver does, and words what
- * it finds with the functions the old solver words its own with.
+ * whole, carries on past each fault, and words what it finds.
  */
 internal class Diagnosis(private val c: Checker) {
     private val s get() = c.s
@@ -82,7 +81,7 @@ internal class Diagnosis(private val c: Checker) {
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
 
-    /** A field read off a value that is no record: reported as the old solver's solver finds it, and typing goes on past it. */
+    /** A field read off a value that is no record: reported, and typing goes on past it. */
     fun fieldOff(message: String, loc: Loc?) {
         family("member")
         solving += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
@@ -110,8 +109,7 @@ internal class Diagnosis(private val c: Checker) {
 
     /**
      * Constructors [ctors] asked of a value of type [ty] at [at]: when that is
-     * no variant, each is reported as the old solver reports it, and the
-     * value is not made one.
+     * no variant, each is reported, and the value is not made one.
      */
     fun notAVariant(ctors: List<String>, ty: MezzeType, at: Loc?): Boolean {
         val t = shown(ty)
@@ -147,7 +145,7 @@ internal class Diagnosis(private val c: Checker) {
         com.mezze.language.typechecker.printing.Faults.variantConstructorArity(e.constructor, r.fields.keys, given, e.loc)?.let { family("constructor"); throw it }
     }
 
-    /** A block's statement is done: the old solver settles what its impls gave there, so a later mismatch is that place's own. */
+    /** A block's statement is done: what its impls gave is settled there, so a later mismatch is that place's own. */
     fun settle() { given.clear() }
 
     fun rejection(): Rejection = Rejection(
@@ -238,13 +236,13 @@ internal class Diagnosis(private val c: Checker) {
         // A raise site that worded the fault for a reader said all of it; else the place the two met words it.
         val message = if (x.said) failure.message else ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
         val fault = classifyFault(SolveFault(message, site.loc, failure.code, hints = x.hints.takeIf { x.said }.orEmpty(), left = left, right = right, errorContext = site.errorContext))
-        // The old solver solves an operation's body alone and reports its first fault as the operation's.
+        // An operation's body is typed alone, and its first fault reported as the operation's.
         inOperation(fault, site.loc)?.let { throw it }
         family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
         solving += Entry(group, 0, seq++, fault)
     }
 
-    /** A fault in an impl's or a performer's operation, worded as the old solver words it: as that operation's. */
+    /** A fault in an impl's or a performer's operation, worded as that operation's. */
     private fun inOperation(fault: TypeChecker.TypeCheckError, at: Loc?): com.mezze.language.typechecker.TypeCheckError? {
         if (inLets) return null
         val o = op
@@ -259,7 +257,7 @@ internal class Diagnosis(private val c: Checker) {
     /**
      * A variable the declaration's annotation writes met a type, or another of
      * its variables, in the body: the annotation promises more than the body
-     * does. The old solver finds it by looking once the body is solved.
+     * does. Found by looking once the body is typed.
      */
     private fun skolem(x: TypeError): com.mezze.language.typechecker.TypeCheckError? {
         if (x.kind != "mismatch" || !inLets || impl != null) return null
@@ -293,7 +291,7 @@ internal class Diagnosis(private val c: Checker) {
         c.abilities.unmet = ::unmet
     }
 
-    /** An associated type an impl gave, and the variable that stood for it: the old solver settles these after every equality. */
+    /** An associated type an impl gave, and the variable that stood for it: settled after every equality. */
     private class Given(val o: Obligation, val name: String, val v: VarType, val type: MezzeType)
 
     private val given = HashMap<Int, Given>()
@@ -334,9 +332,9 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     /**
-     * Two types that differ only by what impls decided: the old solver makes
-     * the types equal first and finds each impl's associated type at odds with
-     * its use afterwards, so that is what is reported — at the use of the ability.
+     * Two types that differ only by what impls decided: the types are made
+     * equal first and each impl's associated type found at odds with its use
+     * afterwards, so that is what is reported — at the use of the ability.
      */
     private fun throughGiven(a: MezzeType, b: MezzeType): Boolean {
         if (given.isEmpty()) return false
@@ -368,16 +366,15 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     /**
-     * A use of an ability no impl fits, worded as the old solver words it (V0402; V0408 for a written constraint):
+     * A use of an ability no impl fits (V0402; V0408 for a written constraint):
      * with every argument known, or with a function no impl takes at its slot, as
-     * asked; with an open record among them, once the record is closed — as the
-     * current core finds it when its solving is done.
+     * asked; with an open record among them, once the record is closed.
      */
-    private fun unmetNew(asked: Obligation): SolveFault? {
+    private fun unmetFault(asked: Obligation): SolveFault? {
         val faults = AbilityFaults(c.registry) { abilityImplsFor(c.context, c.registry, it) }
         fun theirs(o: Obligation): Boolean {
             val hash = o.ability.hash ?: c.registry.resolveAbilityHash(o.ability.name)
-            // The old solver derives a codec's impls for the shapes asked of it; what it makes of this one is its own to say.
+            // A codec's impls are derived for the shapes asked of it, and every value can be inspected: neither is reported here.
             return com.mezze.language.typechecker.WellKnownHashConstants.isInspect(hash) ||
                 com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(hash)
         }
@@ -399,18 +396,18 @@ internal class Diagnosis(private val c: Checker) {
             val closed = args.map(::closeOpenRecords)
             if (!closed.all(::isConcreteType)) return null
             val (hints, fixes) = faults.abilityImportAdvice(name, closed, o.site)
-            // Found once solving is done, with no constraint of its own to show: the old solver gives it a placeholder one.
+            // Found once solving is done, with no constraint of its own to show: it is given a placeholder one.
             SolveFault(faults.generateAbilityErrorMessage(name, closed, o.site), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
                 left = IntType, right = IntType)
         }
         return fault
     }
 
-    /** The group an unmet use was last reported in: the old solver reports the first of a declaration's only. */
+    /** The group an unmet use was last reported in: only the first of a declaration's is reported. */
     private var unmetIn = -1
 
     private fun unmet(o: Obligation): Boolean {
-        val fault = unmetNew(o) ?: return false
+        val fault = unmetFault(o) ?: return false
         if (fault.code != ErrorCode.V0408_NO_IMPLEMENTATION) {
             if (unmetIn == group) return true
             unmetIn = group
@@ -421,16 +418,16 @@ internal class Diagnosis(private val c: Checker) {
     }
 
     /**
-     * A field read off a record whose fields the old solver has when it meets
-     * the read — a name's, or another field's — and that lacks it: found by looking.
+     * A field read off a record whose fields are known where the read is met
+     * — a name's, or another field's — and that lacks it: found by looking.
      */
     fun member(e: ParsedMemberAccess, recv: D) {
-        // A performer's operation reads a field as a `let` does: the old solver reports it so.
+        // A performer's operation reads a field as a `let` does, and is reported so.
         if (recv.open || (!inLets && performerOp == null)) return
         val t = s.prune(recv.ty)
         val (names, open) = when {
             t is RecordType && (e.receiver is ParsedIdentifier || e.receiver is ParsedMemberAccess) -> s.record(t).let {
-                // Fields only its uses have named so far: the old solver has a variable for it here, and leaves the read to its solver.
+                // Fields only its uses have named so far: the read is not judged here.
                 if (s.rowIsInferred(it.rowVar)) return
                 it.fields.keys to (it.rowVar != null)
             }
@@ -443,7 +440,7 @@ internal class Diagnosis(private val c: Checker) {
         throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(e, names, open)
     }
 
-    /** A declaration's value against what its annotation writes, by shape alone: the old solver looks before it solves. */
+    /** A declaration's value against what its annotation writes, by shape alone, before its types are compared. */
     fun annotation(d: ParsedLetDecl, written: MezzeType, inferred: MezzeType) {
         val a = d.typeAnnotation ?: return
         AnnotationAsWritten(c.registry).validateAnnotationAgainstExpression(d, written, a, d.value, shown(inferred))
@@ -471,7 +468,7 @@ internal class Diagnosis(private val c: Checker) {
     private var inherentVars: Set<String> = emptySet()
     fun inherent(o: ParsedImplOp, vars: Set<String> = emptySet()) { inherentOp = o; inherentVars = vars }
 
-    /** A name nothing defines in an operation's body: the old solver reports it as the operation's, and types no more of it. */
+    /** A name nothing defines in an operation's body: reported as the operation's, and no more of the body is typed. */
     private fun undefinedInOperation(name: String, at: Loc?): com.mezze.language.typechecker.TypeCheckError? {
         val o = op
         if (impl != null && o != null) return com.mezze.language.typechecker.printing.Faults.undefinedInOperation("ability '$ability'", o.name, name, at)
@@ -572,7 +569,7 @@ internal class Diagnosis(private val c: Checker) {
             thrown(x, members.firstOrNull())
         }
         faulty(members)
-        // The old solver stops typing a declaration at such a fault: what it would have gone on to find there is not reported.
+        // A declaration's typing stops at such a fault: what was found in it before is not reported beside it.
         while (solving.size > solved) solving.removeAt(solving.size - 1)
         while (undefined.size > named) undefined.removeAt(undefined.size - 1)
         s.level = level
@@ -676,7 +673,7 @@ internal class Diagnosis(private val c: Checker) {
     }
 }
 
-// ---- where types meet, as the old solver's generator names each place --------
+// ---- where types meet, each place named for the diagnostic ---------------------
 
 internal fun interpolated(e: ParsedStringLit, p: ParsedStringPart.Interpolation): Site {
     val index = e.parts.filterIsInstance<ParsedStringPart.Interpolation>().indexOfFirst { it === p }
@@ -691,7 +688,7 @@ internal fun element(e: ParsedSeqLit, el: ParsedSeqElement): Site {
     }
 }
 
-/** A call's argument against the function's parameters: by the whole function where it performs nothing, as the old solver relates them. */
+/** A call's argument against the function's parameters: by the whole function where it performs nothing. */
 internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType, whole: Boolean = false): Site {
     val name = (e.function as? ParsedIdentifier)?.localName
     val context = ErrorContext.FunctionArgument(name, argumentNameOf(e.arguments), 0)
@@ -717,7 +714,7 @@ internal fun guarded(g: ParsedExpr): Site = Site(
 /** A pattern against what it is matched with, placed at the `match` it belongs to. */
 internal fun Checker.matched(p: ParsedPattern, context: String): Site = Site(diag?.current?.loc ?: p.loc, context)
 
-/** A value against its declaration's annotation: as the old solver has it, the value's type carries the constraints the annotation writes. */
+/** A value against its declaration's annotation: the value's type carries the constraints the annotation writes. */
 internal fun Checker.annotated(d: ParsedLetDecl, inferred: MezzeType, written: MezzeType): Site {
     val value = s.prune(inferred)
     val left = if (value is FunctionType && written is FunctionType && written.abilityConstraints.isNotEmpty()) value.copy(abilityConstraints = written.abilityConstraints) else null

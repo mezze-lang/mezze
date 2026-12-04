@@ -1197,9 +1197,6 @@ class Monomorphizer(
         return if (unique.size == 1) unique.first() else null
     }
 
-    private fun selectOpHash(entries: List<OpEntry>, receiverType: MezzeType): Hash? =
-        selectOpEntry(entries, receiverType)?.opHash
-
     /** Prepend `fieldName = receiver` to [arg] unless it already binds that
      *  field. Mirrors the receiver-folding in TypedAstBuilder's member-call
      *  lowering, so a rewritten op call carries its receiver whether the call

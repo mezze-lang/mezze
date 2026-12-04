@@ -341,6 +341,3 @@ internal fun expandTypeApplication(
         }
     }
 }
-
-private fun isBuiltinCollectionApp(app: MezzeType.TypeApplication, expectedConstructor: String): Boolean =
-    app.constructor == expectedConstructor

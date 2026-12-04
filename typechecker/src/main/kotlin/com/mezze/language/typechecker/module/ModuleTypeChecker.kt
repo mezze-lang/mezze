@@ -360,7 +360,6 @@ class ModuleTypeChecker(
 
         fun create() = ModuleTypeChecker()
         fun withContext(context: TypingContext) = ModuleTypeChecker(context)
-        fun withResolver(resolver: ModuleResolver) = ModuleTypeChecker(moduleResolver = resolver)
         @JvmOverloads
         fun withContextAndResolver(
             context: TypingContext,

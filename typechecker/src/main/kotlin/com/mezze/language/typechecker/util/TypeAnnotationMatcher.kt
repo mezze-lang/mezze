@@ -190,27 +190,6 @@ object TypeAnnotationMatcher {
         }
     }
 
-        fun inferTypeArgsFromVariant(
-        variantType: MezzeType.VariantType,
-        typeDecl: ParsedTypeDecl,
-        definition: ParsedVariantDef
-    ): List<MezzeType>? {
-        val typeArgMap = mutableMapOf<String, MezzeType>()
-
-        for ((constructorName, concretePayload) in variantType.constructors) {
-            val declConstructor = definition.constructors.find { it.name == constructorName } ?: continue
-            val dataTypeAnnotation = declConstructor.dataType ?: continue
-            if (concretePayload == null) continue
-            extractTypeParamMappings(dataTypeAnnotation, concretePayload, typeDecl.typeParams, typeArgMap)
-        }
-
-        return if (typeArgMap.size == typeDecl.typeParams.size) {
-            typeDecl.typeParams.map { typeArgMap[it] ?: return null }
-        } else {
-            null
-        }
-    }
-
     private fun substituteTypeAppArgsInAnnotation(
         annotation: ParsedTypeAnnotation,
         substitutions: Map<String, ParsedTypeAnnotation>

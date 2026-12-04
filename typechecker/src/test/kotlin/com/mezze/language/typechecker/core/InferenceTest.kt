@@ -25,9 +25,9 @@ import kotlin.test.assertTrue
  * The inference core: what it types and how, what it refuses, and the two rules
  * of its unifier a substitution does not have — rigid variables and levels.
  */
-class NewCoreTest {
-    /** How a module's check went: [fallback] says why inference could not check it, when it could not. */
-    private class Outcome(val fallback: String?, val rejected: Boolean, val error: com.mezze.language.typechecker.TypeCheckError?)
+class InferenceTest {
+    /** How a module's check went: [internalFailure] is what the compiler said of itself, where the check failed inside it rather than on the program. */
+    private class Outcome(val internalFailure: String?, val rejected: Boolean, val error: com.mezze.language.typechecker.TypeCheckError?)
 
     private val unhandled = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE
 
@@ -73,7 +73,7 @@ class NewCoreTest {
     @Test
     fun `the shapes the benchmark is made of are checked`() {
         val seen = outcomes(shapes)
-        assertNull(seen.last().fallback, "inference handles every shape here")
+        assertNull(seen.last().internalFailure, "inference handles every shape here")
         assertNull(seen.last().error, "and accepts them")
     }
 
@@ -84,17 +84,15 @@ class NewCoreTest {
             let odd = { x } -> even { x = x }
             let main = {} -> even { x = "a" }
             """
-        assertNull(fallback(code), "the group goes through the new core")
-        // The current core types `odd` as `{x: 'a} -> 'b`, without the `Eq` it reaches through `even`: its answer is not this core's.
+        assertNull(internalFailure(code), "the check does not fail inside the compiler")
         assertEquals("{ x: 'a } with Eq 'a -> Int", printed(code, "even"))
         assertEquals("{ x: 'a } with Eq 'a -> Int", printed(code, "odd"))
     }
 
     @Test
-    fun `a program the current core rejects is not accepted by the new one`() {
+    fun `an operator no impl is for is not accepted`() {
         val seen = outcomes("""let f = { x: Int } -> x + "a"""")
-        // An operator no impl is for: the new core words the rejection itself.
-        assertTrue(seen.isNotEmpty() && (seen.last().rejected || seen.last().fallback != null), "a type error is not accepted")
+        assertTrue(seen.isNotEmpty() && (seen.last().rejected || seen.last().internalFailure != null), "a type error is not accepted")
     }
 
     private val loc = Loc("t.mz", 1, 1, 1, 2)
@@ -128,11 +126,11 @@ class NewCoreTest {
         assertTrue(s.isUnbound(s.prune(inner)), "an instance's binding leaves the generic variable free")
     }
 
-    /** [code] goes through the new core and both cores build the same tree for it. */
+    /** [code] is accepted, and comes out the same beside an unrelated declaration. */
     /** [code] is checked by inference and accepted. */
     private fun same(code: String) {
         val own = outcomes(code).last()
-        assertNull(own.fallback, "inference handles the module")
+        assertNull(own.internalFailure, "the check does not fail inside the compiler")
         assertNull(own.error, "and accepts it: ${own.error?.message}")
     }
 
@@ -299,7 +297,7 @@ class NewCoreTest {
             """,
         )
         assertTrue(seen.isNotEmpty(), "the module reached the cores")
-        assertTrue(seen.last().rejected, "the new core rejects it and reports it; it fell back for: ${seen.last().fallback}")
+        assertTrue(seen.last().rejected, "it is rejected and reported; failed inside the compiler with: ${seen.last().internalFailure}")
     }
 
     @Test
@@ -309,9 +307,9 @@ class NewCoreTest {
             let quiet: {} -> Int = {} -> Tick.tick {}
             """,
         )
-        assertTrue(seen.last().error != null, "the new core accepted a missing effect")
+        assertTrue(seen.last().error != null, "a missing effect was accepted")
         // An effect the body performs itself that a written open row does not name is in its `...`: the function's type
-        // says it performs it, so a pure caller is stopped. The current core dropped it (`loud: { f: {} -> Int } -> Int`)
+        // says it performs it, so a pure caller is stopped.
         // and let `pure_caller` through.
         val loud = "effect Tick where { tick: {} -> Int <Tick> }\nlet loud: { f: {} -> Int <...> } -> Int <...> = { f } -> f {} + Tick.tick {}\n"
         assertTrue(printed(loud, "loud").contains("Tick"), "the absorbed effect is in the signature")
@@ -326,12 +324,12 @@ class NewCoreTest {
     fun `an ability asked at a type no impl is written for is answered by derivation, and not for a function`() {
         same("""let eq = { a: Int, b: Int } -> a == b""")
         val seen = outcomes("""let bad = { f: { x: Int } -> Int, g: { x: Int } -> Int } -> f + g""")
-        assertNull(seen.last().fallback, "the new core decides the module")
+        assertNull(seen.last().internalFailure, "the check does not fail inside the compiler")
         assertTrue(seen.last().rejected, "no impl is derived for a function")
     }
 
     @Test
-    fun `an inherent operation that builds a variant or branches on a parameter is typed by the new core`() {
+    fun `an inherent operation that builds a variant or branches on a parameter is typed`() {
         val seen = outcomes("""
             type Money = { cents: Int }
             type Kind = | Small, Large |
@@ -341,7 +339,7 @@ class NewCoreTest {
             }
             """,
         )
-        assertNull(seen.last().fallback)
+        assertNull(seen.last().internalFailure)
     }
 
     @Test
@@ -357,12 +355,12 @@ class NewCoreTest {
         """,
     )
 
-    private fun fallback(code: String): String? = outcomes(code).last().fallback
+    private fun internalFailure(code: String): String? = outcomes(code).last().internalFailure
 
     @Test
-    fun `the new core refuses a bare open row with nothing to carry from itself`() {
+    fun `inference refuses a bare open row with nothing to carry from itself`() {
         val last = outcomes("pub let q: {} -> Bool <...> = {} -> True").last()
-        assertEquals(null, last.fallback, "the module is the new core's")
+        assertEquals(null, last.internalFailure, "the check does not fail inside the compiler")
         assertTrue(last.rejected, "and it rejects it")
     }
 
@@ -375,7 +373,7 @@ class NewCoreTest {
             pub type Coin = | Heads, Tails { lucky: Bool } |
         """)
         // Imports a run before this one left unchecked are checked here too: what matters is that none of them, nor the module, finds two impls.
-        assertTrue(seen.none { it.fallback == "an ability use several impls match" }, "the derived Arbitrary instance's use of Bool resolves: ${seen.map { it.fallback }}")
+        assertTrue(seen.none { it.internalFailure == "an ability use several impls match" }, "the derived Arbitrary instance's use of Bool resolves: ${seen.map { it.internalFailure }}")
     }
 
     @Test
@@ -396,7 +394,7 @@ class NewCoreTest {
               Err { ... } -> False
             """,
         )
-        assertNull(u.fallback, "the module is the new core's")
+        assertNull(u.internalFailure, "the check does not fail inside the compiler")
         assertEquals("T0218_UNTYPED_NATIVE", untyped)
         val (typed, t) = outcome(
             """
@@ -407,7 +405,7 @@ class NewCoreTest {
               Err { ... } -> False
             """,
         )
-        assertNull(t.fallback, "the module is the new core's")
+        assertNull(t.internalFailure, "the check does not fail inside the compiler")
         assertNull(typed, "a typed wrapper gives the native its type")
         // A declared type whose parts leave a row open — a record holding an open group — is still a declaration.
         val (rowed, rw) = outcome(
@@ -418,7 +416,7 @@ class NewCoreTest {
             pub let used = { b: Box } -> take { b = b }
             """,
         )
-        assertNull(rw.fallback, "the module is the new core's")
+        assertNull(rw.internalFailure, "the check does not fail inside the compiler")
         assertNull(rowed, "the wrapper's declared type is the native's")
         // A declared signature reaches the native through a generic call: its type is declared.
         val (through, th) = outcome(
@@ -427,7 +425,7 @@ class NewCoreTest {
             pub let size: { s: Str } -> Int = { s } -> run { act = {} -> __native_probe_size { s = s } }
             """,
         )
-        assertNull(th.fallback, "the module is the new core's")
+        assertNull(th.internalFailure, "the check does not fail inside the compiler")
         assertNull(through, "the signature types the native through `run`")
         // What an operator, an `if` or a field read makes of a result is not a declaration.
         for (body in listOf(
@@ -436,16 +434,16 @@ class NewCoreTest {
             "pub let width: { s: Str } -> Int = { s } -> __native_probe_shape { s = s }.width",
         )) {
             val (read, r) = outcome(body)
-            assertNull(r.fallback, "the module is the new core's: $body")
+            assertNull(r.internalFailure, "the check does not fail inside the compiler: $body")
             assertEquals("T0218_UNTYPED_NATIVE", read, body)
         }
     }
 
     @Test
-    fun `an inherent method of other types only, called on a known receiver, is refused by the new core`() {
+    fun `an inherent method of other types only, called on a known receiver, is refused`() {
         for (code in listOf("let x0 = [1, 2]\nlet x1 = x0.to_str {}", "let x0 = { a = 1, b = 2 }\nlet x1 = x0.to_str {}")) {
             val last = outcomes(code).last()
-            assertNull(last.fallback, "the module is the new core's: $code")
+            assertNull(last.internalFailure, "the check does not fail inside the compiler: $code")
             assertTrue(last.rejected, "and it refuses it: $code")
         }
     }
@@ -567,10 +565,10 @@ class NewCoreTest {
         )
         // Spread with no field read off it, used again once spread, bound by a `let`, or handed on by a function that
         // is called before its argument says what the other fields are: the record's own type each time.
-        assertNull(fallback("let whole = { r } -> { ...r, v = 1 }"))
-        assertNull(fallback("let f = { r } -> { a = { ...r, v = r.v + 1 }, b = r.w }"))
+        assertNull(internalFailure("let whole = { r } -> { ...r, v = 1 }"))
+        assertNull(internalFailure("let f = { r } -> { a = { ...r, v = r.v + 1 }, b = r.w }"))
         assertNull(
-            fallback(
+            internalFailure(
                 """
                 let f = { r } -> do
                   let x = { ...r, v = r.v + 1 }
@@ -579,7 +577,7 @@ class NewCoreTest {
             ),
         )
         assertNull(
-            fallback(
+            internalFailure(
                 """
                 let bump = { r } -> { ...r, v = r.v + 1 }
                 let twice = { r } -> bump { r = bump { r = r } }
@@ -588,23 +586,22 @@ class NewCoreTest {
                 """,
             ),
         )
-        // A row the program wrote open is not carried forward: refused, in the current core's words.
-        assertNull(fallback("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
+        // A row the program wrote open is not carried forward: refused,.
+        assertNull(internalFailure("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }")?.code)
-        // A field the record turns out not to have: the new core's own rejection.
         assertTrue(
             outcomes("""
                 let bump = { r } -> { ...r, v = r.v + 1 }
                 let top = {} -> bump { r = { w = 1 } }
                 """,
-            ).last().let { it.rejected || it.fallback != null },
+            ).last().let { it.rejected || it.internalFailure != null },
         )
     }
 
     @Test
     fun `this module's own generic inherent operation is used at each type it is called at`() {
         assertNull(
-            fallback(
+            internalFailure(
                 """
                 type Box 'a = | Box { val: 'a } |
                 impl Box 'a where { get = { it } -> match it is Box { val = v } -> v }
@@ -618,7 +615,7 @@ class NewCoreTest {
     @Test
     fun `a written group of constructors goes where a wider one is asked, never the other way`() {
         val wide = "pub let f = { c: | Red, Pink | } -> 1\n"
-        assertNull(fallback(wide + "pub let u = { c: | Red | } -> f { c = c }"), "a narrower group into a wider parameter")
+        assertNull(internalFailure(wide + "pub let u = { c: | Red | } -> f { c = c }"), "a narrower group into a wider parameter")
         assertNull(refusal(wide + "pub let u = { c: | Red | } -> f { c = c }"))
         val back = refusal("pub let g = { c: | Red | } -> 1\npub let u = { c: | Red, Pink | } -> g { c = c }")
         assertEquals("T0201", back?.code?.toString()?.take(5), "a wider group into a narrower parameter: ${back?.message}")
@@ -629,8 +626,7 @@ class NewCoreTest {
     }
 
     @Test
-    fun `what the current core decides by rules of its own goes back to it by name, not as a rejected program`() {
-        // An operation its ability declares with no `it` has no receiver for an impl to bind: refused, in this core's own words.
+    fun `rules worded where they are found are each refused by name`() {
         val unsaid = """
             ability Hashable for 'a where {
                 digest: {} -> Int
@@ -640,12 +636,11 @@ class NewCoreTest {
                 digest = {it} -> it.x + it.y
             }
         """
-        assertNull(fallback(unsaid))
+        assertNull(internalFailure(unsaid))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(unsaid)?.code)
         assertTrue(refusal(unsaid)!!.message!!.contains("`digest` binds `it`, which the ability does not declare"))
-        // A closed record with more fields than an open-written type names is one that type may be: this core's own now.
         assertNull(
-            fallback(
+            internalFailure(
                 """
                 type Loose = { x: Int, ... }
                 let p: { inner: Loose } = { inner = { x = 1, y = 2 } }
@@ -682,8 +677,7 @@ class NewCoreTest {
             let x = color_value { c = Green }
             """,
         ).last()
-        // Rejected by the new core: worded by it, or — until its wording is the current core's — handed back as a rejected program.
-        assertTrue(last.rejected || last.fallback == "a rejected program (mismatch)", "`Green` is one constructor too many: ${last.fallback}")
+        assertTrue(last.rejected || last.internalFailure == "a rejected program (mismatch)", "`Green` is one constructor too many: ${last.internalFailure}")
     }
 
     @Test
@@ -693,7 +687,7 @@ class NewCoreTest {
             "pub let v = Some { val = Red }\npub let u = {} -> match v is\n  Some { val = Red } -> 1\n  Some { val = Pink } -> 2\n  None -> 3",
         )) {
             val last = outcomes(code).last()
-            assertTrue(last.rejected || last.fallback != null, "the new core does not accept the case for `Pink`: $code")
+            assertTrue(last.rejected || last.internalFailure != null, "inference does not accept the case for `Pink`: $code")
         }
     }
 
@@ -707,7 +701,7 @@ class NewCoreTest {
             let logOnly = {} -> Log.info { msg = "hi" }
         """.trimIndent()
         val pure = outcomes("$effects\npub let main = {} -> perform StatsD in 1 + 2").last()
-        assertNull(pure.fallback, "the module is the new core's")
+        assertNull(pure.internalFailure, "the check does not fail inside the compiler")
         assertTrue(pure.rejected, "a handler over a body that performs nothing is V0510")
         var warnings: List<String> = emptyList()
         val seen = ArrayList<Outcome>()
@@ -715,7 +709,7 @@ class NewCoreTest {
             warnings = TypeChecker().typeCheck(MezzeParser().parseParsedModule("$effects\npub let main = {} -> perform ConsoleLog, StatsD in logOnly {}", "test.mz"), Paths.get("."))
                 .warnings.filter { it.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER }.map { it.message }
         }
-        assertNull(seen.last().fallback, "the module is the new core's")
+        assertNull(seen.last().internalFailure, "the check does not fail inside the compiler")
         assertEquals(1, warnings.size, "one dead handler: $warnings")
         assertTrue(warnings[0].contains("StatsD") && warnings[0].contains("Metric"), warnings[0])
     }
@@ -737,7 +731,7 @@ class NewCoreTest {
             pub let f = {} -> take { u = "just a string" }
             """,
         ).last()
-        assertTrue(last.rejected || last.fallback == "a rejected program (mismatch)", "a Str is not a UserId: ${last.fallback}")
+        assertTrue(last.rejected || last.internalFailure == "a rejected program (mismatch)", "a Str is not a UserId: ${last.internalFailure}")
     }
 
     @Test
@@ -796,8 +790,7 @@ class NewCoreTest {
             }
             """,
         )
-        // Refused by both, nothing is handed over: an outcome is only seen when the new core lets it through.
-        assertTrue(seen.last().error != null, "both cores refuse it")
+        assertTrue(seen.last().error != null, "it is refused")
     }
 
     @Test
@@ -924,7 +917,7 @@ class NewCoreTest {
         assertTrue(alone.first, "a record wider than the pattern is taken")
         assertEquals(alone, other, "an unrelated declaration changes neither the verdict nor the type")
         assertTrue(alone.second!!.contains("..."), "the parameter's record is written open: ${alone.second}")
-        assertNull(outcomes(lib).last().fallback, "inference handles the module")
+        assertNull(outcomes(lib).last().internalFailure, "the check does not fail inside the compiler")
     }
 
     @Test
@@ -944,7 +937,7 @@ class NewCoreTest {
         assertTrue(outcomes(code).last().error != null)
     }
 
-    /** [name]'s type as the new core gives it, printed; the module must not fall back. */
+    /** [name]'s type as inference gives it, printed; the module must not fall back. */
     private fun printed(code: String, name: String): String {
         var type: String? = null
         val seen = ArrayList<Outcome>()
@@ -952,7 +945,7 @@ class NewCoreTest {
             type = TypeChecker().typeCheck(MezzeParser().parseParsedModule(code.trimIndent(), "test.mz"), Paths.get("."))
                 .getVariableType(name)?.let { com.mezze.language.ast.prettyPrintType(it) }
         }
-        assertNull(seen.last().fallback, "the new core handles the module")
+        assertNull(seen.last().internalFailure, "the check does not fail inside the compiler")
         return type ?: "<none>"
     }
 
@@ -962,14 +955,13 @@ class NewCoreTest {
             let { a, b } = { a = 1, b = "x" }
             let main = {} -> { n = a + 1, s = b }
         """
-        // The current core's tree gives the record the type of the first name bound and each name a placeholder: the two trees are not compared.
         assertEquals("{} -> { n: Int, s: Str }", printed(code, "main"))
         assertEquals("Int", printed(code, "a"))
     }
 
     @Test
     fun `several expressions at a module's top level`() {
-        assertNull(fallback("let f = {} -> 1\nf {}\nf {} + 1"))
+        assertNull(internalFailure("let f = {} -> 1\nf {}\nf {} + 1"))
     }
 
     @Test
@@ -1058,15 +1050,15 @@ class NewCoreTest {
             type Step = { run: { n: Int } -> Int <...> }
             let steps: {} -> [Step] = {} -> [{ run = { n } -> n + 1 }]
         """
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
     }
 
     @Test
     fun `an ability a body asks of a variable its annotation writes, and the annotation does not, is the program's fault`() {
         val code = "let same: { a: 't, b: 't } -> Bool = { a, b } -> a == b"
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, refusal(code)?.code)
-        // A list of them compared is taken, as the current core takes it.
-        assertNull(fallback("let same: { a: 't } -> Bool = { a } -> [a] == [a]"))
+        // A list of them compared is taken.
+        assertNull(internalFailure("let same: { a: 't } -> Bool = { a } -> [a] == [a]"))
     }
 
     @Test
@@ -1192,7 +1184,6 @@ class NewCoreTest {
               let qs = params.query_string {}
               { url = qs }
         """.trimIndent()
-        // The generated Encode's identity is the current core's own (a codec impl's hash differs for `{ page = 2 }.query_string {}` too): the types are compared.
         val forwarded = lib + "\nlet wq2 = { r, p } -> wq { req = r, params = p }\nlet main = wq2 { r = { url = \"x\" }, p = { page = 2 } }\n"
         assertEquals("{ r: Req, p: 'a } with ToQuery 'a -> Req", printed(forwarded, "wq2"))
         assertEquals("Req", printed(forwarded, "main"))
@@ -1202,7 +1193,6 @@ class NewCoreTest {
 
     @Test
     fun `an inherent operation asks each caller for a constraint of several arguments its body needs`() {
-        // The current core's tree of `decoded` itself has a constraint over a variable of its own: the types are compared.
         assertEquals("Option P", printed(
         """
         use std::codec::json::{ FromJson }
@@ -1298,7 +1288,7 @@ class NewCoreTest {
         """
         val seen = outcomes(code)
         val own = seen.last()
-        assertNull(own.fallback, "inference handles the module")
+        assertNull(own.internalFailure, "the check does not fail inside the compiler")
         assertNull(own.error, "and accepts it: ${own.error?.message}")
     }
 
@@ -1306,7 +1296,7 @@ class NewCoreTest {
     fun `a use over types nothing ever says anything of asks no value for them`() {
         same("let add = {x, y} -> x + y\nadd\n")
         // Which variable the never-run `l + r` answers with is each core's own: the outcome is compared.
-        assertNull(fallback(
+        assertNull(internalFailure(
             """
             use std::effects::parallel::{ LoomParallel, Parallel, reduce }
             perform LoomParallel in do
@@ -1412,7 +1402,7 @@ class NewCoreTest {
     @Test
     fun `a method only one impl could be for, on a receiver nothing determines, is refused`() {
         val code = "use std::collections::seq::{ map }\nlet mapper = { ys } -> ys.map { f = { x } -> x }\n"
-        assertNull(fallback(code), "the new core decides the module")
+        assertNull(internalFailure(code), "the check does not fail inside the compiler")
         val e = refusal(code)
         assertEquals("T0206_METHOD_NOT_FOUND", e?.code?.name)
         assertEquals("Cannot resolve inherent method 'map': the receiver's type could not be determined. " +
@@ -1421,7 +1411,6 @@ class NewCoreTest {
 
     @Test
     fun `an inherent method on a function is refused`() {
-        // The current core accepts `x0.to_str {}` and types it as a free variable: a function has no `to_str`.
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")
         assertEquals("T0201_TYPE_MISMATCH", e?.code?.name)
         assertTrue(e!!.message!!.startsWith("No inherent method 'to_str' for type '{ p: 'a, q: 'b } -> 'a'"), e.message)
@@ -1429,10 +1418,10 @@ class NewCoreTest {
 
 
     @Test
-    fun `an operator on a function is refused in the current core's words`() {
+    fun `an operator on a function is refused`() {
         val code = "let x0 = { p, q } -> True\nlet x1 = x0 + x0\n"
         val seen = outcomes(code).last()
-        assertNull(seen.fallback, "the new core decides the module")
+        assertNull(seen.internalFailure, "the check does not fail inside the compiler")
         assertTrue(seen.rejected, "and words its rejection")
         assertEquals("Cannot use '+' with a function. Functions cannot implement NumAdd.", refusal(code)?.message)
     }
@@ -1462,7 +1451,7 @@ class NewCoreTest {
 
 
     @Test
-    fun `a closed annotated row that is not what the body performs is refused in the current core's words`() {
+    fun `a closed annotated row that is not what the body performs is refused`() {
         val log = "effect Log where { log : {msg: Str} -> {} <Log> }\n"
         val cases = listOf(
             log + "let f: {} -> Str = {} -> do\n  Log.log { msg = \"x\" }\n  \"done\"\n" to
@@ -1477,7 +1466,7 @@ class NewCoreTest {
         )
         for ((code, message) in cases) {
             val seen = outcomes(code).last()
-            assertNull(seen.fallback, code)
+            assertNull(seen.internalFailure, code)
             assertTrue(seen.rejected, code)
             assertEquals(message, refusal(code)?.message)
         }
@@ -1485,7 +1474,7 @@ class NewCoreTest {
 
 
     @Test
-    fun `a field read off a value that is no record is refused in the current core's words`() {
+    fun `a field read off a value that is no record is refused`() {
         val cases = listOf(
             "let g = { p: Int } -> p\nlet f = {} -> g.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNonRecordMessage("n",
                 com.mezze.language.ast.MezzeType.FunctionType(com.mezze.language.ast.MezzeType.RecordType(mapOf("p" to com.mezze.language.ast.MezzeType.IntType)), com.mezze.language.ast.MezzeType.IntType)),
@@ -1494,7 +1483,7 @@ class NewCoreTest {
         )
         for ((code, message) in cases) {
             val seen = outcomes(code).last()
-            assertNull(seen.fallback, code)
+            assertNull(seen.internalFailure, code)
             val e = refusal(code)
             assertEquals("T0205_FIELD_NOT_FOUND", e?.code?.name, code)
             assertEquals(message, e?.message, code)
@@ -1542,7 +1531,7 @@ class NewCoreTest {
               Log.log { msg = "x" }
               1
         """
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         assertTrue(refusal(code)!!.message!!.startsWith("Type annotation for 'f' is missing `*`"), refusal(code)?.message)
     }
 
@@ -1554,7 +1543,7 @@ class NewCoreTest {
             impl Log for BasicLogger where { info = {msg} -> cont.resume { val = {} } }
             let x = {} -> BasicLogger.info { msg = "a" }
         """
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         val e = refusal(code)!!
         assertEquals("T0209_ABILITY_AS_VALUE", e.code.name)
         assertEquals("'BasicLogger' is a performer, not a value: its operations cannot be called. An effect's operation is performed " +
@@ -1572,7 +1561,7 @@ class NewCoreTest {
         assertEquals("| Point { x: Int } |", printed(point + "let p = Point { x = 1 }\n", "p"))
         // The alias's methods are for the record shape, not for the tag.
         val tagged = point + "let p = Point { x = 1, y = 2 }\nlet s = {} -> p.sum {}\n"
-        assertNull(fallback(tagged))
+        assertNull(internalFailure(tagged))
         val e = refusal(tagged)!!
         assertTrue(e.message!!.startsWith("'sum' is a method of `impl Point`, for the record type `Point`, and this value is the variant"), e.message)
         assertEquals(listOf("match on the tag to reach the record: `match x is Point { x, y } -> …`", "or build the record without the tag: `{ x = …, y = … }`"), e.hints)
@@ -1586,7 +1575,7 @@ class NewCoreTest {
             "let q = Foo { x = 1 }\nlet s = {} -> q.x\n" to "Foo",
             "type W = | W { v: Int } |\nlet s = { w: W } -> w.v\n" to "W",
         )) {
-            assertNull(fallback(code), code)
+            assertNull(internalFailure(code), code)
             val e = refusal(code)!!
             assertEquals("T0205_FIELD_NOT_FOUND", e.code.name, code)
             assertTrue(e.message!!.contains("`match x is $tag {"), e.message)
@@ -1640,7 +1629,6 @@ class NewCoreTest {
     /**
      * One `<...>` shared by a callback argument and callbacks inside another argument: a pure callback fits beside ones
      * that perform an effect, and the call performs it (`otherwise { routes = route { … }, fallback = not_found }`).
-     * The current core takes the call and drops the effect: `app: { req: Int } -> Int`.
      */
     @Test
     fun `a pure callback beside callbacks inside another argument that share its row`() {
@@ -1668,7 +1656,7 @@ class NewCoreTest {
             "let r = {} -> perform Ticker in perform ExceptionToResult in Ok { val = throw { error = \"x\" } }\n",
             "let r = {} -> perform Ticker in do\n  let o = perform ExceptionToResult in Ok { val = throw { error = \"x\" } }\n  o\n",
         )) {
-            assertNull(fallback(head + body), body)
+            assertNull(internalFailure(head + body), body)
             assertEquals("V0510_HANDLER_UNNECESSARY", refusal(head + body)?.code?.name, body)
         }
     }
@@ -1682,7 +1670,7 @@ class NewCoreTest {
             out = m.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().firstOrNull { it.name == name }
                 ?.let { com.mezze.language.typechecker.compiler.ConstrainedValues.shown(it, m) }
         }
-        assertNull(seen.last().fallback, "the new core handles the module")
+        assertNull(seen.last().internalFailure, "the check does not fail inside the compiler")
         return out ?: "<none>"
     }
 
@@ -1710,7 +1698,7 @@ class NewCoreTest {
     @Test
     fun `a module expression whose value nothing settles is refused`() {
         for (code in listOf(convert + "let test = 42.convert {}\ntest\n", convert + "42.convert {}\n")) {
-            assertNull(fallback(code), code)
+            assertNull(internalFailure(code), code)
             val e = refusal(code)!!
             assertEquals("T0215_AMBIGUOUS_ABILITY_TYPE", e.code.name)
             assertTrue(e.message!!.contains("'Convert' is needed at") && e.message!!.contains("nothing here determines that type"), e.message)
@@ -1773,8 +1761,8 @@ class NewCoreTest {
         assertNotNull(refusal(use + "let will_fail: {} -> Int <Exception having 'error = Int> = {} -> Exception.throw {error = \"failed\"}\n"))
     }
 
-    /** [libs] beside `app`, checked by the new core alone: what checking `app` threw, and why the module was sent back, if it was. */
-    private fun appUnderNew(libs: Map<String, String>, app: String): Pair<Throwable?, String?> {
+    /** [libs] beside `app`, checked: what checking `app` threw, and why the module was sent back, if it was. */
+    private fun appChecked(libs: Map<String, String>, app: String): Pair<Throwable?, String?> {
         val dir = java.nio.file.Files.createTempDirectory("core-app")
         try {
             val src = java.nio.file.Files.createDirectories(dir.resolve("src"))
@@ -1788,7 +1776,7 @@ class NewCoreTest {
             val error = watched(seen) {
                 runCatching { TypeChecker().typeCheck(MezzeParser().parseParsedModule(app.trimIndent(), "app.mz"), dir) }.exceptionOrNull()
             }
-            return error to seen.last().fallback
+            return error to seen.last().internalFailure
         } finally { dir.toFile().deleteRecursively() }
     }
 
@@ -1821,10 +1809,10 @@ class NewCoreTest {
     @Test
     fun `an unimported declared group another module produces joins structurally`() {
         val colors = mapOf("colors" to "pub type Color = | Red, Green, Blue |\npub let calc : { x: Int } -> Color = { x } -> match x is\n  1 -> Red\n  _ -> Blue\n")
-        val (e1, f1) = appUnderNew(colors, "use colors::{ calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\nlet r = ans { num = 0 }\n")
-        assertNull(e1); assertNull(f1, "the new core handles the module")
+        val (e1, f1) = appChecked(colors, "use colors::{ calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\nlet r = ans { num = 0 }\n")
+        assertNull(e1); assertNull(f1, "the check does not fail inside the compiler")
         // With the name imported it is a wall.
-        val (e2, _) = appUnderNew(colors, "use colors::{ Color, calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\n")
+        val (e2, _) = appChecked(colors, "use colors::{ Color, calc }\nlet ans = { num } -> if num == 0 then Pink else calc { x = num }\n")
         assertNotNull(e2)
         val two = mapOf(
             "hx" to "pub type HttpErr = | NotFound, BadRequest |\npub let mk_http : {} -> HttpErr = {} -> NotFound\n",
@@ -1832,11 +1820,11 @@ class NewCoreTest {
             "hy" to "pub type HttpErr2 = | Timeout, BadRequest |\npub let mk_http2 : {} -> HttpErr2 = {} -> BadRequest\n",
             "ay" to "pub type AsyncErr2 = | Timeout, Cancelled |\npub let mk_async2 : {} -> AsyncErr2 = {} -> Cancelled\n",
         )
-        val (e3, f3) = appUnderNew(two, "use hx::{ mk_http }\nuse ax::{ mk_async }\nlet pick = { h } -> if h then mk_http {} else mk_async {}\n" +
+        val (e3, f3) = appChecked(two, "use hx::{ mk_http }\nuse ax::{ mk_async }\nlet pick = { h } -> if h then mk_http {} else mk_async {}\n" +
             "let describe = { v } -> match v is\n  NotFound -> 1\n  BadRequest -> 2\n  Cancelled -> 3\n  TimedOut -> 4\nlet r = describe { v = pick { h = True } }\n")
-        assertNull(e3); assertNull(f3, "the new core handles the module")
+        assertNull(e3); assertNull(f3, "the check does not fail inside the compiler")
         // Two groups sharing a tag do not merge: one name cannot stand for two groups' members.
-        val (e4, _) = appUnderNew(two, "use hy::{ mk_http2 }\nuse ay::{ mk_async2 }\nlet pick = { h } -> if h then mk_http2 {} else mk_async2 {}\n")
+        val (e4, _) = appChecked(two, "use hy::{ mk_http2 }\nuse ay::{ mk_async2 }\nlet pick = { h } -> if h then mk_http2 {} else mk_async2 {}\n")
         assertNotNull(e4)
     }
 
@@ -1846,7 +1834,7 @@ class NewCoreTest {
         val ex = "effect Ex having 'error where {\n  throw: { error: 'error } -> 'a <Ex>\n}\n"
         val bad = ex + "impl Ex for StringHandler having 'error = Str where {\n  throw = { error } -> error\n}\n"
         val out = outcomes(bad).last()
-        assertNull(out.fallback, "the new core handles the module")
+        assertNull(out.internalFailure, "the check does not fail inside the compiler")
         val e = refusal(bad)!!
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, e.code)
         assertTrue(e.message!!.contains("is declared to return 'a, but the body resumes with Str"), e.message)
@@ -1874,20 +1862,20 @@ class NewCoreTest {
             "let t = {} -> __native_instant_now {}\n",
             "ability Sz for 'a where { sz: { it: 'a } -> Int }\nimpl Sz for Int where { sz = { it } -> __native_instant_now {} }\n",
         )) {
-            assertNull(outcomes(code).last().fallback, "the new core handles the module")
+            assertNull(outcomes(code).last().internalFailure, "the check does not fail inside the compiler")
             assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE, refusal(code)!!.code)
         }
     }
 
-    /** A `perform` naming a performer nothing declares, or two performers for one effect, is refused by the new core in the current core's words. */
+    /** A `perform` naming a performer nothing declares, or two performers for one effect, is refused. */
     @Test
     fun `an unknown performer and two handlers for one effect are worded`() {
         val unknown = "effect Log where { log : {msg: Str} -> {} <Log> }\nlet f = {} -> perform Nowhere in Log.log { msg = \"m\" }\n"
-        assertNull(outcomes(unknown).last().fallback)
+        assertNull(outcomes(unknown).last().internalFailure)
         assertTrue(refusal(unknown)!!.message!!.startsWith("Unknown performer 'Nowhere'"))
         val two = "effect Log where { log : {msg: Str} -> {} <Log> }\nimpl Log for A where { log = {msg} -> {} }\nimpl Log for B where { log = {msg} -> {} }\n" +
             "let f = {} -> perform A, B in Log.log { msg = \"m\" }\n"
-        assertNull(outcomes(two).last().fallback)
+        assertNull(outcomes(two).last().internalFailure)
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0507_HANDLER_DUPLICATE, refusal(two)!!.code)
     }
 
@@ -1895,11 +1883,11 @@ class NewCoreTest {
     @Test
     fun `a quote is typed as the code value it builds`() {
         val code = "use std::syntax::{ Expr }\nlet q = {} -> `(1 + 2)\n"
-        assertNull(outcomes(code).last().fallback, "the new core handles the module")
+        assertNull(outcomes(code).last().internalFailure, "the check does not fail inside the compiler")
         assertNotNull(printed(code, "q"))
     }
 
-    /** A callback position written `<*>` asks for a function that performs: a pure one is refused, as by the current core. */
+    /** A callback position written `<*>` asks for a function that performs: a pure one is refused. */
     @Test
     fun `a pure callback is refused where a performing one is asked`() {
         val f = "let f: {g: {} -> Int <*>} -> Int <*> = {g} -> g {}\n"
@@ -1912,7 +1900,7 @@ class NewCoreTest {
     fun `an effect operation's constraint is asked where it is performed`() {
         val use = "use std::comptime::{ Comptime, ComptimeEval }\nuse std::effects::noop::{ noop }\n"
         val ok = use + "let v = {} -> perform ComptimeEval in Comptime.comptime { eval = {} -> do\n  noop {}\n  2 + 2 }\n"
-        assertNull(outcomes(ok).last().fallback, "the new core handles the module")
+        assertNull(outcomes(ok).last().internalFailure, "the check does not fail inside the compiler")
         assertEquals("{} -> Int <*>", printed(ok, "v"))
     }
 
@@ -1921,19 +1909,19 @@ class NewCoreTest {
     fun `a local function does not generalise what an earlier local value holds`() {
         val code = "let outer = {x} -> do\n    let y = x * 2\n    let inner = {z} -> x + y + z\n    inner {z = 5}\n"
         assertEquals("{ x: 'a } with NumMul Int 'a having 'out = 'c, NumAdd 'c 'a having 'out = 'd, NumAdd Int 'd having 'out = 'b -> 'b", printed(code, "outer"))
-        assertNull(fallback(code + "outer {x = 10}\n"))
+        assertNull(internalFailure(code + "outer {x = 10}\n"))
     }
 
     /** A use whose operations all take a value of a type nothing determines has none to take, at the top level or inside a function. */
     @Test
     fun `a use over a type nothing determines that no value of reaches is asked of nothing`() {
         val seq = "use std::collections::seq\n"
-        assertNull(fallback(seq + "let r = seq::map {xs = [], f = {x} -> x * 2}\nseq::size {xs = r}\n"))
+        assertNull(internalFailure(seq + "let r = seq::map {xs = [], f = {x} -> x * 2}\nseq::size {xs = r}\n"))
         assertEquals("{} -> Int", printed(seq + "let main = {} -> seq::size { xs = seq::sort { xs = [] } }\n", "main"))
         // A value of it the program can make is one the use may be asked of: still the module's fault.
         val make = "ability Make for 'a where {\n  make : {} -> 'a,\n  same : {it: 'a, other: 'a} -> Bool\n}\n" +
             "let main = {} -> do\n  let a = Make.make {}\n  a.same { other = a }\n"
-        assertNull(fallback(make))
+        assertNull(internalFailure(make))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(make)?.code)
     }
 
@@ -1943,24 +1931,24 @@ class NewCoreTest {
         val code = "use std::codec::json::{ Json, JsonC, json_default, to_str }\nuse std::codec::core::{ Encode }\n" +
             "let enc: { x: 'a } with Encode JsonC 'a -> Str = { x } ->\n  to_str { json = x.encode { config = json_default } }\n"
         assertEquals("{ x: 'a } with Encode JsonC 'a having 'out = Json -> Str", printed(code, "enc"))
-        assertNull(fallback(code + "let main = {} -> enc { x = { a = 1 } }\nmain {}\n"))
+        assertNull(internalFailure(code + "let main = {} -> enc { x = { a = 1 } }\nmain {}\n"))
     }
 
-    /** A `let` rebinding a name of its own scope, a pattern binding a name twice: this core's to refuse, in the words they have. */
+    /** A `let` rebinding a name of its own scope, a pattern binding a name twice: each refused, in the words it has. */
     @Test
     fun `a rebinding let and a pattern binding a name twice are refused here`() {
         val shadow = "let f = {x: Int} -> do\n  let x = 99\n  x\n"
-        assertNull(fallback(shadow))
+        assertNull(internalFailure(shadow))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0306_SHADOWED_BINDING_IN_SCOPE, refusal(shadow)?.code)
         val again = "let g = {} -> do\n  let y = 5\n  let y = 10\n  y\n"
-        assertNull(fallback(again))
+        assertNull(internalFailure(again))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0306_SHADOWED_BINDING_IN_SCOPE, refusal(again)?.code)
         // Hiding an outer block's name is no rebinding, and the outer name is back once the inner block ends.
         val hide = "let h = {} -> do\n  let y = 5\n  let z = do\n    let w = \"s\"\n    w\n  y + 1\n"
-        assertNull(fallback(hide))
+        assertNull(internalFailure(hide))
         assertNull(refusal(hide))
         val twice = "type T = | A { x: Str, y: Int } |\nlet f = { t: T } ->\n  match t is\n    A { x = n, y = n } -> 1\n"
-        assertNull(fallback(twice))
+        assertNull(internalFailure(twice))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0606_NON_LINEAR_PATTERN, refusal(twice)?.code)
     }
 
@@ -1968,10 +1956,10 @@ class NewCoreTest {
     @Test
     fun `a lambda writing its return type and constraints is typed here`() {
         val ok = "ability Encoder for 'a where {\n    encode : {} -> Str\n}\n\n{ val: 'a } with Encoder 'a -> Str = {val} -> \"test\"\n"
-        assertNull(fallback(ok))
+        assertNull(internalFailure(ok))
         assertNull(refusal(ok))
         val bad = "ability Encoder for 'a where {\n    encode : {} -> Str\n}\n\n{ val: 'a } with Encoder 'a -> Str = {val} -> 1\n"
-        assertNull(fallback(bad))
+        assertNull(internalFailure(bad))
         assertNotNull(refusal(bad))
     }
 
@@ -1980,15 +1968,15 @@ class NewCoreTest {
     fun `a callback against an open callback type is judged here`() {
         val apply1 = "let apply1: { f: { a: Int, ... } -> Int } -> Int = { f } -> f { a = 1 }\n"
         val more = apply1 + "let g = {} -> apply1 { f = { a, ... } -> a }\n"
-        assertNull(fallback(more))
+        assertNull(internalFailure(more))
         assertNull(refusal(more))
         for (f in listOf("{ a, b } -> a + b", "{ a } -> a")) {
             val code = apply1 + "let g = {} -> apply1 { f = $f }\n"
-            assertNull(fallback(code), f)
+            assertNull(internalFailure(code), f)
             assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH, refusal(code)?.code, f)
         }
         val own = "let my_func: { x: Int, ... } -> Int = { x, w } -> x + w\n"
-        assertNull(fallback(own))
+        assertNull(internalFailure(own))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0211_CALLBACK_PARAM_NAMES_MISMATCH, refusal(own)?.code)
     }
 
@@ -1996,15 +1984,15 @@ class NewCoreTest {
     @Test
     fun `a local annotated function is generalised over the variables its annotation writes`() {
         val twice = "let outer = {} -> do\n  let id: { x: 'a } -> 'a = { x } -> x\n  let a = id { x = 1 }\n  let b = id { x = \"s\" }\n  a\n"
-        assertNull(fallback(twice))
+        assertNull(internalFailure(twice))
         assertEquals("{} -> Int", printed(twice, "outer"))
         // One the enclosing annotation wrote first is the enclosing function's, and stays one type.
         val shared = "let outer: { y: 'a } -> 'a = { y } -> do\n  let id: { x: 'a } -> 'a = { x } -> x\n  id { x = y }\n"
-        assertNull(fallback(shared))
+        assertNull(internalFailure(shared))
         // What its annotation asks of its variable is given to its body, and asked of each use.
         val asked = "use std::abilities::default::{ Default }\nlet go: {} with Default 'b -> 'b = {} -> do\n" +
             "  let d: {} with Default 'a -> 'a = {} -> Default.default {}\n  d {}\n"
-        assertNull(fallback(asked))
+        assertNull(internalFailure(asked))
         assertEquals("{} with Default 'a -> 'a", printed(asked, "go"))
     }
 
@@ -2013,19 +2001,19 @@ class NewCoreTest {
     fun `an ability use at a type no caller can choose is refused here`() {
         val into = "ability Into2 'b for 'a where {\n  conv2: {it: 'a} -> 'b\n}\nimpl Into2 Str for Int where {\n  conv2 = { it } -> \"x\"\n}\n" +
             "impl Into2 Bool for Int where {\n  conv2 = { it } -> True\n}\nlet f = {} -> do\n  let s = 5.conv2 {}\n  0\nf {}\n"
-        assertNull(fallback(into))
+        assertNull(internalFailure(into))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(into)?.code)
         assertTrue(refusal(into)!!.message!!.contains("is needed at a type `f` does not mention"))
         val tag = "type Light = | LitRed {}, LitGreen {} |\ntype Dark = | DarkRed {}, DarkGreen {} |\nability Tag for 'a where { tag: { n: Int } -> Int }\n" +
             "impl Tag for Light where { tag = { n } -> n + 1 }\nimpl Tag for Dark where { tag = { n } -> n + 2 }\n"
         for (use in listOf("let use_it: {} -> Int = {} -> Tag.tag { n = 1 }\n", "pub let main = {} -> do\n  let r = Tag.tag { n = 1 }\n  {}\n")) {
-            assertNull(fallback(tag + use), use)
+            assertNull(internalFailure(tag + use), use)
             assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(tag + use)?.code, use)
         }
         // Returned, the type is the caller's to choose: the constraint stays.
         val kept = "ability Mystery for 'a where {\n  conjure: { n: Int } -> 'a\n}\nimpl Mystery for Int where { conjure = { n } -> n }\n" +
             "let f = {} -> Mystery.conjure { n = 1 }\nlet g: {} -> Int = {} -> f {}\n"
-        assertNull(fallback(kept))
+        assertNull(internalFailure(kept))
         assertNull(refusal(kept))
     }
 
@@ -2034,7 +2022,7 @@ class NewCoreTest {
     fun `a use over an effect's associated type is its function's constraint`() {
         val code = "effect State having 'state where {\n    get: {} -> 'state <State>,\n    put: {value: 'state} -> {} <State>\n}\n" +
             "let increment = {} -> do\n    let current = State.get {}\n    State.put { value = current + 1 }\n"
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         assertEquals("{} with NumAdd Int 'a having 'out = 'a -> {} <State having 'state = 'a>", printed(code, "increment"))
     }
 
@@ -2044,10 +2032,10 @@ class NewCoreTest {
         val wrap = "type Wrap 'a = { inner: 'a }\nability Desc for 'a where { desc: { it: 'a } -> Str }\nimpl Desc for Int where { desc = { it } -> \"int\" }\n" +
             "impl Desc for Wrap 'a where { desc = { it } -> it.inner.desc {} }\n"
         val ok = wrap + "let render: {} -> Str = {} -> do\n  let w: Wrap (Wrap Int) = { inner = { inner = 3 } }\n  w.desc {}\n"
-        assertNull(fallback(ok))
+        assertNull(internalFailure(ok))
         assertNull(refusal(ok))
         val bad = wrap + "let render: {} -> Str = {} -> do\n  let w: Wrap (Wrap Str) = { inner = { inner = \"s\" } }\n  w.desc {}\n"
-        assertNull(fallback(bad))
+        assertNull(internalFailure(bad))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED, refusal(bad)?.code)
     }
 
@@ -2056,7 +2044,7 @@ class NewCoreTest {
     fun `a performer's scheduler hooks are typed here`() {
         val head = "effect Tick where { tick: {} -> Int <Tick>, }\nimpl Tick for Fair where {\n  initialize_scope = {} -> {},\n  finalize_scope = {} -> {},\n"
         val wrong = head + "  drive = 5,\n  tick = {} -> 1,\n}\n"
-        assertNull(fallback(wrong))
+        assertNull(internalFailure(wrong))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
     }
 
@@ -2064,13 +2052,13 @@ class NewCoreTest {
     @Test
     fun `a use over a record still being found or a site's variable stays open`() {
         val grows = "let g = { n } -> n + 1 + n.foo\n"
-        assertNull(fallback(grows))
+        assertNull(internalFailure(grows))
         assertNull(refusal(grows))
         val called = grows + "g { n = { foo = 2 } }\n"
-        assertNull(fallback(called))
+        assertNull(internalFailure(called))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED, refusal(called)?.code)
         val site = "effect Chk where { chk: { v: 'a } -> Bool <Chk>, }\nimpl Chk for C where {\n  initialize_scope = {} -> {},\n  finalize_scope = {} -> {},\n  chk = { v } -> v == v,\n}\n"
-        assertNull(fallback(site))
+        assertNull(internalFailure(site))
         assertNull(refusal(site))
     }
 
@@ -2078,7 +2066,7 @@ class NewCoreTest {
     @Test
     fun `a method called on a newtype's value is refused here`() {
         val code = "newtype UserId = Int\nUserId.(1).zzz {}\n"
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, refusal(code)?.code)
     }
 
@@ -2087,19 +2075,19 @@ class NewCoreTest {
     fun `a closed record meets a type written open by having the fields it names`() {
         val person = "type Person = { name: Str, age: Int, ... }\n"
         val more = person + "let greet: { person: Person } -> Str = { person } -> person.name\nlet result = greet { person = { name = \"Diana\", age = 28, city = \"LA\" } }\n"
-        assertNull(fallback(more))
+        assertNull(internalFailure(more))
         assertNull(refusal(more))
         val made = person + "let makePerson: { name: Str, age: Int, city: Str } -> Person =\n    { name, age, city } -> { name = name, age = age, city = city }\n"
-        assertNull(fallback(made))
+        assertNull(internalFailure(made))
         assertNull(refusal(made))
         val joined = person + "let pick = { c: Bool, a: Person } -> if c then a else { name = \"x\", age = 1, zip = 2 }\n"
-        assertNull(fallback(joined))
+        assertNull(internalFailure(joined))
         assertEquals("{ c: Bool, a: Person } -> Person", printed(joined, "pick"))
         val fewer = person + "let greet: { person: Person } -> Str = { person } -> person.name\nlet result = greet { person = { name = \"Diana\" } }\n"
-        assertNull(fallback(fewer))
+        assertNull(internalFailure(fewer))
         assertNotNull(refusal(fewer))
         val asked = person + "let f = { p: { name: Str, age: Int, city: Str } } -> p.name\nlet g = { q: Person } -> f { p = q }\n"
-        assertNull(fallback(asked))
+        assertNull(internalFailure(asked))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(asked)?.code)
     }
 
@@ -2107,10 +2095,10 @@ class NewCoreTest {
     @Test
     fun `an open-written record has the fields it lists`() {
         val read = "type OpenPoint = {x: Int, y: Int, ...}\nlet p: OpenPoint = {x = 10, y = 20}\nlet result = p.z\n"
-        assertNull(fallback(read))
+        assertNull(internalFailure(read))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING, refusal(read)?.code)
         val spread = "type Loose = { x: Int, ... }\npub let bump2 = { r: Loose } -> { ...r, x = r.x + 1 }\n"
-        assertNull(fallback(spread))
+        assertNull(internalFailure(spread))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal(spread)?.code)
     }
 
@@ -2119,19 +2107,19 @@ class NewCoreTest {
     fun `hook signatures, a stray placeholder, an unknown constraint and an undetermined decode are judged here`() {
         val db = "effect DB where {\n    query: { sql: Str } -> Str <DB>\n}\nimpl DB for PostgresDB where {\n"
         val wrong = db + "    initialize_scope: {} -> Int = {} -> 42,\n    finalize_scope = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
-        assertNull(fallback(wrong))
+        assertNull(internalFailure(wrong))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
         val right = db + "    initialize_scope: {} -> { n: Int } = {} -> { n = 42 },\n    finalize_scope: {} -> {} = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
-        assertNull(fallback(right))
+        assertNull(internalFailure(right))
         assertNull(refusal(right))
         val at = "let r = @\nr\n"
-        assertNull(fallback(at))
+        assertNull(internalFailure(at))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0402_PIPE_PLACEHOLDER_MISUSE, refusal(at)?.code)
         val unknown = "let x : {m: 'a} with TotallyMadeUpAbility 'a -> Int = {m} -> 0\n"
-        assertNull(fallback(unknown))
+        assertNull(internalFailure(unknown))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED, refusal(unknown)?.code)
         val decode = "use std::codec::query::{ FromQuery }\nlet f = {} -> do\n  let q = \"a=1\".from_query {}\n  0\nf {}\n"
-        assertNull(fallback(decode))
+        assertNull(internalFailure(decode))
         assertTrue(refusal(decode)!!.message!!.contains("'FromQuery' is needed at a type `f` does not mention"))
     }
 
@@ -2140,7 +2128,7 @@ class NewCoreTest {
     fun `an ability that shares a standard one's name has its own impls`() {
         val code = "ability Same for 'a where {\n    same: {it: 'a, r: 'a} -> Bool\n}\nability Ord for 'a where {\n    compare: {it: 'a, r: 'a} with Same 'a -> Int\n}\n" +
             "impl Same for Int where { same = {it, r} -> it == r }\nimpl Ord for Int where { compare = {r} -> 0 }\nlet compareInts = {} -> 1.compare {r = 2}\n"
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         assertEquals("{} -> Int", printed(code, "compareInts"))
     }
 
@@ -2149,13 +2137,13 @@ class NewCoreTest {
     fun `a generic alias with its variable inside a field is adopted, and an unrecorded performer's params are typed`() {
         val alias = "type Container 'a = { items: ['a] }\nlet bare_all = { xs: Container 'a, p: { x: 'a } -> Bool } ->\n  True\n" +
             "impl Container 'a where {\n  all = { it, p } -> bare_all { xs = it, p = p }\n}\nlet c: Container Int = { items = [1, 2, 3] }\n"
-        assertNull(fallback(alias + "let good = c.all { p = { x } -> True }\n"))
+        assertNull(internalFailure(alias + "let good = c.all { p = { x } -> True }\n"))
         assertNull(refusal(alias + "let good = c.all { p = { x } -> True }\n"))
-        assertNull(fallback(alias + "let bad = c.all { p = 5 }\n"))
+        assertNull(internalFailure(alias + "let bad = c.all { p = 5 }\n"))
         assertNotNull(refusal(alias + "let bad = c.all { p = 5 }\n"))
         // A performer that declares no fields takes none: what it is handed is named and refused.
         val handled = "effect E where { op: {} -> Int <E> }\nimpl E for H where { op = {} -> 1 }\nlet handled = {} -> perform H { tag = 0 } in E.op {}\n"
-        assertNull(fallback(handled))
+        assertNull(internalFailure(handled))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(handled)?.code)
         assertTrue(refusal(handled)!!.message!!.contains("declares no parameters, but this `perform` passes `tag`"))
         assertNull(refusal(handled.replace("perform H { tag = 0 } in", "perform H in")))
@@ -2167,12 +2155,12 @@ class NewCoreTest {
         val impls = "ability Make 'b for 'a where { make: { it: 'a } -> 'b }\ntype Src = { n: Int }\n" +
             "impl Make Int for Src where {\n  make: { it: Src } -> Int = { it } -> 111\n}\nimpl Make Str for Src where {\n  make: { it: Src } -> Str = { it } -> \"222\"\n}\n"
         val unpinned = impls + "pub let unpinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v = s.make {}\n  7\n"
-        assertNull(fallback(unpinned))
+        assertNull(internalFailure(unpinned))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(unpinned)?.code)
         assertTrue(refusal(unpinned)!!.message!!.contains("'Make' is needed at a type `unpinned` does not mention"))
         // Said by a use, it is settled.
         val pinned = impls + "pub let pinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v: Int = s.make {}\n  v\n"
-        assertNull(fallback(pinned))
+        assertNull(internalFailure(pinned))
         assertNull(refusal(pinned))
     }
 
@@ -2181,7 +2169,7 @@ class NewCoreTest {
     fun `an unknown method on a primitive is refused inside an impl operation`() {
         val code = "ability Girth for 'a where {\n  girth: {it: 'a} -> Int\n}\nnewtype Key = Str\nimpl Girth for Key where {\n" +
             "  girth: {it: Key} -> Int = {it} ->\n    match it is\n      Key.(s) -> s.length {}\n}\n"
-        assertNull(fallback(code))
+        assertNull(internalFailure(code))
         val e = refusal(code)
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, e?.code)
     }
@@ -2192,11 +2180,11 @@ class NewCoreTest {
         val head = "ability Into for 'x where { conv: { it: 'x } -> Str }\ntype Resp = { status: Int, url: Str, chunks: Option Str }\n" +
             "impl Into for Resp where { conv = { it } -> \"resp\" }\nimpl Into for Str where { conv = { it } -> \"str\" }\n"
         val one = head + "{ status = 203, url = \"\", chunks = None }.conv {}\n"
-        assertNull(fallback(one))
+        assertNull(internalFailure(one))
         assertNull(refusal(one))
         val two = head + "type Other = { status: Int, url: Str, chunks: Option Int }\nimpl Into for Other where { conv = { it } -> \"other\" }\n" +
             "{ status = 203, url = \"\", chunks = None }.conv {}\n"
-        assertTrue(fallback(two) != null || refusal(two) != null, "nothing chooses between two impls the value could be for")
+        assertTrue(internalFailure(two) != null || refusal(two) != null, "nothing chooses between two impls the value could be for")
     }
 
     /** A scope hook's written result is what its body gives, in full. */
@@ -2204,7 +2192,7 @@ class NewCoreTest {
     fun `a hook's written result is checked in full`() {
         val db = "effect DB where {\n    query: { sql: Str } -> Str <DB>\n}\nimpl DB for PostgresDB where {\n"
         val wrong = db + "    initialize_scope: {} -> { n: Str } = {} -> { n = 42 },\n    finalize_scope: {} -> {} = {} -> {},\n    query = { sql } -> \"result\"\n}\n"
-        assertNull(fallback(wrong))
+        assertNull(internalFailure(wrong))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
     }
 }

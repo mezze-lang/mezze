@@ -152,15 +152,15 @@ class MethodOnExtractedReceiverTest {
     // a pattern, and whether the call is the module's expression or under a `let`. `to_dbg` is
     // the ability (`Inspect`, derived for every type): that one abstracts.
 
-    private fun underNew(src: String): String? = run { err(src) }
+    private fun refusal(src: String): String? = run { err(src) }
 
     @Test fun `an Int is refused for a to_str receiver that is a parameter or a field of one`() {
-        assertNotNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "an Int is not a record with a to_str field")
-        assertNotNull(underNew("""
+        assertNotNull(refusal("let x = { y } -> y.to_str {}\nlet r = x { y = 5 }"), "an Int is not a record with a to_str field")
+        assertNotNull(refusal("""
             let x = { r } -> r.n.to_str {}
             let ok = x { r = { n = 400 } }
         """), "the same through a field")
-        assertNull(underNew("let x = { y } -> y.to_str {}\nlet r = x { y = { to_str = {} -> \"rec\" } }"), "a record with the field is what was asked for")
+        assertNull(refusal("let x = { y } -> y.to_str {}\nlet r = x { y = { to_str = {} -> \"rec\" } }"), "a record with the field is what was asked for")
     }
 
     @Test fun `an Int payload is refused for a pattern-bound to_str receiver, under let and as the module's expression`() {
@@ -169,9 +169,9 @@ class MethodOnExtractedReceiverTest {
               Grams { n } -> n.to_str {}
               other -> "u"
         """.trimIndent()
-        assertNotNull(underNew(show + "\nlet ok = show { qty = Grams { n = 400 } }"), "under a let")
-        assertNotNull(underNew(show + "\nshow { qty = Grams { n = 400 } }"), "as the module's expression: the same rule")
-        assertNotNull(underNew("""
+        assertNotNull(refusal(show + "\nlet ok = show { qty = Grams { n = 400 } }"), "under a let")
+        assertNotNull(refusal(show + "\nshow { qty = Grams { n = 400 } }"), "as the module's expression: the same rule")
+        assertNotNull(refusal("""
             let x = { r } -> do
               let { n } = r
               n.to_str {}
@@ -180,12 +180,12 @@ class MethodOnExtractedReceiverTest {
     }
 
     @Test fun `any other inherent method is a field of the receiver too`() {
-        assertNotNull(underNew("let x = { y } -> y.to_upper {}\nlet r = x { y = 5 }"), "Int is no record with to_upper")
-        assertNotNull(underNew("let x = { y } -> y.abs {}\nlet r = x { y = 0 - 5 }"), "nor one with abs, though Int has an inherent abs")
+        assertNotNull(refusal("let x = { y } -> y.to_upper {}\nlet r = x { y = 5 }"), "Int is no record with to_upper")
+        assertNotNull(refusal("let x = { y } -> y.abs {}\nlet r = x { y = 0 - 5 }"), "nor one with abs, though Int has an inherent abs")
     }
 
     @Test fun `to_dbg on a receiver nothing determines is the Inspect ability, for every type`() {
-        val t = underNew("let show = { x } -> x.to_dbg {}\nlet a = show { x = 5 }\nlet b = show { x = \"hi\" }\nlet c = show { x = { p = 1 } }")
+        val t = refusal("let show = { x } -> x.to_dbg {}\nlet a = show { x = 5 }\nlet b = show { x = \"hi\" }\nlet c = show { x = { p = 1 } }")
         assertNull(t, "Inspect is derived for every type")
         val ty = run { typeOf("show", "let show = { x } -> x.to_dbg {}") }
         assertTrue(ty!!.contains("Inspect"), "an ordinary ability constraint; got: $ty")

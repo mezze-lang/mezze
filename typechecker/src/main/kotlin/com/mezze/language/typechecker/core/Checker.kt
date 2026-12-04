@@ -23,7 +23,7 @@ import com.mezze.language.typedast.*
 
 /**
  * A top-level `let` while its module is inferred. A `let` that takes a record apart is one [Top] for the record
- * — under [key], named as the old solver files it: by the first name it binds — and one for each name bound.
+ * — under [key], named by the first name it binds — and one for each name bound.
  */
 class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
     /** One of the names a destructuring `let` binds: its type is that field's, once the record is typed. */
@@ -58,7 +58,7 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
      */
     var constraints: List<FunctionAbilityConstraint> = emptyList()
 
-    /** Each variable its annotation writes that an effect's or ability's operation took as its own: the old solver writes the operation's there. */
+    /** Each variable its annotation writes that an effect's or ability's operation took as its own: the tree writes the operation's there. */
     val taken = HashSet<TypeVar>()
     val typed: Boolean get() = ::type.isInitialized
     val drafted: Boolean get() = ::draft.isInitialized
@@ -162,7 +162,7 @@ class Checker(internal val input: CoreInput) {
     /** Per impl and operation: the requirements its body used, which the tree writes on the operation again. */
     internal val usedRequirements = HashMap<Hash, HashMap<String, List<ParsedFnAbilityConstraint>>>()
 
-    /** Each variable an impl writes in what it binds an associated type to: the old solver has a variable of its own, of the same name, for it there. */
+    /** Each variable an impl writes in what it binds an associated type to: the tree has a variable of its own, of the same name, for it there. */
     internal val boundToAssociated = HashSet<TypeVar>()
 
     /** Each impl of this module whose operations' bodies need an ability its signatures do not write. */
@@ -238,7 +238,7 @@ class Checker(internal val input: CoreInput) {
         var written: HashSet<TypeVar>? = null
         for (c in copies) {
             val v = ((c as? MezzeType)?.let { s.prune(it) } as? VarType)?.takeIf { it.variable.id >= 0 } ?: continue
-            // Only through an argument the old solver's generator had the type of: one it had a variable for is solved the other way round.
+            // Only through an argument whose type was known when the call was typed: one that was still a variable then is not counted.
             val seen = written ?: HashSet<TypeVar>().also { set ->
                 written = set
                 if (arg is DRecord) for (en in arg.entries) if (en is DFieldEntry && !en.value.open) com.mezze.language.ast.collectTypeVariables(s.resolve(en.value.ty), set)
@@ -589,7 +589,6 @@ class Checker(internal val input: CoreInput) {
             t.done = true
         }
         // Mutually recursive functions share their constraints: each takes those over the variables its own type mentions,
-        // and one over none of theirs is the old solver's to say.
         if (members.size > 1) {
             // One that reaches none of their types, or a receiver-less operation at a type none of them settles, has no caller to choose its impl.
             val mine = abilities.open.filter { o -> o.asked || (o.args + o.assoc.values).any { s.mentionsGeneric(it) } }
@@ -633,8 +632,7 @@ class Checker(internal val input: CoreInput) {
 
     /**
      * The binding's type once its value is typed: the value's own. A function
-     * that calls itself and performs nothing carries the empty row, as the
-     * current core writes it.
+     * that calls itself and performs nothing carries the empty row.
      */
     private fun settle(self: Self, own: MezzeType): MezzeType {
         s.unify(self.type, own)
@@ -644,7 +642,7 @@ class Checker(internal val input: CoreInput) {
         return if (row == null || (row.effects.isEmpty() && row.rowVar == null)) fn.copy(effects = EffectRow(emptySet())) else own
     }
 
-    /** An annotation whose closed row names an effect the body never performs, all it does perform named: refused in the old solver's words. */
+    /** An annotation whose closed row names an effect the body never performs, all it does perform named: refused. */
     private fun overpromised(at: Loc, name: String, inferred0: MezzeType, annotated: MezzeType, under: Boolean = false) {
         if (diag?.faulted() == true) return
         val inferred = s.resolve(inferred0) as? FunctionType ?: return
@@ -653,7 +651,7 @@ class Checker(internal val input: CoreInput) {
         if (declared?.rowVar != null) return
         val says = declared?.allEffectNames ?: emptySet()
         val has = inferred.effects?.let(s::effects)?.allEffectNames ?: emptySet()
-        // A local annotation is held to what its value performs both ways, as the old solver checks it where the binding is written.
+        // A local annotation is held to what its value performs both ways, where the binding is written.
         // A body that performed effects and handled them itself, under a closed row without `*`, is refused too.
         val hidden = inferred.effects?.let(s::effects)?.performed == true && declared?.performed != true && says.containsAll(has)
         if (!hidden && (says == has || !(says.containsAll(has) || under))) return
@@ -801,7 +799,7 @@ class Checker(internal val input: CoreInput) {
             }
         }
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
-        // when it can, as the old solver keeps it. One reaching none of them is the old solver's to say.
+        // when it can. One reaching none of them has no caller to settle it.
         // In a group of mutually recursive functions it may be another member's: each takes those its own type reaches.
         var reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } || linked(o, mine, fn) }
         if (reached.size < mine.size) {
@@ -817,7 +815,7 @@ class Checker(internal val input: CoreInput) {
         }
         if (group == null && reached.size < mine.size) {
             // A type an operation produces, that neither the function's parameters nor its result mention: the body chooses an
-            // impl by it and no caller can. One only taken has no value ever made to take, which is the old solver's to say.
+            // impl by it and no caller can. One only taken has no value ever made to take: nothing determines that one either.
             // A use an earlier declaration's annotation left open is not this function's.
             if (top != null) for (o in mine) if (o !in reached && o.seq >= groupFrom) {
                 // An operation with no receiver is chosen by the type it is used at alone.
@@ -837,7 +835,8 @@ class Checker(internal val input: CoreInput) {
 
     /**
      * What the bodies of an impl in this module turned out to need of its variables, asked of each use the impl answered,
-     * at that use's types. A use whose types are not all known by now is the old solver's.
+     * at that use's types. Asked while the use's function is still being typed ([last] false), the use's own variables take it;
+     * a use in a function finished before the impl's bodies were typed can no longer be asked, and is refused.
      */
     private fun requireOfNeedy(last: Boolean = false) {
         // Inside an impl's own operation, what a body needs is the operation's to say: asked once the module is typed.
@@ -1008,7 +1007,7 @@ class Checker(internal val input: CoreInput) {
         for (o in abilities.open.toList()) {
             val m = HashSet<Int>()
             for (a in o.args + o.assoc.values) s.metas(a, m)
-            // One this cannot say whose it is stays open, and the module is left to the old solver whole.
+            // One this cannot say whose it is stays open: the module is refused for it, as a use nothing determines.
             if (m.isEmpty()) return
             val exprs = top.entries.filter { (_, d) -> metasOf(d.ty).any { it in m } }
             val holders = tops.values.filter { it.typed && metasOf(it.type).any { v -> v in m } }
@@ -1670,7 +1669,7 @@ class Checker(internal val input: CoreInput) {
         if (t is FunctionType && t.abilityConstraints.isNotEmpty()) {
             val written = (s.prune(scheme) as FunctionType).abilityConstraints
             for ((i, c) in t.abilityConstraints.withIndex()) {
-                // As the old solver: a use of an IMPORTED binding resolves a constraint's
+                // A use of an IMPORTED binding resolves a constraint's
                 // associated types only when the constraint's first argument is a variable
                 // of the scheme, and only those the scheme binds to variables.
                 val w = written[i]
@@ -1688,8 +1687,8 @@ class Checker(internal val input: CoreInput) {
         val exp = expected?.let { s.prune(it) } as? FunctionType
         val expFields = (exp?.paramType?.let { s.prune(it) } as? RecordType)?.let { s.record(it).fields }
         // An open callback type (`{ a: Int, ... } -> R`): the callee passes at least the fields it names, maybe more. A callback
-        // there may name only those, and a callback handed to a call says "maybe more" with `...` — the old solver's rule (T0211).
-        // Only an annotated definition naming no more than its own open annotation guarantees is this core's.
+        // there may name only those, and a callback handed to a call says "maybe more" with `...` (T0211).
+        // An annotated definition says it by its own open annotation.
         exp?.paramType?.let { s.prune(it) as? RecordType }?.let { s.record(it) }?.takeIf { s.userOpen(it.rowVar) }?.let { slot ->
             val names = when (val p = e.params) { is ParsedLambdaParams.Untyped -> p.names; is ParsedLambdaParams.Typed -> p.fields.map { it.name } }
             val extra = names.filter { it !in slot.fields }
@@ -2214,13 +2213,11 @@ class Checker(internal val input: CoreInput) {
         return abilityCall(e, ma, recv, able.single(), env, pin)
     }
 
-    /** A member read off a value known not to be a record: what that means, if anything, is the old solver's rule. */
     /** Whether [t] is no record a member can be read off: the program's fault, reported where [e] reads it. */
     private fun notARecord(t: MezzeType, e: ParsedMemberAccess, called: Boolean = false): Boolean {
         class Reported : RuntimeException(null, null, false, false)
-        // A method no impl declares, called on such a value: what the old solver makes of it is its own.
         fun fault(message: () -> String): Nothing {
-            // The walk that reports faults goes on past this one, as the old solver's solver does.
+            // The walk that reports faults goes on past this one.
             // A method no impl declares, called inside an impl's or a performer's operation: that operation's fault, worded here.
             diag?.let { if (called && !it.inLets) throw com.mezze.language.typechecker.TypeCheckError(message(), e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND) }
             diag?.let { it.fieldOff(message(), e.loc); throw Reported() }
@@ -2580,7 +2577,7 @@ class Checker(internal val input: CoreInput) {
         return DRecord(entries, e.loc, adopted(fields, fields.mapValues { s.resolve(it.value) }))
     }
 
-    /** What stands for a type the old solver's generator does not have yet. */
+    /** What stands for a field's type that was not known when its record literal was typed. */
     private val unseen: MezzeType = VarType(TypeVar("unseen", 0, Int.MIN_VALUE))
 
     private val closedRecordAliases: List<Triple<String, Hash, Map<String, MezzeType>>> by lazy {
@@ -2592,8 +2589,8 @@ class Checker(internal val input: CoreInput) {
 
     /**
      * A record literal's type: [fields], under the one closed record alias in
-     * scope whose shape the literal has — judged, as the old solver judges it,
-     * by what its generator [seen] of the field types.
+     * scope whose shape the literal has — judged by what was known of the
+     * field types where the literal was typed ([seen]).
      */
     private fun adopted(fields: Map<String, MezzeType>, seen: Map<String, MezzeType>): RecordType {
         if (fields.isEmpty()) return RecordType(fields)
@@ -2814,7 +2811,7 @@ class Checker(internal val input: CoreInput) {
         val app = TypeApplication(decl.name, decl.typeParams.map { p -> fresh.getValue(vars.getValue(p)) },
             com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
         val body = s.expand(app) as VariantType
-        // The payload as its annotation converts: the types it names opened once, as the old solver's generator has them.
+        // The payload as its annotation converts: the types it names opened once.
         val data = (decl.definition as? ParsedVariantDef)?.constructors?.firstOrNull { it.name == constructor }?.dataType
         val payload = if (data == null) body.constructors[constructor]
             else s.declared(folded(TypeAnnotationConverter.convertWith(data, config, vars), app.identity, decl.name))

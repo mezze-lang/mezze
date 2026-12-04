@@ -106,8 +106,7 @@ class InvalidConstructorInMatchTest {
     @Test
     fun `test extra constructor in open variant match is refused`() {
         // An open variant's `...` is reached by `_` only: an arm may name only a listed constructor (user decision),
-        // whether the scrutinee's type is annotated or comes from the arms. The current core accepted this
-        // unannotated form; the new core's answer is held here.
+        // whether the scrutinee's type is annotated or comes from the arms.
         val code = """
             type Color = | Red, Blue, Green, ... |
 

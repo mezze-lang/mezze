@@ -667,19 +667,6 @@ object TypeAnnotationConverter {
     }
 
     /**
-     * Substitute type variables in a ParsedTypeAnnotation. Used by the
-     * parametric-alias path in [convert]: given `type Wrap 'a = Seq 'a`
-     * used as `Wrap Int`, we rewrite the aliased annotation `Seq 'a` to
-     * `Seq Int` by substituting `'a → Int`, then recurse into the plain
-     * converter. Keeps the substitution parsed-AST-only so downstream
-     * conversion semantics are unaffected.
-     */
-    private fun substituteTypeVarsInAnnotation(
-        annotation: ParsedTypeAnnotation,
-        subst: Map<String, ParsedTypeAnnotation>
-    ): ParsedTypeAnnotation = annotation.substituteTypeVarNames(subst)
-
-    /**
      * When `type X = <shape>` is inlined at a use site, stamp X's own nominal
      * identity (name + content hash + type-arg vector for parametric aliases)
      * on the resolved variant/record. `ascriptionWall` is CLEARED — the wall

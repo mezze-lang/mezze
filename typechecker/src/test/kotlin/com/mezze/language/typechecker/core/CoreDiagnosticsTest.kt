@@ -22,8 +22,8 @@ class CoreDiagnosticsTest {
         TypeChecker.clearCache()
     }
 
-    /** How a module's check went: [fallback] says why inference could not check it, when it could not. */
-    private class Outcome(val fallback: String?, val rejected: Boolean)
+    /** How a module's check went: [internalFailure] is what the compiler said of itself, where the check failed inside it rather than on the program. */
+    private class Outcome(val internalFailure: String?, val rejected: Boolean)
 
     private class Told(val errors: List<TypeChecker.TypeCheckError>, val outcome: Outcome, val result: TypeChecker.TypeCheckResult)
 
@@ -37,21 +37,21 @@ class CoreDiagnosticsTest {
     private fun shown(e: TypeChecker.TypeCheckError) = "${e.code} @${e.loc?.startLine}:${e.loc?.startCol}-${e.loc?.endLine}:${e.loc?.endCol} ${e.message} ${e.hints} ${e.fixHints}"
 
     /** [code] is rejected, its first diagnostic [first], and inference words it itself. */
-    private fun reportedByNew(code: String, first: String) {
+    private fun reported(code: String, first: String) {
         val told = check(code)
         assertTrue(told.errors.isNotEmpty(), "the program is rejected")
-        assertNull(told.outcome.fallback, "inference checks the module")
+        assertNull(told.outcome.internalFailure, "inference checks the module")
         assertTrue(told.errors.first().let { "${it.code.name.substringBefore('_')}: ${it.message}" }.startsWith(first), "reported as: ${told.errors.first().code} ${told.errors.first().message}")
     }
 
     @Test
-    fun `an element of another type`() = reportedByNew(
+    fun `an element of another type`() = reported(
         """let xs = [1, "two", 3]""",
         "T0201: Seq element at index 1 has type Str but seq expects Int",
     )
 
     @Test
-    fun `a value that is not what its annotation says`() = reportedByNew(
+    fun `a value that is not what its annotation says`() = reported(
         """
         let n: Int = "five"
         """,
@@ -59,7 +59,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a function whose body is not what its annotation returns`() = reportedByNew(
+    fun `a function whose body is not what its annotation returns`() = reported(
         """
         let size: { s: Str } -> Int = { s } -> s
         """,
@@ -67,7 +67,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an argument of the wrong type`() = reportedByNew(
+    fun `an argument of the wrong type`() = reported(
         """
         let add = { x: Int, y: Int } -> x
         let n = add { x = 1, y = "two" }
@@ -76,7 +76,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an argument the function does not take`() = reportedByNew(
+    fun `an argument the function does not take`() = reported(
         """
         let add = { x: Int, y: Int } -> x
         let n = add { x = 1, y = 2, z = 3 }
@@ -85,7 +85,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a name nothing defines, with what it may have been meant as`() = reportedByNew(
+    fun `a name nothing defines, with what it may have been meant as`() = reported(
         """
         let total = 1
         let n = totl
@@ -94,7 +94,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an interpolated value that is not a string`() = reportedByNew(
+    fun `an interpolated value that is not a string`() = reported(
         """
         let n = 5
         let s = "n is ${'$'}(n)"
@@ -103,7 +103,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `branches of different types`() = reportedByNew(
+    fun `branches of different types`() = reported(
         """
         let pick = { b: Bool } -> if b then 1 else "one"
         """,
@@ -111,7 +111,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a local annotation its value does not meet`() = reportedByNew(
+    fun `a local annotation its value does not meet`() = reported(
         """
         let f = {} -> do
           let n: Int = "five"
@@ -121,7 +121,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an operator no impl is for, in a module with another fault`() = reportedByNew(
+    fun `an operator no impl is for, in a module with another fault`() = reported(
         """
         let a: Int = "x"
         let n = 1 + "two"
@@ -130,7 +130,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an operator's result used as another type is reported at the operator`() = reportedByNew(
+    fun `an operator's result used as another type is reported at the operator`() = reported(
         """
         let s: Str = 1 + 2
         """,
@@ -139,13 +139,13 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `a field given twice, a parameter named twice`() {
-        reportedByNew("""let r = { a = 1, a = 2 }""", "T0304: Duplicate field 'a' in record literal.")
+        reported("""let r = { a = 1, a = 2 }""", "T0304: Duplicate field 'a' in record literal.")
         setup()
-        reportedByNew("""let f = { x, x } -> x""", "T0305: Duplicate parameter 'x' in lambda.")
+        reported("""let f = { x, x } -> x""", "T0305: Duplicate parameter 'x' in lambda.")
     }
 
     @Test
-    fun `a record update that adds a field`() = reportedByNew(
+    fun `a record update that adds a field`() = reported(
         """
         let p = { x = 1, y = 2 }
         let q = { ...p, z = 3 }
@@ -154,7 +154,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `alternatives that bind different names`() = reportedByNew(
+    fun `alternatives that bind different names`() = reported(
         """
         type T = | A { n: Int }, B { m: Int } |
         let f = { t: T } -> match t is
@@ -164,7 +164,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a record literal that does not have its annotation's fields`() = reportedByNew(
+    fun `a record literal that does not have its annotation's fields`() = reported(
         """
         type Person = { name: Str, age: Int }
         let p: Person = { name = "a" }
@@ -173,7 +173,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a match that leaves cases out is rejected by the validators, with nothing for the current core to do`() = reportedByNew(
+    fun `a match that leaves cases out is rejected by the validators`() = reported(
         """
         type Color = | Red, Green, Blue |
         let name = { c: Color } -> match c is
@@ -190,7 +190,7 @@ class CoreDiagnosticsTest {
             let c = a
             let d: Str = 5
         """
-        reportedByNew(code, "T0210: Type annotation mismatch for 'a'")
+        reported(code, "T0210: Type annotation mismatch for 'a'")
         setup()
         assertEquals(3, check(code).errors.size, "three declarations are at fault, and `c` — which only uses one of them — is not")
     }
@@ -232,7 +232,7 @@ class CoreDiagnosticsTest {
     }
 
     @Test
-    fun `an impl whose operation fixes the impl's own variable`() = reportedByNew(
+    fun `an impl whose operation fixes the impl's own variable`() = reported(
         """
         type Box 'a = { v: 'a }
         ability Weight for 'a where { weight: { it: 'a } -> Int }
@@ -242,7 +242,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a fault found by looking and a match that leaves cases out are both reported`() = reportedByNew(
+    fun `a fault found by looking and a match that leaves cases out are both reported`() = reported(
         """
         type Color = | Red, Green, Blue |
         let name = { c: Color } -> match c is
@@ -253,7 +253,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `what a block's let was given by an operator is settled there, so a later misuse is reported where it is`() = reportedByNew(
+    fun `what a block's let was given by an operator is settled there, so a later misuse is reported where it is`() = reported(
         """
         let help = { a, b } -> a + b
         let main = {} -> do
@@ -273,22 +273,22 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `an ability asked of a variable a function's own parameters write is added to its type`() =
-        acceptedByNew("""let eq = { a: 'a, b: 'a } -> a == b""")
+        accepted("""let eq = { a: 'a, b: 'a } -> a == b""")
 
     @Test
-    fun `an interpolation takes a Str in a module's own expression too`() = reportedByNew(
+    fun `an interpolation takes a Str in a module's own expression too`() = reported(
         "\"${'$'}(True)\"",
         "T0201: String interpolation requires String type, but expression has type Bool",
     )
 
     /** [code] is accepted. */
-    private fun acceptedByNew(code: String) {
+    private fun accepted(code: String) {
         val told = check(code)
         assertTrue(told.result is TypeChecker.TypeCheckResult.Success, "accepted: ${told.errors.map(::shown)}")
     }
 
     @Test
-    fun `a callback that performs fewer effects than its slot allows fits the slot`() = acceptedByNew(
+    fun `a callback that performs fewer effects than its slot allows fits the slot`() = accepted(
         """
         use std::effects::async::{ Async, LoomAsync, await, map_ok }
         use std::result
@@ -302,7 +302,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a parameter handed to an operation that charges its callback carries the callback's row`() = acceptedByNew(
+    fun `a parameter handed to an operation that charges its callback carries the callback's row`() = accepted(
         """
         use std::effects::async::{ Async, LoomAsync, await as await_result, sleep as async_sleep }
         use std::effects::log::{ println, Console }
@@ -330,7 +330,7 @@ class CoreDiagnosticsTest {
     """.trimIndent()
 
     @Test
-    fun `a callback that performs what neither its slot nor the function's closed row names`() = reportedByNew(
+    fun `a callback that performs what neither its slot nor the function's closed row names`() = reported(
         tickAndNoise + """
 
         let runs: { f: { x: Int } -> Int <Tick, ...> } -> Int <Tick> = { f } -> f { x = 1 }
@@ -340,7 +340,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a callback handed to a function that only hands it on is not held against that function's row`() = acceptedByNew(
+    fun `a callback handed to a function that only hands it on is not held against that function's row`() = accepted(
         """
         use std::effects::async::{ Async, promise_from }
         use std::effects::async::atom::{ Atom, reset }
@@ -356,7 +356,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a newtype built as a variant is`() = reportedByNew(
+    fun `a newtype built as a variant is`() = reported(
         """
         newtype Point = Int
         let p = Point { val = 1 }
@@ -365,7 +365,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a record type constructed as a newtype is`() = reportedByNew(
+    fun `a record type constructed as a newtype is`() = reported(
         """
         type Handler = { x: Int }
         let h = Handler.(1)
@@ -374,7 +374,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a newtype whose constructor its module keeps`() = reportedByNew(
+    fun `a newtype whose constructor its module keeps`() = reported(
         """
         use std::nat::{ Nat }
         let n = Nat.(3)
@@ -390,11 +390,11 @@ class CoreDiagnosticsTest {
             pub let ok: { x: 'a } with Producer 'a having 'out = Str -> 'out = { x } -> x.produce {}
             let got = ok { x = 1 }
         """
-        acceptedByNew(code)
+        accepted(code)
     }
 
     @Test
-    fun `a having value is not refused for want of an impl in scope`() = acceptedByNew(
+    fun `a having value is not refused for want of an impl in scope`() = accepted(
         """
         ability Fmt for 'c having 'out where { fmt: { it: 'c } -> 'out }
         pub let f: { c: 'c } with Fmt 'c having 'out = Str -> Str = { c } -> c.fmt {}
@@ -411,17 +411,17 @@ class CoreDiagnosticsTest {
             let dec: Result Point DecodeError = Point.from_json { it = raw }
         """)
         assertTrue(new.result is TypeChecker.TypeCheckResult.Success, "accepted: ${new.errors.map(::shown)}")
-        assertNull(new.outcome.fallback, "the operation is the method call it stands for")
+        assertNull(new.outcome.internalFailure, "the operation is the method call it stands for")
     }
 
     @Test
-    fun `an operator no impl is for`() = reportedByNew(
+    fun `an operator no impl is for`() = reported(
         """let f = { x: Int } -> x + "a"""",
         "V0402: Cannot use '+' with Str, Int.",
     )
 
     @Test
-    fun `an impl's requirement its argument lacks is reported as the use that chose the impl`() = reportedByNew(
+    fun `an impl's requirement its argument lacks is reported as the use that chose the impl`() = reported(
         """
         type Wrapper = { val: Int }
         ability MyEq for 'a where {
@@ -437,7 +437,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a constraint written with types no impl is for`() = reportedByNew(
+    fun `a constraint written with types no impl is for`() = reported(
         """
         ability Weigh for 'a where { weigh: { it: 'a } -> Int }
         type Src = { n: Int }
@@ -449,7 +449,7 @@ class CoreDiagnosticsTest {
 
     private fun sameVerdict(code: String): Boolean {
         val told = check(code)
-        assertNull(told.outcome.fallback, "inference checks the module")
+        assertNull(told.outcome.internalFailure, "inference checks the module")
         return told.result is TypeChecker.TypeCheckResult.Success
     }
 
@@ -481,7 +481,7 @@ class CoreDiagnosticsTest {
     ))
 
     @Test
-    fun `an impl operation may return a function that performs less than its ability lists`() = acceptedByNew(
+    fun `an impl operation may return a function that performs less than its ability lists`() = accepted(
         """
         effect Log where { log: {msg: Str} -> {} }
         ability Factory for 'a where { create_logger: {it: 'a, prefix: Str} -> ({msg: Str} -> {} <Log>) }
@@ -491,7 +491,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `callbacks in a list's records that share one row each perform what any of them does`() = acceptedByNew(
+    fun `callbacks in a list's records that share one row each perform what any of them does`() = accepted(
         """
         use std::effects::async::{ Async, LoomAsync, await, select }
         use std::result
@@ -505,21 +505,20 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `a module's own match whose arms differ in type is refused, as in a let`() {
-        // Same rules throughout: the new core refuses it as it refuses the same match in a `let`.
-        // The current core still lets it pass there (its top-level solve keeps only some faults).
+        // Same rules throughout: inference refuses it as it refuses the same match in a `let`.
         val new = check("""
             let o = Some { val = 1 }
             match o is
               Some { val = n } -> n
               None -> "none"
         """)
-        assertNull(new.outcome.fallback, "the module does not fall back")
-        assertEquals(true, new.outcome.rejected, "the new core rejected the module itself")
+        assertNull(new.outcome.internalFailure, "the module does not fall back")
+        assertEquals(true, new.outcome.rejected, "the module is rejected")
         assertTrue(new.errors.first().code.name.startsWith("T0201"), "T0201: ${new.errors.map(::shown)}")
     }
 
     @Test
-    fun `an annotation's variable the body makes a type`() = reportedByNew(
+    fun `an annotation's variable the body makes a type`() = reported(
         """
         let f: { x: 'a } -> 'a = { x } -> 42
         f { x = 3 }
@@ -528,7 +527,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `two of an annotation's variables the body makes one`() = reportedByNew(
+    fun `two of an annotation's variables the body makes one`() = reported(
         """
         let f: { a: 'a, b: 'b } -> 'a = { a, b } -> b
         f { a = 1, b = 2 }
@@ -537,7 +536,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an ability impl's operation that returns the wrong type`() = reportedByNew(
+    fun `an ability impl's operation that returns the wrong type`() = reported(
         """
         ability Show for 'a where {
           show: {it: 'a} -> Str
@@ -555,7 +554,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a performer's operation that returns the wrong type`() = reportedByNew(
+    fun `a performer's operation that returns the wrong type`() = reported(
         """
         effect State having 'state where {
             get: {} -> 'state <State>
@@ -569,7 +568,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a performer whose binding is not what the body it handles requires`() = reportedByNew(
+    fun `a performer whose binding is not what the body it handles requires`() = reported(
         """
         effect Store having 'val where { get: {} -> 'val <Store> }
         impl Store for IntStore having 'val = Int where { get = {} -> 1 }
@@ -582,7 +581,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a condition that is not a Bool`() = reportedByNew(
+    fun `a condition that is not a Bool`() = reported(
         """
         let fail5 = {x} -> if "not a bool" then Dog else Cat
         """,
@@ -590,7 +589,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a constructor pattern on a value that is no variant`() = reportedByNew(
+    fun `a constructor pattern on a value that is no variant`() = reported(
         """
         let getValue: {x: Int} -> Int = {x} -> x * 2
 
@@ -603,7 +602,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a newtype's function given an effect its payload does not declare`() = reportedByNew(
+    fun `a newtype's function given an effect its payload does not declare`() = reported(
         """
         use std::int
         effect Tick where { tick: {} -> Int <Tick> }
@@ -617,7 +616,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a field of a record argument whose type is not what the parameter's is`() = reportedByNew(
+    fun `a field of a record argument whose type is not what the parameter's is`() = reported(
         """
         let pick = { a: 'a, b: 'a } -> a
         let n = pick { a = 1, b = "two" }
@@ -626,7 +625,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a name nothing defines in an ability impl's operation`() = reportedByNew(
+    fun `a name nothing defines in an ability impl's operation`() = reported(
         """
         ability Process for 'a where {
           process: {it: 'a} -> Str
@@ -644,7 +643,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a name nothing defines in a performer's operation`() = reportedByNew(
+    fun `a name nothing defines in a performer's operation`() = reported(
         """
         effect Beep where { beep: {} -> Int <Beep> }
         impl Beep for Beeper where { beep = {} -> nonexistent_thing }
@@ -653,7 +652,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an operation called on an ability or effect nothing defines`() = reportedByNew(
+    fun `an operation called on an ability or effect nothing defines`() = reported(
         """
         let x = UnknownEffect.operation {arg = 42}
         """,
@@ -661,7 +660,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `an inherent operation that names a receiver it does not take`() = reportedByNew(
+    fun `an inherent operation that names a receiver it does not take`() = reported(
         """
         type Box = { v: Int }
         impl Box where {
@@ -675,7 +674,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a closed record pattern that leaves fields out`() = reportedByNew(
+    fun `a closed record pattern that leaves fields out`() = reported(
         """
         let record = { x = 1, y = 2, z = 3 }
         let { x, y } = record
@@ -684,7 +683,7 @@ class CoreDiagnosticsTest {
     )
 
     @Test
-    fun `a constructor built with a field its payload does not have`() = reportedByNew(
+    fun `a constructor built with a field its payload does not have`() = reported(
         """
         type Box = | Boxed { a: Int } |
         let x = Boxed { a = 1, b = 2 }
@@ -705,7 +704,7 @@ class CoreDiagnosticsTest {
               b.v
         """
         val new = check(code)
-        assertNull(new.outcome.fallback, "inference checks the module")
+        assertNull(new.outcome.internalFailure, "inference checks the module")
         assertTrue(new.errors.first().message.contains("performs effect <Tick>"), new.errors.first().message)
     }
 }
