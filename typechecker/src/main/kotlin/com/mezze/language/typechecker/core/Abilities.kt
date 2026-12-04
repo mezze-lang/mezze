@@ -379,8 +379,12 @@ class Abilities(
      * an equality of its own — with part of it not known yet. Its equality by structure alone would pass that newtype's by.
      */
     private fun shapeUnsettled(hash: Hash?, type: MezzeType): Boolean =
-        com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && (type is RecordType || type is VariantType) &&
+        shaped(hash) && (type is RecordType || type is VariantType) &&
             (s.mentionsMeta(type) || type.holdsTypeVar()) && declaredLeaf(type, HashSet())
+
+    /** Whether [hash] is an ability generated for a whole shape that holds a newtype: `Eq`, and the `Hash` that agrees with it. */
+    private fun shaped(hash: Hash?): Boolean =
+        com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) || com.mezze.language.typechecker.WellKnownHashConstants.isHash(hash)
 
     private fun attempt(o: Obligation) {
         if (o.resolved) return
@@ -557,15 +561,10 @@ class Abilities(
                 // A shape that holds a newtype, over a variable the program wrote: no impl is generated for a shape not all known,
                 // and its equality by structure would pass the newtype's own by.
                 if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) throw shapeNotWhole(known[0], o.site)
-                // An impl is generated for a record's shape, not for a group of constructors no type declares: compared by
-                // structure, a newtype inside such a group would have its own equality passed by.
-                if (o.args.size == 1 && com.mezze.language.typechecker.WellKnownHashConstants.isEq(o.ability.hash)) tagOverNewtype(known[0])?.let { tag ->
-                    throw com.mezze.language.typechecker.TypeCheckError(
-                        "This compares values of `${com.mezze.language.ast.prettyPrintType(tag)}`, constructors no type declares that hold a newtype with an equality of its own: " +
-                            "no equality is built for an undeclared group of constructors, and comparing it by structure would pass the newtype's equality by.",
-                        o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
-                        hints = listOf("declare the type (`type T = ${com.mezze.language.ast.prettyPrintType(tag)}`) and give the values that type, or match the constructors and compare what they hold"),
-                    )
+                // A group still being built that holds a newtype: its hash is generated for the whole group, as its equality is,
+                // so the use waits for the group to be closed — by structure it would pass the newtype's own hash by.
+                if (!closing && o.args.size == 1 && shaped(o.ability.hash) && building(known[0]) && declaredLeaf(known[0], HashSet())) {
+                    o.unmatched = true; o.waited = true; return
                 }
                 // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
                 if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
@@ -752,8 +751,9 @@ class Abilities(
 
     /** Whether [type] is a record shape holding a newtype, for which equality is an impl generated for the whole of it. */
     private fun wholeShape(hash: Hash?, type: MezzeType): Boolean =
-        com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && type is RecordType &&
-            type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
+        shaped(hash) && ((type is RecordType && type.identity == TypeIdentity.Anonymous && type.rowVar == null) ||
+            (type is VariantType && type.identity == TypeIdentity.Anonymous && type.rowVar == null && type.constructors.isNotEmpty())) &&
+            !type.holdsTypeVar() && declaredLeaf(type, HashSet())
 
     /** Whether [type] has [ability] by its structure alone, with no impl written. */
     private fun derives(ability: String, type: MezzeType, hash: Hash?, seen: MutableSet<Any>): Boolean {
@@ -763,14 +763,6 @@ class Abilities(
         // Equality for a shape that holds a newtype is an impl generated for the whole shape, which takes the whole of it known.
         if (can && wholeShape(hash, type)) throw shapeNotWhole(type, site)
         return can
-    }
-
-    /** The group of constructors no type declares, in [t] outside any declared type, that holds a newtype — or null. */
-    private fun tagOverNewtype(t: MezzeType): MezzeType? = when (t) {
-        is VariantType -> if (t.identity == TypeIdentity.Anonymous && t.constructors.isNotEmpty()) t.takeIf { declaredLeaf(it, HashSet()) } else null
-        is RecordType -> if (t.identity == TypeIdentity.Anonymous) t.fields.values.firstNotNullOfOrNull(::tagOverNewtype) else null
-        is TypeApplication -> t.args.firstNotNullOfOrNull(::tagOverNewtype)
-        else -> null
     }
 
     private fun holdsFunction(t: MezzeType): Boolean = t is FunctionType || t.anyChild { holdsFunction(it) }

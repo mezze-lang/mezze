@@ -11,9 +11,21 @@ impl Default for SortedMap 'k 'v where {
 }
 
 # `Eq` and `Hash` are written together: a hash disagreeing with equality keeps a value twice.
-## Structural hash for sorted maps, paired with the `Eq` below.
+# Each key's and value's hash is its own instance's — a newtype's written one included — in key order.
+let hashed_entries
+  : { xs: List { k: 'k, v: 'v }, hk: { x: 'k } -> Int, hv: { x: 'v } -> Int } -> List { k: Int, v: Int } = { xs, hk, hv } ->
+  hashed_pairs { xs = xs, f = { x } -> { k = hk { x = x.k }, v = hv { x = x.v } } }
+
+let hashed_pairs
+  : { xs: List { k: 'k, v: 'v }, f: { x: { k: 'k, v: 'v } } -> { k: Int, v: Int } } -> List { k: Int, v: Int } = { xs, f } ->
+  __native_list_map { xs = xs, f = f }
+
+## Hash from each key's and value's own `Hash`, paired with the `Eq` below.
+let sorted_map_hash: { m: SortedMap 'k 'v } with Hash 'k, Hash 'v -> Int = { m } ->
+  structural_hash { it = hashed_entries { xs = entries { m = m }, hk = { x } -> x.hash {}, hv = { x } -> x.hash {} } }
+
 impl Hash for SortedMap 'k 'v where {
-  hash: { it: SortedMap 'k 'v } -> Int = { it } -> structural_hash { it = it }
+  hash: { it: SortedMap 'k 'v } with Hash 'k, Hash 'v -> Int = { it } -> sorted_map_hash { m = it }
 }
 
 ## Entry-wise equality: keys by the map's ordered lookup, values by the threaded `eq`.

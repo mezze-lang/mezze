@@ -52,6 +52,27 @@ class Resolve(
     /** Inside a top-level binding: each variable its annotation writes that the tree writes as another, with that other. */
     private var taken: Map<TypeVar, MezzeType>? = null
 
+    /** The last scrutinee type written out, and what it was written from: a name matched again and again is written out once. */
+    private var sourceOf: MezzeType? = null
+    private var sourceUnder: Any? = null
+    private var sourceTaken: Any? = null
+    private var sourceWritten: MezzeType? = null
+    private var sourceRefreshes = false
+
+    /**
+     * A match's scrutinee type as the tree writes it. A generated equality matches its second argument once per
+     * constructor: written out anew each time, a declaration of n constructors cost n squared.
+     */
+    private fun scrutineeSource(scrutinee: D): MezzeType {
+        val ty = scrutinee.ty
+        val written = if (sourceOf === ty && sourceUnder === renames && sourceTaken === taken) sourceWritten!! else z(ty).also {
+            sourceOf = ty; sourceUnder = renames; sourceTaken = taken; sourceWritten = it
+            // A name's type at a use has rows of its own: only a type that has rows is copied for them.
+            sourceRefreshes = com.mezze.language.typechecker.types.refreshRowVars(it, mutableMapOf(), includeEffects = false) != it
+        }
+        return if (scrutinee is DVar && sourceRefreshes) com.mezze.language.typechecker.types.refreshRowVars(written, mutableMapOf(), includeEffects = false) else written
+    }
+
     private fun z(t: MezzeType): MezzeType {
         val r = s.zonk(t).let { x -> taken?.let { renamed(x, it) } ?: x }
         val m = renames ?: return r
@@ -143,15 +164,14 @@ class Resolve(
             val decl = when {
                 com.mezze.language.typechecker.WellKnownHashConstants.isEncodeFlavoredCodec(hash) -> if (t.size != 2) null else generator.generateEncodeImpl(t[0], t[1])
                 com.mezze.language.typechecker.WellKnownHashConstants.isDecodeFlavoredCodec(hash) -> if (t.size != 3) null else generator.generateDecodeImpl(t[0], t[1], t[2])
-                com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) -> (t.singleOrNull() as? RecordType)?.let { com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(it) }
-                else -> null
+                else -> com.mezze.language.typechecker.derive.DerivedImplGenerator.shapeImpl(g)
             } ?: continue
             val before = out.size
             // A shape's equality was typed with the module: built from that, as a written impl is.
             b.buildCodecImpl(shapes[g.contentHash] ?: DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
             // A shape's equality is for the shape as the use has it: a declared type among its fields stands as the use writes it,
             // not as the generated impl's written target reads back.
-            if (com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && out.size == before + 1) out[before] = out[before].copy(targetTypes = t)
+            if (shapes.containsKey(g.contentHash) && out.size == before + 1) out[before] = out[before].copy(targetTypes = t)
         }
         return out
     }
@@ -545,7 +565,7 @@ class Resolve(
         }
         val result = cases.firstOrNull()?.body?.type ?: ctx ?: b.unreachedPosition("match with no cases and no context")
         // A name's type at a use has rows of its own.
-        val source = z(d.scrutinee.ty).let { if (d.scrutinee is DVar) com.mezze.language.typechecker.types.refreshRowVars(it, mutableMapOf(), includeEffects = false) else it }
+        val source = scrutineeSource(d.scrutinee)
         return TypedMatch(scrutinee, cases, result, d.loc, source)
     }
 

@@ -1052,7 +1052,13 @@ internal fun TypedASTCompiler.planWrappedDictSlots(
             tryResolveAbilityOpByTuple(dictMethod, tuple, ability)
                 ?.let { it to tuple }
         }
-        val resolved = byTuple
+        // A slot keyed by one of the impl's own variables is for what THAT variable is here: `impl Hash for Result 'a 'e`
+        // at `Result Tens Str` holds one slot for `'a` and one for `'e`, and resolving both against one list of types
+        // handed `'a` the hash of `Str`.
+        val byVariable = if (byTuple != null) null else boundTypeForKey(key, implBindings)?.let { bound ->
+            resolveOpHashFromConcreteTypes(dictMethod, listOf(bound), own?.second)?.let { it to listOf(bound) }
+        }
+        val resolved = byTuple ?: byVariable
             ?: resolveOpHashFromConcreteTypes(dictMethod, subTypes, own?.second)?.let { it to subTypes }
         resolved?.let { (subHash, from) ->
             WrappedDictSlot(com.mezze.language.ast.MagicParams.dictParamName(key), subHash, from)
@@ -1839,3 +1845,40 @@ internal fun TypedASTCompiler.ownParamDictForward(
     val cap = currentCaptureNames[slot] ?: return null
     return FieldIR(dictParamName, ReadCaptureIR(cap, SlotKind.OBJECT, src))
 }
+
+/**
+ * Whether [type] holds a newtype at any depth, declared types opened.
+ *
+ * A derived instance is the value's structure only while every component's is. A newtype is erased to what it wraps at
+ * run time and may have written an equality and hash of its own, so a derived instance over one — a record with such a
+ * field, an `Option` of one — is NOT what a hash container's structural bucketing computes, though the compiler wrote
+ * it: the container is handed that instance, as it is a hand-written one. For the same reason an operation that asks
+ * `Hash 'a` of its element (a sequence's, an option's) hashes the element through the dictionary it was handed, never
+ * by structure.
+ */
+internal fun TypedASTCompiler.holdsNewtype(type: MezzeType, seen: MutableSet<String> = HashSet()): Boolean = when (type) {
+    is MezzeType.NewtypeType -> true
+    is MezzeType.TypeApplication -> {
+        val declared = printTypeDefs[type.constructor]
+        declared is MezzeType.NewtypeType ||
+            type.args.any { holdsNewtype(it, seen) } ||
+            (declared != null && seen.add(type.constructor) && holdsNewtype(declared, seen))
+    }
+    is MezzeType.RecordType -> type.fields.values.any { holdsNewtype(it, seen) }
+    is MezzeType.VariantType -> type.constructors.values.any { it != null && holdsNewtype(it, seen) }
+    else -> false
+}
+
+/** The type the evidence [refs] a specialization recorded answers [opHash]'s ability at. */
+internal fun TypedASTCompiler.evidenceTarget(opHash: Hash, refs: List<com.mezze.language.typedast.AbilityImplRef>): MezzeType? {
+    val impl = abilityOpByHash[opHash]?.implHash ?: return null
+    return refs.firstOrNull { it.implHash == impl }?.targetType
+}
+
+/**
+ * Whether the enclosing function holds the hash of [receiver]'s type (`with Hash 'a`): the call then goes through that
+ * dictionary, not to the structural hash. A container handed its element's instance reads each slot with the
+ * dictionaries the instance itself asks for at that type ([evidenceTarget]) — `[T]`'s is generic over `T`.
+ */
+internal fun TypedASTCompiler.holdsHashOf(method: String, receiver: MezzeType, ability: Hash?): Boolean =
+    receiver is MezzeType.VarType && enclosingDictSlot(method, receiver.variable.name, ability?.hex) != null

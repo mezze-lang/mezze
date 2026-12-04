@@ -1773,7 +1773,7 @@ class TypedASTCompiler(
             // that is the whole point of the ability existing. `hashOpNames` comes
             // from the ability's CONTENT HASH at the emitter, so an unrelated
             // ability declaring its own `hash` op is untouched.
-            if (opHash == null && methodName in hashOpNames) {
+            if (opHash == null && methodName in hashOpNames && !holdsHashOf(methodName, receiverType, (fn as? TypedFieldAccess)?.abilityHash)) {
                 val receiverIR = compileReceiverExpr(fn.record)
                 return CallNativeIR(
                     name = "__native_structural_hash",
@@ -3430,13 +3430,13 @@ class TypedASTCompiler(
         // fail to match them.
         val hashOp = specEvidenceOpHash(com.mezze.language.ast.BuiltinTypes.HASH_METHOD) ?: return null
         val eqOp = specEvidenceOpHash(com.mezze.language.ast.BuiltinTypes.EQ_METHOD) ?: return null
-        if (specAbilityImpls.none { implIsHandWritten(it.implHash) }) return null
+        if (specAbilityImpls.none { implIsHandWritten(it.implHash) || holdsNewtype(it.targetType) }) return null
         return CallNativeIR(
             name = evidenceName,
             arg = MakeRecordIR(
                 argIR.fields + listOf(
-                    FieldIR(com.mezze.language.ast.BuiltinTypes.HASH_METHOD, ReadGlobalFnByHashIR(hashOp, src)),
-                    FieldIR(com.mezze.language.ast.BuiltinTypes.EQ_METHOD, ReadGlobalFnByHashIR(eqOp, src)),
+                    FieldIR(com.mezze.language.ast.BuiltinTypes.HASH_METHOD, refToDictedOp(hashOp, listOfNotNull(evidenceTarget(hashOp, specAbilityImpls)), src)),
+                    FieldIR(com.mezze.language.ast.BuiltinTypes.EQ_METHOD, refToDictedOp(eqOp, listOfNotNull(evidenceTarget(eqOp, specAbilityImpls)), src)),
                 ),
                 src,
             ),

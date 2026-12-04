@@ -13,9 +13,11 @@ impl Default for Deque 'a where {
 
 # `Eq` and `Hash` are written together or not at all: a hash disagreeing with
 # equality makes hash containers keep a value twice.
-## Structural hash, consistent with the deque's `Eq`.
+# Each element's hash is its own instance's — a newtype's written one included — and the whole is the structural
+# hash of those, so the hash agrees with the elementwise `Eq` below.
+## Hash from each element's own `Hash`, consistent with the deque's `Eq`.
 impl Hash for Deque 'a where {
-  hash: { it: Deque 'a } -> Int = { it } -> structural_hash { it = it }
+  hash: { it: Deque 'a } with Hash 'a -> Int = { it } -> structural_hash { it = map { d = it, f = { x } -> x.hash {} } }
 }
 
 # `with Eq 'a` requires an element equality and puts it in reach of the comparator;

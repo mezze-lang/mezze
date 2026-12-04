@@ -252,4 +252,19 @@ class InferredMostGeneralTest {
         assertEquals(true, run("let g = { x } -> x == A\ng { x = A }"))
         assertEquals(true, run("Some { val = A } == Some { val = A }"))
     }
+
+    @Test
+    fun `an operation given two callbacks performs what each of them does`() = assertEquals(
+        21L,
+        run("""
+            use std::effects::parallel::{ Parallel, LoomParallel }
+            effect Tick where { tick: {} -> Int <Tick> }
+            impl Tick for One where { tick = {} -> cont.resume { val = 20 } }
+            let f = {} -> Parallel.join { l = {} -> Tick.tick {}, r = {} -> 1 }
+            let main = {} -> do
+              let both = perform LoomParallel in perform One in f {}
+              both.l + both.r
+            main {}
+        """),
+    )
 }

@@ -36,6 +36,8 @@ private fun Checker.written(op: ParsedImplOp): List<FunctionAbilityConstraint> {
 private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarget.Named) {
     val name = target.ability.localName
     val decl = registry.lookupAbility(name) ?: input.imports?.importedAbilities?.get(name)
+        // A generated impl is of an ability every module has, imported by name or not.
+        ?: (if (d.derived) com.mezze.language.typechecker.abilities.BuiltInAbilities.getRawAbilityDeclarations()[name] else null)
         ?: throw Faults.abilityNotDefined(target.ability.qualifier?.let { "${it.segments.joinToString("::")}::$name" } ?: name, d.loc)
     val a = abilities.of(decl)
     annotationVars = HashMap()

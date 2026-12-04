@@ -326,13 +326,16 @@ object AbilityValidator {
         //       covered by validateNoFieldMethodConflict / V0419).
         // Exempt the built-in operator abilities THEMSELVES — impl'ing NumAdd/Eq/Ord
         // for your type is the intended way to get `+`/`==`/`<`.
-        validateNoBuiltinShadowing(impl, sourceLocation, context, registry)
+        // A generated impl is of the built-in ability itself, named in this module or not.
+        if (!impl.derived) validateNoBuiltinShadowing(impl, sourceLocation, context, registry)
 
         val abilityName = impl.abilityName!!
         val abilityQualifier = impl.abilityRef?.qualifier
         val qualifiedAbilityName = abilityQualifier?.let { "$it::$abilityName" } ?: abilityName
         val abilityDeclaration = abilityDeclarations[abilityName]
             ?: abilityDeclarations[qualifiedAbilityName]
+            // A generated impl is of an ability every module has, imported by name or not.
+            ?: (if (impl.derived) com.mezze.language.typechecker.abilities.BuiltInAbilities.getRawAbilityDeclarations()[abilityName] else null)
             ?: throw TypeCheckError(
                 "Ability '$qualifiedAbilityName' is not defined or not imported. " +
                 "Did you forget to import it with 'use'?",

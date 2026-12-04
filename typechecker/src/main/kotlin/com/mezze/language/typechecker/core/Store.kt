@@ -5,7 +5,9 @@ import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.TypeVar
+import com.mezze.language.parsedast.identity
 import com.mezze.language.typechecker.context.DeclarationRegistry
+import com.mezze.language.typedast.Hash
 import com.mezze.language.typechecker.printing.MismatchStep
 import com.mezze.language.typechecker.types.TypeExpansionResult
 import com.mezze.language.typechecker.types.expandTypeApplication
@@ -653,6 +655,40 @@ class Store(private val registry: DeclarationRegistry) {
     /** Inside two uses of one declared variant: an open row its payload writes is the declaration's one row, however each conversion named it. */
     private var oneDeclaration = false
 
+    /** Per declaration: whether everything its definition writes is one of its parameters or a closed type — no row, no function, no variable of its own. */
+    private val closedDeclarations = HashMap<Hash, Boolean>()
+
+    private fun saidByArguments(identity: TypeIdentity): Boolean {
+        val d = identity as? TypeIdentity.Declared ?: return false
+        return closedDeclaration(registry.lookupType(d.displayName, d.hash) ?: return false, d.hash)
+    }
+
+    private fun closedDeclaration(decl: com.mezze.language.parsedast.ParsedTypeDecl, hash: Hash): Boolean {
+        closedDeclarations[hash]?.let { return it }
+        // A declaration met again on its own way is closed if the rest of it is.
+        closedDeclarations[hash] = true
+        val params = decl.typeParams.mapTo(HashSet()) { it.removePrefix("'") }
+        fun closed(a: com.mezze.language.parsedast.ParsedTypeAnnotation): Boolean = when (a) { 
+            is com.mezze.language.parsedast.ParsedNamedType ->
+                if (a.name.startsWith("'")) a.name.removePrefix("'") in params
+                else com.mezze.language.ast.PrimitiveTypes.fromName(a.name) != null || a.name in params ||
+                    registry.lookupType(a.name)?.let { t -> t.typeParams.isEmpty() && closedDeclaration(t, t.identity) } == true
+            is com.mezze.language.parsedast.ParsedTypeApp -> a.args.all(::closed) &&
+                (com.mezze.language.ast.BuiltinTypes.isReservedTypeName(a.constructor) || registry.lookupType(a.constructor)?.let { t -> closedDeclaration(t, t.identity) } == true)
+            is com.mezze.language.parsedast.ParsedSeqType -> closed(a.elementType)
+            is com.mezze.language.parsedast.ParsedRecordType -> !a.isOpen && a.entries.all { closed(it.type) }
+            else -> false
+        }
+        val all = when (val def = decl.definition) {
+            is com.mezze.language.parsedast.ParsedVariantDef -> !def.isOpen && def.constructors.all { c -> c.dataType?.let(::closed) ?: true }
+            is com.mezze.language.parsedast.ParsedRecordDef -> !def.isOpen && def.fields.all { closed(it.type) }
+            is com.mezze.language.parsedast.ParsedNewtypeDef -> true
+            else -> false
+        }
+        closedDeclarations[hash] = all
+        return all
+    }
+
     private fun unifyVariants(a0: VariantType, b0: VariantType) {
         val a = variant(a0)
         val b = variant(b0)
@@ -662,6 +698,10 @@ class Store(private val registry: DeclarationRegistry) {
             val wide = a.constructors.size >= WIDE
             if (wide && met(a0, b0)) return
             if (a.typeArgs.size == b.typeArgs.size) for (i in a.typeArgs.indices) try { unify(a.typeArgs[i], b.typeArgs[i]); sameGroups(a.typeArgs[i], b.typeArgs[i]) } catch (e: TypeError) { throw on(e, MismatchStep(MismatchStep.Kind.VARIANT_ARG, index = i)) }
+            // A wide declaration whose payloads write nothing but its parameters and closed types: with the arguments equal,
+            // the constructors are. A generated equality matches its second argument once per constructor, and unifying
+            // every constructor for each of those matches cost the square of their number.
+            if (wide && a.typeArgs.size == b.typeArgs.size && saidByArguments(a.identity)) { unified.getOrPut(a0) { java.util.IdentityHashMap() }[b0] = true; return }
             // One declaration: its constructors are the same, whichever written row each side carries.
             val within = oneDeclaration
             oneDeclaration = true

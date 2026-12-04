@@ -712,6 +712,7 @@ class TypedAstBuilder(
                 val abilityName = target.ability.localName
                 registry.lookupAbility(abilityName)
                     ?: importContext?.importedAbilities?.get(abilityName)
+                    ?: (if (decl.derived) com.mezze.language.typechecker.abilities.BuiltInAbilities.getRawAbilityDeclarations()[abilityName] else null)
                     ?: error("Ability '$abilityName' not found in declarations or imports")
             }
             is ParsedImplTarget.Inherent -> null

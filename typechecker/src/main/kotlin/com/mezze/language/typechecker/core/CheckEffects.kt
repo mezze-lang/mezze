@@ -3,6 +3,7 @@ package com.mezze.language.typechecker.core
 import com.mezze.language.ast.BindingKey
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
+import com.mezze.language.ast.RowVar
 import com.mezze.language.ast.ScopedEffectConstants
 import com.mezze.language.ast.TypeVar
 import com.mezze.language.ast.collectTypeVariables
@@ -26,6 +27,27 @@ private fun byName(t: MezzeType, by: Map<String, MezzeType>): MezzeType {
 
 private fun untick(m: Map<String, MezzeType>): Map<String, MezzeType> = m.mapKeys { it.key.removePrefix("'") }
 
+/**
+ * [fn], an operation's arrow for one use, with each callback slot's open row its own. An operation writes one `<...>` on
+ * several callbacks (`join: { l: {} -> 'a <...>, r: {} -> 'b <...> }`) to say each may perform anything, and the call
+ * performs what every one of them does: nothing of the operation carries the row — not its own closed row, not its
+ * result — so no callback's effects are another's. A row the operation's result or own row also writes stays one row.
+ */
+private fun Checker.eachCallbackItsRow(fn: FunctionType): FunctionType {
+    val params = s.prune(fn.paramType) as? RecordType ?: return fn
+    val elsewhere = LinkedHashSet<RowVar>().also { effectRows(fn.returnType, it); fn.effects?.rowVar?.let(it::add) }
+    val met = HashSet<RowVar>()
+    var fields: LinkedHashMap<String, MezzeType>? = null
+    for ((k, t) in params.fields) {
+        if (s.prune(t) !is FunctionType) continue
+        val rows = LinkedHashSet<RowVar>().also { effectRows(t, it) }
+        var slot = t
+        for (r in rows) if (r !in elsewhere && !met.add(r)) slot = withRow(slot, r, s.freshRow(Store.EFFECT))
+        if (slot !== t) (fields ?: LinkedHashMap(params.fields).also { fields = it })[k] = slot
+    }
+    return fields?.let { fn.copy(paramType = params.copy(fields = it)) } ?: fn
+}
+
 /** `Effect.op { args }`: the operation's declared arrow for this use, and its effect among what the function performs. */
 internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, effect: String, env: Checker.Env): D {
     val decl = registry.lookupEffect(effect) ?: input.imports?.importedEffects?.get(effect)
@@ -44,7 +66,7 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         if (kept.isNotEmpty()) under = substituteTypeVars(under, sharedBy(handler.performer.localName, under, kept)) as FunctionType
     }
     val map = HashMap<Any, Any>()
-    val fn = s.instantiate(under, true, map) as FunctionType
+    val fn = eachCallbackItsRow(s.instantiate(under, true, map) as FunctionType)
     val arg = infer(e.arguments, env, fn.paramType)
     // An operation is performed with every argument it declares: there is no performing it in part.
     ((s.prune(fn.paramType) as? RecordType)?.let(s::record))?.let { p ->

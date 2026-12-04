@@ -17,9 +17,11 @@ let seq_equals_with_eq
   __native_seq_equals { l = l, r = r, eq = eq }
 
 # Eq and Hash are written together or not at all: a hash disagreeing with Eq duplicates entries.
-## Structural hash for sequences, consistent with their `Eq`.
+# Each element's hash is its own instance's — a newtype's written one included — and the whole is the structural
+# hash of those, so the hash agrees with the elementwise `Eq` below.
+## Hash for sequences from each element's own `Hash`, consistent with their `Eq`.
 impl Hash for ['a] where {
-  hash: { it: ['a] } -> Int = { it } -> structural_hash { it = it }
+  hash: { it: ['a] } with Hash 'a -> Int = { it } -> structural_hash { it = map { xs = it, f = { x } -> x.hash {} } }
 }
 
 # The `with Eq 'a` preconditions are load-bearing: without them `[T] == [T]`

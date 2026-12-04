@@ -483,11 +483,11 @@ class RefusalsTest {
         val rigid = refused("$tens\nlet f: { x: 'a } -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "`{ n: Tens, t: 'a }`")
         assertEquals(11, rigid.loc!!.startLine)
         refused("$tens\nlet f: { x: 'a } with Eq 'a -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "holds a newtype with an equality of its own")
-        // Constructors no type declares, holding a newtype: no equality is built for them.
-        val tag = refused("$tens\nlet f = {} -> Foo { n = Tens.(11) } == Foo { n = Tens.(12) }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
-        assertEquals(11, tag.loc!!.startLine)
-        refused("$tens\nlet f = {} -> { k = Foo { n = Tens.(11) } } == { k = Foo { n = Tens.(12) } }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
-        refused("$tens\nlet f = {} -> [Foo { n = Tens.(11) }] == [Foo { n = Tens.(12) }]", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "constructors no type declares")
+        // Constructors no type declares, holding a newtype: their equality is generated for the group, as a record shape's is.
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> Foo { n = Tens.(11) } == Foo { n = Tens.(12) }", "f"))
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> { k = Foo { n = Tens.(11) } } == { k = Foo { n = Tens.(12) } }", "f"))
+        assertEquals("{} -> Bool", typeOf("$tens\nlet f = {} -> [Foo { n = Tens.(11) }] == [Foo { n = Tens.(12) }]", "f"))
+        assertEquals("{} -> Int", typeOf("$tens\nlet f = {} -> Foo { n = Tens.(11) }.hash {}", "f"))
         // Declared, the same group has an equality of its own.
         assertEquals("{} -> Bool", typeOf("$tens\ntype T = | Foo { n: Tens } |\nlet a: T = Foo { n = Tens.(11) }\nlet f = {} -> a == a", "f"))
         // With no newtype inside, a variable nothing settles is compared by structure, as ever.
@@ -570,5 +570,23 @@ class RefusalsTest {
             assertEquals("{} -> Int <Tick>", typeOf(code, "pure"), order)
             assertEquals("{} -> Int <Note, Tick>", typeOf(code, "noted"), order)
         }
+    }
+
+    @Test
+    fun `an operation's callbacks each perform what they perform, and the call performs it all`() {
+        val run = "effect Tick where { tick: {} -> Int <Tick> }\neffect Tock where { tock: {} -> Int <Tock> }\n" +
+            "effect Run where { run: { f: {} -> 'a <...>, g: {} -> 'b <...> } -> 'a <Run> }\n"
+        // One `<...>` on two callbacks is each callback's own row: one may perform what the other does not.
+        assertEquals("{} -> Int <Run, Tick>", typeOf(run + "let f = {} -> Run.run { f = {} -> Tick.tick {}, g = {} -> 1 }", "f"))
+        assertEquals("{} -> Int <Run, Tick, Tock>", typeOf(run + "let f = {} -> Run.run { f = {} -> Tick.tick {}, g = {} -> Tock.tock {} }", "f"))
+        assertEquals(
+            "{} -> { l: Int, r: Int } <Parallel, Tick>",
+            typeOf("use std::effects::parallel::{ Parallel }\neffect Tick where { tick: {} -> Int <Tick> }\nlet f = {} -> Parallel.join { l = {} -> Tick.tick {}, r = {} -> 1 }", "f"),
+        )
+        // What the callbacks perform is the call's: an annotation that leaves it out is refused.
+        refused(run + "let f: {} -> Int <Run> = {} -> Run.run { f = {} -> Tick.tick {}, g = {} -> 1 }", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "Tick")
+        // A row the operation's result carries is one row for every callback that writes it.
+        val carried = "effect Tick where { tick: {} -> Int <Tick> }\neffect Keep where { keep: { f: {} -> 'a <...>, g: {} -> 'b <...> } -> ({} -> 'a <...>) <Keep> }\n"
+        refused(carried + "let f = {} -> Keep.keep { f = {} -> Tick.tick {}, g = {} -> 1 }", ErrorCode.T0201_TYPE_MISMATCH, "expected", hinted = false)
     }
 }

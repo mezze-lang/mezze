@@ -12,9 +12,24 @@ impl Default for Map 'k 'v where {
 
 # `Eq` and `Hash` are written together or not at all: a hash disagreeing with
 # equality makes hash containers keep a value twice.
-## Structural hash, consistent with the map's `Eq`.
+# Each key's and value's hash is its own instance's — a newtype's written one included — gathered as a set of
+# pairs, so the order the entries were added in does not matter and the hash agrees with the map's `Eq`.
+let hashed_entries
+  : { xs: [{ k: 'k, v: 'v }], hk: { x: 'k } -> Int, hv: { x: 'v } -> Int } -> [{ k: Int, v: Int }] = { xs, hk, hv } ->
+  hashed_pairs { xs = xs, f = { x } -> { k = hk { x = x.k }, v = hv { x = x.v } } }
+
+let hashed_pairs
+  : { xs: [{ k: 'k, v: 'v }], f: { x: { k: 'k, v: 'v } } -> { k: Int, v: Int } } -> [{ k: Int, v: Int }] = { xs, f } ->
+  __native_seq_map { xs = xs, f = f }
+
+let hashed_entry_set: { xs: [{ k: Int, v: Int }] } -> Set { k: Int, v: Int } = { xs } -> __native_seq_to_set { xs = xs }
+
+## Hash from each key's and value's own `Hash`, consistent with the map's `Eq`.
+let map_hash: { m: Map 'k 'v } with Hash 'k, Hash 'v -> Int = { m } ->
+  structural_hash { it = hashed_entry_set { xs = hashed_entries { xs = to_seq { m = m }, hk = { x } -> x.hash {}, hv = { x } -> x.hash {} } } }
+
 impl Hash for Map 'k 'v where {
-  hash: { it: Map 'k 'v } -> Int = { it } -> structural_hash { it = it }
+  hash: { it: Map 'k 'v } with Hash 'k, Hash 'v -> Int = { it } -> map_hash { m = it }
 }
 
 # The value's Eq is threaded in because the native compared representations,

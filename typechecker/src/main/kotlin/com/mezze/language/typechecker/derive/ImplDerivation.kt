@@ -366,16 +366,22 @@ class ImplDerivation(
      * generating an impl per record literal would only slow that path down.
      */
     private fun registerDerivedShapeImpl(abilityHash: Hash?, type: MezzeType) {
-        if (!WellKnownHashConstants.isEq(abilityHash)) return
-        if (type !is MezzeType.RecordType || type.identity !is TypeIdentity.Anonymous || type.isOpen) return
-        if (containsVarType(type) || !hasDeclaredImplLeaf(type)) return
+        val hash = WellKnownHashConstants.isHash(abilityHash)
+        if (!hash && !WellKnownHashConstants.isEq(abilityHash)) return
+        val anonymous = when (type) {
+            is MezzeType.RecordType -> type.identity is TypeIdentity.Anonymous && !type.isOpen
+            is MezzeType.VariantType -> type.identity is TypeIdentity.Anonymous && type.rowVar == null && type.constructors.isNotEmpty() &&
+                !com.mezze.language.typechecker.abilities.BuiltInAbilities.isBoolVariant(type)
+            else -> false
+        }
+        if (!anonymous || containsVarType(type) || !hasDeclaredImplLeaf(type)) return
         val hashBuilder = MezzeHashBuilder()
-        hashBuilder.append("derived_eq_shape")
+        hashBuilder.append(if (hash) "derived_hash_shape" else "derived_eq_shape")
         com.mezze.language.ast.hashing.appendType(hashBuilder, type)
         val implKey = Hash(hashBuilder.build().toFullHexString())
         if (generatedCodecImpls.containsKey(implKey)) return
         generatedCodecImpls[implKey] = GeneratedCodecImpl(
-            abilityName = "Eq",
+            abilityName = if (hash) "Hash" else "Eq",
             targetTypes = listOf(type),
             contentHash = implKey,
         )
@@ -384,7 +390,7 @@ class ImplDerivation(
     /** Does [type] contain, at any depth, a component whose `Eq` is a DECLARED
      *  impl rather than structural — i.e. a newtype? Declared records / variants
      *  are opened through the registry; a recursive type is cut at its back-edge. */
-    private fun hasDeclaredImplLeaf(type: MezzeType, seen: MutableSet<String> = mutableSetOf()): Boolean {
+    fun hasDeclaredImplLeaf(type: MezzeType, seen: MutableSet<String> = mutableSetOf()): Boolean {
         if (type is MezzeType.NewtypeType) return true
         if (type is MezzeType.TypeApplication) {
             val decl = registry.lookupType(type.constructor) ?: ModuleResolver.lookupTypeDeclaration(type.constructor)

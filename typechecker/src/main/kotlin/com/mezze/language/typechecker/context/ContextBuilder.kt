@@ -417,6 +417,10 @@ class ContextBuilder {
         val eqDecl = allAbilityDecls["Eq"]
         val eqHash = eqDecl?.let { it.identity }
         val eqNameable = WellKnownHashConstants.isEq(eqHash)
+        // In a module that does not name `Eq`, `==` is still the built-in ability's. A type there that is structure all
+        // the way down needs no instance — comparing its values by structure IS its equality — but one over parameters,
+        // or holding a newtype with an equality of its own, would have that equality passed by: it gets its instance.
+        val builtInEq = if (eqDecl != null) null else BuiltInAbilities.getRawAbilityDeclarations()["Eq"]?.takeIf { WellKnownHashConstants.isEq(it.identity) }
 
         val declaredHere = module.decls.filterIsInstance<ParsedTypeDecl>().map { it.name }.toSet()
         val homeHere = currentModulePath?.let { BuiltinTypeRegistry.getLocalTypesForModule(ModulePath.parse(it)) } ?: emptySet()
@@ -448,6 +452,9 @@ class ContextBuilder {
             hashDecl.identity
         )
         val explicitHashTargets = explicitImplTargetNames(explicitImpls, "Hash")
+        // A type's generated `Hash` needs no import: it is the built-in ability unless the module names another `Hash`.
+        val hashDerivable = hashNameable || (hashDecl == null &&
+            WellKnownHashConstants.isHash(BuiltInAbilities.getRawAbilityDeclarations()["Hash"]?.identity))
         val primitiveImpls = com.mezze.language.typechecker.derive.DerivedImplGenerator.primitiveEqNames
             .filter { it in homeHere }
             .flatMap { name ->
@@ -501,16 +508,28 @@ class ContextBuilder {
             if (PrimitiveTypes.fromName(decl.name) != null) return@flatMap emptyList()
 
             val eqGenerated =
-                if (!eqNameable || decl.name in explicitEqTargets) null
-                else com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImpl(decl)
+                if (decl.name in explicitEqTargets) null
+                else if (eqNameable) com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImpl(decl)
                     ?.takeIf { g -> checker.canDeriveAbility("Eq", receiverOf(decl, g), eqHash) }
+                else if (builtInEq != null && decl.name in declaredHere) com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImpl(decl)
+                    ?.takeIf { g -> g.forallVars.isNotEmpty() || checker.hasDeclaredImplLeaf(receiverOf(decl, g)) }
+                    ?.takeIf { g -> checker.canDeriveAbility("Eq", receiverOf(decl, g), builtInEq.identity) }
+                else null
 
             val arbitraryGenerated =
                 if (!arbitraryNameable || decl.name in explicitArbitraryTargets) null
                 else com.mezze.language.typechecker.derive.DerivedImplGenerator.arbitraryImpl(decl)
                     ?.takeIf { g -> checker.canDeriveAbility("Arbitrary", receiverOf(decl, g), arbitraryHash) }
 
-            listOfNotNull(eqGenerated, arbitraryGenerated)
+            // `Hash` beside the derived `Eq`, wherever the value's structural hash could disagree with it: a type over
+            // parameters (one may be a newtype with an equality of its own) or one holding such a newtype. A type that
+            // is structure all the way down keeps the structural hash, which is its derived instance already.
+            val hashGenerated =
+                if (eqGenerated == null || decl.name in explicitHashTargets || !hashDerivable) null
+                else com.mezze.language.typechecker.derive.DerivedImplGenerator.hashImpl(decl)
+                    ?.takeIf { g -> g.forallVars.isNotEmpty() || checker.hasDeclaredImplLeaf(receiverOf(decl, g)) }
+
+            listOfNotNull(eqGenerated, hashGenerated, arbitraryGenerated)
                 .map { DeclIdentity.stampSynthetic(it, derivedScope, derivedIn) }
         }
     }
@@ -1029,6 +1048,7 @@ class ContextBuilder {
 
         val abilityDeclHash = allAbilityDecls[implDecl.abilityName!!]?.contentHash
             ?: importedAbilities[implDecl.abilityName!!]?.contentHash
+            ?: (if (implDecl.derived) BuiltInAbilities.getRawAbilityDeclarations()[implDecl.abilityName!!]?.contentHash else null)
         val implInfo = AbilityImplFactory.build(
             implDecl, abilityDeclHash
         )

@@ -43,7 +43,10 @@ public final class DictFallbackRootNode extends RootNode {
     private static final java.util.Set<String> INTRINSIC_OPS = java.util.Set.of(
         "add", "sub", "mul", "div", "mod",
         "eq", "neq", "lt", "le", "gt", "ge",
-        "neg", "not");
+        "neg", "not",
+        // The derived hash of a type with no instance of its own is the structural one: a function asking
+        // `Hash 'a` that is handed no dictionary is being used at such a type.
+        "hash");
 
     /** True when this node can actually implement {@code opName}. */
     public static boolean isSupported(String opName) {
@@ -107,6 +110,7 @@ public final class DictFallbackRootNode extends RootNode {
             return binaryOp(it, r);
         }
         // Unary ops: receiver only
+        if (opName.equals("hash")) return com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.structuralHash(it);
         return unaryOp(it);
     }
 

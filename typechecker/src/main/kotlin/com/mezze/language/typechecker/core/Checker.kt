@@ -695,9 +695,8 @@ class Checker(internal val input: CoreInput) {
             val asked = abilities.generated().toList()
             if (asked.size == done) return
             for (g in asked.subList(done, asked.size)) {
-                if (!com.mezze.language.typechecker.WellKnownHashConstants.isEq(registry.resolveAbilityHash(g.abilityName))) continue
-                val shape = g.targetTypes.singleOrNull() as? RecordType ?: continue
-                val decl = DeclIdentity.stampSynthetic(com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(shape), registry.identityScope(), input.path ?: "")
+                val made = com.mezze.language.typechecker.derive.DerivedImplGenerator.shapeImpl(g) ?: continue
+                val decl = DeclIdentity.stampSynthetic(made, registry.identityScope(), input.path ?: "")
                 shapeImpls[g.contentHash] = decl
                 currentAt = Int.MAX_VALUE
                 typingTop = "<decl>"
@@ -774,7 +773,7 @@ class Checker(internal val input: CoreInput) {
     private val paramWritten = java.util.IdentityHashMap<ParsedExpr, Set<RowVar>>()
 
     /** Each open effect row [t] writes. */
-    private fun effectRows(t: MezzeType, into: MutableSet<RowVar>) {
+    internal fun effectRows(t: MezzeType, into: MutableSet<RowVar>) {
         when (t) {
             is FunctionType -> { t.effects?.rowVar?.let { into += it }; effectRows(t.paramType, into); effectRows(t.returnType, into) }
             is RecordType -> { t.fields.values.forEach { effectRows(it, into) }; t.typeArgs.forEach { effectRows(it, into) } }
@@ -798,7 +797,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** [t] with the effect row [from] written as [to] wherever it stands. */
-    private fun withRow(t: MezzeType, from: RowVar, to: RowVar): MezzeType = when (t) {
+    internal fun withRow(t: MezzeType, from: RowVar, to: RowVar): MezzeType = when (t) {
         is FunctionType -> t.copy(paramType = withRow(t.paramType, from, to), returnType = withRow(t.returnType, from, to),
             effects = t.effects?.let { if (it.rowVar == from) it.copy(rowVar = to) else it })
         is RecordType -> t.copy(fields = t.fields.mapValues { withRow(it.value, from, to) }, typeArgs = t.typeArgs.map { withRow(it, from, to) })
@@ -1770,7 +1769,8 @@ class Checker(internal val input: CoreInput) {
         val key = if (q == null) BindingKey.unqualified(name) else BindingKey(q.segments.lastOrNull(), name)
         val found = context.lookup(key) as? TypingContext.LookupResult.Found
         if (found == null) {
-            if (q == null && (name == MagicParams.CRASH || (name.startsWith(MagicParams.NATIVE_PREFIX) && nativeCapable))) {
+            // An impl the compiler generated is its own code wherever it is typed: it may name a native as the standard library does.
+            if (q == null && (name == MagicParams.CRASH || (name.startsWith(MagicParams.NATIVE_PREFIX) && (nativeCapable || e.loc.file == com.mezze.language.typechecker.derive.DerivedImplGenerator.DERIVED_FILE)))) {
                 val declared = natives[name]
                 val ty = if (declared == null) s.fresh() else if (!declared.holdsTypeVar()) s.instantiate(declared, true) else {
                     val map = HashMap<Any, Any>()

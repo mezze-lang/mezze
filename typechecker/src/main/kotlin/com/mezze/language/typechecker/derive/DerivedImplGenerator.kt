@@ -80,7 +80,20 @@ object DerivedImplGenerator {
      *  shared sentinel would make every case / call overwrite the last. The line
      *  is a counter — meaningless as a position, unique as a key. */
     private val locCounter = java.util.concurrent.atomic.AtomicInteger()
-    private fun loc(): Loc = locCounter.incrementAndGet().let { Loc("<derived>", it, 0, it, 0) }
+    private fun loc(): Loc = locCounter.incrementAndGet().let { Loc(DERIVED_FILE, it, 0, it, 0) }
+
+    /** The file every generated node says it is in. */
+    const val DERIVED_FILE = "<derived>"
+
+    /** The impl generated for a use's shape: its `Eq`, or the `Hash` that agrees with it. Null for any other generated impl. */
+    fun shapeImpl(g: GeneratedCodecImpl): ParsedImplAbilityDecl? {
+        val shape = g.targetTypes.singleOrNull() ?: return null
+        return when (g.abilityName) {
+            EQ_ABILITY -> eqImplForShape(shape)
+            HASH_ABILITY -> hashImplForShape(shape)
+            else -> null
+        }
+    }
 
     private const val EQ_ABILITY = "Eq"
     private const val LEFT = "it"
@@ -91,7 +104,7 @@ object DerivedImplGenerator {
     fun eqImpl(decl: ParsedTypeDecl): ParsedImplAbilityDecl? {
         val eqBody: () -> ParsedExpr = when (val def = decl.definition) {
             is ParsedRecordDef -> if (def.isOpen) return null else ({ recordEq(def.fields.map { it.name }) })
-            is ParsedVariantDef -> if (def.isOpen) return null else ({ variantEq(def) })
+            is ParsedVariantDef -> if (def.isOpen) return null else ({ variantEq(ctorsOf(def)) })
             is ParsedNewtypeDef -> return null
             is ParsedTypeAliasDef -> return null
         }
@@ -107,8 +120,127 @@ object DerivedImplGenerator {
 
     /** `impl Eq for { f1: T1, … }` for an ANONYMOUS (concrete, closed) record shape —
      *  the instance the comparing module synthesizes when the shape holds a newtype. */
-    fun eqImplForShape(shape: MezzeType.RecordType): ParsedImplAbilityDecl =
-        eqImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), emptyList()) { recordEq(shape.fields.keys.sorted()) }
+    fun eqImplForShape(shape: MezzeType): ParsedImplAbilityDecl? = when (shape) {
+        is MezzeType.RecordType -> eqImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), shapeVars(shape)) { recordEq(shape.fields.keys.sorted()) }
+        is MezzeType.VariantType -> eqImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), shapeVars(shape)) { variantEq(ctorsOf(shape)) }
+        else -> null
+    }
+
+    /** `impl Hash for <shape>` for an anonymous closed record, or a closed group of constructors no type declares —
+     *  the partner of [eqImplForShape], generated for the same shapes so the two agree. */
+    fun hashImplForShape(shape: MezzeType): ParsedImplAbilityDecl? = when (shape) {
+        is MezzeType.RecordType -> hashImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), shapeVars(shape)) { recordHash(shape.fields.keys.sorted()) }
+        is MezzeType.VariantType -> hashImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), shapeVars(shape)) { variantHash(ctorsOf(shape)) }
+        else -> null
+    }
+
+    /** The type variables a shape is written over, in the order they are met: the generated impl is for any type at each. */
+    private fun shapeVars(shape: MezzeType): List<String> {
+        val vars = LinkedHashSet<com.mezze.language.ast.TypeVar>()
+        com.mezze.language.ast.collectTypeVariables(shape, vars)
+        return vars.map { v -> if (v.name.startsWith("'")) v.name else "'" + v.name }.distinct()
+    }
+
+    /** A constructor as the bodies take it: its name, and its payload's field names — null with no payload, empty when
+     *  the payload is not a record and is taken whole. */
+    private class Ctor(val name: String, val fields: List<String>?, val whole: Boolean)
+
+    private fun ctorsOf(def: ParsedVariantDef): List<Ctor> = def.constructors.map { c ->
+        when (val p = c.dataType) {
+            null -> Ctor(c.name, null, false)
+            is ParsedRecordType -> Ctor(c.name, p.entries.map { it.name }, false)
+            else -> Ctor(c.name, emptyList(), true)
+        }
+    }
+
+    private fun ctorsOf(shape: MezzeType.VariantType): List<Ctor> = shape.constructors.entries.sortedBy { it.key }.map { (name, p) ->
+        when (p) {
+            null -> Ctor(name, null, false)
+            is MezzeType.RecordType -> Ctor(name, p.fields.keys.sorted(), false)
+            else -> Ctor(name, emptyList(), true)
+        }
+    }
+
+    /**
+     * `impl Hash for <decl>`, or null for the shapes [eqImpl] is null for.
+     *
+     * `Eq` and `Hash` are one decision. The derived equality of a record or variant compares each component by that
+     * component's OWN instance, so a field of a newtype that wrote its equality is compared by it; the structural hash
+     * of the whole value knows nothing of that, and two values the derived `Eq` calls equal hashed apart. Each
+     * component's hash is its own instance's here too, and the whole is the structural hash of those.
+     */
+    fun hashImpl(decl: ParsedTypeDecl): ParsedImplAbilityDecl? {
+        val body: () -> ParsedExpr = when (val def = decl.definition) {
+            is ParsedRecordDef -> if (def.isOpen) return null else ({ recordHash(def.fields.map { it.name }) })
+            is ParsedVariantDef -> if (def.isOpen) return null else ({ variantHash(ctorsOf(def)) })
+            is ParsedNewtypeDef -> return null
+            is ParsedTypeAliasDef -> return null
+        }
+        val params = decl.typeParams.map { if (it.startsWith("'")) it else "'$it" }
+        val target: ParsedTypeAnnotation =
+            if (params.isEmpty()) ParsedNamedType(decl.name, loc())
+            else ParsedTypeApp(decl.name, params.map { ParsedNamedType(it, loc()) }, loc())
+        return hashImplDecl(target, params, body)
+    }
+
+    private fun hashImplDecl(target: ParsedTypeAnnotation, forallVars: List<String>, body: () -> ParsedExpr): ParsedImplAbilityDecl {
+        val preconditions = forallVars.map { v ->
+            ParsedFnAbilityConstraint(abilityName = HASH_ABILITY, typeArgs = listOf(ParsedNamedType(v, loc())), loc = loc())
+        }
+        return ParsedImplAbilityDecl(
+            target = ParsedImplTarget.Named(ParsedQualifiedRef(HASH_ABILITY, null, loc())),
+            targetTypes = listOf(target),
+            forallVars = forallVars,
+            operations = listOf(
+                ParsedImplOp(
+                    name = "hash",
+                    implementation = ParsedLambda(params = ParsedLambdaParams.Untyped(names = listOf(LEFT)), body = body(), loc = loc()),
+                    abilityConstraints = preconditions,
+                    loc = loc(),
+                ),
+            ),
+            loc = loc(),
+            derived = true,
+        )
+    }
+
+    /** The structural hash of [of]: here always a value built of component hashes, so nothing in it has an instance of its own. */
+    private fun structural(of: ParsedExpr): ParsedExpr = ParsedFunctionCall(
+        function = id(STRUCTURAL_HASH_NATIVE),
+        arguments = ParsedRecordLit(listOf(ParsedRecordEntry.Field(LEFT, of, loc())), loc()),
+        loc = loc(),
+    )
+
+    /** `Hash.hash { it = <of> }` — the receiver-less form, so a field named `hash` is never read instead. */
+    private fun hashOf(of: ParsedExpr): ParsedExpr = ParsedFunctionCall(
+        function = member(id(HASH_ABILITY), "hash"),
+        arguments = ParsedRecordLit(listOf(ParsedRecordEntry.Field(LEFT, of, loc())), loc()),
+        loc = loc(),
+    )
+
+    /** `structural { f1 = hash it.f1, … }`. */
+    private fun recordHash(fieldNames: List<String>): ParsedExpr =
+        structural(ParsedRecordLit(fieldNames.map { f -> ParsedRecordEntry.Field(f, hashOf(member(id(LEFT), f)), loc()) }, loc()))
+
+    /**
+     * ```
+     * match it is
+     *   C { f = __h_C_f, … } -> structural { tag = "C", f = hash __h_C_f, … }
+     *   D -> structural { tag = "D" }
+     * ```
+     * The constructor's name stays in what is hashed, so two constructors holding equal components hash apart. A record
+     * of the name and `Int`s rather than the constructor rebuilt: every part of it is a closed type the native needs no declaration for.
+     */
+    private fun variantHash(ctors: List<Ctor>): ParsedExpr = ParsedMatch(id(LEFT), ctors.map { c ->
+        val (pat, names) = ctorPattern(c, "__h")
+        val tag = ParsedRecordEntry.Field("tag", com.mezze.language.parsedast.ParsedStringLit(listOf(com.mezze.language.parsedast.ParsedStringPart.Literal(c.name)), loc()), loc())
+        val parts = when {
+            c.fields == null -> emptyList()
+            c.whole -> listOf(ParsedRecordEntry.Field("payload", hashOf(id(names.single())), loc()))
+            else -> c.fields.zip(names).map { (f, n) -> ParsedRecordEntry.Field("of_$f", hashOf(id(n)), loc()) }
+        }
+        ParsedMatchCase(patterns = listOf(pat), body = structural(ParsedRecordLit(listOf(tag) + parts, loc())), loc = loc())
+    }, loc())
 
     /**
      * The native comparison behind each primitive's `Eq`.
@@ -437,9 +569,9 @@ object DerivedImplGenerator {
      * The `_` arm is omitted for a single-constructor variant (nothing else to
      * match, and a redundant arm would be flagged).
      */
-    private fun variantEq(def: ParsedVariantDef): ParsedExpr {
-        val multi = def.constructors.size > 1
-        val outer = def.constructors.map { ctor ->
+    private fun variantEq(ctors: List<Ctor>): ParsedExpr {
+        val multi = ctors.size > 1
+        val outer = ctors.map { ctor ->
             val (leftPat, leftNames) = ctorPattern(ctor, "__l")
             val (rightPat, rightNames) = ctorPattern(ctor, "__r")
             val sameCtor = conjunction(leftNames.zip(rightNames).map { (l, r) -> eq(id(l), id(r)) })
@@ -458,12 +590,12 @@ object DerivedImplGenerator {
      * by field (the compiler's variant-pattern lowering handles record-shaped
      * payloads); any other payload is bound whole as `<prefix>_payload`.
      */
-    private fun ctorPattern(ctor: ParsedVariantCtorDef, prefix: String): Pair<ParsedPattern, List<String>> {
-        val payload = ctor.dataType ?: return ParsedConstructorPattern(ctor.name, null, loc()) to emptyList()
-        if (payload is ParsedRecordType) {
-            val names = payload.entries.map { "${prefix}_${ctor.name}_${it.name}" }
-            val entries = payload.entries.zip(names).map { (entry, bound) ->
-                ParsedRecordPatternEntry(entry.name, ParsedVariablePattern(bound, loc()), loc())
+    private fun ctorPattern(ctor: Ctor, prefix: String): Pair<ParsedPattern, List<String>> {
+        val fields = ctor.fields ?: return ParsedConstructorPattern(ctor.name, null, loc()) to emptyList()
+        if (!ctor.whole) {
+            val names = fields.map { "${prefix}_${ctor.name}_$it" }
+            val entries = fields.zip(names).map { (field, bound) ->
+                ParsedRecordPatternEntry(field, ParsedVariablePattern(bound, loc()), loc())
             }
             return ParsedConstructorPattern(ctor.name, ParsedRecordPattern(entries, isOpen = false, loc = loc()), loc()) to names
         }
