@@ -382,7 +382,7 @@ class ImplDerivation(
                 !com.mezze.language.typechecker.abilities.BuiltInAbilities.isBoolVariant(type)
             else -> false
         }
-        if (!anonymous || (!overVariables && containsVarType(type)) || !hasDeclaredImplLeaf(type)) return false
+        if (!anonymous || (!overVariables && (containsVarType(type) || !hasDeclaredImplLeaf(type)))) return false
         val hashBuilder = MezzeHashBuilder()
         hashBuilder.append(if (hash) "derived_hash_shape" else "derived_eq_shape")
         com.mezze.language.ast.hashing.appendType(hashBuilder, type)

@@ -353,6 +353,25 @@ class Abilities(
         try { for (o in waiting) attempt(o) } finally { settling = false }
     }
 
+    /**
+     * A function typed to its end: each use of `Eq` or `Hash` at a group of constructors no type declares, still being built
+     * and not reaching [ty], the function's type, is the constructors it has — nothing outside the function can add to it —
+     * and is answered as at the end of the module: by the impl generated for it over its variables ([overItsVariables]).
+     */
+    fun localGroupsClosed(ty: MezzeType) {
+        val rows = HashSet<String>().also { rowsIn(s.resolve(ty), it) }
+        val local = open.filter { o ->
+            !o.resolved && o.args.size == 1 && shaped(o.ability.hash) && s.mentionsDeeper(o.args[0]) &&
+                s.resolve(o.args[0]).let { a -> a is VariantType && building(a) && !declaredLeaf(a, HashSet()) && HashSet<String>().also { rowsIn(a, it) }.none { it in rows } }
+        }
+        if (local.isNotEmpty()) close(local)
+    }
+
+    private fun rowsIn(t: MezzeType, out: MutableSet<String>) {
+        if (t is VariantType) t.rowVar?.let { out += it.name }
+        t.anyChild { rowsIn(it, out); false }
+    }
+
     /** Each use left open over a record still being found, whose fields are all found now: answered by an impl for it, or the program's fault. */
     fun regrown() {
         val waiting = open.filter { it.grew && !it.resolved }
@@ -383,8 +402,38 @@ class Abilities(
      * an equality of its own — with part of it not known yet. Its equality by structure alone would pass that newtype's by.
      */
     private fun shapeUnsettled(hash: Hash?, type: MezzeType): Boolean =
-        shaped(hash) && (type is RecordType || type is VariantType) &&
-            (s.mentionsMeta(type) || type.holdsTypeVar()) && declaredLeaf(type, HashSet())
+        shaped(hash) && (type is RecordType || type is VariantType) && (s.mentionsMeta(type) || type.holdsTypeVar()) &&
+            (declaredLeaf(type, HashSet()) || anonymousClosed(type))
+
+    /**
+     * A use of `Eq` or `Hash` at a shape no type declares and nothing in it declares an impl for, part of whose type is still
+     * to be inferred (`{ k = a } == { k = b }` with `a` unknown): it asks the ability of each unknown part, as the shape's
+     * equality is each part's own, and is answered by the impl generated for the shape over variables standing where those
+     * parts are. The function then declares `Eq 'a` for its caller, who chooses the type and with it the equality — a
+     * newtype's own included. By structure alone it passed a newtype's own by, whatever the caller chose.
+     * A group of constructors still being built waits until nothing more can be said of it.
+     */
+    private fun overItsVariables(o: Obligation, shape0: MezzeType): Boolean {
+        if (declaredLeaf(shape0, HashSet())) return false
+        if (building(shape0)) { if (!closing) return false; s.closeInferred(o.args[0]) }
+        val shape = s.resolve(o.args[0])
+        if (!anonymousClosed(shape) || building(shape) || holdsFunction(shape)) return false
+        val all = LinkedHashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(shape, it) }
+        // Variables the program wrote are asked of the annotation, by the route above; here only the inferred ones.
+        if (all.isEmpty() || all.any { it.id >= 0 }) return false
+        val standIns = all.withIndex().associate { (i, v) -> v to (VarType(TypeVar("'s$i", 0, 0)) as MezzeType) }
+        val skeleton = com.mezze.language.typechecker.types.substituteTypeVars(shape, standIns)
+        if (!deriving().registerShapeOverVariables(o.ability.hash, skeleton)) return false
+        done(o)
+        for (v in all) require(o.ability, listOf(VarType(v)), emptyMap(), required = true, parent = o)
+        return true
+    }
+
+    /** A record or a group of constructors no type declares, with nothing more to come or only what is being inferred: its impl is generated for it. */
+    private fun anonymousClosed(type: MezzeType): Boolean =
+        (type is RecordType && type.identity == TypeIdentity.Anonymous && type.rowVar == null) ||
+            (type is VariantType && type.identity == TypeIdentity.Anonymous && (type.rowVar == null || s.rowIsInferred(type.rowVar)) && type.constructors.isNotEmpty() &&
+                !com.mezze.language.typechecker.abilities.BuiltInAbilities.isBoolVariant(type))
 
     /** Whether [hash] is an ability generated for a whole shape that holds a newtype: `Eq`, and the `Hash` that agrees with it. */
     private fun shaped(hash: Hash?): Boolean =
@@ -562,25 +611,14 @@ class Abilities(
             }
             // An ability with associated types is answered by an impl that says what they are — written, or a format's generated one — or not at all.
             if ((o.ability.assoc.isEmpty() || com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) && known.none { s.mentionsMeta(it) }) {
-                // A shape that holds a newtype, over a variable the program wrote: no impl is generated for a shape not all known,
-                // and its equality by structure would pass the newtype's own by.
-                // Unless the function's annotation declares the ability for each such variable: the shape's impl is then
-                // generated over them, and asks of each what the annotation gives.
+                // A shape over a variable the program wrote: its equality by structure would pass by whatever type a caller
+                // chooses for the variable, a newtype with an equality of its own included. The shape's impl is generated over
+                // its variables and asks of each what the annotation gives; with the ability not declared for one, it is refused.
                 if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) {
                     // A group in it still being built is closed first, once nothing more can be said of it.
                     if (!closing && building(known[0])) { o.unmatched = true; o.waited = true; return }
                     val vars = LinkedHashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(known[0], it) }
                     val given = vars.all { v -> o.givens.any { g -> g.typeArgs.size == 1 && (g.typeArgs[0] as? VarType)?.variable == v && (g.abilityHash ?: named(g.abilityName, null)?.hash) == o.ability.hash } }
-                    // One variable, standing where a field or a constructor's field stands: the generated impl then asks one
-                    // dictionary, and each of its comparisons is a field's own. A shape over two variables, or with a variable
-                    // inside a shape of its own, is not generated for yet, and is refused as before rather than compared wrongly.
-                    val fields = when (val shape = known[0]) {
-                        is RecordType -> shape.fields.values.toList()
-                        is VariantType -> shape.constructors.values.flatMap { p -> (p as? RecordType)?.fields?.values?.toList() ?: listOfNotNull(p) }
-                        else -> emptyList()
-                    }
-                    val plain = vars.size == 1 && fields.all { it is VarType || !it.holdsTypeVar() }
-                    if (!plain) throw shapeNotWhole(known[0], o.site, o.ability.name)
                     if (!given || !deriving().registerShapeOverVariables(o.ability.hash, known[0])) throw shapeNotWhole(known[0], o.site, o.ability.name, vars)
                     done(o)
                     val current = givens
@@ -598,6 +636,7 @@ class Abilities(
                 // With a group in it still being built, the use waits: such a group may yet be given the constructors that decide it.
                 if (!closing && o.args.size == 1 && !growingHead(known[0]) && building(known[0])) { o.unmatched = true; o.waited = true; return }
             } else if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) {
+                if (overItsVariables(o, known[0])) return
                 // Part of a shape that holds a newtype is not known yet: its equality is generated for the whole of it, so the use
                 // waits for the rest — asked of the function's caller where a parameter decides it.
                 o.unmatched = true; o.waited = true
@@ -795,8 +834,8 @@ class Abilities(
     private fun holdsFunction(t: MezzeType): Boolean = t is FunctionType || t.anyChild { holdsFunction(it) }
 
     private fun shapeNotWhole(type: MezzeType, at: com.mezze.language.parsedast.Loc?, ability: String = "Eq", vars: Collection<TypeVar> = emptyList()) = com.mezze.language.typechecker.TypeCheckError(
-        "This ${if (ability == "Hash") "hashes" else "compares"} values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
-            "where part of the shape's type is not known: ${if (ability == "Hash") "the hash" else "equality"} for the whole shape is built from the whole type.",
+        "This ${if (ability == "Hash") "hashes" else "compares"} values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, whose ${if (ability == "Hash") "hash" else "equality"} is each part's own, " +
+            "and part of it is a type variable with no `$ability` declared for it: a caller may choose a type with ${if (ability == "Hash") "a hash" else "an equality"} of its own.",
         at, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
         hints = listOfNotNull(
             vars.takeIf { it.isNotEmpty() }?.let { vs -> "declare it for the variable the annotation writes: `with ${vs.joinToString(", ") { "$ability ${if (it.name.startsWith("'")) it.name else "'" + it.name}" }}`" },

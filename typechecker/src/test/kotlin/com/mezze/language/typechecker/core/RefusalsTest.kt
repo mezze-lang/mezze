@@ -518,6 +518,23 @@ class RefusalsTest {
         assertEquals(2, call.loc!!.startLine)
     }
 
+    /**
+     * A shape over a value whose type the caller chooses asks the ability of that type: its equality is each part's own, and
+     * by structure alone it passed a newtype's own by. The function's type says it, as `a == b`'s does.
+     */
+    @Test
+    fun `a shape over a parameter asks the parameter's type for equality and hash`() {
+        assertEquals("{ a: 'a, b: 'a } with Eq 'a -> Bool", typeOf("let g = { a, b } -> { k = a } == { k = b }", "g"))
+        assertEquals("{ a: 'a, b: 'a } with Eq 'a -> Bool", typeOf("let g = { a, b } -> Foo { v = a } == Foo { v = b }", "g"))
+        assertEquals("{ a: 'a, b: 'a } with Eq 'a -> Bool", typeOf("let g = { a, b } -> [Foo { v = a }] == [Foo { v = b }]", "g"))
+        assertEquals("{ a: 'a, b: 'a } with Eq 'a -> Bool", typeOf("let g = { a, b } -> { k = { j = a } } == { k = { j = b } }", "g"))
+        assertTrue("with Hash 'a" in typeOf("let g = { a } -> { k = a }.hash {}", "g"))
+        val rigid = refused("let g: { a: 'a, b: 'a } -> Bool = { a, b } -> { k = a } == { k = b }", ErrorCode.V0402_ABILITY_NOT_SATISFIED, "`{ k: 'a }`")
+        assertTrue(rigid.hints.any { "with Eq 'a" in it }, rigid.hints.toString())
+        // A group of constructors the function returns is not closed by the function: its caller may add to it.
+        assertTrue("Foo" in typeOf("let g = { a, b } -> if Foo { v = a } == Foo { v = b } then Foo { v = a } else Bar", "g"))
+    }
+
     @Test
     fun `a group of constructors still being built is closed for the comparison that needs it whole`() {
         assertEquals("{ x: | A | } -> Bool", typeOf("let g = { x } -> x == A", "g"))

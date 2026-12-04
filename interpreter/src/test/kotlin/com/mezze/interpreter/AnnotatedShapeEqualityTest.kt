@@ -94,18 +94,19 @@ class AnnotatedShapeEqualityTest {
             let f: { x: 'a } -> Bool = { x } -> { n = Tens.(11), t = x } == { n = Tens.(12), t = x }
             f { x = 1 }
         """)
-        assertTrue("part of the shape's type is not known" in message, message)
+        assertTrue("no `Eq` declared for it" in message, message)
     }
 
-    /** Not generated for yet — refused, never compared by structure. */
+    /** Each variable asks its own dictionary, and a shape inside the shape asks its impl in its turn. They were refused. */
     @Test
-    fun `a shape over two variables, or with the variable inside a shape of its own, is refused`() {
-        for (body in listOf(
-            "let f: { x: 'a, y: 'b } with Eq 'a, Eq 'b -> Bool = { x, y } -> { n = Tens.(11), t = x, s = y } == { n = Tens.(12), t = x, s = y }\nf { x = 1, y = Tens.(21) }",
-            "let f: { x: 'a } with Eq 'a -> Bool = { x } -> { n = Tens.(11), u = { v = x } } == { n = Tens.(12), u = { v = x } }\nf { x = 1 }",
-        )) {
-            val message = refused(body)
-            assertTrue("part of the shape's type is not known" in message, message)
-        }
+    fun `a shape over two variables, or with the variable inside a shape of its own, is compared by each part's own`() {
+        assertEquals("[true, false]", run("""
+            let f: { x: 'a, y: 'b, z: 'b } with Eq 'a, Eq 'b -> Bool = { x, y, z } -> { n = Tens.(11), t = x, s = y } == { n = Tens.(12), t = x, s = z }
+            [f { x = 1, y = Tens.(21), z = Tens.(22) }, f { x = 1, y = 21, z = 22 }]
+        """))
+        assertEquals("[true, false]", run("""
+            let f: { x: 'a, y: 'a } with Eq 'a -> Bool = { x, y } -> { n = Tens.(11), u = { v = x } } == { n = Tens.(12), u = { v = y } }
+            [f { x = Tens.(31), y = Tens.(32) }, f { x = 31, y = 32 }]
+        """))
     }
 }

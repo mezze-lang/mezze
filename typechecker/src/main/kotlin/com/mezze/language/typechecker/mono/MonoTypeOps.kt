@@ -289,11 +289,18 @@ internal fun typeMatchesTarget(
             // Same type name (e.g., both are "Json")
             val concreteName = concrete.identity.displayNameOrNull()
             if (concreteName != null && concreteName == target.identity.displayNameOrNull()) return true
-            // Same constructor set
-            if (concrete.constructors.keys == target.constructors.keys) return true
-            // Concrete has subset of target constructors (e.g., concrete is a single constructor variant)
-            if (concrete.constructors.keys.all { it in target.constructors }) return true
-            false
+            // Concrete has the target's constructors, or some of them (e.g., concrete is a single constructor variant)
+            if (!concrete.constructors.keys.all { it in target.constructors }) return false
+            // Constructors no type declares are a group by their payloads too: `| Foo { v: Int } |` is not the group an impl
+            // generated for `| Foo { v: Tens } |` is for, though the names are the same. A target over variables is for that
+            // group at any type there.
+            if (concreteName == null && target.identity.displayNameOrNull() == null && target.identity is TypeIdentity.Anonymous) {
+                return concrete.constructors.all { (k, p) ->
+                    val tp = target.constructors[k]
+                    p == tp || (p != null && tp != null && tp.holdsTypeVar() && typeArgsMatch(listOf(p), listOf(tp), variantDeclHasConstructors))
+                }
+            }
+            true
         }
         // A bare VarType target is an UNCONSTRAINED impl position — a blanket
         // `impl X for 'a` where the receiver self is a type variable, so it

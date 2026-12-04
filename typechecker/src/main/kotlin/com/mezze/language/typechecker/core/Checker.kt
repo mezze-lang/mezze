@@ -914,6 +914,7 @@ class Checker(internal val input: CoreInput) {
     private fun withConstraints(ty: MezzeType, groupSize: Int, group: MutableSet<Obligation>? = null, top: Top? = null): MezzeType {
         if (abilities.open.isEmpty()) return ty
         abilities.regrown(); s.drain()
+        abilities.localGroupsClosed(ty); s.drain()
         if (abilities.open.isEmpty()) return ty
         // A use an impl for any type waits on, over this binding's variables a function's type does not mention, or under a value, is that
         // impl's: no caller chooses it.
