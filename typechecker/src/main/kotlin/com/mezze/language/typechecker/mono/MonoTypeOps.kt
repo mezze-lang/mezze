@@ -251,7 +251,10 @@ internal fun typeMatchesTarget(
         // and are correctly rejected.
         concrete is MezzeType.RecordType && target is MezzeType.RecordType -> {
             identityVerdict(concrete.identity, target.identity) != IdentityVerdict.DISTINCT &&
-                concrete.fields == target.fields
+                (concrete.fields == target.fields ||
+                    // A shape impl generated over variables (`impl Eq for { n: Tens, t: 'a }`) is for that shape at any type there.
+                    (target.holdsTypeVar() && concrete.fields.keys == target.fields.keys &&
+                        typeArgsMatch(target.fields.keys.map { concrete.fields.getValue(it) }, target.fields.keys.map { target.fields.getValue(it) }, variantDeclHasConstructors)))
         }
         // Newtype receivers dispatch to `impl … for <NewtypeName>` whose target
         // is built as a MezzeType.TypeApplication (see ContextBuilder ParsedNewtypeDef →

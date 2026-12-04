@@ -1874,6 +1874,8 @@ class TypedASTCompiler(
                     // every other shape falls through to the old path verbatim, so no
                     // currently-resolving call site changes behaviour.
                     val opVarBindings = bindImplVarsForOp(opHash, listOf(receiverType))
+                    // What each of the op's own constraints is about here — see [ownDictTypes].
+                    val opOwnTypes = ownDictTypes(opHash, opVarBindings)
                     for (dictMethodName in opDictMethods.sorted()) {
                         val dictParamName = com.mezze.language.ast.MagicParams.dictParamName(dictMethodName)
                         val dictMethod = com.mezze.language.ast.MagicParams.methodOfKey(dictMethodName)
@@ -1909,6 +1911,7 @@ class TypedASTCompiler(
                                 perSiteDecode
                             } else {
                                 (perVarBound?.let { resolveOpHashFromConcreteTypes(dictMethod, listOf(it)) }
+                                    ?: opOwnTypes[dictMethod]?.let { (own, ability) -> resolveOpHashFromConcreteTypes(dictMethod, listOf(own), ability) }
                                     ?: resolveOpHashFromConcreteTypes(dictMethod, concreteTypesForDict))
                             }
                         if (ownForward != null) {
@@ -1918,7 +1921,7 @@ class TypedASTCompiler(
                             // own dicts (nested containers: `[[[P]]]`). Seed it with the
                             // structural binding so each recursion peels exactly one
                             // container level instead of re-guessing from the flat pile.
-                            val subTypes = perVarBound?.let { listOf(it) } ?: concreteTypesForDict
+                            val subTypes = (perVarBound ?: opOwnTypes[dictMethod]?.first)?.let { listOf(it) } ?: concreteTypesForDict
                             fields.add(FieldIR(dictParamName, refToDictedOp(resolvedHash, subTypes, src)))
                         } else {
                             // Forward from caller's dict params if available

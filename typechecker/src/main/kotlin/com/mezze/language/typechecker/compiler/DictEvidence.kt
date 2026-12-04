@@ -1014,6 +1014,21 @@ internal fun TypedASTCompiler.dictOpFromUse(fnType: MezzeType.FunctionType, key:
     return found.entries.singleOrNull()?.let { it.key to it.value }
 }
 
+/**
+ * Operation name → the type the called op's OWN constraint is about at this call, its impl's variables bound from the
+ * receiver ([bindings], see [bindImplVarsForOp]).
+ *
+ * The slot of an op whose key names no variable was filled from one flat pile of the call's types, the receiver
+ * among them. For an impl generated over a shape — `impl Eq for { n: Tens, t: 'a }  with Eq 'a` — the receiver IS a
+ * type the operation's name has an impl for: the impl being called. It was handed to itself as `'a`'s dictionary and
+ * read field `n` off an Int ("Expected record for field 'n', got: Long"). The constraint says which type the slot is
+ * for; the pile does not.
+ */
+internal fun TypedASTCompiler.ownDictTypes(opHash: Hash, bindings: Map<String, MezzeType>): Map<String, Pair<MezzeType, Hash?>> {
+    val constraints = (implOpLambdaForHash(opHash)?.type as? MezzeType.FunctionType)?.abilityConstraints.orEmpty()
+    return if (constraints.isEmpty() || bindings.isEmpty()) emptyMap() else ownTypePerMethod(constraints, bindings)
+}
+
 /** One dictionary slot of a wrapped op, resolved: its param name and the op to put there. */
 internal data class WrappedDictSlot(
     val dictParamName: String,

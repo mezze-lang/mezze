@@ -45,6 +45,9 @@ class ImplDef(
 class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: Map<String, MezzeType>) {
     var resolved = false
 
+    /** What the function it arose in declares of its own variables: a use that waits is answered later, when another function's are current. */
+    var givens: List<FunctionAbilityConstraint> = emptyList()
+
     /** No impl fits what is known of the arguments, and one of them is not known yet. */
     var unmatched = false
 
@@ -267,6 +270,7 @@ class Abilities(
         o.seq = uses++
         // What an impl requires arises where the use it answers did, whenever that impl is chosen.
         o.site = parent?.site ?: site
+        o.givens = parent?.givens ?: givens
         o.written = written
         o.parent = parent
         open += o
@@ -560,7 +564,30 @@ class Abilities(
             if ((o.ability.assoc.isEmpty() || com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) && known.none { s.mentionsMeta(it) }) {
                 // A shape that holds a newtype, over a variable the program wrote: no impl is generated for a shape not all known,
                 // and its equality by structure would pass the newtype's own by.
-                if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) throw shapeNotWhole(known[0], o.site)
+                // Unless the function's annotation declares the ability for each such variable: the shape's impl is then
+                // generated over them, and asks of each what the annotation gives.
+                if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) {
+                    // A group in it still being built is closed first, once nothing more can be said of it.
+                    if (!closing && building(known[0])) { o.unmatched = true; o.waited = true; return }
+                    val vars = LinkedHashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(known[0], it) }
+                    val given = vars.all { v -> o.givens.any { g -> g.typeArgs.size == 1 && (g.typeArgs[0] as? VarType)?.variable == v && (g.abilityHash ?: named(g.abilityName, null)?.hash) == o.ability.hash } }
+                    // One variable, standing where a field or a constructor's field stands: the generated impl then asks one
+                    // dictionary, and each of its comparisons is a field's own. A shape over two variables, or with a variable
+                    // inside a shape of its own, is not generated for yet, and is refused as before rather than compared wrongly.
+                    val fields = when (val shape = known[0]) {
+                        is RecordType -> shape.fields.values.toList()
+                        is VariantType -> shape.constructors.values.flatMap { p -> (p as? RecordType)?.fields?.values?.toList() ?: listOfNotNull(p) }
+                        else -> emptyList()
+                    }
+                    val plain = vars.size == 1 && fields.all { it is VarType || !it.holdsTypeVar() }
+                    if (!plain) throw shapeNotWhole(known[0], o.site, o.ability.name)
+                    if (!given || !deriving().registerShapeOverVariables(o.ability.hash, known[0])) throw shapeNotWhole(known[0], o.site, o.ability.name, vars)
+                    done(o)
+                    val current = givens
+                    givens = o.givens
+                    try { for (v in vars) require(o.ability, listOf(VarType(v)), emptyMap(), required = true, parent = o) } finally { givens = current }
+                    return
+                }
                 // A group still being built that holds a newtype: its hash is generated for the whole group, as its equality is,
                 // so the use waits for the group to be closed — by structure it would pass the newtype's own hash by.
                 if (!closing && o.args.size == 1 && shaped(o.ability.hash) && building(known[0]) && declaredLeaf(known[0], HashSet())) {
@@ -767,11 +794,14 @@ class Abilities(
 
     private fun holdsFunction(t: MezzeType): Boolean = t is FunctionType || t.anyChild { holdsFunction(it) }
 
-    private fun shapeNotWhole(type: MezzeType, at: com.mezze.language.parsedast.Loc?) = com.mezze.language.typechecker.TypeCheckError(
-        "This compares values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
-            "where part of the shape's type is not known: equality for the whole shape is built from the whole type.",
+    private fun shapeNotWhole(type: MezzeType, at: com.mezze.language.parsedast.Loc?, ability: String = "Eq", vars: Collection<TypeVar> = emptyList()) = com.mezze.language.typechecker.TypeCheckError(
+        "This ${if (ability == "Hash") "hashes" else "compares"} values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
+            "where part of the shape's type is not known: ${if (ability == "Hash") "the hash" else "equality"} for the whole shape is built from the whole type.",
         at, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
-        hints = listOf("compare the fields themselves, or compare the values where their type is settled — after they are built, or inside a function that takes that type"),
+        hints = listOfNotNull(
+            vars.takeIf { it.isNotEmpty() }?.let { vs -> "declare it for the variable the annotation writes: `with ${vs.joinToString(", ") { "$ability ${if (it.name.startsWith("'")) it.name else "'" + it.name}" }}`" },
+            "compare the fields themselves, or compare the values where their type is settled — after they are built, or inside a function that takes that type",
+        ),
     )
 
     /**

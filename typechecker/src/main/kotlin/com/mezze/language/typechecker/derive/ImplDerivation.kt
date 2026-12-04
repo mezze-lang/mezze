@@ -365,26 +365,35 @@ class ImplDerivation(
      * shape the runtime's structural equality is already the derived instance, and
      * generating an impl per record literal would only slow that path down.
      */
-    private fun registerDerivedShapeImpl(abilityHash: Hash?, type: MezzeType) {
+    /**
+     * The impl for a shape over variables its function's annotation writes, each with the ability declared for it
+     * (`with Eq 'a`): generated over those variables, as a declared type's over its parameters. True when one is recorded.
+     */
+    fun registerShapeOverVariables(abilityHash: Hash?, type: MezzeType): Boolean =
+        registerDerivedShapeImpl(abilityHash, type, overVariables = true)
+
+    /** True when the shape has its generated impl: recorded now, or already — two functions may compare one shape. */
+    private fun registerDerivedShapeImpl(abilityHash: Hash?, type: MezzeType, overVariables: Boolean = false): Boolean {
         val hash = WellKnownHashConstants.isHash(abilityHash)
-        if (!hash && !WellKnownHashConstants.isEq(abilityHash)) return
+        if (!hash && !WellKnownHashConstants.isEq(abilityHash)) return false
         val anonymous = when (type) {
             is MezzeType.RecordType -> type.identity is TypeIdentity.Anonymous && !type.isOpen
             is MezzeType.VariantType -> type.identity is TypeIdentity.Anonymous && type.rowVar == null && type.constructors.isNotEmpty() &&
                 !com.mezze.language.typechecker.abilities.BuiltInAbilities.isBoolVariant(type)
             else -> false
         }
-        if (!anonymous || containsVarType(type) || !hasDeclaredImplLeaf(type)) return
+        if (!anonymous || (!overVariables && containsVarType(type)) || !hasDeclaredImplLeaf(type)) return false
         val hashBuilder = MezzeHashBuilder()
         hashBuilder.append(if (hash) "derived_hash_shape" else "derived_eq_shape")
         com.mezze.language.ast.hashing.appendType(hashBuilder, type)
         val implKey = Hash(hashBuilder.build().toFullHexString())
-        if (generatedCodecImpls.containsKey(implKey)) return
+        if (generatedCodecImpls.containsKey(implKey)) return true
         generatedCodecImpls[implKey] = GeneratedCodecImpl(
             abilityName = if (hash) "Hash" else "Eq",
             targetTypes = listOf(type),
             contentHash = implKey,
         )
+        return true
     }
 
     /** Does [type] contain, at any depth, a component whose `Eq` is a DECLARED
