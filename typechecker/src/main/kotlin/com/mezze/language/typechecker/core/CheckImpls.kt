@@ -50,10 +50,17 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         val declared = decl.operations.firstOrNull { it.name == op.name } ?: continue
         diag?.operation(d, op, name)
         if (op.paramType != null || op.returnType != null) checkSignature(op)
-        val sig = a.ops[op.name] ?: throw Unsupported("an impl of an operation with constraints of its own")
+        val sig = a.ops[op.name] ?: unreadableOperation(a, op.name, op.loc)
         val lam = op.implementation as? ParsedLambda ?: throw TypeError("impl-op", "an impl operation that is not a function")
         val expected = substituteTypeVars(sig, map) as FunctionType
-        if (expected.abilityConstraints.any { c -> c.typeArgs.size != (abilities.named(c.abilityName, c.abilityHash)?.params?.size ?: -1) }) throw Unsupported("an operation's constraint on an ability not in scope")
+        expected.abilityConstraints.firstOrNull { c -> abilities.named(c.abilityName, c.abilityHash) == null }?.let { c ->
+            refuse(
+                "Operation '${op.name}' of ability '$name' requires '${c.abilityName}' of its types, and '${c.abilityName}' is not in scope in this module.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED,
+                "import '${c.abilityName}' beside '$name': an impl's body is given what its operation requires",
+                op.loc,
+            )
+        }
         // What the operation's declaration asks of its types is given to its body, with what the impl writes.
         // One over types the impl names outright is an impl's to answer, as any use of those types is.
         abilities.givens = written(op) + expected.abilityConstraints.filter { c -> c.typeArgs.any { !it.isGround } }
@@ -66,7 +73,8 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
             is ParsedLambdaParams.Untyped -> p.names
             is ParsedLambdaParams.Typed -> p.fields.map { it.name }
         }
-        val fields = (expected.paramType as? RecordType)?.fields ?: throw Unsupported("an operation whose parameters are not a record")
+        // An ability's operation takes a record: its declaration is refused otherwise (V0416).
+        val fields = (expected.paramType as RecordType).fields
         for (n in names) if (n !in fields) {
             // An operation its ability declares with no `it` takes no receiver: there is none for the impl to bind.
             // Worded where it is found: the operation's own fault.
@@ -85,21 +93,20 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         val row = fn.effects?.let(s::effects)
         val performs = row?.allEffectNames ?: emptySet()
         val says = declared.effects
+        val carried = "whatever a callback it calls performs (`...`)"
         when {
-            says == null -> if (performs.isNotEmpty() || row?.rowVar != null) throw Faults.implOpEffects(op.name, name, null, false, performs, op.loc)
+            says == null -> if (performs.isNotEmpty() || row?.rowVar != null) throw Faults.implOpEffects(op.name, name, null, false, performs + listOfNotNull(carried.takeIf { row?.rowVar != null }), op.loc)
             // `<...>` alone: whatever the implementation performs.
             says.isPolymorphic && says.allEffectNames.isEmpty() -> Unit
             // `<E, ...>`: at least what is named.
             says.isPolymorphic -> if (!performs.containsAll(says.allEffectNames)) throw Faults.implOpEffects(op.name, name, says.allEffectNames, true, says.allEffectNames - performs, op.loc)
             else -> {
                 if (!says.allEffectNames.containsAll(performs)) throw Faults.implOpEffects(op.name, name, says.allEffectNames, false, performs - says.allEffectNames, op.loc)
-                if (row?.rowVar != null) throw Unsupported("an impl operation whose row is open where its ability's is closed")
+                if (row?.rowVar != null) throw Faults.implOpEffects(op.name, name, says.allEffectNames, false, setOf(carried), op.loc)
             }
         }
         abilities.settle(); s.drain()
-        if (abilities.open.size > opened) {
-            throw Unsupported("an impl operation with an ability use its body leaves open")
-        }
+        leftOpen(opened)
         val hash = d.contentHash
         if (abilities.used.isNotEmpty() && d.forallVars.isNotEmpty() && hash != null) {
             // As the old solver records them: on the impl's variables as the operation's own parameters mention them.
@@ -115,9 +122,16 @@ private fun Checker.abilityImpl(d: ParsedImplAbilityDecl, target: ParsedImplTarg
         }
         // A use of this impl in its own module is asked for what its bodies turned out to need, which is the old solver's to do.
         if (abilities.unwritten) {
-            if (hash == null || abilities.used.any { it.second.removePrefix("'") !in mentionedBy(expected.paramType) }) {
-                throw Unsupported("an impl operation that needs an ability of a variable its parameters do not mention")
+            abilities.used.firstOrNull { it.second.removePrefix("'") !in mentionedBy(expected.paramType) }?.let { (ability, v, at) ->
+                refuse(
+                    "Operation '${op.name}' of this impl needs '$ability' of the impl's type variable '${v.removePrefix("'")}, which the impl does not declare " +
+                        "and none of the operation's parameters has the type of: no value passed to it brings that impl.",
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                    "declare the requirement where the operation is written: `${op.name}: { … } with $ability '${v.removePrefix("'")} -> … = …`",
+                    at ?: op.loc,
+                )
             }
+            checkNotNull(hash) { "an impl is stamped with its identity before it is typed" }
             needy += hash
             val mine = needs.getOrPut(hash) { LinkedHashSet() }
             for ((ability, v, _) in abilities.used) mine += ability to v.removePrefix("'")
@@ -141,9 +155,9 @@ private fun Checker.checkSignature(op: ParsedImplOp) {
 }
 
 private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
-    val hash = d.contentHash ?: throw Unsupported("an inherent impl with no identity")
+    val hash = checkNotNull(d.contentHash) { "an impl is stamped with its identity before it is typed" }
     val own = localMethods.getOrPut(hash) { HashMap() }
-    for (op in d.operations) {
+    for (op in calleesFirst(d.operations)) {
         val lam = op.implementation as? ParsedLambda ?: continue
         diag?.inherent(op, abilities.implVars)
         val opened = abilities.open.size
@@ -173,7 +187,12 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             is ParsedLambdaParams.Untyped -> p.names
             is ParsedLambdaParams.Typed -> p.fields.map { it.name }
         }
-        if (op.paramType != null && declared == null) throw Unsupported("an inherent operation whose written parameters are not a record")
+        if (op.paramType != null && declared == null) refuse(
+            "Operation '${op.name}' of an inherent impl takes a record of named parameters, the receiver among them as `it`, but its signature writes something else.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.V0416_ABILITY_OP_RECORD_PARAM_REQUIRED,
+            "write the parameters as a record: `${op.name}: { it: … } -> … = { it } -> …`",
+            op.paramType?.loc ?: op.loc,
+        )
         declaration()
         // An impl's variable is the user's to choose: an operation that works for one type only belongs in an impl for that type (T0210).
         s.rigid = "an inherent operation that works only when its impl's variable is one type"
@@ -204,7 +223,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             // Each argument a variable of the operation's or a type nothing is left to learn of, each associated type still to say.
             val args = o.args.map { s.prune(it) }
             if (o.unmatched || args.none { s.isUnbound(it) } || args.any { !s.isUnbound(it) && s.mentionsMeta(it) } || o.assoc.values.any { !s.isUnbound(s.prune(it)) }) {
-                throw Unsupported("an inherent operation with an ability use its body leaves open")
+                if (diag?.faulted() != true) throw staticUndetermined(asked(o))
             }
             if (needs.none { it.abilityName == o.ability.name && it.abilityHash == o.ability.hash && it.typeArgs.map(s::prune) == args }) {
                 needs += FunctionAbilityConstraint(o.ability.name, args, o.assoc, o.ability.hash).also { abilities.needOrder[it] = o.seq }
@@ -229,7 +248,7 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
             else fn.copy(effects = row.copy(performed = false, effectHashes = emptyMap(), rowVar = null))).let { if (needs.isEmpty()) it else it.copy(abilityConstraints = needs) }
         // A use met before this body gave the method a type of its own: the body's is that type.
         (own[op.name] as? FunctionType)?.let { early ->
-            if (needs.isNotEmpty()) throw Unsupported("an inherent operation used before its body says what it requires")
+            if (needs.isNotEmpty()) usedBeforeChecked(op.name, needs, op.loc)
             s.unify(early.paramType, type.paramType); s.unify(early.returnType, type.returnType); s.drain()
         }
         val opHash = Hash.computeOpHash(hash, op.name)
@@ -241,6 +260,21 @@ private fun Checker.inherentImpl(d: ParsedImplAbilityDecl) {
         opDrafts[op.implementation] = draft
         opKinds[op.implementation] = OpKind.INHERENT
     }
+}
+
+/** [ops] with each after those of them it calls as methods, where they do not call each other in a ring: a method is typed before its uses. */
+private fun Checker.calleesFirst(ops: List<ParsedImplOp>): List<ParsedImplOp> {
+    if (ops.size < 2) return ops
+    val byName = ops.associateBy { it.name }
+    val out = LinkedHashSet<ParsedImplOp>()
+    val entered = HashSet<ParsedImplOp>()
+    fun visit(op: ParsedImplOp) {
+        if (!entered.add(op)) return
+        members(op.implementation) { m -> byName[m]?.let(::visit) }
+        out += op
+    }
+    ops.forEach(::visit)
+    return out.toList()
 }
 
 private fun declaredName(t: MezzeType): String? = com.mezze.language.ast.PrimitiveTypes.toName(t)

@@ -29,8 +29,8 @@ private fun untick(m: Map<String, MezzeType>): Map<String, MezzeType> = m.mapKey
 /** `Effect.op { args }`: the operation's declared arrow for this use, and its effect among what the function performs. */
 internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, effect: String, env: Checker.Env): D {
     val decl = registry.lookupEffect(effect) ?: input.imports?.importedEffects?.get(effect)
-        ?: throw Unsupported("an effect whose declaration is not in scope")
-    val ops = context.getEffectOperationType(effect) as? RecordType ?: throw Unsupported("an effect whose operations are not in scope")
+        ?: throw Faults.effectNotDefined(effect, effect, e.loc)
+    val ops = context.getEffectOperationType(effect) as? RecordType ?: throw Faults.effectNotDefined(effect, effect, e.loc)
     val written = ops.fields[ma.member] as? FunctionType ?: throw TypeError("no-method", "no operation '${ma.member}' in effect '$effect'").worded { Faults.operationNotFound(ma, "Operation", "effect '$effect'", "operations", ops.fields.keys) }
     // Under a handler whose performer binds the effect's associated types, the operation is typed with those bindings;
     // a variable the performer binds one to is one variable for every such use in the declaration being typed.
@@ -62,11 +62,11 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     val own = decl.operations.firstOrNull { it.name == ma.member }
     // What the operation asks of its own variables (`comptime: … with Embeddable 'a -> 'a`), this use asks at its types.
     if (own != null && own.abilityConstraints.isNotEmpty()) {
-        if (fn.abilityConstraints.size != own.abilityConstraints.size) throw Unsupported("an effect operation with ability constraints")
+        check(fn.abilityConstraints.size == own.abilityConstraints.size) { "an effect operation's type carries each constraint its declaration writes" }
         for (c in fn.abilityConstraints) abilities.require(c)
     }
     val names = own?.effects?.toSet()?.takeIf { effect in it } ?: setOf(effect)
-    val a = ambient ?: throw Unsupported("an effect performed outside any function")
+    val a = ambient ?: outsideAnyFunction()
     for (n in names) { a.names += n; a.log += n; registry.resolveEffectHash(n)?.let { a.hashes[n] = it } }
     if (decl.associatedTypes.isNotEmpty()) {
         val vars = HashSet<TypeVar>()
@@ -112,6 +112,22 @@ private fun Checker.scoped(performer: String): Boolean {
         ?: (context.getPerformerTypeInfosByName(performer).firstOrNull()?.isScoped == true)
 }
 
+/** A scope hook written with parameters, a result annotation on its function, or a row: it is called with nothing and its effects are read off its body. */
+private fun scopeHookShape(op: ParsedPerformerOp): com.mezze.language.typechecker.TypeCheckError = com.mezze.language.typechecker.TypeCheckError(
+    "${op.name} takes no parameters and writes no effect row: it runs when a `perform` block is entered or left, with nothing passed to it, " +
+        "and what it performs is read off its body.",
+    op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0506_SCOPED_EFFECT_INIT_FINALIZE_REQUIRED,
+    hints = listOf("write it as `${op.name} = {} -> …`; what it needs comes from the performer's own parameters, `impl Effect for Performer { param: Type } where { … }`"),
+)
+
+/** A hook that calls a function whose row is written open: what it performs is added to each `perform` that installs the performer, and must be known here. */
+private fun hookRowOpen(d: ParsedPerformerDecl, op: ParsedPerformerOp): com.mezze.language.typechecker.TypeCheckError = com.mezze.language.typechecker.TypeCheckError(
+    "Hook '${op.name}' of performer '${d.performerName}' calls a function whose effects are left open (`<...>`). What a hook performs is added to every " +
+        "`perform` that installs '${d.performerName}', so it has to be known where the performer is written.",
+    op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED,
+    hints = listOf("give the function the hook calls a closed row — `{} -> T` for none, `{} -> T <Log>` for the effects it may perform"),
+)
+
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
 internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: MezzeType?): D {
     val toEffect = input.build.performerToEffect
@@ -119,9 +135,6 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     for (h in e.handlers) {
         val name = h.performer.localName
         val effect = toEffect[name] ?: run {
-            if (context.lookup(BindingKey.unqualified(name)) is TypingContext.LookupResult.Found || context.getPerformerTypeInfosByName(name).isNotEmpty()) {
-                throw Unsupported("a handler that is not a performer in scope")
-            }
             throw com.mezze.language.typechecker.TypeCheckError(
                 message = "Unknown performer '$name'. Performer has not been defined with 'impl Effect for $name'.",
                 loc = e.loc, errorType = com.mezze.language.typechecker.ErrorType.UNDEFINED_VARIABLE,
@@ -174,7 +187,13 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
                 .worded { com.mezze.language.typechecker.printing.Faults.scopedHandlerEscapes(h.performer.localName, e.loc) }
         }
         for (h in e.handlers) if (context.getPerformerTypeInfosByName(h.performer.localName).firstOrNull()?.suspensionType != null) {
-            throw Unsupported("a perform whose body is a function, under a handler that wraps its result")
+            refuse(
+                "This `perform` yields a function, and '${h.performer.localName}' ends its block with a result of its own when an operation aborts: " +
+                    "the function would be called after the `perform` is over, with no '${h.performer.localName}' left to take what it performs.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.V0511_SCOPED_HANDLER_ESCAPES,
+                "call the function inside the `perform` block, or return it unhandled and install '${h.performer.localName}' where it is called",
+                e.loc,
+            )
         }
         val row = bodyFn.effects?.let(s::effects)
         if (row != null && row.allEffectNames.any { it in handled }) {
@@ -276,8 +295,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     val instances = inner.instances.values.filter { it.name !in handled }
     if (outer == null) {
         // Which of these the old solver lets stand is its own rule.
-        if (!inExpression) throw Unsupported("a perform in a top-level binding")
-        if (left.isNotEmpty() || instances.isNotEmpty() || open != null) throw Unsupported("an effect performed outside any function")
+        if (!inExpression || left.isNotEmpty() || instances.isNotEmpty() || open != null) outsideAnyFunction()
     } else {
         for (n in left) { outer.names += n; outer.log += n; (inner.hashes[n] ?: registry.resolveEffectHash(n))?.let { outer.hashes[n] = it } }
         for (i in instances) instance(outer, i)
@@ -328,7 +346,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     }
     for (hook in listOfNotNull(initialize, finalize)) {
         val p = hook.paramType
-        if ((p != null && !(p is ParsedRecordType && p.entries.isEmpty() && !p.isOpen)) || hook.effects != null) throw Unsupported("a scope hook with a written signature")
+        if ((p != null && !(p is ParsedRecordType && p.entries.isEmpty() && !p.isOpen)) || hook.effects != null) throw scopeHookShape(hook)
     }
     annotationVars = HashMap()
     enclosingFn = null
@@ -348,7 +366,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             is ParsedLambdaParams.Untyped -> p.names.isEmpty() && !p.isOpen
             is ParsedLambdaParams.Typed -> p.fields.isEmpty()
         }
-        if (!none || lam.returnType != null || lam.abilityConstraints.isNotEmpty()) throw Unsupported("a scope hook that takes parameters")
+        if (!none || lam.returnType != null || lam.abilityConstraints.isNotEmpty()) throw scopeHookShape(op)
         diag?.operation(d, op)
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validateHook(lam.body, op.name, "impl '${d.performerName}'")
         declaration()
@@ -357,7 +375,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         ambient = mine; tail = false; unused = ArrayList()
         val body = try { infer(lam.body, empty.with(names), null) } finally { ambient = null; unused = kept }
         s.drain()
-        if (mine.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)).rowVar } != null) throw Unsupported("a scope hook whose row is open")
+        if (mine.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)).rowVar } != null) throw hookRowOpen(d, op)
         for (n in mine.names + mine.instances.keys) if (n != d.effect.localName) added += n
         mine.tail?.let { t -> for (n in s.effects(EffectRow(emptySet(), rowVar = t)).allEffectNames) if (n != d.effect.localName) added += n }
         // What the hook writes of its result is what its body gives: worded here, the hook's own fault.
@@ -420,7 +438,12 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         // A scope nothing has said the type of is each operation's own to decide, as the old solver solves each operation alone.
         if (scopeType != null && s.isUnbound(s.prune(scopeType))) scope[ScopedEffectConstants.SCOPE] = Checker.Local(s.fresh(), false)
         val declared = effect.operations.firstOrNull { it.name == op.name } ?: continue
-        val lam = op.implementation as? ParsedLambda ?: throw Unsupported("a performer operation that is not a lambda")
+        val lam = op.implementation as? ParsedLambda ?: refuse(
+            "Operation '${op.name}' of performer '${d.performerName}' must be written as a function: it ends by resuming or aborting the code that performed it.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.V0415_IMPL_OP_MUST_BE_LAMBDA,
+            "write it as `${op.name} = { … } -> cont.resume { val = … }`, calling the function you have inside it",
+            op.implementation.loc,
+        )
         diag?.operation(d, op)
         com.mezze.language.typechecker.validation.HandlerTailPositionValidator.validate(lam.body, op.name, "impl '${d.performerName}'")
         val cache = HashMap<String, TypeVar>()
@@ -433,7 +456,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
         val ret = if (free.isEmpty()) ret0 else substituteTypeVars(ret0, free)
         val cont = (EffectHandlerBindings.extendWithCont(context, ret, payload)
             .lookup(BindingKey.unqualified(ScopedEffectConstants.CONT)) as TypingContext.LookupResult.Found).binding
-        val handle = (cont as? TypingContext.Binding.Monomorphic)?.type as? RecordType ?: throw Unsupported("a continuation handle that is not a record")
+        val handle = (cont as TypingContext.Binding.Monomorphic).type as RecordType
         // `abort` returns whatever its position needs: a variable of this operation's.
         val contType = RecordType(handle.fields.mapValues { (k, t) ->
             if (k == ScopedEffectConstants.CONT_ABORT && t is FunctionType) t.copy(returnType = s.fresh()) else t
@@ -504,7 +527,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             }
         }
         abilities.settle(); s.drain()
-        if (abilities.open.size > opened) throw Unsupported("a performer operation with an ability use its body leaves open")
+        leftOpen(opened)
         if (row != null) for (n in row.allEffectNames) if (n != d.effect.localName) added += n
         declared()
         opDrafts[op.implementation] = draft
@@ -537,13 +560,19 @@ private fun Checker.schedulerHook(
     s.drain()
     val row = fn.effects?.let(s::effects)
     if (row != null) {
-        if (row.rowVar != null) throw Unsupported("a scheduler hook whose row is open")
+        if (row.rowVar != null) throw hookRowOpen(d, op)
         val performs = row.allEffectNames.filter { it != d.effect.localName }
-        if (performs.isNotEmpty() && added == null) throw Unsupported("a scheduler hook that performs an effect")
+        if (performs.isNotEmpty() && added == null) refuse(
+            "Hook '${op.name}' of performer '${d.performerName}' performs ${performs.sorted().joinToString(", ")}: it is called by the scheduler, outside the code " +
+                "that installed the performer, where nothing handles ${if (performs.size == 1) "that effect" else "those effects"}.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.V0501_EFFECT_NOT_HANDLED,
+            "handle ${if (performs.size == 1) "it" else "them"} inside the hook with `perform … in`",
+            op.loc,
+        )
         added?.addAll(performs)
     }
     abilities.settle(); s.drain()
-    if (abilities.open.size > opened) throw Unsupported("a scheduler hook with an ability use its body leaves open")
+    leftOpen(opened)
     declared()
     opDrafts[op.implementation] = draft
     opKinds[op.implementation] = OpKind.PERFORMER

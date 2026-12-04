@@ -163,15 +163,6 @@ internal class Diagnosis(private val c: Checker) {
     /** The kinds of place faults were found at. */
     private fun family(name: String) { families += name }
 
-    /** A construct inference does not handle, met on this walk: said so where nothing else is found at fault. */
-    fun unhandled(reason: String) {
-        if (!clean()) return
-        typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
-            phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = c.input.module.decls.firstOrNull()?.loc,
-            code = ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
-        ))
-    }
-
     // ---- types as a diagnostic shows them ---------------------------------------
 
     private val shownVars = HashMap<Int, VarType>()
@@ -280,7 +271,7 @@ internal class Diagnosis(private val c: Checker) {
         fun own(m: MezzeType?): TypeVar? = (m as? VarType)?.variable?.takeIf { it.id >= 0 && it in written }
         val l = own(x.left)
         val r = own(x.right)
-        val name = t.decl.variableName
+        val name = t.name
         val at = t.decl.value.loc
         if (l != null && r != null) {
             if (l.name.removePrefix("'") == r.name.removePrefix("'")) return null
@@ -638,10 +629,10 @@ internal class Diagnosis(private val c: Checker) {
                 val written = annotation.type as FunctionType
                 val inferred = written.copy(abilityConstraints = written.abilityConstraints + FunctionAbilityConstraint(o.ability.name, o.args.map(::shown), abilityHash = o.ability.hash))
                 val (a, i) = com.mezze.language.ast.prettyPrintTypePair(written, inferred)
-                "Type annotation for '${annotation.decl.variableName}' doesn't match inferred type: annotation says $a, but inferred $i " +
+                "Type annotation for '${annotation.name}' doesn't match inferred type: annotation says $a, but inferred $i " +
                     "(the body needs `with ${o.ability.name}`, which the annotation does not declare)"
             }
-            annotation != null -> "Type annotation ${if (x.kind == "assoc") "for" else "mismatch for"} '${annotation.decl.variableName}': ${x.message}"
+            annotation != null -> "Type annotation ${if (x.kind == "assoc") "for" else "mismatch for"} '${annotation.name}': ${x.message}"
             else -> said
         }
         return com.mezze.language.typechecker.TypeCheckError(
@@ -730,7 +721,9 @@ internal fun Checker.matched(p: ParsedPattern, context: String): Site = Site(dia
 internal fun Checker.annotated(d: ParsedLetDecl, inferred: MezzeType, written: MezzeType): Site {
     val value = s.prune(inferred)
     val left = if (value is FunctionType && written is FunctionType && written.abilityConstraints.isNotEmpty()) value.copy(abilityConstraints = written.abilityConstraints) else null
-    return Site(d.value.loc, "Type annotation on ${d.variableName}", ErrorContext.TypeAnnotation(bindingName = d.variableName), left = left)
+    // A destructuring `let` is named by what it binds.
+    val name = if (d.isSimpleBinding) d.variableName else d.pattern.extractBindings().joinToString(", ", "{ ", " }")
+    return Site(d.value.loc, "Type annotation on $name", ErrorContext.TypeAnnotation(bindingName = name), left = left)
 }
 
 /** [a] and [b] made equal, as [Store.unify] does; a diagnosis notes where and why, should they not be. */

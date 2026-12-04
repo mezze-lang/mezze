@@ -10,9 +10,6 @@ import com.mezze.language.typechecker.context.TypingContext
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typedast.TypedModule
 
-/** A construct inference does not handle: the module is reported as one it cannot check, saying [reason]. */
-class Unsupported(val reason: String) : RuntimeException(reason, null, false, false)
-
 /** What a module's inference reads: its syntax and the declarations in scope. */
 class CoreInput(
     val module: ParsedModule,
@@ -81,8 +78,6 @@ object CoreRun {
                 } catch (e: Diagnosed) {
                 } catch (e: TypeError) {
                     diagnosis.outside(e)
-                } catch (e: Unsupported) {
-                    diagnosis.unhandled(e.reason)
                 } catch (e: com.mezze.language.typechecker.TypeCheckError) {
                     diagnosis.thrown(e)
                 }
@@ -98,23 +93,12 @@ object CoreRun {
     fun check(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput): CoreResult {
         return try {
             CoreResult.Checked(scope { Checker(input).check() })
-        } catch (e: Unsupported) {
-            CoreResult.Rejected(unhandled(input, e.reason))
         } catch (e: TypeError) {
             rejected(input, scope, e)
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
             rejected(input, scope, e)
         }
     }
-
-    /** A module with a construct inference does not handle: reported as one it cannot check, saying why. */
-    private fun unhandled(input: CoreInput, reason: String): Rejection = Rejection(
-        listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-            phase = "Type Checking", message = "The typechecker cannot check this module: $reason.", loc = input.module.decls.firstOrNull()?.loc,
-            code = com.mezze.language.parsedast.diagnostics.ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE,
-        )),
-        emptyList(), emptyList(), emptyList(), emptyList(),
-    )
 
     private fun rejected(input: CoreInput, scope: (() -> CoreOutput) -> CoreOutput, first: Throwable): CoreResult {
         val rejection = diagnose(input, scope)

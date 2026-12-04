@@ -70,9 +70,9 @@ class Self(val type: MezzeType, val row: RowVar?) {
 }
 
 /**
- * This core's inference for one module: one walk per declaration group,
- * each expression's type unified into place as it is met. What is not handled
- * yet throws [Unsupported]; a fault in the program throws [TypeError].
+ * Inference for one module: one walk per declaration group, each expression's
+ * type unified into place as it is met. A fault in the program throws
+ * [TypeError], or the diagnostic itself where the raise site words it.
  */
 class Checker(internal val input: CoreInput) {
     internal val registry = input.registry
@@ -83,6 +83,15 @@ class Checker(internal val input: CoreInput) {
 
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
+
+    /**
+     * The program refused for a rule the raise site words itself: reported at [at], else at the expression being typed,
+     * else at the declaration being typed.
+     */
+    internal fun refuse(message: String, code: com.mezze.language.parsedast.diagnostics.ErrorCode, hint: String, at: Loc? = null): Nothing =
+        throw com.mezze.language.typechecker.TypeCheckError(
+            message, at ?: diag?.current?.loc ?: declAt.entries.firstOrNull { it.value == currentAt }?.key?.loc, code = code, hints = listOf(hint),
+        )
 
     internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null)
 
@@ -161,6 +170,9 @@ class Checker(internal val input: CoreInput) {
     private var groupFrom = 0
 
     internal val needy = HashSet<Hash>()
+
+    /** How many of each needy impl's answered uses have been asked what its bodies need. */
+    private val needyAsked = HashMap<Hash, Int>()
 
     /** What each of [needy]'s bodies needs: an ability, of the impl's variable so named. */
     internal val needs = HashMap<Hash, LinkedHashSet<Pair<String, String>>>()
@@ -341,8 +353,6 @@ class Checker(internal val input: CoreInput) {
                 if (decl.isSimpleBinding) {
                     if (tops.put(decl.variableName, Top(decl)) != null) throw TypeError("duplicate", "a top-level name bound twice")
                 } else {
-                    if (decl.pattern !is ParsedRecordPattern) throw Unsupported("a top-level let over a pattern that is not a record's")
-                    if (decl.typeAnnotation != null) throw Unsupported("a destructuring top-level let with an annotation")
                     val bound = decl.pattern.extractBindings()
                     for (n in bound) if (tops.put(n, Top(decl, n).also { it.part = true }) != null) throw TypeError("duplicate", "a top-level name bound twice")
                     tops[Top.key(decl)] = Top(decl, bound.firstOrNull() ?: "_pattern")
@@ -384,7 +394,7 @@ class Checker(internal val input: CoreInput) {
                 abilities.settle(); s.drain()
                 abilities.regrown(); s.drain()
                 abilities.close(); s.drain()
-                if (d.clean()) requireOfNeedy()
+                if (d.clean()) requireOfNeedy(last = true)
                 if (abilities.open.isNotEmpty() && d.clean()) constrainedValues(top)
             } catch (x: TypeError) { if (x.kind == "undetermined") d.outside(x) }
             d.partial = partial(top); throw Diagnosed
@@ -401,21 +411,9 @@ class Checker(internal val input: CoreInput) {
             if (gone.isNotEmpty()) { abilities.open.removeAll(gone); for (o in gone) o.resolved = true }
         }
         if (abilities.open.isNotEmpty()) constrainedValues(top)
-        if (abilities.open.isNotEmpty()) {
-            throw Unsupported("an ability use nothing determines")
-        }
-        requireOfNeedy()
-        // The old solver makes such a use's types the declaration's own: one variable each, or the trees part ways.
-        for (uses in earlyUsesOf.values) {
-            val byMine = HashMap<TypeVar, TypeVar>()
-            val byTheirs = HashMap<TypeVar, TypeVar>()
-            for ((theirs, copy) in uses) {
-                val mine = (s.prune(copy) as? VarType)?.variable ?: throw Unsupported("a declaration used at a type of its own by an impl written before it")
-                if (byMine.getOrPut(mine) { theirs } != theirs || byTheirs.getOrPut(theirs) { mine } != mine) {
-                    throw Unsupported("a declaration used at a type of its own by an impl written before it")
-                }
-            }
-        }
+        abilities.open.firstOrNull()?.let { throw staticUndetermined(asked(it)) }
+        requireOfNeedy(last = true)
+        abilities.open.firstOrNull()?.let { throw staticUndetermined(asked(it)) }
         for ((performer, block, at) in performSites) {
             val payload = abortPayloads[performer]?.let(s::resolve) ?: continue
             val used = s.resolve(block)
@@ -442,7 +440,11 @@ class Checker(internal val input: CoreInput) {
             // Outside any function nothing can add to a row left open: it performs only what it names.
             rest.rowVar?.takeIf { s.isMeta(it) }?.let { r -> s.unify(EffectRow(emptySet(), rowVar = r), EffectRow(emptySet())); rest = s.effects(EffectRow(emptySet(), rowVar = t)) }
             // The module's own expression performs what whoever runs the module handles: a row still open there is theirs to close.
-            if (rest.rowVar != null && !expression) throw Unsupported("an effect performed outside any function")
+            if (rest.rowVar != null && !expression) refuse(
+                "This top-level value performs effects at module-load time: what it calls may perform anything its caller's row carries. " +
+                    "The top level is for definitions. Effectful code must run inside a function.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.V0502_TOP_LEVEL_PERFORM, "move it into a function: `let name = {} -> …`",
+            )
             a.names += rest.effects
             for (i in rest.effectInstances) instance(a, i)
         }
@@ -454,18 +456,39 @@ class Checker(internal val input: CoreInput) {
 
     private fun inferGroup(group: List<ParsedDecl>) {
         if (group.any { it !is ParsedLetDecl }) {
-            val one = group.singleOrNull() ?: throw Unsupported("a performer or impl in a cycle with other declarations")
+            val one = group.singleOrNull() ?: run {
+                val performer = group.firstNotNullOfOrNull { it as? ParsedPerformerDecl }
+                val others = group.filterIsInstance<ParsedLetDecl>().flatMap { it.pattern.extractBindings() }
+                refuse(
+                    "Performer '${performer?.performerName}' and ${others.joinToString(", ") { "'$it'" }} are defined in terms of each other: an operation of the performer uses " +
+                        "${if (others.size == 1) "that function" else "those functions"}, and ${if (others.size == 1) "it installs" else "they install"} the performer with `perform`. " +
+                        "A performer is checked before the functions that install it, so neither can be checked first.",
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0709_CIRCULAR_TYPE_DEPENDENCY,
+                    "break the cycle: install the performer in the caller, or have the operation call a function that does not `perform` it",
+                    performer?.loc,
+                )
+            }
             currentAt = declAt[one] ?: 0
             typingTop = "<decl>"
             when (one) {
                 is ParsedPerformerDecl -> performer(one)
                 is ParsedImplAbilityDecl -> impl(one)
-                else -> throw Unsupported("a declaration that is not inferred")
+                else -> error("only a let, a performer and an impl are inferred")
             }
             return
         }
         val members = group.map { d -> d as ParsedLetDecl; tops.getValue(if (d.isSimpleBinding) d.variableName else Top.key(d)) }
-        if (members.size > 1 && members.any { !it.decl.isSimpleBinding }) throw Unsupported("a destructuring top-level let in a cycle with other declarations")
+        if (members.size > 1) members.firstOrNull { !it.decl.isSimpleBinding }?.let { m ->
+            val names = m.decl.pattern.extractBindings()
+            val others = members.filter { it !== m }.map { it.name }
+            refuse(
+                "The destructuring `let` of ${names.joinToString(", ") { "'$it'" }} uses ${others.joinToString(", ") { "'$it'" }}, which in turn " +
+                    "${if (others.size == 1) "uses" else "use"} what it binds: its value would be read before it is made.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE,
+                "bind the record under one name first (`let r = …`) and read its fields where they are used (`r.${names.firstOrNull() ?: "field"}`)",
+                m.decl.loc,
+            )
+        }
         s.level++
         for (t in members) {
             annotationVars = HashMap()
@@ -533,6 +556,8 @@ class Checker(internal val input: CoreInput) {
             t.draft = draft
         }
         for (t in members) t.self?.row?.let { selfRows.remove(it) }
+        // What an impl typed above turned out to need of its variables is asked of this group's uses of it while their types are still theirs to say.
+        requireOfNeedy()
         abilities.givens = emptyList()
         abilities.annotated = null
         abilities.writtenHere = null
@@ -565,9 +590,12 @@ class Checker(internal val input: CoreInput) {
         }
         // Mutually recursive functions share their constraints: each takes those over the variables its own type mentions,
         // and one over none of theirs is the old solver's to say.
-        if (members.size > 1 && shared.isNotEmpty()) {
+        if (members.size > 1) {
+            // One that reaches none of their types, or a receiver-less operation at a type none of them settles, has no caller to choose its impl.
             val mine = abilities.open.filter { o -> o.asked || (o.args + o.assoc.values).any { s.mentionsGeneric(it) } }
-            if (mine.any { it !in shared }) throw Unsupported("an ability use at a type its function does not mention")
+            mine.firstOrNull { it !in shared }?.let { throw staticUndetermined(asked(it)) }
+            abilities.open.firstOrNull { o -> o.static != null && o.seq >= groupFrom && !o.resolved && o !in shared && s.prune(o.args[0]).let { it is VarType && s.isUnbound(it) && s.mentionsDeeper(it) } }
+                ?.let { throw staticUndetermined(it) }
             abilities.open.removeAll(shared)
             for (o in shared) o.resolved = true
         }
@@ -660,7 +688,12 @@ class Checker(internal val input: CoreInput) {
             }
             val tail = has?.rowVar
             if (tail != null && tail != open) {
-                if (!s.rowIsUnbound(tail)) throw Unsupported("two written effect row variables in one function")
+                if (!s.rowIsUnbound(tail)) refuse(
+                    "This function's annotation writes `<...>` for the effects of the callbacks it is given, but its body also performs the effects of a callback " +
+                        "of an enclosing function — another open row, which the annotation's `<...>` does not stand for.",
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+                    "leave this local function unannotated so its effects are inferred, or pass the enclosing callback to it as an argument",
+                )
                 s.joinTails(tail, open)
             }
         } else if ((has?.allEffectNames ?: emptySet<String>()) != (declared?.allEffectNames ?: emptySet<String>())) {
@@ -760,13 +793,12 @@ class Checker(internal val input: CoreInput) {
             }
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
-        val fn = s.prune(ty) as? FunctionType ?: throw Unsupported("a constrained value that is not a function")
+        val fn = s.prune(ty) as FunctionType
         for (o in mine) if (o.unmatched && com.mezze.language.typechecker.WellKnownHashConstants.isCodecAbility(o.ability.hash)) {
             // What a format's use decodes into, said nowhere in the function's type: no caller can say it either.
             if (top != null && o.seq >= groupFrom && producedUnreached(o, fn)) {
                 throw TypeError("unmentioned", "an ability use at a type its function does not mention").worded { Faults.abilityAtUnmentionedType(asked(o).ability.name, top.name, top.decl.loc) }
             }
-            throw Unsupported("an ability use no written impl matches (${o.ability.name})")
         }
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
         // when it can, as the old solver keeps it. One reaching none of them is the old solver's to say.
@@ -794,7 +826,7 @@ class Checker(internal val input: CoreInput) {
                     throw TypeError("unmentioned", "an ability use at a type its function does not mention").worded { Faults.abilityAtUnmentionedType(o.ability.name, top.name, top.decl.loc) }
                 }
             }
-            throw Unsupported("an ability use at a type its function does not mention")
+            throw staticUndetermined(asked(mine.first { it !in reached }))
         }
         if (group != null) { group += reached; return if (reached.isEmpty()) ty else fn.copy(abilityConstraints = keyed(reached)) }
         val constraints = keyed(mine)
@@ -807,9 +839,10 @@ class Checker(internal val input: CoreInput) {
      * What the bodies of an impl in this module turned out to need of its variables, asked of each use the impl answered,
      * at that use's types. A use whose types are not all known by now is the old solver's.
      */
-    private fun requireOfNeedy() {
-        if (needy.isEmpty()) return
-        val asked = HashMap<Hash, Int>()
+    private fun requireOfNeedy(last: Boolean = false) {
+        // Inside an impl's own operation, what a body needs is the operation's to say: asked once the module is typed.
+        if (needy.isEmpty() || (!last && abilities.strict)) return
+        val asked = needyAsked
         while (true) {
             var more = false
             for (h in needy) {
@@ -820,25 +853,43 @@ class Checker(internal val input: CoreInput) {
                 for (i in from until uses.size) {
                     val (map, o) = uses[i]
                     for ((ability, v) in needs[h].orEmpty()) {
-                        val arg = map.entries.firstOrNull { it.key.name.removePrefix("'") == v }?.value?.let(s::resolve)
-                        if (arg == null || s.mentionsMeta(arg) || arg.holdsTypeVar()) throw Unsupported("a use of an impl in the module whose bodies decide what it requires")
+                        val arg = map.entries.firstOrNull { it.key.name.removePrefix("'") == v }?.value?.let(s::resolve) ?: continue
+                        // The use's function was finished before the impl's bodies were typed: its type can no longer be made to ask.
+                        if (last && s.mentionsGeneric(arg)) refuse(
+                            "This use of '${o.ability.name}' is answered by an impl written later in this module whose operations turn out to need '$ability' of " +
+                                "its type variable '$v, though the impl does not say so: the function this use is in was checked before that was known, and its type does not ask for it.",
+                            com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                            "say what the impl's operation requires where it is written (`op: { … } with $ability '$v -> …`), or write the impl above the functions that use it",
+                            o.site,
+                        )
                         abilities.requireOf(ability, arg, o)
                         more = true
                     }
                 }
             }
             if (!more) return
-            abilities.settle(); s.drain()
+            if (last) abilities.settle()
+            s.drain()
         }
     }
 
     /** The use the program wrote that [o] was brought by: an impl's requirement is reported as the use that chose the impl. */
-    private fun asked(o: Obligation): Obligation { var x = o; while (true) x = x.parent ?: return x }
+    internal fun asked(o: Obligation): Obligation { var x = o; while (true) x = x.parent ?: return x }
+
+    /**
+     * The uses of abilities opened since [opened] that an operation's body left unsettled: no caller of the operation can
+     * settle them, so the first is the program's fault — unless a fault already reported is what left them so.
+     */
+    internal fun leftOpen(opened: Int) {
+        if (abilities.open.size <= opened) return
+        if (diag?.faulted() != true) throw staticUndetermined(asked(abilities.open[opened]))
+        while (abilities.open.size > opened) abilities.open.removeAt(abilities.open.size - 1).resolved = true
+    }
 
     /** A receiver-less operation's use at a type nothing determines and no caller can supply: T0215. */
-    private fun staticUndetermined(o: Obligation): TypeError {
+    internal fun staticUndetermined(o: Obligation): TypeError {
         val op = o.static
-        val shown = com.mezze.language.ast.prettyPrintType(s.resolve(o.args[0]))
+        val shown = com.mezze.language.ast.prettyPrintType(o.args.map { s.resolve(it) }.let { all -> all.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: all[0] })
         return TypeError("unmentioned", "a receiver-less operation used at a type nothing determines").worded { Faults.ambiguousAbilityType(o.ability.name, op, shown, o.site) }
     }
 
@@ -1122,10 +1173,15 @@ class Checker(internal val input: CoreInput) {
     private fun requireFirstOrder(t: MezzeType) {
         fun go(x: MezzeType, top: Boolean) {
             if (x is FunctionType) {
-                if (!top && x.abilityConstraints.isNotEmpty()) throw Unsupported("a callback with ability constraints")
+                if (!top && x.abilityConstraints.isNotEmpty()) refuse(
+                    "A function taken or returned as a value cannot ask for abilities of its own with `with` " +
+                        "(here `with ${x.abilityConstraints.joinToString(", ") { it.abilityName }}`): whoever calls it has no way to pass it an impl.",
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0901_STRUCTURAL_VALIDATION,
+                    "write the constraint on the enclosing function's own signature, `{ … } with ${x.abilityConstraints.first().abilityName} 'a -> …`, so its caller supplies the impl",
+                )
                 for (c in x.abilityConstraints) {
-                    val a = abilities.named(c.abilityName, c.abilityHash) ?: throw Unsupported("a constraint on an ability not in scope")
-                    if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
+                    val a = abilities.named(c.abilityName, c.abilityHash) ?: throw Faults.abilityNotDefined(c.abilityName, diag?.current?.loc)
+                    check(c.typeArgs.size == a.params.size) { "a constraint fills its ability's parameters where it is written (V0705)" }
                     for ((k, v) in c.associatedTypeBindings) {
                         val name = k.removePrefix("'")
                         if (a.assoc.none { it.first == name }) {
@@ -1247,7 +1303,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** Each member name [e] reads or calls. */
-    private fun members(e: ParsedExpr, use: (String) -> Unit) {
+    internal fun members(e: ParsedExpr, use: (String) -> Unit) {
         if (e is ParsedMemberAccess) use(e.member)
         if (e is ParsedMacroCall) members(e.compiled(), use) else for (c in e.children()) members(c, use)
     }
@@ -1386,7 +1442,7 @@ class Checker(internal val input: CoreInput) {
                 }
             val found = context.lookup(BindingKey.unqualified(def.constructor)) as? TypingContext.LookupResult.Found
                 ?: throw TypeError("not-exported", "the constructor of '${e.typeName}' is not in scope").worded { Faults.newtypeConstructorPrivate(e.typeName, e.loc) }
-            val fn = use(importedType(found.binding)) as? FunctionType ?: throw Unsupported("a newtype whose constructor is not a function")
+            val fn = use(importedType(found.binding)) as FunctionType
             val wasTail = tail
             tail = false
             val value = infer(e.value, env, fn.paramType)
@@ -1404,7 +1460,7 @@ class Checker(internal val input: CoreInput) {
             code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0402_PIPE_PLACEHOLDER_MISUSE,
             hints = listOf("`@` is only valid in pipe rhs: `x |> f { arg = @ }`"),
         )
-        is ParsedPipe -> throw Unsupported("a pipe")
+        is ParsedPipe -> error("a pipe is rewritten into its call before a module is typed")
         is ParsedPerform -> perform(e, env, expected)
         is ParsedEffectCall -> {
             // `perform op { … }` with no effect named: there is none to look the operation up in.
@@ -1447,7 +1503,7 @@ class Checker(internal val input: CoreInput) {
         // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both —
         // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
         if (widens(a, b, 0)) return widened(a, b, site)
-        joined { meet(a, b, site) }
+        meet(a, b, site)
         return a
     }
 
@@ -1507,14 +1563,6 @@ class Checker(internal val input: CoreInput) {
         return a
     }
 
-    /** Two branches made one type: where they are functions that perform different effects, the old solver gives the result both. */
-    private inline fun joined(unify: () -> Unit) {
-        try { unify() } catch (e: TypeError) {
-            if (e.kind == "effects") throw Unsupported("branches whose functions perform different effects")
-            throw e
-        }
-    }
-
     /** What the elements of the list literal being typed have come to so far. */
     private var joinedElement: MezzeType? = null
 
@@ -1568,7 +1616,10 @@ class Checker(internal val input: CoreInput) {
         }
         imported(name, q)?.takeIf { it.valueConstraints.isNotEmpty() }?.let { b ->
             val constraints = b.valueConstraints.map { c ->
-                val def = registry.lookupAbility("", c.abilityHash) ?: abilities.named("", c.abilityHash)?.decl ?: throw Unsupported("an imported value constrained by an ability not in scope")
+                val def = registry.lookupAbility("", c.abilityHash) ?: abilities.named("", c.abilityHash)?.decl ?: refuse(
+                    "'$name' is a value whose type asks for an ability that is not in scope in this module, so its use here cannot be asked for it.",
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED, "import the ability beside '$name' from the module that declares it", e.loc,
+                )
                 FunctionAbilityConstraint(def.name, c.typeArgs, abilityHash = c.abilityHash)
             }
             // Its type and constraints instantiated together: each use settles them.
@@ -1607,7 +1658,7 @@ class Checker(internal val input: CoreInput) {
                 val sc = b.scheme
                 val fn = sc.type as? FunctionType
                 if (sc.constraints.isEmpty() || (fn != null && fn.abilityConstraints.isNotEmpty())) sc.type
-                else throw Unsupported("an imported scheme whose constraints are not on its type")
+                else error("a constrained value is used through its constraints, a constrained function through its type's")
             }
         }.also(::requireFirstOrder).let(s::produced)
     }
@@ -1645,10 +1696,9 @@ class Checker(internal val input: CoreInput) {
             if (extra.isNotEmpty()) throw TypeError("callback-names", "a callback naming a field its open type does not guarantee").worded { Faults.callbackNeedsUnguaranteed(e, extra, slot.fields.keys) }
             val p = e.params
             // An annotated definition's own annotation already says "maybe more"; a callback handed to a call says it with `...`.
-            if (p is ParsedLambdaParams.Untyped && !p.isOpen && e in handed && e !== enclosingValue) {
+            if (e !== enclosingValue && !(p is ParsedLambdaParams.Untyped && p.isOpen)) {
                 throw TypeError("callback-names", "a closed callback pattern against an open callback type").worded { Faults.callbackClosedAgainstOpen(e, names, slot.fields.keys) }
             }
-            if (e !== enclosingValue && !(p is ParsedLambdaParams.Untyped && p.isOpen)) throw Unsupported("a callback against an open callback type")
         }
         val params = when (val p = e.params) {
             is ParsedLambdaParams.Untyped -> {
@@ -1722,6 +1772,12 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** What a call performs, added to the enclosing function's row. */
+    /** An effect performed where no function's row can take it. */
+    internal fun outsideAnyFunction(): Nothing = refuse(
+        "An effect is performed here, outside any function: nothing can handle it. Effectful code must run inside a function.",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.V0502_TOP_LEVEL_PERFORM, "move it into a function: `{} -> …`",
+    )
+
     internal fun include(row: EffectRow?) {
         if (row?.rowVar != null) ambient?.polymorphic = true
         val r = row?.let(s::effects) ?: return
@@ -1729,7 +1785,7 @@ class Checker(internal val input: CoreInput) {
             if (r.performed) ambient?.performed = true
             return
         }
-        val a = ambient ?: throw Unsupported("an effect performed outside any function")
+        val a = ambient ?: outsideAnyFunction()
         if (r.performed) a.performed = true
         a.names += r.effects; a.log += r.effects; a.hashes += r.effectHashes
         for (i in r.effectInstances) instance(a, i)
@@ -1849,7 +1905,7 @@ class Checker(internal val input: CoreInput) {
             if (row.rowVar == null) continue
             ambient?.polymorphic = true
             val now = s.effects(row)
-            val a = ambient ?: if (now.allEffectNames.isEmpty() && now.rowVar == null) continue else throw Unsupported("an effect performed outside any function")
+            val a = ambient ?: if (now.allEffectNames.isEmpty() && now.rowVar == null) continue else outsideAnyFunction()
             for (n in now.effects) if (n !in row.caughtByAncestor) { a.names += n; a.log += n; (now.effectHashes[n] ?: registry.resolveEffectHash(n))?.let { h -> a.hashes[n] = h } }
             for (i in now.effectInstances) if (i.name !in row.caughtByAncestor) instance(a, i)
             if (now.performed) a.performed = true
@@ -2036,30 +2092,42 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun binary(e: ParsedBinaryOp, env: Env): D {
-        val op = e.op.resolved ?: throw Unsupported("an unknown operator")
+        val op = e.op.resolved ?: error("the parser resolves every operator it accepts")
         if (diag != null) com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol)
         val wasTail = tail
         tail = false
         try {
             val access = ParsedMemberAccess(e.left, op.method, e.loc)
             val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field("r", e.right, e.loc)), e.loc), e.loc)
-            val a = abilities.named(op.ability.name) ?: throw Unsupported("an operator whose ability is not in scope")
             // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
-            if (!com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(a.hash)) throw Unsupported("an operator whose ability is not the standard one")
+            val a = abilities.named(op.ability.name)?.takeIf { com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(it.hash) } ?: refuse(
+                "Operator '${e.op.symbol}' is the operation '${op.method}' of the standard ability '${op.ability.name}', which is not in scope here.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.T0401_UNKNOWN_OPERATOR,
+                "the prelude brings the operator abilities into every module; a declaration of the same name in this module hides the standard one — rename it",
+                e.loc,
+            )
             val recv = infer(e.left, env, null)
             consume(recv.ty)
             return abilityCall(call, access, recv, a, env)
         } finally { tail = wasTail }
     }
 
+    /** An operation whose declared signature could not be read in this module: its row names an effect that is not in scope here. */
+    internal fun unreadableOperation(a: AbilityDef, op: String, at: Loc?): Nothing = refuse(
+        "Operation '$op' of ability '${a.name}' cannot be used here: its signature names an effect that is not in scope in this module.",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.V0505_EFFECT_NOT_DEFINED,
+        "import the effects the operation's row names from the module that declares '${a.name}'",
+        at,
+    )
+
     /** `Ability.op { args }`: an operation with no receiver, its impl chosen by what the ability's own parameter turns out to be. */
     private fun staticOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, a: AbilityDef, env: Env): D {
-        if (a.params.size != 1) throw Unsupported("a receiver-less operation of an ability with several parameters")
         abilities.site = e.loc
         if (a.decl.operations.none { it.name == ma.member }) throw TypeError("no-method", "no operation '${ma.member}' in ability '${a.name}'")
             .worded { Faults.operationNotFound(ma, "Method", "ability '${a.name}'", "methods", a.decl.operations.map { it.name }) }
-        val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
-        val params = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("an operation whose parameters are not a record")
+        val (fn, ob) = abilities.operation(a, ma.member) ?: unreadableOperation(a, ma.member, e.loc)
+        // An ability's operation takes a record: its declaration is refused otherwise (V0416).
+        val params = s.prune(fn.paramType) as RecordType
         // Called so with its receiver given (`A.op { it = v, … }`), the receiver among the arguments chooses the impl.
         val arg = infer(e.arguments, env, params)
         s.unify((s.prune(arg.ty) as? RecordType)?.let { fitted(s.record(params), s.record(it)) } ?: arg.ty, params)
@@ -2071,8 +2139,15 @@ class Checker(internal val input: CoreInput) {
         if (params.fields.containsKey(Keywords.IT)) {
             // With the receiver inside a spread (`A.op { ...args }`) the whole record is passed to the impl the receiver's type chooses.
             val given = ((arg as? DRecord)?.entries?.firstOrNull { it is DFieldEntry && it.name == Keywords.IT } as? DFieldEntry)?.value
-            if (given != null) return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args[0]), null), false, e.loc, fn.returnType).also { it.open = true }
+            if (given != null) return DMethod(given, given.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(a, null, null, listOf(ob.args.last()), null), false, e.loc, fn.returnType).also { it.open = true }
         }
+        // With no receiver, the one type the ability is over chooses the impl: an ability over several has no one type to go by.
+        if (a.params.size != 1) refuse(
+            "'${a.name}.${ma.member}' is called with no receiver, and '${a.name}' is an ability over ${a.params.size} types: a receiver-less call chooses its impl by one type alone.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.T0216_AMBIGUOUS_DISPATCH,
+            "give the operation an `it` parameter and call it on a value (`v.${ma.member} { … }` or `${a.name}.${ma.member} { it = v, … }`), so the receiver chooses the impl",
+            e.loc,
+        )
         ob.static = ma.member
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
     }
@@ -2112,13 +2187,19 @@ class Checker(internal val input: CoreInput) {
                     // An impl for the constructor at particular arguments (`impl Seq (Seq 'a)`): the one whose target the receiver can be.
                     ?: com.mezze.language.typechecker.util.pickByStructure(known, inherent.filter { it.targetType != null }) { it.targetType }
                     ?: inherent.singleOrNull()?.takeIf { able.isEmpty() }
-                // The old solver's generator had only a variable for this receiver: it leaves the choice among several impls to its solver, and writes the call so.
-                if (picked != null && recv.open && able.isEmpty() && inherent.size > 1) return lateCall(e, ma, recv, picked, inherent, env)
                 if (picked != null) return inherentCall(e, ma, recv, picked, env)
                 if (able.isEmpty()) {
                     // A record has no methods: what is called is a field, and one it does not have is the program's fault.
                     if (known is RecordType && known.rowVar == null) throw TypeError("record-fields", "no field '$m' in the receiver").worded { Faults.fieldNotFound(ma, known.fields.keys, false) }
-                    if (known is VarType) throw Unsupported("an inherent method no impl of which is for the receiver's type")
+                    // A variable the program wrote stands for any type its caller chooses: no method is for every type.
+                    if (known is VarType) throw TypeError("no-method", "a method called on a value of a written type variable").worded {
+                        com.mezze.language.typechecker.TypeCheckError(
+                            "Method '$m' is called on a value of type `${prettyPrintType(diag?.shown(rt) ?: known)}`, a type variable: it stands for whatever type the caller chooses, " +
+                                "and '$m' exists only for ${inherent.map { it.targetTypeName }.distinct().joinToString(", ")}.",
+                            e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0206_METHOD_NOT_FOUND,
+                            hints = listOf("take the type the method is for in place of the variable, or call an operation every type has (`to_dbg {}`)"),
+                        )
+                    }
                     throw TypeError("no-method", "no impl of '$m' for the receiver's type").worded {
                         Faults.noInherentMethod(m, com.mezze.language.typechecker.util.receiverTypeName(known) ?: com.mezze.language.ast.prettyPrintType(known),
                             inherent.map { it.targetTypeName }, e.loc)
@@ -2129,8 +2210,8 @@ class Checker(internal val input: CoreInput) {
                 return deferredCall(e, ma, recv, inherent, env)
             }
         }
-        if (able.size != 1) throw Unsupported("a method several abilities declare")
-        return abilityCall(e, ma, recv, able[0], env, pin)
+        // An operation name means one ability in a scope: a second declaring it is refused before anything is typed (V0701).
+        return abilityCall(e, ma, recv, able.single(), env, pin)
     }
 
     /** A member read off a value known not to be a record: what that means, if anything, is the old solver's rule. */
@@ -2153,7 +2234,6 @@ class Checker(internal val input: CoreInput) {
         fun shown(x: MezzeType) = diag?.shown(x) ?: s.resolve(x)
         fun variant(v: VariantType) {
             // A variant has no fields, however many constructors it has: a payload's are reached by matching it.
-            if (s.variant(v).rowVar != null && s.variant(v).constructors.size > 1) throw Unsupported("a member read off a value that is not a record")
             fault { Faults.fieldOnVariantMessage(e.member, com.mezze.language.ast.prettyPrintType(shown(v)), s.variant(v).constructors.keys.singleOrNull()) }
         }
         when (val x = s.prune(t)) {
@@ -2165,11 +2245,10 @@ class Checker(internal val input: CoreInput) {
                 when (val ex = s.expand(x)) {
                     is RecordType -> Unit
                     is VariantType -> variant(ex)
-                    else -> throw Unsupported("a member read off a value that is not a record")
+                    else -> fault { Faults.fieldOnNonRecordMessage(e.member, shown(ex ?: x)) }
                 }
             }
             is VariantType -> variant(x)
-            is EffectRow -> throw Unsupported("a member read off a value that is not a record")
             else -> {
                 fault { Faults.fieldOnNonRecordMessage(e.member, shown(x)) }
             }
@@ -2188,13 +2267,19 @@ class Checker(internal val input: CoreInput) {
 
     private fun arguments(e: ParsedFunctionCall, env: Env): Pair<D, RecordType> {
         val arg = infer(e.arguments, env, null)
-        val at = s.prune(arg.ty) as? RecordType ?: throw Unsupported("a method call whose arguments are not a record")
+        val given = s.prune(arg.ty)
+        // Arguments spread from a record nothing has said the fields of: a record all the same, its fields still to be learned.
+        val at = given as? RecordType ?: if (s.isUnbound(given)) RecordType(emptyMap(), s.freshRow()).also { s.unify(given, it) } else refuse(
+            "A method is called with a record of named arguments, but this call passes `${prettyPrintType(diag?.shown(given) ?: s.resolve(given))}`.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, "write the arguments as a record: `value.method { name = argument }`", e.arguments.loc,
+        )
         return arg to s.record(at)
     }
 
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
     private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
-        val p = s.prune(fn.paramType) as? RecordType ?: throw Unsupported("a method whose parameters are not a record")
+        // A method takes a record: an operation written otherwise is refused where it is declared.
+        val p = s.prune(fn.paramType) as RecordType
         val at = fitted(s.record(p), given) ?: given
         // A diagnosis says which did not fit: the receiver, or the arguments.
         if (diag != null && call != null) s.record(p).let { r ->
@@ -2216,7 +2301,7 @@ class Checker(internal val input: CoreInput) {
         if (declared != null && declared.rowVar == null && !declared.fields.containsKey("it")) {
             throw TypeError("receiverless", "operation '${ma.member}' takes no receiver").worded { Faults.receiverlessAsMethod(ma.member, a.name, e.loc) }
         }
-        val (fn, ob) = abilities.operation(a, ma.member) ?: throw Unsupported("an ability operation with constraints of its own")
+        val (fn, ob) = abilities.operation(a, ma.member) ?: unreadableOperation(a, ma.member, e.loc)
         val receiver = ob.args.last()
         if (pin != null) s.unify(ob.args[0], pin)
         s.unify(receiver, recv.ty)
@@ -2231,34 +2316,42 @@ class Checker(internal val input: CoreInput) {
     private fun early(mi: TypingContext.InherentMethodInfo): FunctionType {
         val at = s.level
         s.level = 0
-        try { return s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function") }
+        try { return s.instantiate(mi.methodType, true) as FunctionType }
         finally { s.level = at }
     }
 
-    private fun inherentCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, mi: TypingContext.InherentMethodInfo, env: Env): D {
-        val (arg, at) = arguments(e, env)
+    /** A method of this module that asks abilities of its types, called where its body is not checked yet: in a ring of calls with its caller. */
+    internal fun usedBeforeChecked(method: String, needs: List<FunctionAbilityConstraint>, at: Loc?): Nothing = refuse(
+        "Method '$method' is called here before its own body is checked — the two are defined in terms of each other — and it requires " +
+            "${needs.joinToString(", ") { c -> "`${c.abilityName}${c.typeArgs.joinToString("") { " " + prettyPrintType(diag?.shown(it) ?: s.resolve(it)) }}`" }}, " +
+            "which a call made before the method is checked cannot be asked for.",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+        "break the ring: have '$method' not call back into its caller, or move the part that needs the ability into a function of its own",
+        at,
+    )
+
+    /** The type of the method [member] of [mi]'s impl for one use of it at [at], what it asks of its types asked of the use. */
+    private fun methodType(mi: TypingContext.InherentMethodInfo, member: String, at: Loc?): FunctionType {
         val local = localMethods[mi.implContentHash]
         // This module's own method: once its body is typed and nothing called it before, each use has a copy of its type;
         // called before that, every use shares the one type its body is then typed against.
         val fn = if (local != null) {
-            val known = local[ma.member] as? FunctionType ?: early(mi).also { local[ma.member] = it; earlyMethods += Hash.computeOpHash(mi.implContentHash, ma.member) }
-            if (Hash.computeOpHash(mi.implContentHash, ma.member) in finishedMethods) s.instantiate(known, true) as FunctionType else known
+            val known = local[member] as? FunctionType ?: early(mi).also { local[member] = it; earlyMethods += Hash.computeOpHash(mi.implContentHash, member) }
+            if (Hash.computeOpHash(mi.implContentHash, member) in finishedMethods) s.instantiate(known, true) as FunctionType else known
         } else {
             requireFirstOrder(mi.methodType)
-            val used = s.instantiate(mi.methodType, true) as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
-            // What the operation's body needed of its impl's variables, this use is asked for.
-            for (c in used.abilityConstraints) {
-                abilities.require(c)
-            }
-            used
+            s.instantiate(mi.methodType, true) as FunctionType
         }
-        if (local != null && fn.abilityConstraints.isNotEmpty()) {
-            // A use of this module's own method asks what its type asks — once its body has said what that is.
-            if (Hash.computeOpHash(mi.implContentHash, ma.member) !in finishedMethods) throw Unsupported("an inherent method with constraints used before its body is typed")
-            for (c in fn.abilityConstraints) {
-                abilities.require(c)
-            }
-        }
+        // A use of this module's own method asks what its type asks — once its body has said what that is.
+        if (local != null && fn.abilityConstraints.isNotEmpty() && Hash.computeOpHash(mi.implContentHash, member) !in finishedMethods) usedBeforeChecked(member, fn.abilityConstraints, at)
+        // What the operation's body needed of its impl's variables, this use is asked for.
+        for (c in fn.abilityConstraints) abilities.require(c)
+        return fn
+    }
+
+    private fun inherentCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, mi: TypingContext.InherentMethodInfo, env: Env): D {
+        val (arg, at) = arguments(e, env)
+        val fn = methodType(mi, ma.member, e.loc)
         val open = s.mentionsMeta(fn.returnType)
         functions += fn
         passReceiver(fn, recv.ty, at, e, ma.member, true)
@@ -2269,13 +2362,20 @@ class Checker(internal val input: CoreInput) {
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, MethodInfo(null, mi.implContentHash, fn, listOfNotNull(it), null), false, e.loc, fn.returnType).also { d -> d.open = open }
     }
 
+    /** A method called on a receiver whose type is only known later, where the method that type has performs effects: the call cannot be given them after the fact. */
+    private fun performsUnknownYet(method: String, target: String, at: Loc?): Nothing = refuse(
+        "Method '$method' is called on a value whose type is not known yet at this call, and '$method' of '$target' performs effects: " +
+            "which method is meant — and so what this call performs — is only known later.",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.T0206_METHOD_NOT_FOUND,
+        "make the receiver's type known before the call: build or pass it as a '$target' first, or give the parameter it comes from that type",
+        at,
+    )
+
     /** An inherent method whose impl the receiver's type will choose, once something says what that is. */
     private fun deferredCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, candidates: List<TypingContext.InherentMethodInfo>, env: Env): D {
         val (arg, at) = arguments(e, env)
-        for (c in candidates) {
-            val f = c.methodType as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
-            if (f.effects != null) throw Unsupported("a deferred inherent method with effects")
-        }
+        // The receiver's type, once known, chooses the method; what that method performs has to be known here, where the call is.
+        candidates.firstOrNull { (it.methodType as FunctionType).effects != null }?.let { c -> performsUnknownYet(ma.member, c.targetTypeName, e.loc) }
         val ret = s.fresh()
         val info = MethodInfo(null, null, FunctionType(arg.ty, ret, EffectRow(emptySet())), emptyList(), candidates)
         val receiver = s.prune(recv.ty) as VarType
@@ -2286,14 +2386,14 @@ class Checker(internal val input: CoreInput) {
                 val picked = pickByReceiverHash(known, candidates, { it.targetType }) { it.targetTypeHash }
                     ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> candidates.filter { it.targetTypeName == n }.singleOrNull() }
                     ?: throw TypeError("no-method", "no '${ma.member}' for the receiver's type")
-                val fn = s.instantiate(picked.methodType, true) as FunctionType
+                // What the chosen method asks of its impl's variables (`with Ord 'v`), this use is asked for, at its types.
+                abilities.site = e.loc
+                val fn = methodType(picked, ma.member, e.loc)
+                // The call was typed as performing nothing: a method that performs is one it cannot turn out to be.
+                if (fn.effects?.let(s::effects)?.let { it.allEffectNames.isNotEmpty() || it.rowVar != null } == true) performsUnknownYet(ma.member, picked.targetTypeName, e.loc)
                 passReceiver(fn, receiver, at)
                 s.unify(ret, fn.returnType)
-                // What the chosen method asks of its impl's variables (`with Ord 'v`), this use is asked for, at its types.
-                if (fn.abilityConstraints.isNotEmpty()) {
-                    for (c in fn.abilityConstraints) abilities.require(c)
-                    info.fnType = fn
-                }
+                if (fn.abilityConstraints.isNotEmpty()) info.fnType = fn
                 info.implHash = picked.implContentHash
             }
         })
@@ -2324,18 +2424,20 @@ class Checker(internal val input: CoreInput) {
         val it = unpinned.iterator()
         while (it.hasNext()) {
             val u = it.next()
-            if (u.ambient !== mine) continue
             val d = u.call
-            if (d.info.implHash != null) { it.remove(); continue }
+            if (d.info.implHash != null) { if (u.ambient === mine) it.remove(); continue }
             val r = s.prune(d.recv.ty)
+            // A call made in a function written inside this one, on what this one is passed: typed there as performing nothing, so the field performs nothing.
+            val within = u.ambient !== mine
+            if (within && !(r is VarType && s.isUnbound(r) && r.variable.id in parts)) continue
             if (!s.isUnbound(r) || (root(u.receiver) !in params && (r as VarType).variable.id !in parts) || onlyOne(u)) continue
             it.remove()
             val fn = d.info.fnType as FunctionType
-            val row = EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))
+            val row = if (within) EffectRow(emptySet()) else EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))
             val field = FunctionType(fn.paramType, fn.returnType, row)
             d.info.field = field
             s.unify(r, RecordType(mapOf(d.member to field as MezzeType), s.readRow(r)))
-            include(row)
+            if (!within) include(row)
         }
     }
 
@@ -2351,13 +2453,13 @@ class Checker(internal val input: CoreInput) {
             val d = u.call
             if (d.info.implHash != null) { it.remove(); continue }
             val r = s.prune(d.recv.ty)
-            if (!s.isUnbound(r) || !s.mentionsDeeper(r)) continue
-            it.remove()
-            if (root(u.receiver) != null && !onlyOne(u) && u.ambient != null && !passed(u)) {
-                // A walk that reports faults leaves a function its fault ended half-typed: its calls are the fault's, not more.
-                if (diag != null) continue
-                throw Unsupported("a method on a name nothing determines, outside the function that has it")
+            if (!s.isUnbound(r) || !s.mentionsDeeper(r)) {
+                // A receiver an enclosing function holds may yet be said there: what the call takes and gives is that function's
+                // to settle too, and is not made generic with the function the call is written in.
+                if (s.isUnbound(r)) d.info.fnType?.let(s::lower)
+                continue
             }
+            it.remove()
             throw TypeError("no-method", "a receiver nothing determines").worded { Faults.undeterminedReceiver(d.member, u.loc) }
         }
     }
@@ -2378,30 +2480,6 @@ class Checker(internal val input: CoreInput) {
         else -> null
     }
 
-    /** An inherent method the old solver's generator could not yet choose the impl of, though by now the receiver's type says which: written as its solver's choice. */
-    private fun lateCall(
-        e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, picked: TypingContext.InherentMethodInfo,
-        candidates: List<TypingContext.InherentMethodInfo>, env: Env,
-    ): D {
-        val (arg, at) = arguments(e, env)
-        for (c in candidates) {
-            val f = c.methodType as? FunctionType ?: throw Unsupported("an inherent method that is not a function")
-            if (f.effects != null) throw Unsupported("a deferred inherent method with effects")
-        }
-        if (localMethods.containsKey(picked.implContentHash)) throw Unsupported("a deferred inherent method of this module")
-        val ret = s.fresh()
-        val info = MethodInfo(null, picked.implContentHash, FunctionType(arg.ty, ret, EffectRow(emptySet())), emptyList(), candidates)
-        val fn = s.instantiate(picked.methodType, true) as FunctionType
-        passReceiver(fn, recv.ty, at)
-        s.unify(ret, fn.returnType)
-        if (fn.abilityConstraints.isNotEmpty()) {
-            for (c in fn.abilityConstraints) abilities.require(c)
-            info.fnType = fn
-        }
-        s.drain()
-        return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also { it.open = true }
-    }
-
     private fun member(e: ParsedMemberAccess, env: Env): D {
         val r = e.receiver
         val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
@@ -2416,7 +2494,12 @@ class Checker(internal val input: CoreInput) {
                     code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0209_ABILITY_AS_VALUE,
                 )
             }
-            if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) throw Unsupported("an effect's operation as a value")
+            if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) refuse(
+                "An effect's operation is not a value: '$named.${e.member}' can only be called, `$named.${e.member} { … }`.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.T0209_ABILITY_AS_VALUE,
+                "to pass it along, wrap the call in a function: `{ … } -> $named.${e.member} { … }`",
+                e.loc,
+            )
             input.build.performerToEffect[named]?.let { effect ->
                 throw TypeError("performer-call", "an operation read off its performer").worded { Faults.operationThroughPerformer(e, named, effect, null) }
             }
@@ -2426,7 +2509,6 @@ class Checker(internal val input: CoreInput) {
                         registry.effectNames + input.imports?.importedEffects?.keys.orEmpty())
                 }
             }
-            if (r is ParsedVariantConstruct) throw Unsupported("a member read off a constructor")
         }
         val wasTail = tail
         tail = false
@@ -2518,7 +2600,7 @@ class Checker(internal val input: CoreInput) {
         val a = com.mezze.language.ast.adoptRecordAlias(RecordType(seen), closedRecordAliases)
         if (a.identity == com.mezze.language.ast.TypeIdentity.Anonymous) return RecordType(fields)
         // A generic alias's arguments are what the literal's fields are where the alias writes its variables.
-        if (a.typeArgs.isNotEmpty()) return RecordType(fields, null, a.identity, genericArgs(a, fields) ?: fittedArgs(a, fields) ?: throw Unsupported("a record literal that adopts a generic alias"))
+        if (a.typeArgs.isNotEmpty()) return RecordType(fields, null, a.identity, genericArgs(a, fields) ?: fittedArgs(a, fields) ?: return RecordType(fields))
         return RecordType(fields, null, a.identity)
     }
 
@@ -2624,7 +2706,7 @@ class Checker(internal val input: CoreInput) {
             com.mezze.language.ast.collectTypeVariables(probe, left)
             if (left.any { it in own }) return@run null
             val args = decl.typeParams.map { p -> VarType(vars[p] ?: return@run null) as MezzeType }
-            val body = try { s.expand(TypeApplication(decl.name, args, com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))) } catch (e: Unsupported) { null } as? VariantType
+            val body = s.expand(TypeApplication(decl.name, args, com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))) as? VariantType
                 ?: return@run null
             val data = HashMap<String, ParsedTypeAnnotation?>()
             for (c in def.constructors) data.putIfAbsent(c.name, c.dataType)
@@ -2681,20 +2763,23 @@ class Checker(internal val input: CoreInput) {
             return if (constructor == BuiltinTypes.CONS) Triple(BuiltinTypes.listApp(elem), BuiltinTypes.consPayload(elem), true)
                 else Triple(BuiltinTypes.listApp(elem), null, false)
         }
-        if (declaring.isEmpty()) throw Unsupported("a constructor no type declares")
-        val decl = declaring.singleOrNull()?.first ?: throw Unsupported("a constructor several types declare")
+        // A constructor two declarations in scope claim is refused before anything is typed (V0701): one declares it here.
+        val decl = declaring.singleOrNull()?.first ?: refuse(
+            "Constructor '$constructor' is declared by several types loaded here (${declaring.joinToString(", ") { "'${it.first.name}'" }}), and nothing says which one this is.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
+            "import the type this constructor belongs to, so the name means one type in this module",
+        )
         // Nothing in a declaration with no parameters differs from one use to the next: it is converted and opened once, not once per constructor met.
         val known = if (decl.typeParams.isNotEmpty()) null else plain[decl] ?: run {
             val written = TypeAnnotationConverter.convertWith(ParsedNamedType(decl.name, decl.loc), config, HashMap())
             // A declaration that writes a row is opened per use: its rows are each use's own.
             if (!written.isGround || s.declared(written) !== written) return@run null
             val app = TypeApplication(decl.name, emptyList(), com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
-            val body = s.expand(app) as? VariantType ?: throw Unsupported("a variant that does not expand")
+            val body = s.expand(app) as VariantType
             val data = (decl.definition as? ParsedVariantDef)?.let { def -> HashMap<String, ParsedTypeAnnotation?>().also { m -> for (c in def.constructors) m.putIfAbsent(c.name, c.dataType) } }
             Plain(written, app, body, data).also { plain[decl] = it }
         }
         if (known != null) {
-            if (constructor !in known.body.constructors) throw Unsupported("a constructor its declared type does not list")
             if (known.payloads.containsKey(constructor)) return known.payloads[constructor].let { Triple(known.type, it, it != null) }
             val data = known.data?.get(constructor)
             val own = HashMap<String, TypeVar>()
@@ -2705,7 +2790,6 @@ class Checker(internal val input: CoreInput) {
         }
         val template = genericOf(decl)
         if (template != null) {
-            if (constructor !in template.constructors) throw Unsupported("a constructor its declared type does not list")
             // Every arm of one match is a constructor of the scrutinee's one type: one copy of the declaration serves them all.
             val use = arms?.get(decl) ?: run {
                 val fresh = HashMap<TypeVar, MezzeType>()
@@ -2727,10 +2811,9 @@ class Checker(internal val input: CoreInput) {
         for (v in vars.values) fresh[v] = s.fresh()
         val type = s.declared(if (fresh.isEmpty()) written else com.mezze.language.typechecker.types.substituteTypeVars(written, fresh))
         // The payload as the declaration writes it: a type it names stays a name.
-        val app = TypeApplication(decl.name, decl.typeParams.map { p -> vars[p]?.let { fresh[it] } ?: throw Unsupported("a variant whose parameters the converter renames") },
+        val app = TypeApplication(decl.name, decl.typeParams.map { p -> fresh.getValue(vars.getValue(p)) },
             com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
-        val body = s.expand(app) as? VariantType ?: throw Unsupported("a variant that does not expand")
-        if (constructor !in body.constructors) throw Unsupported("a constructor its declared type does not list")
+        val body = s.expand(app) as VariantType
         // The payload as its annotation converts: the types it names opened once, as the old solver's generator has them.
         val data = (decl.definition as? ParsedVariantDef)?.constructors?.firstOrNull { it.name == constructor }?.dataType
         val payload = if (data == null) body.constructors[constructor]
@@ -2877,7 +2960,7 @@ class Checker(internal val input: CoreInput) {
     ) {
         when (p) {
             is ParsedWildcardPattern -> Unit
-            is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Unsupported("a name bound twice in one case")
+            is ParsedVariablePattern -> if (bindings.put(p.name, ty) != null) throw Faults.nonLinearPattern(listOf(p.name), p.loc)
             is ParsedLiteralPattern -> meet(ty, when (p.value) {
                 is ParsedLiteralValue.IntValue -> IntType
                 is ParsedLiteralValue.FloatValue -> FloatType.also { patternWarnings += Faults.floatPatternWarning((p.value as ParsedLiteralValue.FloatValue).value, p.loc) }
@@ -2941,7 +3024,7 @@ class Checker(internal val input: CoreInput) {
                     ?: throw TypeError("not-a-newtype", "'${p.typeName}' is not a newtype")
                 val found = context.lookup(BindingKey.unqualified(def.constructor)) as? TypingContext.LookupResult.Found
                     ?: (diag?.current?.loc ?: p.loc).let { at -> throw TypeError("not-exported", "the constructor of '${p.typeName}' is not in scope").worded { Faults.newtypeDestructurePrivate(p.typeName, at) } }
-                val fn = use(importedType(found.binding)) as? FunctionType ?: throw Unsupported("a newtype whose constructor is not a function")
+                val fn = use(importedType(found.binding)) as FunctionType
                 meet(ty, fn.returnType) { matched(p, "Newtype pattern '${p.typeName}' must match scrutinee type") }
                 pattern(p.inner, fn.paramType, bindings)
             }
@@ -3010,7 +3093,7 @@ class Checker(internal val input: CoreInput) {
                     }
                     // `let _ = value`: bound under a name nothing can read.
                     val discarded = shape is ParsedWildcardPattern
-                    val name = if (discarded) "__pattern__" else (st.pattern as? ParsedVariablePattern)?.name ?: throw Unsupported("a destructuring local let")
+                    val name = if (discarded) "__pattern__" else (st.pattern as ParsedVariablePattern).name
                     val isLambda = st.value is ParsedLambda && !discarded
                     val namedBefore = if (isLambda && st.typeAnnotation != null) HashSet(annotationVars.keys) else null
                     val ann = st.typeAnnotation?.let { convert(it) }
@@ -3064,6 +3147,7 @@ class Checker(internal val input: CoreInput) {
                     // What the function's body asks of variables that are not its own stays the enclosing function's to answer; its type says it all the same.
                     var asked: List<FunctionAbilityConstraint> = emptyList()
                     if (ann == null && generalizes(st.value, ty)) {
+                        requireOfNeedy()
                         unpinnedReceivers()
                         lowerDetermined(opened)
                         // An ability its body asks of its own variables is asked of each use, as a top-level function's is.

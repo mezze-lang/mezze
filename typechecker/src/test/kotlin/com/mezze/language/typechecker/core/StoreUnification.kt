@@ -29,8 +29,6 @@ fun unify(a: MezzeType, b: MezzeType, registry: DeclarationRegistry = Declaratio
         s.drain()
     } catch (e: TypeError) {
         return UnificationResult.Failure(e.message ?: e.kind)
-    } catch (e: Unsupported) {
-        return UnificationResult.Failure(e.reason)
     }
     // Each variable as what it came to; one still open is the first of the two's variables that came to it.
     val back = HashMap<TypeVar, MezzeType>()

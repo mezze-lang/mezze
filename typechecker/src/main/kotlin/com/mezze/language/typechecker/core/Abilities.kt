@@ -199,13 +199,13 @@ class Abilities(
         for ((k, ann) in info.associatedTypeBindings) assoc[key(k)] = bound(ann, cache)
         val own = cache.values.toHashSet()
         val where = info.operationConstraints.mapNotNull { c ->
-            val wa = named(c.abilityName) ?: throw Unsupported("an impl that requires an ability not in scope")
+            val wa = named(c.abilityName) ?: throw com.mezze.language.typechecker.printing.Faults.abilityNotDefined(c.abilityName, site)
             val args = c.typeArgs.map { convert(it, cache) }
             // One over a variable an operation writes for itself is asked of each use of that operation, not of whoever picks the impl.
             val vars = HashSet<TypeVar>()
             for (x in args) com.mezze.language.ast.collectTypeVariables(x, vars)
             if (vars.any { it !in own }) return@mapNotNull null
-            if (args.size != wa.params.size) throw Unsupported("an impl's requirement that does not fill its ability's parameters")
+            check(args.size == wa.params.size) { "a constraint fills its ability's parameters where it is written (V0705)" }
             wa to args
         }
         return ImplDef(info, patterns, assoc, where, patterns.all { it is VarType })
@@ -279,9 +279,9 @@ class Abilities(
                 "This use's argument does not implement '${c.abilityName}': the `${c.abilityName}` it asks for is a different declaration than the `${c.abilityName}` in scope here. " +
                     "Two abilities that share a name are two abilities — an impl of one does not satisfy the other.",
             ).coded(com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED).at(site)
-            throw Unsupported("a constraint on an ability not in scope")
+            throw com.mezze.language.typechecker.printing.Faults.abilityNotDefined(c.abilityName, site)
         }
-        if (c.typeArgs.size != a.params.size) throw Unsupported("a constraint whose arguments do not fill its ability's parameters")
+        check(c.typeArgs.size == a.params.size) { "a constraint fills its ability's parameters where it is written (V0705)" }
         return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written = written)
     }
 
@@ -318,7 +318,7 @@ class Abilities(
 
     /** [ability] asked of [arg] for the impl that answered [by]: what that impl's bodies need. */
     fun requireOf(ability: String, arg: MezzeType, by: Obligation) {
-        val a = named(ability) ?: throw Unsupported("an impl that requires an ability not in scope")
+        val a = named(ability) ?: throw com.mezze.language.typechecker.printing.Faults.abilityNotDefined(ability, by.site)
         site = by.site
         require(a, listOf(arg), emptyMap(), required = true, parent = by)
     }
@@ -386,13 +386,19 @@ class Abilities(
             }
             if (g.typeArgs.indices.all { written(s.prune(o.args[it]), g.typeArgs[it]) }) {
                 // The old solver writes what such a use decides about an associated type back onto the declaration.
-                if (o.waited && !strict && g.associatedTypeBindings.size < o.ability.assoc.size) throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+                // A written constraint that leaves an associated type unnamed has it decided by its body's uses as they are met;
+                // one found to fit only after waiting came too late to decide it.
+                if (o.waited && !strict && g.associatedTypeBindings.size < o.ability.assoc.size) throw com.mezze.language.typechecker.TypeCheckError(
+                    "The constraint `with ${o.ability.name}` written on this function leaves ${o.ability.assoc.filter { it.first !in g.associatedTypeBindings.keys.map(::key) }.joinToString(", ") { "'" + it.first }} unnamed, " +
+                        "and this use needs it settled before anything else in the body says what it is.",
+                    o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
+                    hints = listOf("name it in the constraint: `with ${o.ability.name} … having '${o.ability.assoc.first().first} = <Type>`"),
+                )
                 for ((k, v) in g.associatedTypeBindings) o.assoc[key(k)]?.let { s.unify(it, v) }
                 if (strict) {
                     // As the old solver records it: the requirement's receiver, when that is one of the impl's variables.
                     if (o.args.size == 1) {
-                        val only = s.prune(o.args[0]) as? VarType ?: throw Unsupported("an impl operation's requirement on a type that is no variable")
-                        used += Triple(o.ability.name, only.variable.name, o.site)
+                        (s.prune(o.args[0]) as? VarType)?.let { only -> used += Triple(o.ability.name, only.variable.name, o.site) }
                     }
                 }
                 done(o); return
@@ -410,7 +416,12 @@ class Abilities(
                 }
                 done(o); return
             }
-            throw Unsupported("an impl operation that needs an ability its signature does not ask for")
+            throw com.mezze.language.typechecker.TypeCheckError(
+                "This operation's body requires `${o.ability.name} ${o.args.joinToString(" ") { com.mezze.language.ast.prettyPrintType(s.resolve(it)) }}`, " +
+                    "which neither the impl nor the operation's signature declares.",
+                o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                hints = listOf("declare it where the operation is written: `op: { … } with ${o.ability.name} … -> … = …`"),
+            )
         }
         var chosen: ImplDef? = null
         var chosenMap: HashMap<TypeVar, MezzeType>? = null
@@ -464,10 +475,15 @@ class Abilities(
             if (unknown != null) { o.blanket = true; s.watch(heads[unknown] as VarType, Retry(o)); return }
         }
         if (matches == 0 && o.args.any { s.prune(it) is FunctionType }) {
+            // Every value can be inspected, a function among them: the value says how at run time.
+            if (o.args.size == 1 && com.mezze.language.typechecker.WellKnownHashConstants.isInspect(o.ability.hash ?: registry.resolveAbilityHash(o.ability.name))) { done(o); return }
             if (unmet?.invoke(o) == true) { done(o); return }
             // No impl is for a function: the program's fault, worded by the walk that reports it.
             if (unmet == null) throw TypeError("no-impl", "no impl of ${o.ability.name} is for a function")
-            throw Unsupported("an ability asked of a function")
+            throw com.mezze.language.typechecker.TypeCheckError(
+                "Functions cannot implement '${o.ability.name}'.", o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                hints = listOf("pass the function's result, or a value built from it, where '${o.ability.name}' is needed"),
+            )
         }
         // A variable the program wrote, with no requirement on it and no impl for every type: whether anything determines it is the old solver's to say.
         if (matches == 0 && !strict && o.args.any { val p = s.prune(it); p is VarType && !s.isUnbound(p) }) {
@@ -540,11 +556,17 @@ class Abilities(
             // Over types not all known, none a function, the old solver does not check the use: no fault it reports.
             val shown = o.args.map { s.resolve(it) }
             if (shown.none { it is FunctionType } && shown.any { s.mentionsMeta(it) || it.holdsTypeVar() }) { done(o); return }
-            throw Unsupported("an ability use no written impl matches (${o.ability.name})")
+            throw com.mezze.language.typechecker.TypeCheckError(
+                "No impl of '${o.ability.name}' is for ${shown.joinToString(", ") { "`" + com.mezze.language.ast.prettyPrintType(it) + "`" }}, and none can be derived for it.",
+                o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                hints = listOf("write `impl ${o.ability.name} for …` for the type, or import the module that has it"),
+            )
         }
-        if (matches != 1) {
-            throw Unsupported("an ability use several impls match")
-        }
+        if (matches != 1) throw com.mezze.language.typechecker.TypeCheckError(
+            "Several impls of '${o.ability.name}' fit ${o.args.joinToString(", ") { "`" + com.mezze.language.ast.prettyPrintType(s.resolve(it)) + "`" }}: nothing says which one this use means.",
+            o.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0216_AMBIGUOUS_DISPATCH,
+            hints = listOf("import only the module whose impl is meant: two impls of one ability for one type cannot both be in scope"),
+        )
         val impl = chosen!!
         val map = chosenMap!!
         answeredBy += impl.info.contentHash
@@ -660,10 +682,15 @@ class Abilities(
         val can = com.mezze.language.typechecker.derive.canDeriveAbilityStructurally(ability, type, hash, registry, seen) { n, c, h, on ->
             derives(n, c, h, on) || named(n, h)?.let { a -> a.params.size == 1 && impls(a).any { match(it.patterns[0], c, HashMap()) } } == true
         }
-        // The old solver writes an impl of its own for such a shape, which this core does not.
+        // Equality for a shape that holds a newtype is an impl generated for the whole shape, which takes the whole of it known.
         if (can && com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && type is RecordType &&
             type.identity == TypeIdentity.Anonymous && type.rowVar == null && !type.holdsTypeVar() && declaredLeaf(type, HashSet())
-        ) throw Unsupported("an Eq derived for a record shape that holds a newtype")
+        ) throw com.mezze.language.typechecker.TypeCheckError(
+            "This compares records of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, which holds a newtype with an equality of its own, " +
+                "where part of the record's type is not known yet: equality for the whole shape is built from the whole type.",
+            site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+            hints = listOf("compare the fields themselves, or compare the records where their type is settled — after they are built, or inside a function that takes that record type"),
+        )
         return can
     }
 

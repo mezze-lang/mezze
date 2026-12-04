@@ -374,7 +374,11 @@ class Store(private val registry: DeclarationRegistry) {
         when {
             isMeta(a) -> bindRow(a, EffectRow(emptySet(), rowVar = b))
             isMeta(b) -> bindRow(b, EffectRow(emptySet(), rowVar = a))
-            else -> throw Unsupported("two written effect row variables in one function")
+            else -> throw TypeError("effects", "This function performs what two different open rows (`<...>`) stand for. Each belongs to another function's " +
+                "signature, to be chosen by that function's caller, so no one row carries both.").coded(
+                com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED,
+                "leave the inner function unannotated so its row is inferred, or pass the outer callback to it as an argument",
+            )
         }
     }
 
@@ -383,7 +387,9 @@ class Store(private val registry: DeclarationRegistry) {
         // A row is never bound to a row that ends in itself.
         var tail = when (ext) { is RecordType -> ext.rowVar; is VariantType -> ext.rowVar; is EffectRow -> ext.rowVar; else -> null }
         while (tail != null && isMeta(tail)) {
-            if (tail == r) throw Unsupported("a row that contains itself")
+            if (tail == r) throw TypeError("infinite", "A record, variant or effect row would have to contain itself.").coded(
+                com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE, "a value is being used as a part of itself; check what is passed back into what made it",
+            )
             tail = when (val b = rowBound[index(tail)]) { is RecordType -> b.rowVar; is VariantType -> b.rowVar; is EffectRow -> b.rowVar; else -> null }
         }
         adjust(ext, null, rowLevels[k])
@@ -620,7 +626,6 @@ class Store(private val registry: DeclarationRegistry) {
                     if ((if (ta != null) onlyA else onlyB) == null) return
                     differ()
                 }
-                if ((ta == null) != (tb == null)) throw Unsupported("a closed record met by a record whose annotation leaves it open")
                 differ()
             }
         }
@@ -678,8 +683,8 @@ class Store(private val registry: DeclarationRegistry) {
         val tb = b.rowVar
         val metaA = ta != null && isMeta(ta)
         val metaB = tb != null && isMeta(tb)
-        // A written open group met by another: left to the old solver.
-        fun differ(): Nothing = throw Unsupported("a group of constructors met by another group")
+        // A written open group met by another it does not fit.
+        fun differ(): Nothing = mismatch(a, b)
         // A closed group holds no constructor it does not list: the program's fault, whether a declaration, a match, a
         // binding or an annotation fixed it.
         fun fixed(closed: VariantType): Nothing = if (closed.rowVar == null) mismatch(a, b) else differ()
@@ -897,7 +902,6 @@ class Store(private val registry: DeclarationRegistry) {
                 // A row with no tail where the other's annotation leaves its row open, and names nothing more.
                 // A row written `<...>` and nothing more stands for whatever its function performs: a function that names all it performs is one such.
                 if ((ta == null && tb != null && eb.isEmpty()) || (tb == null && ta != null && ea.isEmpty())) return
-                if ((ta == null && tb != null && onlyB.isEmpty()) || (tb == null && ta != null && onlyA.isEmpty())) throw Unsupported("a closed row met by a row whose annotation leaves it open")
                 differ()
             }
         }

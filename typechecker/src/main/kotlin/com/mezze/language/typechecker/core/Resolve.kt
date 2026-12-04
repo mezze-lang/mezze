@@ -139,25 +139,13 @@ class Resolve(
         for (g in asked) {
             val hash = registry.resolveAbilityHash(g.abilityName)
             val t = g.targetTypes
-            val decl = try {
-                when {
-                    com.mezze.language.typechecker.WellKnownHashConstants.isEncodeFlavoredCodec(hash) -> if (t.size != 2) null else generator.generateEncodeImpl(t[0], t[1])
-                    com.mezze.language.typechecker.WellKnownHashConstants.isDecodeFlavoredCodec(hash) -> if (t.size != 3) null else generator.generateDecodeImpl(t[0], t[1], t[2])
-                    com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) -> (t.singleOrNull() as? RecordType)?.let { com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(it) }
-                    else -> null
-                } ?: continue
-            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-                throw e
-            } catch (e: Exception) {
-                throw Unsupported("a generated impl that could not be written")
-            }
-            try {
-                b.buildCodecImpl(DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
-            } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-                throw e
-            } catch (e: Exception) {
-                throw Unsupported("a generated impl that could not be built")
-            }
+            val decl = when {
+                com.mezze.language.typechecker.WellKnownHashConstants.isEncodeFlavoredCodec(hash) -> if (t.size != 2) null else generator.generateEncodeImpl(t[0], t[1])
+                com.mezze.language.typechecker.WellKnownHashConstants.isDecodeFlavoredCodec(hash) -> if (t.size != 3) null else generator.generateDecodeImpl(t[0], t[1], t[2])
+                com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) -> (t.singleOrNull() as? RecordType)?.let { com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(it) }
+                else -> null
+            } ?: continue
+            b.buildCodecImpl(DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
         }
         return out
     }
@@ -482,14 +470,19 @@ class Resolve(
         val solvedFn = info.fnType?.let(::z)
         val methodParam = (solvedFn as? FunctionType)?.paramType
         val arg = expr(d.arg, methodParam)
-        val implHash = if (inherent) info.implHash ?: throw Unsupported("a method on a receiver whose type nothing determines") else null
+        val implHash = if (inherent) info.implHash ?: throw com.mezze.language.typechecker.printing.Faults.undeterminedReceiver(d.member, d.loc) else null
         val staticReceiver = (arg as? TypedRecord)?.entries?.filterIsInstance<TypedRecordEntry.Field>()?.firstOrNull { it.name == "it" }?.value
         val ambiguous: Hash? = info.ability?.let { a ->
             if (severalDeclare.getOrPut(d.member) {
                     registry.abilityDeclarations.values.filter { ad -> ad.operations.any { it.name == d.member } }.map { it.identity }.distinct().size >= 2
                 }) a.decl.identity else null
         }
-        if (ambiguous != null && staticReceiver != null) throw Unsupported("an operation several abilities declare, called with `it` given")
+        if (ambiguous != null && staticReceiver != null) throw com.mezze.language.typechecker.TypeCheckError(
+            "Operation '${d.member}' is declared by more than one ability loaded in this program, and a call that names the ability and passes the receiver as `it` " +
+                "cannot say which of them it dispatches through.",
+            d.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0216_AMBIGUOUS_DISPATCH,
+            hints = listOf("call the operation on the receiver instead: `value.${d.member} { … }`"),
+        )
         val fn: TypedExpr = when {
             inherent -> TypedVar(d.member, BindingRef.ByHash(Hash.computeOpHash(implHash!!, d.member)), solvedFn!!, d.memberLoc)
             staticReceiver != null -> TypedFieldAccess(staticReceiver, d.member, -1,
