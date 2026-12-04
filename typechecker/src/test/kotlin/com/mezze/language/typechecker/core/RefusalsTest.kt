@@ -542,4 +542,33 @@ class RefusalsTest {
         val e = refused("$tick\n$mk\nlet f = { g: {} -> Int <...> } -> do\n  let c = mk { k = g }\n  g {} + c {}", ErrorCode.T0201_TYPE_MISMATCH, "performs nothing is asked")
         assertEquals(4, e.loc!!.startLine)
     }
+
+    @Test
+    fun `an unannotated callback beside a function whose row is settled later has a bare open row in either order`() {
+        val head = """
+            effect Tick where { tick: {} -> Int <Tick> }
+            effect Note where { note: {} -> Int <Note> }
+            type Box = { v: Int }
+            type Bag = { w: Int }
+            impl Box where { total = {it} -> Tick.tick {} }
+            impl Bag where { total = {it} -> it.w }
+            let want = { b: Box } -> b.v
+        """.trimIndent()
+        val callers = "let pure = {} -> f { x = { v = 1 }, g = {} -> 1 }\nlet noted = {} -> f { x = { v = 1 }, g = {} -> Note.note {} }"
+        // `k`'s row is known only once `want` settles what `x` is, after both calls are typed.
+        val bodies = listOf(
+            "let r: Int = %s\n  let z = want { b = x }\n  r + z",
+            "let j = {} -> %s\n  let z = want { b = x }\n  j {} + z",
+            "let r = %s + want { b = x }\n  r",
+        )
+        for (body in bodies) for (order in listOf("g {} + k {}", "k {} + g {}")) {
+            val code = "$head\nlet f = { x, g } -> do\n  let k = {} -> x.total {}\n  ${body.format(order)}\n$callers"
+            val f = typeOf(code, "f")
+            // The callback's slot names no effect of its own; what `k` performs is the function's, beside whatever the callback does.
+            assertTrue(f.startsWith("{ x: Box, g: {} -> 'a }"), "$order: $f")
+            assertTrue(f.endsWith("<Tick, ...>"), "$order: $f")
+            assertEquals("{} -> Int <Tick>", typeOf(code, "pure"), order)
+            assertEquals("{} -> Int <Note, Tick>", typeOf(code, "noted"), order)
+        }
+    }
 }
