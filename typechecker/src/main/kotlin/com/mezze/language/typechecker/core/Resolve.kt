@@ -42,6 +42,7 @@ class Resolve(
     private val early: Map<ParsedExpr, List<Pair<TypeVar, MezzeType>>> = emptyMap(),
     private val boundToAssociated: Set<TypeVar> = emptySet(),
     private val abilities: Abilities? = null,
+    private val shapes: Map<Hash, ParsedImplAbilityDecl> = emptyMap(),
 ) {
     /** Inside an impl's or performer's operation: each variable's copy for that operation, which is typed on its own. */
     private var renames: HashMap<TypeVar, MezzeType>? = null
@@ -145,7 +146,12 @@ class Resolve(
                 com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) -> (t.singleOrNull() as? RecordType)?.let { com.mezze.language.typechecker.derive.DerivedImplGenerator.eqImplForShape(it) }
                 else -> null
             } ?: continue
-            b.buildCodecImpl(DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
+            val before = out.size
+            // A shape's equality was typed with the module: built from that, as a written impl is.
+            b.buildCodecImpl(shapes[g.contentHash] ?: DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
+            // A shape's equality is for the shape as the use has it: a declared type among its fields stands as the use writes it,
+            // not as the generated impl's written target reads back.
+            if (com.mezze.language.typechecker.WellKnownHashConstants.isEq(hash) && out.size == before + 1) out[before] = out[before].copy(targetTypes = t)
         }
         return out
     }

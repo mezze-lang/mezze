@@ -195,4 +195,25 @@ class InferredMostGeneralTest {
         assertEquals(false, run(t + "let a: T = A\nlet b: T = B\nlet other = {} -> { n = Tens.(11), t = a } == { n = Tens.(12), t = b }\nother {}"))
         assertEquals(false, run(t + "let a: T = A\nlet other = {} -> { n = Tens.(11), t = a } == { n = Tens.(21), t = a }\nother {}"))
     }
+
+    @Test
+    fun `records holding a newtype and a list of tags are compared by the newtype's equality`() {
+        assertEquals(true, run("$tens\nlet same = {} -> { n = Tens.(11), t = [A] } == { n = Tens.(12), t = [A] }\nsame {}"))
+        assertEquals(false, run("$tens\nlet other = {} -> { n = Tens.(11), t = [A] } == { n = Tens.(21), t = [A] }\nother {}"))
+    }
+
+    @Test
+    fun `an impl's operation compares a generic type whose argument has only structural equality`() {
+        val w = """
+            type W = { t: Option (| A, B |) }
+            impl W where { same = {it, r: W} -> it.t == r.t }
+            let f = { x: Option (| A, B |), y: Option (| A, B |) } -> do
+              let w: W = { t = x }
+              let v: W = { t = y }
+              w.same { r = v }
+        """.trimIndent()
+        assertEquals(true, run("$w\nf { x = Some { val = A }, y = Some { val = A } }"))
+        assertEquals(false, run("$w\nf { x = Some { val = A }, y = Some { val = B } }"))
+        assertEquals(false, run("$w\nf { x = Some { val = A }, y = None }"))
+    }
 }

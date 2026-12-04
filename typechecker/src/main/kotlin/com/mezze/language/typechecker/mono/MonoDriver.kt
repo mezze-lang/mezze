@@ -339,6 +339,16 @@ object MonoDriver {
             }
         }
 
+        // An impl's operations, where the impl is for concrete types, are concrete bodies like any `let`: a call in one to a
+        // generic whose constraint only a structure answers (`==` at `Option (| A, B |)`) has no dictionary to be handed and
+        // is right only when specialized. Unseeded, such a call ran the generic body against no evidence and died at runtime.
+        for (impl in entry.abilityImpls) {
+            if (impl.forallVars.isNotEmpty()) continue
+            for (op in impl.operations.values) {
+                collectSeedsFromExpr(op, declIndex, abilityOpIndex, abilityImpls, seeds, seedLocs, counters, recordShapeByHash, callSiteArrows)
+            }
+        }
+
         val result = monomorphizer.run(seeds)
 
         // Build the per-call-site lookup the compiler consumes. For each
