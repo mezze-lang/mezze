@@ -239,11 +239,51 @@ class RefusalsTest {
         // A row of its own: each use has its own.
         assertEquals("{ g: {} -> Int } -> Int <Tick, ...>", typeOf(f("k {}", "h { k = {} -> 1 } + h { k = g } + h { k = {} -> Tick.tick {} }"), "f"))
         assertEquals("{ g: {} -> Int } -> Int", typeOf(f("k {}", "h { k = {} -> 1 } + h { k = g }"), "f"))
-        // Written on the function's own parameters, with no annotation to say the two rows are one: refused.
+    }
+
+    @Test
+    fun `an open row written on a local function's own parameter is the enclosing function's where its body performs that`() {
+        val tick = "effect Tick where { tick: {} -> Int <Tick> }\n"
+        fun f(h: String, use: String) = tick + "let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n  let h = { k: {} -> Int <...> } -> $h\n  $use\n" +
+            "let ticks = {} -> f { g = {} -> Tick.tick {} }"
+        // No annotation on the binding says the two rows are one: the body performs both, so they are.
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(f("k {} + g {}", "h { k = g }"), "f"))
+        assertEquals("{} -> Int <Tick>", typeOf(f("k {} + g {}", "h { k = g }"), "ticks"))
+        assertEquals("{} -> Int", typeOf(f("k {} + g {}", "h { k = g }") + "\nlet pure: {} -> Int = {} -> f { g = {} -> 1 }", "pure"))
+        assertEquals("{ g: {} -> Int } -> Int <Tick, ...>", typeOf(f("k {} + g {}", "h { k = {} -> 1 } + h { k = {} -> Tick.tick {} }"), "f"))
+        // A row of its own where the body performs no other: each use has its own.
+        assertEquals("{ g: {} -> Int } -> Int <Tick, ...>", typeOf(f("k {}", "h { k = {} -> 1 } + h { k = g } + h { k = {} -> Tick.tick {} }"), "f"))
+        assertEquals("{} -> Int <Tick>", typeOf(tick + "let f = {} -> do\n  let h = { k: {} -> Int <...> } -> k {}\n  h { k = {} -> 1 } + h { k = {} -> Tick.tick {} }", "f"))
+    }
+
+    @Test
+    fun `a callback's open row that nothing of an unannotated function carries is closed`() {
+        val tick = "effect Tick where { tick: {} -> Int <Tick> }\n"
+        // The function neither calls the callback nor returns it: for every caller it performs nothing, so the slot takes none that does.
+        val code = tick + "let h: { k: {} -> Int } -> Int = { k } -> k {}\nlet f = { g: {} -> Int <...> } -> h { k = g }\n"
+        assertEquals("{} -> Int", typeOf(code + "let u = {} -> f { g = {} -> 1 }", "u"))
+        refused(code + "let u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "argument 'g'", hinted = false)
+        // Called, or returned in a function that calls it: carried.
+        assertEquals("{} -> Int <Tick>", typeOf(tick + "let f = { g: {} -> Int <...> } -> g {}\nlet u = {} -> f { g = {} -> Tick.tick {} }", "u"))
+        assertEquals("{} -> Int <Tick>", typeOf(tick + "let f = { g: {} -> Int <...> } -> {} -> g {}\nlet u = {} -> (f { g = {} -> Tick.tick {} }) {}", "u"))
+        // A local function's annotation is read as a declaration's.
         refused(
-            "let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n  let h = { k: {} -> Int <...> } -> k {} + g {}\n  h { k = g }",
-            ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, "two different open rows",
+            tick + "let f = {} -> do\n  let h: { k: {} -> Int <...> } -> Int = { k } -> k {}\n  h { k = {} -> Tick.tick {} }",
+            ErrorCode.T0201_TYPE_MISMATCH, "argument 'k'", hinted = false,
         )
+    }
+
+    @Test
+    fun `a local function annotated with a closed row whose body performs an enclosing function's open row is refused`() {
+        val head = "effect Tick where { tick: {} -> Int <Tick> }\nlet f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n"
+        val e = refused(head + "  let h: { k: {} -> Int <...> } -> Int = { k } -> g {}\n  h { k = g }", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "closes its effects")
+        assertEquals(3, e.loc!!.startLine)
+        assertTrue(e.hints.single().contains("<...>"), e.hints.single())
+        refused(head + "  let h: {} -> Int = {} -> g {}\n  h {}", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "it writes no effect row")
+        refused(head + "  let h: {} -> Int <Tick> = {} -> g {} + Tick.tick {}\n  h {}", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "it writes `<Tick>`")
+        refused(head + "  let h: { k: {} -> Int <...> } -> Int = { k } -> k {} + g {}\n  h { k = g }", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "closes its effects")
+        // Written open, the row carries them.
+        assertEquals("{ g: {} -> Int } -> Int", typeOf(head + "  let h: {} -> Int <...> = {} -> g {}\n  h {}", "f"))
     }
 
     @Test
@@ -335,11 +375,39 @@ class RefusalsTest {
         // A handler around the call takes it, the receiver settled inside its block or after it.
         assertEquals("{ x: Box } -> Int <*>", typeOf("$types\nlet f = { x } -> perform One in do\n  let r = x.total {}\n  let z = want { b = x }\n  r + z", "f"))
         assertEquals("{ x: Box } -> Int <*>", typeOf("$types\nlet f = { x } -> do\n  let r = perform One in x.total {}\n  let z = want { b = x }\n  r + z", "f"))
-        // A function written inside, already typed when the receiver is settled: its row was read off it by then.
-        refused(
-            "$types\nlet f = { x } -> do\n  let k = {} -> x.total {}\n  let z = want { b = x }\n  k {} + z",
-            ErrorCode.T0206_METHOD_NOT_FOUND, "performs effects",
-        )
+    }
+
+    @Test
+    fun `a function written inside, typed before its receiver is settled, performs what the method then performs`() {
+        val types = """
+            effect Tick where { tick: {} -> Int <Tick> }
+            type Box = { v: Int }
+            type Bag = { w: Int }
+            impl Box where { total = {it} -> Tick.tick {} }
+            impl Bag where { total = {it} -> it.w }
+            let want = { b: Box } -> b.v
+            let wantb = { b: Bag } -> b.w
+            let open = { c: {} -> Int <...> } -> c {}
+            let closed = { c: {} -> Int } -> c {}
+            impl Tick for One where { tick = {} -> cont.resume { val = 1 } }
+        """.trimIndent()
+        fun f(body: String, params: String = "x") = "$types\nlet f = { $params } -> do\n" + body.trimIndent().prependIndent("  ")
+        // The inner function's row is bound when the receiver is: what the method performs lands on it, and on what calls it.
+        assertEquals("{ x: Box } -> Int <Tick>", typeOf(f("let k = {} -> x.total {}\nlet z = want { b = x }\nk {} + z"), "f"))
+        assertEquals("{ x: Bag } -> Int", typeOf(f("let k = {} -> x.total {}\nlet z = wantb { b = x }\nk {} + z"), "f"))
+        // Never called, it performs nothing here.
+        assertEquals("{ x: Box } -> Int", typeOf(f("let k = {} -> x.total {}\nlet z = want { b = x }\nz"), "f"))
+        // Through a function that calls it, and one written inside another.
+        assertEquals("{ x: Box } -> Int <Tick>", typeOf(f("let k = {} -> do\n  let j = {} -> x.total {}\n  j {}\nlet z = want { b = x }\nk {} + z"), "f"))
+        assertEquals("{ x: Box } -> Int <Tick>", typeOf(f("let k = {} -> x.total {}\nlet r = open { c = k }\nlet z = want { b = x }\nr + z"), "f"))
+        // Beside a callback of the enclosing function: both are performed.
+        assertEquals("{ x: Box, g: {} -> Int } -> Int <Tick, ...>", typeOf(f("let k = {} -> x.total {}\nlet r = g {} + k {}\nlet z = want { b = x }\nr + z", "x, g: {} -> Int <...>"), "f"))
+        // A handler around the call of the function, or around the method's call inside it, takes what it takes.
+        assertEquals("{ x: Box } -> Int <*>", typeOf(f("let k = {} -> x.total {}\nlet r = perform One in k {}\nlet z = want { b = x }\nr + z"), "f"))
+        assertEquals("{ x: Box } -> Int <*>", typeOf(f("let k = {} -> perform One in x.total {}\nlet z = want { b = x }\nk {} + z"), "f"))
+        // Handed where a function that performs nothing is asked, it cannot turn out to perform.
+        refused(f("let k = {} -> x.total {}\nlet r = closed { c = k }\nlet z = want { b = x }\nr + z"), ErrorCode.T0206_METHOD_NOT_FOUND, "performs effects")
+        assertEquals("{ x: Bag } -> Int", typeOf(f("let k = {} -> x.total {}\nlet r = closed { c = k }\nlet z = wantb { b = x }\nr + z"), "f"))
     }
 
     @Test

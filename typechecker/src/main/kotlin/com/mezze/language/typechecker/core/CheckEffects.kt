@@ -179,6 +179,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
         for (i in rest.effectInstances) instance(inner, i)
         open = rest.rowVar
     }
+    leftBy(inner, handled, outer)
     // A body that evaluates to a function: the handlers travel with it, and what they take its arrow no longer performs.
     val bodyFn = s.prune(body.ty) as? FunctionType
     var captures = false

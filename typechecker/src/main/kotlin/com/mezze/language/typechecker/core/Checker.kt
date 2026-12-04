@@ -138,6 +138,12 @@ class Checker(internal val input: CoreInput) {
         /** A `perform` block's: the effects its handlers take, and what the block is written in. */
         var handles: Set<String>? = null
         var around: Ambient? = null
+
+        /** The rows it performs that wait on a receiver: what each comes to, it performs. */
+        val awaits = ArrayList<Later>()
+
+        /** Typed to its end, the rows it awaited then are carried by a row of its own. */
+        var carried = false
     }
 
     internal val tops = LinkedHashMap<String, Top>()
@@ -646,7 +652,7 @@ class Checker(internal val input: CoreInput) {
     /** A group whose typing a fault ended: what it left half-done is dropped, and each of its bindings stands for a value of any type. */
     internal fun abandon(group: List<ParsedDecl>) {
         ambient = null; tail = false; inResult = true; performing = null
-        unpinned.clear()
+        unpinned.clear(); laters.clear()
         abilities.givens = emptyList(); abilities.strict = false; abilities.annotated = null; abilities.writtenHere = null
         for (d in group) if (d is ParsedLetDecl) for (n in if (d.isSimpleBinding) listOf(d.variableName) else d.pattern.extractBindings() + Top.key(d)) tops[n]?.let { t ->
             if (!t.done) { if (!t.annotated || !t.typed) t.type = s.fresh(); t.scheme = t.type; t.done = true }
@@ -723,6 +729,9 @@ class Checker(internal val input: CoreInput) {
     /** The annotated function just typed, with the written open rows its body performs besides its row's own tail. */
     private var writtenRows: Pair<MezzeType, Set<RowVar>>? = null
 
+    /** The open effect rows each free-standing function's typed parameters wrote. */
+    private val paramWritten = java.util.IdentityHashMap<ParsedExpr, Set<RowVar>>()
+
     /** Each open effect row [t] writes. */
     private fun effectRows(t: MezzeType, into: MutableSet<RowVar>) {
         when (t) {
@@ -736,9 +745,11 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The rows of [ann], a local function's annotation, that its type [ty] still writes: the function's own, one for each use. */
-    private fun ownRows(ann: MezzeType?, ty: MezzeType, lambda: Boolean): Set<RowVar> {
-        if (ann == null || !lambda) return emptySet()
-        val written = LinkedHashSet<RowVar>().also { effectRows(ann, it) }
+    private fun ownRows(ann: MezzeType?, ty: MezzeType, lambda: Boolean, value: ParsedExpr): Set<RowVar> {
+        if (!lambda) return emptySet()
+        // With no annotation, the rows its own typed parameters write.
+        val written = LinkedHashSet<RowVar>()
+        if (ann != null) effectRows(ann, written) else written += paramWritten[value] ?: return emptySet()
         if (written.isEmpty()) return written
         val kept = HashSet<RowVar>().also { effectRows(s.resolve(ty), it) }
         written.retainAll { it in kept && !s.isMeta(it) }
@@ -757,7 +768,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
-    private fun checkAgainst(inferred0: MezzeType, annotated0: MezzeType, native: Boolean = false): MezzeType {
+    private fun checkAgainst(inferred0: MezzeType, annotated0: MezzeType, native: Boolean = false, at: Loc? = null): MezzeType {
         val inferred = s.prune(inferred0)
         if (inferred !is FunctionType || annotated0 !is FunctionType) { fits(inferred, annotated0); return annotated0 }
         var annotated: FunctionType = annotated0
@@ -768,7 +779,19 @@ class Checker(internal val input: CoreInput) {
         val open = declared?.rowVar
         val besides = writtenRows?.takeIf { it.first === inferred }?.second.orEmpty()
         writtenRows = null
-        if (open == null && besides.isNotEmpty()) s.joinTails(besides.first(), has?.rowVar ?: besides.first())
+        // A row written closed says all the function performs: a body that calls a callback of an enclosing function performs
+        // what that callback does, whatever its caller chose, and the closed row would hide it from each caller of this function.
+        // A row the annotation itself writes on a callback is its own: reconciled with the closed row at each call.
+        val theirs = if (open != null || native) emptyList() else (listOfNotNull(has?.rowVar) + besides).filter { !s.isMeta(it) }.let { rows ->
+            if (rows.isEmpty()) rows else LinkedHashSet<RowVar>().also { effectRows(annotated, it) }.let { own -> rows.filter { it !in own } }
+        }
+        if (theirs.isNotEmpty()) refuse(
+            "This function's annotation closes its effects (it writes ${declared?.allEffectNames?.takeIf { it.isNotEmpty() }?.let { "`<" + it.sorted().joinToString(", ") + ">`" } ?: "no effect row"}), " +
+                "but its body performs the effects of a callback of an enclosing function, which are left open (`<...>`): what the function performs is not all in its annotation.",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
+            "write `<...>` after the annotation's result type so its row carries them, or leave the function unannotated so its effects are inferred",
+            at,
+        )
         if (open != null) {
             // An effect the body performs that a written open row does not name is in its `...`: the function performs it,
             // and its type says so. A bare `<...>` that nothing carries from is refused after ([AnnotationAsWritten]).
@@ -1854,6 +1877,8 @@ class Checker(internal val input: CoreInput) {
         if (mine.tail != null || mine.names.isNotEmpty() || mine.instances.isNotEmpty() || mine.polymorphic) outer?.polymorphic = true
         // Only a free-standing lambda's: where its shape is given (a callback, an annotated binding) its names are the fields it is passed.
         if (exp == null) for (p in params) reportUnused(p.name, since, e.loc, Unused.Kind.PARAMETER)
+        // Calls in it still wait on their receivers: what it performs is a row bound when they are settled.
+        if (awaited(mine) != null) outer?.polymorphic = true
         var open = mine.tail
         if (open != null) {
             val rest = s.effects(EffectRow(emptySet(), rowVar = open))
@@ -1871,7 +1896,32 @@ class Checker(internal val input: CoreInput) {
         ) row = exp!!.effects
         // `{ a, ... }`: the parameter record takes more fields than it names.
         val tail = (e.params as? ParsedLambdaParams.Untyped)?.takeIf { it.isOpen }?.let { s.freshUserRow() }
-        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, FunctionType(RecordType(fields, rowVar = tail), body.ty, row, writtenConstraints)).also {
+        // An open row written on the function's own parameters, in a body that also performs an enclosing function's written row:
+        // as with the same rows written in an annotation on the binding, they are one row — the enclosing function's.
+        if (mine.written.isNotEmpty() && exp == null && e.params is ParsedLambdaParams.Typed && row != null) {
+            val own = LinkedHashSet<RowVar>().also { into -> for (t in fields.values) effectRows(t, into) }
+            val all = (listOfNotNull(open) + mine.written).distinct()
+            val theirs = all.filter { it !in own }
+            if (theirs.size == 1 && all.size > 1 && all.none { s.isMeta(it) }) {
+                val to = theirs[0]
+                fun moved(t: MezzeType): MezzeType { var x = t; for (r in all) if (r != to) x = withRow(x, r, to); return x }
+                val shown = LinkedHashMap<String, MezzeType>()
+                for ((k, t) in fields) shown[k] = moved(t)
+                val ps = params.map { p -> DParam(p.name, p.loc, p.annotated?.let(::moved), moved(p.solved)) }
+                return DLambda(ps, true, body, e.loc, FunctionType(RecordType(shown, rowVar = tail), body.ty, row.copy(rowVar = to), writtenConstraints)).also { functions += it.ty }
+            }
+        }
+        if (exp == null && e.params is ParsedLambdaParams.Typed) {
+            val own = LinkedHashSet<RowVar>().also { into -> for (t in fields.values) effectRows(t, into) }
+            if (own.isNotEmpty()) paramWritten[e] = own
+        }
+        var type = FunctionType(RecordType(fields, rowVar = tail), body.ty, row, writtenConstraints)
+        // Written on its own parameters with no annotation on the binding, a callback's bare `<...>` that nothing of the function
+        // carries — not its row, not its result — is `<>`, as in a declaration's annotation: an effectful callback is refused at the call.
+        if (exp == null && e.params is ParsedLambdaParams.Typed && paramWritten[e] != null) {
+            type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(type) { r -> carriesRow(r, HashSet()) || carriesRow(s.resolve(r), HashSet()) } as FunctionType
+        }
+        return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, type).also {
             functions += it.ty
             // A second written row is the function's own annotation's to settle; with none, no row carries both.
             if (mine.written.isNotEmpty()) {
@@ -1901,6 +1951,13 @@ class Checker(internal val input: CoreInput) {
         for (i in r.effectInstances) instance(a, i)
         val t = r.rowVar ?: return
         if (t in selfRows) return
+        tailInto(a, t)
+    }
+
+    /** The open row [t] among what [a] performs. */
+    private fun tailInto(a: Ambient, t: RowVar) {
+        // A row that waits on a receiver is no callback's: what it comes to, [a] performs then.
+        if (laters.isNotEmpty() && s.rowIsUnbound(t)) laters[t]?.let { a.awaits += it; it.sites += a; return }
         val had = a.tail?.let { s.effects(EffectRow(emptySet(), rowVar = it)) }
         if (had != null) { a.names += had.effects; a.hashes += had.effectHashes; for (i in had.effectInstances) instance(a, i) }
         val open = had?.rowVar
@@ -2514,6 +2571,7 @@ class Checker(internal val input: CoreInput) {
         val ret = s.fresh()
         val info = MethodInfo(null, null, FunctionType(arg.ty, ret, EffectRow(emptySet())), emptyList(), candidates)
         val receiver = s.prune(recv.ty) as VarType
+        var pin: Unpinned? = null
         s.watch(receiver, object : Waiter {
             override fun retry() {
                 if (info.field != null) return
@@ -2532,13 +2590,21 @@ class Checker(internal val input: CoreInput) {
                     var left: Set<String> = row.allEffectNames
                     while (into != null && into.closed && into.handles != null) { left = left - into.handles!!; into = into.around }
                     if (left.isNotEmpty() || into === site) {
-                        if (into == null || into.closed) performsUnknownYet(ma.member, picked.targetTypeName, e.loc)
-                        for (n in row.effects) if (n in left) { into.names += n; into.log += n; row.effectHashes[n]?.let { h -> into.hashes[n] = h } }
-                        for (i in row.effectInstances) if (i.name in left) instance(into, i)
-                        if (row.performed) into.performed = true
+                        // A function written inside, typed to its end before now: its row waits on this receiver, and takes them.
+                        val later = pin?.later
+                        if (into != null && !into.closed) {
+                            for (n in row.effects) if (n in left) { into.names += n; into.log += n; row.effectHashes[n]?.let { h -> into.hashes[n] = h } }
+                            for (i in row.effectInstances) if (i.name in left) instance(into, i)
+                            if (row.performed) into.performed = true
+                        } else if (later != null) {
+                            for (n in row.effects) if (n in left) { later.names += n; row.effectHashes[n]?.let { h -> later.hashes[n] = h } }
+                            for (i in row.effectInstances) if (i.name in left) later.instances.putIfAbsent(i.name, i)?.let { had -> if (had !== i) s.unifyInstances(had, i) }
+                            if (row.performed) later.performed = true
+                        } else performsUnknownYet(ma.member, picked.targetTypeName, e.loc)
                     }
                     info.fnType = fn
                 }
+                pin?.let { settled(it, null, ma.member, picked.targetTypeName) }
                 passReceiver(fn, receiver, at)
                 s.unify(ret, fn.returnType)
                 if (fn.abilityConstraints.isNotEmpty()) info.fnType = fn
@@ -2548,12 +2614,139 @@ class Checker(internal val input: CoreInput) {
         })
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, ret).also {
             it.open = true
-            unpinned += Unpinned(it, ma.receiver, e.loc, ambient)
+            unpinned += Unpinned(it, ma.receiver, e.loc, ambient).also { u -> pin = u }
         }
     }
 
     /** A call waiting on its receiver's type to choose among inherent methods. */
-    private class Unpinned(val call: DMethod, val receiver: ParsedExpr, val loc: Loc, val ambient: Ambient?)
+    private class Unpinned(val call: DMethod, val receiver: ParsedExpr, val loc: Loc, val ambient: Ambient?) {
+        /** The row of the function the call is written in, typed to its end while the call still waits: what the call performs is added to it. */
+        var later: Later? = null
+        var counted = false
+    }
+
+    /**
+     * The row of a function typed to its end while calls in it still wait on their receivers: a variable, bound once each of
+     * them knows its method to what those methods perform — so whatever calls the function performs it too.
+     */
+    internal class Later(val row: RowVar) {
+        var pending = 0
+        val names = LinkedHashSet<String>()
+        val hashes = HashMap<String, Hash>()
+        val instances = LinkedHashMap<String, EffectInstance>()
+        var performed = false
+
+        /** The open rows the function performs besides: its own callbacks', and those of fields its calls turned out to read. */
+        val tails = ArrayList<RowVar>()
+
+        /** What performs this row and was typed to its end before the row was known: the effects taken from it there, and the row of what is left. */
+        val around = ArrayList<Pair<Set<String>, Later>>()
+
+        /** What performs this row. */
+        val sites = ArrayList<Ambient>()
+        var bound = false
+    }
+
+    /** The rows that wait, by their variable. */
+    private val laters = HashMap<RowVar, Later>()
+
+    /**
+     * A `perform` block typed to its end whose body performs rows that wait on a receiver: what the block leaves of each is
+     * what the row comes to less what its handlers take — a row of its own, which what the block is written in performs.
+     */
+    internal fun leftBy(inner: Ambient, handled: Set<String>, outer: Ambient?) {
+        inner.carried = true
+        for (l in inner.awaits) {
+            if (l.bound) continue
+            val left = Later(s.rowBeside(emptyList(), listOf(l.row)))
+            left.pending = 1
+            laters[left.row] = left
+            l.around += handled to left
+            // Left to no function at all: nothing it comes to can be performed there.
+            val into = outer ?: Ambient().also { it.closed = true }
+            into.awaits += left; left.sites += into
+        }
+    }
+
+    /** The function a call at [site] is written in: a `perform` block typed to its end is part of what it is written in. */
+    private fun writtenIn(site: Ambient?): Ambient? {
+        var a = site
+        while (a != null && a.closed && a.handles != null) a = a.around
+        return a
+    }
+
+    /**
+     * A function typed to its end with calls in it that still wait on their receivers: its row is a variable until they are
+     * settled. Its type is not the function's to copy at each use — the receivers are an enclosing function's.
+     */
+    private fun awaited(mine: Ambient): RowVar? {
+        if (unpinned.isEmpty()) return null
+        val waiting = unpinned.filter { u -> u.later == null && u.call.info.implHash == null && u.call.info.field == null && writtenIn(u.ambient) === mine }
+        val rows = mine.awaits.filter { !it.bound }
+        mine.carried = true
+        if (waiting.isEmpty() && rows.isEmpty()) return null
+        val receivers = waiting.mapNotNull { s.prune(it.call.recv.ty) as? VarType }.filter { s.isUnbound(it) }
+        if (receivers.size != waiting.size) return null
+        val later = Later(s.rowBeside(receivers, rows.map { it.row }))
+        laters[later.row] = later
+        mine.tail?.let { later.tails += it }
+        later.pending = waiting.size + rows.size
+        for (l in rows) l.around += emptySet<String>() to later
+        for (u in waiting) u.later = later
+        mine.tail = later.row
+        return later.row
+    }
+
+    /** One call a [Later] row waited on knows what it calls: with the last of them, the row is what they perform between them. */
+    private fun settled(u: Unpinned, field: RowVar?, method: String, target: String) {
+        val later = u.later ?: return
+        if (u.counted) return
+        u.counted = true
+        field?.let { later.tails += it }
+        if (--later.pending == 0) bind(later, method, target, u.loc)
+    }
+
+    private fun bind(later: Later, method: String, target: String, at: Loc) {
+        var tail: RowVar? = null
+        for (t in later.tails) {
+            val end = s.effects(EffectRow(emptySet(), rowVar = t))
+            later.names += end.effects; later.hashes += end.effectHashes
+            for (i in end.effectInstances) later.instances.putIfAbsent(i.name, i)
+            val r = end.rowVar ?: continue
+            if (tail == null) tail = r else if (tail != r) { s.joinTails(r, tail); tail = s.effects(EffectRow(emptySet(), rowVar = tail)).rowVar }
+        }
+        later.bound = true
+        // What performs the row and is typed to its end performs what the row came to, less what was taken from it there.
+        for ((handled, left) in later.around) {
+            for (n in later.names) if (n !in handled) { left.names += n; later.hashes[n]?.let { h -> left.hashes[n] = h } }
+            for ((n, i) in later.instances) if (n !in handled) left.instances.putIfAbsent(n, i)
+            if (later.performed || later.names.any { it in handled }) left.performed = true
+            tail?.let { left.tails += it }
+        }
+        val now = s.effects(EffectRow(emptySet(), rowVar = later.row))
+        val end = now.rowVar
+        if (end != null && s.rowIsUnbound(end)) {
+            var rest = tail
+            val nothing = later.names.isEmpty() && later.instances.isEmpty() && !later.performed
+            if (end == rest) rest = if (nothing) null else s.rowBeside(emptyList(), listOf(end))
+            if (end != tail || !nothing) s.bindEffects(end, EffectRow(later.names, later.instances.values.toCollection(LinkedHashSet()), later.hashes, rest, later.performed))
+        } else if (!now.allEffectNames.containsAll(later.names) || (tail != null && tail != end)) {
+            // Something said the function's row meanwhile — a slot it was handed to — and it is not this.
+            performsUnknownYet(method, target, at)
+        }
+        for ((_, left) in later.around) if (--left.pending == 0) bind(left, method, target, at)
+        // What performs the row and is still being typed performs it as any other.
+        for (a in later.sites) {
+            if (a.closed) {
+                if (!a.carried && (later.names.isNotEmpty() || later.instances.isNotEmpty())) performsUnknownYet(method, target, at)
+                continue
+            }
+            a.names += later.names; a.log += later.names; a.hashes += later.hashes
+            for (i in later.instances.values) instance(a, i)
+            if (later.performed) a.performed = true
+            s.effects(EffectRow(emptySet(), rowVar = later.row)).rowVar?.let { tailInto(a, it) }
+        }
+    }
 
     private val unpinned = ArrayList<Unpinned>()
 
@@ -2582,11 +2775,12 @@ class Checker(internal val input: CoreInput) {
             if (!s.isUnbound(r) || (root(u.receiver) !in params && (r as VarType).variable.id !in parts) || onlyOne(u)) continue
             it.remove()
             val fn = d.info.fnType as FunctionType
-            val row = if (within) EffectRow(emptySet()) else EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))
+            // Typed to its end, that function's row waits on this call: the field's row is in it. With no such row, it was typed as performing nothing.
+            val row = if (within && u.later == null) EffectRow(emptySet()) else EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT))
             val field = FunctionType(fn.paramType, fn.returnType, row)
             d.info.field = field
             s.unify(r, RecordType(mapOf(d.member to field as MezzeType), s.readRow(r)))
-            if (!within) include(row)
+            if (!within) include(row) else settled(u, row.rowVar, d.member, "")
         }
     }
 
@@ -3227,7 +3421,7 @@ class Checker(internal val input: CoreInput) {
                         val mark = ambient?.log?.size ?: 0
                         val value = infer(st.value, scope, ann)
                         ambient?.let { a -> if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet() }
-                    if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann) }
+                    if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) { checkAgainst(value.ty, ann, at = st.value.loc) }
                         else consume(value.ty)
                         val bound = LinkedHashMap<String, MezzeType>()
                         pattern(shape, ann ?: value.ty, bound)
@@ -3245,7 +3439,8 @@ class Checker(internal val input: CoreInput) {
                     val name = if (discarded) "__pattern__" else (st.pattern as ParsedVariablePattern).name
                     val isLambda = st.value is ParsedLambda && !discarded
                     val namedBefore = if (isLambda && st.typeAnnotation != null) HashSet(annotationVars.keys) else null
-                    val ann = st.typeAnnotation?.let { convert(it) }
+                    // A local function's annotation is read as a declaration's: a callback's bare `<...>` that nothing in it carries is `<>`.
+                    val ann = st.typeAnnotation?.let { com.mezze.language.typechecker.types.closeUncarriedCallbackTails(convert(it)) { r -> carriesRow(r, HashSet()) } }
                     if (ann != null) requireFirstOrder(ann)
                     // A variable a local function's annotation is the first to write is that function's own: each use has its own.
                     val ownWritten = namedBefore?.let { before -> annotationVars.filterKeys { it !in before } }.orEmpty()
@@ -3285,7 +3480,7 @@ class Checker(internal val input: CoreInput) {
                         if (ann != null && !com.mezze.language.typechecker.types.bodyContainsNativeCall(st.value)) overpromised(st.value.loc, name, value.ty, ann, under = true)
                         if (ann != null) trying(value.ty, ann, { Site(st.value.loc, "Type annotation on let binding in do block") }) {
                             enclosingRow = false
-                            val checked = checkAgainst(value.ty, ann)
+                            val checked = checkAgainst(value.ty, ann, at = st.value.loc)
                             if (enclosingRow) { rowed = checked; enclosingRow = false }
                         }
                         // What the annotation settles of the body's uses is answered while what it gives is still given.
@@ -3338,7 +3533,7 @@ class Checker(internal val input: CoreInput) {
                         val general = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), copies)
                         s.generalize(general)
                         for (n in ownWritten.keys) annotationVars.remove(n)
-                        if (!discarded) frame[name] = Local(general, true).also { it.rows = ownRows(ann, general, isLambda) }
+                        if (!discarded) frame[name] = Local(general, true).also { it.rows = ownRows(ann, general, isLambda, st.value) }
                         // The binding's type is written over variables of its own, named as the annotation wrote them.
                         val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), ownWritten.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                         statements += DLet(name, rowed ?: ann, value, isLambda, bound, st.loc)
@@ -3350,7 +3545,7 @@ class Checker(internal val input: CoreInput) {
                         s.lower(ty)
                         for (i in opened until abilities.open.size) abilities.open[i].let { o -> for (x in o.args) s.lower(x); for (x in o.assoc.values) s.lower(x) }
                     }
-                    if (!discarded) frame[name] = Local(ty, poly).also { it.rows = ownRows(ann, ty, isLambda) }
+                    if (!discarded) frame[name] = Local(ty, poly).also { it.rows = ownRows(ann, ty, isLambda, st.value) }
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }
                     statements += DLet(name, rowed ?: ann, value, isLambda, shown, st.loc)
                     if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)

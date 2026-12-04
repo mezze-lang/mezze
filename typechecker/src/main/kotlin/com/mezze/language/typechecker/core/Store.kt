@@ -375,6 +375,17 @@ class Store(private val registry: DeclarationRegistry) {
         }
     }
 
+    /** An effect row that stands beside [vars] and [rows]: no deeper than the shallowest of them, so it is made generic only when they are. */
+    fun rowBeside(vars: List<VarType>, rows: List<RowVar> = emptyList()): RowVar = freshRow(EFFECT).also { r ->
+        var lvl = level
+        for (v in vars) if (v.variable.id < 0) { val l = levels[-v.variable.id - 1]; if (l != GENERIC && l < lvl) lvl = l }
+        for (x in rows) if (isMeta(x)) { val l = rowLevels[index(x)]; if (l != GENERIC && l < lvl) lvl = l }
+        rowLevels[index(r)] = lvl
+    }
+
+    /** The unbound effect row [r] said to be [ext]. */
+    fun bindEffects(r: RowVar, ext: EffectRow) = bindRow(r, ext)
+
     private fun bindRow(r: RowVar, ext: MezzeType) {
         val k = index(r)
         // A row is never bound to a row that ends in itself.
