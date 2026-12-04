@@ -2380,6 +2380,14 @@ class Checker(internal val input: CoreInput) {
         abilities.site = e.loc
         if (a.decl.operations.none { it.name == ma.member }) throw TypeError("no-method", "no operation '${ma.member}' in ability '${a.name}'")
             .worded { Faults.operationNotFound(ma, "Method", "ability '${a.name}'", "methods", a.decl.operations.map { it.name }) }
+        // Called with some of its arguments, an operation is the function of the rest, as a function in a record is.
+        (e.arguments as? ParsedRecordLit)?.let { lit ->
+            val declared = (a.ops[ma.member]?.paramType as? RecordType)?.fields?.keys ?: return@let
+            val fields = lit.entries.filterIsInstance<ParsedRecordEntry.Field>()
+            if (fields.size == lit.entries.size && fields.all { it.name in declared } && declared.any { k -> fields.none { it.name == k } }) {
+                abilityOperationValue(ma, a, fields, env)?.let { return it }
+            }
+        }
         val (fn, ob) = abilities.operation(a, ma.member) ?: unreadableOperation(a, ma.member, e.loc)
         // An ability's operation takes a record: its declaration is refused otherwise (V0416).
         val params = s.prune(fn.paramType) as RecordType
@@ -2901,6 +2909,21 @@ class Checker(internal val input: CoreInput) {
         val op = (context.getEffectOperationType(effect) as? RecordType)?.fields?.get(access.member) as? FunctionType ?: return null
         if (com.mezze.language.typechecker.comptime.ComptimeRules.isComptime(registry.resolveEffectHash(effect), access.member)) return null
         val declared = (op.paramType as? RecordType)?.fields?.keys ?: return null
+        return functionOfTheRest(access, declared, given, env)
+    }
+
+    /**
+     * `Ability.op` with [given] of its arguments written, as the function of the rest — `Eq.eq` is `{ it, r } -> Eq.eq { it, r }`,
+     * `Eq.eq { it = x }` is `{ r } -> Eq.eq { it = x, r }` — by the rule an effect's operation follows ([operationValue]): a
+     * function in a record. Each use of the function is a call of the operation, and chooses its impl as that call does.
+     */
+    internal fun abilityOperationValue(access: ParsedMemberAccess, a: AbilityDef, given: List<ParsedRecordEntry.Field>, env: Env): D? {
+        val declared = (a.ops[access.member]?.paramType as? RecordType)?.fields?.keys ?: return null
+        return functionOfTheRest(access, declared, given, env)
+    }
+
+    /** `{ rest } -> access { given, rest }`, each given argument evaluated once, where the value is taken. */
+    private fun functionOfTheRest(access: ParsedMemberAccess, declared: Set<String>, given: List<ParsedRecordEntry.Field>, env: Env): D {
         val loc = access.loc
         val held = given.map { f -> f.name to "__given_${f.name}" }
         val rest = declared.filter { k -> given.none { it.name == k } }
@@ -2926,7 +2949,14 @@ class Checker(internal val input: CoreInput) {
         val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
             ?: (r as? ParsedVariantConstruct)?.takeIf { it.value == null }?.constructor
         if (named != null && env.lookup(named) == null && named !in tops) {
-            // An ability's operation is no value, built-in or written: it is called on a value, or through the ability with `it`.
+            // An ability's operation follows the rules of a function in a record, as an effect's does: read without being called it
+            // is the function of its arguments that calls it, and each call of that function chooses the impl.
+            registry.lookupAbility(named)?.let { decl ->
+                val a = abilities.of(decl)
+                if (decl.operations.none { it.name == e.member }) throw TypeError("no-method", "no operation '${e.member}' in ability '${a.name}'")
+                    .worded { Faults.operationNotFound(e, "Method", "ability '${a.name}'", "methods", decl.operations.map { it.name }) }
+                abilityOperationValue(e, a, emptyList(), env)?.let { return it }
+            }
             if (registry.lookupAbility(named) != null) throw TypeError("ability-as-value", "an ability's operation used as a value").worded {
                 com.mezze.language.typechecker.TypeCheckError(
                     message = "Direct ability access '$named.${e.member}' is not allowed. " +

@@ -162,7 +162,7 @@ class AbilityMethodCallTest {
     }
 
     @Test
-    fun `test ability method access is now blocked`() {
+    fun `test ability method access is a value`() {
         val source = """
             ability Show for 'a where {
                 show: {it: 'a} -> Str
@@ -174,14 +174,8 @@ class AbilityMethodCallTest {
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
-        val error = assertThrows(TypeCheckError::class.java) {
-            typeChecker.typeCheck(parsedModule, Paths.get("."))
-        }
-
-        assertTrue(error.message?.contains("Direct ability access") == true,
-            "Error should mention direct ability access: ${error.message}")
-        assertTrue(error.message?.contains("Show.show") == true,
-            "Error should mention 'Show.show': ${error.message}")
+        // USER RULING 2026-12-04: an ability's operation is a value, a function in a record (was T0209).
+        typeChecker.typeCheck(parsedModule, Paths.get("."))
     }
 
     @Test
@@ -368,7 +362,7 @@ class AbilityMethodCallTest {
     }
 
     @Test
-    fun `test typo in ability method name is blocked as direct access`() {
+    fun `test typo in ability method name is named as a missing operation`() {
         val source = """
             ability Show for 'a where {
                 show: {it: 'a} -> Str
@@ -382,8 +376,8 @@ class AbilityMethodCallTest {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
 
-        assertTrue(error.message?.contains("Direct ability access") == true,
-            "Error should mention direct ability access: ${error.message}")
+        assertTrue(error.message?.contains("'shwo' not found") == true,
+            "Error should name the missing operation: ${error.message}")
         assertTrue(error.message?.contains("Show") == true,
             "Error should mention 'Show': ${error.message}")
     }
@@ -435,7 +429,7 @@ class AbilityMethodCallTest {
     }
 
     @Test
-    fun `test direct ability access error suggests both alternatives`() {
+    fun `test an ability operation read as a value is the function of its arguments`() {
         val source = """
             ability Show for 'a where {
                 show: {it: 'a} -> Str
@@ -445,14 +439,7 @@ class AbilityMethodCallTest {
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
-        val error = assertThrows(TypeCheckError::class.java) {
-            typeChecker.typeCheck(parsedModule, Paths.get("."))
-        }
-
-        // Error should suggest method-call and direct call syntax
-        assertTrue(error.message?.contains("value.show") == true,
-            "Error should suggest method-call syntax: ${error.message}")
-        assertTrue(error.message?.contains("Show.show") == true,
-            "Error should suggest direct call syntax: ${error.message}")
+        // USER RULING 2026-12-04: an ability's operation is a value, a function in a record (was T0209).
+        typeChecker.typeCheck(parsedModule, Paths.get("."))
     }
 }

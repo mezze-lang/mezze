@@ -119,7 +119,7 @@ class FunctionAbilityConstraintTypeCheckerTest {
     }
 
     @Test
-    fun testAbilityOperationAccessIsBlocked() {
+    fun testReceiverlessOperationValueNothingChoosesIsRefused() {
         val source = """
             ability Show for 'a where {
                 show : {} -> Str
@@ -135,10 +135,9 @@ class FunctionAbilityConstraintTypeCheckerTest {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
 
-        assertTrue(error.message?.contains("Direct ability access") == true,
-            "Error should mention direct ability access: ${error.message}")
-        assertTrue(error.message?.contains("Show.show") == true,
-            "Error should mention 'Show.show': ${error.message}")
+        // The operation is a value (USER RULING 2026-12-04); with no receiver, nothing here chooses its impl.
+        assertTrue(error.message?.contains("takes no receiver") == true,
+            "Error should say nothing chooses the impl: ${error.message}")
     }
 
     @Test

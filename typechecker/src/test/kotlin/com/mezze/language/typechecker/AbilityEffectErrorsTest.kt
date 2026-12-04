@@ -299,7 +299,7 @@ class AbilityEffectErrorsTest {
     // ========================================================================
 
     @Test
-    fun `test user-defined ability method access is blocked`() {
+    fun `test user-defined ability method access is a value`() {
         val source = """
             ability Show for 'a where {
                 show: {it: 'a} -> Str
@@ -309,13 +309,8 @@ class AbilityEffectErrorsTest {
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
-        val exception = assertThrows(TypeCheckError::class.java) {
-            typeChecker.typeCheck(parsedModule, Paths.get("."))
-        }
-        assertTrue(exception.message?.contains("Direct ability access") == true,
-            "Error should mention direct ability access: ${exception.message}")
-        assertTrue(exception.message?.contains("Show.show") == true,
-            "Error should mention 'Show.show': ${exception.message}")
+        // USER RULING 2026-12-04: an ability's operation is a value, a function in a record (was T0209).
+        typeChecker.typeCheck(parsedModule, Paths.get("."))
     }
 
     @Test

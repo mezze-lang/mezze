@@ -10,13 +10,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * An ability's operation is not a value, built-in or written: `Eq.eq`, `Inspect.to_dbg`,
- * `NumAdd.add` are refused (T0209) as `Show.show` is. It is called on a value
- * (`x.eq { r = y }`), through the ability with `it` (`Eq.eq { it = x, r = y }`), or
- * wrapped in a lambda.
- *
- * nothing can run: `let e = Eq.eq` then `e {it = 1, r = 2}` failed at runtime with
- * "Expected record for field 'eq', got: MezzeVariant".
+ * USER RULING 2026-12-04: an ability's operation is a value, built-in or written, as an effect's is — a function in a
+ * record. `Eq.eq`, `Inspect.to_dbg`, `NumAdd.add` are the functions of their arguments, each call choosing its impl
+ * (AbilityOperationAsValueTest runs them). They were refused (T0209).
  */
 class AbilityMethodAccessTest {
     private lateinit var parser: MezzeParser
@@ -30,21 +26,20 @@ class AbilityMethodAccessTest {
         TypeChecker().typeCheck(parser.parseParsedModule(code, "test.mz"), Paths.get("."))
     }
 
-    private fun refused(code: String, access: String) {
-        val e = runCatching { parseAndTypeCheck(code) }.exceptionOrNull() as? TypeCheckError
-            ?: error("expected `$access` refused")
-        assertEquals(ErrorCode.T0209_ABILITY_AS_VALUE, e.code)
-        assertTrue(e.message!!.contains("Direct ability access '$access'"), e.message)
+    private fun value(code: String, name: String) {
+        val m = parseAndTypeCheck(code).typedModule!!
+        val d = m.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().first { it.name == name }
+        assertTrue(d.scheme.type is com.mezze.language.ast.MezzeType.FunctionType, com.mezze.language.ast.prettyPrintType(d.scheme.type))
     }
 
-    @Test fun `Inspect to_dbg is not a value`() = refused("let x = Inspect.to_dbg", "Inspect.to_dbg")
-    @Test fun `Inspect to_dbg stored and called is refused where it is read`() = refused("let stringify = Inspect.to_dbg\nlet result = stringify {it = 42}", "Inspect.to_dbg")
-    @Test fun `Eq eq is not a value`() = refused("let my_eq = Eq.eq", "Eq.eq")
-    @Test fun `Eq eq stored and called is refused where it is read`() = refused("let equals = Eq.eq\nlet result = equals {it = 1, r = 2}", "Eq.eq")
-    @Test fun `NumAdd add is not a value`() = refused("let my_add = NumAdd.add", "NumAdd.add")
-    @Test fun `NumSub sub is not a value`() = refused("let my_sub = NumSub.sub", "NumSub.sub")
-    @Test fun `NumMul mul is not a value`() = refused("let my_mul = NumMul.mul", "NumMul.mul")
-    @Test fun `NumDiv div is not a value`() = refused("let my_div = NumDiv.div", "NumDiv.div")
+    @Test fun `Inspect to_dbg is a value`() = value("let x = Inspect.to_dbg", "x")
+    @Test fun `Inspect to_dbg stored is called as the operation`() = value("let stringify = Inspect.to_dbg\nlet result = stringify {it = 42}", "stringify")
+    @Test fun `Eq eq is a value`() = value("let my_eq = Eq.eq", "my_eq")
+    @Test fun `Eq eq stored is called as the operation`() = value("let equals = Eq.eq\nlet result = equals {it = 1, r = 2}", "equals")
+    @Test fun `NumAdd add is a value`() = value("let my_add = NumAdd.add", "my_add")
+    @Test fun `NumSub sub is a value`() = value("let my_sub = NumSub.sub", "my_sub")
+    @Test fun `NumMul mul is a value`() = value("let my_mul = NumMul.mul", "my_mul")
+    @Test fun `NumDiv div is a value`() = value("let my_div = NumDiv.div", "my_div")
 
     @Test
     fun `a lambda over the operator is the value`() {

@@ -519,6 +519,27 @@ class RefusalsTest {
     }
 
     /**
+     * USER RULING 2026-12-04: an ability's operation is a value as an effect's is — a function in a record. Read without a
+     * call it is the function of its arguments, `{ it: 'a, r: 'a } with Eq 'a -> Bool`, generalised at the `let`; each call
+     * of it chooses the impl. Called with some of its arguments it is the function of the rest. It was T0209.
+     */
+    @Test
+    fun `an ability's operation is a value and called with some arguments the function of the rest`() {
+        val shape = """
+            ability Shape for 'a where { area: { it: 'a, scale: Int } -> Int }
+            ability Blank for 'a where { blank: {} -> 'a }
+        """.trimIndent()
+        assertEquals("{ it: 'a, r: 'a } with Eq 'a -> Bool", typeOf("let same = Eq.eq", "same"))
+        assertEquals("{ it: 'a, scale: Int } with Shape 'a -> Int", typeOf("$shape\nlet area = Shape.area", "area"))
+        assertEquals("{ r: Int } -> Bool", typeOf("let one = Eq.eq { it = 1 }", "one"))
+        assertEquals("{ it: 'a } with Shape 'a -> Int", typeOf("$shape\nlet twice = Shape.area { scale = 2 }", "twice"))
+        // Receiver-less: the function of no arguments, its impl chosen by the type each call is used at.
+        assertEquals("{} with Blank 'a -> 'a", typeOf("$shape\nlet z = Blank.blank", "z"))
+        // An operation the ability does not declare is named as such, not as an access.
+        refused("$shape\nlet a = Shape.aera", ErrorCode.T0206_METHOD_NOT_FOUND, "aera", hinted = false)
+    }
+
+    /**
      * A shape over a value whose type the caller chooses asks the ability of that type: its equality is each part's own, and
      * by structure alone it passed a newtype's own by. The function's type says it, as `a == b`'s does.
      */
