@@ -305,7 +305,11 @@ class EmitFileSizeRatchetTest {
             // constructions (functions and the effect-op wrappers); the rule is in SuspendSites.kt.
             // 5070 -> 5071: V0513 method spelling — `consumePending(targetHash)` in emitCallDirect.
             // merged 2026-11-20 (main's stdlib lowering + continuations C1–C4/V0513): 5084.
-            C + "TypedASTCompiler.kt" to 5084,   // was 5,580 before the split
+            // 5084 -> 5112: a function read as a value goes with the dictionaries its use's type chooses
+            // (`compileVar` asks `tryWrapDictFunction`, which takes another module's parameters from its
+            // lowered form), and a declared type is found by identity (`declaredTypes`). The rule that
+            // chooses the dictionaries is `dictOpFromUse`, in DictEvidence.kt.
+            C + "TypedASTCompiler.kt" to 5112,   // was 5,580 before the split
             // +42 for `contextRowWithBodyAssocTypes`: an INLINE lambda was stamped
             // with the row from the pushed CONTEXT, so a callback's associated
             // type was the CALLEE's variable rather than what the body threw, and
@@ -330,7 +334,7 @@ class EmitFileSizeRatchetTest {
             // to the caller-supplied-dictionary check even when it was PHANTOM —
             // `{} -> Int with Tag 'a`, `'a` in neither params nor result, which is
             // what an unannotated `let f = {} -> Tag.tag {…}` generalizes to — so
-            // the call reached DictFallbackRootNode at run time. Mezze has no
+            // the call reached MissingDictionaryRootNode at run time. Mezze has no
             // turbofish, so no caller can name such an `'a`. The rule (count a
             // constraint's vars only when it is anchored to the signature) has to
             // live where the frame's visible set is filled, which is here.

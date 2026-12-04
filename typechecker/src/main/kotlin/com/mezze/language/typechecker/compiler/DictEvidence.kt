@@ -645,7 +645,7 @@ internal fun TypedASTCompiler.enclosingDictSlot(method: String, typeVar: String?
  * held: the op was resolved concretely at the site, and the compiler then had
  * to fill the CALLEE's own `decode` slot from a site where the decode target is
  * still `'a`. With no evidence it left the slot empty, and the dispatch arrived
- * at `__dict_fallback_decode` — "no dictionary was supplied for ability
+ * at the unfilled `decode` slot — "no dictionary was supplied for ability
  * operation `decode`" — from `std/codec/query.mz`'s `from_query`.
  *
  * MEASURED, inside `query_decoded`: `params=[url, __dict_from_query]`,
@@ -989,6 +989,29 @@ internal fun TypedASTCompiler.resolveDictOp(
         resolveOpHashFromConcreteTypes(dictMethod, constraintTypes)?.let { return it }
     }
     return resolveOpHashFromConcreteTypes(dictMethod, concreteTypes)
+}
+
+/**
+ * The operation a dictionary slot of a function read as a value holds, chosen by that use's own constraints: the
+ * ability that declares the operation, at the types the use settled. Null when the use still leaves one of those
+ * types open, or when two of its constraints on one ability choose different impls and the key does not say which.
+ */
+internal fun TypedASTCompiler.dictOpFromUse(fnType: MezzeType.FunctionType, key: String): Pair<Hash, List<MezzeType>>? {
+    val dictMethod = com.mezze.language.ast.MagicParams.methodOfKey(key)
+    val keyAbility = com.mezze.language.ast.MagicParams.abilityOfKey(key)
+    val found = LinkedHashMap<Hash, List<MezzeType>>()
+    for (c in fnType.abilityConstraints) {
+        val ability = c.abilityHash ?: continue
+        if (abilityOpNames[ability]?.contains(dictMethod) != true) continue
+        if (keyAbility != null && !ability.hex.startsWith(keyAbility)) continue
+        val args = c.typeArgs.map { substitution.apply(it) }
+        if (args.isEmpty() || args.any { containsVarTypeDeep(it) }) return null
+        val op = (if (args.size >= 2) tryResolveAbilityOpByTuple(dictMethod, args, ability) else null)
+            ?: resolveOpHashFromConcreteTypes(dictMethod, listOf(args.last()), ability)
+            ?: return null
+        found.putIfAbsent(op, args)
+    }
+    return found.entries.singleOrNull()?.let { it.key to it.value }
 }
 
 /** One dictionary slot of a wrapped op, resolved: its param name and the op to put there. */
@@ -1534,7 +1557,7 @@ internal fun TypedASTCompiler.structuralConstraintTypesFor(calleeHash: Hash, exp
     // from `it`. Discriminated on the op having no parameters —
     // structural, not a name — and this block previously bailed here,
     // which is why every parameterised container reached a dictionary
-    // slot nobody filled (`DictFallback[arbitrary]`).
+    // slot nobody filled (reported by MissingDictionaryRootNode).
     val opLambda = impl.operations[opName] as? TypedLambda
     val recvField = opLambda?.params?.firstOrNull()?.name
     val headActual = if (recvField == null) {
@@ -1576,7 +1599,7 @@ internal fun TypedASTCompiler.structuralConstraintTypesFor(calleeHash: Hash, exp
  * the parameter and result never mention. Walking params and result alone left
  * `'e` unbound at the call site, so `calleeConstraintsAreGeneric` went true,
  * dict injection preferred forwarding from a caller that has nothing to
- * forward, and the slot reached `DictFallbackRootNode`: "no dictionary was
+ * forward, and the slot reached `MissingDictionaryRootNode`: "no dictionary was
  * supplied for ability operation `into_error_response`" — for a program that
  * determines the type perfectly well, by throwing a `Str`.
  *
@@ -1856,13 +1879,24 @@ internal fun TypedASTCompiler.ownParamDictForward(
  * `Hash 'a` of its element (a sequence's, an option's) hashes the element through the dictionary it was handed, never
  * by structure.
  */
-internal fun TypedASTCompiler.holdsNewtype(type: MezzeType, seen: MutableSet<String> = HashSet()): Boolean = when (type) {
+internal fun TypedASTCompiler.holdsNewtype(type: MezzeType, seen: MutableSet<Hash> = HashSet()): Boolean = when (type) {
     is MezzeType.NewtypeType -> true
     is MezzeType.TypeApplication -> {
-        val declared = printTypeDefs[type.constructor]
-        declared is MezzeType.NewtypeType ||
-            type.args.any { holdsNewtype(it, seen) } ||
-            (declared != null && seen.add(type.constructor) && holdsNewtype(declared, seen))
+        // Which declaration this is, is its identity. Its name is not: another module's `Key` may be a newtype where
+        // this module's `Key` is a record, and a name finds whichever of the two was collected first.
+        val identity = type.identity
+        val declared = (identity as? com.mezze.language.ast.TypeIdentity.Declared)?.let { declaredTypes[it.hash] }
+        when {
+            declared is MezzeType.NewtypeType -> true
+            type.args.any { holdsNewtype(it, seen) } -> true
+            // A built-in container holds what its arguments are, and those were just asked.
+            identity is com.mezze.language.ast.TypeIdentity.Builtin -> false
+            identity is com.mezze.language.ast.TypeIdentity.Declared && declared != null ->
+                seen.add(identity.hash) && holdsNewtype(declared, seen)
+            // A named type whose declaration is not in hand: nothing says its instances are the structural ones,
+            // so the container is handed them.
+            else -> true
+        }
     }
     is MezzeType.RecordType -> type.fields.values.any { holdsNewtype(it, seen) }
     is MezzeType.VariantType -> type.constructors.values.any { it != null && holdsNewtype(it, seen) }

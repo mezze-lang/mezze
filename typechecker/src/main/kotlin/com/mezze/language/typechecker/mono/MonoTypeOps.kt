@@ -2,6 +2,7 @@ package com.mezze.language.typechecker.mono
 
 import com.mezze.language.ast.BuiltinTypes
 import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.holdsTypeVar
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.ast.VariantAliases
 import com.mezze.language.typechecker.types.IdentityVerdict
@@ -322,6 +323,37 @@ internal fun typeMatchesTarget(
     }
 }
 
+/**
+ * What a use's constraints say of the pattern's variables, when the use carries the pattern's own constraints at the
+ * types it settled: a variable only a constraint names — the type between two functions composed, `NumAdd Int 'a having
+ * 'out = 'x` feeding `NumMul Int 'x` — is in no parameter and no result, and is learnt here or nowhere.
+ *
+ * Only ever adds a binding. A use that carries other constraints than the pattern's, or none, says nothing, and what
+ * the parameter and result gave stands.
+ */
+private fun unifyConstraints(pattern: MezzeType.FunctionType, v: MezzeType.FunctionType, bindings: MutableMap<String, MezzeType>): Boolean {
+    val ps = pattern.abilityConstraints
+    val vs = v.abilityConstraints
+    if (ps.isEmpty() || ps.size != vs.size) return true
+    for (i in ps.indices) {
+        val p = ps[i]
+        val a = vs[i]
+        if (p.abilityHash == null || p.abilityHash != a.abilityHash || p.typeArgs.size != a.typeArgs.size) return true
+    }
+    val scratch = HashMap(bindings)
+    for (i in ps.indices) {
+        val p = ps[i]
+        val a = vs[i]
+        for (j in p.typeArgs.indices) if (!a.typeArgs[j].holdsTypeVar() && !unify(p.typeArgs[j], a.typeArgs[j], scratch)) return true
+        for ((k, t) in p.associatedTypeBindings) {
+            val at = a.associatedTypeBindings[k] ?: continue
+            if (!at.holdsTypeVar() && !unify(t, at, scratch)) return true
+        }
+    }
+    for ((k, t) in scratch) bindings.putIfAbsent(k, t)
+    return true
+}
+
 /** Structural unification: match `pattern` (with TypeVars) against
  *  `value` (concrete). Records bindings as it goes. Returns false on
  *  shape mismatch or conflicting binding. */
@@ -367,7 +399,8 @@ internal fun unify(pattern: MezzeType, value: MezzeType, bindings: MutableMap<St
     return when (pattern) {
         is MezzeType.FunctionType -> v is MezzeType.FunctionType &&
             unify(pattern.paramType, v.paramType, bindings) &&
-            unify(pattern.returnType, v.returnType, bindings)
+            unify(pattern.returnType, v.returnType, bindings) &&
+            unifyConstraints(pattern, v, bindings)
         is MezzeType.RecordType -> v is MezzeType.RecordType &&
             // Move-5/differential-gate: two provably-DISTINCT declared records
             // (same fields, different content hash) are different types and must

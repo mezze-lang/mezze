@@ -226,7 +226,7 @@ class TypedASTCompiler(
      * When the solver leaves the receiver's `TypedVar.type` as a bare VarType
      * (destructuring off a let whose RHS type never fully unified), the emit path
      * used to fall through to runtime dict-dispatch on the shared `MezzeForeign`
-     * class, which can't disambiguate between the four candidates → DictFallback
+     * class, which can't disambiguate between the four candidates → no dictionary
      * crash at runtime. Static dispatch is the ONLY sound path for these methods.
      *
      * This map is populated whenever the compiler can structurally derive a concrete
@@ -253,7 +253,7 @@ class TypedASTCompiler(
     /** Ability-op PARAM name → concrete receiver type, from the impl's
      *  `associatedTypeBindings`. A param left at the associated var (`val: 'in` where
      *  `impl … having 'in = JvmForeign`) would otherwise stay a VarType at dispatch and
-     *  a foreign method call falls to DictFallback. Populated/restored per body. */
+     *  a foreign method call is left with no dictionary. Populated/restored per body. */
     internal val paramConcreteReceiverTypes = mutableMapOf<String, MezzeType>()
 
     /** Pre-populated at compile() start: hash → callee's paramNames (regular + dict),
@@ -1424,6 +1424,14 @@ class TypedASTCompiler(
         }
     }
 
+    /** True while the name being compiled is the function of a call: the call supplies its dictionaries. */
+    private var readAsCallee = false
+    private inline fun <T> asCallee(body: () -> T): T {
+        val was = readAsCallee
+        readAsCallee = true
+        try { return body() } finally { readAsCallee = was }
+    }
+
     private fun compileVar(expr: TypedVar, src: SourceInfo): NodeIR {
         return when (val binding = expr.binding) {
             is BindingRef.AbilityOp -> {
@@ -1538,6 +1546,10 @@ class TypedASTCompiler(
             }
             is BindingRef.Capture -> ReadCaptureIR(binding.index, typeToSlotKind(expr.type), src)
             is BindingRef.ByHash -> {
+                // Read as a value — kept in a sequence, a record, a `let`, or handed to a call whose arguments are
+                // not a record literal: a function that asks an ability of its argument goes with the dictionaries
+                // this use's type chooses. Nothing later can supply them: whoever calls the value knows only its arrow.
+                if (!readAsCallee) tryWrapDictFunction(expr, emptyList(), src)?.let { return it }
                 // Check if it's a local variable or param first
                 val slot = localsByName[expr.name]
                 if (slot != null) {
@@ -2100,7 +2112,7 @@ class TypedASTCompiler(
         }
 
         // Regular call — check if callee needs dictionary params
-        val fnIR = compileExpr(fn)
+        val fnIR = if (fn is TypedVar) asCallee { compileExpr(fn) } else compileExpr(fn)
         if (fn is TypedVar) {
             val binding = fn.binding
             return when (binding) {
@@ -2762,9 +2774,10 @@ class TypedASTCompiler(
                         // only when the plain slot is unambiguous; see
                         // [plainSlotForQualifiedRequest] for both guards.
                     } else {
-                        // Don't inject a sentinel — leave the field absent so the
-                        // callee's trampoline resolves DictFallback for primitive ops
-                        // (add, lt, eq, …). See TrampolineRootNode.unpackRecordSlow.
+                        // Nothing here chooses this dictionary. The field is left
+                        // absent: the callee's slot then reports the defect if the
+                        // operation is ever asked of it (MissingDictionaryRootNode).
+                        // No impl is guessed for it, here or at run time.
                     }
                 }
             }
@@ -2989,7 +3002,7 @@ class TypedASTCompiler(
      * The wrapper has NO captures (sub-dict IRs are self-contained global refs or
      * nested wrappers), so it is frame-independent and safe to inline anywhere.
      * Returns a bare `ReadGlobalFnByHashIR` when no dicts are needed or a sub-dict
-     * can't be resolved concretely (runtime DictFallback still covers primitives).
+     * can't be resolved concretely (the slot then reports itself unfilled if it is ever asked for).
      */
     private fun refToDictedOp(
         opHash: Hash,
@@ -3159,6 +3172,13 @@ class TypedASTCompiler(
         for (methodName in dictMethods.sorted()) {
             val dictParamName = com.mezze.language.ast.MagicParams.dictParamName(methodName)
             val dictMethod = com.mezze.language.ast.MagicParams.methodOfKey(methodName)
+            // The use's own constraint first: it names the ability and the types this use settled, which is the
+            // whole of what chooses an impl. The op it picks may ask dictionaries of its own (`Ord [P]` asks `Ord P`).
+            val fromUse = (fnType as? FunctionType)?.let { dictOpFromUse(it, methodName) }
+            if (fromUse != null) {
+                resolvedDicts.add(dictParamName to refToDictedOp(fromUse.first, fromUse.second, src))
+                continue
+            }
             val opHash = resolveOpHashFromConcreteTypes(dictMethod, allConcreteTypes)
             if (opHash != null) {
                 resolvedDicts.add(dictParamName to ReadGlobalFnByHashIR(opHash, src))
@@ -3204,7 +3224,12 @@ class TypedASTCompiler(
         // original lambda was not found; measured DEAD — zero hits across a full
         // forced rerun of the interpreter suite. A wrapper built on a guessed
         // arity mis-binds every argument, so not wrapping is the correct answer.
-        val regularParamNames = originalLambda?.params?.map { it.name } ?: return null
+        // A function of another module is not in `declIndex`; its lowered form — the standard library's is prelowered —
+        // says what it takes, as it does for an impl's operation in `refToDictedOp`.
+        val regularParamNames = originalLambda?.params?.map { it.name }
+            ?: (hashToFunctionIR[binding.hash]?.paramNames ?: hashToParamNames[binding.hash])
+                ?.filterNot { com.mezze.language.ast.MagicParams.isDict(it) }
+            ?: return null
 
         // Generate a unique hash for the wrapper lambda
         val hashBuilder = com.mezze.language.ast.hashing.MezzeHashBuilder()
@@ -4503,9 +4528,13 @@ class TypedASTCompiler(
         private set
     /** Declared type name → its type-parameter names, positional (`Box 'a` → [`'a`]). */
     private var typeDeclParams: Map<String, List<String>> = emptyMap()
-    fun setPrintTypeDefs(defs: Map<String, MezzeType>, params: Map<String, List<String>> = emptyMap()) {
+    /** A type declaration's identity → its resolved underlying type: what a declared type IS, asked by identity. */
+    internal var declaredTypes: Map<Hash, MezzeType> = emptyMap()
+        private set
+    fun setPrintTypeDefs(defs: Map<String, MezzeType>, params: Map<String, List<String>> = emptyMap(), byIdentity: Map<Hash, MezzeType> = emptyMap()) {
         printTypeDefs = defs
         typeDeclParams = params
+        declaredTypes = byIdentity
     }
 
     /**

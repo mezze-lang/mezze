@@ -113,7 +113,7 @@ public final class TrampolineRootNode extends RootNode {
     private int[] cachedFieldIndices;
     /** Cached dict-fallback functions for dict params with fi < 0 (missing from record). */
     @CompilerDirectives.CompilationFinal(dimensions = 1)
-    private com.mezze.interpreter.values.MezzeFunction[] cachedDictFallbacks;
+    private com.mezze.interpreter.values.MezzeFunction[] cachedMissingDicts;
 
     @Child
     private LoopNode loop;
@@ -315,9 +315,9 @@ public final class TrampolineRootNode extends RootNode {
      * <p>Dict params ({@code __dict_<op>}) are excluded from the check:
      * when a polymorphic function with dict params is called indirectly
      * (through a captured closure), the caller can't supply the dict.
-     * Missing dict params are resolved at runtime in {@code unpackRecordSlow}
-     * via {@link DictFallbackRootNode} instead of triggering partial
-     * application.
+     * A missing dict param is given {@link MissingDictionaryRootNode} in
+     * {@code unpackRecordSlow} — which reports the defect if the dictionary is
+     * ever asked for — instead of triggering partial application.
      */
     @CompilerDirectives.TruffleBoundary
     private Object checkPartialApplication(
@@ -443,8 +443,8 @@ public final class TrampolineRootNode extends RootNode {
      */
     @CompilerDirectives.TruffleBoundary
     private boolean isSingleParamRawRecord(com.mezze.interpreter.values.MezzeRecord rec) {
-        // Dict params missing from the record need dict-fallback resolution
-        // in unpackRecordSlow — never treat them as the "raw record" case.
+        // A dict param missing from the record is filled in unpackRecordSlow —
+        // never treat it as the "raw record" case.
         if (com.mezze.language.ast.MagicParams.INSTANCE.isDict(parameterNames[0])) return false;
         return rec.getFieldIndex(parameterNames[0]) < 0;
     }
@@ -458,8 +458,8 @@ public final class TrampolineRootNode extends RootNode {
                 int fi = indices[i];
                 if (fi >= 0) {
                     flat[closureCount + i] = rec.getField(fi);
-                } else if (cachedDictFallbacks != null && cachedDictFallbacks[i] != null) {
-                    flat[closureCount + i] = cachedDictFallbacks[i];
+                } else if (cachedMissingDicts != null && cachedMissingDicts[i] != null) {
+                    flat[closureCount + i] = cachedMissingDicts[i];
                 }
             }
             return;
@@ -480,40 +480,35 @@ public final class TrampolineRootNode extends RootNode {
             if (fi >= 0) {
                 Object val = rec.getField(fi);
                 if (isDict && !(val instanceof com.mezze.interpreter.values.MezzeFunction)) {
-                    // Dict param present but holds a sentinel (e.g. {} from
-                    // UnitLitIR when the compiler couldn't resolve the dict at
-                    // the call site). Resolve the fallback instead.
-                    var fb = resolveDictFallback(parameterNames[i]);
+                    // Dict param present but holds no function: the call site
+                    // could not choose the dictionary. The slot reports that if
+                    // the operation is ever asked of it.
+                    var fb = missingDictionary(parameterNames[i]);
                     flat[closureCount + i] = fb;
-                    fresh[i] = -1; // mark as "missing" so cached path uses fallback
+                    fresh[i] = -1; // mark as "missing" so the cached path fills it the same way
                     if (fallbacks == null) fallbacks = new com.mezze.interpreter.values.MezzeFunction[parameterCount];
                     fallbacks[i] = fb;
                 } else {
                     flat[closureCount + i] = val;
                 }
             } else if (isDict) {
-                // Dict param missing from caller record — resolve at runtime.
-                // This happens when a polymorphic function with dict params is
-                // called indirectly (through a captured closure) and the caller
-                // can't inject dicts. Fall back to an intrinsic function that
-                // performs the operation directly on primitive types.
-                var fb = resolveDictFallback(parameterNames[i]);
+                // Dict param missing from the caller's record. Which impl an
+                // operation runs is chosen where the program is compiled, never
+                // here: the slot reports the defect if it is ever asked for.
+                var fb = missingDictionary(parameterNames[i]);
                 flat[closureCount + i] = fb;
                 if (fallbacks == null) fallbacks = new com.mezze.interpreter.values.MezzeFunction[parameterCount];
                 fallbacks[i] = fb;
             }
         }
         this.cachedFieldIndices = fresh;
-        this.cachedDictFallbacks = fallbacks;
+        this.cachedMissingDicts = fallbacks;
         this.cachedShape = rec.getShape();
     }
 
     @CompilerDirectives.TruffleBoundary
-    private com.mezze.interpreter.values.MezzeFunction resolveDictFallback(String dictParamName) {
-        String opName = com.mezze.language.ast.MagicParams.INSTANCE.dictMethodOf(dictParamName);
-        if (opName == null) return null;
-        var lang = com.mezze.interpreter.runtime.MezzeLanguage.get(this);
-        return lang.getDictFallback(opName);
+    private com.mezze.interpreter.values.MezzeFunction missingDictionary(String dictParamName) {
+        return com.mezze.interpreter.runtime.MezzeLanguage.get(this).getMissingDictionary(dictParamName);
     }
 
     /**

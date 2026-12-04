@@ -192,7 +192,7 @@ class TypedAstBuilder(
      * Without this the compiler gave the function a dictionary PARAMETER of its
      * own for the demand — its body asked for one — that no call site would ever
      * fill, since the function's type does not carry the constraint. The empty
-     * slot reached `DictFallbackRootNode` at run time: "no dictionary was
+     * slot reached `MissingDictionaryRootNode` at run time: "no dictionary was
      * supplied … This is a compiler defect".
      */
     internal fun judgeDictDemands() {
@@ -1216,7 +1216,7 @@ class TypedAstBuilder(
                 // Given `handler = { m } -> throw { error = "gone" }`, the stamped
                 // row said `'error = 'e` — the callee's own variable — so the call
                 // site had nothing concrete to resolve `IntoErrorResponse` against
-                // and the dictionary slot reached DictFallbackRootNode. A NAMED
+                // and the dictionary slot reached MissingDictionaryRootNode. A NAMED
                 // handler worked, because a binding carries its own solved row.
                 //
                 // The body knew: the generator built this lambda's arrow with
@@ -1247,7 +1247,7 @@ class TypedAstBuilder(
                 // the result. A PHANTOM constraint, `{} -> Int with Tag 'a` with `'a`
                 // nowhere else, is what an unannotated `let f = {} -> Tag.tag {…}`
                 // generalizes to; counting it made the demand look caller-supplied,
-                // and the call reached DictFallbackRootNode at run time. Rust can
+                // and the call reached MissingDictionaryRootNode at run time. Rust can
                 // still call such a function (`f::<Light>()`); Mezze has no
                 // turbofish, so no caller can ever name `'a`.
                 val anchored = HashSet(frame.visible)

@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  *     binder walked parameters, results, records and applications but never the
  *     EFFECT ROW, and a thrown type lives only there — so it stayed a variable,
  *     dict injection fell back to forwarding from a caller with nothing to
- *     forward, and the slot reached `DictFallbackRootNode`.
+ *     forward, and the slot reached `MissingDictionaryRootNode`.
  *
  * An INLINE handler needed a third thing, and it is the one that made this
  * usable. Emit stamps a lambda's type with the row from the pushed CONTEXT,

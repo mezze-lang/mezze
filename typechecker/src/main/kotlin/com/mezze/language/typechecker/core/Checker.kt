@@ -3595,7 +3595,12 @@ class Checker(internal val input: CoreInput) {
                     var poly = false
                     // What the function's body asks of variables that are not its own stays the enclosing function's to answer; its type says it all the same.
                     var asked: List<FunctionAbilityConstraint> = emptyList()
-                    if (ann == null && generalizes(st.value, ty)) {
+                    // A function a call made (`let h = compose { f = …, g = … }`) is made once, where the `let` stands. While it
+                    // asks an ability of a type it leaves open, it is one function at one type — the type its uses here
+                    // settle — and not a function of each use's type: nothing would make it again with another impl.
+                    val madeOnce = !isLambda && abilities.open.size > opened &&
+                        abilities.open.subList(opened, abilities.open.size).any { o -> !o.resolved && o.args.any { s.mentionsDeeper(it) } }
+                    if (ann == null && !madeOnce && generalizes(st.value, ty)) {
                         requireOfNeedy()
                         unpinnedReceivers()
                         lowerDetermined(opened)

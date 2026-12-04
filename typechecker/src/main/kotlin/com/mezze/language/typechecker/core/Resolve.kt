@@ -258,14 +258,31 @@ class Resolve(
         return giveUp("identifier resolved nowhere and the position expects nothing")
     }
 
+    /**
+     * A name read. Where it is called, the node carries the name's own type and the call says what it is used at.
+     * Where it is passed or kept — a value — nothing around it says so, and a function that asks an ability of its
+     * argument is a different function at each type: the node carries the type this use settled, which is what
+     * chooses the impls it runs with.
+     */
+    private fun variable(d: DVar, ctx: MezzeType?, callee: Boolean): TypedVar {
+        val declared = if (constrainedImport(d.name, d.qualifier)) null else identifierType(d.name, d.qualifier, ctx)
+        val asked = declared is FunctionType && declared.abilityConstraints.any { c -> c.typeArgs.any { it.holdsTypeVar() } }
+        // A function made by a call (`let h = compose { f = …, g = … }`) that keeps a constraint is a value, called or not.
+        val binding = b.sourceBinding(d.name, d.qualifier)
+        val made = asked && d.qualifier == null && binding is BindingRef.ByHash && tops[d.name]?.let { t -> !t.part && unparenthesised(t.decl.value) !is ParsedLambda } == true
+        val type = if (declared == null || (asked && (!callee || made))) z(d.ty).takeUnless { it.holdsUnknownPlaceholder() } ?: declared ?: z(d.ty) else declared
+        return TypedVar(d.name, binding, closeGeneratedRowVars(type, s.kept), d.loc)
+    }
+
+    private fun unparenthesised(e: ParsedExpr): ParsedExpr { var v = e; while (v is ParsedParens) v = v.expr; return v }
+
     /** [d] as a typed node; [ctx] is the type its position expects, already settled. */
     private fun expr(d: D, ctx: MezzeType?): TypedExpr = when (d) {
         is DLit -> d.node
         is DStr -> TypedStringLit(d.parts.map { p ->
             if (p is String) TypedStringPart.Literal(p) else TypedStringPart.Interpolation(expr(p as D, StringType))
         }, StringType, d.loc)
-        is DVar -> TypedVar(d.name, b.sourceBinding(d.name, d.qualifier), closeGeneratedRowVars(
-            if (constrainedImport(d.name, d.qualifier)) z(d.ty) else identifierType(d.name, d.qualifier, ctx), s.kept), d.loc)
+        is DVar -> variable(d, ctx, callee = false)
         is DLambda -> lambda(d, ctx)
         is DCall -> call(d, ctx)
         is DMethod -> method(d, ctx)
@@ -398,7 +415,7 @@ class Resolve(
     }
 
     private fun call(d: DCall, ctx: MezzeType?): TypedExpr {
-        val fn = expr(d.fn, null)
+        val fn = (d.fn as? DVar)?.let { variable(it, null, callee = true) } ?: expr(d.fn, null)
         val fnParam = (fn.type as? FunctionType)?.paramType
         val refined = run {
             val pattern = fnParam as? RecordType ?: return@run fnParam

@@ -29,6 +29,12 @@ data class PrintTypeDefs(
     val defs: Map<String, MezzeType>,
     /** Declared type name → its type-parameter names, positional (`Box 'a` → `['a]`). */
     val params: Map<String, List<String>>,
+    /**
+     * A declaration's identity → its resolved underlying type. A question about what a type IS — does it hold a
+     * newtype — is asked here, never of [defs]: two modules may each declare a `Key`, and the name finds whichever
+     * was collected first.
+     */
+    val byIdentity: Map<com.mezze.language.typedast.Hash, MezzeType> = emptyMap(),
 ) {
     companion object {
         val EMPTY = PrintTypeDefs(emptyMap(), emptyMap())
@@ -54,14 +60,17 @@ data class PrintTypeDefs(
         fun collect(modules: List<TypedModule>): PrintTypeDefs {
             val defs = HashMap<String, MezzeType>()
             val params = HashMap<String, List<String>>()
+            val byIdentity = HashMap<com.mezze.language.typedast.Hash, MezzeType>()
             for (module in modules) {
                 for (decl in module.decls) {
                     if (decl !is TypedTypeDecl) continue
                     params.putIfAbsent(decl.name, decl.typeParams.map { it.name })
-                    resolve(decl)?.let { defs.putIfAbsent(decl.name, it) }
+                    val resolved = resolve(decl) ?: continue
+                    defs.putIfAbsent(decl.name, resolved)
+                    byIdentity.putIfAbsent(decl.hash, resolved)
                 }
             }
-            return PrintTypeDefs(defs, params)
+            return PrintTypeDefs(defs, params, byIdentity)
         }
 
         /**

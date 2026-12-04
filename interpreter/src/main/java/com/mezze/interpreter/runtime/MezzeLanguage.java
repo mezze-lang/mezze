@@ -1047,25 +1047,18 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         return builtinAstCache.computeIfAbsent(key, k -> build.apply(this));
     }
 
-    // ── Dict fallback cache ─────────────────────────────────────────────
-    // Intrinsic dict functions for primitive-type operations. Used by
-    // TrampolineRootNode when a polymorphic function with dict params is
-    // called indirectly (through a captured closure) and the caller can't
-    // supply the dict. One instance per op name, created on first use.
-    private final java.util.concurrent.ConcurrentHashMap<String, com.mezze.interpreter.values.MezzeFunction> dictFallbackCache =
+    // ── Missing dictionaries ────────────────────────────────────────────
+    // What TrampolineRootNode puts in a dictionary slot the caller did not
+    // fill: a function that reports the defect when the operation is asked of
+    // it. One per slot name, which only its message uses.
+    private final java.util.concurrent.ConcurrentHashMap<String, com.mezze.interpreter.values.MezzeFunction> missingDictionaries =
         new java.util.concurrent.ConcurrentHashMap<>();
 
-    /**
-     * Get or create an intrinsic dict-fallback function for the given
-     * operation name. The returned {@link com.mezze.interpreter.values.MezzeFunction}
-     * performs the named operation directly on primitive types (Long, Double,
-     * String, Boolean) without needing a real ability impl lookup.
-     */
-    public com.mezze.interpreter.values.MezzeFunction getDictFallback(String opName) {
-        return dictFallbackCache.computeIfAbsent(opName, op -> {
-            var root = new com.mezze.interpreter.bytecode.DictFallbackRootNode(this, op);
-            return com.mezze.interpreter.values.MezzeFunction.create(
-                root.getCallTarget(), "__dict_fallback_" + op);
+    /** The function that stands in the unfilled dictionary slot [slot]: calling it reports that no dictionary was supplied. */
+    public com.mezze.interpreter.values.MezzeFunction getMissingDictionary(String slot) {
+        return missingDictionaries.computeIfAbsent(slot, name -> {
+            var root = new com.mezze.interpreter.bytecode.MissingDictionaryRootNode(this, name);
+            return com.mezze.interpreter.values.MezzeFunction.create(root.getCallTarget(), "__missing_dictionary");
         });
     }
 

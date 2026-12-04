@@ -17,7 +17,7 @@ import com.mezze.language.typedast.TypedVar
  */
 object ConstrainedValues {
     fun isConstrainedValue(d: TypedLetDecl): Boolean =
-        d.scheme.abilityConstraints.isNotEmpty() && d.scheme.type !is MezzeType.FunctionType && d.value !is TypedLambda
+        d.scheme.abilityConstraints.isNotEmpty() && d.value !is TypedLambda
 
     /** [d]'s type as a reader sees it: a constrained value's with the constraints its scheme keeps, named from [module] and the standard library. */
     fun shown(d: TypedLetDecl, module: TypedModule): String {
@@ -59,8 +59,22 @@ object ConstrainedValues {
         return m.copy(decls = m.decls.map { d ->
             if (d !is TypedLetDecl) return@map d
             val used = d.copy(value = com.mezze.language.typechecker.mono.TypeSubstitution.mapVars(d.value) { v -> use(v, values, arrows) })
-            if (isConstrainedValue(d)) thunk(used) else used
+            when {
+                isConstrainedValue(d) -> thunk(used)
+                d.name == com.mezze.language.ast.MagicParams.ENTRY_FN -> used.copy(value = unbuilt(used.value, values))
+                else -> used
+            }
         })
+    }
+
+    /**
+     * The module's own run of its declarations, without the constrained values: none is built where it is declared.
+     * Each is built where it is used, with the impls that use settles — there, no use is in sight, and building one
+     * would run its value with no dictionary at all.
+     */
+    private fun unbuilt(entry: TypedExpr, values: Map<com.mezze.language.typedast.Hash, TypedLetDecl>): TypedExpr {
+        val block = entry as? com.mezze.language.typedast.TypedBlock ?: return entry
+        return block.copy(statements = block.statements.filterNot { it is com.mezze.language.typedast.TypedStatement.Let && it.contentHash in values })
     }
 
     /** A use of a constrained value: a call of its thunk, its constraints at the types the use settled — the call's arrow, as a call site's. */
@@ -80,7 +94,15 @@ object ConstrainedValues {
     private fun bind(pattern: MezzeType, actual: MezzeType, out: MutableMap<com.mezze.language.ast.TypeVar, MezzeType>) {
         when (pattern) {
             is MezzeType.VarType -> out.putIfAbsent(pattern.variable, actual)
-            is MezzeType.FunctionType -> if (actual is MezzeType.FunctionType) { bind(pattern.paramType, actual.paramType, out); bind(pattern.returnType, actual.returnType, out) }
+            is MezzeType.FunctionType -> if (actual is MezzeType.FunctionType) {
+                bind(pattern.paramType, actual.paramType, out); bind(pattern.returnType, actual.returnType, out)
+                // A variable only a constraint names (`NumMul 'x Int` between two functions composed) is what the use's constraint has there.
+                if (pattern.abilityConstraints.size == actual.abilityConstraints.size) for ((p, a) in pattern.abilityConstraints.zip(actual.abilityConstraints)) {
+                    if (p.abilityHash != a.abilityHash || p.typeArgs.size != a.typeArgs.size) continue
+                    for (i in p.typeArgs.indices) bind(p.typeArgs[i], a.typeArgs[i], out)
+                    for ((k, t) in p.associatedTypeBindings) a.associatedTypeBindings[k]?.let { bind(t, it, out) }
+                }
+            }
             is MezzeType.RecordType -> if (actual is MezzeType.RecordType) for ((k, t) in pattern.fields) actual.fields[k]?.let { bind(t, it, out) }
             is MezzeType.TypeApplication -> if (actual is MezzeType.TypeApplication && actual.args.size == pattern.args.size) pattern.args.indices.forEach { bind(pattern.args[it], actual.args[it], out) }
             is MezzeType.VariantType -> if (actual is MezzeType.VariantType) {

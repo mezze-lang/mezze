@@ -366,7 +366,7 @@ private fun compileModule(
     // Local declarations first, so one shadows an imported type of the same name
     // rather than the reverse.
     val printTypes = com.mezze.language.typechecker.compiler.PrintTypeDefs.forModule(typedModule, importedModules)
-    compiler.setPrintTypeDefs(printTypes.defs, printTypes.params)
+    compiler.setPrintTypeDefs(printTypes.defs, printTypes.params, printTypes.byIdentity)
 
     // Compile the decls the local-lambda pass produced, not the ones handed to
     // mono: a polymorphic local lambda is monomorphised in place, and the only
