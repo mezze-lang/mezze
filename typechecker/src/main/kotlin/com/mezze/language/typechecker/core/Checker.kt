@@ -1902,6 +1902,9 @@ class Checker(internal val input: CoreInput) {
         ambient = mine
         tail = true
         val since = useCount
+        // Rows written open on this function's own parameters, its binding unannotated: each is `<>` unless the function carries it.
+        val ownOpen = if (exp == null && e.params is ParsedLambdaParams.Typed) LinkedHashSet<RowVar>().also { into -> for (t in fields.values) effectRows(t, into) }.filterTo(LinkedHashSet()) { !s.isMeta(it) } else emptySet()
+        for (r in ownOpen) intoPure[r] = null
         val free = exp == null && e !in handed
         if (!free) shaped += mine
         val outerParams = lambdaParams
@@ -1949,6 +1952,7 @@ class Checker(internal val input: CoreInput) {
                 val shown = LinkedHashMap<String, MezzeType>()
                 for ((k, t) in fields) shown[k] = moved(t)
                 val ps = params.map { p -> DParam(p.name, p.loc, p.annotated?.let(::moved), moved(p.solved)) }
+                carriedIntoPure(ownOpen, ownOpen)
                 return DLambda(ps, true, body, e.loc, FunctionType(RecordType(shown, rowVar = tail), body.ty, row.copy(rowVar = to), writtenConstraints)).also { functions += it.ty }
             }
         }
@@ -1962,6 +1966,7 @@ class Checker(internal val input: CoreInput) {
         if (exp == null && e.params is ParsedLambdaParams.Typed && paramWritten[e] != null) {
             type = com.mezze.language.typechecker.types.closeUncarriedCallbackTails(type) { r -> carriesRow(r, HashSet()) || carriesRow(s.resolve(r), HashSet()) } as FunctionType
         }
+        if (ownOpen.isNotEmpty()) carriedIntoPure(ownOpen, LinkedHashSet<RowVar>().also { effectRows(type, it) })
         return DLambda(params, e.params is ParsedLambdaParams.Typed, body, e.loc, type).also {
             functions += it.ty
             // A second written row is the function's own annotation's to settle; with none, no row carries both.
@@ -2145,6 +2150,27 @@ class Checker(internal val input: CoreInput) {
                 a.tail = open ?: t
             }
         }
+    }
+
+    /**
+     * Each row written open on the parameters of a function being typed, with where a function of that row was first passed to a
+     * position asking for one that performs nothing — null until one is.
+     */
+    private val intoPure = HashMap<RowVar, Pair<String, Loc?>?>().also { pending ->
+        s.deferOpenIntoPure = { r, demand -> if (r in pending) { if (pending[r] == null) pending[r] = s.openIntoPureSays(demand) to diag?.current?.loc; true } else false }
+    }
+
+    /**
+     * The function whose parameters wrote [own] is typed, and [carried] are the rows its type still has: one of [own] that
+     * nothing carries is `<>`, and a callback of it went where a pure one is asked rightly. One the function carries is its
+     * caller's to choose: passed to such a position, what the callback performs would be hidden there.
+     */
+    private fun carriedIntoPure(own: Set<RowVar>, carried: Set<RowVar>) {
+        var fault: Pair<String, Loc?>? = null
+        for (r in own) { val hit = intoPure.remove(r); if (hit != null && r in carried && fault == null) fault = hit }
+        val (says, at) = fault ?: return
+        if (diag == null) throw TypeError("open-into-pure", says).coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, Store.OPEN_INTO_PURE_HINT)
+        refuse(says, com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, Store.OPEN_INTO_PURE_HINT, at)
     }
 
     /** A callback's open row in a function whose own row is closed and whose result holds no function: nothing can carry what the callback adds. */

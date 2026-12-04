@@ -808,6 +808,19 @@ class Store(private val registry: DeclarationRegistry) {
         directed(value, demand, ArrayList(), false, 0)
     }
 
+    /**
+     * Set by the checker: a row written `<...>` on the parameters of a function still being typed, with no annotation on its
+     * binding, is `<>` if nothing of the function turns out to carry it — whether a function of that row may go where one
+     * performing nothing is asked is then the checker's to say once the function is typed. True when it takes the question.
+     */
+    var deferOpenIntoPure: ((RowVar, MezzeType) -> Boolean)? = null
+
+    private fun openIntoPure(tail: RowVar, demand: MezzeType): Boolean = deferOpenIntoPure?.invoke(tail, demand) == true
+
+    fun openIntoPureSays(demand: MezzeType): String =
+        "A function whose effects are left open (`<...>`) is passed where one that performs nothing is asked (`${TypeText.of(demand)}`): " +
+            "what it performs is chosen by the caller of the function it is a parameter of, and whoever calls it from this position would perform that unseen."
+
     /** Inside [into]: which way a value goes is checked there, so a written group may meet a wider one. */
     private var directing = false
 
@@ -858,6 +871,16 @@ class Store(private val registry: DeclarationRegistry) {
                 // A position written `<*>` asks for a function that performs: one whose row is closed and performs nothing is not one.
                 val asked = demand.effects?.let(::effects)
                 val given = value.effects?.let(::effects)
+                // A function whose row an annotation leaves open (`<...>`) performs what its caller's caller chooses: a position
+                // that asks for one performing nothing would hide that from whoever calls it there.
+                val tail = given?.rowVar
+                // A position whose own type writes a row for its callback (an operation's `<...>` slot, met at this call's row) carries it.
+                if (tail != null && !isMeta(tail) && demand.effects?.rowVar == null && (asked == null || asked.rowVar == null) && !openIntoPure(tail, demand)) {
+                    throw TypeError("open-into-pure", openIntoPureSays(demand)).coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, OPEN_INTO_PURE_HINT).also {
+                        if (flipped) { it.left = value; it.right = demand } else { it.left = demand; it.right = value }
+                        it.path.addAll(path); it.path.add(MismatchStep(MismatchStep.Kind.EFFECTS))
+                    }
+                }
                 if (asked?.performed == true && (given == null || (given.rowVar == null && !given.performed))) {
                     throw TypeError("mismatch", "Type mismatch: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
                         if (flipped) { it.left = value; it.right = demand } else { it.left = demand; it.right = value }
@@ -1431,6 +1454,7 @@ class Store(private val registry: DeclarationRegistry) {
     }
 
     companion object {
+        const val OPEN_INTO_PURE_HINT = "let the position carry the effects — write `<...>` on the function type it asks for and on whatever calls or returns it — or call the function here and pass its result"
         const val GENERIC = Int.MAX_VALUE
         const val RECORD: Byte = 0
         const val VARIANT: Byte = 1

@@ -513,4 +513,33 @@ class RefusalsTest {
         assertEquals("{} -> Bool", typeOf("let f = {} -> Some { val = A } == Some { val = A }", "f"))
         assertEquals("{} -> Bool", typeOf("let f = {} -> { n = 1, t = Some { val = A } } == { n = 1, t = Some { val = B } }", "f"))
     }
+
+    @Test
+    fun `a callback whose effects are left open may not go where a function that performs nothing is asked`() {
+        val mk = "let mk: { k: {} -> Int } -> ({} -> Int) = { k } -> {} -> k {}"
+        val e = refused("$mk\nlet f: { g: {} -> Int <...> } -> ({} -> Int) <...> = { g } -> mk { k = g }", ErrorCode.T0201_TYPE_MISMATCH, "is passed where one that performs nothing is asked")
+        assertEquals(2, e.loc!!.startLine)
+        assertEquals(63, e.loc!!.startCol)
+        // Called there and then, too: the position's type says nothing is performed from it.
+        refused("let run: { k: {} -> Int } -> Int = { k } -> k {}\nlet f: { g: {} -> Int <...> } -> Int <...> = { g } -> run { k = g }", ErrorCode.T0201_TYPE_MISMATCH, "performs nothing is asked")
+        // Kept in a record a pure position asks for, or captured by a function handed to one.
+        refused("let hold: { k: {} -> Int } -> { k: {} -> Int } = { k } -> { k = k }\nlet f: { g: {} -> Int <...> } -> Int <...> = { g } -> (hold { k = g }).k {}", ErrorCode.T0201_TYPE_MISMATCH, "performs nothing is asked")
+        // A position that carries the row takes it.
+        assertEquals("{ g: {} -> Int } -> {} -> Int", typeOf("let mk: { k: {} -> Int <...> } -> ({} -> Int <...>) = { k } -> {} -> k {}\nlet f: { g: {} -> Int <...> } -> ({} -> Int <...>) = { g } -> mk { k = g }", "f"))
+        assertEquals("{ g: {} -> Int } -> Int", typeOf("let f: { g: {} -> Int <...> } -> Int <...> = { g } -> do\n  let h = { k } -> k {}\n  h { k = g }", "f"))
+    }
+
+    @Test
+    fun `a bare open row nothing carries is the empty row, and its callback goes where a pure one is asked`() {
+        val mk = "let mk = { k: {} -> Int } -> {} -> k {}"
+        val tick = "effect Tick where { tick: {} -> Int <Tick> }"
+        // Nothing of `f` carries the row: the slot is pure, and an effectful callback is refused at the call.
+        assertEquals("{} -> {} -> Int", typeOf("$mk\nlet f = { g: {} -> Int <...> } -> mk { k = g }\nlet u = {} -> f { g = {} -> 1 }", "u"))
+        val call = refused("$tick\n$mk\nlet f = { g: {} -> Int <...> } -> mk { k = g }\nlet u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "argument 'g'", hinted = false)
+        assertEquals(4, call.loc!!.startLine)
+        assertEquals("{ f: {} -> Int } -> Int", typeOf("let mk: { k: {} -> Int } -> Int = { k } -> k {}\nlet app: { f: {} -> Int <...> } -> Int = { f } -> mk { k = f }", "app"))
+        // `f` calls the callback itself, so its row carries what the callback performs: the pure position would hide it.
+        val e = refused("$tick\n$mk\nlet f = { g: {} -> Int <...> } -> do\n  let c = mk { k = g }\n  g {} + c {}", ErrorCode.T0201_TYPE_MISMATCH, "performs nothing is asked")
+        assertEquals(4, e.loc!!.startLine)
+    }
 }

@@ -1727,7 +1727,7 @@ let attach_reader: { req: Request, reader: Option BodyReader } -> Request = { re
 newtype ServerRef = __NativeHttpServer
 
 let server_start
-  : { handler: { req: Request, reader: Option BodyReader } -> Response, port: Int, host: Str, workers: Int, stream_bodies: Bool, helidon_log_level: Str, sockets: [SocketRoute] }
+  : { handler: { req: Request, reader: Option BodyReader } -> Response <...>, port: Int, host: Str, workers: Int, stream_bodies: Bool, helidon_log_level: Str, sockets: [SocketRoute] }
   -> Result ServerRef ServerError
   = { handler, port, host, workers, stream_bodies, helidon_log_level, sockets } -> __native_http_server_start {
     handler = handler,
