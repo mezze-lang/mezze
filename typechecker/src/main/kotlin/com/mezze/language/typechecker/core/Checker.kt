@@ -2890,6 +2890,36 @@ class Checker(internal val input: CoreInput) {
         else -> null
     }
 
+    /**
+     * `Effect.op` with [given] of its arguments written, as the function of the rest: `{ rest } -> Effect.op { given, rest }`,
+     * each given argument evaluated once, where the value is taken. It is typed as the function it is written as, so
+     * its row is the operation's and is performed where it is called. Null when the effect has no such operation, or it
+     * is `comptime`, which has its own rule.
+     */
+    internal fun operationValue(access: ParsedMemberAccess, effect: String, given: List<ParsedRecordEntry.Field>, env: Env): D? {
+        val op = (context.getEffectOperationType(effect) as? RecordType)?.fields?.get(access.member) as? FunctionType ?: return null
+        if (com.mezze.language.typechecker.comptime.ComptimeRules.isComptime(registry.resolveEffectHash(effect), access.member)) return null
+        val declared = (op.paramType as? RecordType)?.fields?.keys ?: return null
+        val loc = access.loc
+        val held = given.map { f -> f.name to "__given_${f.name}" }
+        val rest = declared.filter { k -> given.none { it.name == k } }
+        val call = ParsedFunctionCall(
+            access,
+            ParsedRecordLit(
+                held.map { (k, v) -> ParsedRecordEntry.Field(k, ParsedIdentifier(v, null, loc), loc) } +
+                    rest.map { k -> ParsedRecordEntry.Field(k, ParsedIdentifier(k, null, loc), loc) },
+                loc,
+            ),
+            loc,
+        )
+        val function = ParsedLambda(params = ParsedLambdaParams.Untyped(rest), body = call, loc = loc)
+        if (given.isEmpty()) return infer(function, env, null)
+        val lets = given.zip(held).map { (f, h) ->
+            ParsedStatement.Let(ParsedVariablePattern(h.second, f.loc), null, f.value ?: ParsedIdentifier(f.name, null, f.loc), f.loc)
+        }
+        return infer(ParsedDo(lets, function, loc), env, null)
+    }
+
     private fun member(e: ParsedMemberAccess, env: Env): D {
         val r = e.receiver
         val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
@@ -2904,6 +2934,9 @@ class Checker(internal val input: CoreInput) {
                     code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0209_ABILITY_AS_VALUE,
                 )
             }
+            // An effect's operation follows the rules of a function in a record: read without being called it is the function
+            // of its arguments that performs it. Taking the value performs nothing; calling it does.
+            if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) operationValue(e, named, emptyList(), env)?.let { return it }
             if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) refuse(
                 "An effect's operation is not a value: '$named.${e.member}' can only be called, `$named.${e.member} { … }`.",
                 com.mezze.language.parsedast.diagnostics.ErrorCode.T0209_ABILITY_AS_VALUE,

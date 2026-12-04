@@ -65,6 +65,15 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         val kept = bound.values.mapNotNullTo(HashSet()) { (it as? VarType)?.variable?.name?.removePrefix("'") }
         if (kept.isNotEmpty()) under = substituteTypeVars(under, sharedBy(handler.performer.localName, under, kept)) as FunctionType
     }
+    // Called with some of its arguments, an operation is the function of the rest, as a function in a record is: nothing
+    // is performed until that function is called.
+    (e.arguments as? ParsedRecordLit)?.let { lit ->
+        val declared = (written.paramType as? RecordType)?.fields?.keys ?: return@let
+        val fields = lit.entries.filterIsInstance<ParsedRecordEntry.Field>()
+        if (fields.size == lit.entries.size && fields.all { it.name in declared } && declared.any { k -> fields.none { it.name == k } }) {
+            operationValue(ma, effect, fields, env)?.let { return it }
+        }
+    }
     val map = HashMap<Any, Any>()
     val fn = eachCallbackItsRow(s.instantiate(under, true, map) as FunctionType)
     val arg = infer(e.arguments, env, fn.paramType)

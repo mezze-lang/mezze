@@ -80,9 +80,19 @@ class RefusalsTest {
     }
 
     @Test
-    fun `an effect's operation is not a value`() {
-        val e = refused("effect Log2 where { log: { msg: Str } -> {} <Log2> }\nlet f = Log2.log", ErrorCode.T0209_ABILITY_AS_VALUE, "'Log2.log' can only be called")
-        assertEquals(2, e.loc!!.startLine)
+    fun `an effect's operation is a value as a function in a record is, and a performer's is not`() {
+        val log = "effect Log2 where { log: { msg: Str, at: Int } -> {} <Log2> }\n"
+        // Read without being called, it is the function that performs it: taking it performs nothing.
+        assertEquals("{ msg: Str, at: Int } -> {} <Log2>", typeOf(log + "let say = Log2.log", "say"))
+        assertEquals("{} -> Int", typeOf(log + "let f = {} -> do\n  let say = Log2.log\n  1", "f"))
+        assertEquals("{} -> {} <Log2>", typeOf(log + "let f = {} -> do\n  let say = Log2.log\n  say { msg = \"a\", at = 1 }", "f"))
+        // Called with some of its arguments, it is the function of the rest.
+        assertEquals("{ n: Int } -> { msg: Str } -> {} <Log2>", typeOf(log + "let f = { n } -> Log2.log { at = n }", "f"))
+        // The value keeps the effect in its type: an annotation that drops it is refused.
+        refused(log + "let f: {} -> ({ msg: Str, at: Int } -> {}) = {} -> Log2.log", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "<Log2>")
+        // A performer's operation is never called or taken: the effect's is.
+        val e = refused(log + "impl Log2 for Quiet where { log = { msg, at } -> cont.resume { val = {} } }\nlet f = {} -> Quiet.log", ErrorCode.T0209_ABILITY_AS_VALUE, "'Quiet' is a performer, not a value")
+        assertEquals(3, e.loc!!.startLine)
     }
 
     @Test

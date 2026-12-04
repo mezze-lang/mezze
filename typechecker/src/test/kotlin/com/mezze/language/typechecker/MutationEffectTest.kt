@@ -150,19 +150,20 @@ class MutationEffectTest {
     }
 
     @Test
-    fun `an effect operation is performed with every argument it declares`() {
-        // `Mut.mutate {}` leaves out `act`. A function called so is applied in part; an operation is performed or it is not,
-        // so the call is refused and names what it left out.
-        val source = """
-            use std::effects::mutation::{Mut, DebugLocalMut}
+    fun `an effect operation called without all its arguments is the function of the rest`() {
+        // As a function in a record is: `Mut.mutate {}` and `Mut.mutate` are both the function of `act` that performs `Mut`
+        // when it is called. Taking it performs nothing.
+        for (taken in listOf("Mut.mutate {}", "Mut.mutate")) {
+            val source = """
+                use std::effects::mutation::{Mut, LocalMut}
 
-            let test = {} -> perform DebugLocalMut in Mut.mutate {}
-        """.trimIndent()
-        val e = run {
-            org.junit.jupiter.api.Assertions.assertThrows(TypeCheckError::class.java) { typeChecker.typeCheck(parser.parseParsedModule(source, "test.mz"), Paths.get(".")) }
+                let wrap = {} -> $taken
+                let test = {} -> perform LocalMut in wrap {} { act = {} -> 1 }
+            """.trimIndent()
+            val result = typeChecker.typeCheck(parser.parseParsedModule(source, "test.mz"), Paths.get("."))
+            val wrap = result.typedModule!!.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().first { it.name == "wrap" }
+            org.junit.jupiter.api.Assertions.assertEquals("{} -> { act: {} -> 'a } -> 'a <Mut>", com.mezze.language.ast.prettyPrintType(wrap.scheme.type), taken)
         }
-        org.junit.jupiter.api.Assertions.assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
-        assertTrue(e.message.contains("`act`"), e.message)
     }
 
     // ========================================================================
