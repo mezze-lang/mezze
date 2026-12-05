@@ -459,8 +459,12 @@ class SQLiteMezzeStore private constructor(
             s.executeUpdate("PRAGMA journal_mode=WAL")
             s.executeUpdate("PRAGMA synchronous=NORMAL")
             s.executeUpdate("PRAGMA temp_store=MEMORY")
-            s.executeUpdate("PRAGMA cache_size=-64000")   // 64MB
-            s.executeUpdate("PRAGMA mmap_size=268435456")  // 256MB
+            // Page cache (KiB, as a negative count) and memory-mapped size (bytes). MEZZE_SQLITE_CACHE_KIB and
+            // MEZZE_SQLITE_MMAP override them, to measure what each costs in resident memory and buys in time.
+            val cacheKib = System.getenv("MEZZE_SQLITE_CACHE_KIB")?.toLongOrNull() ?: 64000L
+            val mmap = System.getenv("MEZZE_SQLITE_MMAP")?.toLongOrNull() ?: 268435456L
+            s.executeUpdate("PRAGMA cache_size=-$cacheKib")
+            s.executeUpdate("PRAGMA mmap_size=$mmap")
             // FKs ON (v7+): every hash-pointing column has REFERENCES
             // declared. Orphan rows can't sneak in; ON DELETE CASCADE
             // does natural cleanup when modules / apps are dropped.
