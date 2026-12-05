@@ -469,8 +469,8 @@ class SQLiteMezzeStore private constructor(
             // MEZZE_SQLITE_MMAP_BYTES say otherwise (for measuring what each costs and buys).
             // MEASURED (bench, native): a 256 MB map cost ~100 MB of resident memory per
             // build for the same wall time.
-            val cacheKb = System.getenv("MEZZE_SQLITE_CACHE_KB")?.toLongOrNull() ?: 64000L
-            val mmap = System.getenv("MEZZE_SQLITE_MMAP_BYTES")?.toLongOrNull() ?: 0L
+            val cacheKb = (System.getenv("MEZZE_SQLITE_CACHE_KB") ?: System.getenv("MEZZE_SQLITE_CACHE_KIB"))?.toLongOrNull() ?: 64000L
+            val mmap = (System.getenv("MEZZE_SQLITE_MMAP_BYTES") ?: System.getenv("MEZZE_SQLITE_MMAP"))?.toLongOrNull() ?: 0L
             s.executeUpdate("PRAGMA cache_size=-$cacheKb")
             s.executeUpdate("PRAGMA mmap_size=$mmap")
             // FKs ON (v7+): every hash-pointing column has REFERENCES

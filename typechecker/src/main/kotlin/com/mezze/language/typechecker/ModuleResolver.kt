@@ -491,11 +491,15 @@ class ModuleResolver(
             @Volatile var epoch: Long = epochs.incrementAndGet()
             /** How many modules have been put in [modules] — held under [lock]; see [stampView]. */
             var puts: Long = 0
-            /** The ability impls reachable through each module's imports, as of [closureEpoch]. */
-            val closureImpls = HashMap<String, Map<Hash, ParsedImplAbilityDecl>>()
-            /** Each module's walk over its imports for [closureImpls] ([com.mezze.language.typechecker.module.ImportResolver]), as of [closureEpoch]. */
-            val closureWalks = HashMap<String, Any>()
+            /** The modules walked for impls, and each one's import closure, as of [closureEpoch]. */
+            var implUniverse = com.mezze.language.typechecker.module.ImplUniverse()
             var closureEpoch: Long = 0
+            /**
+             * Project modules known, as of [trustedEpoch], to have the sources and records the last passing
+             * check left, with every module they import ([trustUnchanged]): restored as recorded, not verified again.
+             */
+            @Volatile var trusted: Set<String> = emptySet()
+            @Volatile var trustedEpoch: Long = -1
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -657,6 +661,19 @@ class ModuleResolver(
          * verdicts).
          */
         internal fun checkEpoch(world: World): Long = caches(world).epoch
+
+        /**
+         * For this check of [world]: [paths] are project modules whose sources are the ones the last passing
+         * check read, and none of which imports, transitively, a module that changed since — what an edit check
+         * knows of every module outside the upward closure of the edit. Each is restored from its record as
+         * that check left it, and found current by its own source alone: the modules it was stamped against
+         * are among them, unchanged, so verifying them again would only read the whole import closure.
+         */
+        internal fun trustUnchanged(world: World, paths: Set<String>) {
+            val c = caches(world)
+            c.trusted = paths
+            c.trustedEpoch = c.epoch
+        }
 
         /**
          * What [world]'s cached modules are as of now, as a value equal to an
@@ -1157,39 +1174,20 @@ class ModuleResolver(
         return resolveModuleInternal(modulePath, fromModule)
     }
 
-        /**
+    /** The modules this view of the sources has walked for impls: see [com.mezze.language.typechecker.module.ImplClosure]. */
+    internal fun implUniverse(): com.mezze.language.typechecker.module.ImplUniverse {
+        val c = caches(world)
+        val epoch = c.epoch
+        synchronized(c) {
+            if (c.closureEpoch != epoch) { c.implUniverse = com.mezze.language.typechecker.module.ImplUniverse(); c.closureEpoch = epoch }
+            return c.implUniverse
+        }
+    }
+
+    /**
      * What a walk over [modulePath]'s imports needs of it — see [ClosureInfo] — or
      * null for a module that cannot be loaded. Reads no tree of a restored module.
      */
-    internal fun closureImplsOf(modulePath: String, compute: () -> Map<Hash, ParsedImplAbilityDecl>): Map<Hash, ParsedImplAbilityDecl> {
-        val c = caches(world)
-        val epoch = c.epoch
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
-            c.closureImpls[modulePath]?.let { return it }
-        }
-        val impls = compute()
-        // Kept only if the sources it was worked out from are still the ones being read.
-        synchronized(c.closureImpls) { if (c.closureEpoch == epoch && c.epoch == epoch) c.closureImpls.putIfAbsent(modulePath, impls) }
-        return impls
-    }
-
-    /** As [closureImplsOf], for the walk that works those impls out: kept per module and view of the sources. */
-    @Suppress("UNCHECKED_CAST")
-    internal fun <T : Any> closureWalkOf(modulePath: String, compute: () -> T): T {
-        val c = caches(world)
-        val epoch = c.epoch
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
-            c.closureWalks[modulePath]?.let { return it as T }
-        }
-        val walk = compute()
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch == epoch && c.epoch == epoch) c.closureWalks.putIfAbsent(modulePath, walk)?.let { return it as T }
-        }
-        return walk
-    }
-
     fun closureInfo(modulePath: String): ClosureInfo? {
         val m = try { resolveUnread(modulePath) } catch (_: ModuleError) { return null }
         m.deferred?.let { return it.closure.value }
@@ -1480,6 +1478,12 @@ class ModuleResolver(
         }
     }
 
+    /** Whether [modulePath] is one this check knows unchanged with everything it imports: see [trustUnchanged]. */
+    private fun trusted(modulePath: String): Boolean {
+        val c = caches(world)
+        return c.trustedEpoch == c.epoch && modulePath in c.trusted
+    }
+
     private fun restoreNow(modulePath: String, memo: MutableMap<String, Boolean>): Module? {
         if (!recordsOn() || overlayFor(world, modulePath) != null) return null
         // A check that asks for few records reads each as it is asked for, and warms nothing.
@@ -1510,6 +1514,8 @@ class ModuleResolver(
 
             val answered = HashMap<String, Map<String, Hash?>>()
             for ((m, r) in members) {
+                // Stamped against modules this check knows unchanged: what it was stamped against is what is there.
+                if (members.size == 1 && trusted(m)) continue
                 val via = resolverFor(r.filePath)
                 var same = true
                 for ((dep, was) in r.against) {
@@ -1608,6 +1614,13 @@ class ModuleResolver(
      */
     private fun isCurrent(modulePath: String, memo: MutableMap<String, Boolean>): Boolean {
         memo[modulePath]?.let { return it }
+        if (trusted(modulePath)) {
+            val cached = peekFromCache(world, modulePath)
+            val current = cached?.isStamped == true && cached.groupSources.isEmpty() &&
+                resolverFor(cached.filePath).readSource(modulePath)?.hash == cached.sourceHash
+            memo[modulePath] = current
+            return current
+        }
         // A stamped stdlib module is current: its sources cannot change while a
         // process runs, unless this world overlays it.
         if (ModulePathConventions.isStdlib(modulePath) && overlayFor(world, modulePath) == null &&

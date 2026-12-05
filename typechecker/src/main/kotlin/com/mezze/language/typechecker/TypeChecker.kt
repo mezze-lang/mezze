@@ -509,8 +509,14 @@ class TypeChecker(
         // local newtype". Per project_generic_impls_permanent, once a
         // generic impl exists in the dep tree, no concrete specialization
         // is allowed anywhere.
-        importContext?.importedAbilityImpls?.let { imported ->
+        importContext?.let { ic ->
             val localImpls = parsedModule.decls.filterIsInstance<ParsedImplAbilityDecl>()
+            // Only the abilities this module implements are asked about: their impls past the imports, not every one.
+            val imported = ic.closureImpls?.let { closure ->
+                val out = LinkedHashMap(ic.importedAbilityImpls)
+                for (name in localImpls.mapNotNullTo(HashSet()) { it.abilityName }) for ((k, d) in closure.named(name)) out.putIfAbsent(k, d)
+                out
+            } ?: ic.importedAbilityImpls
             com.mezze.language.typechecker.validation.DuplicateDeclarationValidator
                 .validateGenericAgainstImportedImpls(localImpls, imported)
         }
@@ -1040,7 +1046,7 @@ class TypeChecker(
                     importedAbilities = emptyMap(),
                     importedEffects = emptyMap(),
                     importedImpls = emptyMap(),
-                    importedAbilityImpls = c.importedAbilityImpls,
+                    importedAbilityImpls = c.allAbilityImpls(),
                     abilitiesByHash = c.abilitiesByHash,
                     inherentImplOpReturnTypes = c.inherentImplOpReturnTypes,
                     inherentImplOpParamTypes = c.inherentImplOpParamTypes,

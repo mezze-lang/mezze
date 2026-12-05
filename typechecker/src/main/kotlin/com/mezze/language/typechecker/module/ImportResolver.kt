@@ -818,6 +818,7 @@ class ImportResolver(
             }
         }
 
+        var closureImpls: ImplClosure? = null
         if (module != null) {
             for ((performerName, perf) in module.index.performersByName) {
                 impls[performerName] = perf
@@ -831,7 +832,7 @@ class ImportResolver(
             // Coherent impls reachable transitively (see transitiveAbilityImpls):
             // a constraint on an imported fn may be discharged by an impl a hop
             // past the module it was imported from.
-            abilityImpls.putAll(transitiveAbilityImpls(module))
+            closureImpls = transitiveAbilityImpls(module)
         }
 
         return ModuleImportContext(
@@ -843,6 +844,7 @@ class ImportResolver(
             importedEffects = effects,
             importedImpls = impls,
             importedAbilityImpls = abilityImpls,
+            closureImpls = closureImpls,
             effectsByHash = effectsByHash,
             abilitiesByHash = abilitiesByHash,
             moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
@@ -947,6 +949,7 @@ class ImportResolver(
             }
         }
 
+        var closureImpls: ImplClosure? = null
         if (module != null) {
             val index = module.index
 
@@ -1007,7 +1010,7 @@ class ImportResolver(
             // …and the coherent impls reachable through its transitive imports,
             // so a constraint on an imported fn whose discharging impl lives a
             // hop past the imported module still resolves. See transitiveAbilityImpls.
-            module?.let { abilityImpls.putAll(transitiveAbilityImpls(it)) }
+            closureImpls = transitiveAbilityImpls(module)
 
             // #183 follow-up: also collect from inherent impl op annotations
             // (param + return + impl target) so chain expressions like
@@ -1047,6 +1050,7 @@ class ImportResolver(
             importedEffects = effects,
             importedImpls = impls,
             importedAbilityImpls = abilityImpls,
+            closureImpls = closureImpls,
             effectsByHash = effectsByHash,
             abilitiesByHash = abilitiesByHash,
             moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
@@ -1181,70 +1185,44 @@ class ImportResolver(
      * chosen or create ambiguity. Only DEFINING an impl is scope-gated;
      * discharging one is global. [visited] breaks import cycles.
      */
-    private fun transitiveAbilityImpls(module: LoadedModule): Map<Hash, ParsedImplAbilityDecl> =
-        // Every importer of a module asks for the same closure: worked out once per view of the sources.
-        loader.getResolver().closureImplsOf(module.modulePath) {
-            walkOf(module.modulePath, module.dependencies)?.impls
-                ?: walk(module.modulePath, module.dependencies).impls
-        }
-
-    /**
-     * A walk of [modulePath]'s imports for the impls they bring: the impls in the
-     * order met, first place and last value kept — what merging each module's own
-     * map into its importer's gives — and the modules it went through. [pure]
-     * when it met no module twice on one path: no import cycle.
-     */
-    private class Walk(val impls: Map<Hash, ParsedImplAbilityDecl>, val modules: Set<String>, val pure: Boolean)
-
-    /** [modulePath]'s walk, kept per view of the sources; null while this thread is working it out (a cycle). */
-    private fun walkOf(modulePath: String, dependencies: List<ModulePath>): Walk? {
-        val working = walking.get()
-        if (modulePath in working) return null
-        return loader.getResolver().closureWalkOf(modulePath) {
-            working.add(modulePath)
-            try { walk(modulePath, dependencies) } finally { working.remove(modulePath) }
-        }
+    private fun transitiveAbilityImpls(module: LoadedModule): ImplClosure? {
+        val universe = loader.getResolver().implUniverse()
+        return closureOf(universe, module.modulePath, module.dependencies)?.bits?.let { ImplClosure.of(universe, it) }
     }
 
+    /** A module's closure as one walk found it; [pure] when the walk met no import cycle, so it is the whole closure. */
+    private class Reach(val bits: java.util.BitSet, val pure: Boolean)
+
     /**
-     * Walks the closure through [ModuleLoader.closureInfo], which reads only what
-     * the walk needs of each module: its impls and its imports, not its tree. A
-     * module whose own walk met no cycle is taken whole from that walk: everything
-     * it meets that this walk has met already brought its impls before, so the
-     * order and the values come out as walking it here would give them.
+     * The modules [modulePath]'s imports reach, transitively, as numbered in
+     * [universe]: kept there per module once worked out without meeting an import
+     * cycle. Null while this thread is working it out (a cycle). A module met on a
+     * cycle is in the closure; what only it reaches is reached again from the
+     * module the cycle started at, which finishes that walk.
      */
-    private fun walk(root: String, rootDependencies: List<ModulePath>): Walk {
-        val out = LinkedHashMap<Hash, ParsedImplAbilityDecl>()
-        val visited = HashSet<String>()
-        val onPath = HashSet<String>()
+    private fun closureOf(universe: ImplUniverse, modulePath: String, dependencies: List<ModulePath>): Reach? {
+        universe.closureOf(modulePath)?.let { return Reach(it, true) }
+        val working = walking.get()
+        if (!working.add(modulePath)) return null
+        val bits = java.util.BitSet()
         var pure = true
-        fun go(modulePath: String, dependencies: List<ModulePath>) {
-            visited.add(modulePath)
-            onPath.add(modulePath)
+        try {
             for (dep in dependencies) {
                 val info = loader.closureInfo(dep) ?: continue
-                out.putAll(info.impls)
-                val path = dep.fullPath
-                if (path in visited) {
-                    if (path in onPath) pure = false
-                    continue
-                }
-                val whole = walkOf(path, info.dependencies)?.takeIf { it.pure }
-                if (whole != null) {
-                    out.putAll(whole.impls)
-                    visited.addAll(whole.modules)
-                } else {
-                    go(path, info.dependencies)
-                }
+                bits.set(universe.idOf(dep.fullPath, info))
+                val sub = closureOf(universe, dep.fullPath, info.dependencies)
+                if (sub == null || !sub.pure) pure = false
+                if (sub != null) bits.or(sub.bits)
             }
-            onPath.remove(modulePath)
+        } finally {
+            working.remove(modulePath)
         }
-        go(root, rootDependencies)
-        return Walk(out, visited, pure)
+        if (pure) universe.keep(modulePath, bits)
+        return Reach(bits, pure)
     }
 
     private companion object {
-        /** The modules whose walks this thread is working out. */
+        /** The modules whose closures this thread is working out. */
         val walking: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
     }
 

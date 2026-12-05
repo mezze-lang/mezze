@@ -524,6 +524,12 @@ data class ModuleImportContext(
     val importedEffects: Map<String, ParsedEffectDecl>,
     val importedImpls: Map<String, ParsedPerformerDecl>,
     val importedAbilityImpls: Map<Hash, ParsedImplAbilityDecl>,
+    /**
+     * The impls reachable past the imported modules, through their own imports: kept
+     * as the modules that hold them, and asked by identity or ability ([ImplClosure]),
+     * not copied in. Not part of what is stored: [allAbilityImpls] for a context kept.
+     */
+    @kotlinx.serialization.Transient val closureImpls: ImplClosure? = null,
     val effectsByHash: Map<Hash, ParsedEffectDecl> = emptyMap(),
     val abilitiesByHash: Map<Hash, ParsedAbilityDecl> = emptyMap(),
     /** Every ability an imported module declares, by identity: what an imported value's constraint is on, named here or not. */
@@ -643,6 +649,14 @@ data class ModuleImportContext(
         )
     }
 
+    /** Every impl this context sees: the imported modules' own, then those past them. */
+    fun allAbilityImpls(): Map<Hash, ParsedImplAbilityDecl> {
+        val closure = closureImpls ?: return importedAbilityImpls
+        val out = LinkedHashMap(importedAbilityImpls)
+        for ((k, d) in closure.all()) out.putIfAbsent(k, d)
+        return out
+    }
+
     fun merge(other: ModuleImportContext): ModuleImportContext {
         val (types, origins, ambiguous) = mergedTypes(other)
         return ModuleImportContext(
@@ -656,6 +670,7 @@ data class ModuleImportContext(
             importedEffects = importedEffects + other.importedEffects,
             importedImpls = importedImpls + other.importedImpls,
             importedAbilityImpls = importedAbilityImpls + other.importedAbilityImpls,
+            closureImpls = closureImpls?.union(other.closureImpls) ?: other.closureImpls,
             effectsByHash = effectsByHash + other.effectsByHash,
             abilitiesByHash = abilitiesByHash + other.abilitiesByHash,
             moduleAbilitiesByHash = moduleAbilitiesByHash + other.moduleAbilitiesByHash,

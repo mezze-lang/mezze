@@ -754,8 +754,11 @@ class ModuleTypeChecker(
             if (v.identity == identity) return v.failure == null
         }
         if (path in c.confirming.get() || isTypeChecking(world, path)) return false
-        // Its cache entry, if that holds — answered from its record, its tree unread.
-        ModuleResolver.peekFromCache(world, path)?.takeIf { it.identity != null }?.let { raw ->
+        // Its cache entry, if that holds — answered from its record, its tree unread. One not yet asked for
+        // (an edit check restores a module it knows unchanged only when something asks) is restored, unread.
+        val held = ModuleResolver.peekFromCache(world, path)
+            ?: moduleResolver?.let { r -> try { r.resolveStamped(path) } catch (_: ModuleError) { null } }
+        held?.takeIf { it.identity != null }?.let { raw ->
             val stub = LoadedModule(
                 path = com.mezze.language.ast.ModulePath.parse(path), filePath = raw.filePath,
                 exports = emptyMap(), dependencies = emptyList(),

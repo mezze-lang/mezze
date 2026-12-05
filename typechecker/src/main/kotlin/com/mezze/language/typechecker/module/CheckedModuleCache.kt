@@ -305,5 +305,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v6"
+    private const val KEY_FORMAT = "v7"
 }

@@ -523,10 +523,16 @@ class TypeValidator(
         expr: ParsedExpr,
         substitution: Substitution,
         decidedScrutineeTypes: Map<Loc, MezzeType> = emptyMap(),
-    ): List<ValidationError> = buildList {
-        fun recurse(e: ParsedExpr) {
-            addAll(validatePatternsInExpression(e, substitution, decidedScrutineeTypes))
-        }
+    ): List<ValidationError> = buildList { patternErrorsInto(this, expr, substitution, decidedScrutineeTypes) }
+
+    /** [validatePatternsInExpression]'s errors, added to [out] as the walk meets them: one list for the whole expression. */
+    private fun patternErrorsInto(
+        out: MutableList<ValidationError>,
+        expr: ParsedExpr,
+        substitution: Substitution,
+        decidedScrutineeTypes: Map<Loc, MezzeType>,
+    ): Unit = with(out) {
+        fun recurse(e: ParsedExpr) = patternErrorsInto(out, e, substitution, decidedScrutineeTypes)
         when (expr) {
             is ParsedDo -> {
                 for (stmt in expr.statements) when (stmt) {

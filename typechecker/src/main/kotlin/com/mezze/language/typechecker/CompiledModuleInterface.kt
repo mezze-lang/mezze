@@ -126,7 +126,7 @@ data class CompiledModuleInterface(
             for ((_, abilityDecl) in importContext.importedAbilities) extensions.add(ContextExtension.AbilityRegistration(abilityDecl))
             for ((_, typeDecl) in importContext.importedTypes) extensions.add(ContextExtension.TypeRegistration(typeDecl))
 
-            for ((implKey, implDecl) in importContext.importedAbilityImpls) {
+            for ((implKey, implDecl) in importContext.allAbilityImpls()) {
                 if (implDecl.isInherent) {
                     val opReturnTypes = importContext.inherentImplOpReturnTypes[implKey].orEmpty()
                     val opParamTypes = importContext.inherentImplOpParamTypes[implKey].orEmpty()

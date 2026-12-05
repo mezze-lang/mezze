@@ -258,7 +258,57 @@ private class DeferredImports(
                 all += Registered(key, decl, tag)
             }
         }
+        // The inherent impls past the imports are few, and every method lookup walks them: registered with the rest.
+        imports.closureImpls?.named(null)?.forEach { (key, decl) ->
+            if (decl.isInherent && decl.targetTypes.isNotEmpty() && key !in imports.importedAbilityImpls) all += Registered(key, decl, null)
+        }
         Registry(all)
+    }
+
+    /**
+     * The ability impls past the imports ([ModuleImportContext.closureImpls]), registered
+     * as each is asked for: by identity, or every one of an ability. Each is tagged as the
+     * merge tags an impl whose module is not imported: by the importer's ability of that name.
+     */
+    private val closure = imports.closureImpls
+    private val closureRegistered = HashMap<Hash, Registered?>()
+    private val closureNamed = HashMap<String?, List<Hash>>()
+
+    private fun closureTag(key: Hash, decl: ParsedImplAbilityDecl): Hash? =
+        imports.abilityDeclHashByImpl[key] ?: decl.abilityName?.let { name -> imports.importedAbilities[name]?.contentHash }
+
+    /** The impl [key] as registered: the imports' own, else one past them. Under [lock]. */
+    private fun registered(key: Hash): Registered? {
+        registry.last[key]?.let { return it }
+        val c = closure ?: return null
+        return closureRegistered.getOrPut(key) {
+            c[key]?.takeIf { !it.isInherent }?.let { Registered(key, it, closureTag(key, it)) }
+        }
+    }
+
+    /** The identities of the impls of the ability [name] past the imports, the imports' own left out. Under [lock]. */
+    private fun closureOfName(name: String?): List<Hash> {
+        val c = closure ?: return emptyList()
+        if (name == null) return emptyList()
+        return closureNamed.getOrPut(name) {
+            c.named(name).mapNotNull { (k, d) -> k.takeIf { !d.isInherent && k !in registry.last && registered(k) != null } }
+        }
+    }
+
+    /** The impls past the imports tagged [hash]: those of each imported ability that has it. Under [lock]. */
+    private fun closureOfAbility(hash: Hash): List<Hash> {
+        if (closure == null) return emptyList()
+        val out = ArrayList<Hash>()
+        for ((name, decl) in imports.importedAbilities) if (decl.contentHash == hash) {
+            for (k in closureOfName(name)) if (registered(k)?.abilityHash == hash) out.add(k)
+        }
+        return out
+    }
+
+    /** Every impl past the imports, registered. Under [lock]. */
+    private fun closureAll(): List<Registered> {
+        val c = closure ?: return emptyList()
+        return c.all().keys.mapNotNull { k -> if (k in registry.last) null else registered(k) }
     }
 
     /**
@@ -278,29 +328,41 @@ private class DeferredImports(
         r.info ?: AbilityImplFactory.build(r.decl, r.abilityHash).also { r.info = it }
 
     override fun abilityImpls(base: Map<Hash, AbilityImplInfo>) = object : DeferredMap.Source<Hash, AbilityImplInfo>() {
-        override fun resolve(key: Hash): AbilityImplInfo? = synchronized(lock) { registry.last[key]?.let(::info) } ?: base[key]
+        override fun resolve(key: Hash): AbilityImplInfo? = synchronized(lock) { registered(key)?.let(::info) } ?: base[key]
         override fun all(): PersistentHashMap<Hash, AbilityImplInfo> = synchronized(lock) {
             var m = PersistentHashMap.of(base)
             for (r in registry.last.values) m = m.plus(r.key, info(r))
+            for (r in closureAll()) m = m.plus(r.key, info(r))
             m
         }
     }
 
-    private fun <K> keysSource(base: Map<K, List<Hash>>, index: () -> Map<K, List<Hash>>) = object : DeferredMap.Source<K, List<Hash>>() {
+    private fun <K> keysSource(
+        base: Map<K, List<Hash>>,
+        index: () -> Map<K, List<Hash>>,
+        past: (K) -> List<Hash>,
+        pastKey: (Registered) -> K?,
+    ) = object : DeferredMap.Source<K, List<Hash>>() {
         override fun resolve(key: K): List<Hash>? {
-            val added = synchronized(lock) { index()[key] } ?: return base[key]
-            return base[key].orEmpty() + added
+            val (own, more) = synchronized(lock) { index()[key] to past(key) }
+            if (own == null && more.isEmpty()) return base[key]
+            return base[key].orEmpty() + own.orEmpty() + more
         }
         override fun all(): PersistentHashMap<K, List<Hash>> = synchronized(lock) {
+            val added = LinkedHashMap<K, ArrayList<Hash>>()
+            for ((key, own) in index()) added.getOrPut(key) { ArrayList() }.addAll(own)
+            for (r in closureAll()) pastKey(r)?.let { added.getOrPut(it) { ArrayList() }.add(r.key) }
             var m = PersistentHashMap.of(base)
-            for ((key, added) in index()) m = m.plus(key, base[key].orEmpty() + added)
+            for ((key, more) in added) m = m.plus(key, base[key].orEmpty() + more)
             m
         }
     }
 
-    override fun abilityImplsByName(base: Map<String?, List<Hash>>) = keysSource(base) { registry.byName }
+    override fun abilityImplsByName(base: Map<String?, List<Hash>>) =
+        keysSource(base, { registry.byName }, ::closureOfName) { it.decl.abilityName }
 
-    override fun abilityImplsByAbilityHash(base: Map<Hash, List<Hash>>) = keysSource(base) { registry.byAbility }
+    override fun abilityImplsByAbilityHash(base: Map<Hash, List<Hash>>) =
+        keysSource(base, { registry.byAbility }, ::closureOfAbility) { it.abilityHash }
 
     // ── inherent methods ──────────────────────────────────────────────────
 
