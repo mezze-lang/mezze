@@ -169,8 +169,10 @@ class ProjectStressScalingTest {
             // that no other level shares. The typed bodies kept hold those, so the store grows with the square of
             // the levels (written out, it would double with each).
             atMostQuadratic("bytes kept in the store", sizes, kept)
-            linear("characters of the exported type, printed", sizes, hover)
-            linear("characters of the error", sizes, error)
+            // What the printer and the error hold is the type's graph, written out only as it is output
+            // (LargeTypes; LargeTypePrintingTest checks the text written is the full type).
+            linear("characters the printer holds for the exported type", sizes, hover)
+            linear("characters the error holds", sizes, error)
         }
     }
 }

@@ -51,7 +51,8 @@ class CheckCommand {
     private fun printed(block: () -> Unit): String {
         val original = System.out
         val buffer = java.io.ByteArrayOutputStream()
-        System.setOut(java.io.PrintStream(buffer, true, Charsets.UTF_8))
+        // Kept to be said again by a later run: any large type in it is written out here, as it is printed.
+        System.setOut(java.io.PrintStream(com.mezze.language.ast.LargeTypes.ExpandingStream(buffer), true, Charsets.UTF_8))
         try {
             block()
         } finally {

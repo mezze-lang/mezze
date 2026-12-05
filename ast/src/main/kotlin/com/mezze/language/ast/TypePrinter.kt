@@ -26,6 +26,8 @@ package com.mezze.language.ast
  * application.
  */
 internal fun parenthesizeTypeArg(rendered: String): String {
+    // A large part left to the writer is parenthesised by it, as its text needs.
+    LargeTypes.parenthesizedSlot(rendered)?.let { return it }
     var depth = 0
     for (c in rendered) {
         when (c) {
@@ -235,7 +237,7 @@ private fun printRecordType(
 
 fun prettyPrintType(type: MezzeType): String = sharing(listOf(type)) {
     val typeVarMapping = collectTypeVariables(type)
-    prettyPrintTypeWithMapping(type, typeVarMapping) + it.definitions { t -> prettyPrintTypeWithMapping(t, typeVarMapping) }
+    it.seal(prettyPrintTypeWithMapping(type, typeVarMapping)) { t -> prettyPrintTypeWithMapping(t, typeVarMapping) }
 }
 
 /**
@@ -257,7 +259,7 @@ private fun prettyPrintSchemeShared(type: MezzeType, constraints: List<MezzeType
         c.associatedTypeBindings.entries.forEachIndexed { j, (_, a) -> parts["c${i}_b$j"] = a }
     }
     val mapping = collectTypeVariables(MezzeType.RecordType(parts))
-    return prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping) + shared.definitions { t -> prettyPrintTypeWithMapping(t, mapping) }
+    return shared.seal(prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping)) { t -> prettyPrintTypeWithMapping(t, mapping) }
 }
 
 /** ` with Ability 'a, …` for [constraints], or nothing. */
@@ -293,81 +295,73 @@ fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, Strin
     val shared = collectTypeVariables(
         MezzeType.RecordType(mapOf("a" to first, "b" to second)),
     )
-    val a = prettyPrintTypeWithMapping(first, shared) + sh.definitions { t -> prettyPrintTypeWithMapping(t, shared) }
-    val b = prettyPrintTypeWithMapping(second, shared) + sh.definitions { t -> prettyPrintTypeWithMapping(t, shared) }
+    val a = sh.seal(prettyPrintTypeWithMapping(first, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
+    val b = sh.seal(prettyPrintTypeWithMapping(second, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
     a to b
 }
 
 /**
- * A type that is a graph, printed as one.
+ * A type that is a graph, printed in full without being written out in memory.
  *
  * Inference keeps a type as the graph it is — `x1 = { a = x0, b = x0 }` holds
- * `x0` once — and written out in full such a type doubles at every level: forty
- * levels would be a trillion fields. Where a type written out would exceed
- * [WRITTEN_OUT_LIMIT] parts, each part of it that occurs more than once (and is
- * not tiny) is printed once, under a name — `%1` — and the type refers to it by
- * that name: `{ a: %1, b: %1 } where %1 = { a: %2, b: %2 }, %2 = …`. Every type
- * of an ordinary size prints exactly as it always has.
+ * `x0` once — and written out such a type doubles at every level: forty levels
+ * would be a trillion fields. Printed, it is still the full type; but where a
+ * type written out would exceed [WRITTEN_OUT_LIMIT] parts, the printer returns
+ * a short stand-in ([LargeTypes]) that holds the graph, and the text is made
+ * only as it is written out ([LargeTypes.writeTo]), one part at a time: each
+ * part larger than [CHUNK] is printed as its own shell, its large parts left as
+ * slots that are printed as the writer reaches them. Memory stays linear in the
+ * graph (and the depth); time is that of the text written. Every type of an
+ * ordinary size prints, and is returned, exactly as it always has been.
  */
-internal class Sharing(private val names: Map<MezzeType, String>, private val types: TypeInterner = TypeInterner()) {
-    private var defining: MezzeType? = null
-    private val emitted = LinkedHashSet<MezzeType>()
-    private val defined = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+internal class Sharing(private val size: java.util.IdentityHashMap<MezzeType, Long>?, private val roots: Set<MezzeType>) {
+    /** The large parts the text printed so far leaves for the writer, by slot number. */
+    val slots = ArrayList<MezzeType>()
 
-    /** [type]'s name where it is printed by name. */
+    /** A slot standing for [type], where it is a large part (not one being printed itself). */
     fun nameOf(type: MezzeType): String? {
-        if (type === defining) { defining = null; return null }
-        if (names.isEmpty()) return null
-        val kept = types.find(type) ?: return null
-        val name = names[kept] ?: return null
-        emitted.add(kept)
-        return name
+        if (size == null || roots.any { it === type }) return null
+        val n = size[type] ?: return null
+        if (n <= CHUNK) return null
+        slots.add(type)
+        return LargeTypes.slot(slots.size - 1)
     }
 
-    /** ` where %1 = …, %2 = …` for the names printed since the last call (and those their definitions print). */
-    fun definitions(print: (MezzeType) -> String): String {
-        if (names.isEmpty() || emitted.isEmpty()) return ""
-        val out = StringBuilder()
-        defined.clear()
-        while (true) {
-            val next = emitted.firstOrNull { it !in defined } ?: break
-            defined.add(next)
-            defining = next
-            val body = print(next)
-            out.append(if (out.isEmpty()) " where " else ", ").append(names[next]).append(" = ").append(body)
+    /** [text], as printed under this sharing: itself for an ordinary type; a stand-in holding what it leaves to the writer otherwise. */
+    fun seal(text: String, print: (MezzeType) -> String): String {
+        if (size == null || slots.isEmpty() && !LargeTypes.holds(text)) return text
+        val size = size
+        return LargeTypes.register(text, slots.toList()) { part ->
+            val inner = Sharing(size, setOf(part))
+            val prev = current.get()
+            current.set(inner)
+            try { print(part) to inner.slots.toList() } finally { current.set(prev) }
         }
-        emitted.clear()
-        return out.toString()
     }
 
     companion object {
         val current = ThreadLocal<Sharing?>()
-        val NONE = Sharing(emptyMap())
+        val NONE = Sharing(null, emptySet())
     }
 }
 
-/** Parts a written-out type may hold before its shared parts are named. */
+/** Parts a written-out type may hold before it is printed as it is written ([Sharing]). */
 private const val WRITTEN_OUT_LIMIT = 4000L
 
-/** A part this small is written out wherever it occurs. */
-private const val NAMED_AT_LEAST = 16L
+/** A part this large is printed as the writer reaches it; smaller ones are printed in its place. */
+private const val CHUNK = 256L
 
-/** [body] with [roots] printed sharing what they share (see [Sharing]); nested printing joins the outermost. */
+/** [body] with [roots] printed as [Sharing] says; nested printing joins the outermost. */
 private fun <R> sharing(roots: List<MezzeType>, body: (Sharing) -> R): R {
     Sharing.current.get()?.let { return body(it) }
-    val types = TypeInterner()
-    val names = sharedParts(roots, types) ?: return body(Sharing.NONE)
-    val sh = Sharing(names, types)
+    val size = writtenOutSizes(roots) ?: return body(Sharing.NONE)
+    val sh = Sharing(size, java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>()).apply { addAll(roots) })
     Sharing.current.set(sh)
     try { return body(sh) } finally { Sharing.current.set(null) }
 }
 
-/**
- * The parts of [roots] to print by name, numbered in the order a printer meets them; null when,
- * written out, they are small. A part is named by what it is, not by which object holds it: an
- * equal copy of a named part prints as the same name.
- */
-private fun sharedParts(roots: List<MezzeType>, types: TypeInterner): Map<MezzeType, String>? {
+/** How many parts each part of [roots] holds written out, each object counted once; null when, written out, they are small. */
+private fun writtenOutSizes(roots: List<MezzeType>): java.util.IdentityHashMap<MezzeType, Long>? {
     val size = java.util.IdentityHashMap<MezzeType, Long>()
     fun writtenOut(t: MezzeType): Long {
         size[t]?.let { return it }
@@ -376,26 +370,9 @@ private fun sharedParts(roots: List<MezzeType>, types: TypeInterner): Map<MezzeT
         size[t] = n
         return n
     }
-    if (roots.sumOf { writtenOut(it) } <= WRITTEN_OUT_LIMIT) return null
-    // How often each part occurs as a child — each object's edges once — and the order a walk meets them.
-    val refs = java.util.IdentityHashMap<MezzeType, Int>()
-    val order = ArrayList<MezzeType>()
-    val walked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
-    fun walk(t: MezzeType) {
-        if (!walked.add(t)) return
-        t.anyChild { c ->
-            val k = types.intern(c)
-            val n = refs[k]
-            refs[k] = (n ?: 0) + 1
-            if (n == null) order.add(k)
-            walk(c)
-            false
-        }
-    }
-    for (r in roots) walk(r)
-    val names = java.util.IdentityHashMap<MezzeType, String>()
-    for (t in order) if ((refs[t] ?: 0) > 1 && (size[t] ?: 0) >= NAMED_AT_LEAST && t !in names) names[t] = "%" + (names.size + 1)
-    return names
+    var total = 0L
+    for (r in roots) total = minOf(Long.MAX_VALUE / 4, total + writtenOut(r))
+    return if (total <= WRITTEN_OUT_LIMIT) null else size
 }
 
 /**
@@ -506,8 +483,9 @@ fun prettyPrintTypeWithAliases(
     showExpansion: Boolean = false
 ): String = sharing(listOf(type)) { sh ->
     val typeVarMapping = collectTypeVariables(type)
-    prettyPrintTypeWithAliasesUnshared(type, typeAliases, showExpansion, typeVarMapping) +
-        sh.definitions { t -> prettyPrintWithAliasCheck(t, typeAliases, showExpansion, typeVarMapping) }
+    sh.seal(prettyPrintTypeWithAliasesUnshared(type, typeAliases, showExpansion, typeVarMapping)) { t ->
+        prettyPrintWithAliasCheck(t, typeAliases, showExpansion, typeVarMapping)
+    }
 }
 
 private fun prettyPrintTypeWithAliasesUnshared(

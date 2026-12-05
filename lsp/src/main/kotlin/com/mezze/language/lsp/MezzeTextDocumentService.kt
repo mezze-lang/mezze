@@ -1134,7 +1134,7 @@ class MezzeTextDocumentService(
             Position(startLine, maxOf(0, column)),
             Position(effectiveEndLine, maxOf(0, endColumn ?: (column + 1)))
         )
-        return Diagnostic(range, message, severity, "mezze").apply {
+        return Diagnostic(range, com.mezze.language.ast.LargeTypes.expanded(message), severity, "mezze").apply {
             if (code != null) {
                 this.code = Either.forLeft(code)
             }
@@ -1153,7 +1153,7 @@ class MezzeTextDocumentService(
             // Works even without type check result (shows basic info from AST)
             val hoverInfo = findHoverInfo(state, position)
             if (hoverInfo != null) {
-                val markdown = MarkupContent(MarkupKind.MARKDOWN, withGoToDefLink(hoverInfo, state, position))
+                val markdown = MarkupContent(MarkupKind.MARKDOWN, com.mezze.language.ast.LargeTypes.expanded(withGoToDefLink(hoverInfo, state, position)))
                 Hover(markdown)
             } else {
                 null
@@ -2294,7 +2294,7 @@ class MezzeTextDocumentService(
         detail?.let { item.detail = it }
         documentation?.let { doc ->
             item.documentation = if (documentationMarkdown) {
-                Either.forRight(MarkupContent(MarkupKind.MARKDOWN, doc))
+                Either.forRight(MarkupContent(MarkupKind.MARKDOWN, com.mezze.language.ast.LargeTypes.expanded(doc)))
             } else {
                 Either.forLeft(doc)
             }
@@ -2334,7 +2334,7 @@ class MezzeTextDocumentService(
             }
         }
         if (body.isNotBlank()) {
-            item.documentation = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, body))
+            item.documentation = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, com.mezze.language.ast.LargeTypes.expanded(body)))
         }
         return CompletableFuture.completedFuture(item)
     }
@@ -2358,7 +2358,7 @@ class MezzeTextDocumentService(
                         name = decl.name,
                         kind = SymbolKind.Function,
                         location = decl.loc,
-                        detail = prettyPrintType(decl.scheme.type)
+                        detail = shownType(decl.scheme.type)
                     )
                     if (symbol != null) {
                         symbols.add(Either.forRight(symbol))
@@ -4197,7 +4197,7 @@ class MezzeTextDocumentService(
         val typed = typedModule.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
             .firstOrNull { it.name == pat.name } ?: return null
 
-        val rendered = prettyPrintTypeWithAliases(typed.scheme.type, state.typeAliases)
+        val rendered = shownTypeWithAliases(typed.scheme.type, state.typeAliases)
         // Don't offer an annotation we can't cleanly write: unresolved tyvars,
         // or an error/suspended marker leaking through.
         if (rendered.isBlank() || rendered.contains("'") || rendered.contains("?") ||
@@ -4884,8 +4884,8 @@ class MezzeTextDocumentService(
 
             if (funcType !is MezzeType.FunctionType) return@supplyAsync null
 
-            val paramStr = prettyPrintTypeWithAliases(funcType.paramType, state.typeAliases)
-            val returnStr = prettyPrintTypeWithAliases(funcType.returnType, state.typeAliases)
+            val paramStr = shownTypeWithAliases(funcType.paramType, state.typeAliases)
+            val returnStr = shownTypeWithAliases(funcType.returnType, state.typeAliases)
 
             val sigInfo = SignatureInformation("$funcName $paramStr -> $returnStr")
 
@@ -4894,7 +4894,7 @@ class MezzeTextDocumentService(
             if (funcType.paramType is MezzeType.RecordType) {
                 val recordType = funcType.paramType as MezzeType.RecordType
                 sigInfo.parameters = recordType.fields.map { (name, type) ->
-                    ParameterInformation("$name: ${prettyPrintTypeWithAliases(type, state.typeAliases)}")
+                    ParameterInformation("$name: ${shownTypeWithAliases(type, state.typeAliases)}")
                 }
                 paramCount = recordType.fields.size
             }
@@ -5436,7 +5436,7 @@ class MezzeTextDocumentService(
 
         for (param in lambda.params) {
             if (param.name.startsWith("_")) continue // intentionally-ignored param
-            val typeStr = prettyPrintTypeWithAliases(param.type, typeAliases)
+            val typeStr = shownTypeWithAliases(param.type, typeAliases)
             if (isUninformativeType(typeStr)) continue
 
             if (param.loc.startLine != param.loc.endLine) continue
@@ -5463,7 +5463,7 @@ class MezzeTextDocumentService(
         typeAliases: Map<String, TypeAliasInfo>,
         hints: MutableList<InlayHint>
     ) {
-        val typeStr = prettyPrintTypeWithAliases(type, typeAliases)
+        val typeStr = shownTypeWithAliases(type, typeAliases)
         if (isUninformativeType(typeStr)) return
 
         val lineIdx = (declStartLine - 1).coerceAtLeast(0).coerceAtMost(sourceLines.lastIndex)
@@ -5542,7 +5542,7 @@ class MezzeTextDocumentService(
         typeAliases: Map<String, TypeAliasInfo>,
         hints: MutableList<InlayHint>
     ) {
-        val typeStr = prettyPrintTypeWithAliases(type, typeAliases)
+        val typeStr = shownTypeWithAliases(type, typeAliases)
         if (isUninformativeType(typeStr)) return
         var lineIdx = (anchorLine - 1).coerceAtLeast(0).coerceAtMost(sourceLines.lastIndex)
         var col = anchorCol
@@ -5580,7 +5580,7 @@ class MezzeTextDocumentService(
             is com.mezze.language.typedast.TypedPipe -> {
                 // Show type at end of left side if it's on a different line from right
                 if (expr.left.loc.endLine != expr.right.loc.startLine) {
-                    val typeStr = prettyPrintTypeWithAliases(expr.left.type, typeAliases)
+                    val typeStr = shownTypeWithAliases(expr.left.type, typeAliases)
                     // Use the same uninformative filter as the rest of the
                     // file (bare unresolved typevars only). Polymorphic
                     // shapes like `Option 'a` or `[Int]` are useful — they
@@ -5650,7 +5650,7 @@ class MezzeTextDocumentService(
                                         val ft = v.function.type as? MezzeType.FunctionType
                                         ft?.returnType ?: rawType
                                     } else rawType
-                                val typeStr = prettyPrintTypeWithAliases(resolvedType, typeAliases)
+                                val typeStr = shownTypeWithAliases(resolvedType, typeAliases)
                                 if (!isUninformativeType(typeStr) && typeStr != "unknown") {
                                     val hint = InlayHint()
                                     hint.position = Position(v.loc.endLine - 1, v.loc.endCol)
@@ -6121,3 +6121,10 @@ class MezzeTextDocumentService(
         return pkg to entry
     }
 }
+
+/** A type as the client is sent it: in full — an LSP message is one String, as large as the type ([com.mezze.language.ast.LargeTypes]). */
+private fun shownType(type: com.mezze.language.ast.MezzeType): String =
+    com.mezze.language.ast.LargeTypes.expanded(com.mezze.language.ast.prettyPrintType(type))
+
+private fun shownTypeWithAliases(type: com.mezze.language.ast.MezzeType, aliases: Map<String, com.mezze.language.ast.TypeAliasInfo> = emptyMap(), showExpansion: Boolean = false): String =
+    com.mezze.language.ast.LargeTypes.expanded(com.mezze.language.ast.prettyPrintTypeWithAliases(type, aliases, showExpansion))
