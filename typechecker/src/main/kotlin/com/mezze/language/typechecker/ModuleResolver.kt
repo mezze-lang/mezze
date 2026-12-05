@@ -491,10 +491,8 @@ class ModuleResolver(
             @Volatile var epoch: Long = epochs.incrementAndGet()
             /** How many modules have been put in [modules] — held under [lock]; see [stampView]. */
             var puts: Long = 0
-            /** The ability impls reachable through each module's imports, as of [closureEpoch]. */
-            val closureImpls = HashMap<String, Map<Hash, ParsedImplAbilityDecl>>()
-            /** Each module's walk over its imports for [closureImpls] ([com.mezze.language.typechecker.module.ImportResolver]), as of [closureEpoch]. */
-            val closureWalks = HashMap<String, Any>()
+            /** The modules walked for impls, and each one's import closure, as of [closureEpoch]. */
+            var implUniverse = com.mezze.language.typechecker.module.ImplUniverse()
             var closureEpoch: Long = 0
 
             /**
@@ -1142,39 +1140,20 @@ class ModuleResolver(
         return resolveModuleInternal(modulePath, fromModule)
     }
 
-        /**
+    /** The modules this view of the sources has walked for impls: see [com.mezze.language.typechecker.module.ImplClosure]. */
+    internal fun implUniverse(): com.mezze.language.typechecker.module.ImplUniverse {
+        val c = caches(world)
+        val epoch = c.epoch
+        synchronized(c) {
+            if (c.closureEpoch != epoch) { c.implUniverse = com.mezze.language.typechecker.module.ImplUniverse(); c.closureEpoch = epoch }
+            return c.implUniverse
+        }
+    }
+
+    /**
      * What a walk over [modulePath]'s imports needs of it — see [ClosureInfo] — or
      * null for a module that cannot be loaded. Reads no tree of a restored module.
      */
-    internal fun closureImplsOf(modulePath: String, compute: () -> Map<Hash, ParsedImplAbilityDecl>): Map<Hash, ParsedImplAbilityDecl> {
-        val c = caches(world)
-        val epoch = c.epoch
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
-            c.closureImpls[modulePath]?.let { return it }
-        }
-        val impls = compute()
-        // Kept only if the sources it was worked out from are still the ones being read.
-        synchronized(c.closureImpls) { if (c.closureEpoch == epoch && c.epoch == epoch) c.closureImpls.putIfAbsent(modulePath, impls) }
-        return impls
-    }
-
-    /** As [closureImplsOf], for the walk that works those impls out: kept per module and view of the sources. */
-    @Suppress("UNCHECKED_CAST")
-    internal fun <T : Any> closureWalkOf(modulePath: String, compute: () -> T): T {
-        val c = caches(world)
-        val epoch = c.epoch
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch != epoch) { c.closureImpls.clear(); c.closureWalks.clear(); c.closureEpoch = epoch }
-            c.closureWalks[modulePath]?.let { return it as T }
-        }
-        val walk = compute()
-        synchronized(c.closureImpls) {
-            if (c.closureEpoch == epoch && c.epoch == epoch) c.closureWalks.putIfAbsent(modulePath, walk)?.let { return it as T }
-        }
-        return walk
-    }
-
     fun closureInfo(modulePath: String): ClosureInfo? {
         val m = try { resolveUnread(modulePath) } catch (_: ModuleError) { return null }
         m.deferred?.let { return it.closure.value }

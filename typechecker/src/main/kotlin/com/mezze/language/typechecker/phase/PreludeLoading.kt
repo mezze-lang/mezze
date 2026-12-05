@@ -40,7 +40,7 @@ internal fun loadPreludeModules(
                 importedAbilities = ctx.importedAbilities,
                 importedEffects = emptyMap(),
                 importedImpls = emptyMap(),
-                importedAbilityImpls = ctx.importedAbilityImpls,
+                importedAbilityImpls = ctx.allAbilityImpls(),
                 inherentImplOpReturnTypes = ctx.inherentImplOpReturnTypes,
                 inherentImplOpParamTypes = ctx.inherentImplOpParamTypes,
                 inherentImplOpEffects = ctx.inherentImplOpEffects

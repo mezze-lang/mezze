@@ -790,7 +790,7 @@ object CompletionEngine {
         // annotation still carries the ability's own type variables.
         try {
             val pre = com.mezze.language.typechecker.PrecompiledStdlib
-            for ((_, impl) in pre.preludeImportContext.importedAbilityImpls) {
+            for ((_, impl) in pre.preludeImportContext.allAbilityImpls()) {
                 if (!impl.isInherent) continue
                 val implTarget = targetOf(impl.targetTypes) ?: continue
                 if (typeName != null && implTarget != typeName) continue
@@ -1143,7 +1143,7 @@ object CompletionEngine {
         // 3. Inherent methods from the prelude.
         try {
             val precompiledForInherent = com.mezze.language.typechecker.PrecompiledStdlib
-            for ((_, impl) in precompiledForInherent.preludeImportContext.importedAbilityImpls) {
+            for ((_, impl) in precompiledForInherent.preludeImportContext.allAbilityImpls()) {
                 if (!impl.isInherent) continue
                 val implTargetName = impl.targetTypes.firstOrNull()?.let { ann ->
                     when (ann) {

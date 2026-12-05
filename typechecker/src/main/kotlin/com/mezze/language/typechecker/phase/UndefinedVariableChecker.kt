@@ -241,7 +241,7 @@ internal fun findPreludeMethodCarriers(name: String): List<String> {
     val ctx = try { precompiled.preludeImportContext } catch (_: Throwable) { return emptyList() }
     @Suppress("SENSELESS_COMPARISON") if (ctx == null) return emptyList()
     val carriers = mutableListOf<String>()
-    for ((_, impl) in ctx.importedAbilityImpls) {
+    for ((_, impl) in ctx.allAbilityImpls()) {
         if (!impl.isInherent) continue
         if (impl.operations.none { it.name == name }) continue
         val target = impl.targetTypes.firstOrNull() ?: continue

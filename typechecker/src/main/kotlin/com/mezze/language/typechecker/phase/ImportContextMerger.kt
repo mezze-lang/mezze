@@ -66,7 +66,7 @@ internal fun mergeImportContext(
         context = contextBuilder.addParsedTypeConstructors(context, typeDecl, isImported = true)
     }
 
-    for ((implKey, implDecl) in importContext.importedAbilityImpls) {
+    for ((implKey, implDecl) in importContext.allAbilityImpls()) {
         if (implDecl.isInherent) {
             val opReturnTypes = importContext.inherentImplOpReturnTypes[implKey].orEmpty()
             val opParamTypes = importContext.inherentImplOpParamTypes[implKey].orEmpty()
