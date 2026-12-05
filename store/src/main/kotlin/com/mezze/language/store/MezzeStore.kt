@@ -392,6 +392,9 @@ interface MezzeStore : AutoCloseable {
     /** The units kept under exactly the keys [wanted] names, by unit; a unit kept under another key is absent. */
     fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> = emptyMap()
 
+    /** One unit kept under exactly [key], without scanning the others. */
+    fun getLoweredUnit(unit: Hash, key: Hash): ByteArray? = getLoweredUnits(mapOf(unit to key))[unit]
+
     /**
      * A module as last STAMPED (its declarations given their identities): the
      * [record] of what it was stamped from and what its importers need of it, the

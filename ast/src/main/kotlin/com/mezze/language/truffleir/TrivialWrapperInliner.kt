@@ -91,16 +91,27 @@ object TrivialWrapperInliner {
          * into `:typechecker`, which `:ast` cannot see.
          */
         doNotInline: Set<Hash> = emptySet(),
+        /**
+         * Whether any function of the program is a wrapper, when [functions] is a
+         * [StageView] — only some of the program, the rest read by lookup: the table
+         * is then not built by walking it but asked of each call's target, and
+         * whether there is anything to inline is the caller's to say. Null: walk.
+         */
+        anyWrapper: Boolean? = null,
+        /** Told the wrappers found by walking [functions]. */
+        onWrappers: ((Collection<Hash>) -> Unit)? = null,
     ): Map<Hash, FunctionIR> {
         // Pre-compute the trivial-wrapper table once: hash → wrapper IR.
         // Then walk each body, substituting eligible calls.
-        val wrappers = HashMap<Hash, FunctionIR>()
-        for ((hash, fn) in functions) {
+        val wrappers: MutableMap<Hash, FunctionIR> = if (anyWrapper == null) HashMap() else LazyWrappers(functions, doNotInline)
+        if (anyWrapper == null) for ((hash, fn) in functions) {
             if (hash !in doNotInline && isTrivialWrapper(fn)) wrappers[hash] = fn
         }
+        onWrappers?.invoke(wrappers.keys.toList())
         // External wrappers (e.g. stdlib wrappers visible from user code)
         // are inlined into the body rewrites but their own definitions
         // are NOT carried into the output map.
+        require(anyWrapper == null || externalWrappers.isEmpty()) { "external wrappers are walked, not looked up" }
         for ((hash, fn) in externalWrappers) {
             if (hash !in wrappers && hash !in doNotInline && isTrivialWrapper(fn)) wrappers[hash] = fn
         }
@@ -127,7 +138,7 @@ object TrivialWrapperInliner {
         // MakeRecordIR operands. That cost 48x (12 vs 0.25 ns/iter): the record
         // allocates ~100 bytes per iteration AND makes FusedLongTailLoop refuse
         // the function, because the fused tier needs positional operands.
-        if (wrappers.isEmpty()) return collapseOnly(functions)
+        if (anyWrapper == false || (anyWrapper == null && wrappers.isEmpty())) return collapseOnly(functions)
 
         // #432 — iterate to fixpoint. A single pass only handles direct
         // A→B wrapping. Chains like `sum_to → fold_method_impl → fold_module`
@@ -173,6 +184,15 @@ object TrivialWrapperInliner {
         return current
     }
 
+    /** The wrapper table asked one target at a time, of a [StageView]'s lookups. */
+    private class LazyWrappers(private val functions: Map<Hash, FunctionIR>, private val doNotInline: Set<Hash>) : java.util.AbstractMap<Hash, FunctionIR>() {
+        private val known = HashMap<Hash, FunctionIR?>()
+        override val entries: MutableSet<MutableMap.MutableEntry<Hash, FunctionIR>> get() = mutableSetOf()
+        override fun get(key: Hash): FunctionIR? = known.getOrPut(key) {
+            functions[key]?.takeIf { key !in doNotInline && isTrivialWrapper(it) }
+        }
+    }
+
     /** Bound on fixpoint iteration count. Chains are typically 2-3 deep
      *  (e.g. `sum_to → fold_method → fold_module → fold_go`); MAX=8 is
      *  ample and prevents runaway if the wrapper set has cycles despite
@@ -197,6 +217,9 @@ object TrivialWrapperInliner {
      * `captureSlots.size + i`, which is what `ReadLocalIR` indices into
      * inside the body.
      */
+    /** Whether [inline] treats [fn] as a wrapper to inline. */
+    fun isWrapper(fn: FunctionIR): Boolean = isTrivialWrapper(fn)
+
     private fun isTrivialWrapper(fn: FunctionIR): Boolean = wrapperReason(fn) == null
 
     /**

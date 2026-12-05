@@ -680,9 +680,16 @@ object NativeBuildPath {
      * Iterated to a fixpoint, because an op body may itself perform another
      * stdlib performer. A performer the app declares itself is left alone.
      */
+    /** [stdlibPerformersPerformedBy], the seed given by what it references ([referenced], as `collectReferencedHashes` gives it). */
+    fun stdlibPerformersReferenced(
+        referenced: Set<com.mezze.language.typedast.Hash>,
+        own: List<Array<String>>,
+    ): Pair<List<Array<String>>, List<FunctionIR>> = stdlibPerformersPerformedBy(emptyList(), own, referenced)
+
     private fun stdlibPerformersPerformedBy(
         seed: List<FunctionIR>,
         own: List<Array<String>>,
+        seedReferenced: Set<com.mezze.language.typedast.Hash>? = null,
     ): Pair<List<Array<String>>, List<FunctionIR>> {
         val stdlibFns = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
         val candidates = com.mezze.language.typechecker.PrecompiledStdlib.preloweredPerformerRecords
@@ -690,8 +697,10 @@ object NativeBuildPath {
         val records = ArrayList<Array<String>>()
         val opFunctions = ArrayList<FunctionIR>()
         var frontier = seed
-        while (frontier.isNotEmpty()) {
-            val referenced = com.mezze.language.stdlib.FunctionIRReachability.collectReferencedHashes(frontier)
+        var first = seedReferenced
+        while (frontier.isNotEmpty() || first != null) {
+            val referenced = first ?: com.mezze.language.stdlib.FunctionIRReachability.collectReferencedHashes(frontier)
+            first = null
             val found = candidates.filter { rec ->
                 rec[0] !in taken && com.mezze.language.typedast.Hash(rec[0]) in referenced
             }

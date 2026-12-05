@@ -158,6 +158,10 @@ object StoreSerialization {
     fun serializeFunctionIRElement(fn: com.mezze.language.truffleir.FunctionIR): ByteArray =
         cbor.encodeToByteArray(com.mezze.language.truffleir.FunctionIR.serializer(), fn)
 
+    /** One function from its element encoding ([serializeFunctionIRElement]). */
+    fun deserializeFunctionIRElement(bytes: ByteArray): com.mezze.language.truffleir.FunctionIR =
+        cbor.decodeFromByteArray(com.mezze.language.truffleir.FunctionIR.serializer(), bytes)
+
     /** The list [serializeFunctionIRList] writes, from its elements' encodings ([serializeFunctionIRElement]), in order. */
     fun joinFunctionIRList(parts: List<ByteArray>): ByteArray {
         val out = ByteArray(2 + parts.sumOf { it.size })

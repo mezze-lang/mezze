@@ -2436,6 +2436,15 @@ class SQLiteMezzeStore private constructor(
         return out
     }
 
+    private val getLoweredUnitStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT ir FROM lowered_units WHERE unit = ? AND key = ?")
+    }
+
+    override fun getLoweredUnit(unit: Hash, key: Hash): ByteArray? = synchronized(this) {
+        getLoweredUnitStmt.setString(1, unit.hex); getLoweredUnitStmt.setString(2, key.hex)
+        getLoweredUnitStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+    }
+
     private val putStampedStmt: PreparedStatement by lazy {
         conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
     }

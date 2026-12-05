@@ -1,5 +1,6 @@
 package com.mezze.language.codebase
 
+import com.mezze.language.truffleir.functionHashes
 import com.mezze.language.parsedast.writtenChildren
 import com.mezze.language.parsedast.syntaxKind
 import com.mezze.language.parsedast.syntaxSymbols
@@ -99,7 +100,9 @@ object StorePopulator {
             module.effectDecls.mapTo(candidateHashes) { it.hash }
             module.performerDecls.mapTo(candidateHashes) { it.hash }
         }
-        result.loweredFunctions.mapNotNullTo(candidateHashes) { fn -> fn.hash.takeIf { it !in stored } }
+        // By hash: a build that reused final IR holds most functions only in the store.
+        val loweredHashes = result.loweredFunctions.functionHashes()
+        loweredHashes.filterTo(candidateHashes) { it !in stored }
 
         val existing = store.blobsExist(candidateHashes)
         val newHashes = candidateHashes - existing
@@ -226,13 +229,13 @@ object StorePopulator {
                 scatterImports(store, parsedModule, modulePath)
             }
 
-            val functions = result.loweredFunctions.filter { it.hash !in stored }
+            val functions = loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] }
             if (result.loweredFunctions.isNotEmpty()) {
                 val written = com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-ir") { scatterFunctionIRs(store, functions, modulePath, existing) }
                 com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { recordCodeHashes(store, functions, justWritten = written) }
                 // Only when this run lowered: a check-only index has no functions,
                 // and that says nothing about which ones the program still needs.
-                store.replaceBlobOwnership("lowered:$modulePath", result.loweredFunctions.mapTo(HashSet()) { it.hash })
+                store.replaceBlobOwnership("lowered:$modulePath", loweredHashes.toHashSet())
             }
         }
 

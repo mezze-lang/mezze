@@ -175,18 +175,33 @@ object ChainCanonicalizer {
      *                      FunctionIRs so we can resolve callee hashes
      *                      (iter::fold etc.) that aren't in [functions].
      */
+    /** Whether the classifier [canonicalize] builds counts [fn] as a known HOF. */
+    fun isHof(fn: FunctionIR): Boolean = ChainHofClassifier.classifies(fn)
+
     fun canonicalize(
         functions: Map<Hash, FunctionIR>,
         stdlibSnapshot: Map<Hash, FunctionIR> = emptyMap(),
+        /**
+         * Whether any function of the program is a known HOF, when the maps are
+         * [StageView]s — only some of the program, the rest read by lookup: the
+         * classifier is then asked one callee at a time, and the maps are merged
+         * as a view. Null: build both by walking the maps.
+         */
+        anyHof: Boolean? = null,
+        /** Told the functions the classifier found by walking the maps. */
+        onHofs: ((Collection<Hash>) -> Unit)? = null,
     ): Map<Hash, FunctionIR> {
         if (!ENABLED) return functions
 
         // Build the HOF classifier once, from both maps.
-        val classifier = ChainHofClassifier.build(functions, stdlibSnapshot)
-        if (classifier.isEmpty()) return functions
+        val classifier = if (anyHof == null) ChainHofClassifier.build(functions, stdlibSnapshot)
+                         else ChainHofClassifier.lazy(functions, stdlibSnapshot)
+        if (anyHof == null) onHofs?.invoke(classifier.known())
+        if (anyHof == false || (anyHof == null && classifier.isEmpty())) return functions
 
         // Merge both maps for function-body lookups (effect gate, etc.).
         val allFunctions = if (stdlibSnapshot.isEmpty()) functions
+                           else if (anyHof != null) StageView(functions) { stdlibSnapshot[it] }
                            else HashMap<Hash, FunctionIR>(functions.size + stdlibSnapshot.size).also {
                                it.putAll(stdlibSnapshot); it.putAll(functions)
                            }
@@ -3052,6 +3067,8 @@ object ChainCanonicalizer {
  */
 internal class ChainHofClassifier private constructor(
     private val table: Map<Hash, Callee>,
+    /** Asked a hash the table does not hold (a lazy classifier's table is what it has been asked). */
+    private val miss: ((Hash) -> Callee?)? = null,
 ) {
 
     internal enum class HofKind {
@@ -3065,7 +3082,14 @@ internal class ChainHofClassifier private constructor(
 
     fun isEmpty(): Boolean = table.isEmpty()
 
-    fun lookup(hash: Hash?): Callee? = if (hash == null) null else table[hash]
+    fun lookup(hash: Hash?): Callee? = when {
+        hash == null -> null
+        miss == null -> table[hash]
+        else -> synchronized(table) { (table as HashMap<Hash, Callee?>).getOrPut(hash) { miss.invoke(hash) } }
+    }
+
+    /** The classified functions (of a classifier built by walking). */
+    fun known(): Collection<Hash> = table.keys.toList()
 
     companion object {
         /**
@@ -3078,6 +3102,12 @@ internal class ChainHofClassifier private constructor(
          * extractors + source peelers reject anything that isn't a real
          * fusable chain.
          */
+        /** [build]'s classifier, asked of each callee: the snapshot's classification first, as [build] gives it. */
+        fun lazy(functions: Map<Hash, FunctionIR>, stdlibSnapshot: Map<Hash, FunctionIR>): ChainHofClassifier =
+            ChainHofClassifier(HashMap<Hash, Callee?>() as Map<Hash, Callee>) { h ->
+                (stdlibSnapshot[h]?.let { classifyStructural(it) } ?: functions[h]?.let { classifyStructural(it) })?.let { Callee(it) }
+            }
+
         fun build(
             functions: Map<Hash, FunctionIR>,
             stdlibSnapshot: Map<Hash, FunctionIR>,
@@ -3103,6 +3133,8 @@ internal class ChainHofClassifier private constructor(
          * Both the pre-mono generic decl and post-mono spec (empty name)
          * are accepted, mirroring KnownHofs's mono-aware fingerprint.
          */
+        fun classifies(fn: FunctionIR): Boolean = classifyStructural(fn) != null
+
         private fun classifyStructural(fn: FunctionIR): HofKind? {
             val name = fn.name
             val params = fn.paramNames

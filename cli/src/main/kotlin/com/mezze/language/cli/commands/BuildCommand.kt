@@ -1,5 +1,7 @@
 package com.mezze.language.cli.commands
 
+import com.mezze.language.truffleir.firstNamed
+import com.mezze.language.truffleir.functionHashes
 import com.akuleshov7.ktoml.Toml
 import com.mezze.language.cli.`package`.MezzeToml
 import com.mezze.language.codebase.SQLiteMezzeStore
@@ -238,6 +240,9 @@ class BuildCommand {
                 typedModuleForValidation = null
                 if (timing) System.err.println("[${ms()}ms] cache hit (${cached.functions.size} fns) — skipping typecheck")
             } else {
+                // A jar build keeps its final IR and reuses the last build's (FinalPrograms).
+                com.mezze.language.typechecker.compiler.FinalPrograms.wanted = !nativeBuild
+                com.mezze.language.typechecker.compiler.FinalPrograms.last = null
                 val compiled = compileFromSource(
                     store = store,
                     source = source,
@@ -284,7 +289,7 @@ class BuildCommand {
             // Mezze.toml; we resolve it to a content hash ONCE here and carry
             // the hash (never the name) through persistence / packing /
             // runtime selection. FunctionIR.hash == the entry decl's hash.
-            val entryHash = loweredFunctions.find { it.name == appConfig.entry }?.hash
+            val entryHash = loweredFunctions.firstNamed(appConfig.entry)?.hash
             if (entryHash == null) {
                 println("Error: App must define a '${appConfig.entry}' function with type {} -> {} <*>")
                 kotlin.system.exitProcess(4)
@@ -350,9 +355,23 @@ class BuildCommand {
             // Reachable IR, comptime folded, chains canonicalized — see
             // NativeBuildPath.finalizeClosure for why the fold belongs here and
             // not earlier.
-            val embedded = NativeBuildPath.finalizeClosure(loweredFunctions, performerRecords, codebase)
+            // Final IR the last build kept, packed as it was where nothing it depends on changed.
+            val finalSession = if (cached == null && !nativeBuild) com.mezze.language.typechecker.compiler.FinalPrograms.last else null
+            val reusedPack = finalSession?.packed(performerRecords) { referenced -> NativeBuildPath.stdlibPerformersReferenced(referenced, performerRecords) }
+            if (timing && finalSession != null) System.err.println("[final] reused=${reusedPack != null} computed=${finalSession.dirty?.size} full=${finalSession.fullBecause}")
+            if (reusedPack != null && com.mezze.language.store.StoreVerification.enabled) {
+                // Checked, not trusted: the closure packed from scratch must be the same bytes.
+                val scratch = NativeBuildPath.finalizeClosure(loweredFunctions.toList(), performerRecords, codebase)
+                val bytes = StoreSerialization.serializeFunctionIRListSequential(scratch.functions)
+                check(bytes.contentEquals(reusedPack.bytes) && scratch.performerRecords.map { it.toList() } == reusedPack.performerRecords.map { it.toList() }) {
+                    "final IR reused a stale function: the closure packed from kept final IR differs from it packed from scratch " +
+                        "(${reusedPack.size} vs ${scratch.functions.size} functions)"
+                }
+            }
+            val embedded = if (reusedPack != null) NativeBuildPath.EmbeddedClosure(emptyList(), reusedPack.performerRecords, false)
+                else NativeBuildPath.finalizeClosure(loweredFunctions, performerRecords, codebase)
             val closure = embedded.functions
-            if (timing) System.err.println("[${ms()}ms] runtime closure (${closure.size} fns, ${embedded.performerRecords.size} performers)")
+            if (timing) System.err.println("[${ms()}ms] runtime closure (${reusedPack?.size ?: closure.size} fns, ${embedded.performerRecords.size} performers)")
 
             // 6. Create runnable JAR — clones mezze-runtime.jar (slim
             //    interpreter + Truffle, no parser/typechecker/CLI/LSP),
@@ -361,14 +380,16 @@ class BuildCommand {
             val jarFile = File(targetDir, "$outputJarName.jar")
             // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
-                NativeBuildPath.packEmbeddedAppCbor(
-                    closure = closure,
-                    appName = appConfig.name,
-                    entryHash = entryHash.hex,
-                    entryName = appConfig.entry,
-                    performerRecords = embedded.performerRecords,
-                )
+                val meta = NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords)
+                if (reusedPack != null) reusedPack.bytes to meta
+                else {
+                    val elements = closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList()
+                    finalSession?.packedFully(closure, elements, embedded.hadComptime)
+                    com.mezze.language.store.StoreSerialization.joinFunctionIRList(elements) to meta
+                }
             }
+            // Kept for the next build, beside the rest of the store write.
+            finalSession?.let { s -> persisting = (persisting ?: Persist.start {}).then { com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep") { s.keep() } } }
 
             val runtimeJar = findRuntimeJar() ?: run {
                 println("Error: mezze-runtime.jar not found. Reinstall mez with `./gradlew :cli:installNative`.")
@@ -495,7 +516,7 @@ class BuildCommand {
             // and the IR the record names is in the store.
             val inputsDigest: String? = if (cached != null) inputsNow?.inputs else BuildInputs.record(
                 currentDir, appConfig.name, manifestText, began, readSources,
-                BuildInputs.irDigest(loweredFunctions.map { it.hash.hex }, performerRecords),
+                BuildInputs.irDigest(loweredFunctions.functionHashes().map { it.hex }, performerRecords),
             )
 
             // What the summary names: the JVM launcher always (sized by the jar it
@@ -619,7 +640,7 @@ class BuildCommand {
 
         // Front-door name→hash: resolve the entry decl's content hash; persist
         // the HASH as the entry identity (entryName kept as display metadata).
-        val entryHash = typeCheckResult.loweredFunctions.find { it.name == entryName }?.hash
+        val entryHash = typeCheckResult.loweredFunctions.firstNamed(entryName)?.hash
             ?: run {
                 println("Error: App must define a '$entryName' function with type {} -> {} <*>")
                 kotlin.system.exitProcess(4)
@@ -643,7 +664,7 @@ class BuildCommand {
             }
             store.transaction {
                 store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
-                store.setAppFunctionHashes(appName, typeCheckResult.loweredFunctions.map { it.hash })
+                store.setAppFunctionHashes(appName, typeCheckResult.loweredFunctions.functionHashes())
                 store.setAppPerformerRecords(appName, typeCheckResult.performerRecords)
             }
             if (timing) System.err.println("[${ms()}ms] store populated")
@@ -1046,4 +1067,7 @@ internal class Persist private constructor(private val work: () -> Unit) {
     companion object {
         fun start(work: () -> Unit): Persist = Persist(work).also { it.thread.start() }
     }
+
+    /** [work] after this write (its failure, if any, still failing the build), on the same thread's successor. */
+    fun then(work: () -> Unit): Persist = start { join(); work() }
 }

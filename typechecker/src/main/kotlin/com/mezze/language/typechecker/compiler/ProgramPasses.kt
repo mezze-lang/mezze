@@ -10,8 +10,24 @@ import com.mezze.language.typedast.Hash
  * the program, not a declaration.
  */
 internal object ProgramPasses {
+    /**
+     * What a run found that only a walk of the whole program can tell — which
+     * functions are wrappers, which a second fold changed, the parameter plans and
+     * who mentions each candidate, which are HOFs — and every function's mentions
+     * after the folds: what a later build needs to rerun the passes over part of the
+     * program ([FinalPrograms]).
+     */
+    class Record {
+        var wrappers: Collection<Hash> = emptyList()
+        var refolded: Collection<Hash> = emptyList()
+        var pscalar: com.mezze.language.truffleir.ParamScalarizer.Report? = null
+        var hofs: Collection<Hash> = emptyList()
+        /** A user function's mentions before parameter scalarization. */
+        var mentions: Map<Hash, Set<Hash>> = emptyMap()
+    }
+
     /** [deduped] — the program's functions, one per hash — after the passes, in the same order; [preloweredFunctions] are read, never rewritten. */
-    fun run(deduped: List<FunctionIR>, preloweredFunctions: Map<Hash, FunctionIR>): List<FunctionIR> {
+    fun run(deduped: List<FunctionIR>, preloweredFunctions: Map<Hash, FunctionIR>, record: Record? = null): List<FunctionIR> {
         // β-reduce `Mut.mutate { act = λ }` in every compiled function.
         // Mut is hermetic — the type system already proves no Mut value
         // escapes its handler region — so the effect-dispatch dance is
@@ -32,7 +48,9 @@ internal object ProgramPasses {
             // No `doNotInline` any more: that existed to stop the inliner deleting
             // `comptime`'s `{ eval } -> eval {}` body, which is a textbook trivial
             // wrapper. As an effect operation there is no wrapper to delete.
-            else com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-inline") { com.mezze.language.truffleir.TrivialWrapperInliner.inline(erasedMap) }
+            else com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-inline") {
+                com.mezze.language.truffleir.TrivialWrapperInliner.inline(erasedMap, onWrappers = record?.let { r -> { w: Collection<Hash> -> r.wrappers = w } })
+            }
         // A record that never escapes its binding is not built: its fields
         // become locals. AFTER the inliner, because the shape it matches —
         // `let p = { … }` with every use a field read — is what a helper
@@ -62,13 +80,18 @@ internal object ProgramPasses {
         val refolded = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-vfold2") { com.mezze.language.truffleir.VariantMatchFolder.fold(p0) }
         val propagatedMap = if (refolded !== p0)
             com.mezze.language.truffleir.LetCopyPropagation.propagate(refolded) else p0
+        if (record != null) {
+            if (refolded !== p0) record.refolded = refolded.keys.filter { refolded[it] !== p0[it] }
+            record.mentions = deduped.parallelStream().map { it.hash to com.mezze.language.truffleir.ParamScalarizer.mentions(propagatedMap.getValue(it.hash)) }
+                .toList().toMap()
+        }
         // A parameter only ever FIELD-READ becomes one parameter per field, and
         // the record its callers built stops existing — the loop-state shape
         // `go { st = { i = …, acc = … } }`, which allocates once per iteration
         // and costs 12x. Changing a function's arity is sound only if every
         // caller is rewritten with it, so this one takes the WHOLE map and
         // refuses any candidate whose references it cannot classify.
-        val paramScalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-pscalar") { com.mezze.language.truffleir.ParamScalarizer.scalarize(propagatedMap) }
+        val paramScalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-pscalar") { com.mezze.language.truffleir.ParamScalarizer.scalarize(propagatedMap, record?.let { r -> { rep: com.mezze.language.truffleir.ParamScalarizer.Report -> r.pscalar = rep } }) }
 
         // A pipeline step bound to a `let` is still a pipeline step. Must run
         // BEFORE the canonicalizer; see ChainLetInliner.
@@ -105,7 +128,7 @@ internal object ProgramPasses {
         }
 
         val canonicalizedUser = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-canon") { com.mezze.language.truffleir.ChainCanonicalizer
-            .canonicalize(userFunctions, chainInlinedMap) }
+            .canonicalize(userFunctions, chainInlinedMap, onHofs = record?.let { r -> { h: Collection<Hash> -> r.hofs = h } }) }
         // Merge back: canonicalized user functions over the full inlined map.
         val canonicalizedMap = HashMap(chainInlinedMap)
         canonicalizedMap.putAll(canonicalizedUser)

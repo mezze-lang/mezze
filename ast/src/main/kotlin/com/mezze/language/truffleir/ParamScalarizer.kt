@@ -62,11 +62,55 @@ object ParamScalarizer {
      *  underscores, because one is ordinary inside a Mezze identifier. */
     private const val FIELD_SEP = "__"
 
-    private class Plan(val hash: Hash, val paramName: String, val fields: List<String>) {
+    /** [hash]'s parameter [paramName] becomes one parameter per field of [fields]. */
+    class Plan(val hash: Hash, val paramName: String, val fields: List<String>) {
         fun paramNames(): List<String> = fields.map { paramName + FIELD_SEP + it }
+        override fun equals(other: Any?): Boolean = other is Plan && other.hash == hash && other.paramName == paramName && other.fields == fields
+        override fun hashCode(): Int = hash.hashCode() * 31 + fields.hashCode()
     }
 
-    fun scalarize(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
+    /**
+     * What the pass decided, for a build that will rerun it over only part of the
+     * program: every candidate whose own body qualified ([shaped]) with the functions
+     * that mention it, and the plans made.
+     */
+    class Report(val shaped: Map<Hash, List<Hash>>, val plans: Map<Hash, Plan>)
+
+    /** The candidate's parameter name and fields, when its own body qualifies. */
+    fun shape(fn: FunctionIR): Pair<String, List<String>>? = shapeFor(fn)
+
+    /** Every hash [fn]'s body names: what [Report.shaped]'s mentions are made of. */
+    fun mentions(fn: FunctionIR): Set<Hash> = mentionsOf(null, mapOf(fn.hash to fn)).keys
+
+    /** [h]'s plan, its own body qualifying with [shape], given every function that mentions it ([mentioning]), read from [functions]. */
+    fun plan(h: Hash, shape: Pair<String, List<String>>, functions: Map<Hash, FunctionIR>, mentioning: List<Hash>): Plan? =
+        if (everyMentionIsRewritable(h, shape.second, functions, mentioning)) Plan(h, shape.first, shape.second) else null
+
+    /** [fn] after the pass, given its own plan ([own], when it has one) and every function's ([plans], read by lookup). */
+    fun applyTo(fn: FunctionIR, own: Plan?, plans: Map<Hash, Plan>): FunctionIR {
+        val callee = if (own == null) fn else rewriteCallee(fn, own)
+        val slotPlans = closureSlotPlans(callee.body, plans)
+        val rewritten = rewriteCalls(callee.body, plans, slotPlans)
+        return if (rewritten !== callee.body) callee.copy(body = rewritten) else callee
+    }
+
+    private fun rewriteCallee(fn: FunctionIR, plan: Plan): FunctionIR {
+        val base = fn.captureSlots.size
+        val slotOf = HashMap<String, Int>(plan.fields.size)
+        for ((i, f) in plan.fields.withIndex()) slotOf[f] = base + i
+        // Its own self calls first, while the parameter slot is still
+        // known: that is the only place a spread of the parameter can
+        // appear, and it is dropped here so the caller phase never meets
+        // one.
+        val selfCallsDone = rewriteSelfCalls(fn.body, plan, base)
+        return fn.copy(
+            paramSlots = plan.fields.map { SlotKind.OBJECT },
+            paramNames = plan.paramNames(),
+            body = expandParamReads(selfCallsDone, base, slotOf),
+        )
+    }
+
+    fun scalarize(functions: Map<Hash, FunctionIR>, report: ((Report) -> Unit)? = null): Map<Hash, FunctionIR> {
 
         // The per-function shape test first; the whole-program reference check
         // only for what passes it, and only over the functions that mention the
@@ -78,7 +122,7 @@ object ParamScalarizer {
         for ((h, fn) in functions) {
             shapeFor(fn)?.let { shaped[h] = it }
         }
-        if (shaped.isEmpty()) return functions
+        if (shaped.isEmpty()) { report?.invoke(Report(emptyMap(), emptyMap())); return functions }
         val mentionedBy = mentionsOf(shaped.keys, functions)
         val plans = HashMap<Hash, Plan>()
         for ((h, shape) in shaped) {
@@ -87,6 +131,7 @@ object ParamScalarizer {
             if (!everyMentionIsRewritable(h, fields, functions, mentioning)) continue
             plans[h] = Plan(h, paramName, fields)
         }
+        report?.invoke(Report(shaped.keys.associateWith { mentionedBy[it].orEmpty() }, plans))
         if (plans.isEmpty()) return functions
 
         val out = HashMap<Hash, FunctionIR>(functions.size)
@@ -94,20 +139,7 @@ object ParamScalarizer {
 
         // The callees: one parameter per field, field reads become reads of them.
         for (plan in plans.values) {
-            val fn = out.getValue(plan.hash)
-            val base = fn.captureSlots.size
-            val slotOf = HashMap<String, Int>(plan.fields.size)
-            for ((i, f) in plan.fields.withIndex()) slotOf[f] = base + i
-            // Its own self calls first, while the parameter slot is still
-            // known: that is the only place a spread of the parameter can
-            // appear, and it is dropped here so the caller phase never meets
-            // one.
-            val selfCallsDone = rewriteSelfCalls(fn.body, plan, base)
-            out[plan.hash] = fn.copy(
-                paramSlots = plan.fields.map { SlotKind.OBJECT },
-                paramNames = plan.paramNames(),
-                body = expandParamReads(selfCallsDone, base, slotOf),
-            )
+            out[plan.hash] = rewriteCallee(out.getValue(plan.hash), plan)
         }
 
         // The callers, after every callee is settled, so a function that is both
@@ -141,7 +173,7 @@ object ParamScalarizer {
 
     /** For each of [targets], the functions whose body names it in any node —
      *  a call, a closure, a global read, a partial application. One walk. */
-    private fun mentionsOf(targets: Set<Hash>, functions: Map<Hash, FunctionIR>): Map<Hash, List<Hash>> {
+    private fun mentionsOf(targets: Set<Hash>?, functions: Map<Hash, FunctionIR>): Map<Hash, List<Hash>> {
         val out = HashMap<Hash, MutableList<Hash>>()
         val seen = HashSet<Hash>()
         for ((fh, fn) in functions) {
@@ -155,7 +187,7 @@ object ParamScalarizer {
                     is PartialApplyDirectIR -> node.targetHash
                     else -> null
                 }
-                if (named != null && named in targets && seen.add(named)) {
+                if (named != null && (targets == null || named in targets) && seen.add(named)) {
                     out.getOrPut(named) { ArrayList() }.add(fh)
                 }
             }

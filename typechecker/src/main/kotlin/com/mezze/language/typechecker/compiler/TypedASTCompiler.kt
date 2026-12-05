@@ -170,7 +170,7 @@ class TypedASTCompiler(
 
     internal val abilityOpByHash: Map<Hash, AbilityOp> by lazy(LazyThreadSafetyMode.NONE) { firstOpByHash(abilityOpIndex) }
     /** Extracted lambda functions */
-    private val extractedFunctions = mutableListOf<FunctionIR>()
+    private val extractedFunctions = mutableListOf<LoweredUnits.Fn>()
 
     /** Performer records from TypedPerformerDecls */
     private val performerRecords = mutableListOf<PerformerRecord>()
@@ -266,7 +266,7 @@ class TypedASTCompiler(
      *  Used by emitCallDirect to inline tiny callees directly into the caller's
      *  IR (eliminates the call entirely). Limited to functions compiled before
      *  the current one — self-recursion and forward refs stay on the call path. */
-    private val hashToFunctionIR = mutableMapOf<Hash, FunctionIR>()
+    private val hashToFunctionIR = mutableMapOf<Hash, LoweredUnits.Fn>()
 
     /**
      * Tracks recursive let-bound lambdas inside do blocks.
@@ -480,7 +480,7 @@ class TypedASTCompiler(
         for (f in fileOrder) files.getOrPut(f) { files.size }
         hashToFunctionIR.clear()
         for ((h, fnIR) in preloweredFunctions) {
-            hashToFunctionIR[h] = fnIR
+            hashToFunctionIR[h] = LoweredUnits.Fn.pre(fnIR)
         }
 
         // Pre-scan all modules to discover which functions need dictionary params.
@@ -511,7 +511,7 @@ class TypedASTCompiler(
         }
         specsByGeneric = monoSpecializations.groupBy { it.genericHash }
 
-        val functions = mutableListOf<FunctionIR>()
+        val functions = mutableListOf<LoweredUnits.Fn>()
         val compiledHashes = mutableSetOf<Hash>()
 
         // Compile entry module declarations
@@ -631,8 +631,8 @@ class TypedASTCompiler(
         // First occurrence wins for ordering. This is the only place
         // where dedup happens — never let downstream rediscover it.
         val seenHashes = HashSet<Hash>(functions.size)
-        val deduped = ArrayList<FunctionIR>(functions.size)
-        val keptByHash = HashMap<Hash, FunctionIR>(functions.size)
+        val deduped = ArrayList<LoweredUnits.Fn>(functions.size)
+        val keptByHash = HashMap<Hash, LoweredUnits.Fn>(functions.size)
         for (fn in functions) {
             if (seenHashes.add(fn.hash)) {
                 deduped.add(fn)
@@ -650,13 +650,15 @@ class TypedASTCompiler(
                 // and the dedupe would keep one and discard the other. Comparing
                 // bodies alone left that unguarded.
                 val kept = keptByHash[fn.hash]
-                if (kept != null && kept.shapeKey() != fn.shapeKey()) {
+                if (kept != null && kept.ir.shapeKey() != fn.ir.shapeKey()) {
                     dedupeCollisions.add(fn.hash.hex)
                 }
             }
         }
 
-        val final = ProgramPasses.run(deduped, preloweredFunctions)
+        val finalPrograms = finalPrograms
+        val final = if (finalPrograms != null) finalPrograms.passes(deduped, preloweredFunctions)
+            else ProgramPasses.run(deduped.map { it.ir }, preloweredFunctions)
 
         // Rule 1 — `comptime` applied, never referenced. Decided here rather than
         // during expression lowering because only the lowered form distinguishes
@@ -664,7 +666,8 @@ class TypedASTCompiler(
         // declaration, whereas an application consumes that read as a call's
         // callee. Position is the whole difference, and position is what the IR
         // makes explicit. See ComptimeIr.
-        for (fn in final) {
+        // Final IR reused from the store was checked when it was made.
+        for (fn in finalPrograms?.computed(final) ?: final) {
             val valueUse = ComptimeRules.ir.findSites(fn.body).firstOrNull { it.isValueUse }
             if (valueUse != null) {
                 val at = valueUse.valueUse?.src
@@ -677,6 +680,11 @@ class TypedASTCompiler(
         }
         return CompileResult(final, performerRecords.toList())
     }
+
+    private fun MutableList<LoweredUnits.Fn>.addIr(ir: FunctionIR) { add(LoweredUnits.Fn.of(ir)) }
+
+    /** Final IR kept in the store, when the build packs an app ([FinalPrograms]); null passes the whole program. */
+    internal var finalPrograms: FinalPrograms.Session? = null
 
     /** Lowering kept in the store, when the build reads it ([LoweredUnits]); null lowers everything. */
     internal var units: LoweredUnits.Session? = null
@@ -692,13 +700,13 @@ class TypedASTCompiler(
      * back from [units], doing to this compiler what lowering it did: its lambdas
      * are extracted, and those it published are visible to the units after it.
      */
-    private inline fun unit(id: Hash, lower: () -> FunctionIR): FunctionIR {
+    private inline fun unit(id: Hash, lower: () -> FunctionIR): LoweredUnits.Fn {
         units?.hit(id) { h -> hashToFunctionIR[h] }?.let { kept ->
             extractedFunctions.addAll(kept.fns.subList(1, kept.fns.size))
             for (h in kept.published) {
-                val ir = extractedFunctions.lastOrNull { it.hash == h } ?: continue
-                hashToFunctionIR.putIfAbsent(h, ir)
-                hashToParamNames.putIfAbsent(h, ir.paramNames)
+                val fn = extractedFunctions.lastOrNull { it.hash == h } ?: continue
+                hashToFunctionIR.putIfAbsent(h, fn)
+                hashToParamNames.putIfAbsent(h, fn.ir.paramNames)
             }
             return kept.fns[0]
         }
@@ -707,10 +715,10 @@ class TypedASTCompiler(
         publishedInUnit.clear()
         val mark = extractedFunctions.size
         unitMark = mark
-        val looked = if (units != null) ArrayList<Pair<Hash, FunctionIR?>>() else null
+        val looked = if (units != null) ArrayList<Pair<Hash, LoweredUnits.Fn?>>() else null
         unitLookups = looked
         try {
-            return lower().also { units?.lowered(id, listOf(it) + extractedFunctions.subList(mark, extractedFunctions.size), publishedInUnit.toList(), looked.orEmpty()) }
+            return LoweredUnits.Fn.of(lower()).also { units?.lowered(id, listOf(it) + extractedFunctions.subList(mark, extractedFunctions.size), publishedInUnit.toList(), looked.orEmpty()) }
         } finally {
             unitLookups = null
             unitMark = 0
@@ -718,16 +726,16 @@ class TypedASTCompiler(
     }
 
     /** The IR of other functions the unit being lowered looked at, as it was ([LoweredUnits.Kept.lookups]); null outside a kept unit. */
-    private var unitLookups: ArrayList<Pair<Hash, FunctionIR?>>? = null
+    private var unitLookups: ArrayList<Pair<Hash, LoweredUnits.Fn?>>? = null
 
     /** Where the unit being lowered starts in [extractedFunctions]. */
     private var unitMark = 0
 
     /** Another function's IR as lowered so far, recorded as an input of the unit being lowered. */
     private fun loweredIR(h: Hash): FunctionIR? {
-        val ir = hashToFunctionIR[h]
-        unitLookups?.add(h to ir)
-        return ir
+        val fn = hashToFunctionIR[h]
+        unitLookups?.add(h to fn)
+        return fn?.ir
     }
 
     private fun compileLetDecl(decl: TypedLetDecl): FunctionIR {
@@ -1025,7 +1033,7 @@ class TypedASTCompiler(
                     loc = opBody.loc,
                     captureInfo = captureInfo
                 )
-                extractedFunctions.add(fnIR)
+                extractedFunctions.add(LoweredUnits.Fn.of(fnIR))
 
                 // Restore capture names
                 currentCaptureNames = prevCaptureNames2
@@ -1066,7 +1074,7 @@ class TypedASTCompiler(
                 sourceFile = pd.loc.file,
                 sourceSection = locToSourceInfo(pd.loc)
             )
-            extractedFunctions.add(factoryFnIR)
+            extractedFunctions.add(LoweredUnits.Fn.of(factoryFnIR))
 
             performerRecords.add(PerformerRecord(
                 performerHash = pd.hash.hex,
@@ -1083,7 +1091,7 @@ class TypedASTCompiler(
 
                 // Compile operation as standalone function
                 if (opBody is TypedLambda) {
-                    extractedFunctions.add(compileFunctionBody(
+                    extractedFunctions.addIr(compileFunctionBody(
                         hash = opHash,
                         name = opName,
                         params = opBody.params,
@@ -1091,7 +1099,7 @@ class TypedASTCompiler(
                         loc = opBody.loc
                     ))
                 } else {
-                    extractedFunctions.add(compileFunctionBody(
+                    extractedFunctions.addIr(compileFunctionBody(
                         hash = opHash,
                         name = opName,
                         params = emptyList(),
@@ -3025,7 +3033,7 @@ class TypedASTCompiler(
             for ((name, subDictIR) in resolvedDicts) {
                 innerArgFields.add(FieldIR(name, subDictIR))
             }
-            extractedFunctions.add(FunctionIR(
+            extractedFunctions.addIr(FunctionIR(
                 hash = wrapperHash,
                 name = "dicted_op",
                 qualifiedName = "dicted_op",
@@ -3234,7 +3242,7 @@ class TypedASTCompiler(
             sourceFile = src.fileIndex.toString(),
             sourceSection = src
         )
-        extractedFunctions.add(wrapperFnIR)
+        extractedFunctions.add(LoweredUnits.Fn.of(wrapperFnIR))
 
         // Build captures: read the resolved dict values from current frame/context
         val captures = resolvedDicts.mapIndexed { i, (_, dictValueIR) ->
@@ -3951,7 +3959,7 @@ class TypedASTCompiler(
             captureInfo = lambdaCaptureInfo,
             captureLambdaHashes = captureLambdaHashes
         )
-        extractedFunctions.add(fnIR)
+        extractedFunctions.add(LoweredUnits.Fn.of(fnIR))
 
         // Create MakeLambda with captures — always use OBJECT kind.
         // The parent frame may have typed slots (LONG, DOUBLE) but the robust
@@ -4149,11 +4157,12 @@ class TypedASTCompiler(
                     val plainLambdaIR = valueIR as? MakeLambdaIR
                     if (!stmt.isRecursive && ownDicts.isEmpty() && stmtValue is TypedLambda &&
                         plainLambdaIR != null && plainLambdaIR.captures.isEmpty()) {
-                        val calleeIR = loweredIR(plainLambdaIR.functionHash)
+                        val calleeFn = hashToFunctionIR[plainLambdaIR.functionHash].also { unitLookups?.add(plainLambdaIR.functionHash to it) }
                             ?: extractedFunctions.lastOrNull { it.hash == plainLambdaIR.functionHash }
                                 ?.also { if (extractedFunctions.lastIndexOf(it) < unitMark) unitLookups?.add(it.hash to it) }
-                        if (calleeIR != null) {
-                            if (hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeIR) == null) publishedInUnit.add(calleeIR.hash)
+                        val calleeIR = calleeFn?.ir
+                        if (calleeFn != null && calleeIR != null) {
+                            if (hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeFn) == null) publishedInUnit.add(calleeIR.hash)
                             hashToParamNames.putIfAbsent(calleeIR.hash, calleeIR.paramNames)
                             plainLocalLambdaBySlot[slot] = calleeIR.hash
                         }

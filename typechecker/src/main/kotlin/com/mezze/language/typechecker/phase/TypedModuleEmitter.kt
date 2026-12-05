@@ -412,6 +412,10 @@ private fun compileModule(
         ) { h, n -> Hash.computeOpHash(h, n) } }
         PhaseTiming.phase(null, "units-open") { com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys, stdlibFns) }
     }
+    // Final IR kept by the last build of this app: only a build that packs one asks.
+    if (store != null && com.mezze.language.typechecker.compiler.FinalPrograms.wanted) {
+        compiler.finalPrograms = com.mezze.language.typechecker.compiler.FinalPrograms.open(store, wrapped.path)
+    }
     fun lower(c: TypedASTCompiler) = c.compile(
         module = moduleToCompile,
         additionalModules = importedModules,

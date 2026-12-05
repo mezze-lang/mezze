@@ -261,4 +261,58 @@ class IncrementalLoweringTest {
         val (unchecked, _) = build(omit)
         assertFalse(unchecked.contentEquals(fromScratch(omit)), "with what a unit looked at unchecked, the moved callee's caller was still lowered fresh")
     }
+
+    private fun finalLine(out: String): MatchResult =
+        Regex("""\[final] reused=(\w+) computed=(\w+) full=(.*)""").find(out) ?: error("no [final] line:\n$out")
+
+    /** A wrapper the entry inlines only in the whole-program passes: lowering the entry never sees its body. */
+    private fun wrapperProgram() {
+        program()
+        edit("src/side.mz", "pub let side2", "pub let bump = { n: Int } -> n + 1\npub let side2")
+        edit("src/app.mz", "let e = side::side2 { n = 7 }", "let e = side::side2 { n = 7 }\n  let f = side::bump { n = 8 }")
+    }
+
+    /**
+     * A build reuses the final IR of every function an edit cannot reach and packs
+     * what a build from nothing packs. The edit MOVES a wrapper: its identity — so
+     * every caller's lowering — is the same, but its IR (positions) is not, and the
+     * entry inlines it only in the whole-program passes. What keeps the entry fresh
+     * is the reach: with only the functions whose lowering changed computed again
+     * (`-Dmezze.final.omit=reach`), the entry is packed as it was.
+     */
+    @Test
+    fun `final IR is reused for what an edit cannot reach, and reaching is what keeps it fresh`() {
+        wrapperProgram()
+        build(verify)
+        edit("src/side.mz", "pub let bump", "\n\npub let bump")
+        val (incremental, out) = build(verify)
+        val line = finalLine(out)
+        assertEquals("true", line.groupValues[1], out)
+        assertTrue(incremental.contentEquals(fromScratch(verify)), "the build that reused final IR packed other IR than a build from nothing")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        wrapperProgram()
+        val omit = listOf("-Dmezze.final.omit=reach")
+        build(omit)
+        edit("src/side.mz", "pub let bump", "\n\npub let bump")
+        val (unchecked, out2) = build(omit)
+        assertEquals("true", finalLine(out2).groupValues[1], out2)
+        assertFalse(unchecked.contentEquals(fromScratch(omit)), "with only changed functions computed again, the entry that inlined the wrapper was still packed fresh")
+    }
+
+    /** Reusing final IR, the packed IR is the same whatever the number of threads the passes run on. */
+    @Test
+    fun `an incremental build packs the same IR at any thread count`() {
+        val packs = listOf(1, 2, 8).map { n ->
+            project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+            wrapperProgram()
+            val threads = listOf("-Dmezze.lowering.threads=$n")
+            build(threads)
+            edit("src/side.mz", "pub let bump", "\n\npub let bump")
+            val (ir, out) = build(threads)
+            assertEquals("true", finalLine(out).groupValues[1], out)
+            ir
+        }
+        assertTrue(packs[0].contentEquals(packs[1]) && packs[0].contentEquals(packs[2]), "the incremental build packed other IR on 2 or 8 threads than on one")
+    }
 }
