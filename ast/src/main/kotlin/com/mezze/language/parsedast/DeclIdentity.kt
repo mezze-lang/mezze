@@ -1,5 +1,7 @@
 package com.mezze.language.parsedast
 
+import com.mezze.language.ast.isTypeVarName
+
 import com.mezze.language.ast.hashing.HashTags
 import com.mezze.language.ast.hashing.MezzeHashBuilder
 import com.mezze.language.typedast.Hash
@@ -174,17 +176,45 @@ class IdentityGroup(val modules: List<ParsedModule>) {
             else -> null
         }
 
+        // Every type NAME a declaration writes records the declaration it means HERE, as its
+        // effect rows do: an importer converts the declaration's annotations, and there the
+        // name may mean another type (a local declaration outranks what an import brought).
+        fun stampTypes(m: Int, t: ParsedTypeAnnotation): ParsedTypeAnnotation = t.transformDeep { node ->
+            when (node) {
+                is ParsedNamedType -> if (node.resolved != null || node.name.isTypeVarName()) node
+                    else typeIn(m, node.name)?.let { node.copy(resolved = it) } ?: node
+                is ParsedTypeApp -> if (node.resolved != null) node
+                    else typeIn(m, node.constructor)?.let { node.copy(resolved = it) } ?: node
+                else -> node
+            }
+        }
+        fun stamped(m: Int, t: ParsedTypeAnnotation) = stampTypes(m, stampRows(m, t))
+        fun stampedConstraint(m: Int, c: ParsedFnAbilityConstraint) = c.copy(
+            typeArgs = c.typeArgs.map { stampTypes(m, it) },
+            associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, a) -> stampTypes(m, a) },
+        )
+
         return modules.mapIndexed { m, mod ->
             mod.copy(decls = mod.decls.mapIndexed { i, d ->
                 val withRows = if (d is ParsedTypeDecl) d.copy(definition = when (val def = d.definition) {
-                    is ParsedTypeAliasDef -> def.copy(aliasedType = stampRows(m, def.aliasedType))
-                    is ParsedNewtypeDef -> def.copy(wrappedType = stampRows(m, def.wrappedType))
-                    is ParsedRecordDef -> def.copy(fields = def.fields.map { it.copy(type = stampRows(m, it.type)) })
-                    is ParsedVariantDef -> def.copy(constructors = def.constructors.map { c -> c.copy(dataType = c.dataType?.let { stampRows(m, it) }) })
+                    is ParsedTypeAliasDef -> def.copy(aliasedType = stamped(m, def.aliasedType))
+                    is ParsedNewtypeDef -> def.copy(wrappedType = stamped(m, def.wrappedType))
+                    is ParsedRecordDef -> def.copy(fields = def.fields.map { it.copy(type = stamped(m, it.type)) })
+                    is ParsedVariantDef -> def.copy(constructors = def.constructors.map { c -> c.copy(dataType = c.dataType?.let { stamped(m, it) }) })
                 }) else if (d is ParsedImplAbilityDecl) {
                     val targets = if (d.isInherent) d.targetTypes else d.allTypeArgs
-                    d.copy(targetTypeHashes = targets.map { targetHead(it)?.let { h -> typeIn(m, h) } })
-                } else d
+                    d.copy(
+                        targetTypeHashes = targets.map { targetHead(it)?.let { h -> typeIn(m, h) } },
+                        associatedTypeBindings = d.associatedTypeBindings.mapValues { (_, a) -> stampTypes(m, a) },
+                    )
+                } else if (d is ParsedAbilityDecl) d.copy(operations = d.operations.map { op ->
+                    op.copy(
+                        paramType = stampTypes(m, op.paramType), returnType = stampTypes(m, op.returnType),
+                        abilityConstraints = op.abilityConstraints.map { stampedConstraint(m, it) },
+                    )
+                }) else if (d is ParsedEffectDecl) d.copy(operations = d.operations.map { op ->
+                    op.copy(paramType = stampTypes(m, op.paramType), returnType = stampTypes(m, op.returnType))
+                }) else d
                 withIdentity(withRows, identity[offsets[m] + i])
             })
         }

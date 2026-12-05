@@ -131,12 +131,16 @@ class ShadowingTypeNameIdentityTest {
               match j is
                 Yes -> 1
                 No -> 0
-            f { j = json::from_str { s = "1" } }
+            match json::parse_str { s = "1" } is
+              Ok { val } -> f { j = val }
+              Err { ... } -> 2
             """.trimIndent(),
         )
+        // Refused where the stdlib's value meets the local type — and, the two being called alike, each
+        // named with its module so the message does not read "expects Json but got Json".
         assertTrue(
-            e?.contains("does not have constructor 'Yes'") == true,
-            "expected a type error, not a runtime exhaustiveness violation; got: $e",
+            e?.contains("but got json::Json") == true && e.contains("::Json but got"),
+            "expected a type error naming both Json types apart, not a runtime exhaustiveness violation; got: $e",
         )
     }
 }

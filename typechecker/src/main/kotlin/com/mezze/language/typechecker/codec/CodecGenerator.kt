@@ -1237,8 +1237,12 @@ class CodecGenerator(
 }
 
 /** [MezzeType] → the parsed annotation naming it, for compiler-synthesized decls
- *  (codec and derived impls). Declared shapes go by NAME; anonymous ones structurally. */
+ *  (codec and derived impls). Declared shapes go by NAME, stamped with their identity so
+ *  the name is read as that declaration in whichever module converts it (a module may
+ *  declare a type of the same name); anonymous ones structurally. */
 internal fun mezzeTypeToParsedAnnotation(type: MezzeType, loc: Loc): ParsedTypeAnnotation {
+    fun declared(identity: com.mezze.language.ast.TypeIdentity): com.mezze.language.typedast.Hash? =
+        (identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash
     PrimitiveTypes.toName(type)?.let { return ParsedNamedType(it, loc) }
     return when (type) {
         is MezzeType.VarType -> ParsedNamedType(type.variable.name, loc)
@@ -1250,7 +1254,7 @@ internal fun mezzeTypeToParsedAnnotation(type: MezzeType, loc: Loc): ParsedTypeA
             // must be `Point`, not the anonymous structural `{x,y}` shape —
             // otherwise `p.encode {…}` falls back to a bytecode field read.
             val named = type.identity.displayNameOrNull()
-            if (named != null) ParsedNamedType(named, loc)
+            if (named != null) ParsedNamedType(named, loc, declared(type.identity))
             else ParsedRecordType(
                 entries = type.fields.map { (name, fieldType) ->
                     ParsedRecordTypeEntry(name, mezzeTypeToParsedAnnotation(fieldType, loc), loc)
@@ -1260,7 +1264,7 @@ internal fun mezzeTypeToParsedAnnotation(type: MezzeType, loc: Loc): ParsedTypeA
         }
         is MezzeType.VariantType -> {
             val named = type.identity.displayNameOrNull()
-            if (named != null) ParsedNamedType(named, loc)
+            if (named != null) ParsedNamedType(named, loc, declared(type.identity))
             else ParsedVariantType(
                 constructors = type.constructors.map { (n, payload) ->
                     ParsedVariantTypeCtor(n, payload?.let { mezzeTypeToParsedAnnotation(it, loc) }, loc)
@@ -1272,6 +1276,7 @@ internal fun mezzeTypeToParsedAnnotation(type: MezzeType, loc: Loc): ParsedTypeA
             type.constructor,
             type.args.map { mezzeTypeToParsedAnnotation(it, loc) },
             loc,
+            declared(type.identity),
         )
         is MezzeType.FunctionType -> ParsedFunctionType(
             paramType = mezzeTypeToParsedAnnotation(type.paramType, loc),
@@ -1281,7 +1286,7 @@ internal fun mezzeTypeToParsedAnnotation(type: MezzeType, loc: Loc): ParsedTypeA
         // A newtype is nominal and module-opaque — name it, don't inline its wrapped
         // shape. This is the impl-target spelling for `Nat` (the one builtin newtype
         // that auto-derives a codec); matching the receiver dispatch, which is by name.
-        is MezzeType.NewtypeType -> ParsedNamedType(type.name, loc)
+        is MezzeType.NewtypeType -> ParsedNamedType(type.name, loc, declared(type.identity))
         else -> throw IllegalArgumentException("Cannot convert MezzeType to ParsedTypeAnnotation: $type")
     }
 }

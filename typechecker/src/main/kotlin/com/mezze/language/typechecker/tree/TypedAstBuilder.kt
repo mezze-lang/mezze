@@ -342,7 +342,9 @@ class TypedAstBuilder(
      * accepted. Same-shape collisions are impossible (rejected at declaration).
      */
     internal val closedRecordAliases: List<Triple<String, Hash, Map<String, MezzeType>>> by lazy {
-        val decls = registry.allTypeDecls + (importContext?.importedTypes?.values ?: emptyList())
+        // An imported alias whose name a declaration here takes is not in scope by that name.
+        val here = registry.allTypeDecls.mapTo(HashSet()) { it.name }
+        val decls = registry.allTypeDecls + (importContext?.importedTypes?.values ?: emptyList()).filter { it.name !in here }
         decls.mapNotNull { decl ->
             val def = decl.definition
             if (def is ParsedRecordDef && !def.isOpen) {

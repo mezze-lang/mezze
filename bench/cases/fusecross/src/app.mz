@@ -22,7 +22,7 @@
 ## a preference — the method form does not COMPILE here:
 ##
 ##   let stages_clean = { xs } -> xs.map { f = … }.filter { p = … }
-##   error[T0201]: No inherent method 'filter' for type 'Bytes'.
+##   error[T0206]: No inherent method 'filter' for type 'Bytes'.
 ##                 It exists for: Iter, Seq, Option, List, Map, Set, Deque, …
 ##
 ## `xs` is unconstrained apart from having `map` and `filter`, and inference

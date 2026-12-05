@@ -191,7 +191,10 @@ object TypeAnnotationConverter {
                     // key on the decl's identity. `ascriptionWall` is CLEARED:
                     // the wall is an author-written ascription concern, not a
                     // decl one.
-                    if (name !in recursionGuard) {
+                    // A name stamped with the declaration it meant where it was written is that declaration,
+                    // whatever the name means here: an alias is inlined only when it is the same one.
+                    val stamped = annotation.resolved
+                    if (name !in recursionGuard && (stamped == null || config.resolveTypeHash(name) == stamped)) {
                         aliasMemo.expansions[name]?.let { return it }
                         config.resolveTypeAlias(name)?.let { (aliased, _) ->
                             recursionGuard.add(name)
@@ -203,7 +206,7 @@ object TypeAnnotationConverter {
                             } finally { recursionGuard.remove(name) }
                         }
                     }
-                    WellKnownTypeApp.of(name, emptyList(), config.resolveTypeHash(name))
+                    WellKnownTypeApp.of(name, emptyList(), stamped ?: config.resolveTypeHash(name))
                 }
             }
 
@@ -345,7 +348,8 @@ object TypeAnnotationConverter {
 
             is ParsedTypeApp -> {
                 // Parametric transparent alias with cycle-guard.
-                if (annotation.constructor !in recursionGuard) {
+                val stamped = annotation.resolved
+                if (annotation.constructor !in recursionGuard && (stamped == null || config.resolveTypeHash(annotation.constructor) == stamped)) {
                     config.resolveTypeAlias(annotation.constructor)?.let { (aliased, paramNames) ->
                         val convertedArgs = annotation.args.map { recurse(it) }
                         val substituted = paramNames.zip(convertedArgs).toMap()
@@ -378,7 +382,7 @@ object TypeAnnotationConverter {
                 WellKnownTypeApp.of(
                     constructor = annotation.constructor,
                     args = annotation.args.map { recurse(it) },
-                    typeHash = config.resolveTypeHash(annotation.constructor),
+                    typeHash = stamped ?: config.resolveTypeHash(annotation.constructor),
                 )
             }
 

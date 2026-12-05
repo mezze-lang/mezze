@@ -287,8 +287,79 @@ fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, Strin
     val shared = collectTypeVariables(
         MezzeType.RecordType(mapOf("a" to first, "b" to second)),
     )
-    return prettyPrintTypeWithMapping(first, shared) to
+    val printed = prettyPrintTypeWithMapping(first, shared) to
         prettyPrintTypeWithMapping(second, shared)
+    if (printed.first != printed.second) return printed
+    // Two types that print alike and are not one type: a name means two declarations here
+    // (`expects Json but got Json`). Each such name is printed with the module that declares it.
+    val qualify = TypeNameQualifier.current.get() ?: return printed
+    val byName = HashMap<String, MutableSet<com.mezze.language.typedast.Hash>>()
+    collectDeclaredNames(first, byName)
+    collectDeclaredNames(second, byName)
+    val clashing = byName.filterValues { it.size > 1 }.keys
+    if (clashing.isEmpty()) return printed
+    fun named(t: MezzeType) = qualifyNames(t, clashing, qualify)
+    val again = collectTypeVariables(MezzeType.RecordType(mapOf("a" to named(first), "b" to named(second))))
+    return prettyPrintTypeWithMapping(named(first), again) to prettyPrintTypeWithMapping(named(second), again)
+}
+
+/**
+ * The module each declared type is written in, by its identity, for the checker to install while it reports on a
+ * module: what [prettyPrintTypePair] qualifies a name with when two declarations of that name meet in one message.
+ */
+object TypeNameQualifier {
+    val current = ThreadLocal<((com.mezze.language.typedast.Hash) -> String?)?>()
+
+    inline fun <T> with(noinline qualifier: (com.mezze.language.typedast.Hash) -> String?, block: () -> T): T {
+        val prev = current.get()
+        current.set(qualifier)
+        try {
+            return block()
+        } finally {
+            current.set(prev)
+        }
+    }
+}
+
+private fun declaredOf(identity: TypeIdentity): Pair<String, com.mezze.language.typedast.Hash>? =
+    (identity as? TypeIdentity.Declared)?.let { it.displayName.substringAfterLast("::") to it.hash }
+
+private fun collectDeclaredNames(t: MezzeType, into: MutableMap<String, MutableSet<com.mezze.language.typedast.Hash>>) {
+    fun add(identity: TypeIdentity) { declaredOf(identity)?.let { (n, h) -> into.getOrPut(n) { HashSet() } += h } }
+    when (t) {
+        is MezzeType.TypeApplication -> { add(t.identity); t.args.forEach { collectDeclaredNames(it, into) } }
+        is MezzeType.RecordType -> { add(t.identity); t.fields.values.forEach { collectDeclaredNames(it, into) } }
+        is MezzeType.VariantType -> { add(t.identity); t.typeArgs.forEach { collectDeclaredNames(it, into) }; t.constructors.values.forEach { it?.let { p -> collectDeclaredNames(p, into) } } }
+        is MezzeType.NewtypeType -> add(t.identity)
+        is MezzeType.FunctionType -> { collectDeclaredNames(t.paramType, into); collectDeclaredNames(t.returnType, into) }
+        else -> Unit
+    }
+}
+
+private fun qualifyNames(t: MezzeType, clashing: Set<String>, qualify: (com.mezze.language.typedast.Hash) -> String?): MezzeType {
+    fun q(identity: TypeIdentity): String? {
+        val (n, h) = declaredOf(identity) ?: return null
+        if (n !in clashing) return null
+        return qualify(h)?.let { "$it::$n" }
+    }
+    fun re(identity: TypeIdentity, name: String): TypeIdentity = (identity as TypeIdentity.Declared).copy(displayName = name)
+    return when (t) {
+        is MezzeType.TypeApplication -> {
+            val args = t.args.map { qualifyNames(it, clashing, qualify) }
+            q(t.identity)?.let { n -> MezzeType.TypeApplication(n, args, re(t.identity, n)) } ?: t.copy(args = args)
+        }
+        is MezzeType.RecordType -> {
+            val fields = t.fields.mapValues { (_, f) -> qualifyNames(f, clashing, qualify) }
+            q(t.identity)?.let { n -> t.copy(fields = fields, identity = re(t.identity, n)) } ?: t.copy(fields = fields)
+        }
+        is MezzeType.VariantType -> {
+            val args = t.typeArgs.map { qualifyNames(it, clashing, qualify) }
+            q(t.identity)?.let { n -> t.copy(typeArgs = args, identity = re(t.identity, n)) } ?: t.copy(typeArgs = args)
+        }
+        is MezzeType.NewtypeType -> q(t.identity)?.let { n -> t.copy(name = n, identity = re(t.identity, n)) } ?: t
+        is MezzeType.FunctionType -> t.copy(paramType = qualifyNames(t.paramType, clashing, qualify), returnType = qualifyNames(t.returnType, clashing, qualify))
+        else -> t
+    }
 }
 
 /**

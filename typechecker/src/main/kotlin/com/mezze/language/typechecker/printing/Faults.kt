@@ -545,7 +545,7 @@ internal object Faults {
     fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
         "No inherent method '$method' for type '$receiver'. It exists for: ${targets.distinct().joinToString(", ")}.",
         loc,
-        code = ErrorCode.T0201_TYPE_MISMATCH,
+        code = ErrorCode.T0206_METHOD_NOT_FOUND,
     )
 
     /** `perform H in body` where the body performs no effect at all: the handler for [effect] can never fire. */
