@@ -1,6 +1,7 @@
 package com.mezze.language.cli.commands
 
 import com.mezze.language.langservice.printing.ParseErrorFormatter
+import com.mezze.language.truffleir.functionHashes
 import com.mezze.wire.Bye
 import com.mezze.wire.Evict
 import com.mezze.wire.Exited
@@ -175,6 +176,7 @@ object WireRunner {
     ): Int {
         val timing = System.getenv("MEZZE_TIMING") != null
         val t0 = System.nanoTime()
+        persistModulePath = modulePath
 
         if (!appFile.exists()) {
             System.err.println("Error: App file not found: ${appFile.absolutePath}")
@@ -637,6 +639,55 @@ object WireRunner {
         projectStore = store
     }
 
+    /** The app's module in the store, when compiles are written to it as a build's are ([persist]); set by [watch]. */
+    private var persistModulePath: String? = null
+
+    /** The last compile's store write, still running; the next compile's waits for it. Holds nothing once done. */
+    private var persisting: java.util.concurrent.CompletableFuture<Void>? = null
+
+    /**
+     * What `mez build` writes after compiling — the program's IR, edges and code
+     * hashes, its index rows, the app's function list — written for a `mez dev`
+     * compile too, on a thread of its own: IR goes into the store as it is
+     * produced, and a build after a dev session finds it there. Only the functions
+     * the store does not hold yet are made (on an edit, the few the edit reached),
+     * here, before the compile's final IR is let go.
+     */
+    private fun persist(result: com.mezze.language.typechecker.TypeCheckResult, appFile: File, source: String, ast: com.mezze.language.parsedast.ParsedModule, appName: String, entryName: String, entryHash: com.mezze.language.typedast.Hash) {
+        val modulePath = persistModulePath ?: return
+        val store = projectStore ?: return
+        persisting?.join()
+        val stored = store.getAppFunctionHashes(appName).toHashSet()
+        val all = result.loweredFunctions
+        val hashes = all.functionHashes()
+        val made = HashMap<Int, FunctionIR>()
+        for (i in hashes.indices) if (hashes[i] !in stored) made[i] = all[i]
+        val lowered = com.mezze.language.truffleir.LazyFunctionList(hashes, { i -> made[i]?.name ?: "" }) { i -> made[i] ?: error("the store write asked for a function it holds") }
+        val toWrite = result.copy(loweredFunctions = lowered)
+        val sourceHash = java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) }
+        persisting = java.util.concurrent.CompletableFuture.runAsync({
+            try {
+                val parsedOf = object : AbstractMap<String, com.mezze.language.parsedast.ParsedModule>() {
+                    override val entries by lazy { com.mezze.language.typechecker.ModuleResolver.getAllParsedModules().entries }
+                    override fun get(key: String) = com.mezze.language.typechecker.ModuleResolver.parsedModuleOf(key)
+                    override fun containsKey(key: String) = get(key) != null
+                }
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-persist") {
+                    com.mezze.language.codebase.StorePopulator.populate(store, toWrite, modulePath, appFile.absolutePath, sourceHash,
+                        entrySource = source, parsedModule = ast, loadedParsedModules = parsedOf, stored = stored)
+                    store.transaction {
+                        store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
+                        store.setAppFunctionHashes(appName, hashes)
+                        store.setAppPerformerRecords(appName, result.performerRecords)
+                    }
+                }
+            } catch (e: Exception) {
+                // The index is for the next build and the editor; this compile's program is shipped already.
+                System.err.println("warning: the project store was not updated: ${e.message}")
+            }
+        }) { r -> Thread(r, "mez-dev-persist").apply { isDaemon = false; start() } }
+    }
+
     /** The project store [initStore] opened; what `std::codebase` questions are answered from. */
     private var projectStore: com.mezze.language.store.MezzeStore? = null
 
@@ -645,6 +696,21 @@ object WireRunner {
      * `.mez/run/` (overwriting per run). Returns null on failure.
      */
     private fun compile(
+        currentDir: File,
+        appFile: File,
+        entryName: String,
+        appName: String,
+        timing: Boolean,
+        t0: Long,
+    ): CompileResult? = try {
+        compileNow(currentDir, appFile, entryName, appName, timing, t0)
+    } finally {
+        // Between compiles the modules' bodies are the store's, not this process's: the next compile reads them back.
+        com.mezze.language.typechecker.module.CheckedModuleCache.releaseKept()
+        com.mezze.language.typechecker.module.ModuleTypeChecker.forgetBodies()
+    }
+
+    private fun compileNow(
         currentDir: File,
         appFile: File,
         entryName: String,
@@ -732,6 +798,7 @@ object WireRunner {
         val runDir = com.mezze.language.store.ProjectLayout.runDir(currentDir).apply { mkdirs() }
         // Final IR kept by the last compile of this app (dev's or build's): only what the
         // edit reached is computed, and the rest is spliced in from the store, never decoded.
+        persist(result, appFile, source, ast, appName, entryName, entryHash)
         val finalSession = com.mezze.language.typechecker.compiler.FinalPrograms.last
         val reused = finalSession?.packed(result.performerRecords) { _ -> emptyList<Array<String>>() to emptyList() }
         if (timing && finalSession != null) System.err.println("[final] reused=${reused != null} computed=${finalSession.dirty?.size} full=${finalSession.fullBecause}")

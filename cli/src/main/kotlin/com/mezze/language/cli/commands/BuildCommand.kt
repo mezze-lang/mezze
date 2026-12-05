@@ -381,11 +381,14 @@ class BuildCommand {
             // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
                 val meta = NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords)
-                if (reusedPack != null) reusedPack.bytes to meta
+                // The CBOR list as its slices — the list's two framing bytes around its elements — never joined.
+                val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
+                fun part(b: ByteArray, from: Int = 0, len: Int = b.size) = AppJar.Data.Part(b, from, len)
+                if (reusedPack != null) AppJar.Data(listOf(part(open)) + reusedPack.segments.map { part(it.array, it.from, it.length) } + part(close)) to meta
                 else {
                     val elements = closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList()
                     finalSession?.packedFully(closure, elements, embedded.hadComptime)
-                    com.mezze.language.store.StoreSerialization.joinFunctionIRList(elements) to meta
+                    AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close)) to meta
                 }
             }
             // Kept for the next build, beside the rest of the store write.
@@ -855,7 +858,7 @@ class BuildCommand {
     private fun createStandaloneJar(
         outputJar: File,
         runtimeJar: File,
-        fnBytes: ByteArray,
+        fnBytes: AppJar.Data,
         metaBytes: ByteArray,
         /** Where the runtime's part is kept between builds (AppJar). */
         templateDir: File,
@@ -871,10 +874,10 @@ class BuildCommand {
             "Multi-Release: true\n\n"
         // The runtime's entries copied whole from a template, the app's three
         // appended — the same jar as below, without re-copying ~12,000 entries.
-        if (AppJar.write(outputJar, runtimeJar, templateDir, listOf(
+        if (AppJar.writeData(outputJar, runtimeJar, templateDir, listOf(
                 "META-INF/mezze/embedded-app.cbor" to fnBytes,
-                "META-INF/mezze/embedded-app.meta" to metaBytes,
-                "META-INF/MANIFEST.MF" to manifest.toByteArray(),
+                "META-INF/mezze/embedded-app.meta" to AppJar.Data.of(metaBytes),
+                "META-INF/MANIFEST.MF" to AppJar.Data.of(manifest.toByteArray()),
             ))) return
         val seen = HashSet<String>()
         org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(
@@ -902,7 +905,9 @@ class BuildCommand {
                 out.write(bytes)
                 out.closeArchiveEntry()
             }
-            put("META-INF/mezze/embedded-app.cbor", fnBytes)
+            out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry("META-INF/mezze/embedded-app.cbor"))
+            for (p in fnBytes.parts) out.write(p.array, p.from, p.length)
+            out.closeArchiveEntry()
             put("META-INF/mezze/embedded-app.meta", metaBytes)
 
             put("META-INF/MANIFEST.MF", manifest.toByteArray())

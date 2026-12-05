@@ -102,13 +102,17 @@ object CheckedModuleCache {
         /** Its interface, decoded when first asked for. */
         val interfaceOf: Lazy<CachedModule>,
         val cutoff: Cutoff,
-        /** Its parsed module, decoded when first asked for, apart from the typed one. */
-        private val parsed: Lazy<ParsedModule?>,
+        /** Its parsed module, read from the store when asked for, apart from the typed one. */
+        private val parsed: () -> ParsedModule?,
         private val body: () -> Pair<TypedModule?, ParsedModule?>,
     ) {
-        /** The result as kept: its interface read when first asked for, its typed and parsed modules each when first asked for. */
+        /**
+         * The result as kept: its interface read when first asked for, its typed and parsed modules each when
+         * first asked for — and read again from the store if let go ([TypedModuleResult.forgetBody]).
+         */
         fun result(): TypedModuleResult =
-            CachedModule.lazyResult(modulePath, filePath, sourceHash, identity, interfaceOf, headers, lazy(body), lazyOf(cutoff), parsed = parsed)
+            CachedModule.lazyResult(modulePath, filePath, sourceHash, identity, interfaceOf, headers, lazy(body), lazyOf(cutoff),
+                parsed = lazy(parsed), source = body to parsed)
     }
 
     /** What is kept for [module], whatever it was checked against; null for nothing (or nothing readable). */
@@ -131,15 +135,14 @@ object CheckedModuleCache {
             check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
             cached
         }
-        // Read once, by whichever half is asked for first; each half decoded when asked for.
-        val bytes = lazy {
+        // Read from the store each time a half is asked for, and not held: the store keeps it.
+        val bytes = {
             store.getCheckedBody(module.modulePath, key) ?: error("the checked body of ${module.modulePath} is missing; delete .mez/store")
         }
-        val parsed = lazy { parsedOf(module.modulePath, bytes.value) }
-        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), parsed) {
+        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), { parsedOf(module.modulePath, bytes()) }) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
-            typedOf(module.modulePath, bytes.value) to null
+            typedOf(module.modulePath, bytes()) to null
         }
     }
 
@@ -210,6 +213,30 @@ object CheckedModuleCache {
                 store
             })
         })
+    }
+
+    /**
+     * Let go of what this run checked and kept — each module's typed body, and the
+     * resolver's tree of it — once it is in the store; read back from there if
+     * anything asks. [releaseBodies] does it as each module is kept, for a run that
+     * never lowers; a long-running session that does (`mez dev`) does it after each
+     * compile, so between compiles the heap holds no module's body.
+     */
+    fun releaseKept() {
+        flush()
+        val cacheStore = ModuleResolver.cacheStore ?: return
+        val store = cacheStore.value
+        val results = ModuleTypeChecker.getAllCachedModules()
+        for (path in kept) {
+            val result = results[path] ?: continue
+            val source = result.sourceHash ?: continue
+            if (!result.bodyReleased && result.bodyRead) {
+                val key = "$KEY_FORMAT:${source.hex}"
+                if (store.getCheckedInterface(path, key) == null) continue
+                result.releaseBody({ readBackTyped(path) { store.getCheckedBody(path, key) } }) { readBackParsed(path) { store.getCheckedBody(path, key) } }
+            }
+            ModuleResolver.releaseKept(com.mezze.language.typechecker.World.DEFAULT, path)
+        }
     }
 
     /** A released typed body read back, from [bytes] — its kept encoding; its parsed module only when asked for. */

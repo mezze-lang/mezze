@@ -107,4 +107,29 @@ class AppJarTest {
         assertTrue(AppJar.write(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to data)))
         ZipFile(out).use { z -> assertTrue(data.contentEquals(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes())) }
     }
+
+    /**
+     * The app's IR is packed as the slices it is spliced from (kept elements in the
+     * store's buckets, fresh ones on their own), never joined: deflated across slice
+     * and chunk boundaries alike, it is the stream the whole array deflates to.
+     */
+    @Test
+    fun `an entry written from slices is the entry written whole`() {
+        val rnd = java.util.Random(11)
+        val data = ByteArray(AppJar.CHUNK * 5 / 2 + 123) { i -> if (i % 89 < 50) (i % 241).toByte() else rnd.nextInt().toByte() }
+        // Slices of every size, some crossing a chunk boundary, some tiny.
+        val parts = ArrayList<AppJar.Data.Part>()
+        var at = 0
+        while (at < data.size) {
+            val len = minOf(data.size - at, 1 + rnd.nextInt(if (rnd.nextBoolean()) 40 else 400_000))
+            parts.add(AppJar.Data.Part(data, at, len)); at += len
+        }
+        val sliced = AppJar.Data(parts)
+        val joined = AppJar.deflateParts(sliced).let { ps -> ByteArray(ps.sumOf { it.size }).also { o -> var x = 0; for (p in ps) { System.arraycopy(p, 0, o, x, p.size); x += p.size } } }
+        assertTrue(joined.contentEquals(AppJar.deflate(data)), "slices deflate to the stream the whole array does")
+        val rt = runtimeJar()
+        val out = File(dir, "sliced.jar")
+        assertTrue(AppJar.writeData(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to sliced)))
+        ZipFile(out).use { z -> assertTrue(data.contentEquals(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes())) }
+    }
 }

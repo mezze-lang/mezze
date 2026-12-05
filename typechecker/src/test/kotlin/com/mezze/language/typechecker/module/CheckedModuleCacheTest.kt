@@ -93,7 +93,7 @@ class CheckedModuleCacheTest {
     /** The key lib is kept under: the source it was last checked from (its trace says against what). */
     private fun key(): String {
         val lib = ModuleResolver(project).resolveModule("lib")
-        return "v5:${lib.sourceHash!!.hex}"
+        return "v6:${lib.sourceHash!!.hex}"
     }
 
     private fun lib(): TypedModuleResult =
@@ -145,6 +145,38 @@ class CheckedModuleCacheTest {
             json.encodeToString(com.mezze.language.parsedast.ParsedModule.serializer(), kept.parsedModule!!))
         assertEquals(coldTyped, kept.typedModule)
         assertEquals(coldParsed, kept.parsedModule)
+    }
+
+    /** Lowering reads the typed modules of a program's imports and none of their trees: reading one never decodes the other. */
+    @Test
+    fun `a kept module's typed module is read without its parsed module`() {
+        check()
+        val coldParsed = lib().parsedModule!!
+        TypeChecker.clearCache()
+        check()
+        val kept = lib()
+        kept.typedModule!!
+        assertFalse(kept.parsedRead, "reading lib's typed module decoded its parsed module too")
+        assertEquals(coldParsed, kept.parsedModule)
+    }
+
+    /**
+     * Between the compiles of a `mez dev` session a module's body is the store's: let go
+     * ([ModuleTypeChecker.forgetBodies]), it is read back, the same, when next asked for.
+     */
+    @Test
+    fun `a body read from the store is let go between compiles and read back the same`() {
+        check()
+        TypeChecker.clearCache()
+        check()
+        val typed = lib().typedModule!!
+        val parsed = lib().parsedModule!!
+        assertTrue(lib().bodyRead && lib().parsedRead)
+        ModuleTypeChecker.forgetBodies()
+        assertFalse(lib().bodyRead, "the typed module is still held")
+        assertFalse(lib().parsedRead, "the parsed module is still held")
+        assertEquals(typed, lib().typedModule)
+        assertEquals(parsed, lib().parsedModule)
     }
 
     /**
@@ -217,7 +249,7 @@ class CheckedModuleCacheTest {
         val weak = java.lang.ref.WeakReference(typed)
         val hash = typed!!.hash
         typed = null
-        lib.releaseBody { null }
+        lib.releaseBody(reload = { null })
         // Nothing else holds the checked module's typed body: what checking it made is collectable.
         repeat(50) { if (weak.get() != null) { System.gc(); Thread.sleep(10) } }
         assertTrue(weak.get() == null, "the released body is still reachable")

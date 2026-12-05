@@ -37,6 +37,44 @@ internal object AppJar {
         name == "META-INF/MANIFEST.MF" ||
             (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC")))
 
+    /**
+     * An entry's bytes as the slices they are made of, in order — never joined
+     * into one array: the app's IR is spliced from what the store kept, and a
+     * copy of it whole was the largest allocation of an edit build's packing.
+     */
+    class Data(val parts: List<Part>) {
+        class Part(val array: ByteArray, val from: Int, val length: Int)
+
+        val size: Long = parts.sumOf { it.length.toLong() }
+
+        fun crc(): Long = CRC32().apply { for (p in parts) update(p.array, p.from, p.length) }.value
+
+        /** The bytes from [from], [len] of them, as the slices of [parts] they fall in. */
+        fun range(from: Long, len: Long): List<Part> {
+            val out = ArrayList<Part>()
+            var at = 0L
+            val to = from + len
+            for (p in parts) {
+                val end = at + p.length
+                if (end > from && at < to) {
+                    val a = maxOf(from, at); val b = minOf(to, end)
+                    out.add(Part(p.array, p.from + (a - at).toInt(), (b - a).toInt()))
+                }
+                if (end >= to) break
+                at = end
+            }
+            return out
+        }
+
+        companion object {
+            fun of(bytes: ByteArray) = Data(listOf(Part(bytes, 0, bytes.size)))
+        }
+    }
+
+    /** [write] of whole arrays. */
+    fun write(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, ByteArray>>): Boolean =
+        writeData(outputJar, runtimeJar, templateDir, entries.map { (n, b) -> n to Data.of(b) })
+
     /** Where the end-of-central-directory record says the directory is. */
     private class Directory(val offset: Long, val size: Long, val entries: Int)
 
@@ -45,7 +83,7 @@ internal object AppJar {
      * [templateDir]) and [entries] (name → bytes, deflated at the fastest level).
      * False when the template cannot be used: the caller writes the jar itself.
      */
-    fun write(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, ByteArray>>): Boolean {
+    fun writeData(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, Data>>): Boolean {
         val template = template(runtimeJar, templateDir) ?: return false
         val dir = directory(template) ?: return false
         val tmp = File(outputJar.parentFile, outputJar.name + ".tmp")
@@ -58,24 +96,25 @@ internal object AppJar {
                     val (time, date) = dosNow()
                     for ((name, data) in entries) {
                         val nameBytes = name.toByteArray(Charsets.UTF_8)
-                        val crc = CRC32().apply { update(data) }.value
-                        val packed = deflate(data)
-                        if (at + 30 + nameBytes.size + packed.size >= 0xFFFFFFFFL || data.size.toLong() >= 0xFFFFFFFFL) return false
+                        val crc = data.crc()
+                        val packedParts = deflateParts(data)
+                        val packedSize = packedParts.sumOf { it.size.toLong() }
+                        if (at + 30 + nameBytes.size + packedSize >= 0xFFFFFFFFL || data.size >= 0xFFFFFFFFL) return false
                         val local = ByteBuffer.allocate(30 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)
                         local.putInt(LOCAL).putShort(20).putShort(0x0800).putShort(8)
                             .putShort(time).putShort(date).putInt(crc.toInt())
-                            .putInt(packed.size).putInt(data.size).putShort(nameBytes.size.toShort()).putShort(0)
+                            .putInt(packedSize.toInt()).putInt(data.size.toInt()).putShort(nameBytes.size.toShort()).putShort(0)
                             .put(nameBytes)
                         writeFully(out, local.flip())
-                        writeFully(out, ByteBuffer.wrap(packed))
+                        for (part in packedParts) writeFully(out, ByteBuffer.wrap(part))
                         val rec = ByteBuffer.allocate(46 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)
                         rec.putInt(CENTRAL).putShort(20).putShort(20).putShort(0x0800).putShort(8)
                             .putShort(time).putShort(date).putInt(crc.toInt())
-                            .putInt(packed.size).putInt(data.size).putShort(nameBytes.size.toShort())
+                            .putInt(packedSize.toInt()).putInt(data.size.toInt()).putShort(nameBytes.size.toShort())
                             .putShort(0).putShort(0).putShort(0).putShort(0).putInt(0).putInt(at.toInt())
                             .put(nameBytes)
                         central.write(rec.array())
-                        at += 30 + nameBytes.size + packed.size
+                        at += 30 + nameBytes.size + packedSize
                     }
                     val cdOffset = at
                     copy(tin, dir.offset, dir.size, out)
@@ -153,24 +192,34 @@ internal object AppJar {
      * construction. The output depends only on [data], never on the thread count.
      */
     internal fun deflate(data: ByteArray): ByteArray {
-        val chunks = (data.size + CHUNK - 1) / CHUNK
-        if (chunks <= 1) return deflateChunk(data, 0, data.size, last = true)
-        val parts = java.util.stream.IntStream.range(0, chunks).parallel().mapToObj { i ->
-            val from = i * CHUNK
-            deflateChunk(data, from, minOf(data.size, from + CHUNK) - from, last = i == chunks - 1)
-        }.toList()
+        val parts = deflateParts(Data.of(data))
         val out = ByteArray(parts.sumOf { it.size })
         var at = 0
         for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
         return out
     }
 
-    private fun deflateChunk(data: ByteArray, from: Int, len: Int, last: Boolean): ByteArray {
+    /** [deflate] of [data] in slices, as the compressed parts in order (written one after another, never joined). */
+    internal fun deflateParts(data: Data): List<ByteArray> {
+        val chunks = ((data.size + CHUNK - 1) / CHUNK).toInt()
+        if (chunks <= 1) return listOf(deflateChunk(data.parts, last = true))
+        return java.util.stream.IntStream.range(0, chunks).parallel().mapToObj { i ->
+            val from = i.toLong() * CHUNK
+            deflateChunk(data.range(from, minOf(data.size, from + CHUNK) - from), last = i == chunks - 1)
+        }.toList()
+    }
+
+    private fun deflateChunk(input: List<Data.Part>, last: Boolean): ByteArray {
         val d = Deflater(Deflater.BEST_SPEED, true)
         try {
-            d.setInput(data, from, len)
-            val out = java.io.ByteArrayOutputStream(len / 4 + 64)
+            val out = java.io.ByteArrayOutputStream(input.sumOf { it.length } / 4 + 64)
             val buf = ByteArray(64 * 1024)
+            // Every slice but the chunk's last in as it comes; the last finishes or flushes the chunk.
+            for (k in 0 until input.size - 1) {
+                d.setInput(input[k].array, input[k].from, input[k].length)
+                while (!d.needsInput()) out.write(buf, 0, d.deflate(buf, 0, buf.size, Deflater.NO_FLUSH))
+            }
+            input.lastOrNull()?.let { d.setInput(it.array, it.from, it.length) }
             if (last) {
                 d.finish()
                 while (!d.finished()) out.write(buf, 0, d.deflate(buf))

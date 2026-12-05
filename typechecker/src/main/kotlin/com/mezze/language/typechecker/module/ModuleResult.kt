@@ -357,6 +357,11 @@ class TypedModuleResult(
      * kept apart so that reading one never decodes the other. Null: [body] has both.
      */
     parsed: Lazy<ParsedModule?>? = null,
+    /**
+     * Where its typed and parsed modules are read from — the store — when they are
+     * not held: what [forgetBody] lets them go to. Null for a result made in memory.
+     */
+    private val source: Pair<() -> Pair<TypedModule?, ParsedModule?>, () -> ParsedModule?>? = null,
 ) {
     private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
         if (kept != null) ofKept(kept.value) else given ?: default
@@ -461,6 +466,22 @@ class TypedModuleResult(
         // The parsed module goes too: the resolver lets go of the same tree ([ModuleResolver.release]),
         // and a reader of either reads it back from where it was kept.
         held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null, parsedApart = reloadParsed?.let { lazy(it) })
+    }
+
+    /**
+     * Let go of its typed and parsed modules if they were read from the store: they
+     * are read from it again when next asked for. Between the compiles of a `mez dev`
+     * session nothing of a program's bodies stays in the heap. What importing it
+     * reads ([typedShell]) is kept. Nothing for a result made in memory, or released.
+     */
+    fun forgetBody() {
+        val src = source ?: return
+        val h = held
+        if (h.released) return
+        val typedRead = h.body.isInitialized()
+        if (!typedRead && h.parsedApart?.isInitialized() != true) return
+        if (typedRead && shell == null) h.body.value.first?.let { shell = it.copy(imports = emptyList(), decls = emptyList()) }
+        held = Held(lazy(src.first), released = false, parsedApart = lazy(src.second))
     }
 
     /** Whether [releaseBody] has let the typed body go. */

@@ -247,6 +247,17 @@ class ModuleTypeChecker(
         /** Everything [world] can see, with its own entries shadowing the base. */
         @JvmStatic
         @JvmOverloads
+        /**
+         * Let go of every cached module's typed and parsed modules that were read from
+         * the store ([TypedModuleResult.forgetBody]): what a long-running session does
+         * after each compile, so that only what identifies the modules stays in the heap.
+         */
+        fun forgetBodies(world: World = World.DEFAULT) {
+            val c = caches(world)
+            val own = synchronized(c.modulesLock) { c.modules.values.toList() }
+            for (m in own) m.forgetBody()
+        }
+
         fun getAllCachedModules(world: World = World.DEFAULT): Map<String, TypedModuleResult> {
             val c = caches(world)
             val (base, lazies) = synchronized(sharedBaseLock) { sharedBase.toMap() to sharedLazy.toMap() }

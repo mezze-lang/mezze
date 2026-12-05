@@ -196,15 +196,40 @@ object FinalPrograms {
     // ── a build's session ───────────────────────────────────────────────────
 
     /** The closure a build packs: its functions' final IR, by hash, in packing order, and what the runtime registers. */
+    /** A run of a packed closure's bytes: [length] bytes of [array] from [from]. */
+    class Segment(val array: ByteArray, val from: Int, val length: Int)
+
     class Packed(
-        /** The closure as the CBOR list a runtime loads. */
-        val bytes: ByteArray,
+        /**
+         * The closure as the CBOR list a runtime loads, between its opening and
+         * closing bytes: the slices it is made of, in order, never joined ([writeTo]).
+         */
+        val segments: List<Segment>,
         val size: Int,
         val performerRecords: List<Array<String>>,
         /** The closure's functions, in the list's order, and each one's element size. */
         val order: List<Hash> = emptyList(),
         val sizes: IntArray = IntArray(0),
-    )
+    ) {
+        /** The list's length in bytes. */
+        val byteSize: Long get() = 2L + segments.sumOf { it.length.toLong() }
+
+        /** The list, written to [out] slice by slice. */
+        fun writeTo(out: java.io.OutputStream) {
+            out.write(0x9F)
+            for (s in segments) out.write(s.array, s.from, s.length)
+            out.write(0xFF)
+        }
+
+        /** The list as one array — for a reader that needs it whole (a check, a delta); packing never does. */
+        val bytes: ByteArray by lazy {
+            val out = ByteArray(byteSize.toInt())
+            out[0] = 0x9F.toByte(); out[out.size - 1] = 0xFF.toByte()
+            var at = 1
+            for (s in segments) { System.arraycopy(s.array, s.from, out, at, s.length); at += s.length }
+            out
+        }
+    }
 
     class Session internal constructor(
         private val store: MezzeStore,
@@ -221,6 +246,7 @@ object FinalPrograms {
             private set
 
         private var engine: Engine? = null
+        private var held: java.util.concurrent.atomic.AtomicReference<Engine?>? = null
         private var fullFinal: Map<Hash, FunctionIR>? = null
         private var rows: List<Row> = emptyList()
         private var facts: Facts? = null
@@ -239,7 +265,12 @@ object FinalPrograms {
                 if (why == null) {
                     engine = e; fullBecause = null; dirty = e.dirtyHashes()
                     rows = e.rows(); facts = e.facts()
-                    return LazyFunctionList(deduped.map { it.hash }, { i -> deduped[i].ir.name }) { i -> e.at(10, deduped[i].hash)!! }
+                    // Through [held], not the engine itself: [release] lets the engine (and every
+                    // function it read back) go, whoever still holds the list.
+                    val ref = java.util.concurrent.atomic.AtomicReference(e)
+                    held = ref
+                    fun live() = ref.get() ?: error("the program's final IR was let go after its compile (FinalPrograms.release)")
+                    return LazyFunctionList(deduped.map { it.hash }, { i -> live().fnAt(i).ir.name }) { i -> live().let { en -> en.at(10, en.fnAt(i).hash)!! } }
                 }
                 fullBecause = why
             } else fullBecause = reason
@@ -314,6 +345,7 @@ object FinalPrograms {
         fun release() {
             rows = emptyList(); facts = null; fullFinal = null; closureRows = null
             engine?.packedClosure = null
+            engine = null; held?.set(null); held = null
             if (last === this) last = null
         }
 
@@ -422,6 +454,9 @@ object FinalPrograms {
         private val oldPlans: Map<Hash, ParamScalarizer.Plan> = old.plans.entries.associate { (h, p) -> old.hashes[h] to p }
 
         fun dirtyHashes(): Set<Hash> = dirty
+
+        /** The [i]th function as lowered, in the order the program lists them. */
+        fun fnAt(i: Int): LoweredUnits.Fn = deduped[i]
 
         val userHashes: Set<Hash> get() = user.keys
 
@@ -675,23 +710,25 @@ object FinalPrograms {
             val encoded = own.keys.toList().parallelStream().map { h -> h to com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(canon[h] ?: own.getValue(h)) }
                 .toList().toMap()
             val sizes = IntArray(order.size) { k -> encoded[order[k]]?.size ?: ix.closureSizes[oldAt.getValue(order[k])] }
-            // The list, written once: kept elements copied straight out of their buckets.
-            val bytes = ByteArray(2 + sizes.sum())
-            bytes[0] = 0x9F.toByte(); bytes[bytes.size - 1] = 0xFF.toByte()
-            var at = 1
+            // The list never joined: each element is a slice of its bucket as read from the store, or
+            // its fresh encoding — and neighbours in one bucket are one slice. Written to the jar as is.
+            val arrays = arrayOfNulls<ByteArray>(order.size)
+            val starts = IntArray(order.size)
+            val segments = ArrayList<Segment>()
             for ((k, h) in order.withIndex()) {
                 val fresh = encoded[h]
-                if (fresh != null) System.arraycopy(fresh, 0, bytes, at, fresh.size)
-                else { val i = oldAt.getValue(h); System.arraycopy(oldPack[bucketOf(h)]!!, oldStart[i], bytes, at, sizes[k]) }
-                at += sizes[k]
+                val (arr, from) = if (fresh != null) fresh to 0 else { val i = oldAt.getValue(h); oldPack[bucketOf(h)]!! to oldStart[i] }
+                arrays[k] = arr; starts[k] = from
+                val last = segments.lastOrNull()
+                if (last != null && last.array === arr && last.from + last.length == from) segments[segments.size - 1] = Segment(arr, last.from, last.length + sizes[k])
+                else segments.add(Segment(arr, from, sizes[k]))
             }
-            val starts = IntArray(order.size).also { a -> var x = 1; for (k in order.indices) { a[k] = x; x += sizes[k] } }
             val newMembers = Array(BUCKETS) { ArrayList<Hash>() }
             for (h in order) newMembers[bucketOf(h)].add(h)
-            packedClosure = Closure(order, sizes, { k -> bytes.copyOfRange(starts[k], starts[k] + sizes[k]) }) { b ->
+            packedClosure = Closure(order, sizes, { k -> arrays[k]!!.copyOfRange(starts[k], starts[k] + sizes[k]) }) { b ->
                 ix.buckets[b].takeIf { it.isNotEmpty() && newMembers[b] == oldMembers[b] && newMembers[b].none { it in encoded } }
             }
-            return Packed(bytes, order.size, ownRecords + records, order, sizes)
+            return Packed(segments, order.size, ownRecords + records, order, sizes)
         }
     }
 }

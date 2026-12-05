@@ -93,28 +93,18 @@ object StorePopulator {
         stored: Set<Hash> = emptySet(),
     ): PopulateDelta {
         // Collect all hashes we might write so we can do one bulk existence check.
-        val candidateHashes = mutableSetOf<Hash>()
-        result.typedModule?.let { module ->
-            module.decls.filterIsInstance<TypedLetDecl>().mapTo(candidateHashes) { it.hash }
-            module.decls.filterIsInstance<TypedTypeDecl>().mapTo(candidateHashes) { it.hash }
-            module.abilityDecls.mapTo(candidateHashes) { it.hash }
-            module.abilityImpls.mapTo(candidateHashes) { it.hash }
-            module.effectDecls.mapTo(candidateHashes) { it.hash }
-            module.performerDecls.mapTo(candidateHashes) { it.hash }
-        }
-        // By hash: a build that reused final IR holds most functions only in the store.
+        val candidateHashes = T.phase(null, "pop-candidates") { candidatesOf(result, stored) }
         val loweredHashes = result.loweredFunctions.functionHashes()
-        loweredHashes.filterTo(candidateHashes) { it !in stored }
 
-        val existing = T.acc("blobs-exist") { store.blobsExist(candidateHashes) }
+        val existing = T.phase(null, "pop-blobs-exist") { store.blobsExist(candidateHashes) }
         val newHashes = candidateHashes - existing
 
         // The functions' IR, edges and code hashes are worked out on other threads while the
         // index below is written: only the writes are this thread's (the connection is one).
-        val functions = loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] }
-        val irWork = if (result.loweredFunctions.isNotEmpty()) T.acc("ir-start") { IrWork.start(store, functions) } else null
+        val functions = T.phase(null, "pop-functions") { loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] } }
+        val irWork = if (result.loweredFunctions.isNotEmpty()) T.phase(null, "pop-ir-start") { IrWork.start(store, functions) } else null
 
-        T.acc("transaction") { store.transaction {
+        T.phase(null, "pop-transaction") { store.transaction {
             // Register the module — always update (file may have new sourceHash).
             store.putModule(modulePath, filePath, sourceHash)
 
@@ -814,16 +804,43 @@ object StorePopulator {
             }
         }
         if (toHash.isEmpty()) return
-        val codes = com.mezze.language.typechecker.PhaseTiming.acc("codehash-compute") { com.mezze.language.store.CodeHash.of(toHash) { known[it] ?: store.getCodeHash(it) ?: stdlibCodeHashes[it] } }
+        val codes = com.mezze.language.typechecker.PhaseTiming.acc("codehash-compute") {
+            val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
+            com.mezze.language.store.CodeHash.of(toHash) { known[it] ?: store.getCodeHash(it) ?: stdlibCode(it) }
+        }
         com.mezze.language.typechecker.PhaseTiming.acc("codehash-put") {
             val owned = store.ownedBlobs(codes.keys)
             store.putCodeHashes(codes.filterKeys { it in owned })
         }
     }
 
-    /** The standard library's functions as code, from the lowering this compiler carries. Only on a miss. */
-    private val stdlibCodeHashes: Map<Hash, Hash> by lazy {
-        com.mezze.language.store.CodeHash.of(com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions.values)
+    /** The standard library's functions as code, from the lowering this compiler carries, each worked out once a run. */
+    private val stdlibCodes = java.util.concurrent.ConcurrentHashMap<Hash, Hash>()
+
+    /**
+     * The code hash of the standard library's function [h] (null for a name that is
+     * none of its functions): worked out over [h] and what it names, transitively —
+     * a set closed under naming hashes to what the whole library would, member for
+     * member — never the whole library. The project's store does not hold the
+     * library's code hashes, and hashing all of it was every build's largest
+     * allocation after its jar.
+     */
+    internal fun stdlibCode(h: Hash): Hash? {
+        stdlibCodes[h]?.let { return it }
+        val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
+        if (h !in stdlib) return null
+        synchronized(stdlibCodes) {
+            stdlibCodes[h]?.let { return it }
+            val closure = LinkedHashSet<Hash>()
+            var frontier: Collection<Hash> = listOf(h)
+            while (true) {
+                val added = frontier.filter { it in stdlib && !stdlibCodes.containsKey(it) && closure.add(it) }
+                if (added.isEmpty()) break
+                frontier = com.mezze.language.store.CodeHash.prepare(added.map { stdlib.getValue(it) }).external
+            }
+            stdlibCodes.putAll(com.mezze.language.store.CodeHash.of(closure.map { stdlib.getValue(it) }) { stdlibCodes[it] })
+            return stdlibCodes[h]
+        }
     }
 
     /**
@@ -850,7 +867,7 @@ object StorePopulator {
             val p = T.acc("codehash-prepare") { prepared.get() }
             if (p == null) { codes = java.util.concurrent.CompletableFuture.completedFuture(emptyMap()); return }
             val outside = T.acc("codehash-query") { store.codeHashesOf(p.external) }
-            codes = workers.submit<Map<Hash, Hash>> { p.finish { known[it] ?: outside[it] ?: stdlibCodeHashes[it] } }
+            codes = workers.submit<Map<Hash, Hash>> { p.finish { known[it] ?: outside[it] ?: stdlibCode(it) } }
         }
 
         /** The IR of every function not stored with IR yet, then the edges of each that has none. */
@@ -925,6 +942,21 @@ object StorePopulator {
                 return IrWork(store, functions, withIR, known, bytes, edges, prepared)
             }
         }
+    }
+
+    /** Every hash a populate might write, for one bulk existence check. */
+    private fun candidatesOf(result: TypeCheckResult, stored: Set<Hash>): MutableSet<Hash> {
+        val candidateHashes = mutableSetOf<Hash>()
+        result.typedModule?.let { module ->
+            module.decls.filterIsInstance<TypedLetDecl>().mapTo(candidateHashes) { it.hash }
+            module.decls.filterIsInstance<TypedTypeDecl>().mapTo(candidateHashes) { it.hash }
+            module.abilityDecls.mapTo(candidateHashes) { it.hash }
+            module.abilityImpls.mapTo(candidateHashes) { it.hash }
+            module.effectDecls.mapTo(candidateHashes) { it.hash }
+            module.performerDecls.mapTo(candidateHashes) { it.hash }
+        }
+        result.loweredFunctions.functionHashes().filterTo(candidateHashes) { it !in stored }
+        return candidateHashes
     }
 
     /** [fn]'s dependency edges: every hash its body calls or refers to. */
