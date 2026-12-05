@@ -545,13 +545,18 @@ class ModuleTypeChecker(
     private fun closureNow(path: String): List<String>? {
         val seen = HashSet<String>()
         val queue = ArrayDeque<String>()
-        fun imports(p: String): Collection<String>? =
-            ModuleResolver.peekFromCache(world, p)?.stampedAgainst?.filterValues { it != null }?.keys
-        queue.addAll(imports(path) ?: return null)
+        // What [p] was stamped against, onto the queue — read in place: a filtered copy of each module's map,
+        // made for every module of every closure, was most of what working closures out cost.
+        fun imports(p: String): Boolean {
+            val against = ModuleResolver.peekFromCache(world, p)?.stampedAgainst ?: return false
+            for ((dep, was) in against) if (was != null) queue.addLast(dep)
+            return true
+        }
+        if (!imports(path)) return null
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
             if (p == path || ModulePathConventions.isStdlib(p) || !seen.add(p)) continue
-            queue.addAll(imports(p) ?: return null)
+            if (!imports(p)) return null
         }
         return seen.sorted()
     }

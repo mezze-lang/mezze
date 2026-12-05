@@ -94,30 +94,49 @@ internal object DeclSymbols {
 }
 
 /** Unstable identities -> "module|symbol", over a module and its import closure: one map per module. */
-internal class Normalizer(private val parts: List<Map<String, String>>) {
+internal class Normalizer(private val parts: List<Part>) {
+    /**
+     * One module's names, with a filter of the identities it holds: over a module's whole import closure,
+     * asking every part's map for every identity named — most of them types, which no part holds — was a
+     * lookup per part per identity, quadratic in the project's depth (MEASURED: a sixth of the writer's time
+     * keeping a 1,601-module project). The filter answers "not here" for nearly all of them.
+     */
+    class Part internal constructor(internal val names: Map<String, String>) {
+        private val filter = LongArray(FILTER_WORDS).also { f -> for (hex in names.keys) { val b = bit(hex); f[b ushr 6] = f[b ushr 6] or (1L shl b) } }
+
+        internal fun lookup(hex: String, bit: Int): String? =
+            if (filter[bit ushr 6] and (1L shl bit) == 0L) null else names[hex]
+    }
+
     fun name(hex: String): String? {
-        for (p in parts) p[hex]?.let { return it }
+        val b = bit(hex)
+        for (p in parts) p.lookup(hex, b)?.let { return it }
         return null
     }
 
     fun norm(hex: String): String = name(hex) ?: hex
 
-    val isEmpty: Boolean get() = parts.all { it.isEmpty() }
+    val isEmpty: Boolean get() = parts.all { it.names.isEmpty() }
 
     companion object {
+        private const val FILTER_WORDS = 16
+
+        private fun bit(hex: String): Int = (hex.hashCode() * -0x61c88647 ushr 22) and (FILTER_WORDS * 64 - 1)
+
         /** Each module's part, by its table (the object): the same for every module that imports it. */
-        private val parts = java.util.IdentityHashMap<Map<String, Hash>, Pair<String, Map<String, String>>>()
+        private val parts = java.util.IdentityHashMap<Map<String, Hash>, Pair<String, Part>>()
 
         /** One module's part: its unstable declarations' identities, named. */
-        fun part(path: String, table: Map<String, Hash>): Map<String, String> {
+        fun part(path: String, table: Map<String, Hash>): Part {
             synchronized(parts) { parts[table]?.takeIf { it.first == path }?.let { return it.second } }
             val names = HashMap<String, String>()
             for ((sym, id) in table) if (DeclSymbols.unstable(sym)) names[id.hex] = "$path|$sym"
+            val part = Part(names)
             synchronized(parts) {
                 if (parts.size > 4096) parts.clear()
-                parts[table] = path to names
+                parts[table] = path to part
             }
-            return names
+            return part
         }
     }
 }

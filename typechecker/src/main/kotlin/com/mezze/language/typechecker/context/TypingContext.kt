@@ -335,16 +335,20 @@ data class TypingContext(
         )
     }
 
-    fun findAnonymousMethod(typeName: String, methodName: String): InherentMethodInfo? {
-        // Direct plain-name key (builtins / hashless), then fall back to a by-name
-        // scan — entries whose target type has a content hash are stored under a
-        // hash-qualified key (see extendWithAnonymousMethod), so the plain key
-        // misses them. The scan matches on the info's targetTypeName + methodName.
-        anonymousImplMethods["$typeName::$methodName"]?.let { return it }
-        anonymousImplMethods.values.firstOrNull {
-            it.targetTypeName == typeName && it.methodName == methodName
-        }?.let { return it }
-        return parent?.findAnonymousMethod(typeName, methodName)
+    /**
+     * Whether [typeName] has an inherent method [methodName] here or in a parent.
+     * Direct plain-name key (builtins / hashless), then the methods of that name —
+     * entries whose target type has a content hash are stored under a
+     * hash-qualified key (see extendWithAnonymousMethod), so the plain key misses
+     * them. Asked through [anonymousImplMethodsByName], not by scanning every
+     * method: that scan read every inherent method of every import, once per impl
+     * operation a module declares — MEASURED a tenth of a cold check of a project
+     * whose every module implements an ability.
+     */
+    fun hasAnonymousMethod(typeName: String, methodName: String): Boolean {
+        if (anonymousImplMethods["$typeName::$methodName"] != null) return true
+        if (anonymousImplMethodsByName[methodName]?.any { it.targetTypeName == typeName } == true) return true
+        return parent?.hasAnonymousMethod(typeName, methodName) ?: false
     }
 
     /** The method [methodName] of the impl [implHash] itself — an impl's OWN
