@@ -156,6 +156,9 @@ object CheckedModuleCache {
                 val store = cacheStore.value
                 PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
                 if (release && result.bodyReleased) result.releaseBody { readBackTyped(path) { store.getCheckedBody(path, key) } }
+                // Its stamp record was put before this (one putter, in order): the resolver's trees go now,
+                // read back from the record if anything asks.
+                if (release) ModuleResolver.releaseKept(com.mezze.language.typechecker.World.DEFAULT, path)
                 // Its own trace and encoding are what keeping it needed; importers read its interface.
                 if (release) cutoff.release {
                     cutoffsReloaded.incrementAndGet()
@@ -170,10 +173,11 @@ object CheckedModuleCache {
     }
 
     /** A released typed body read back, from [bytes] — its kept encoding. */
-    private fun readBackTyped(path: String, bytes: () -> ByteArray?): TypedModule? {
+    private fun readBackTyped(path: String, bytes: () -> ByteArray?): Pair<TypedModule?, ParsedModule?> {
         bodiesReloaded.incrementAndGet()
-        return PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }?.typed
+        val body = PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }
             ?: error("the checked body of $path is missing or unreadable; delete .mez/store")
+        return body.typed to body.parsed
     }
 
     /**

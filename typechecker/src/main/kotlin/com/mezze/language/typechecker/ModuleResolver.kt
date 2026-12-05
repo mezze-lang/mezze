@@ -143,6 +143,12 @@ data class Module(
      * macro, not a frontend's file. Otherwise only while its identity is unchanged.
      */
     val keyable: Boolean = false,
+    /**
+     * Set once the module is checked and kept in the store, and the resolver let its trees go
+     * ([ModuleResolver.release]): [deferred] then reads the stamped tree back from the store each time
+     * it is asked, and keeps nothing. Its [exports] and [dependencies] stay, as checked.
+     */
+    val released: ReleasedTree? = null,
 ) {
     val name: String get() = path.fullPath
 
@@ -158,6 +164,41 @@ class StampInfo internal constructor(internal val surface: ModuleIdentity.Surfac
 
 /** See [Module.deferred]. */
 class DeferredTree internal constructor(internal val tree: Lazy<ParsedModule>, internal val closure: Lazy<ClosureInfo>)
+
+/**
+ * A module's tree as the resolver holds it once let go ([ModuleResolver.release]): read back from the
+ * store by [tree] whenever asked — every caller decodes its own copy and drops it — with what an
+ * importer asks of it without the tree.
+ */
+class ReleasedTree internal constructor(
+    /** Reads the stamped tree back from the store. */
+    val tree: () -> ParsedModule,
+    /** Whether it re-exports anything (`pub use`). */
+    val reexports: Boolean,
+    /**
+     * What importing it reads of its declarations, without their bodies: its types, abilities,
+     * effects, performers and impls whole, and each `let` with its value left out (an importer
+     * reads a binding's name, visibility and metadata, never its body).
+     */
+    val index: ProgramIndex,
+) {
+    companion object {
+        /** [m]'s index without its `let` bodies, as [ReleasedTree.index] keeps it. */
+        internal fun slimIndex(m: ParsedModule): ProgramIndex = ProgramIndex.build(ParsedModule(m.path, m.decls.mapNotNull { d ->
+            when (d) {
+                is ParsedLetDecl -> d.copy(value = com.mezze.language.parsedast.ParsedIntLit(0, d.value.loc), leadingComments = emptyList(), trailingComment = null, docComment = null)
+                is ParsedUseDecl -> null
+                else -> d
+            }
+        }))
+    }
+}
+
+/** A [Lazy] that reads anew on every ask and keeps nothing: what a released module's [DeferredTree] holds. */
+private class Unkept<T>(private val read: () -> T) : Lazy<T> {
+    override val value: T get() = read()
+    override fun isInitialized(): Boolean = false
+}
 
 /**
  * What walking a module's imports for the ability impls they bring needs of it:
@@ -747,12 +788,48 @@ class ModuleResolver(
                 source = tree,
                 deferred = null,
             )
+            // A module let go after its check is read for this caller alone: holding its tree again is what letting it go undid.
+            if (raw.released != null) return full.copy(exports = raw.exports, dependencies = raw.dependencies)
             val c = caches(world)
             synchronized(c.lock) {
                 val now = c.modules[modulePath]
                 if (now === raw) c.modules[modulePath] = full else if (now != null && now.deferred == null) return now
             }
             return full
+        }
+
+        /**
+         * Let go of [modulePath]'s trees, source and index: it is checked, and what it was stamped as
+         * is in the store ([StampRecords]), from which [tree] reads it back if anything asks. Its
+         * exports and dependencies stay as they are. What imports it from now on is handed the module
+         * without a tree ([ModuleLoader]); a caller that wants the tree decodes its own copy.
+         * Not for a module in an import cycle, one that re-exports, or one with no stamp: those keep theirs.
+         */
+        /** [release] [modulePath], its tree read back from its stamp record if anything asks; nothing when it has none. */
+        internal fun releaseKept(world: World, modulePath: String) {
+            val rec = StampRecords.load(modulePath) ?: return
+            // Only the record this module was stamped as: one from before would read back another tree.
+            if (peekFromCache(world, modulePath)?.sourceHash?.hex != rec.sourceHash) return
+            val key = rec.treeKey
+            release(world, modulePath) { StampRecords.loadTree(modulePath, key) }
+        }
+
+        internal fun release(world: World, modulePath: String, tree: () -> ParsedModule) {
+            val c = caches(world)
+            synchronized(c.lock) {
+                val m = c.modules[modulePath] ?: return
+                if (m.released != null || m.deferred != null || m.stamp == null || m.groupSources.isNotEmpty()) return
+                val source = m.source ?: return
+                if (source.decls.any { it is com.mezze.language.parsedast.ParsedPubUseDecl }) return
+                val closure = ClosureInfo(m.index.abilityImplsByHash, m.dependencies.map { ModulePath.parse(it.modulePath) })
+                c.modules[modulePath] = m.copy(
+                    index = ProgramIndex.EMPTY, parsedModule = null, source = null,
+                    deferred = DeferredTree(Unkept(tree), lazyOf(closure)),
+                    released = ReleasedTree(tree, reexports = false, index = ReleasedTree.slimIndex(m.parsedModule ?: source)),
+                )
+                c.exportsDerivedFrom.remove(modulePath)
+            }
+            ResolverStats.released.add(modulePath)
         }
 
                 @JvmStatic
@@ -1136,7 +1213,7 @@ class ModuleResolver(
     }
 
     private fun resolveModuleInternal(modulePath: String, fromModule: String? = null): Module =
-            resolveUnread(modulePath, fromModule).let { if (it.deferred == null) it else getFromCache(world, modulePath) ?: it }
+            resolveUnread(modulePath, fromModule).let { if (it.deferred == null || it.released != null) it else getFromCache(world, modulePath) ?: it }
 
     /**
      * [modulePath], stamped or restored and current — without reading the tree of

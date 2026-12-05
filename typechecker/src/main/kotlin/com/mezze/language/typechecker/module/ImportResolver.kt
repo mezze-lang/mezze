@@ -201,7 +201,7 @@ class ImportResolver(
                 // Everything below is a function of the module as checked, its
                 // qualifier and the view of the sources: shared by its importers.
                 // (Not where it re-exports: that reads other modules' surfaces too.)
-                val shared = typedModule?.takeIf { module.index.pubUseDeclarations.isEmpty() }
+                val shared = typedModule?.takeIf { !module.reexports }
                 val sharedKey = com.mezze.language.typechecker.ModuleResolver.checkEpoch(loader.getResolver().world) to qualifierName
                 shared?.importedWhole?.get(sharedKey)?.let { return ProcessResult.Success(context = it, module = typedModule) }
 
@@ -1092,6 +1092,8 @@ class ImportResolver(
         visited: MutableSet<String>,
     ): Map<String, Pair<String, ExportedItem>> {
         if (!visited.add(module.modulePath)) return emptyMap()
+        // Known without the tree: a module that re-exports nothing (a released one's tree is not read).
+        if (!module.reexports) return emptyMap()
         val out = mutableMapOf<String, Pair<String, ExportedItem>>()
         for (pubUse in module.index.pubUseDeclarations) {
             val srcSegments = when (val p = pubUse.path) {

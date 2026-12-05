@@ -29,13 +29,30 @@ data class LoadedModule(
     val filePath: String,
     val exports: Map<String, ExportedItem>,
     val dependencies: List<ModulePath>,
-    val index: ProgramIndex = ProgramIndex.EMPTY,
+    private val givenIndex: ProgramIndex = ProgramIndex.EMPTY,
     val sourceHash: Hash? = null,
-    val parsedModule: ParsedModule? = null,
+    private val givenParsed: ParsedModule? = null,
     /** The resolver's fingerprint of this module's identities when it was loaded. */
     val identity: Hash? = null,
+    /**
+     * Set for a module checked already in this run whose tree the resolver let go ([ModuleResolver.release]):
+     * its tree and index are read back from the store if something asks for them — an importer asks
+     * only for its exports and its checked result, so normally nothing does.
+     */
+    private val released: com.mezze.language.typechecker.ReleasedTree? = null,
 ) {
     val modulePath: String get() = path.fullPath
+
+    /** Whether its tree was let go after its check ([released]). */
+    val isReleased: Boolean get() = released != null
+
+    private val readBack: ParsedModule? by lazy { released?.tree?.invoke() }
+
+    val parsedModule: ParsedModule? get() = if (released != null) readBack else givenParsed
+    val index: ProgramIndex get() = released?.index ?: givenIndex
+
+    /** Whether it re-exports (`pub use`) anything: known without its tree. */
+    val reexports: Boolean get() = released?.reexports ?: givenIndex.pubUseDeclarations.isNotEmpty()
 }
 
 data class ExportedItem(
@@ -398,7 +415,7 @@ class TypedModuleResult(
     internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
 
     val typedModule: TypedModule? get() = held.body.value.first
-    val parsedModule: ParsedModule? get() = held.let { if (it.released) it.parsed else it.body.value.second }
+    val parsedModule: ParsedModule? get() = held.body.value.second
 
     /**
      * [typedModule] as importing reads it — its ability declarations and impls, effects,
@@ -417,16 +434,19 @@ class TypedModuleResult(
      * new [reload] (kept somewhere cheaper to hold), whether or not it was read back meanwhile.
      * Called by one thread at a time for a module: the one keeping it.
      */
-    internal fun releaseBody(reload: () -> TypedModule?) {
+    internal fun releaseBody(reload: () -> Pair<TypedModule?, ParsedModule?>?) {
         val h = held
-        val parsed = if (h.released) h.parsed else {
+        if (!h.released) {
             if (!h.body.isInitialized()) return
-            val (typed, parsed) = h.body.value
+            val (typed, _) = h.body.value
             typed ?: return
             shell = typed.copy(imports = emptyList(), decls = emptyList())
-            parsed
+            // Worked out from the parsed module: kept, so letting it go never reads it back for them.
+            declarationHeaders; effectAndAbilityHeaders
         }
-        held = Held(lazy { reload() to parsed }, released = true, parsed = parsed)
+        // The parsed module goes too: the resolver lets go of the same tree ([ModuleResolver.release]),
+        // and a reader of either reads it back from where it was kept.
+        held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null)
     }
 
     /** Whether [releaseBody] has let the typed body go. */
