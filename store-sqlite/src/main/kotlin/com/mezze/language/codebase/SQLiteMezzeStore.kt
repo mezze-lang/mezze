@@ -87,6 +87,10 @@ class SQLiteMezzeStore private constructor(
         raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     companion object {
+        init {
+            SqliteNativeLibrary.prepare()
+        }
+
         /** What [writesPaused] lets build up in the WAL before it checkpoints. */
         private const val PAUSE_CHECKPOINT_BYTES = 8L shl 20
 
