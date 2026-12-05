@@ -81,11 +81,27 @@ object WireRunner {
      * still holds the previous closure (see [WireSession.runOnce]).
      */
     class CompileResult(
-        val closure: List<FunctionIR>,
+        /** The closure's functions in hash order, as [bytes] lists them. */
+        val order: List<Hash>,
+        /** The closure as the CBOR list a runtime loads: element by element, [sizes] long each; let go once shipped. */
+        bytes: ByteArray,
+        val sizes: IntArray,
         val metaBytes: ByteArray,
         val runDir: File,
     ) {
-        val hashes: Set<Hash> = closure.mapTo(HashSet(closure.size)) { it.hash }
+        val hashes: Set<Hash> = order.toHashSet()
+        var bytes: ByteArray = bytes
+            private set
+        /** Shipped: the closure lives in the child (and the store) now, not in this process. */
+        fun shipped() { digests; bytes = ByteArray(0) }
+        private val starts = IntArray(order.size).also { a -> var x = 1; for (i in order.indices) { a[i] = x; x += sizes[i] } }
+        fun element(i: Int): ByteArray = bytes.copyOfRange(starts[i], starts[i] + sizes[i])
+        /** Each element's SHA-256: what a reload compares with what the child holds. */
+        val digests: List<ByteArray> by lazy {
+            order.indices.toList().parallelStream().map { i ->
+                java.security.MessageDigest.getInstance("SHA-256").apply { update(bytes, starts[i], sizes[i]) }.digest()
+            }.toList()
+        }
     }
 
     /**
@@ -435,12 +451,13 @@ object WireRunner {
      * (hex) it holds that [closure] no longer has. [byHash] is [closure] by hash.
      */
     internal fun closureDelta(
-        closure: List<FunctionIR>,
-        byHash: Map<Hash, FunctionIR>,
-        held: Map<Hash, FunctionIR>,
-    ): Pair<List<FunctionIR>, List<String>> {
-        val changed = closure.filter { fn -> val h = held[fn.hash]; h == null || (h !== fn && h != fn) }
-        val drop = held.keys.filter { it !in byHash }.map { it.hex }
+        order: List<Hash>,
+        digests: List<ByteArray>,
+        held: Map<Hash, ByteArray>,
+    ): Pair<List<Int>, List<String>> {
+        val changed = order.indices.filter { i -> val h = held[order[i]]; h == null || !h.contentEquals(digests[i]) }
+        val present = order.toHashSet()
+        val drop = held.keys.filter { it !in present }.map { it.hex }
         return changed to drop
     }
 
@@ -613,6 +630,7 @@ object WireRunner {
         // WASM runtime never runs this path, so it never opens SQLite.
         com.mezze.language.typechecker.ModuleResolver.cacheStore = lazyOf(store)
         Runtime.getRuntime().addShutdownHook(Thread {
+            runCatching { com.mezze.language.typechecker.compiler.FinalPrograms.awaitKept() }
             com.mezze.language.typechecker.module.CheckedModuleCache.flush()
             try { store.close() } catch (_: Exception) {}
         })
@@ -651,6 +669,8 @@ object WireRunner {
         DepStoreLoader.load(currentDir)
 
         val typeChecker = TypeChecker(strictTopLevel = true)
+        com.mezze.language.typechecker.compiler.FinalPrograms.wanted = true
+        com.mezze.language.typechecker.compiler.FinalPrograms.last = null
         val rawResult = try {
             com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-check") { typeChecker.checkParsedModule(ast, currentDir.toPath(), enablePrelude = true) }
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
@@ -702,8 +722,26 @@ object WireRunner {
             )
         }
         val T = com.mezze.language.typechecker.PhaseTiming
+        var reachList: List<FunctionIR>? = null
+        val metaBytes = NativeBuildPath.packEmbeddedAppMeta(
+            appName = appName,
+            entryHash = entryHash.hex,
+            entryName = entryName,
+            performerRecords = result.performerRecords,
+        )
+        val runDir = com.mezze.language.store.ProjectLayout.runDir(currentDir).apply { mkdirs() }
+        // Final IR kept by the last compile of this app (dev's or build's): only what the
+        // edit reached is computed, and the rest is spliced in from the store, never decoded.
+        val finalSession = com.mezze.language.typechecker.compiler.FinalPrograms.last
+        val reused = finalSession?.packed(result.performerRecords) { _ -> emptyList<Array<String>>() to emptyList() }
+        if (timing && finalSession != null) System.err.println("[final] reused=${reused != null} computed=${finalSession.dirty?.size} full=${finalSession.fullBecause}")
+        if (reused != null) {
+            finalSession.keepLater()
+            return CompileResult(reused.order, reused.bytes, reused.sizes, metaBytes, runDir)
+        }
         val rawClosure: List<FunctionIR> = try {
             val reach = T.phase(null, "dev-closure") { NativeBuildPath.computeReachableClosure(result.loweredFunctions) }
+            reachList = reach
             T.phase(null, "dev-comptime") { ComptimeHost.reduce(reach, result.performerRecords, codebase) }
         } catch (e: com.mezze.language.comptime.ComptimeReduction.ComptimeFailure) {
             System.err.println(e.message)
@@ -719,14 +757,12 @@ object WireRunner {
         // In hash order, as the closure walk returns it: the order a delta LOAD's
         // receiver rebuilds, so a closure sent in parts is the closure sent whole.
         val closure = rawClosure.map { canonicalized[it.hash] ?: it }.sortedBy { it.hash.hex }
-        val metaBytes = NativeBuildPath.packEmbeddedAppMeta(
-            appName = appName,
-            entryHash = entryHash.hex,
-            entryName = entryName,
-            performerRecords = result.performerRecords,
-        )
-        val runDir = com.mezze.language.store.ProjectLayout.runDir(currentDir).apply { mkdirs() }
-        return CompileResult(closure, metaBytes, runDir)
+        val elements = T.phase(null, "dev-pack") { closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList() }
+        finalSession?.let { s ->
+            s.packedFully(closure, elements, hadComptime = rawClosure !== reachList)
+            s.keepLater()
+        }
+        return CompileResult(closure.map { it.hash }, com.mezze.language.store.StoreSerialization.joinFunctionIRList(elements), elements.map { it.size }.toIntArray(), metaBytes, runDir)
     }
 
 }
@@ -906,9 +942,9 @@ internal class WireSession private constructor(
      * LOAD's run id. A later LOAD ships only the functions that differ from it.
      * Null until a LOAD is confirmed; a fresh child holds nothing.
      */
-    @Volatile private var loadedClosure: Pair<Long, Map<Hash, FunctionIR>>? = null
-    /** The closure of the LOAD in flight, confirmed into [loadedClosure] by its LOADED. */
-    @Volatile private var pendingClosure: Map<Hash, FunctionIR>? = null
+    @Volatile private var loadedClosure: Pair<Long, Map<Hash, ByteArray>>? = null
+    /** The closure of the LOAD in flight (each function's digest), confirmed into [loadedClosure] by its LOADED. */
+    @Volatile private var pendingClosure: Map<Hash, ByteArray>? = null
 
     private class Shipment(val fnsFile: File, val metaFile: File, val deltaOf: Long?, val drop: List<String>)
 
@@ -920,21 +956,22 @@ internal class WireSession private constructor(
      * child's closure is always the one this compile produced.
      */
     private fun pack(compile: WireRunner.CompileResult): Shipment {
-        val closure = compile.closure
-        val byHash = closure.associateByTo(HashMap(closure.size)) { it.hash }
+        val order = compile.order
         val base = loadedClosure?.takeIf { WireProtocol.Capability.LOAD_DELTA in agreedCapabilities }
         loadedClosure = null
-        pendingClosure = byHash
+        // Digests, not IR: what the child holds is remembered as 32 bytes a function.
+        pendingClosure = HashMap<Hash, ByteArray>(order.size * 2).also { m -> for (i in order.indices) m[order[i]] = compile.digests[i] }
         val (fns, deltaOf, drop) = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-delta") {
-            if (base == null) Triple(closure, null, emptyList())
-            else WireRunner.closureDelta(closure, byHash, base.second).let { (changed, drop) -> Triple(changed, base.first, drop) }
+            if (base == null) Triple(null, null, emptyList())
+            else WireRunner.closureDelta(order, compile.digests, base.second).let { (changed, drop) -> Triple(changed, base.first, drop) }
         }
-        val fnBytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-pack") {
-            com.mezze.language.store.StoreSerialization.serializeFunctionIRList(fns)
+        val fnBytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-ship") {
+            if (fns == null) compile.bytes else com.mezze.language.store.StoreSerialization.joinFunctionIRList(fns.map { compile.element(it) })
         }
         val fnsFile = File(compile.runDir, "fns.cbor").apply { writeBytes(fnBytes) }
+        compile.shipped()
         val metaFile = File(compile.runDir, "meta.cbor").apply { writeBytes(compile.metaBytes) }
-        if (timing) System.err.println("[dev] shipped ${fns.size} of ${closure.size} functions (${fnBytes.size} bytes)${if (deltaOf != null) ", delta of run $deltaOf" else ""}")
+        if (timing) System.err.println("[dev] shipped ${fns?.size ?: order.size} of ${order.size} functions (${fnBytes.size} bytes)${if (deltaOf != null) ", delta of run $deltaOf" else ""}")
         return Shipment(fnsFile, metaFile, deltaOf, drop)
     }
 

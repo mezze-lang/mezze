@@ -73,8 +73,14 @@ object FinalPrograms {
     private fun packId(entry: String, bucket: Int) = Hash(sha("final-program-pack\u0000$entry\u0000$bucket"))
     private fun bucketOf(h: Hash): Int = Character.digit(h.hex[0], 16) * 16 + Character.digit(h.hex[1], 16)
 
+    @Volatile private var pendingKeep: Thread? = null
+
+    /** Wait for the last session's [Session.keepLater]: its index must be in the store before another is read. */
+    fun awaitKept() { pendingKeep?.join(); pendingKeep = null }
+
     /** The session for lowering [entry]: the index the last build of it kept, if any. */
     fun open(store: MezzeStore, entry: String): Session {
+        awaitKept()
         val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
         val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.decode(it) }.getOrNull() } }
         // The pack is large and needed only at packing: read beside lowering.
@@ -190,7 +196,15 @@ object FinalPrograms {
     // ── a build's session ───────────────────────────────────────────────────
 
     /** The closure a build packs: its functions' final IR, by hash, in packing order, and what the runtime registers. */
-    class Packed(val bytes: ByteArray, val size: Int, val performerRecords: List<Array<String>>)
+    class Packed(
+        /** The closure as the CBOR list a runtime loads. */
+        val bytes: ByteArray,
+        val size: Int,
+        val performerRecords: List<Array<String>>,
+        /** The closure's functions, in the list's order, and each one's element size. */
+        val order: List<Hash> = emptyList(),
+        val sizes: IntArray = IntArray(0),
+    )
 
     class Session internal constructor(
         private val store: MezzeStore,
@@ -282,6 +296,25 @@ object FinalPrograms {
                 val before = fullFinal?.get(fn.hash) ?: e?.let { if (fn.hash in it.userHashes) it.at(10, fn.hash) else null } ?: stdlib[fn.hash] ?: fn
                 fn.hash.takeIf { ChainCanonicalizer.isHof(before) }
             }.toSet()
+        }
+
+        private var keeping: Thread? = null
+
+        /** [keep] on a thread of its own; [awaitKept] waits for it (the next compile, the process's end). */
+        fun keepLater() {
+            keeping = Thread({ runCatching { keep() }; release() }, "final-keep").apply { isDaemon = false; start() }
+            pendingKeep = keeping
+        }
+
+        /**
+         * Let go of everything this session computed: between builds (a `mez dev`
+         * session's reloads) nothing of the program stays in the heap — the next
+         * compile reads what it needs from the store.
+         */
+        fun release() {
+            rows = emptyList(); facts = null; fullFinal = null; closureRows = null
+            engine?.packedClosure = null
+            if (last === this) last = null
         }
 
         /** Keep this build's index and pack for the next: after the jar is written, off its path. */
@@ -648,7 +681,7 @@ object FinalPrograms {
             packedClosure = Closure(order, sizes, { k -> bytes.copyOfRange(starts[k], starts[k] + sizes[k]) }) { b ->
                 ix.buckets[b].takeIf { it.isNotEmpty() && newMembers[b] == oldMembers[b] && newMembers[b].none { it in encoded } }
             }
-            return Packed(bytes, order.size, ownRecords + records)
+            return Packed(bytes, order.size, ownRecords + records, order, sizes)
         }
     }
 }

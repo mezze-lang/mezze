@@ -29,8 +29,13 @@ class ReloadDeltaTest {
         sourceFile = "app.mz", sourceSection = src,
     )
 
-    private fun delta(closure: List<FunctionIR>, held: List<FunctionIR>) =
-        WireRunner.closureDelta(closure, closure.associateBy { it.hash }, held.associateBy { it.hash })
+    /** What the child holds of a function: the digest of its encoding. */
+    private fun digest(fn: FunctionIR): ByteArray =
+        java.security.MessageDigest.getInstance("SHA-256").digest(com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(fn))
+
+    private fun delta(closure: List<FunctionIR>, held: List<FunctionIR>): Pair<List<FunctionIR>, List<String>> =
+        WireRunner.closureDelta(closure.map { it.hash }, closure.map { digest(it) }, held.associate { it.hash to digest(it) })
+            .let { (changed, drop) -> changed.map { closure[it] } to drop }
 
     @Test
     fun `an unchanged closure ships nothing`() {
