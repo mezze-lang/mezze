@@ -388,7 +388,7 @@ class CheckCommand {
                     File(file).absoluteFile.takeIf { it.startsWith(rootAbs) }?.let { CheckReplay.name(root, it) }
                 }
                 CheckReplay.record(records, root, appConfig.name, quiet, manifestText, read + appFile, output, began,
-                    project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead, last?.stats)
+                    project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead, last?.stats, scan?.listing)
             }
         }
         val typeChecker = TypeChecker(strictTopLevel = true)
@@ -405,7 +405,7 @@ class CheckCommand {
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
-                CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.output, began, now.encode(), was.sources, was.stats)
+                CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.output, began, now.encode(), was.sources, was.stats, scan?.listing)
             }
             return
         }

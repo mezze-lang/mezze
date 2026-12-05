@@ -160,7 +160,27 @@ data class Module(
 }
 
 /** See [Module.stamp]. */
-class StampInfo internal constructor(internal val surface: ModuleIdentity.Surface, val token: String)
+class StampInfo internal constructor(private val surfaceOf: Lazy<ModuleIdentity.Surface>, val token: String) {
+    internal constructor(surface: ModuleIdentity.Surface, token: String) : this(lazyOf(surface), token)
+
+    /** Read when first asked for: a module restored only to be walked past is never asked. */
+    internal val surface: ModuleIdentity.Surface get() = surfaceOf.value
+}
+
+/** A map read when first asked anything: what a record holds beside what restoring a module needs ([StampRecord]). */
+internal class LazyMap<K, V>(private val of: Lazy<Map<K, V>>) : Map<K, V> {
+    override val entries: Set<Map.Entry<K, V>> get() = of.value.entries
+    override val keys: Set<K> get() = of.value.keys
+    override val size: Int get() = of.value.size
+    override val values: Collection<V> get() = of.value.values
+    override fun containsKey(key: K): Boolean = of.value.containsKey(key)
+    override fun containsValue(value: V): Boolean = of.value.containsValue(value)
+    override fun get(key: K): V? = of.value[key]
+    override fun isEmpty(): Boolean = of.value.isEmpty()
+    override fun equals(other: Any?): Boolean = of.value == other
+    override fun hashCode(): Int = of.value.hashCode()
+    override fun toString(): String = of.value.toString()
+}
 
 /** See [Module.deferred]. */
 class DeferredTree internal constructor(internal val tree: Lazy<ParsedModule>, internal val closure: Lazy<ClosureInfo>)
@@ -1560,10 +1580,10 @@ class ModuleResolver(
                     identity = r.identity,
                     stampedAgainst = answered[m] ?: r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } },
                     groupSources = r.groupSources.mapValues { Hash(it.value) },
-                    stamp = StampInfo(r.surface, r.token),
+                    stamp = StampInfo(lazy { r.surface }, r.token),
                     deferred = DeferredTree(tree, closure),
-                    declTable = r.decls,
-                    keyable = r.groupSources.isEmpty() && r.lookups != null,
+                    declTable = LazyMap(lazy { r.decls }),
+                    keyable = r.groupSources.isEmpty() && r.hasLookups,
                 ))
                 memo[m] = true
                 c.settled.add(m)

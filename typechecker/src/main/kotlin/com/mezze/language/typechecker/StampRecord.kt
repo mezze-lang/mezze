@@ -24,7 +24,7 @@ import java.security.MessageDigest
  * is valid exactly when stamping the module now would read the same inputs; the
  * tree itself is kept apart and read only when something needs it.
  */
-internal class StampRecord(
+internal class StampRecord private constructor(
     /** The compiler that wrote it ([ModuleResolver.compilerTag]). */
     val compiler: String,
     val filePath: String,
@@ -37,7 +37,29 @@ internal class StampRecord(
     val dependencies: List<String>,
     /** The module's fingerprint. */
     val identity: Hash,
-    val surface: ModuleIdentity.Surface,
+    /**
+     * Its surface, `use` declarations, lookups and declarations: most of the record, read when first asked
+     * for. A module restored only to be walked past (its imports, its impls) never asks.
+     */
+    private val tail: Lazy<Tail>,
+    /** Whether it keeps its `use` declarations and [lookups]: see there. */
+    val hasLookups: Boolean,
+    /** [token] and [treeKey] as the record was written with them: each is a digest of the record, worked out once. */
+    private val stored: Pair<String, String>? = null,
+) {
+    constructor(
+        compiler: String, filePath: String, sourceHash: String, groupSources: Map<String, String>, against: Map<String, String?>,
+        dependencies: List<String>, identity: Hash, surface: ModuleIdentity.Surface,
+        uses: ByteArray? = null, lookups: Lookups? = null, decls: Map<String, Hash> = emptyMap(),
+    ) : this(
+        compiler, filePath, sourceHash, groupSources, against, dependencies, identity,
+        lazyOf(Tail(surface, uses.takeIf { lookups != null }, lookups.takeIf { uses != null }, decls)), uses != null && lookups != null,
+    )
+
+    private class Tail(val surface: ModuleIdentity.Surface, val uses: ByteArray?, val lookups: Lookups?, val decls: Map<String, Hash>)
+
+    val surface: ModuleIdentity.Surface get() = tail.value.surface
+
     /**
      * The module's `use` declarations alone, serialized, and every question its
      * stamping asked of what it imports, with the answer it got: a module whose
@@ -45,13 +67,12 @@ internal class StampRecord(
      * module stamped with others (an import cycle), which asks about their
      * declarations too — it is valid only when everything it was stamped against is unchanged.
      */
-    val uses: ByteArray? = null,
-    val lookups: Lookups? = null,
+    val uses: ByteArray? get() = tail.value.uses
+    val lookups: Lookups? get() = tail.value.lookups
+
     /** Its declarations by symbol, with their identities (see [Module.declTable]). */
-    val decls: Map<String, Hash> = emptyMap(),
-    /** [token] and [treeKey] as the record was written with them: each is a digest of the record, worked out once. */
-    private val stored: Pair<String, String>? = null,
-) {
+    val decls: Map<String, Hash> get() = tail.value.decls
+
     /** What a module that imports this one is stamped with, as one string. */
     val token: String by lazy { stored?.first ?: token(identity, surface) }
 
@@ -81,23 +102,25 @@ internal class StampRecord(
             d.writeInt(dependencies.size)
             for (m in dependencies) d.writeUTF(m)
             d.writeUTF(identity.hex)
+            d.writeUTF(token)
+            d.writeUTF(treeKey)
+            // The tail, read when asked for: everything after this is read only then.
             writeSurface(d, surface)
-            d.writeBoolean(uses != null && lookups != null)
-            if (uses != null && lookups != null) {
-                d.writeInt(uses.size); d.write(uses)
-                writeLookups(d, lookups)
+            d.writeBoolean(hasLookups)
+            if (hasLookups) {
+                val u = uses!!
+                d.writeInt(u.size); d.write(u)
+                writeLookups(d, lookups!!)
             }
             d.writeInt(decls.size)
             for ((sym, id) in decls) { d.writeUTF(sym); d.writeUTF(id.hex) }
-            d.writeUTF(token)
-            d.writeUTF(treeKey)
         }
         return out.toByteArray()
     }
 
     companion object {
         /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
-        const val FORMAT = 4
+        const val FORMAT = 5
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -108,7 +131,8 @@ internal class StampRecord(
 
         /** The record in [bytes] when written by this compiler with this hash scheme; null for any other. */
         fun decode(bytes: ByteArray, compiler: String): StampRecord? = try {
-            DataInputStream(ByteArrayInputStream(bytes)).use { d ->
+            val input = ByteArrayInputStream(bytes)
+            DataInputStream(input).use { d ->
                 if (d.readInt() != FORMAT || d.readInt() != HashScheme.VERSION) return null
                 if (d.readUTF() != compiler) return null
                 val filePath = d.readUTF()
@@ -119,19 +143,37 @@ internal class StampRecord(
                 }
                 val dependencies = List(d.readInt()) { d.readUTF() }
                 val identity = Hash(d.readUTF())
-                val surface = readSurface(d)
-                var uses: ByteArray? = null
-                var lookups: Lookups? = null
-                if (d.readBoolean()) {
-                    uses = ByteArray(d.readInt()).also { d.readFully(it) }
-                    lookups = readLookups(d)
-                }
-                val decls = LinkedHashMap<String, Hash>().also { m -> repeat(d.readInt()) { m[d.readUTF()] = Hash(d.readUTF()) } }
                 val stored = d.readUTF() to d.readUTF()
-                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, surface, uses, lookups, decls, stored)
+                val at = bytes.size - input.available()
+                val tail = lazy {
+                    // The record was read whole once already: a part that cannot be read now is a broken store.
+                    DataInputStream(ByteArrayInputStream(bytes, at, bytes.size - at)).use { t ->
+                        val surface = readSurface(t)
+                        var uses: ByteArray? = null
+                        var lookups: Lookups? = null
+                        if (t.readBoolean()) {
+                            uses = ByteArray(t.readInt()).also { t.readFully(it) }
+                            lookups = readLookups(t)
+                        }
+                        val decls = LinkedHashMap<String, Hash>().also { m -> repeat(t.readInt()) { m[t.readUTF()] = Hash(t.readUTF()) } }
+                        Tail(surface, uses, lookups, decls)
+                    }
+                }
+                // Whether it keeps its lookups: the first byte after the surface, found without reading the surface's names.
+                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, tail, hasLookupsAfterSurface(bytes, at), stored)
             }
         } catch (_: Exception) {
             null
+        }
+
+        /** The flag written after the surface that starts at [at]: whether lookups follow. Skips the surface without decoding it. */
+        private fun hasLookupsAfterSurface(bytes: ByteArray, at: Int): Boolean {
+            var p = at
+            fun int(): Int { val v = ((bytes[p].toInt() and 0xff) shl 24) or ((bytes[p + 1].toInt() and 0xff) shl 16) or ((bytes[p + 2].toInt() and 0xff) shl 8) or (bytes[p + 3].toInt() and 0xff); p += 4; return v }
+            fun utf() { val n = ((bytes[p].toInt() and 0xff) shl 8) or (bytes[p + 1].toInt() and 0xff); p += 2 + n }
+            repeat(2) { repeat(int()) { utf(); utf(); utf() } }
+            repeat(int()) { utf(); repeat(int()) { utf() } }
+            return bytes[p].toInt() != 0
         }
 
         private fun surfaceBytes(s: ModuleIdentity.Surface): ByteArray {

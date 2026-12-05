@@ -183,8 +183,17 @@ object EditCheck {
             if (named.any { !ModulePathConventions.isStdlib(it) && it !in node.imports && it !in node.absent && resolver.hasSource(it) }) return null
         }
 
-        // What stamping a module asks for is the record of every module it imports, transitively: read
-        // beside this thread, for each module about to be stamped, before the first asks.
+        // Every module the edit cannot reach — neither changed nor importing, transitively, one that did — is
+        // as the last check left it, and so is everything it imports: restored from its record, not verified again.
+        val upward = HashSet(changed)
+        val climb = ArrayDeque(changed)
+        while (climb.isNotEmpty()) for (i in importers[climb.removeFirst()].orEmpty()) if (upward.add(i)) climb.addLast(i)
+        val trusted = project.nodes.keys - upward
+        ModuleResolver.trustUnchanged(world, trusted, trusted.associateWith { project.nodes.getValue(it).deep })
+
+        // What stamping a module asks for is the record of every module it imports, and of theirs while they
+        // are verified — a trusted one is not, so the walk stops at it: read beside this thread, for each
+        // module about to be stamped, before the first asks.
         val ahead = HashSet<String>()
         fun recordsAhead(paths: Collection<String>) {
             val wanted = ArrayList<String>()
@@ -193,19 +202,11 @@ object EditCheck {
                 val p = walk.removeFirst()
                 if (!ahead.add(p)) continue
                 wanted += p
-                walk.addAll(project.nodes[p]?.imports.orEmpty())
+                if (p !in trusted) walk.addAll(project.nodes[p]?.imports.orEmpty())
             }
             resolver.recordsAhead(wanted)
         }
         recordsAhead(changed.flatMap { listOf(it) + importers[it].orEmpty() })
-
-        // Every module the edit cannot reach — neither changed nor importing, transitively, one that did — is
-        // as the last check left it, and so is everything it imports: restored from its record, not verified again.
-        val upward = HashSet(changed)
-        val climb = ArrayDeque(changed)
-        while (climb.isNotEmpty()) for (i in importers[climb.removeFirst()].orEmpty()) if (upward.add(i)) climb.addLast(i)
-        val trusted = project.nodes.keys - upward
-        ModuleResolver.trustUnchanged(world, trusted, trusted.associateWith { project.nodes.getValue(it).deep })
 
         // Stamped: each changed module, and upwards for as long as what importers are stamped with changes.
         val tokens = HashMap<String, String>()
