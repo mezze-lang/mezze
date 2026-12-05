@@ -1566,10 +1566,16 @@ class ModuleResolver(
         return if (lookups.hold(ModuleIdentity.scope(uses, loader, prelude, null))) seen else null
     }
 
-    /** What a module that imports [m] sees of it: what its record holds if its tree is unread, else its tree. */
+    /**
+     * What a module that imports [m] sees of it: the surface it was stamped with, whether it was
+     * stamped in this run or restored from its record — one answer, however the module is held now.
+     * Its tree is not it: a tree read back from the store is the module as the checker reads it (an
+     * impl of an imported ability no longer a performer), and a surface worked out from that one
+     * offered more than the record does — so every importer of a module whose tree had been read
+     * was found changed, and re-stamped, and so were theirs.
+     */
     private fun visibleOf(m: Module): ModuleIdentity.Visible? =
-        if (m.deferred != null) m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) }
-        else m.visible
+        m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) } ?: m.visible
 
     /** [path], current: known and unchanged, or stamped now. Null when it cannot be loaded. */
     private fun current(path: String, memo: MutableMap<String, Boolean>): Module? {

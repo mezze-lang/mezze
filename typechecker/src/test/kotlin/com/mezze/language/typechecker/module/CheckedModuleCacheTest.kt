@@ -93,7 +93,7 @@ class CheckedModuleCacheTest {
     /** The key lib is kept under: the source it was last checked from (its trace says against what). */
     private fun key(): String {
         val lib = ModuleResolver(project).resolveModule("lib")
-        return "v4:${lib.sourceHash!!.hex}"
+        return "v5:${lib.sourceHash!!.hex}"
     }
 
     private fun lib(): TypedModuleResult =
@@ -145,6 +145,25 @@ class CheckedModuleCacheTest {
             json.encodeToString(com.mezze.language.parsedast.ParsedModule.serializer(), kept.parsedModule!!))
         assertEquals(coldTyped, kept.typedModule)
         assertEquals(coldParsed, kept.parsedModule)
+    }
+
+    /**
+     * What `mez check` keeps is what a build reads: one typed module per module, under one key. A check
+     * once kept a module "not as a build checks it" (lowering wired each `from_json` call into the typed
+     * module it kept), so a build after a check took nothing a check kept and checked every module again.
+     */
+    @Test
+    fun `a build after a check reads what the check kept, and checks nothing again`() {
+        val checked = check()
+
+        // A build, in a new process: lowered, over the same store.
+        TypeChecker.clearCache()
+        ModuleResolver.clearCache()
+        Lowering.enabled = true
+        com.mezze.language.typechecker.ResolverStats.reset()
+        assertEquals(checked, check())
+        assertFalse("lib" in com.mezze.language.typechecker.ResolverStats.checked,
+            "lib is read back: ${com.mezze.language.typechecker.ResolverStats.checked.toList()}")
     }
 
     @Test
@@ -206,11 +225,14 @@ class CheckedModuleCacheTest {
     }
 
     @Test
-    fun `a module checked as a build checks it keeps its body, whatever the run's policy`() {
+    fun `a lowered program reads back the body of a module let go, as kept`() {
+        // A run that lowers lets bodies go by the same policy: what a check keeps is what lowering reads.
         CheckedModuleCache.releaseBodies = true
         Lowering.enabled = true
-        check()
-        assertFalse(lib().bodyReleased, "lowering reads the bodies of what it imports")
-        assertTrue(lib().bodyRead)
+        val types = check()
+        assertTrue(lib().bodyReleased, "lib was kept, so its typed body was let go")
+        // Lowered again from what is kept: lib's body is read back wherever it is asked for.
+        TypeChecker.clearCache()
+        assertEquals(types, check())
     }
 }

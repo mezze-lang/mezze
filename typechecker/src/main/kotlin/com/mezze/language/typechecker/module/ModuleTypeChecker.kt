@@ -430,7 +430,7 @@ class ModuleTypeChecker(
             if (same && !bodiless) return cached.takeIf { importsCheck(module) }
             // Checked in this process under other identities: taken while its trace holds.
             if (!same) cached.cutoff?.value?.let { cutoff ->
-                byInterface(module, cutoff, identityUnchanged = false, built = false, lowered = false) { null }?.let {
+                byInterface(module, cutoff, identityUnchanged = false, lowered = false) { null }?.let {
                     putInGlobalCache(world, module.modulePath, it)
                     return it
                 }
@@ -442,17 +442,15 @@ class ModuleTypeChecker(
         if (world == World.DEFAULT) CheckedModuleCache.read(module)?.let { stored ->
             val identityUnchanged = stored.identity == module.identity
             val result = if (stored.cutoff.trace == null) {
-                // Its trace cannot speak for it: taken while its identity is unchanged.
-                // Where the program is lowered, only a module checked as a build checks
-                // it is taken; where its IR is wanted — a macro's module, about to run —
-                // only one that carries it.
+                // Its trace cannot speak for it: taken while its identity is unchanged. What a
+                // check keeps is what a build reads — one typed module, whoever checked it —
+                // and where its IR is wanted (a macro's module, about to run) only one that carries it.
                 stored.takeIf { identityUnchanged }
-                    ?.takeIf { !com.mezze.language.typechecker.Lowering.builds() || it.built }
                     ?.takeIf { !com.mezze.language.typechecker.Lowering.isForced() || it.lowered }
                     ?.takeIf { importsCheck(module) }
                     ?.result()
             } else {
-                byInterface(module, stored.cutoff, identityUnchanged, stored.built, stored.lowered) { stored.result() }
+                byInterface(module, stored.cutoff, identityUnchanged, stored.lowered) { stored.result() }
             }
             result?.let {
                 putInGlobalCache(world, module.modulePath, it)
@@ -470,21 +468,20 @@ class ModuleTypeChecker(
      * is taken as it is. Null when it must be checked.
      *
      * Lowered code is keyed by identity: where the program is lowered, only a
-     * result whose identity is unchanged, that was checked as a build checks it
-     * ([built]) — and carries IR ([lowered]) where that is wanted — and needs no
-     * re-pointing is taken.
+     * result whose identity is unchanged — and that carries IR ([lowered]) where
+     * that is wanted — and needs no re-pointing is taken. Whether `check` or a
+     * build kept it does not matter: both keep the same typed module.
      */
     private fun byInterface(
         module: LoadedModule,
         cutoff: Cutoff,
         identityUnchanged: Boolean,
-        built: Boolean,
         lowered: Boolean,
         asKept: () -> TypedModuleResult?,
     ): TypedModuleResult? {
         val trace = cutoff.trace ?: return null
         val lowering = com.mezze.language.typechecker.Lowering.builds()
-        if (lowering && !(identityUnchanged && built)) return null
+        if (lowering && !identityUnchanged) return null
         if (com.mezze.language.typechecker.Lowering.isForced() && !lowered) return null
         if (!traceHolds(trace, module, importsChecked = false)) return null
         if (!importsCheck(module)) return null
@@ -851,7 +848,7 @@ class ModuleTypeChecker(
                     putInGlobalCache(world, module.modulePath, typedModule)
                     // Its imports checked, or it would not have.
                     if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
-                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule, built = com.mezze.language.typechecker.Lowering.builds())
+                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule)
 
                     moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
 
