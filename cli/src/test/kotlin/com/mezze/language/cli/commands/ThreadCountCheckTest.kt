@@ -27,7 +27,7 @@ class ThreadCountCheckTest {
     private fun cold(threads: Int, vararg args: String): Pair<Int, String> {
         project.resolve(".mez").toFile().deleteRecursively()
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check") + args)
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check") + args)
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also {
