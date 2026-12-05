@@ -777,6 +777,16 @@ class ModuleResolver(
         fun loadedFiles(world: World = World.DEFAULT): List<String> =
             snapshotUnread(world).filterKeys { !ModulePathConventions.isStdlib(it) }.values.map { it.filePath }
 
+        /**
+         * The file of every project module [world] has loaded, with the SHA-256 hex of the text it was
+         * loaded from (null where the module carries none). What `mez build` records to tell, next time,
+         * whether any source it compiled is different now.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun loadedSources(world: World = World.DEFAULT): List<Pair<String, String?>> =
+            snapshotUnread(world).filterKeys { !ModulePathConventions.isStdlib(it) }.values.map { it.filePath to it.sourceHash?.hex }
+
                 internal fun putInCache(world: World, modulePath: String, module: Module) {
             val c = caches(world)
             synchronized(c.lock) {

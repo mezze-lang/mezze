@@ -106,7 +106,12 @@ object BuildCache {
      *   - the LOWERING CONFIGURATION differs from the one it was written under
      *     (see [LOWERING_FLAGS]), or was never recorded
      */
-    fun tryLoad(store: SQLiteMezzeStore, appName: String, projectDir: File): Hit? {
+    internal fun tryLoad(store: SQLiteMezzeStore, appName: String, projectDir: File, inputs: BuildInputs.Unchanged?): Hit? {
+        // Every source the last compile read, and the rest of its inputs, as they
+        // were? (The `modules` check below sees only the entry and its DIRECT
+        // imports — see BuildInputs for the stale jar that let through.)
+        if (inputs == null) return null
+
         // App registered?
         if (store.getApp(appName) == null) return null
 
@@ -124,6 +129,9 @@ object BuildCache {
         // IRs all present + decodable?
         val hashes = store.getAppFunctionHashes(appName)
         if (hashes.isEmpty()) return null
+        val performerRecords = store.getAppPerformerRecords(appName)
+        // The IR this build's record names, not IR another command wrote since.
+        if (BuildInputs.irDigest(hashes.map { it.hex }, performerRecords) != inputs.irDigest) return null
         val functions = ArrayList<FunctionIR>(hashes.size)
         for (h in hashes) {
             val blob = store.getIR(h) ?: return null
@@ -147,7 +155,7 @@ object BuildCache {
 
         return Hit(
             functions = functions,
-            performerRecords = store.getAppPerformerRecords(appName),
+            performerRecords = performerRecords,
         )
     }
 
