@@ -669,12 +669,15 @@ object StorePopulator {
         // The names below are the module's names NOW; one deleted from the source
         // must stop resolving.
         store.clearNamesForModule(modulePath)
-        for (decl in module.decls.filterIsInstance<TypedLetDecl>()) {
-            if (decl.hash !in existing) {
-                val visibility = if (decl.isPublic) Visibility.PUBLIC else Visibility.PRIVATE
-                store.putBlob(decl.hash, BlobKind.FUNCTION, visibility,
-                    StoreSerialization.serializeTypedLetDecl(decl), null)
-            } else verifyHeld(store, decl.hash, "typed") { StoreSerialization.serializeTypedLetDecl(decl) }
+        val lets = module.decls.filterIsInstance<TypedLetDecl>()
+        // The new ones serialized (and compressed, by the store) on every core, written in order.
+        val fresh = lets.filter { it.hash !in existing }
+        store.putBlobs((if (fresh.size >= 64) fresh.parallelStream() else fresh.stream()).map { decl ->
+            com.mezze.language.store.BlobRow(decl.hash, BlobKind.FUNCTION, if (decl.isPublic) Visibility.PUBLIC else Visibility.PRIVATE,
+                StoreSerialization.serializeTypedLetDecl(decl), null)
+        }.toList())
+        for (decl in lets) {
+            if (decl.hash in existing) verifyHeld(store, decl.hash, "typed") { StoreSerialization.serializeTypedLetDecl(decl) }
             store.registerName(modulePath, decl.name, decl.hash)
         }
 
@@ -830,26 +833,20 @@ object StorePopulator {
             functions.filter { it.hash !in withIR }.distinctBy { it.hash }.parallelStream()
                 .map { it.hash to StoreSerialization.serializeFunctionIR(it) }.toList().toMap()
         }
+        val rows = ArrayList<com.mezze.language.store.BlobRow>()
         for (fn in functions) {
             if (fn.hash in withIR) {
                 verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
                 continue
             }
+            if (!written.add(fn.hash)) continue
             // Read current blob — it may have been written by scatterTypedModule
             // moments ago (typed set, ir=null), whose typed form is kept.
             val row = com.mezze.language.typechecker.PhaseTiming.acc("ir-getblob") { store.getBlob(fn.hash) }
-            com.mezze.language.typechecker.PhaseTiming.acc("ir-write") {
-                val irBytes = irBytesOf[fn.hash] ?: StoreSerialization.serializeFunctionIR(fn)
-                store.putBlob(
-                    fn.hash,
-                    row?.kind ?: BlobKind.FUNCTION,
-                    row?.visibility ?: Visibility.PRIVATE,
-                    row?.typed,
-                    irBytes
-                )
-                written.add(fn.hash)
-            }
+            val irBytes = irBytesOf[fn.hash] ?: StoreSerialization.serializeFunctionIR(fn)
+            rows.add(com.mezze.language.store.BlobRow(fn.hash, row?.kind ?: BlobKind.FUNCTION, row?.visibility ?: Visibility.PRIVATE, row?.typed, irBytes))
         }
+        com.mezze.language.typechecker.PhaseTiming.acc("ir-write") { store.putBlobs(rows) }
 
         // Edges, after every blob exists — `edges.from_hash` has a foreign key to
         // `blobs`, so this ordering is required.

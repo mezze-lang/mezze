@@ -1454,6 +1454,34 @@ class SQLiteMezzeStore private constructor(
         """.trimIndent())
     }
 
+    /**
+     * Compressed on every core, then written in order on the connection: a cold
+     * build's ~9,000 functions were ~20 MB deflated on the one writing thread.
+     */
+    override fun putBlobs(rows: List<BlobRow>) {
+        if (rows.size < 64) { for (r in rows) putBlob(r.hash, r.kind, r.visibility, r.typed, r.ir); return }
+        val packed = rows.parallelStream().map { StoredBytes.pack(it.typed) to StoredBytes.pack(it.ir) }.toList()
+        synchronized(this) {
+            for (i in rows.indices) {
+                val r = rows[i]
+                if (StoreVerification.enabled) getBlob(r.hash)?.let { held ->
+                    refuseDifferentContent(r.hash, "typed", held.typed, r.typed)
+                    refuseDifferentContent(r.hash, "lowered", held.ir, r.ir)
+                }
+                putBlobStmt.apply {
+                    setString(1, r.hash.hex)
+                    setString(2, r.kind.name)
+                    setString(3, r.visibility.name)
+                    setBytes(4, packed[i].first)
+                    setBytes(5, packed[i].second)
+                    executeUpdate()
+                }
+                l1Blobs[r.hash.hex] = r
+                if (r.ir != null) l1IR[r.hash.hex] = r.ir
+            }
+        }
+    }
+
     @Synchronized
     override fun putBlob(hash: Hash, kind: BlobKind, visibility: Visibility, typed: ByteArray?, ir: ByteArray?) {
         // Across every tier: the stdlib's or a dependency's declaration under
