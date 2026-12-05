@@ -51,7 +51,7 @@ import java.security.MessageDigest
  */
 internal object LoweredUnits {
     /** Bumped when what a unit holds, or what its key covers, changes. */
-    private const val SCHEME = "lowered-units-3"
+    private const val SCHEME = "lowered-units-4"
 
     /** The flags lowering reads ([LoweringFlags]). */
     val LOWERING_FLAGS get() = LoweringFlags.NAMES
@@ -120,9 +120,11 @@ internal object LoweredUnits {
         val digests: List<ByteArray>,
         val published: List<Hash>,
         val lookups: List<Pair<Hash, ByteArray>>,
-        private val bytes: ByteArray,
+        /** The functions' encodings, read from the store only when one is decoded. */
+        private val body: () -> ByteArray,
         private val starts: IntArray,
     ) {
+        private val bytes: ByteArray by lazy { body() }
         fun element(i: Int): ByteArray = bytes.copyOfRange(starts[i], starts[i + 1])
         fun decode(i: Int): FunctionIR = StoreSerialization.deserializeFunctionIRElement(element(i))
 
@@ -135,7 +137,11 @@ internal object LoweredUnits {
 
     internal fun sha(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
 
-    private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, fns: List<Fn>): ByteArray {
+    /** Where a unit's functions' encodings are kept: a row of their own, read only when one is decoded. */
+    private fun bodyId(unit: Hash): Hash = Hash("b" + unit.hex)
+
+    /** A unit's header (all a build reads of a unit it reuses unchanged) and its body (the encodings). */
+    private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, fns: List<Fn>): Pair<ByteArray, ByteArray> {
         val out = java.io.ByteArrayOutputStream()
         val data = java.io.DataOutputStream(out)
         data.writeInt(published.size)
@@ -144,11 +150,12 @@ internal object LoweredUnits {
         for ((h, d) in lookups) { data.writeUTF(h.hex); data.writeByte(d.size); data.write(d) }
         data.writeInt(fns.size)
         for (f in fns) { data.writeUTF(f.hash.hex); data.writeByte(f.digest.size); data.write(f.digest); data.writeInt(f.element.size) }
-        for (f in fns) data.write(f.element)
-        return out.toByteArray()
+        val body = java.io.ByteArrayOutputStream(fns.sumOf { it.element.size })
+        for (f in fns) body.write(f.element)
+        return out.toByteArray() to body.toByteArray()
     }
 
-    private fun decode(bytes: ByteArray): Kept {
+    private fun decode(bytes: ByteArray, body: () -> ByteArray): Kept {
         val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
         fun digest() = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
         val published = List(input.readInt()) { Hash(input.readUTF()) }
@@ -159,9 +166,8 @@ internal object LoweredUnits {
         val sizes = IntArray(n)
         for (i in 0 until n) { hashes.add(Hash(input.readUTF())); digests.add(digest()); sizes[i] = input.readInt() }
         val starts = IntArray(n + 1)
-        starts[0] = bytes.size - input.available()
         for (i in 0 until n) starts[i + 1] = starts[i] + sizes[i]
-        return Kept(hashes, digests, published, lookups, bytes, starts)
+        return Kept(hashes, digests, published, lookups, body, starts)
     }
 
     /** What one unit's lowering produced, before it is encoded: the IR it looked at, as it was. */
@@ -222,7 +228,12 @@ internal object LoweredUnits {
                 todo.map { (u, l) -> u to encode(l.published, l.lookups.map { (h, fn) -> h to fingerprint(fn) }, l.fns) }
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
-                store.transaction { for ((u, bytes) in encoded) keys.getValue(u).let { store.putLoweredUnit(it.id, it.key, bytes) } }
+                store.transaction {
+                    for ((u, parts) in encoded) keys.getValue(u).let {
+                        store.putLoweredUnit(it.id, it.key, parts.first)
+                        store.putLoweredUnit(bodyId(it.id), it.key, parts.second)
+                    }
+                }
                 store
             })
         }
@@ -251,7 +262,13 @@ internal object LoweredUnits {
         }
         val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-decode") {
             bytes.entries.parallelStream()
-                .map { (id, b) -> unitOf.getValue(id) to decode(b) }
+                .map { (id, b) ->
+                    val key = keys.getValue(unitOf.getValue(id)).key
+                    unitOf.getValue(id) to decode(b) {
+                        // Written with the header, in one transaction, under the same key.
+                        store.getLoweredUnit(bodyId(id), key) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
+                    }
+                }
                 .toList().toMap()
         }
         return Session(store, keys, cached)

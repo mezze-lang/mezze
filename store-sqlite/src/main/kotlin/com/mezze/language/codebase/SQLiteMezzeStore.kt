@@ -2688,6 +2688,26 @@ class SQLiteMezzeStore private constructor(
         for (h in hashes) if (seen.add(h)) deduped.add(h)
 
         try {
+            // A delta: an edit changes a few of thousands of rows, and rewriting them all
+            // was most of the write a rebuild makes after its jar. The rows that differ
+            // by position are deleted first, then written, so a hash moving between
+            // positions never meets itself under the UNIQUE constraint.
+            val old = conn.prepareStatement("SELECT hash FROM app_functions WHERE app_name = ? ORDER BY ord").use { stmt ->
+                stmt.setString(1, name)
+                stmt.executeQuery().use { rs -> ArrayList<String>().also { while (rs.next()) it.add(rs.getString(1)) } }
+            }
+            val differ = (0 until maxOf(old.size, deduped.size)).filter { i -> i >= old.size || i >= deduped.size || old[i] != deduped[i].hex }
+            if (old.isNotEmpty() && differ.size * 2 < deduped.size) {
+                conn.prepareStatement("DELETE FROM app_functions WHERE app_name = ? AND ord = ?").use { stmt ->
+                    for (i in differ) if (i < old.size) { stmt.setString(1, name); stmt.setInt(2, i); stmt.addBatch() }
+                    stmt.executeBatch()
+                }
+                conn.prepareStatement("INSERT INTO app_functions (app_name, hash, ord) VALUES (?, ?, ?)").use { stmt ->
+                    for (i in differ) if (i < deduped.size) { stmt.setString(1, name); stmt.setString(2, deduped[i].hex); stmt.setInt(3, i); stmt.addBatch() }
+                    stmt.executeBatch()
+                }
+                return
+            }
             conn.prepareStatement("DELETE FROM app_functions WHERE app_name = ?").use { stmt ->
                 stmt.setString(1, name)
                 stmt.executeUpdate()
