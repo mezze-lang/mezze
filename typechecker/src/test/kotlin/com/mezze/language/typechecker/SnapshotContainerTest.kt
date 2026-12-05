@@ -147,4 +147,22 @@ class SnapshotContainerTest {
         assertTrue(c.bytesOf("first").all { it == 1.toByte() })
         assertTrue(c.bytesOf("second").all { it == 2.toByte() } && c.bytesOf("second").size == 5000)
     }
+
+    @Test
+    fun `a file already in memory is read a section at a time, never copied whole`() {
+        val file = SnapshotContainer.assemble("s", linkedMapOf(
+            "first" to ByteArray(1000) { 1 }, "second" to ByteArray(5000) { 2 }, "big" to ByteArray(200_000) { 3 },
+        ))
+        var read = 0L
+        fun counting() = object : java.io.ByteArrayInputStream(file) {
+            override fun read(): Int = super.read().also { if (it >= 0) read++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) read += it }
+        }
+        val c = SnapshotContainer.openSeekable(counting()) { counting() }
+        assertEquals(setOf("first", "second", "big"), c.names)
+        assertTrue(c.bytesOf("second").let { b -> b.size == 5000 && b.all { it == 2.toByte() } })
+        assertTrue(c.bytesOf("first").let { b -> b.size == 1000 && b.all { it == 1.toByte() } })
+        c.awaitAll()
+        assertTrue(read < 20_000, "only the index and the sections asked for are read: $read of ${file.size} bytes")
+    }
 }

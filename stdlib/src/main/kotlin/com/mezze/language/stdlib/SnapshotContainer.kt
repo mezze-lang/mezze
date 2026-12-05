@@ -46,11 +46,16 @@ class SnapshotLayoutException(message: String) : RuntimeException(message)
  * read once.
  */
 class SnapshotContainer private constructor(
-    /** The whole file, allocated at its full size; [filled] bytes of it are in. */
+    /** The whole file, allocated at its full size; [filled] bytes of it are in. Empty where [reopen] reads each section. */
     private val bytes: ByteArray,
     private val dataStart: Int,
     val index: SnapshotIndex,
     filled: Int,
+    /**
+     * The file from its start, again, where reading part of it costs only that part ([openSeekable]): each
+     * section is then read when asked for, and the file is never held whole.
+     */
+    private val reopen: (() -> java.io.InputStream)? = null,
 ) {
     private val fillLock = Object()
     @Volatile private var filled: Int = filled
@@ -72,12 +77,23 @@ class SnapshotContainer private constructor(
     }
 
     /** Wait for the whole file — what a build that keeps everything it decodes does before it starts. */
-    fun awaitAll() = awaitFilled(bytes.size)
+    fun awaitAll() { if (reopen == null) awaitFilled(bytes.size) }
 
     /** The bytes of section [name]; throws when there is none, which is a writer/reader disagreement. */
     fun bytesOf(name: String): ByteArray {
         val s = index.sections[name] ?: throw SnapshotLayoutException("the snapshot has no section '$name'")
         val from = dataStart + s.offset.toInt()
+        reopen?.let { open ->
+            return open().use { stream ->
+                var skipped = 0L
+                while (skipped < from) {
+                    val n = stream.skip(from - skipped)
+                    if (n <= 0) throw SnapshotLayoutException("the snapshot is shorter than its index says")
+                    skipped += n
+                }
+                ByteArray(s.length).also { readFully(stream, it, 0) }
+            }
+        }
         awaitFilled(from + s.length)
         return bytes.copyOfRange(from, from + s.length)
     }
@@ -179,6 +195,32 @@ class SnapshotContainer private constructor(
             return c
         }
 
+        /**
+         * Read the front of the file from [stream] — magic and index — and nothing more: each section is read
+         * from [reopen] when asked for. For a file whose bytes are already in memory, as a native image's
+         * resources are: copying it whole put ~56 MB in the young generation of every run, which its first
+         * collection then copied again into the old one. MEASURED: the native `mez check`'s first pause was
+         * its longest, 125–200 ms.
+         */
+        @OptIn(ExperimentalSerializationApi::class)
+        fun openSeekable(stream: java.io.InputStream, reopen: () -> java.io.InputStream): SnapshotContainer = stream.use {
+            val head = ByteArray(12)
+            readFully(stream, head, 0)
+            if (!head.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
+                throw SnapshotLayoutException(
+                    "not a sectioned stdlib snapshot (an older single-document snapshot, or another file)"
+                )
+            }
+            val len = ((head[8].toInt() and 0xff) shl 24) or ((head[9].toInt() and 0xff) shl 16) or
+                ((head[10].toInt() and 0xff) shl 8) or (head[11].toInt() and 0xff)
+            if (len < 0 || len > (1 shl 28)) throw SnapshotLayoutException("the snapshot's index is cut off")
+            val indexBytes = ByteArray(len)
+            readFully(stream, indexBytes, 0)
+            val index = cbor.decodeFromByteArray(SnapshotIndex.serializer(), indexBytes)
+            if (index.format != FORMAT) throw SnapshotLayoutException("snapshot layout ${index.format}, this reader reads layout $FORMAT")
+            SnapshotContainer(ByteArray(0), 12 + len, index, 0, reopen)
+        }
+
         private fun readFully(stream: java.io.InputStream, into: ByteArray, from: Int) {
             var at = from
             while (at < into.size) {
@@ -247,8 +289,12 @@ object StdlibSnapshotFile {
         cached?.let { return it }
         synchronized(lock) {
             cached?.let { return it }
-            val stream = StdlibSnapshotFile::class.java.classLoader.getResourceAsStream(RESOURCE_PATH) ?: return null
-            val opened = SnapshotContainer.open(stream)
+            val loader = StdlibSnapshotFile::class.java.classLoader
+            val stream = loader.getResourceAsStream(RESOURCE_PATH) ?: return null
+            // A resource already in memory (a native image's) is read a section at a time, never copied whole.
+            val opened = if (stream is java.io.ByteArrayInputStream)
+                SnapshotContainer.openSeekable(stream) { loader.getResourceAsStream(RESOURCE_PATH) ?: throw SnapshotLayoutException("the snapshot is no longer there") }
+            else SnapshotContainer.open(stream)
             cached = opened
             return opened
         }
