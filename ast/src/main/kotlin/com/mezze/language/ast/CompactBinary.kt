@@ -47,13 +47,24 @@ object CompactBinary {
     private const val VERSION: Byte = 2
 
     fun <T> encode(serializer: SerializationStrategy<T>, value: T): ByteArray {
-        val out = Out(4096)
-        out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte(VERSION.toInt())
-        out.types = TypeSharing.writing.get()
-        out.positions = Positions.writing.get() != null
-        Writer(out).encodeSerializableValue(serializer, value)
-        return out.bytes()
+        // This thread's spare buffer when it is free (an encoding may encode another inside it): growing
+        // a fresh one from small, a copy per doubling, was a sixth of what keeping checked modules allocated.
+        val spare = SPARE.get()
+        if (spare != null) SPARE.set(null)
+        val out = Out(spare ?: ByteArray(4096))
+        try {
+            out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte(VERSION.toInt())
+            out.types = TypeSharing.writing.get()
+            out.positions = Positions.writing.get() != null
+            Writer(out).encodeSerializableValue(serializer, value)
+            return out.bytes()
+        } finally {
+            if (out.buf.size <= MAX_SPARE && SPARE.get() == null) SPARE.set(out.buf)
+        }
     }
+
+    private val SPARE = ThreadLocal<ByteArray?>()
+    private const val MAX_SPARE = 2 shl 20
 
     fun <T> decode(deserializer: DeserializationStrategy<T>, bytes: ByteArray): T {
         require(bytes.size >= 3 && bytes[0] == MAGIC_0 && bytes[1] == MAGIC_1) { "not a compact binary value (${bytes.size} bytes)" }
@@ -64,8 +75,7 @@ object CompactBinary {
         return value
     }
 
-    private class Out(size: Int) {
-        var buf = ByteArray(size)
+    private class Out(var buf: ByteArray) {
         var n = 0
         val strings = HashMap<String, Int>()
         var types: TypeSharing.Table? = null
@@ -102,6 +112,15 @@ object CompactBinary {
             if (known != null) { varint(known + 1); return }
             strings[s] = strings.size
             byte(0)
+            // An ASCII string is its own UTF-8: written in place, no array made for it.
+            val len = s.length
+            var ascii = true
+            for (i in 0 until len) if (s[i].code >= 0x80) { ascii = false; break }
+            if (ascii) {
+                varint(len); room(len)
+                for (i in 0 until len) buf[n++] = s[i].code.toByte()
+                return
+            }
             val b = s.toByteArray(Charsets.UTF_8)
             varint(b.size); room(b.size)
             System.arraycopy(b, 0, buf, n, b.size)

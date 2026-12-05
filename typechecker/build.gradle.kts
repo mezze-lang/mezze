@@ -29,6 +29,9 @@ tasks.test {
     useJUnitPlatform {
         excludeTags("benchmark")
     }
+    // The stress suites run in a JVM of their own (`stressTest`, below), right after.
+    filter { excludeTestsMatching("*StressScalingTest") }
+    finalizedBy("stressTest")
 
     testLogging {
         events("passed", "skipped", "failed")
@@ -79,4 +82,23 @@ tasks.register<Test>("bench") {
     }
     systemProperty("mezze.project.root", rootProject.projectDir.absolutePath)
     outputs.upToDateWhen { false }
+}
+// The worst-case shape suites (StressScalingTest, ProjectStressScalingTest): each size of each shape is checked
+// in full, up to a 100,000-element literal and a 10,000-declaration file. In a fork that has run hundreds of
+// other classes they outgrew its heap; here they have a JVM to themselves, every time `test` runs.
+val stressTest = tasks.register<Test>("stressTest") {
+    description = "Worst-case program shapes, measured at n..8n for linear growth."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    // Only these class files are handed to the forks (a filter alone would fork a JVM for every class scanned).
+    include("**/StressScalingTest.class", "**/ProjectStressScalingTest.class")
+    maxParallelForks = 1
+    // Each class in a JVM of its own: what one class's projects leave cached is no part of the next one's heap.
+    forkEvery = 1
+    maxHeapSize = "3g"
+    systemProperty("mezze.project.root", rootProject.projectDir.absolutePath)
+    systemProperty("mezze.invariants", "true")
+    systemProperty("junit.jupiter.execution.timeout.default", "600s")
 }

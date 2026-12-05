@@ -104,9 +104,68 @@ internal object CheckReplay {
         val project: String?,
     )
 
+    /** Where a record is kept: a key's text, or null for none. */
+    interface Records {
+        fun get(key: String): String?
+        fun set(key: String, text: String)
+    }
+
+    /** Records kept as the project store's metadata. */
+    class StoreRecords(private val store: MezzeStore) : Records {
+        override fun get(key: String): String? = store.getMetadata(key)
+        override fun set(key: String, text: String) = store.setMetadata(key, text)
+    }
+
+    /**
+     * Records kept as plain files beside the project store, one per key: a check whose inputs are what they
+     * were reads its record without opening the store (SQLite, its native library, its schema checks), which
+     * cost more than everything else a replay does. A record is written whole and moved into place.
+     */
+    class FileRecords(root: File) : Records {
+        private val dir = File(com.mezze.language.store.ProjectLayout.storeDir(root), "check-replay")
+
+        fun file(key: String): File = File(dir, sha256(key).take(24))
+
+        override fun get(key: String): String? = try {
+            file(key).takeIf { it.isFile }?.readText()
+        } catch (_: java.io.IOException) {
+            null
+        }
+
+        override fun set(key: String, text: String) {
+            val target = file(key)
+            if (text.isEmpty()) {
+                target.delete()
+                return
+            }
+            dir.mkdirs()
+            val tmp = File.createTempFile("record", ".tmp", dir)
+            try {
+                tmp.writeText(text)
+                Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+
+    /** When [app]'s record was last written, in epoch milliseconds; 0 for none. */
+    fun recordedAt(records: FileRecords, app: String, quiet: Boolean): Long = records.file(key(app, quiet)).lastModified()
+
     /** What a passing check printed, if nothing it read has changed since; null otherwise. */
     fun replay(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String): String? =
         last(store, root, app, quiet, manifest)?.takeIf { it.changed.isEmpty() }?.output
+
+    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll, scan: Scan? = null): Last? =
+        last(StoreRecords(store), root, app, quiet, manifest, full, scan)
+
+    fun record(
+        store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
+        since: Long, project: String? = null, sources: Map<String, com.mezze.language.typechecker.KnownSource>? = null,
+        stats: Map<String, Stat>? = null,
+    ) = record(StoreRecords(store), root, app, quiet, manifest, files, output, since, project, sources, stats)
+
+    fun forget(store: MezzeStore, app: String, quiet: Boolean) = forget(StoreRecords(store), app, quiet)
 
     /**
      * The last passing check, when the compiler, the manifest and the project's
@@ -114,8 +173,8 @@ internal object CheckReplay {
      * one recorded, and [Stat.settled] before that record was begun, is taken to
      * be unchanged without being read — unless [full].
      */
-    fun last(store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll, scan: Scan? = null): Last? {
-        val record = store.getMetadata(key(app, quiet)) ?: return null
+    fun last(records: Records, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll, scan: Scan? = null): Last? {
+        val record = records.get(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
         val projectAt = record.lastIndexOf("\n$PROJECT\n", split)
@@ -190,12 +249,12 @@ internal object CheckReplay {
      *  this check began looking at its files: a [Stat] vouches for a file next time
      *  only if it was settled by then. [project] is kept as it is, for [Last.project]. */
     fun record(
-        store: MezzeStore, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
+        records: Records, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
         since: Long, project: String? = null, sources: Map<String, com.mezze.language.typechecker.KnownSource>? = null,
         stats: Map<String, Stat>? = null,
     ) {
         // A file found other than it was known to be during this check: no record, and none left from before to vouch for it.
-        if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty()) return forget(store, app, quiet)
+        if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty()) return forget(records, app, quiet)
         val text = buildString {
             appendLine(FORMAT)
             appendLine(ProjectStore.binaryIdentity)
@@ -214,12 +273,12 @@ internal object CheckReplay {
             if (project != null) append(PROJECT).append('\n').append(project).append('\n')
             append(OUTPUT).append('\n').append(output)
         }
-        store.setMetadata(key(app, quiet), text)
+        records.set(key(app, quiet), text)
     }
 
     /** No record for this app: the next check runs. */
-    fun forget(store: MezzeStore, app: String, quiet: Boolean) {
-        if (store.getMetadata(key(app, quiet)) != null) store.setMetadata(key(app, quiet), "")
+    fun forget(records: Records, app: String, quiet: Boolean) {
+        if (records.get(key(app, quiet)) != null) records.set(key(app, quiet), "")
     }
 
     /**

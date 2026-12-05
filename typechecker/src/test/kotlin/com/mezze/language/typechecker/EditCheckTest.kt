@@ -228,6 +228,60 @@ class EditCheckTest {
         assertStandsAsCold(chainApp, was)
     }
 
+    /**
+     * A module re-stamped reads the declarations of what it imports, and reading one back from the store gave
+     * that import a second surface: its tree as the checker reads it, where an impl of an imported ability is no
+     * longer a performer, so offers its operations. Every other module importing it, asked whether its names
+     * still mean what they meant, was answered "no" by a name nothing changed — re-stamped, and so were its
+     * importers. MEASURED on a 401-module project: a one-body edit re-stamped (and re-parsed) 85 modules.
+     */
+    @Test
+    fun `an edit re-stamps what it changes, not what imports the same modules`() {
+        write("base", """
+            ability Describe for 'a where {
+              describe: { it: 'a } -> Str
+            }
+        """)
+        write("dep", """
+            use base::{ Describe }
+            pub type Dt = | Dt { n: Int } |
+            impl Describe for Dt where {
+              describe = { it } -> "dt"
+            }
+            pub let dv = { x: Int } -> x + 1
+        """)
+        write("mid", """
+            use base::{ Describe }
+            use dep
+            pub type Mt = | Mt { n: Int } |
+            impl Describe for Mt where {
+              describe = { it } -> "mt"
+            }
+            pub let edited = { a: Int } -> a + 1
+            pub let stable = { a: Int } -> dep::dv { x = a }
+        """)
+        write("top", """
+            use base::{ Describe }
+            use dep
+            use mid
+            pub let ys = { a: Int } -> mid::stable { a = a }
+            pub let show: { v: 'a } with Describe 'a -> Str = { v } -> "<$(v.describe {})>"
+        """)
+        val app = """
+            use top::{ ys }
+            let a = {} -> ys { a = 1 }
+        """
+        val kept = first(app)
+        val was = check(app).first
+
+        edit("mid", "a + 1", "a + 7")
+        val (now, _) = recheck(kept, "mid")
+        assertNotNull(now, "the program's result stands")
+        assertEquals(setOf("mid"), ResolverStats.stamped.toSet(), "`top` names nothing that moved")
+        assertEquals(kept.nodes.getValue("top").token, now!!.nodes.getValue("top").token)
+        assertStandsAsCold(app, was)
+    }
+
     @Test
     fun `a private value added checks its module alone`() {
         writeChain()

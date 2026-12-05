@@ -330,6 +330,12 @@ class InMemoryMezzeStore : MezzeStore {
         checked[modulePath] = Checked(key, interfaceBytes, body)
     }
 
+    /** The bytes kept of checked modules — interfaces and bodies — for measuring what keeping a project costs. */
+    fun checkedBytes(): Long = checked.values.sumOf { it.interfaceBytes.size.toLong() + it.body.size }
+
+    /** The bytes kept of checked modules' interfaces alone. */
+    fun checkedInterfaceBytes(): Long = checked.values.sumOf { it.interfaceBytes.size.toLong() }
+
     override fun getCheckedInterface(modulePath: String, key: String): ByteArray? =
         checked[modulePath]?.takeIf { it.key == key }?.interfaceBytes
 

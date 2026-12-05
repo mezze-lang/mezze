@@ -92,6 +92,10 @@ private fun detectProjectRoot(): File? {
 private const val MAIN_STACK_BYTES = 1L shl 30
 
 fun main(rawArgs: Array<String>) {
+    // A type too large to write out in memory is written out as it is printed (LargeTypes): whatever
+    // prints a diagnostic, the process's output writes the full type in place of its stand-in.
+    System.setOut(java.io.PrintStream(com.mezze.language.ast.LargeTypes.ExpandingStream(System.out), true, Charsets.UTF_8))
+    System.setErr(java.io.PrintStream(com.mezze.language.ast.LargeTypes.ExpandingStream(System.err), true, Charsets.UTF_8))
     var failure: Throwable? = null
     val thread = Thread(null, {
         try { runMain(rawArgs) } catch (t: Throwable) { failure = t }

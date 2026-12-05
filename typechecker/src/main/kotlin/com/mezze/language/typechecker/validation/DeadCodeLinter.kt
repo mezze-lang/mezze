@@ -87,7 +87,7 @@ object DeadCodeLinter {
             else -> {}
         }
 
-        for (child in expr.children()) walkExpr(child, findings)
+        expr.forEachChild { walkExpr(it, findings) }
     }
 
     private fun checkConstantCondition(expr: ParsedExpr, findings: MutableList<Finding>) {

@@ -172,11 +172,23 @@ object BuildTimeUnits {
         return TypedPerformOp(COMPTIME, "comptime", arg, unit.type, unit.loc)
     }
 
+    /**
+     * The local names around the expression being walked: one table, each binder adding its names on the way in and
+     * taking them off on the way out. (The names around a lambda copied, plus its own, for every lambda — and every
+     * block's copied whole — was the square of the nesting.)
+     */
+    private class Scope {
+        private val count = HashMap<String, Int>()
+        operator fun contains(n: String): Boolean = count.containsKey(n)
+        fun add(n: String) { count.merge(n, 1, Int::plus) }
+        fun remove(n: String) { count.compute(n) { _, c -> if (c == null || c <= 1) null else c - 1 } }
+    }
+
     private class Pass(val handlers: Handlers, val asking: Set<Hash>) {
 
-        fun top(body: TypedExpr): TypedExpr = walk(body, Ctx.EMPTY, emptySet()).expr
+        fun top(body: TypedExpr): TypedExpr = walk(body, Ctx.EMPTY, Scope()).expr
 
-        fun walk(e: TypedExpr, ctx: Ctx, scope: Set<String>): Out {
+        fun walk(e: TypedExpr, ctx: Ctx, scope: Scope): Out {
             // Already a build-time block: everything inside runs while compiling.
             if (e is TypedPerformOp && e.effectHash == COMPTIME && e.operationName == "comptime") {
                 return Out(e, emptyList(), freeNames(e, scope))
@@ -184,7 +196,7 @@ object BuildTimeUnits {
             val pending = mutableListOf<Answer>()
             val free = HashSet<String>()
             var changed = false
-            fun child(c: TypedExpr, cCtx: Ctx, cScope: Set<String>, bound: Set<String>): TypedExpr {
+            fun child(c: TypedExpr, cCtx: Ctx, cScope: Scope, bound: Set<String>): TypedExpr {
                 val out = walk(c, cCtx, cScope)
                 pending += out.pending
                 out.free.forEach { if (it !in bound) free += it }
@@ -196,7 +208,8 @@ object BuildTimeUnits {
                 is TypedVar -> { if (e.name in scope) free += e.name; e }
                 is TypedLambda -> {
                     val params = e.params.mapTo(HashSet()) { it.name }
-                    val body = child(e.body, ctx, scope + params, params)
+                    for (n in params) scope.add(n)
+                    val body = try { child(e.body, ctx, scope, params) } finally { for (n in params) scope.remove(n) }
                     if (body === e.body) e else e.copy(body = body)
                 }
                 is TypedBlock -> walkBlock(e, ctx, scope, ::child)
@@ -204,12 +217,14 @@ object BuildTimeUnits {
                     val scrutinee = child(e.scrutinee, ctx, scope, emptySet())
                     val cases = e.cases.map { c ->
                         val names = c.bindings.mapTo(HashSet()) { it.name } + c.ifLetBindings.flatMap { it.bindingNames }
-                        val inner = scope + names
-                        c.copy(
-                            guard = c.guard?.let { child(it, ctx, inner, names) },
-                            body = child(c.body, ctx, inner, names),
-                            ifLetBindings = c.ifLetBindings.map { b -> b.copy(expr = child(b.expr, ctx, inner, names)) },
-                        )
+                        for (n in names) scope.add(n)
+                        try {
+                            c.copy(
+                                guard = c.guard?.let { child(it, ctx, scope, names) },
+                                body = child(c.body, ctx, scope, names),
+                                ifLetBindings = c.ifLetBindings.map { b -> b.copy(expr = child(b.expr, ctx, scope, names)) },
+                            )
+                        } finally { for (n in names) scope.remove(n) }
                     }
                     e.copy(scrutinee = scrutinee, cases = cases)
                 }
@@ -237,21 +252,23 @@ object BuildTimeUnits {
         }
 
         private fun walkBlock(
-            e: TypedBlock, ctx: Ctx, scope: Set<String>,
-            child: (TypedExpr, Ctx, Set<String>, Set<String>) -> TypedExpr,
+            e: TypedBlock, ctx: Ctx, scope: Scope,
+            child: (TypedExpr, Ctx, Scope, Set<String>) -> TypedExpr,
         ): TypedExpr {
             // One growing set for the block: each statement is walked to its end before the
             // next name is added, so nothing walked sees a name bound after it. A copy per
             // statement made a long block quadratic.
             val seen = HashSet<String>()
-            val inner = HashSet(scope)
+            val inner = scope
+            val added = ArrayList<String>()
+            try {
             val statements = e.statements.map { st ->
                 when (st) {
                     is TypedStatement.Let -> {
-                        if (st.isRecursive) { seen += st.name; inner += st.name }
+                        if (st.isRecursive) { seen += st.name; inner.add(st.name); added += st.name }
                         val value = child(st.value, ctx, inner, seen)
                         seen += st.name
-                        inner += st.name
+                        inner.add(st.name); added += st.name
                         st.copy(value = value)
                     }
                     is TypedStatement.Expr -> st.copy(expr = child(st.expr, ctx, inner, seen))
@@ -259,6 +276,7 @@ object BuildTimeUnits {
             }
             val result = child(e.result, ctx, inner, seen)
             return e.copy(statements = statements, result = result)
+            } finally { for (n in added) scope.remove(n) }
         }
 
         /** The answers inside `perform [p] in …`. */
@@ -331,7 +349,7 @@ object BuildTimeUnits {
             if (e is TypedBuildTime) unmark(e.expr) else e.mapChildren(::unmark)
 
         /** The names from [scope] that [e] reads, without marking anything. */
-        private fun freeNames(e: TypedExpr, scope: Set<String>): Set<String> {
+        private fun freeNames(e: TypedExpr, scope: Scope): Set<String> {
             val out = HashSet<String>()
             fun go(x: TypedExpr, bound: Set<String>) {
                 when (x) {

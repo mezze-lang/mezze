@@ -90,7 +90,7 @@ internal class WithConstraintArityValidator(
         /** A `with` clause can also sit on a LAMBDA rather than an annotation. */
         fun checkExpr(expr: ParsedExpr) {
             if (expr is ParsedLambda) check(expr.abilityConstraints)
-            expr.children().forEach { checkExpr(it) }
+            expr.forEachChild { checkExpr(it) }
         }
 
         for (decl in module.decls) {

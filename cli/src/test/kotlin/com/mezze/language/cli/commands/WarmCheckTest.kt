@@ -31,7 +31,7 @@ class WarmCheckTest {
 
     private fun mez(threads: Int, vararg args: String): Pair<Int, String> {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also {

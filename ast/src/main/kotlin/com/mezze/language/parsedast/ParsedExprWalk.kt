@@ -64,6 +64,57 @@ fun ParsedExpr.children(): List<ParsedExpr> = when (this) {
 }
 
 /**
+ * [children], each handed to [f] in the same order, with no list built: the
+ * checker's walks visit every node of every module, and a list per node was a
+ * twentieth of what checking a project allocated.
+ */
+inline fun ParsedExpr.forEachChild(f: (ParsedExpr) -> Unit) {
+    when (this) {
+        is ParsedIntLit, is ParsedNatLit, is ParsedFloatLit, is ParsedFracLit,
+        is ParsedCharLit, is ParsedIdentifier,
+        is ParsedPipePlaceholder -> {}
+        is ParsedStringLit -> for (part in parts) if (part is ParsedStringPart.Interpolation) f(part.expr)
+        is ParsedParens -> f(expr)
+        is ParsedSeqLit -> for (el in elements) when (el) {
+            is ParsedSeqElement.Regular -> f(el.expr)
+            is ParsedSeqElement.Spread -> f(el.expr)
+        }
+        is ParsedRecordLit -> for (entry in entries) when (entry) {
+            is ParsedRecordEntry.Field -> entry.value?.let(f)
+            is ParsedRecordEntry.Spread -> f(entry.expr)
+        }
+        is ParsedMemberAccess -> f(receiver)
+        is ParsedVariantConstruct -> value?.let(f)
+        is ParsedNewtypeConstruct -> f(value)
+        is ParsedLambda -> f(body)
+        is ParsedFunctionCall -> { f(function); f(arguments) }
+        is ParsedBinaryOp -> { f(left); f(right) }
+        is ParsedPipe -> { f(left); f(right) }
+        is ParsedIf -> { f(condition); f(thenBranch); f(elseBranch) }
+        is ParsedMatch -> {
+            f(scrutinee)
+            for (case in cases) {
+                case.guard?.let(f)
+                for (g in case.altGuards) if (g != null) f(g)
+                f(case.body)
+                for (b in case.ifLetBindings) f(b.expr)
+            }
+        }
+        is ParsedDo -> {
+            for (stmt in statements) when (stmt) {
+                is ParsedStatement.Let -> stmt.value?.let(f)
+                is ParsedStatement.Expr -> f(stmt.expr)
+            }
+            f(result)
+        }
+        is ParsedPerform -> { for (h in handlers) h.params?.let(f); f(body) }
+        is ParsedEffectCall -> f(arguments)
+        is ParsedQuote -> f(value)
+        is ParsedMacroCall -> (expansion as? ParsedCode.Expr)?.expr?.let(f)
+    }
+}
+
+/**
  * The sub-expressions as WRITTEN, which differ from [children] in two places: a
  * quote's are the code it quotes, not the code that builds it, and a macro call
  * has none, because its input is text. What the occurrence index and

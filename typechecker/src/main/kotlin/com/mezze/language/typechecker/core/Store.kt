@@ -791,7 +791,7 @@ class Store(private val registry: DeclarationRegistry) {
      * own, and an inferred join (`if c then Pink else calc {}`) adds to it. A pattern still only reads it.
      */
     fun produced(t: MezzeType): MezzeType = when (t) {
-        is FunctionType -> { val r = producedGroup(t.returnType); if (r === t.returnType) t else t.copy(returnType = r) }
+        is FunctionType -> { val r = producedGroup(t.returnType, com.mezze.language.ast.SharedWalk()); if (r === t.returnType) t else t.copy(returnType = r) }
         else -> t
     }
 
@@ -804,7 +804,19 @@ class Store(private val registry: DeclarationRegistry) {
     /** The rows [produced] gave another module's groups, and each use's copy of them. */
     private val projected = HashSet<Int>()
 
-    private fun producedGroup(t: MezzeType): MezzeType = when (t) {
+    /**
+     * [producedGroupOnce], remembering the parts it gave back unchanged: an imported type built as a graph holds
+     * a part at many places, and a part with no group to project is the same wherever it is (one that has one
+     * is projected again at each place — each its own row).
+     */
+    private fun producedGroup(t: MezzeType, walk: com.mezze.language.ast.SharedWalk<Unit>): MezzeType {
+        if (walk.get(t) != null) return t
+        val out = producedGroupOnce(t, walk)
+        if (out === t) walk.put(t, Unit)
+        return out
+    }
+
+    private fun producedGroupOnce(t: MezzeType, walk: com.mezze.language.ast.SharedWalk<Unit>): MezzeType = when (t) {
         is VariantType -> {
             // A declared group this module does not name is its constructors alone here (rule 4).
             val unnamed = t.identity != TypeIdentity.Anonymous && !namedHere(t.identity)
@@ -813,9 +825,9 @@ class Store(private val registry: DeclarationRegistry) {
             else t
         }
         is FunctionType -> produced(t)
-        is TypeApplication -> if (t.identity is TypeIdentity.Declared && !namedHere(t.identity)) (expand(t) as? VariantType)?.let(::producedGroup) ?: t else t
+        is TypeApplication -> if (t.identity is TypeIdentity.Declared && !namedHere(t.identity)) (expand(t) as? VariantType)?.let { producedGroup(it, walk) } ?: t else t
         is RecordType -> {
-            val fields = t.fields.mapValues { producedGroup(it.value) }
+            val fields = t.fields.mapValues { producedGroup(it.value, walk) }
             if (fields.entries.all { (k, v) -> v === t.fields[k] }) t else RecordType(fields, t.rowVar, t.identity, t.typeArgs)
         }
         else -> t

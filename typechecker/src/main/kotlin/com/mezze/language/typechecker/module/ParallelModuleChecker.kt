@@ -75,7 +75,8 @@ object ParallelModuleChecker {
             // to do, and reading them one after another grew with the entry's imports.
             entryImports.map { path ->
                 com.mezze.language.typechecker.ModuleParsePool.executor.submit {
-                    try { ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
+                    // (Not one whose trees live in the store: the entry's pass reads none of its tree.)
+                    try { if (ModuleResolver.peekFromCache(world, path)?.released == null) ModuleResolver.getFromCache(world, path) } catch (_: Exception) { /* the entry's pass meets it, and says */ }
                 }
             }
         }

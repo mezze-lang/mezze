@@ -51,7 +51,8 @@ class CheckCommand {
     private fun printed(block: () -> Unit): String {
         val original = System.out
         val buffer = java.io.ByteArrayOutputStream()
-        System.setOut(java.io.PrintStream(buffer, true, Charsets.UTF_8))
+        // Kept to be said again by a later run: any large type in it is written out here, as it is printed.
+        System.setOut(java.io.PrintStream(com.mezze.language.ast.LargeTypes.ExpandingStream(buffer), true, Charsets.UTF_8))
         try {
             block()
         } finally {
@@ -272,10 +273,12 @@ class CheckCommand {
                 .also { it.isDaemon = true; it.start() }
         }
         val hadStore = com.mezze.language.store.ProjectLayout.storeDir(root).exists()
-        if (hadStore) openStoreAhead()
         // A check with no store to replay reads the precompiled stdlib (see `preload` below): start
-        // reading it now, beside reading the manifest, rather than once that is read.
-        else com.mezze.language.typechecker.StdlibSnapshotPreload.start()
+        // reading it now, beside reading the manifest, rather than once that is read. (A project that
+        // has one opens it only once the replay below, which does not need it, has not answered.)
+        if (!hadStore) com.mezze.language.typechecker.StdlibSnapshotPreload.start()
+        // Where the last passing check is recorded: beside the store, read without opening it.
+        val records = CheckReplay.FileRecords(root)
         val mezzeToml = File(root, "Mezze.toml")
         if (!mezzeToml.exists()) {
             bail("No Mezze.toml in ${currentDir.absolutePath} or any parent. " +
@@ -322,8 +325,8 @@ class CheckCommand {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
                 com.mezze.language.typechecker.module.CheckedModuleCache.flush()
                 // A source that was not what its record said, whatever the check made of it: the next check reads every file.
-                if (cacheStore.isInitialized() && com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty())
-                    CheckReplay.forget(cacheStore.value, appConfig.name, quiet)
+                if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty())
+                    CheckReplay.forget(records, appConfig.name, quiet)
                 if (cacheStore.isInitialized()) com.mezze.language.typechecker.PhaseTiming.phase("app", "store-close") { cacheStore.value.close() }
             }
             if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.module.CheckedModuleCache.let {
@@ -353,12 +356,14 @@ class CheckCommand {
         // The project's files are looked at once, while the store opens: for this guess, and for the replay.
         val scan = if (jsonMode || storeWritten == 0L) null else CheckReplay.scan(root)
         if (scan == null || scan.touchedSince(storeWritten)) preload()
+        // A source written since the last record: no replay, and the check (or the edit check) reads the store.
+        if (hadStore && (scan == null || scan.touchedSince(CheckReplay.recordedAt(records, appConfig.name, quiet)))) openStoreAhead()
         // A store this run is only now creating holds no earlier check: asking it waits for it to open.
         com.mezze.language.typechecker.ModuleResolver.preRead = null
         var last: CheckReplay.Last? = null
         if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
-            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(cacheStore.value, root, appConfig.name, quiet, manifestText, scan = scan) }
+            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan) }
             last?.takeIf { it.changed.isEmpty() }?.let {
                 print(it.output)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
@@ -368,6 +373,7 @@ class CheckCommand {
             // The check reads the sources the replay just read, as it read them.
             com.mezze.language.typechecker.ModuleResolver.preRead = last?.sources
         }
+        if (hadStore && !storeOpening) openStoreAhead()
         preload()
         /** What a passing check printed, kept for [CheckReplay] where there is a store — with the project's modules, for checking an edit. */
         fun remember(output: String) {
@@ -381,7 +387,7 @@ class CheckCommand {
                 val project = com.mezze.language.typechecker.module.EditCheck.capture { file ->
                     File(file).absoluteFile.takeIf { it.startsWith(rootAbs) }?.let { CheckReplay.name(root, it) }
                 }
-                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, read + appFile, output, began,
+                CheckReplay.record(records, root, appConfig.name, quiet, manifestText, read + appFile, output, began,
                     project?.encode(), com.mezze.language.typechecker.ModuleResolver.preRead, last?.stats)
             }
         }
@@ -399,7 +405,7 @@ class CheckCommand {
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
-                CheckReplay.record(cacheStore.value, root, appConfig.name, quiet, manifestText, was.files.values, was.output, began, now.encode(), was.sources, was.stats)
+                CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.output, began, now.encode(), was.sources, was.stats)
             }
             return
         }

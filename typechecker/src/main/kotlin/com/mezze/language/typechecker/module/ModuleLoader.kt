@@ -90,7 +90,8 @@ class ModuleLoader(
         @Suppress("DEPRECATION")
         // Never re-parsed here: a module's declarations carry identities the
         // resolver stamps once its imports are known, and a fresh parse has none.
-        val parsedModule = resolverModule.parsedModule
+        val released = resolverModule.released
+        val parsedModule = if (released != null) null else resolverModule.parsedModule
             ?: error("internal: the resolver produced ${resolverModule.path.fullPath} with no parsed module")
         return LoadedModule(
             path = resolverModule.path,
@@ -106,10 +107,11 @@ class ModuleLoader(
                 )
             },
             dependencies = resolverModule.dependencies.map { ModulePath.parse(it.modulePath) },
-            index = resolverModule.index,
+            givenIndex = resolverModule.index,
             sourceHash = resolverModule.sourceHash,
-            parsedModule = parsedModule,
+            givenParsed = parsedModule,
             identity = resolverModule.identity,
+            released = released,
         )
     }
 

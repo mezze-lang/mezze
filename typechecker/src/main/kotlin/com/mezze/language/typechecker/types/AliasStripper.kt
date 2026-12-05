@@ -57,9 +57,30 @@ object AliasStripper {
         type: MezzeType,
         inScope: Set<String>,
         registry: DeclarationRegistry
-    ): MezzeType = stripImpl(type, inScope, registry, mutableSetOf())
+    ): MezzeType {
+        val outer = walks.get()
+        walks.set(com.mezze.language.ast.SharedWalk())
+        try { return stripImpl(type, inScope, registry, mutableSetOf()) } finally { walks.set(outer) }
+    }
+
+    /** This [strip]'s parts already stripped: a type built as a graph holds a part at many places (see [com.mezze.language.ast.SharedWalk]). */
+    private val walks = ThreadLocal<com.mezze.language.ast.SharedWalk<MezzeType>?>()
 
     private fun stripImpl(
+        type: MezzeType,
+        inScope: Set<String>,
+        registry: DeclarationRegistry,
+        recursionGuard: MutableSet<String>
+    ): MezzeType {
+        // Only outside an alias being expanded: inside one, what a part strips to depends on the expansion.
+        val walk = if (recursionGuard.isEmpty() && type !is MezzeType.VarType) walks.get() else null
+        walk?.get(type)?.let { return it }
+        val out = stripOnce(type, inScope, registry, recursionGuard)
+        walk?.put(type, out)
+        return out
+    }
+
+    private fun stripOnce(
         type: MezzeType,
         inScope: Set<String>,
         registry: DeclarationRegistry,

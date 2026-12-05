@@ -44,9 +44,12 @@ internal class ParseSession {
     private var parseStepCeiling: Long = Long.MAX_VALUE
 
     companion object {
-        // Well under the ~700–1000-level recursive-descent depth that overflows a
-        // default JVM stack; leaves huge margin over any real hand-written nesting.
-        internal const val MAX_NEST_DEPTH = 256
+        // Deep enough for generated and hand-written code alike (lambdas nested a
+        // thousand deep parse). Every frontend parses and checks on a thread with a
+        // large stack (the CLI's main and pool threads, the LSP's); a thread with a
+        // smaller one overflows first, and that overflow is caught and reported as
+        // this same located P0131.
+        internal const val MAX_NEST_DEPTH = 4096
 
         // Per-token step allowance. A well-formed token is consumed in O(1)
         // amortized ticks, so legitimate parses stay far under ceiling*tokens;

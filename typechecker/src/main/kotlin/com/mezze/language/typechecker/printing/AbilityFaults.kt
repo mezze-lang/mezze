@@ -626,11 +626,15 @@ private fun needsRowClosing(type: MezzeType): Boolean {
 }
 
 /** Whether [type] holds nothing left to infer: no variable, no open row. */
-internal fun isConcreteType(type: MezzeType): Boolean {
+internal fun isConcreteType(type: MezzeType): Boolean = isConcreteType(type, com.mezze.language.ast.SharedWalk())
+
+/** A part met again was concrete the first time (a part that is not ends the walk). */
+private fun isConcreteType(type: MezzeType, walk: com.mezze.language.ast.SharedWalk<Unit>): Boolean {
+    if (type !is MezzeType.VarType && type !is MezzeType.EffectRow && !walk.first(type)) return true
     return when (type) {
         is MezzeType.VarType, is MezzeType.EffectRow -> false
-        is MezzeType.RecordType -> type.rowVar == null && !type.anyChild { !isConcreteType(it) }
-        is MezzeType.VariantType -> type.rowVar == null && !type.anyChild { !isConcreteType(it) }
-        else -> !type.anyChild { !isConcreteType(it) }
+        is MezzeType.RecordType -> type.rowVar == null && !type.anyChild { !isConcreteType(it, walk) }
+        is MezzeType.VariantType -> type.rowVar == null && !type.anyChild { !isConcreteType(it, walk) }
+        else -> !type.anyChild { !isConcreteType(it, walk) }
     }
 }

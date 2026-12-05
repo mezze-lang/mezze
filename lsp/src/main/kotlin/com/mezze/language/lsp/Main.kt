@@ -80,7 +80,8 @@ fun startServer(input: InputStream, output: OutputStream, version: String = "dev
     val server = MezzeLanguageServer(version)
 
     val executor = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "mezze-lsp-worker").apply {
+        // A large stack, as the CLI's: checking recurses once per level of an expression.
+        Thread(null, runnable, "mezze-lsp-worker", 1L shl 28).apply {
             isDaemon = true
         }
     }

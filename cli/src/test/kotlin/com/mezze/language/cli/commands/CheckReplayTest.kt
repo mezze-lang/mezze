@@ -25,7 +25,7 @@ class CheckReplayTest {
 
     private fun mez(vararg args: String): Pair<Int, String> {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString() }
@@ -198,7 +198,7 @@ class CheckReplayTest {
         copy.resolve("src/lib.mz").writeText("pub let double = { n: Int } -> n * \"two\"\n")
 
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check"))
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check"))
             .directory(copy.toFile())
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = copy.resolve(".home").toString() }
@@ -206,5 +206,47 @@ class CheckReplayTest {
         val out = process.inputStream.bufferedReader().readText()
         check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
         assertNotEquals(0, process.exitValue(), "the copy's own broken source must fail its check, not replay the original's pass: $out")
+    }
+
+    /**
+     * A replay answers from its record alone: the project store (SQLite, its native library, its schema checks)
+     * is not opened. MEASURED: opening it was 140 ms of a 145 ms unchanged check of a 101-module project. Here
+     * the store is made unreadable after the first check; a replay that opened it would find it so, and rebuild it.
+     */
+    @Test
+    fun `an unchanged project is replayed without opening its store`() {
+        write("Mezze.toml", """
+            [package]
+            name = "replay"
+            version = "0.1.0"
+
+            [[app]]
+            name = "replay"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/lib.mz", """
+            pub let double = { n: Int } -> n * 2
+        """)
+        write("src/app.mz", """
+            use lib::{ double }
+
+            let four = double { n = 2 }
+
+            let main = {} -> {}
+        """)
+        val (first, out1) = mez("check")
+        assertEquals(0, first, out1)
+
+        val storeDir = project.resolve(".mez/store").toFile()
+        val src = java.io.File(storeDir, "src.sqlite")
+        assertTrue(src.isFile, "the first check made a store")
+        for (suffix in listOf("-wal", "-shm", "-journal")) java.io.File(storeDir, "src.sqlite$suffix").delete()
+        src.writeText("not a database")
+
+        val (second, out2) = mez("check")
+        assertEquals(0, second, out2)
+        assertEquals(body(out1), body(out2), "the replay prints what the check printed")
+        assertEquals("not a database", src.readText(), "the replay did not open the store: $out2")
     }
 }

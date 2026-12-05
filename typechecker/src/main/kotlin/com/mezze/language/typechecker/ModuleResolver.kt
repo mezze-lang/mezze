@@ -3,8 +3,6 @@ package com.mezze.language.typechecker
 import com.mezze.language.typechecker.module.ModuleIdentity
 
 import com.mezze.language.ast.*
-import com.mezze.language.ast.debug.ContentHashRegistry
-import com.mezze.language.ast.debug.ContentHashRegistry.DeclarationKind
 import com.mezze.language.ast.hashing.MezzeHash
 import java.security.MessageDigest
 import com.mezze.language.parser.MezzeParser
@@ -145,6 +143,12 @@ data class Module(
      * macro, not a frontend's file. Otherwise only while its identity is unchanged.
      */
     val keyable: Boolean = false,
+    /**
+     * Set once the module is checked and kept in the store, and the resolver let its trees go
+     * ([ModuleResolver.release]): [deferred] then reads the stamped tree back from the store each time
+     * it is asked, and keeps nothing. Its [exports] and [dependencies] stay, as checked.
+     */
+    val released: ReleasedTree? = null,
 ) {
     val name: String get() = path.fullPath
 
@@ -160,6 +164,41 @@ class StampInfo internal constructor(internal val surface: ModuleIdentity.Surfac
 
 /** See [Module.deferred]. */
 class DeferredTree internal constructor(internal val tree: Lazy<ParsedModule>, internal val closure: Lazy<ClosureInfo>)
+
+/**
+ * A module's tree as the resolver holds it once let go ([ModuleResolver.release]): read back from the
+ * store by [tree] whenever asked — every caller decodes its own copy and drops it — with what an
+ * importer asks of it without the tree.
+ */
+class ReleasedTree internal constructor(
+    /** Reads the stamped tree back from the store. */
+    val tree: () -> ParsedModule,
+    /** Whether it re-exports anything (`pub use`). */
+    val reexports: Boolean,
+    /**
+     * What importing it reads of its declarations, without their bodies: its types, abilities,
+     * effects, performers and impls whole, and each `let` with its value left out (an importer
+     * reads a binding's name, visibility and metadata, never its body).
+     */
+    val index: ProgramIndex,
+) {
+    companion object {
+        /** [m]'s index without its `let` bodies, as [ReleasedTree.index] keeps it. */
+        internal fun slimIndex(m: ParsedModule): ProgramIndex = ProgramIndex.build(ParsedModule(m.path, m.decls.mapNotNull { d ->
+            when (d) {
+                is ParsedLetDecl -> d.copy(value = com.mezze.language.parsedast.ParsedIntLit(0, d.value.loc), leadingComments = emptyList(), trailingComment = null, docComment = null)
+                is ParsedUseDecl -> null
+                else -> d
+            }
+        }))
+    }
+}
+
+/** A [Lazy] that reads anew on every ask and keeps nothing: what a released module's [DeferredTree] holds. */
+private class Unkept<T>(private val read: () -> T) : Lazy<T> {
+    override val value: T get() = read()
+    override fun isInitialized(): Boolean = false
+}
 
 /**
  * What walking a module's imports for the ability impls they bring needs of it:
@@ -749,12 +788,61 @@ class ModuleResolver(
                 source = tree,
                 deferred = null,
             )
+            // A module let go after its check is read for this caller alone: holding its tree again is what letting it go undid.
+            if (raw.released != null) return full.copy(exports = raw.exports, dependencies = raw.dependencies)
             val c = caches(world)
             synchronized(c.lock) {
                 val now = c.modules[modulePath]
                 if (now === raw) c.modules[modulePath] = full else if (now != null && now.deferred == null) return now
             }
             return full
+        }
+
+        /**
+         * Let go of [modulePath]'s trees, source and index: it is checked, and what it was stamped as
+         * is in the store ([StampRecords]), from which [tree] reads it back if anything asks. Its
+         * exports and dependencies stay as they are. What imports it from now on is handed the module
+         * without a tree ([ModuleLoader]); a caller that wants the tree decodes its own copy.
+         * Not for a module in an import cycle, one that re-exports, or one with no stamp: those keep theirs.
+         */
+        /**
+         * [modulePath]'s declarations as a module importing it is stamped against them: its parsed
+         * module — or, for one let go after its check, the declarations its slim index keeps (its
+         * types, abilities, effects, performers and impls; its lets without bodies), its tree unread.
+         */
+        internal fun declarationsOf(world: World, modulePath: String): ParsedModule? {
+            val raw = peekFromCache(world, modulePath) ?: return null
+            val released = raw.released ?: return getFromCache(world, modulePath)?.parsedModule
+            val ix = released.index
+            return ParsedModule(modulePath, ix.typeDeclarations.values + ix.abilityDeclarations.values + ix.effectDeclarations.values +
+                ix.performersByName.values + ix.abilityImplsByHash.values + ix.letBindings.values)
+        }
+
+        /** [release] [modulePath], its tree read back from its stamp record if anything asks; nothing when it has none. */
+        internal fun releaseKept(world: World, modulePath: String) {
+            val rec = StampRecords.load(modulePath) ?: return
+            // Only the record this module was stamped as: one from before would read back another tree.
+            if (peekFromCache(world, modulePath)?.sourceHash?.hex != rec.sourceHash) return
+            val key = rec.treeKey
+            release(world, modulePath) { StampRecords.loadTree(modulePath, key) }
+        }
+
+        internal fun release(world: World, modulePath: String, tree: () -> ParsedModule) {
+            val c = caches(world)
+            synchronized(c.lock) {
+                val m = c.modules[modulePath] ?: return
+                if (m.released != null || m.deferred != null || m.stamp == null || m.groupSources.isNotEmpty()) return
+                val source = m.source ?: return
+                if (source.decls.any { it is com.mezze.language.parsedast.ParsedPubUseDecl }) return
+                val closure = ClosureInfo(m.index.abilityImplsByHash, m.dependencies.map { ModulePath.parse(it.modulePath) })
+                c.modules[modulePath] = m.copy(
+                    index = ProgramIndex.EMPTY, parsedModule = null, source = null,
+                    deferred = DeferredTree(Unkept(tree), lazyOf(closure)),
+                    released = ReleasedTree(tree, reexports = false, index = ReleasedTree.slimIndex(m.parsedModule ?: source)),
+                )
+                c.exportsDerivedFrom.remove(modulePath)
+            }
+            ResolverStats.released.add(modulePath)
         }
 
                 @JvmStatic
@@ -884,14 +972,6 @@ class ModuleResolver(
                         originalName = name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::$name" else name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = if (mezzeType is MezzeType.FunctionType) DeclarationKind.FUNCTION
-                               else DeclarationKind.CONSTANT
-                    )
                 }
 
                 is ParsedTypeDecl -> {
@@ -906,13 +986,6 @@ class ModuleResolver(
                         mezzeType = typeMezzeType,
                         originalName = decl.name,
                         contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.TYPE
                     )
 
                     if (decl.definition is ParsedVariantDef) {
@@ -940,13 +1013,6 @@ class ModuleResolver(
                         originalName = decl.name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.EFFECT
-                    )
 
                     // Effect operations are NOT exported as standalone functions.
                     // They are only callable through their effect: `Environment.process_args {}`.
@@ -966,13 +1032,6 @@ class ModuleResolver(
                         originalName = decl.name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.ABILITY
-                    )
                 }
 
                 is ParsedPerformerDecl -> {
@@ -989,13 +1048,6 @@ class ModuleResolver(
                             mezzeType = performerMezzeType,
                             originalName = decl.performerName,
                             contentHash = contentHash
-                        )
-                        val qualifiedName = if (modulePath != null) "$modulePath::${decl.performerName}" else decl.performerName
-                        ContentHashRegistry.register(
-                            hash = contentHash,
-                            qualifiedName = qualifiedName,
-                            modulePath = modulePath,
-                            kind = DeclarationKind.EFFECT_HANDLER
                         )
                     }
                 }
@@ -1168,6 +1220,13 @@ class ModuleResolver(
      * and nothing else: no module is loaded or stamped. Null when it has no
      * source here. Its parse is kept for the stamping pass that asks for it.
      */
+    /** Whether [modulePath] names a module with a source, here: false for none (an imported item's name, say). A path that cannot be decided is taken as one. */
+    internal fun hasSource(modulePath: String): Boolean = try {
+        readSource(modulePath) != null
+    } catch (_: Exception) {
+        true
+    }
+
     internal fun importsNow(modulePath: String): List<String>? {
         val src = readSource(modulePath) ?: return null
         if (resolverFor(src.filePath) !== this) return null
@@ -1177,7 +1236,7 @@ class ModuleResolver(
     }
 
     private fun resolveModuleInternal(modulePath: String, fromModule: String? = null): Module =
-            resolveUnread(modulePath, fromModule).let { if (it.deferred == null) it else getFromCache(world, modulePath) ?: it }
+            resolveUnread(modulePath, fromModule).let { if (it.deferred == null || it.released != null) it else getFromCache(world, modulePath) ?: it }
 
     /**
      * [modulePath], stamped or restored and current — without reading the tree of
@@ -1517,10 +1576,16 @@ class ModuleResolver(
         return if (lookups.hold(ModuleIdentity.scope(uses, loader, prelude, null))) seen else null
     }
 
-    /** What a module that imports [m] sees of it: what its record holds if its tree is unread, else its tree. */
+    /**
+     * What a module that imports [m] sees of it: the surface it was stamped with, whether it was
+     * stamped in this run or restored from its record — one answer, however the module is held now.
+     * Its tree is not it: a tree read back from the store is the module as the checker reads it (an
+     * impl of an imported ability no longer a performer), and a surface worked out from that one
+     * offered more than the record does — so every importer of a module whose tree had been read
+     * was found changed, and re-stamped, and so were theirs.
+     */
     private fun visibleOf(m: Module): ModuleIdentity.Visible? =
-        if (m.deferred != null) m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) }
-        else m.visible
+        m.stamp?.let { ModuleIdentity.Visible.recorded(it.surface) } ?: m.visible
 
     /** [path], current: known and unchanged, or stamped now. Null when it cannot be loaded. */
     private fun current(path: String, memo: MutableMap<String, Boolean>): Module? {
@@ -1734,6 +1799,8 @@ class ModuleResolver(
             for (d in imports) importers[d].add(i)
         }
         val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
+        /** Each module stamped in this pass, as its record has it: what an importer's record reads of it before it is put. */
+        val builtParsed = java.util.concurrent.ConcurrentHashMap<String, ParsedModule>()
         val trees = Array(groups.size) { java.util.concurrent.CompletableFuture<StampedGroup>() }
         val lock = Object()
         var inFlight = 0
@@ -1742,7 +1809,17 @@ class ModuleResolver(
             inFlight++
             ModuleParsePool.executor.execute {
                 val done = try { stampTrees(groups[i], raws, memo, stampedNow, peers) } catch (t: Throwable) { trees[i].completeExceptionally(t); null }
-                done?.let { it.peers(peers); trees[i].complete(it) }
+                done?.let {
+                    it.peers(peers)
+                    // Its records are built here, beside the other groups being stamped: the thread that puts
+                    // them in order then only puts them. (A stdlib module's identities are registered as its
+                    // record is built, on that thread.)
+                    if (it.members.none(ModulePathConventions::isStdlib)) {
+                        it.built = buildModules(it, raws) { dep -> builtParsed[dep] ?: declarationsOf(world, dep) }
+                        it.built!!.forEachIndexed { k, m -> builtParsed[it.members[k]] = m.parsedModule!! }
+                    }
+                    trees[i].complete(it)
+                }
                 synchronized(lock) {
                     inFlight--
                     if (done != null && !stopped) for (d in importers[i]) if (--waiting[d] == 0) start(d)
@@ -1919,8 +1996,17 @@ class ModuleResolver(
         val expandedHere: Set<String>,
         val recorder: RecordingScope?,
     ) {
+        private val identities = arrayOfNulls<Hash>(members.size)
+
+        /** The fingerprint of member [i]'s stamped tree, taken once. */
+        fun identity(i: Int): Hash = identities[i] ?: ModuleIdentity.fingerprint(trees[i]).also { identities[i] = it }
+
+        /** Its members' cache records, where the thread that stamped it built them ([buildModules]). */
+        @Volatile
+        var built: List<Module>? = null
+
         fun peers(into: MutableMap<String, Peer>) = members.forEachIndexed { i, path ->
-            val identity = ModuleIdentity.fingerprint(trees[i])
+            val identity = identity(i)
             into[path] = Peer(identity, StampRecord.token(identity, surfaces[i]), ModuleIdentity.Visible(trees[i], null))
         }
     }
@@ -1999,6 +2085,58 @@ class ModuleResolver(
         return StampedGroup(members, stamped, surfaces, against, againstTokens, expandedHere, recorder)
     }
 
+    /**
+     * The cache records of [g]'s members, as [cacheGroup] puts them — built apart from putting them, so a
+     * pass that stamps many groups at once builds each on the thread that stamped it, not one after
+     * another on the thread that puts them in order. [moduleOf] answers a module outside the group, stamped
+     * before it, as its record has it.
+     */
+    private fun buildModules(g: StampedGroup, raws: Map<String, Raw>, moduleOf: (String) -> ParsedModule?): List<Module> {
+        val members = g.members
+        val stamped = g.trees
+        val surfaces = g.surfaces
+        val against = g.against
+        val expandedHere = g.expandedHere
+        val sources = members.associateWith { raws.getValue(it).source.hash }
+        return members.mapIndexed { i, path ->
+            val stampedModule = stamped[i]
+            // An impl of an IMPORTED ability parses as a performer: the parser can only
+            // recognise abilities declared in the same file. The checker reclassifies it
+            // once imports are known (ContextBuilder), and `updateModuleExports` then
+            // rebuilds this record's index — but only for a module that is CHECKED. A
+            // module whose typed result comes from the store (StoreHydrator) is never
+            // re-checked, so its index kept the raw parse: `mezze_js::codec`'s 15
+            // `impl EncodeScalar for JsC`-style impls were invisible and `.to_js {}`
+            // failed with "format lacks EncodeScalar" on every warm `mez dev`. Reclassify
+            // here, by the same rule, from the names this module's own `use`s bring in.
+            // Content hashes are kept, so identity is unchanged.
+            val module = reclassifyByImports(stampedModule) { dep ->
+                (if (dep in members) raws.getValue(dep).parsed else null) ?: moduleOf(dep)
+            }
+            if (ModulePathConventions.isStdlib(path)) com.mezze.language.typechecker.StdlibIdentities.register(module)
+            PhaseTiming.phase(path, "module-record") { Module(
+                path = ModulePath.parse(path),
+                filePath = raws.getValue(path).source.filePath,
+                exports = extractExportsFromParsedModule(module, path),
+                dependencies = extractDependenciesFromParsedModule(module),
+                sourceHash = raws.getValue(path).source.hash,
+                index = ProgramIndex.build(module),
+                parsedModule = module,
+                // `source` feeds the identities importers compute against this
+                // module: it stays the stamped module, so the reclassification
+                // above changes what is INDEXED, never what anything hashes to.
+                source = stampedModule,
+                identity = g.identity(i),
+                stampedAgainst = against.toMap(),
+                groupSources = sources - path,
+                stamp = StampInfo(surfaces[i], StampRecord.token(if (module === stampedModule) g.identity(i) else ModuleIdentity.fingerprint(module), surfaces[i])),
+                declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
+                keyable = members.size == 1 && path !in expandedHere &&
+                    raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
+            ) }
+        }
+    }
+
     /** Make modules of a stamped group, cache them, and keep their records. */
     private fun cacheGroup(
         g: StampedGroup,
@@ -2020,42 +2158,10 @@ class ModuleResolver(
         val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
             members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null }
 
+        val builtModules = g.built ?: buildModules(g, raws) { dep -> declarationsOf(world, dep) }
         members.forEachIndexed { i, path ->
-            val stampedModule = stamped[i]
-            // An impl of an IMPORTED ability parses as a performer: the parser can only
-            // recognise abilities declared in the same file. The checker reclassifies it
-            // once imports are known (ContextBuilder), and `updateModuleExports` then
-            // rebuilds this record's index — but only for a module that is CHECKED. A
-            // module whose typed result comes from the store (StoreHydrator) is never
-            // re-checked, so its index kept the raw parse: `mezze_js::codec`'s 15
-            // `impl EncodeScalar for JsC`-style impls were invisible and `.to_js {}`
-            // failed with "format lacks EncodeScalar" on every warm `mez dev`. Reclassify
-            // here, by the same rule, from the names this module's own `use`s bring in.
-            // Content hashes are kept, so identity is unchanged.
-            val module = reclassifyByImports(stampedModule) { dep ->
-                (if (dep in members) raws.getValue(dep).parsed else null) ?: getFromCache(world, dep)?.parsedModule
-            }
-            if (ModulePathConventions.isStdlib(path)) com.mezze.language.typechecker.StdlibIdentities.register(module)
-            val built = PhaseTiming.phase(path, "module-record") { Module(
-                path = ModulePath.parse(path),
-                filePath = raws.getValue(path).source.filePath,
-                exports = extractExportsFromParsedModule(module, path),
-                dependencies = extractDependenciesFromParsedModule(module),
-                sourceHash = raws.getValue(path).source.hash,
-                index = ProgramIndex.build(module),
-                parsedModule = module,
-                // `source` feeds the identities importers compute against this
-                // module: it stays the stamped module, so the reclassification
-                // above changes what is INDEXED, never what anything hashes to.
-                source = stampedModule,
-                identity = ModuleIdentity.fingerprint(stampedModule),
-                stampedAgainst = against.toMap(),
-                groupSources = sources - path,
-                stamp = StampInfo(surfaces[i], StampRecord.token(ModuleIdentity.fingerprint(module), surfaces[i])),
-                declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
-                keyable = members.size == 1 && path !in expandedHere &&
-                    raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
-            ) }
+            val built = builtModules[i]
+            val module = built.parsedModule!!
             putInCache(world, path, built)
             stampedNow.add(path)
             memo[path] = true
@@ -2471,6 +2577,21 @@ class ModuleResolver(
         if (parsedModule.decls.isEmpty()) return
         DebugLogger.debug(Category.ModuleResolver) {
             "updateModuleExports: modulePath=$modulePath, ${parsedModule.decls.size} decls"
+        }
+
+        // A module whose trees live in the store keeps them there: its exports, as checked, and its
+        // slim index are worked out from the checked tree, which is not kept.
+        run {
+            val c = caches(world)
+            synchronized(c.lock) {
+                val raw = c.modules[modulePath] ?: return@run
+                val released = raw.released ?: return@run
+                c.modules[modulePath] = raw.copy(
+                    exports = extractExportsFromParsedModule(parsedModule, modulePath, typeContext),
+                    released = ReleasedTree(released.tree, released.reexports, ReleasedTree.slimIndex(parsedModule)),
+                )
+            }
+            return
         }
 
         val module = getFromCache(world, modulePath)

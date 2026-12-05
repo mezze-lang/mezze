@@ -202,7 +202,7 @@ internal class UnknownTypeValidator(
         // Every sub-expression, through the one walker that lists them: a hand-written
         // list here missed `perform … in do …`, so an annotation in a handled body was
         // never checked.
-        for (child in expr.children()) walkLambdaSignatures(child, errors)
+        expr.forEachChild { walkLambdaSignatures(it, errors) }
     }
 
     /**

@@ -271,7 +271,7 @@ object UnusedImportLinter {
             is ParsedIntLit, is ParsedNatLit, is ParsedFloatLit, is ParsedFracLit,
             is ParsedStringLit, is ParsedCharLit, is ParsedPipePlaceholder -> {}
         }
-        for (child in expr.children()) collectExprRefs(child, into)
+        expr.forEachChild { collectExprRefs(it, into) }
     }
 
     /**

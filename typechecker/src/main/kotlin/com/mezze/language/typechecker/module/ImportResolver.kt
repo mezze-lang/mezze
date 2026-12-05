@@ -201,7 +201,7 @@ class ImportResolver(
                 // Everything below is a function of the module as checked, its
                 // qualifier and the view of the sources: shared by its importers.
                 // (Not where it re-exports: that reads other modules' surfaces too.)
-                val shared = typedModule?.takeIf { module.index.pubUseDeclarations.isEmpty() }
+                val shared = typedModule?.takeIf { !module.reexports }
                 val sharedKey = com.mezze.language.typechecker.ModuleResolver.checkEpoch(loader.getResolver().world) to qualifierName
                 shared?.importedWhole?.get(sharedKey)?.let { return ProcessResult.Success(context = it, module = typedModule) }
 
@@ -1092,6 +1092,8 @@ class ImportResolver(
         visited: MutableSet<String>,
     ): Map<String, Pair<String, ExportedItem>> {
         if (!visited.add(module.modulePath)) return emptyMap()
+        // Known without the tree: a module that re-exports nothing (a released one's tree is not read).
+        if (!module.reexports) return emptyMap()
         val out = mutableMapOf<String, Pair<String, ExportedItem>>()
         for (pubUse in module.index.pubUseDeclarations) {
             val srcSegments = when (val p = pubUse.path) {
@@ -1268,27 +1270,32 @@ class ImportResolver(
         return false
     }
 
-    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>) {
+    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>) =
+        collectTypeApplicationConstructors(type, result, com.mezze.language.ast.SharedWalk())
+
+    /** A part met again adds no constructor: see [com.mezze.language.ast.SharedWalk]. */
+    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>, walk: com.mezze.language.ast.SharedWalk<Unit>) {
+        if (type != null && !walk.first(type)) return
         when (type) {
             null -> {}
             is MezzeType.TypeApplication -> {
                 result.add(type.constructor)
-                type.args.forEach { collectTypeApplicationConstructors(it, result) }
+                type.args.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.FunctionType -> {
-                collectTypeApplicationConstructors(type.paramType, result)
-                collectTypeApplicationConstructors(type.returnType, result)
+                collectTypeApplicationConstructors(type.paramType, result, walk)
+                collectTypeApplicationConstructors(type.returnType, result, walk)
             }
             is MezzeType.RecordType -> {
-                type.fields.values.forEach { collectTypeApplicationConstructors(it, result) }
+                type.fields.values.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.VariantType -> {
-                type.constructors.values.forEach { collectTypeApplicationConstructors(it, result) }
+                type.constructors.values.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.EffectRow -> {
             }
             is MezzeType.NewtypeType -> {
-                collectTypeApplicationConstructors(type.wrappedType, result)
+                collectTypeApplicationConstructors(type.wrappedType, result, walk)
             }
             is MezzeType.VarType,
             is MezzeType.IntType,

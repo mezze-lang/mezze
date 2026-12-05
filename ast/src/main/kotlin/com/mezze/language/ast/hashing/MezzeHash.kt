@@ -40,6 +40,9 @@ data class MezzeHash private constructor(
 
     fun toByteArray(): ByteArray = bytes.copyOf()
 
+    /** Its bytes, read in place by a builder digesting this hash. */
+    internal fun bytesForDigest(): ByteArray = bytes
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is MezzeHash) return false
@@ -59,6 +62,9 @@ data class MezzeHash private constructor(
             require(bytes.size == HASH_SIZE_BYTES) { "Raw bytes must be exactly $HASH_SIZE_BYTES bytes" }
             return MezzeHash(bytes.copyOf())
         }
+
+        /** A digest's own output, which nothing else holds: taken as it is. */
+        internal fun ofDigest(bytes: ByteArray): MezzeHash = MezzeHash(bytes)
     }
 }
 
@@ -126,7 +132,19 @@ class MezzeHashBuilder(
     fun append(str: String): MezzeHashBuilder {
         if (discard) return this
         appendInt(str.length)
-        return append(str.toByteArray(Charsets.UTF_8))
+        // Its UTF-8 bytes, written in place: nearly every name is ASCII, and
+        // encoding each to a new array was a twentieth of what stamping allocated.
+        val n = str.length
+        room(n)
+        var i = 0
+        while (i < n) {
+            val c = str[i]
+            if (c.code >= 0x80) break
+            buf[len++] = c.code.toByte()
+            i++
+        }
+        if (i < n) append(str.substring(i).toByteArray(Charsets.UTF_8))
+        return this
     }
 
     fun appendInt(value: Int): MezzeHashBuilder {
@@ -145,7 +163,7 @@ class MezzeHashBuilder(
 
     fun appendBoolean(value: Boolean): MezzeHashBuilder { put(if (value) 1 else 0); return this }
 
-    fun append(hash: MezzeHash): MezzeHashBuilder = if (discard) this else append(hash.toByteArray())
+    fun append(hash: MezzeHash): MezzeHashBuilder = if (discard) this else append(hash.bytesForDigest())
 
     /** The hash of everything appended since the last build; the builder starts empty again. */
     fun build(): MezzeHash {
@@ -157,10 +175,10 @@ class MezzeHashBuilder(
         // Handed back for the next builder; this one, built, appends no more.
         if (SPARE.get() == null) SPARE.set(buf)
         buf = EMPTY
-        return MezzeHash.fromRawBytes(d.digest())
+        return MezzeHash.ofDigest(d.digest())
     }
 
-    fun buildHash(): com.mezze.language.typedast.Hash = com.mezze.language.typedast.Hash(build().toFullHexString())
+    fun buildHash(): com.mezze.language.typedast.Hash = com.mezze.language.typedast.Hash(java.util.HexFormat.of().formatHex(build().bytesForDigest()))
 
     private companion object {
         /** What every hash starts from — see [HashScheme]. */

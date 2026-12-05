@@ -413,6 +413,25 @@ private class MemberProviders {
     val settled = HashMap<String, List<String>>()
 }
 
+/**
+ * The local names around the expression being walked: one table, each binder adding its names on the way in and
+ * taking them off on the way out. (The names around a lambda copied, plus its own, for every lambda was the square
+ * of the nesting: a thousand lambdas, one inside the next, copied half a million names — twice per declaration.)
+ */
+private class Scope(initial: Set<String>) : AbstractSet<String>() {
+    private val count = HashMap<String, Int>()
+    init { for (n in initial) add(n) }
+    override val size: Int get() = count.size
+    override fun iterator(): Iterator<String> = count.keys.iterator()
+    override fun contains(element: String): Boolean = count.containsKey(element)
+    fun add(n: String) { count.merge(n, 1, Int::plus) }
+    fun remove(n: String) { count.compute(n) { _, c -> if (c == null || c <= 1) null else c - 1 } }
+    inline fun with(names: Collection<String>, body: () -> Unit) {
+        for (n in names) add(n)
+        try { body() } finally { for (n in names) remove(n) }
+    }
+}
+
 private class Walker(
     private val b: MezzeHashBuilder,
     private val local: LocalNames,
@@ -664,7 +683,8 @@ private class Walker(
                         p.names
                     }
                 }
-                expr(expr.body, bound + params)
+                val scope = bound as? Scope ?: Scope(bound)
+                scope.with(params) { expr(expr.body, scope) }
             }
             is ParsedFunctionCall -> { b.append(byteArrayOf(HashTags.FUNCTION_CALL)); expr(expr.function, bound); expr(expr.arguments, bound) }
             is ParsedPipe -> { b.append(byteArrayOf(HashTags.PIPE)); expr(expr.left, bound); expr(expr.right, bound) }
@@ -704,12 +724,12 @@ private class Walker(
                 b.append(byteArrayOf(HashTags.MATCH))
                 expr(expr.scrutinee, bound)
                 b.appendInt(expr.cases.size)
+                val scope = bound as? Scope ?: Scope(bound)
                 for (c in expr.cases) {
-                    val caseBound = bound + c.patterns.flatMap { it.extractBindings() } +
-                        c.ifLetBindings.flatMap { it.pattern.extractBindings() }
+                    val caseNames = c.patterns.flatMap { it.extractBindings() } + c.ifLetBindings.flatMap { it.pattern.extractBindings() }
                     b.appendInt(c.patterns.size)
                     c.patterns.forEach { pattern(it) }
-                    optional(c.guard) { expr(it, caseBound) }
+                    scope.with(caseNames) { optional(c.guard) { expr(it, scope) } }
                     // PER-ALTERNATIVE guards are part of the identity: they decide
                     // when an alternative matches, so two arms differing only here
                     // are different code and must not share a hash.
@@ -719,13 +739,13 @@ private class Walker(
                         // `Red { n } if n > 0 | Pink { n } if n < 5` has two
                         // separate `n`s, so hashing both against the merged set
                         // would make those two guards look interchangeable.
-                        val altBound = bound +
-                            (c.patterns.getOrNull(i)?.extractBindings() ?: emptyList())
-                        optional(g) { expr(it, altBound) }
+                        scope.with(c.patterns.getOrNull(i)?.extractBindings() ?: emptyList()) { optional(g) { expr(it, scope) } }
                     }
                     b.appendInt(c.ifLetBindings.size)
-                    for (ilb in c.ifLetBindings) { pattern(ilb.pattern); expr(ilb.expr, caseBound) }
-                    expr(c.body, caseBound)
+                    scope.with(caseNames) {
+                        for (ilb in c.ifLetBindings) { pattern(ilb.pattern); expr(ilb.expr, scope) }
+                        expr(c.body, scope)
+                    }
                 }
             }
             is ParsedDo -> {
@@ -734,20 +754,21 @@ private class Walker(
                 // A `let` scopes over the statements after it, not over its own value.
                 // One set for the block, grown as it goes — what was walked before a name
                 // was added is done with the set. A copy per `let` made a long block quadratic.
-                var scope = bound
-                var own: HashSet<String>? = null
-                for (stmt in expr.statements) when (stmt) {
-                    is ParsedStatement.Expr -> { b.appendBoolean(false); expr(stmt.expr, scope) }
-                    is ParsedStatement.Let -> {
-                        b.appendBoolean(true)
-                        pattern(stmt.pattern)
-                        optional(stmt.typeAnnotation) { type(it) }
-                        expr(stmt.value, scope)
-                        val names = stmt.pattern.extractBindings()
-                        if (names.isNotEmpty()) (own ?: HashSet(bound).also { own = it; scope = it }).addAll(names)
+                val scope = bound as? Scope ?: Scope(bound)
+                val added = ArrayList<String>()
+                try {
+                    for (stmt in expr.statements) when (stmt) {
+                        is ParsedStatement.Expr -> { b.appendBoolean(false); expr(stmt.expr, scope) }
+                        is ParsedStatement.Let -> {
+                            b.appendBoolean(true)
+                            pattern(stmt.pattern)
+                            optional(stmt.typeAnnotation) { type(it) }
+                            expr(stmt.value, scope)
+                            for (n in stmt.pattern.extractBindings()) { scope.add(n); added.add(n) }
+                        }
                     }
-                }
-                expr(expr.result, scope)
+                    expr(expr.result, scope)
+                } finally { for (n in added) scope.remove(n) }
             }
             is ParsedSeqLit -> {
                 b.append(byteArrayOf(HashTags.ARRAY))

@@ -35,5 +35,8 @@ object ResolverStats {
      */
     val reusedByInterface = ConcurrentLinkedQueue<String>()
 
-    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear(); recordBatches.set(0); interfacesDecoded.clear() }
+    /** Project modules whose trees the resolver let go once checked and kept ([ModuleResolver.release]). */
+    val released = ConcurrentLinkedQueue<String>()
+
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear(); recordBatches.set(0); interfacesDecoded.clear(); released.clear() }
 }

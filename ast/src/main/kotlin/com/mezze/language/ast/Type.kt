@@ -671,8 +671,12 @@ sealed interface MezzeType {
  * variable — pick an impl, pick an operation, pick a representation — wants this
  * one, and must not guess when it answers true.
  */
-fun MezzeType.holdsUnknownPlaceholder(): Boolean =
-    (this is MezzeType.VarType && variable.isPlaceholder) || anyChild { it.holdsUnknownPlaceholder() }
+fun MezzeType.holdsUnknownPlaceholder(): Boolean = holdsUnknownPlaceholder(SharedWalk())
+
+/** A part met again was answered `false` the first time (a `true` ends the walk). */
+private fun MezzeType.holdsUnknownPlaceholder(walk: SharedWalk<Unit>): Boolean =
+    (this is MezzeType.VarType && variable.isPlaceholder) ||
+        (walk.first(this) && anyChild { it.holdsUnknownPlaceholder(walk) })
 
 fun MezzeType.holdsTypeVar(): Boolean =
     // A ground type holds no variable, and says so in one read once it has been asked.

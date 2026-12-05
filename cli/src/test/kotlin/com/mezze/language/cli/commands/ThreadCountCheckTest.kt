@@ -26,8 +26,13 @@ class ThreadCountCheckTest {
 
     private fun cold(threads: Int, vararg args: String): Pair<Int, String> {
         project.resolve(".mez").toFile().deleteRecursively()
+        return warm(threads, *args)
+    }
+
+    /** `mez check` over what the last check kept. */
+    private fun warm(threads: Int, vararg args: String): Pair<Int, String> {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check") + args)
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check") + args)
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also {
@@ -78,6 +83,30 @@ class ThreadCountCheckTest {
             val (exit, out) = cold(threads)
             assertEquals(out1, out, "on $threads threads")
             assertEquals(exit1, exit)
+        }
+    }
+
+    @Test
+    fun `a check after edits, over what a check on any number of threads kept, prints the same`() {
+        layered(layers = 4, width = 6, broken = emptySet())
+        fun editAndCheck(threads: Int, round: Int): Pair<Int, String> {
+            // A body edited low in the graph (every identity above it moves, no interface does), then a signature.
+            val low = project.resolve("src/m0_2.mz")
+            low.writeText(low.toFile().readText().replace(Regex("x \\+ 0(\\+ [0-9]+)?"), "x + 0 + $round"))
+            val a = warm(threads)
+            val mid = project.resolve("src/m1_4.mz")
+            mid.writeText(mid.toFile().readText().replace("pub let value = { x: Int }", "pub let value = { x: Int, extra: Int }")
+                .replace(Regex("\\{ x = x }"), "{ x = x }"))
+            return warm(threads).let { (exit, out) -> exit to a.second + "\n---\n" + out }
+        }
+        val (exit1, out1) = cold(1)
+        assertEquals(0, exit1, out1)
+        val after1 = editAndCheck(1, 1)
+        for (threads in listOf(2, 8)) {
+            layered(layers = 4, width = 6, broken = emptySet())
+            assertEquals(out1, cold(threads).second, "cold on $threads threads")
+            val after = editAndCheck(threads, 1)
+            assertEquals(after1, after, "after the edits, on $threads threads (kept by a check on $threads)")
         }
     }
 

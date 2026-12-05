@@ -54,8 +54,6 @@ object CheckedModuleCache {
         val lowered: Boolean,
         /** Its effect and ability declarations: what the world's registry of them takes of every module cached. */
         val headers: List<com.mezze.language.parsedast.ParsedDecl>,
-        /** Whether it was checked as a build checks it ([com.mezze.language.typechecker.Lowering.builds]). */
-        val built: Boolean,
     )
 
     /** What is kept of a module: its interface, decoded, and its body, read when asked for. */
@@ -67,8 +65,6 @@ object CheckedModuleCache {
         private val sourceHash: Hash?,
         /** Whether it carries lowered code. */
         val lowered: Boolean,
-        /** Whether it was checked as a build checks it. */
-        val built: Boolean,
         /** Its effect and ability declarations. */
         val headers: List<com.mezze.language.parsedast.ParsedDecl>,
         /** Its interface, decoded when first asked for. */
@@ -101,7 +97,7 @@ object CheckedModuleCache {
             check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
             cached
         }
-        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.built, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers)) {
+        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers)) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
             val body = PhaseTiming.phase(module.modulePath, "cache-body") {
@@ -125,17 +121,17 @@ object CheckedModuleCache {
     internal fun decodeInterface(bytes: ByteArray): CachedModule? = read(bytes, CachedModule.serializer())
 
     /**
-     * Keep [result], checked from [module] — as a build checks it when [built] —
-     * for later runs, in the background: encoding a checked module was a tenth of
+     * Keep [result], checked from [module], for later runs — the one entry a check, `dev`, the editor
+     * and a build all read and write: checking keeps the same typed module whoever asks, in the background: encoding a checked module was a tenth of
      * checking a project cold, and nothing in this run reads it back. [flush]
      * waits for what is pending.
      */
-    fun save(module: LoadedModule, result: TypedModuleResult, built: Boolean) {
+    fun save(module: LoadedModule, result: TypedModuleResult) {
         if (entryFor(module, open = false) == null) return
         val typed = result.typedModule ?: return
         kept.add(module.modulePath)
-        // Decided here, on the thread that checked it: a module checked as a build checks it is lowered.
-        val release = releaseBodies && !built
+        // Decided here, on the thread that checked it: the run's policy when it was checked.
+        val release = releaseBodies
         // Encoded without the store: on a first check it is still being created, and only the put needs it.
         val (_, key) = entryFor(module, open = false) ?: return
         val cacheStore = ModuleResolver.cacheStore ?: return
@@ -143,7 +139,7 @@ object CheckedModuleCache {
             // No interface, no entry: a module kept without one could be taken
             // by nothing but its identity, which is what checking it again costs.
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
-            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, built))) }
+            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders))) }
             val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed, result.parsedModule)) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
@@ -156,6 +152,9 @@ object CheckedModuleCache {
                 val store = cacheStore.value
                 PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
                 if (release && result.bodyReleased) result.releaseBody { readBackTyped(path) { store.getCheckedBody(path, key) } }
+                // Its stamp record was put before this (one putter, in order): the resolver's trees go now,
+                // read back from the record if anything asks.
+                if (release) ModuleResolver.releaseKept(com.mezze.language.typechecker.World.DEFAULT, path)
                 // Its own trace and encoding are what keeping it needed; importers read its interface.
                 if (release) cutoff.release {
                     cutoffsReloaded.incrementAndGet()
@@ -170,10 +169,11 @@ object CheckedModuleCache {
     }
 
     /** A released typed body read back, from [bytes] — its kept encoding. */
-    private fun readBackTyped(path: String, bytes: () -> ByteArray?): TypedModule? {
+    private fun readBackTyped(path: String, bytes: () -> ByteArray?): Pair<TypedModule?, ParsedModule?> {
         bodiesReloaded.incrementAndGet()
-        return PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }?.typed
+        val body = PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }
             ?: error("the checked body of $path is missing or unreadable; delete .mez/store")
+        return body.typed to body.parsed
     }
 
     /**
@@ -181,7 +181,7 @@ object CheckedModuleCache {
      * from the store if something asks for it again. A policy of the run, set by a command that
      * checks without lowering (`mez check`): only lowering reads the bodies of the modules a check
      * imports, and holding every one of them was most of what a cold check of a large project kept
-     * live. A module checked as a build checks it ([save]'s `built`) is never let go.
+     * live.
      */
     @Volatile
     var releaseBodies: Boolean = false
@@ -231,5 +231,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v4"
+    private const val KEY_FORMAT = "v5"
 }

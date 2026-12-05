@@ -111,7 +111,7 @@ class MatchValidator(
      */
     private fun walkParsedExpr(expr: ParsedExpr, visitor: (ParsedExpr) -> Unit) {
         visitor(expr)
-        for (child in expr.children()) walkParsedExpr(child, visitor)
+        expr.forEachChild { walkParsedExpr(it, visitor) }
     }
 
     fun validateParsedExhaustiveness(

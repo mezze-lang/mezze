@@ -37,17 +37,21 @@ object TypeSharing {
      */
     internal class Table {
         private val byObject = java.util.IdentityHashMap<MezzeType, Int>()
-        private val byValue = HashMap<MezzeType, Int>()
         private var next = 0
 
+        private val types = TypeInterner()
+
         operator fun get(type: MezzeType): Int? =
-            byObject[type] ?: byValue[type]?.also { byObject[type] = it }
+            byObject[type] ?: equal(type)?.let { byObject[it] }?.also { byObject[type] = it }
 
         fun add(type: MezzeType) {
             val n = next++
             byObject[type] = n
-            byValue.putIfAbsent(type, n)
+            types.intern(type)
         }
+
+        /** The type written before that equals [type], if one was. */
+        private fun equal(type: MezzeType): MezzeType? = types.find(type)
     }
     internal val reading = ThreadLocal<ArrayList<MezzeType>?>()
 

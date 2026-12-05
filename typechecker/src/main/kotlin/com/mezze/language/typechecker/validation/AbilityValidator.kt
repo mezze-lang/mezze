@@ -1044,7 +1044,7 @@ object AbilityValidator {
             for (targetType in impl.targetTypes) {
                 val typeName = getTypeNameFromParsedAnnotation(targetType)
                 val clash = implMethodNames.firstOrNull { name ->
-                    context.findAnonymousMethod(typeName, name) != null
+                    context.hasAnonymousMethod(typeName, name)
                 }
                 if (clash != null) {
                     throw TypeCheckError(

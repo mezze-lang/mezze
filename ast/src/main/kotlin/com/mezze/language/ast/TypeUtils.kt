@@ -24,7 +24,7 @@ private fun collectTypeVarsRecursive(
     collector: MutableList<TypeVar>,
     sortFields: Boolean,
     deep: Boolean,
-    seen: MutableSet<MezzeType> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap()),
+    seen: SharedWalk<Unit> = SharedWalk(),
 ) {
     // Only the deep walk can meet a cycle — an ability constraint's `having`
     // binding can hold the function's own return var, and a recursive effect type
@@ -32,7 +32,11 @@ private fun collectTypeVarsRecursive(
     // refusing to descend at all; this walk has to descend, so it remembers where
     // it has been. By OBJECT identity, not structural equality: two equal
     // subtrees at different places are two things to visit.
-    if (deep && type !is MezzeType.VarType && !seen.add(type)) return
+    // A part met again holds no variable not collected the first time — every
+    // caller wants each variable once, in order of first appearance — and, in a
+    // type built as a graph, meeting each part once is what keeps the walk from
+    // doubling per level. (A small type is walked whole; see [SharedWalk].)
+    if (type !is MezzeType.VarType && !seen.first(type)) return
     fun recurse(t: MezzeType) = collectTypeVarsRecursive(t, collector, sortFields, deep, seen)
     when (type) {
         is MezzeType.VarType -> collector.add(type.variable)
@@ -155,11 +159,16 @@ fun normalizeTypeVariables(type: MezzeType): MezzeType {
 }
 
 
-fun substituteTypeVariables(type: MezzeType, mapping: Map<TypeVar, TypeVar>): MezzeType {
+fun substituteTypeVariables(type: MezzeType, mapping: Map<TypeVar, TypeVar>): MezzeType =
+    substituteTypeVariables(type, mapping, SharedWalk())
+
+/** Each part renamed once, however often a type built as a graph holds it: the result is the same graph. */
+private fun substituteTypeVariables(type: MezzeType, mapping: Map<TypeVar, TypeVar>, walk: SharedWalk<MezzeType>): MezzeType {
     if (type is MezzeType.VarType) {
         val newVar = mapping[type.variable] ?: type.variable
         return MezzeType.VarType(newVar)
     }
-    return type.transformChildren { substituteTypeVariables(it, mapping) }
+    walk.get(type)?.let { return it }
+    return walk.put(type, type.transformChildren { substituteTypeVariables(it, mapping, walk) })
 }
 

@@ -262,6 +262,20 @@ object StdlibSnapshotData {
     private fun <T> read(name: String, serializer: kotlinx.serialization.KSerializer<T>): T =
         (container ?: error("the snapshot's bytes were released before section '$name' was read")).decode(name, serializer)
 
+    /**
+     * Each name a stdlib module exports as a value, with the paths of the modules that export it.
+     * Read the first time an "is exported from" hint asks, and the same in every run: it is the
+     * snapshot's, not whatever modules this process happened to check before.
+     */
+    val valueExporters: Map<String, List<String>> by lazy {
+        val byName = HashMap<String, MutableList<String>>()
+        for (path in cachedModules.keys) for (e in cachedModules[path]!!.exports) {
+            if (e.type == com.mezze.language.typechecker.module.ExportedItemType.FUNCTION &&
+                e.visibility == com.mezze.language.parsedast.Visibility.PUBLIC) byName.getOrPut(e.name) { ArrayList(2) }.add(path)
+        }
+        byName
+    }
+
     /** [entry] as an importer reads it; its typed module and parsed body are read when first asked for. */
     fun moduleResult(entry: SnapshotModuleEntry): TypedModuleResult =
         cachedModules[entry.path]!!.toResult(lazy {
