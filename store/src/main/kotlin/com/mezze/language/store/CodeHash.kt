@@ -57,8 +57,9 @@ object CodeHash {
         val order = byHash.keys.toList()
         val index = HashMap<String, Int>().apply { order.forEachIndexed { i, h -> put(h, i) } }
 
-        val contents = order.map { content(byHash.getValue(it)) }
-        val names = contents.map { namedHashes(it) }
+        // Each function's content and the names in it are its own: worked out on every core.
+        val contents: List<ByteArray> = order.parallelStream().map { content(byHash.getValue(it)) }.toList()
+        val names: List<List<Named>> = contents.parallelStream().map { namedHashes(it) }.toList()
         val uses = names.map { refs -> refs.mapNotNullTo(sortedSetOf()) { index[it.hex] } }
 
         val result = arrayOfNulls<String>(order.size)

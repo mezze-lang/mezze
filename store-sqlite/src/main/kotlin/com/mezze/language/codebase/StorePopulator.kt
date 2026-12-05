@@ -813,6 +813,11 @@ object StorePopulator {
         // Asked once for all: which already hold IR (most, on any build but the
         // first) — a lookup each read and inflated every blob just to see.
         val withIR = com.mezze.language.typechecker.PhaseTiming.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
+        // The new functions' IR serialized on every core; written in order below.
+        val irBytesOf: Map<Hash, ByteArray> = com.mezze.language.typechecker.PhaseTiming.acc("ir-serialize") {
+            functions.filter { it.hash !in withIR }.distinctBy { it.hash }.parallelStream()
+                .map { it.hash to StoreSerialization.serializeFunctionIR(it) }.toList().toMap()
+        }
         for (fn in functions) {
             if (fn.hash in withIR) {
                 verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
@@ -822,7 +827,7 @@ object StorePopulator {
             // moments ago (typed set, ir=null), whose typed form is kept.
             val row = com.mezze.language.typechecker.PhaseTiming.acc("ir-getblob") { store.getBlob(fn.hash) }
             com.mezze.language.typechecker.PhaseTiming.acc("ir-write") {
-                val irBytes = StoreSerialization.serializeFunctionIR(fn)
+                val irBytes = irBytesOf[fn.hash] ?: StoreSerialization.serializeFunctionIR(fn)
                 store.putBlob(
                     fn.hash,
                     row?.kind ?: BlobKind.FUNCTION,
