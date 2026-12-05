@@ -119,7 +119,7 @@ class NewtypeDeriveSpecTest : VariantSpecBase() {
             pub let s = { m: Millis } -> m.to_str {}
             $MAIN
             """,
-            "T0201",
+            "T0206",
             "`to_str` exists for `Int` and not for `Millis` — opacity is the whole " +
                 "construct, and it applies to inherent methods as much as to abilities.",
         )
