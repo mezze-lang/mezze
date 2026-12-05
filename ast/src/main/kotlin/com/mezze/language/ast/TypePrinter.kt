@@ -309,7 +309,7 @@ fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, Strin
  * that name: `{ a: %1, b: %1 } where %1 = { a: %2, b: %2 }, %2 = …`. Every type
  * of an ordinary size prints exactly as it always has.
  */
-internal class Sharing(private val names: Map<MezzeType, String>) {
+internal class Sharing(private val names: Map<MezzeType, String>, private val types: TypeInterner = TypeInterner()) {
     private var defining: MezzeType? = null
     private val emitted = LinkedHashSet<MezzeType>()
     private val defined = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
@@ -317,8 +317,10 @@ internal class Sharing(private val names: Map<MezzeType, String>) {
     /** [type]'s name where it is printed by name. */
     fun nameOf(type: MezzeType): String? {
         if (type === defining) { defining = null; return null }
-        val name = names[type] ?: return null
-        emitted.add(type)
+        if (names.isEmpty()) return null
+        val kept = types.find(type) ?: return null
+        val name = names[kept] ?: return null
+        emitted.add(kept)
         return name
     }
 
@@ -353,8 +355,9 @@ private const val NAMED_AT_LEAST = 16L
 /** [body] with [roots] printed sharing what they share (see [Sharing]); nested printing joins the outermost. */
 private fun <R> sharing(roots: List<MezzeType>, body: (Sharing) -> R): R {
     Sharing.current.get()?.let { return body(it) }
-    val names = sharedParts(roots) ?: return body(Sharing.NONE)
-    val sh = Sharing(names)
+    val types = TypeInterner()
+    val names = sharedParts(roots, types) ?: return body(Sharing.NONE)
+    val sh = Sharing(names, types)
     Sharing.current.set(sh)
     try { return body(sh) } finally { Sharing.current.set(null) }
 }
@@ -364,7 +367,7 @@ private fun <R> sharing(roots: List<MezzeType>, body: (Sharing) -> R): R {
  * written out, they are small. A part is named by what it is, not by which object holds it: an
  * equal copy of a named part prints as the same name.
  */
-private fun sharedParts(roots: List<MezzeType>): Map<MezzeType, String>? {
+private fun sharedParts(roots: List<MezzeType>, types: TypeInterner): Map<MezzeType, String>? {
     val size = java.util.IdentityHashMap<MezzeType, Long>()
     fun writtenOut(t: MezzeType): Long {
         size[t]?.let { return it }
@@ -375,21 +378,22 @@ private fun sharedParts(roots: List<MezzeType>): Map<MezzeType, String>? {
     }
     if (roots.sumOf { writtenOut(it) } <= WRITTEN_OUT_LIMIT) return null
     // How often each part occurs as a child — each object's edges once — and the order a walk meets them.
-    val refs = HashMap<MezzeType, Int>()
+    val refs = java.util.IdentityHashMap<MezzeType, Int>()
     val order = ArrayList<MezzeType>()
     val walked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
     fun walk(t: MezzeType) {
         if (!walked.add(t)) return
         t.anyChild { c ->
-            val n = refs[c]
-            refs[c] = (n ?: 0) + 1
-            if (n == null) order.add(c)
+            val k = types.intern(c)
+            val n = refs[k]
+            refs[k] = (n ?: 0) + 1
+            if (n == null) order.add(k)
             walk(c)
             false
         }
     }
     for (r in roots) walk(r)
-    val names = HashMap<MezzeType, String>()
+    val names = java.util.IdentityHashMap<MezzeType, String>()
     for (t in order) if ((refs[t] ?: 0) > 1 && (size[t] ?: 0) >= NAMED_AT_LEAST && t !in names) names[t] = "%" + (names.size + 1)
     return names
 }

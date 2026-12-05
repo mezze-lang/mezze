@@ -171,14 +171,28 @@ internal class Diagnosis(private val c: Checker) {
      * variable of its own, and a row inference made written as one the printers
      * close — unless the program wrote it open.
      */
-    fun shown(t: MezzeType): MezzeType = show(s.resolve(t))
+    fun shown(t: MezzeType): MezzeType {
+        val outer = walk
+        walk = com.mezze.language.ast.SharedWalk()
+        try { return show(s.resolve(t)) } finally { walk = outer }
+    }
+
+    /** This [shown]'s parts already shown: a type built as a graph holds a part at many places, and stays a graph. */
+    private var walk: com.mezze.language.ast.SharedWalk<MezzeType>? = null
 
     private fun row(r: RowVar?): RowVar? {
         if (r == null || !s.isMeta(r)) return r
         return shownRows.getOrPut(r) { if (s.rowIsInferred(r)) RowVar.fresh() else RowVar.userOpen() }
     }
 
-    private fun show(x: MezzeType): MezzeType = when (x) {
+    private fun show(x: MezzeType): MezzeType {
+        if (x is VarType) return showOnce(x)
+        val w = walk ?: return showOnce(x)
+        w.get(x)?.let { return it }
+        return w.put(x, showOnce(x))
+    }
+
+    private fun showOnce(x: MezzeType): MezzeType = when (x) {
         IntType, FloatType, StringType, FracType, CharType, BytesType -> x
         is VarType -> if (x.variable.id < 0) shownVars.getOrPut(x.variable.id) { VarType(TypeVar.fresh()) } else x
         is RecordType -> RecordType(x.fields.mapValues { show(it.value) }, row(x.rowVar), x.identity, x.typeArgs.map(::show))

@@ -831,7 +831,11 @@ class Abilities(
         return can
     }
 
-    private fun holdsFunction(t: MezzeType): Boolean = t is FunctionType || t.anyChild { holdsFunction(it) }
+    private fun holdsFunction(t: MezzeType): Boolean = holdsFunction(t, com.mezze.language.ast.SharedWalk())
+
+    /** A part met again held none the first time (a `true` ends the walk). */
+    private fun holdsFunction(t: MezzeType, walk: com.mezze.language.ast.SharedWalk<Unit>): Boolean =
+        t is FunctionType || (walk.first(t) && t.anyChild { holdsFunction(it, walk) })
 
     private fun shapeNotWhole(type: MezzeType, at: com.mezze.language.parsedast.Loc?, ability: String = "Eq", vars: Collection<TypeVar> = emptyList()) = com.mezze.language.typechecker.TypeCheckError(
         "This ${if (ability == "Hash") "hashes" else "compares"} values of the shape `${com.mezze.language.ast.prettyPrintType(type)}`, whose ${if (ability == "Hash") "hash" else "equality"} is each part's own, " +

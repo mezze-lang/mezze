@@ -144,6 +144,9 @@ class ModuleTypeChecker(
             val c = caches(world)
             synchronized(c.modulesLock) { c.modules.clear(); c.effects.clear(); c.abilities.clear(); c.headersStale = false; headerVersion.incrementAndGet() }
             c.verdicts.clear()
+            // Each holds the result it was worked out for: a cleared cache keeps none of them alive.
+            c.deepShapes.clear()
+            c.mergedHeaders = null
             // The catch here read "PrecompiledStdlib not initialized yet". It is an
             // object: touching it initialises it. Swallowing the failure left the
             // global cache empty after a clear, so the next check re-typechecked the
@@ -350,6 +353,7 @@ class ModuleTypeChecker(
             }
             // What imports them was confirmed against what they were.
             c.verdicts.clear()
+            c.deepShapes.clear()
             c.checking.get().removeAll(modulePaths.toSet())
         }
 

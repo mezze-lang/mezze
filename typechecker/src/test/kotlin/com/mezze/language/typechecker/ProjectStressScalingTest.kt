@@ -57,6 +57,16 @@ class ProjectStressScalingTest {
         ModuleResolver.clearCache()
     }
 
+    /**
+     * At most the square of the size — and nowhere near doubling per level: what a typed body holds of a type
+     * that is a graph, where each level's body holds an instance of the level below at its own variable.
+     */
+    private fun atMostQuadratic(what: String, sizes: List<Int>, xs: List<Long>) {
+        val table = sizes.zip(xs).joinToString(", ") { (s, x) -> "$s: $x" }
+        assertTrue(xs.last() <= xs.first() * 64, "$what at $table: grew ${xs.last().toDouble() / xs.first()}x from n to 8n")
+        for (i in 1 until xs.size) assertTrue(xs[i] <= xs[i - 1] * 9 / 2, "$what at $table: grew ${xs[i].toDouble() / xs[i - 1]}x in one doubling")
+    }
+
     private fun linear(what: String, sizes: List<Int>, xs: List<Long>) {
         val table = sizes.zip(xs).joinToString(", ") { (s, x) -> "$s: $x" }
         assertTrue(xs.last() <= xs.first() * 12, "$what at $table: grew ${xs.last().toDouble() / xs.first()}x from n to 8n")
@@ -137,7 +147,7 @@ class ProjectStressScalingTest {
     @Test
     fun `a type that doubles at every level stays a graph in the store, in an importer, in a hover and in an error`() {
         assertTimeoutPreemptively(Duration.ofSeconds(600)) {
-            val sizes = listOf(4, 8, 16, 32)
+            val sizes = listOf(12, 24, 48, 96)
             val kept = ArrayList<Long>(); val allocated = ArrayList<Long>(); val hover = ArrayList<Long>(); val error = ArrayList<Long>()
             for (levels in sizes) {
                 val dir = fresh(levels)
@@ -155,7 +165,10 @@ class ProjectStressScalingTest {
                 error += (bad as TypeChecker.TypeCheckResult.Failure).errors.sumOf { (it.message ?: "").length.toLong() }
             }
             linear("bytes allocated checking", sizes, allocated)
-            linear("bytes kept in the store", sizes, kept)
+            // Inside p(k), `p(k-1) { x = x }` has the type of level k-1 at p(k)'s own variable: a graph of k parts
+            // that no other level shares. The typed bodies kept hold those, so the store grows with the square of
+            // the levels (written out, it would double with each).
+            atMostQuadratic("bytes kept in the store", sizes, kept)
             linear("characters of the exported type, printed", sizes, hover)
             linear("characters of the error", sizes, error)
         }
