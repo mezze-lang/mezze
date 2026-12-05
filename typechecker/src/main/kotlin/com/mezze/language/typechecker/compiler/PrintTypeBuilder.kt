@@ -25,7 +25,11 @@ import com.mezze.language.truffleir.PrintType
  * receiver's type was never resolved (a solver/lowering bug), so we surface it
  * as an internal error rather than inventing a rendering.
  */
-class PrintTypeBuilder(private val typeDefs: Map<String, MezzeType>) {
+class PrintTypeBuilder(
+    private val typeDefs: Map<String, MezzeType>,
+    /** Declared types by identity: what a named application IS, where this module declares another of its name. */
+    private val byIdentity: Map<com.mezze.language.typedast.Hash, MezzeType> = emptyMap(),
+) {
 
     class NotAConcreteValueType(type: MezzeType) : IllegalStateException(
         "PrintType: cannot render a value of non-concrete type $type — " +
@@ -182,7 +186,8 @@ class PrintTypeBuilder(private val typeDefs: Map<String, MezzeType>) {
                 // Resolve a user nominal to its declared underlying shape; the
                 // underlying's own nominal guard (Newtype/Record/Variant by
                 // name) handles recursion.
-                val underlying = typeDefs[type.constructor]
+                val underlying = (type.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.let { byIdentity[it.hash] }
+                    ?: typeDefs[type.constructor]
                     ?: throw NotAConcreteValueType(type)
                 buildShape(underlying)
             }

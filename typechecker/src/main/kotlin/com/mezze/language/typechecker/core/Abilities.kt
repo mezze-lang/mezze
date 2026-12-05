@@ -706,7 +706,7 @@ class Abilities(
         for (i in o.args.indices) s.unify(o.args[i], inst(impl.patterns[i]))
         for ((k, v) in o.assoc) impl.assoc[k]?.let { bound ->
             val t = inst(bound)
-            if (t is TypeApplication && s.isUnbound(s.prune(v)) && registry.lookupType(t.constructor)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) s.namedByImpl[t] = true
+            if (t is TypeApplication && s.isUnbound(s.prune(v)) && registry.declOf(t)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) s.namedByImpl[t] = true
             val d = decided
             if (d == null) s.unify(v, t) else d(o, k, v, t)
         }
@@ -877,7 +877,7 @@ class Abilities(
     private fun declaredLeaf(type: MezzeType, seen: MutableSet<String>): Boolean {
         if (type is NewtypeType) return true
         if (type is TypeApplication) {
-            if (registry.lookupType(type.constructor)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) return true
+            if (registry.declOf(type)?.definition is com.mezze.language.parsedast.ParsedNewtypeDef) return true
             if (!seen.add(type.constructor)) return false
             val expanded = com.mezze.language.typechecker.types.expandTypeApplicationToRecord(type, registry)
                 ?: com.mezze.language.typechecker.types.expandTypeApplicationToVariant(type, registry)

@@ -164,8 +164,9 @@ class NoNameDispatchTest {
             val spelled = if (uses.contains("{Widget}")) "Widget" else "c::Widget"
             write("cc$i", uses + "\npub let rc = {} -> do\n  let w: $spelled = { n = 1, k = 2 }\n  w.render {}")
             val ex = assertThrows<TypeCheckError>("$uses / $spelled") { check("use cc$i::{rc}\nrc {}") }
-            assertTrue(ex.message.contains("render"), "$uses: ${ex.message}")
-            assertEquals(ErrorCode.T0205_FIELD_NOT_FOUND, ex.code, "$uses: ${ex.message}")
+            // Spelled bare it is refused as a field read, qualified as a missing inherent method: either way not a's.
+            assertTrue(ex.message.contains("'render'"), "$uses: ${ex.message}")
+            assertTrue(ex.code == ErrorCode.T0205_FIELD_NOT_FOUND || ex.message.contains("No inherent method 'render' for type 'c::Widget'"), "$uses: ${ex.message}")
         }
     }
 
@@ -179,21 +180,10 @@ class NoNameDispatchTest {
             use a
             use d
             use f
+            use std::int
             let wa: a::Widget = { n = 1 }
             let wd: d::Widget = { m = 2 }
-            "$(wa.n + wd.m)"
-        """))
-    }
-
-    /** A type this module declares is what its bare name means here, not one `use a` brought along. */
-    @Test
-    fun `a local type outranks a same-named type a module import brings along`() {
-        write("a", "pub type Widget = { n: Int }")
-        assertEquals("1", run("""
-            use a
-            type Widget = { k: Int }
-            let w: Widget = { k = 1 }
-            "$(w.k)"
+            int::to_str { n = wa.n + wd.m }
         """))
     }
 

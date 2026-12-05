@@ -87,6 +87,27 @@ class DeclarationRegistry(
     fun lookupType(name: String, hash: Hash? = null): ParsedTypeDecl? =
         resolve(name, hash, typesByHash, typesByName)
 
+    /**
+     * The declaration a type application names: by its identity when it carries one. Its constructor is only
+     * what it is CALLED, and this module may declare another type of that name (`type Key = { n: Int }` beside an
+     * imported `newtype Key`).
+     */
+    fun declOf(t: com.mezze.language.ast.MezzeType.TypeApplication): ParsedTypeDecl? =
+        lookupType(t.constructor, (t.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash)
+
+    /**
+     * [declOf] for a type named [name] with [identity], looking past this registry into the checker's module
+     * cache — which is keyed by name, so its answer must agree with the identity, and with none it must be the
+     * only declaration of that name here.
+     */
+    fun declOfWide(name: String, identity: com.mezze.language.ast.TypeIdentity): ParsedTypeDecl? {
+        val hash = (identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash
+        return lookupType(name, hash)
+            ?: com.mezze.language.typechecker.ModuleResolver.lookupTypeDeclaration(name)?.takeIf { d ->
+                if (hash == null) ambiguousType(name) == null else d.identity == hash
+            }
+    }
+
     /** The content hash for a type by name, consulting local + imported +
      *  transitive types. For hash-stamping only (see [allTypeHashesByName]). */
     fun typeHashFor(name: String): Hash? =

@@ -555,7 +555,7 @@ class TypeChecker(
                 com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.union(summarised.map { it.performerEffects!! }),
             )
         } }
-        val registry = PhaseTiming.phase(currentModulePath, "registry") { buildFullRegistry(loadedModules, buildResult, importContext, module.decls.filterIsInstance<ParsedTypeDecl>().mapTo(HashSet()) { it.name }) }
+        val registry = PhaseTiming.phase(currentModulePath, "registry") { buildFullRegistry(loadedModules, buildResult, importContext) }
 
         // Install the registry-backed hash resolver for the whole module check so
         // WellKnownTypeApp.of resolves a USER/LOCAL declared type's content hash in
@@ -792,7 +792,6 @@ class TypeChecker(
         loadedModules: Map<ModulePath, TypedModuleResult>,
         buildResult: ContextBuilder.BuildResult,
         importContext: ModuleImportContext?,
-        localTypeNames: Set<String>,
     ): DeclarationRegistry {
         val (cachedEffects, cachedAbilities) = ModuleTypeChecker.cachedEffectsAndAbilities()
         val (transitiveEffects, loadedEffects) = byUniqueName(
@@ -832,10 +831,14 @@ class TypeChecker(
                 qualifiedTypeHashes["${modulePath.fullPath}::${it.name}"] = h
             }
         }
-        // A type this module DECLARES is what its bare name means here, whatever
-        // an import brought along under the same name.
+        // An import still outranks a local type of the same name here. A local one
+        // should (`use a` beside `type Widget` resolves `Widget` to a's), but types
+        // an imported impl's operations write are stamped by bare name in this
+        // module (WellKnownTypeApp's hash resolver), so making the local one win
+        // re-stamps an imported `newtype Key`'s impl onto a local `type Key`.
+        // Open: see the hand-back of 2026-12-05.
         val allTypeDeclarations = buildResult.registry.typeDeclarations +
-            (importContext?.importedTypes ?: emptyMap()).filterKeys { it !in localTypeNames }
+            (importContext?.importedTypes ?: emptyMap())
         // A bare name that means two declarations and that nothing in scope
         // settles: refused where it is written, never picked.
         val ambiguousTypeNames = HashMap<String, Set<String>>(importContext?.ambiguousTypes ?: emptyMap())

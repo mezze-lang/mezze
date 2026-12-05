@@ -3089,7 +3089,7 @@ class Checker(internal val input: CoreInput) {
     /** The arguments of [a]'s generic alias, read off the live [fields] at the fields the alias writes as a bare variable. */
     private fun genericArgs(a: RecordType, fields: Map<String, MezzeType>): List<MezzeType>? {
         val hash = (a.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash ?: return null
-        val decl = closedRecordAliases.firstOrNull { it.second == hash }?.let { registry.typeDeclarations[it.first] } ?: return null
+        val decl = closedRecordAliases.firstOrNull { it.second == hash }?.let { registry.lookupType(it.first, hash) } ?: return null
         val def = decl.definition as? ParsedRecordDef ?: return null
         return decl.typeParams.map { p ->
             val field = def.fields.firstOrNull { f -> (f.type as? ParsedNamedType)?.name?.removePrefix("'") == p.removePrefix("'") } ?: return null
@@ -3101,7 +3101,7 @@ class Checker(internal val input: CoreInput) {
     private fun fittedArgs(a: RecordType, fields: Map<String, MezzeType>): List<MezzeType>? {
         val hash = (a.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash ?: return null
         val name = closedRecordAliases.firstOrNull { it.second == hash }?.first ?: return null
-        val decl = registry.typeDeclarations[name] ?: return null
+        val decl = registry.lookupType(name, hash) ?: return null
         val args = decl.typeParams.map { s.fresh() }
         val body = s.expand(TypeApplication(name, args, a.identity)) as? RecordType ?: return null
         if (body.fields.keys != fields.keys) return null

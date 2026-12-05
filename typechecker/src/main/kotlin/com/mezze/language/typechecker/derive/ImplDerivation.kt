@@ -402,7 +402,7 @@ class ImplDerivation(
     fun hasDeclaredImplLeaf(type: MezzeType, seen: MutableSet<String> = mutableSetOf()): Boolean {
         if (type is MezzeType.NewtypeType) return true
         if (type is MezzeType.TypeApplication) {
-            val decl = registry.lookupType(type.constructor) ?: ModuleResolver.lookupTypeDeclaration(type.constructor)
+            val decl = registry.declOfWide(type.constructor, type.identity)
             if (decl?.definition is ParsedNewtypeDef) return true
             if (!seen.add(type.constructor)) return false
             val expanded = expandTypeApplicationToRecord(type, registry) ?: expandTypeApplicationToVariant(type, registry)

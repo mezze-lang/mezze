@@ -83,8 +83,7 @@ private fun derivesApplied(
     var unwrappedType: MezzeType = type
     var isNewtype = false
     run {
-        val typeDecl = registry.lookupType(type.constructor)
-            ?: ModuleResolver.lookupTypeDeclaration(type.constructor)
+        val typeDecl = registry.declOfWide(type.constructor, type.identity)
         if (typeDecl?.definition is ParsedNewtypeDef) {
             isNewtype = true
         }
@@ -344,7 +343,11 @@ private fun isOpenShape(type: MezzeType, registry: DeclarationRegistry): Boolean
         else -> null
     } ?: return false
 
-    val decl = registry.lookupType(name) ?: ModuleResolver.lookupTypeDeclaration(name) ?: return false
+    val decl = registry.declOfWide(name, when (type) {
+        is MezzeType.RecordType -> type.identity
+        is MezzeType.VariantType -> type.identity
+        else -> com.mezze.language.ast.TypeIdentity.Anonymous
+    }) ?: return false
     return when (val def = decl.definition) {
         is ParsedRecordDef -> def.isOpen
         is ParsedVariantDef -> def.isOpen

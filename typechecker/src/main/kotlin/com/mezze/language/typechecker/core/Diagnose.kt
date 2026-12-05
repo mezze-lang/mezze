@@ -457,7 +457,7 @@ internal class Diagnosis(private val c: Checker) {
                 it.fields.keys to (it.rowVar != null)
             }
             t is TypeApplication && e.receiver is ParsedIdentifier ->
-                (c.registry.typeDeclarations[t.constructor]?.definition as? ParsedRecordDef)?.let { def -> def.fields.map { it.name }.toSet() to def.isOpen } ?: return
+                (c.registry.declOf(t)?.definition as? ParsedRecordDef)?.let { def -> def.fields.map { it.name }.toSet() to def.isOpen } ?: return
             else -> return
         }
         if (e.member in names) return

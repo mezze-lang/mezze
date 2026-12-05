@@ -1362,7 +1362,7 @@ class TypedASTCompiler(
         ).filter { it !is VarType }
 
         for (candidate in candidates) {
-            val built = PrintTypeBuilder(printTypeDefs).build(candidate)
+            val built = PrintTypeBuilder(printTypeDefs, declaredTypes).build(candidate)
             if (isGround(built)) return built
         }
         val resultType: MezzeType? = null
@@ -1387,7 +1387,7 @@ class TypedASTCompiler(
         // `Variant(Some -> Dynamic)` — shaped enough to look foldable, and then
         // unreifiable once the value is in hand. Leaving the site alone is the
         // documented behaviour for "no shape"; a partial shape is no shape.
-        val shape = resultType?.let { PrintTypeBuilder(printTypeDefs).build(it) }
+        val shape = resultType?.let { PrintTypeBuilder(printTypeDefs, declaredTypes).build(it) }
         return if (shape != null && isGround(shape)) shape else null
     }
 
@@ -1766,7 +1766,7 @@ class TypedASTCompiler(
             // polymorphic, e.g. a match arm binding on an undeclared variant.
             val ownField = (receiverType as? MezzeType.RecordType)?.fields?.containsKey(methodName) == true // its own field: a field call, not the printer
             if (opHash == null && !ownField && (methodName == Keywords.TO_DBG || methodName == Keywords.TO_STR)) {
-                val printType = PrintTypeBuilder(printTypeDefs).build(receiverType)
+                val printType = PrintTypeBuilder(printTypeDefs, declaredTypes).build(receiverType)
                 val receiverIR = compileReceiverExpr(fn.record)
                 return com.mezze.language.truffleir.InspectIR(
                     receiverIR, methodName == Keywords.TO_DBG, printType, src)
