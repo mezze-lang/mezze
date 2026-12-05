@@ -522,10 +522,10 @@ class BuildCommand {
             persisting?.join()
             // Recorded only now: the entry passed (a cache hit skips that check),
             // and the IR the record names is in the store.
-            val inputsDigest: String? = if (cached != null) inputsNow?.inputs else BuildInputs.record(
+            val inputsDigest: String? = if (cached != null) inputsNow?.inputs else com.mezze.language.typechecker.PhaseTiming.phase(null, "inputs-record") { BuildInputs.record(
                 currentDir, appConfig.name, manifestText, began, readSources,
                 BuildInputs.irDigest(loweredFunctions.functionHashes().map { it.hex }, performerRecords),
-            )
+            ) }
 
             // What the summary names: the JVM launcher always (sized by the jar it
             // runs), the native binary when built.
@@ -562,8 +562,9 @@ class BuildCommand {
             persisting?.await()
             // Wait for the incremental checked-module cache's async writers before
             // the store closes, so the next build reuses what this one checked.
-            com.mezze.language.typechecker.module.CheckedModuleCache.flush()
-            store.close()
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "end-flush") { com.mezze.language.typechecker.module.CheckedModuleCache.flush() }
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "store-close") { store.close() }
+            if (timing) System.err.println("[${(System.nanoTime() - buildStarted) / 1_000_000}ms] store closed")
         }
     }
 

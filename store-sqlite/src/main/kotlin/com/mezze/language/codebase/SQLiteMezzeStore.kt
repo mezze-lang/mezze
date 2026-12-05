@@ -2526,20 +2526,28 @@ class SQLiteMezzeStore private constructor(
 
     // ── a program's final IR, once (schema 28) ──────────────────────────────
 
-    @Synchronized
+    // By the first hex digit of the hash, a statement each, the store held only for one at a
+    // time: read beside lowering, a scan of the whole closure held up every other reader.
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (com.mezze.language.store.FinalElement) -> Unit): Boolean {
-        val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? ORDER BY c.hash"
-            else "SELECT c.hash, c.digest FROM final_closure c WHERE c.entry = ? ORDER BY c.hash"
+        val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
+            else "SELECT c.hash, c.digest FROM final_closure c WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
         var any = false
-        conn.prepareStatement(sql).use { st ->
-            st.setString(1, entry)
-            st.executeQuery().use { rs ->
-                while (rs.next()) {
-                    val bytes = if (withBytes) rs.getBytes(3) ?: return false else null
-                    each(com.mezze.language.store.FinalElement(Hash(rs.getString(1)), rs.getBytes(2), bytes))
-                    any = true
+        val digits = "0123456789abcdef"
+        for (i in digits.indices) {
+            val rows = ArrayList<com.mezze.language.store.FinalElement>()
+            synchronized(this) {
+                conn.prepareStatement(sql).use { st ->
+                    st.setString(1, entry); st.setString(2, digits[i].toString()); st.setString(3, if (i == 15) "g" else digits[i + 1].toString())
+                    st.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val bytes = if (withBytes) rs.getBytes(3) ?: return false else null
+                            rows.add(com.mezze.language.store.FinalElement(Hash(rs.getString(1)), rs.getBytes(2), bytes))
+                        }
+                    }
                 }
             }
+            for (r in rows) each(r)
+            if (rows.isNotEmpty()) any = true
         }
         return any
     }
@@ -3137,7 +3145,11 @@ class SQLiteMezzeStore private constructor(
         // decl that no longer exists, are both worse than either table alone.
         // DELETE first because FTS5 has no UPSERT — re-indexing a renamed or
         // re-documented decl would otherwise accumulate a row per version.
-        deleteDeclTextStmt.apply {
+        // Not for a module this transaction cleared and has not written this decl to since:
+        // there is no row to delete, and FTS5 finds one by these columns only by scanning
+        // the whole table — once a decl, it was most of a cold build's index write.
+        val written = clearedDeclModules[modulePath]
+        if (written == null || !written.add(declKind.dbValue + "\u0000" + declName)) deleteDeclTextStmt.apply {
             setString(1, modulePath)
             setString(2, declKind.dbValue)
             setString(3, declName)
@@ -3243,8 +3255,16 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
+    /**
+     * Modules whose decls this transaction cleared, each with the decls written to it
+     * since: a decl not among them has no text row to delete. Only inside a
+     * transaction (no other writer can come between), and forgotten when it ends.
+     */
+    private val clearedDeclModules = HashMap<String, HashSet<String>>()
+
     @Synchronized
     override fun clearDeclsForModule(modulePath: String) {
+        if (!conn.autoCommit) clearedDeclModules[modulePath] = HashSet() else clearedDeclModules.remove(modulePath)
         for (sql in listOf("DELETE FROM decls WHERE module_path = ?", "DELETE FROM decl_text WHERE module_path = ?")) {
             conn.prepareStatement(sql).use { stmt ->
                 stmt.setString(1, modulePath)
@@ -3290,20 +3310,25 @@ class SQLiteMezzeStore private constructor(
         // `blobs` cascades to edges, ability_impls (and their targets),
         // effect_performers and mono_specializations. The rest is keyed on the
         // hash without a foreign key, and goes here.
+        // One statement a table for all of them: most of these columns have no index,
+        // and a statement a hash scanned the table once per hash (an edit's 25 ms).
         val keyed = listOf(
-            "DELETE FROM usages WHERE from_hash = ?",
-            "DELETE FROM syntax_occurrences WHERE owner_hash = ?",
-            "DELETE FROM type_nodes WHERE owner_hash = ?",
-            "DELETE FROM type_node_effects WHERE owner_hash = ?",
-            "DELETE FROM type_node_constraints WHERE owner_hash = ?",
-            "DELETE FROM def_nodes WHERE owner_hash = ?",
-            "DELETE FROM def_node_effects WHERE owner_hash = ?",
-            "DELETE FROM def_node_constraints WHERE owner_hash = ?",
-            "DELETE FROM blobs WHERE hash = ?",
+            "usages" to "from_hash",
+            "syntax_occurrences" to "owner_hash",
+            "type_nodes" to "owner_hash",
+            "type_node_effects" to "owner_hash",
+            "type_node_constraints" to "owner_hash",
+            "def_nodes" to "owner_hash",
+            "def_node_effects" to "owner_hash",
+            "def_node_constraints" to "owner_hash",
+            "blobs" to "hash",
         )
-        for (sql in keyed) conn.prepareStatement(sql).use { st ->
-            for (h in garbage) { st.setString(1, h); st.addBatch() }
-            st.executeBatch()
+        for (chunk in garbage.chunked(500)) {
+            val marks = chunk.joinToString(",") { "?" }
+            for ((table, column) in keyed) conn.prepareStatement("DELETE FROM $table WHERE $column IN ($marks)").use { st ->
+                chunk.forEachIndexed { i, h -> st.setString(i + 1, h) }
+                st.executeUpdate()
+            }
         }
         for (h in garbage) { l1Blobs.remove(h); l1IR.remove(h) }
     }
@@ -4098,9 +4123,11 @@ class SQLiteMezzeStore private constructor(
         return try {
             val result = block()
             conn.commit()
+            synchronized(this) { clearedDeclModules.clear() }
             result
         } catch (e: Exception) {
             conn.rollback()
+            synchronized(this) { clearedDeclModules.clear() }
             // Restore L1 to its pre-transaction state.
             l1Blobs.clear(); l1Blobs.putAll(savedBlobs)
             l1IR.clear(); l1IR.putAll(savedIR)

@@ -252,5 +252,22 @@ class TextSearchTest {
         assertEquals(listOf("after_rebuild"), found("rebuild"))
     }
 
+    /**
+     * Re-indexing a module clears its rows and writes them again, and a decl written
+     * right after the clear skips the text row's delete (FTS5 finds it only by a
+     * scan). The same decl written twice still has one row: the second write is not
+     * the first since the clear, and deletes.
+     */
+    @Test
+    fun `a decl written twice after its module was cleared is found once`() {
+        decl("twice_named")
+        store.transaction {
+            store.clearDeclsForModule("app")
+            decl("twice_named")
+            decl("twice_named")
+        }
+        assertEquals(listOf("twice_named"), found("twice_named"))
+    }
+
     private fun names(rows: List<DeclRow>) = rows.map { it.declName }.sorted()
 }
