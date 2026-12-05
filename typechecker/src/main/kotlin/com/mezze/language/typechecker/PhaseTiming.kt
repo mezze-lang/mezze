@@ -21,6 +21,7 @@ object PhaseTiming {
         var child = 0L
         var childCpu = 0L
         var startCpu = 0L
+        var startAlloc = 0L
         var childModules = 0L
         var accNanos: HashMap<String, LongArray>? = null
     }
@@ -28,7 +29,7 @@ object PhaseTiming {
     private val stack = ThreadLocal.withInitial { ArrayList<Frame>() }
 
     fun begin(): Long {
-        stack.get().add(Frame().also { it.startCpu = cpu() })
+        stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc() })
         return System.nanoTime()
     }
 
@@ -37,6 +38,9 @@ object PhaseTiming {
     private val threads = java.lang.management.ManagementFactory.getThreadMXBean()
 
     private fun cpu(): Long = try { threads.currentThreadCpuTime } catch (_: Throwable) { 0L }
+
+    /** Bytes this thread has allocated (where the VM says), so a phase's line says what it costs the collector. */
+    private fun alloc(): Long = try { (threads as? com.sun.management.ThreadMXBean)?.currentThreadAllocatedBytes ?: 0L } catch (_: Throwable) { 0L }
 
     fun end(module: String?, name: String, start: Long) {
         val dt = System.nanoTime() - start
@@ -51,7 +55,7 @@ object PhaseTiming {
         }
         val label = module ?: "<entry>"
         val own = if (name == "check-module") " own=${ms(dt - f.childModules)}ms" else ""
-        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own cpu=${ms(dc - f.childCpu)}ms d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
+        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own cpu=${ms(dc - f.childCpu)}ms alloc=${(alloc() - f.startAlloc) / 1_000_000}MB d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
         f.accNanos?.forEach { (k, v) -> System.err.println("[timing] $label $name/$k self=${ms(v[0])}ms n=${v[1]} t=${Thread.currentThread().name}") }
     }
 

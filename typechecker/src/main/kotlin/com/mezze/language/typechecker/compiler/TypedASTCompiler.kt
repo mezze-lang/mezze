@@ -260,7 +260,26 @@ class TypedASTCompiler(
      *  in callee declaration order. Used by emitCallDirect to decide scalar ABI for
      *  cross-function direct calls (extends self-recursive coverage from #61).
      *  Source: declIndex (user TypedLetDecls) ∪ preloweredFunctions. */
-    private val hashToParamNames = mutableMapOf<Hash, List<String>>()
+    private val hashToParamNames = ParamNames()
+
+    /**
+     * Callee hash → param names: this build's entries over the prelowered functions'
+     * own, which are read when asked rather than copied in (copying decoded every
+     * standard-library function). A prelowered (non-thunk) function's names are what
+     * populating gave it, so an entry made BEFORE populating finished is dropped for
+     * it and one made after (a put) overrides it; `putIfAbsent` sees it as present.
+     */
+    private inner class ParamNames {
+        private val own = HashMap<Hash, List<String>>()
+        private fun pre(h: Hash): List<String>? =
+            if (h in preloweredFunctions && h !in preloweredThunkHashes) preloweredFunctions[h]?.paramNames else null
+        operator fun get(h: Hash): List<String>? = own[h] ?: pre(h)
+        operator fun set(h: Hash, v: List<String>) { own[h] = v }
+        fun putIfAbsent(h: Hash, v: List<String>) { if (get(h) == null) own[h] = v }
+        fun clear() = own.clear()
+        /** Populating ends: the prelowered functions' names win over what was registered so far. */
+        fun prelowered() { own.keys.removeIf { it in preloweredFunctions && it !in preloweredThunkHashes } }
+    }
 
     /** Populated as we compile each function: hash → its lowered FunctionIR.
      *  Used by emitCallDirect to inline tiny callees directly into the caller's
@@ -478,10 +497,8 @@ class TypedASTCompiler(
         performerRecords.clear()
         files.clear()
         for (f in fileOrder) files.getOrPut(f) { files.size }
+        // The prelowered functions are not copied in: they are read through [loweredFn].
         hashToFunctionIR.clear()
-        for ((h, fnIR) in preloweredFunctions) {
-            hashToFunctionIR[h] = LoweredUnits.Fn.pre(fnIR)
-        }
 
         // Pre-scan all modules to discover which functions need dictionary params.
         // This must happen before compilation so call sites can inject dict fields.
@@ -701,11 +718,11 @@ class TypedASTCompiler(
      * are extracted, and those it published are visible to the units after it.
      */
     private inline fun unit(id: Hash, lower: () -> FunctionIR): LoweredUnits.Fn {
-        units?.hit(id) { h -> hashToFunctionIR[h] }?.let { kept ->
+        units?.hit(id) { h -> loweredFn(h) }?.let { kept ->
             extractedFunctions.addAll(kept.fns.subList(1, kept.fns.size))
             for (h in kept.published) {
                 val fn = extractedFunctions.lastOrNull { it.hash == h } ?: continue
-                hashToFunctionIR.putIfAbsent(h, fn)
+                if (h !in preloweredFunctions) hashToFunctionIR.putIfAbsent(h, fn)
                 hashToParamNames.putIfAbsent(h, fn.ir.paramNames)
             }
             return kept.fns[0]
@@ -732,8 +749,11 @@ class TypedASTCompiler(
     private var unitMark = 0
 
     /** Another function's IR as lowered so far, recorded as an input of the unit being lowered. */
+    /** [h] as lowered so far — this build's, or the standard library's prelowered IR. */
+    private fun loweredFn(h: Hash): LoweredUnits.Fn? = hashToFunctionIR[h] ?: preloweredFunctions[h]?.let { LoweredUnits.Fn.pre(it) }
+
     private fun loweredIR(h: Hash): FunctionIR? {
-        val fn = hashToFunctionIR[h]
+        val fn = loweredFn(h)
         unitLookups?.add(h to fn)
         return fn?.ir
     }
@@ -4157,12 +4177,12 @@ class TypedASTCompiler(
                     val plainLambdaIR = valueIR as? MakeLambdaIR
                     if (!stmt.isRecursive && ownDicts.isEmpty() && stmtValue is TypedLambda &&
                         plainLambdaIR != null && plainLambdaIR.captures.isEmpty()) {
-                        val calleeFn = hashToFunctionIR[plainLambdaIR.functionHash].also { unitLookups?.add(plainLambdaIR.functionHash to it) }
+                        val calleeFn = loweredFn(plainLambdaIR.functionHash).also { unitLookups?.add(plainLambdaIR.functionHash to it) }
                             ?: extractedFunctions.lastOrNull { it.hash == plainLambdaIR.functionHash }
                                 ?.also { if (extractedFunctions.lastIndexOf(it) < unitMark) unitLookups?.add(it.hash to it) }
                         val calleeIR = calleeFn?.ir
                         if (calleeFn != null && calleeIR != null) {
-                            if (hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeFn) == null) publishedInUnit.add(calleeIR.hash)
+                            if (calleeIR.hash !in preloweredFunctions && hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeFn) == null) publishedInUnit.add(calleeIR.hash)
                             hashToParamNames.putIfAbsent(calleeIR.hash, calleeIR.paramNames)
                             plainLocalLambdaBySlot[slot] = calleeIR.hash
                         }
@@ -4760,13 +4780,11 @@ class TypedASTCompiler(
             }
         }
 
-        for ((hash, fnIR) in preloweredFunctions) {
-            // A thunk's `paramNames` is empty, which is not "a callable with no
-            // parameters": registering it would let a call site pick the scalar
-            // ABI for the thunk and hand its argument record to nothing.
-            if (hash in preloweredThunkHashes) continue
-            hashToParamNames[hash] = fnIR.paramNames
-        }
+        // A thunk's `paramNames` is empty, which is not "a callable with no
+        // parameters": registering it would let a call site pick the scalar
+        // ABI for the thunk and hand its argument record to nothing. Every other
+        // prelowered function's names win — read when asked (ParamNames).
+        hashToParamNames.prelowered()
     }
 
     /** Build a CallDirectIR, choosing the scalar ABI when we can statically prove

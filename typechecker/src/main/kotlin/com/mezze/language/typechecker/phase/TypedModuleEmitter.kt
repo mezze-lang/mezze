@@ -219,11 +219,11 @@ private fun compileModule(
         val all = (loadedModules.values + cachedResults.values).filter { !it.bodyRead }
         if (all.size > 1 && com.mezze.language.typechecker.MezzeExecutors.platformThreadsAvailable) all.parallelStream().forEach { it.typedModule }
     }
-    val seenModules = (loadedModules.values.asSequence() + cachedResults.values.asSequence()).mapNotNull { it.typedModule }.distinctBy { it.hash }
+    val seenModules = PhaseTiming.phase(null, "emit-seen") { (loadedModules.values.asSequence() + cachedResults.values.asSequence()).mapNotNull { it.typedModule }.distinctBy { it.hash }
         // The module being lowered is lowered as itself: an earlier check of it, kept
         // from a previous run, is not one of its imports.
         .filter { it.path != typedModule.path }
-        .sortedWith(compareBy({ it.path }, { it.hash.hex })).toList()
+        .sortedWith(compareBy({ it.path }, { it.hash.hex })).toList() }
 
     val allAbilityImpls = mutableListOf<TypedAbilityImpl>()
     allAbilityImpls.addAll(unthunked.abilityImpls)
@@ -234,12 +234,12 @@ private fun compileModule(
     // — the ability decides what its ops are called, and two abilities sharing an
     // op name are still different abilities. Declarations, not impls: an ability
     // nobody has implemented in this step still has its operations.
-    val abilityOpNames = buildMap {
+    val abilityOpNames = PhaseTiming.phase(null, "emit-opnames") { buildMap {
         val decls = unthunked.abilityDecls.asSequence() +
             PrecompiledStdlib.stdlibTypedModules.values.asSequence().flatMap { it.abilityDecls } +
             seenModules.asSequence().flatMap { it.abilityDecls }
         for (decl in decls) put(decl.hash, decl.operations.mapTo(HashSet()) { it.name })
-    }
+    } }
 
 
     val preludeHashes = mutableSetOf<Hash>()
@@ -264,10 +264,10 @@ private fun compileModule(
     }
 
     // A constrained value is built as a function taking the dictionaries, and each use calls it: lowering's own form.
-    val constrainedValues = com.mezze.language.typechecker.compiler.ConstrainedValues.of(listOf(unthunked) + importedModules + PrecompiledStdlib.stdlibTypedModules.values)
+    val constrainedValues = PhaseTiming.phase(null, "emit-cv") { com.mezze.language.typechecker.compiler.ConstrainedValues.of(listOf(unthunked) + importedModules + PrecompiledStdlib.stdlibTypedModules.values) }
     val thunkArrows = HashMap<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType>()
     val wrapped = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(unthunked, constrainedValues, thunkArrows)
-    for (i in importedModules.indices) importedModules[i] = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(importedModules[i], constrainedValues, thunkArrows)
+    PhaseTiming.phase(null, "emit-cv-lower") { for (i in importedModules.indices) importedModules[i] = com.mezze.language.typechecker.compiler.ConstrainedValues.lowered(importedModules[i], constrainedValues, thunkArrows) }
 
     val declIndex = mutableMapOf<Hash, TypedLetDecl>()
     for (d in wrapped.decls) {
@@ -279,6 +279,7 @@ private fun compileModule(
     // BUG B / #333: collect declared record-type field shapes from the UN-wrapped
     // modules (wrapTopLevel strips TypedTypeDecls from `wrapped`) so mono can
     // structurally recover an identity-less record receiver's nominal impl.
+    val emitShapes = PhaseTiming.begin()
     val recordShapesForMono = HashMap<com.mezze.language.typedast.Hash, Map<String, com.mezze.language.ast.MezzeType>>()
     for (m in (listOf(typedModule) + importedModules + stdlibModulesForMono)) {
         for (d in m.decls) {
@@ -309,17 +310,18 @@ private fun compileModule(
             }
         }
     }
+    PhaseTiming.end(null, "emit-shapes", emitShapes)
     // ONE decision about what counts as a usable per-site arrow, for both
     // consumers. Only a FULLY resolved arrow is kept: `holdsTypeVar` walks a
     // FunctionType's ability constraints too, so one whose constraint operand is
     // still open says no more than the scheme does.
-    val resolvedCallSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType.FunctionType> =
+    val resolvedCallSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType.FunctionType> = PhaseTiming.phase(null, "emit-arrows") {
         (if (thunkArrows.isEmpty()) callSiteArrows else callSiteArrows + thunkArrows).mapNotNull { (loc, ty) ->
             val applied = substitution.apply(ty)
             if (applied is com.mezze.language.ast.MezzeType.FunctionType &&
                 !applied.holdsTypeVar()
             ) loc to applied else null
-        }.toMap()
+        }.toMap() }
     val monoResult = PhaseTiming.phase(null, "lower-mono") { MonoDriver.run(
         entry = wrapped,
         imported = importedModules,
@@ -332,17 +334,19 @@ private fun compileModule(
     // Neither table is wrapped in a catch that substitutes an empty map: an empty
     // stdlib table does not degrade, it silently re-lowers the whole prelude and
     // loses the dict methods the prescan recorded. Measured at zero firings.
-    val stdlibFns = PrecompiledStdlib.preloweredFunctions +
-        PrecompiledDeps.preloweredFunctions   // #46: serve cached dep IR, don't re-lower
+    // Not copied when there is no dependency IR: the standard library's map decodes a
+    // function when it is read, and a copy reads (decodes) all of them — 116 MB.
+    val stdlibFns = if (PrecompiledDeps.preloweredFunctions.isEmpty()) PrecompiledStdlib.preloweredFunctions
+        else PrecompiledStdlib.preloweredFunctions + PrecompiledDeps.preloweredFunctions  // #46: serve cached dep IR, don't re-lower
     val stdlibDictMethods = PrecompiledStdlib.preloweredDictMethods
     // Non-lambda stdlib lets (`pub let toggle_bool = toggle`) are prelowered as
     // thunks; the compiler must know them to keep their call sites off
     // CallDirect — see `TypedASTCompiler.preloweredThunkHashes`.
-    val stdlibThunkHashes = PrecompiledStdlib.stdlibTypedModules.values.asSequence()
+    val stdlibThunkHashes = PhaseTiming.phase(null, "emit-thunks") { PrecompiledStdlib.stdlibTypedModules.values.asSequence()
         .flatMap { it.decls.asSequence() }
         .filterIsInstance<TypedLetDecl>()
         .filter { it.value !is TypedLambda }
-        .mapTo(HashSet()) { it.hash }
+        .mapTo(HashSet()) { it.hash } }
     fun newCompiler() = TypedASTCompiler(
         abilityImpls = allAbilityImpls,
         stdlibHashes = preludeHashes,
@@ -363,7 +367,7 @@ private fun compileModule(
     // modules (wrapTopLevel strips TypedTypeDecls from `wrapped`).
     // Local declarations first, so one shadows an imported type of the same name
     // rather than the reverse.
-    val printTypes = com.mezze.language.typechecker.compiler.PrintTypeDefs.forModule(typedModule, importedModules)
+    val printTypes = PhaseTiming.phase(null, "emit-printtypes") { com.mezze.language.typechecker.compiler.PrintTypeDefs.forModule(typedModule, importedModules) }
     val fileOrder = (sequenceOf(wrapped) + importedModules.asSequence())
         .flatMap { m -> m.decls.asSequence().filterIsInstance<TypedLetDecl>().map { it.loc.file } }.distinct().toList()
     fun configured(c: TypedASTCompiler) = c.apply {
@@ -371,7 +375,7 @@ private fun compileModule(
         setPrintTypeDefs(printTypes.defs, printTypes.params, printTypes.byIdentity)
         this.fileOrder = fileOrder
     }
-    val compiler = configured(newCompiler())
+    val compiler = PhaseTiming.phase(null, "emit-compiler") { configured(newCompiler()) }
 
     // Compile the decls the local-lambda pass produced, not the ones handed to
     // mono: a polymorphic local lambda is monomorphised in place, and the only
