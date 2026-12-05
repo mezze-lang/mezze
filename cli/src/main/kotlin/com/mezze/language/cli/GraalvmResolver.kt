@@ -189,7 +189,42 @@ object GraalvmResolver {
         File(home, "bin/native-image").canExecute() ||
             File(home, "bin/native-image.cmd").canExecute()
 
-    private fun runVersion(java: File): String? = try {
+    private fun runVersion(java: File): String? = versionOf(java, File(File(MezzeHome.home, "cache"), "java-version.properties"), ::runJavaVersion)
+
+    /**
+     * `java -version`'s output for [java], kept in [cacheFile] — every build asked
+     * each candidate JDK, ~50 ms a process. Kept under the executable's real path
+     * and VALIDATED on every read against what identifies an installation: the
+     * executable's size and modification time and the content of its home's
+     * `release` file (which names the version). Anything different runs [run] again.
+     */
+    internal fun versionOf(exe: File, cacheFile: File, run: (File) -> String?): String? {
+        val real = try { exe.canonicalFile } catch (_: Exception) { exe }
+        val home = real.parentFile?.parentFile
+        val release = home?.let { File(it, "release") }?.takeIf { it.isFile }?.let { f ->
+            try { java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes())) } catch (_: Exception) { null }
+        } ?: "-"
+        val stamp = "${real.length()}:${real.lastModified()}:$release"
+        val props = java.util.Properties()
+        try { if (cacheFile.isFile) cacheFile.inputStream().use { props.load(it) } } catch (_: Exception) { props.clear() }
+        val key = real.path
+        props.getProperty(key)?.let { v ->
+            val sep = v.indexOf('|')
+            if (sep > 0 && v.substring(0, sep) == stamp) return String(java.util.Base64.getDecoder().decode(v.substring(sep + 1)))
+        }
+        val out = run(exe) ?: return null
+        props.setProperty(key, stamp + "|" + java.util.Base64.getEncoder().encodeToString(out.toByteArray()))
+        try {
+            cacheFile.parentFile?.mkdirs()
+            // Written aside and moved, so a concurrent build reads the old file or the new one, never half of one.
+            val tmp = File(cacheFile.parentFile, cacheFile.name + "." + ProcessHandle.current().pid() + ".tmp")
+            tmp.outputStream().use { props.store(it, null) }
+            java.nio.file.Files.move(tmp.toPath(), cacheFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: Exception) { }
+        return out
+    }
+
+    private fun runJavaVersion(java: File): String? = try {
         val proc = ProcessBuilder(java.absolutePath, "-version")
             .redirectErrorStream(true)  // `java -version` prints to stderr
             .start()

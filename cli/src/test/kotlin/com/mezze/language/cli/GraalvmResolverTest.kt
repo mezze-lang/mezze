@@ -140,4 +140,22 @@ class GraalvmResolverTest {
         assertTrue(r.canRun, "expected a runnable JDK on the build machine; got ${r.kind}")
         assertNotNull(r.javaExe)
     }
+
+    @Test fun `java -version is asked once per installation and again when it changes`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) {
+        val home = java.io.File(dir, "jdk").apply { java.io.File(this, "bin").mkdirs() }
+        val exe = java.io.File(home, "bin/java").apply { writeText("#!/bin/sh"); setExecutable(true) }
+        val release = java.io.File(home, "release").apply { writeText("JAVA_VERSION=\"25.0.1\"") }
+        val cache = java.io.File(dir, "cache/java-version.properties")
+        var runs = 0
+        val run = { _: java.io.File -> runs++; "openjdk version \"25.0.$runs\"" }
+        assertEquals("openjdk version \"25.0.1\"", GraalvmResolver.versionOf(exe, cache, run))
+        assertEquals("openjdk version \"25.0.1\"", GraalvmResolver.versionOf(exe, cache, run))
+        assertEquals(1, runs, "an unchanged JDK is not asked again")
+        release.writeText("JAVA_VERSION=\"25.0.2\"")
+        assertEquals("openjdk version \"25.0.2\"", GraalvmResolver.versionOf(exe, cache, run))
+        assertEquals(2, runs, "a JDK whose release changed is asked again")
+        exe.writeText("#!/bin/sh\n# another build")
+        GraalvmResolver.versionOf(exe, cache, run)
+        assertEquals(3, runs, "a JDK whose executable changed is asked again")
+    }
 }
