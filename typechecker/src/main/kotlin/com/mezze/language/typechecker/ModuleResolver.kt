@@ -1731,6 +1731,8 @@ class ModuleResolver(
             for (d in imports) importers[d].add(i)
         }
         val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
+        /** Each module stamped in this pass, as its record has it: what an importer's record reads of it before it is put. */
+        val builtParsed = java.util.concurrent.ConcurrentHashMap<String, ParsedModule>()
         val trees = Array(groups.size) { java.util.concurrent.CompletableFuture<StampedGroup>() }
         val lock = Object()
         var inFlight = 0
@@ -1739,7 +1741,17 @@ class ModuleResolver(
             inFlight++
             ModuleParsePool.executor.execute {
                 val done = try { stampTrees(groups[i], raws, memo, stampedNow, peers) } catch (t: Throwable) { trees[i].completeExceptionally(t); null }
-                done?.let { it.peers(peers); trees[i].complete(it) }
+                done?.let {
+                    it.peers(peers)
+                    // Its records are built here, beside the other groups being stamped: the thread that puts
+                    // them in order then only puts them. (A stdlib module's identities are registered as its
+                    // record is built, on that thread.)
+                    if (it.members.none(ModulePathConventions::isStdlib)) {
+                        it.built = buildModules(it, raws) { dep -> builtParsed[dep] ?: getFromCache(world, dep)?.parsedModule }
+                        it.built!!.forEachIndexed { k, m -> builtParsed[it.members[k]] = m.parsedModule!! }
+                    }
+                    trees[i].complete(it)
+                }
                 synchronized(lock) {
                     inFlight--
                     if (done != null && !stopped) for (d in importers[i]) if (--waiting[d] == 0) start(d)
@@ -1916,8 +1928,17 @@ class ModuleResolver(
         val expandedHere: Set<String>,
         val recorder: RecordingScope?,
     ) {
+        private val identities = arrayOfNulls<Hash>(members.size)
+
+        /** The fingerprint of member [i]'s stamped tree, taken once. */
+        fun identity(i: Int): Hash = identities[i] ?: ModuleIdentity.fingerprint(trees[i]).also { identities[i] = it }
+
+        /** Its members' cache records, where the thread that stamped it built them ([buildModules]). */
+        @Volatile
+        var built: List<Module>? = null
+
         fun peers(into: MutableMap<String, Peer>) = members.forEachIndexed { i, path ->
-            val identity = ModuleIdentity.fingerprint(trees[i])
+            val identity = identity(i)
             into[path] = Peer(identity, StampRecord.token(identity, surfaces[i]), ModuleIdentity.Visible(trees[i], null))
         }
     }
@@ -1996,6 +2017,58 @@ class ModuleResolver(
         return StampedGroup(members, stamped, surfaces, against, againstTokens, expandedHere, recorder)
     }
 
+    /**
+     * The cache records of [g]'s members, as [cacheGroup] puts them — built apart from putting them, so a
+     * pass that stamps many groups at once builds each on the thread that stamped it, not one after
+     * another on the thread that puts them in order. [moduleOf] answers a module outside the group, stamped
+     * before it, as its record has it.
+     */
+    private fun buildModules(g: StampedGroup, raws: Map<String, Raw>, moduleOf: (String) -> ParsedModule?): List<Module> {
+        val members = g.members
+        val stamped = g.trees
+        val surfaces = g.surfaces
+        val against = g.against
+        val expandedHere = g.expandedHere
+        val sources = members.associateWith { raws.getValue(it).source.hash }
+        return members.mapIndexed { i, path ->
+            val stampedModule = stamped[i]
+            // An impl of an IMPORTED ability parses as a performer: the parser can only
+            // recognise abilities declared in the same file. The checker reclassifies it
+            // once imports are known (ContextBuilder), and `updateModuleExports` then
+            // rebuilds this record's index — but only for a module that is CHECKED. A
+            // module whose typed result comes from the store (StoreHydrator) is never
+            // re-checked, so its index kept the raw parse: `mezze_js::codec`'s 15
+            // `impl EncodeScalar for JsC`-style impls were invisible and `.to_js {}`
+            // failed with "format lacks EncodeScalar" on every warm `mez dev`. Reclassify
+            // here, by the same rule, from the names this module's own `use`s bring in.
+            // Content hashes are kept, so identity is unchanged.
+            val module = reclassifyByImports(stampedModule) { dep ->
+                (if (dep in members) raws.getValue(dep).parsed else null) ?: moduleOf(dep)
+            }
+            if (ModulePathConventions.isStdlib(path)) com.mezze.language.typechecker.StdlibIdentities.register(module)
+            PhaseTiming.phase(path, "module-record") { Module(
+                path = ModulePath.parse(path),
+                filePath = raws.getValue(path).source.filePath,
+                exports = extractExportsFromParsedModule(module, path),
+                dependencies = extractDependenciesFromParsedModule(module),
+                sourceHash = raws.getValue(path).source.hash,
+                index = ProgramIndex.build(module),
+                parsedModule = module,
+                // `source` feeds the identities importers compute against this
+                // module: it stays the stamped module, so the reclassification
+                // above changes what is INDEXED, never what anything hashes to.
+                source = stampedModule,
+                identity = g.identity(i),
+                stampedAgainst = against.toMap(),
+                groupSources = sources - path,
+                stamp = StampInfo(surfaces[i], StampRecord.token(if (module === stampedModule) g.identity(i) else ModuleIdentity.fingerprint(module), surfaces[i])),
+                declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
+                keyable = members.size == 1 && path !in expandedHere &&
+                    raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
+            ) }
+        }
+    }
+
     /** Make modules of a stamped group, cache them, and keep their records. */
     private fun cacheGroup(
         g: StampedGroup,
@@ -2017,42 +2090,10 @@ class ModuleResolver(
         val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
             members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null }
 
+        val builtModules = g.built ?: buildModules(g, raws) { dep -> getFromCache(world, dep)?.parsedModule }
         members.forEachIndexed { i, path ->
-            val stampedModule = stamped[i]
-            // An impl of an IMPORTED ability parses as a performer: the parser can only
-            // recognise abilities declared in the same file. The checker reclassifies it
-            // once imports are known (ContextBuilder), and `updateModuleExports` then
-            // rebuilds this record's index — but only for a module that is CHECKED. A
-            // module whose typed result comes from the store (StoreHydrator) is never
-            // re-checked, so its index kept the raw parse: `mezze_js::codec`'s 15
-            // `impl EncodeScalar for JsC`-style impls were invisible and `.to_js {}`
-            // failed with "format lacks EncodeScalar" on every warm `mez dev`. Reclassify
-            // here, by the same rule, from the names this module's own `use`s bring in.
-            // Content hashes are kept, so identity is unchanged.
-            val module = reclassifyByImports(stampedModule) { dep ->
-                (if (dep in members) raws.getValue(dep).parsed else null) ?: getFromCache(world, dep)?.parsedModule
-            }
-            if (ModulePathConventions.isStdlib(path)) com.mezze.language.typechecker.StdlibIdentities.register(module)
-            val built = PhaseTiming.phase(path, "module-record") { Module(
-                path = ModulePath.parse(path),
-                filePath = raws.getValue(path).source.filePath,
-                exports = extractExportsFromParsedModule(module, path),
-                dependencies = extractDependenciesFromParsedModule(module),
-                sourceHash = raws.getValue(path).source.hash,
-                index = ProgramIndex.build(module),
-                parsedModule = module,
-                // `source` feeds the identities importers compute against this
-                // module: it stays the stamped module, so the reclassification
-                // above changes what is INDEXED, never what anything hashes to.
-                source = stampedModule,
-                identity = ModuleIdentity.fingerprint(stampedModule),
-                stampedAgainst = against.toMap(),
-                groupSources = sources - path,
-                stamp = StampInfo(surfaces[i], StampRecord.token(ModuleIdentity.fingerprint(module), surfaces[i])),
-                declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
-                keyable = members.size == 1 && path !in expandedHere &&
-                    raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
-            ) }
+            val built = builtModules[i]
+            val module = built.parsedModule!!
             putInCache(world, path, built)
             stampedNow.add(path)
             memo[path] = true
