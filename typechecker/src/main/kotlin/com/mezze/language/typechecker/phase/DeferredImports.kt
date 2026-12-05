@@ -307,7 +307,7 @@ private class DeferredImports(
     private fun method(r: Registered, i: Int): InherentMethodInfo {
         val methods = r.methods ?: arrayOfNulls<InherentMethodInfo>(r.decl.operations.size).also { r.methods = it }
         methods[i]?.let { return it }
-        val target = r.target ?: this.impls.importedInherentTarget(r.decl)!!.also { r.target = it }
+        val target = r.target ?: this.impls.importedInherentTarget(r.decl, imports.inherentTargetHashByImpl[r.key])!!.also { r.target = it }
         return this.impls.importedInherentMethod(
             target, r.decl, r.key, r.decl.operations[i],
             opReturnTypes = imports.inherentImplOpReturnTypes[r.key].orEmpty(),

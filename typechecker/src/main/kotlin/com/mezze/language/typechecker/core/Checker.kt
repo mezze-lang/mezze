@@ -2415,6 +2415,12 @@ class Checker(internal val input: CoreInput) {
         return DStatic(a, ma.member, ma.memberLoc, arg, fn, ob.args[0], e.loc, fn.returnType).also { it.open = true }
     }
 
+    /** Whether an impl for the declared type [target] is some other declaration's than the receiver [known]'s own. */
+    private fun ownedElsewhere(known: MezzeType, target: com.mezze.language.typedast.Hash?): Boolean {
+        val mine = com.mezze.language.typechecker.util.declaredHashOf(known) ?: return false
+        return target != null && target != mine && target !in com.mezze.language.typechecker.util.receiverDispatchHashes(known)
+    }
+
     /** The inherent methods and the abilities with an operation of each name asked for so far. */
     private val methodsNamed = HashMap<String, Pair<List<TypingContext.InherentMethodInfo>, List<AbilityDef>>>()
 
@@ -2445,11 +2451,13 @@ class Checker(internal val input: CoreInput) {
                             (registry.typeDeclarations[tag]?.definition as? ParsedRecordDef)?.fields?.map { it.name }.orEmpty(), e.loc)
                     }
                 }
+                // A receiver of a declared type is never given another declared type's method, by its name or its shape.
+                val open = inherent.filterNot { ownedElsewhere(known, it.targetTypeHash) }
                 val picked = pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash }
-                    ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> inherent.filter { it.targetTypeName == n }.singleOrNull() }
+                    ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> open.filter { it.targetTypeName == n }.singleOrNull() }
                     // An impl for the constructor at particular arguments (`impl Seq (Seq 'a)`): the one whose target the receiver can be.
-                    ?: com.mezze.language.typechecker.util.pickByStructure(known, inherent.filter { it.targetType != null }) { it.targetType }
-                    ?: inherent.singleOrNull()?.takeIf { able.isEmpty() }
+                    ?: com.mezze.language.typechecker.util.pickByStructure(known, open.filter { it.targetType != null }) { it.targetType }
+                    ?: open.singleOrNull()?.takeIf { able.isEmpty() }
                 if (picked != null) return inherentCall(e, ma, recv, picked, env)
                 if (able.isEmpty()) {
                     // A record has no methods: what is called is a field, and one it does not have is the program's fault.
@@ -2653,7 +2661,7 @@ class Checker(internal val input: CoreInput) {
                 if (info.field != null) return
                 val known = s.resolve(s.prune(receiver))
                 val picked = pickByReceiverHash(known, candidates, { it.targetType }) { it.targetTypeHash }
-                    ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> candidates.filter { it.targetTypeName == n }.singleOrNull() }
+                    ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> candidates.filter { it.targetTypeName == n && !ownedElsewhere(known, it.targetTypeHash) }.singleOrNull() }
                     ?: throw TypeError("no-method", "no '${ma.member}' for the receiver's type")
                 // What the chosen method asks of its impl's variables (`with Ord 'v`), this use is asked for, at its types.
                 abilities.site = e.loc

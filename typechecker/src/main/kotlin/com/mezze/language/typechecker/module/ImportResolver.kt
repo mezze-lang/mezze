@@ -817,6 +817,7 @@ class ImportResolver(
             abilitiesByHash = abilitiesByHash,
             moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
             abilityDeclHashByImpl = module?.let { abilityIdentityForImpls(it.index) } ?: emptyMap(),
+            inherentTargetHashByImpl = module?.let { inherentTargetIdentityForImpls(it.index) } ?: emptyMap(),
             metadataByHash = module?.let { exportMetadata(it) } ?: emptyMap(),
         )
     }
@@ -1016,6 +1017,7 @@ class ImportResolver(
             abilitiesByHash = abilitiesByHash,
             moduleAbilitiesByHash = module?.index?.abilityDeclarations?.values?.mapNotNull { d -> d.contentHash?.let { it to d } }?.toMap() ?: emptyMap(),
             abilityDeclHashByImpl = module?.let { abilityIdentityForImpls(it.index) } ?: emptyMap(),
+            inherentTargetHashByImpl = module?.let { inherentTargetIdentityForImpls(it.index) } ?: emptyMap(),
             metadataByHash = module?.let { exportMetadata(it) } ?: emptyMap(),
         )
     }
@@ -1334,6 +1336,16 @@ class ImportResolver(
  * impl whose module merely IMPORTED the ability is left untagged, which is what
  * it had before.
  */
+/** Each inherent impl of [index]'s module whose target is a type that module declares, to that type's identity. */
+private fun inherentTargetIdentityForImpls(index: ProgramIndex): Map<Hash, Hash> = buildMap {
+    for ((implKey, implDecl) in index.abilityImplsByHash) {
+        if (!implDecl.isInherent) continue
+        val target = implDecl.targetTypes.singleOrNull() as? com.mezze.language.parsedast.ParsedNamedType ?: continue
+        val declHash = index.typeDeclarations[target.name]?.contentHash ?: continue
+        put(implKey, declHash)
+    }
+}
+
 private fun abilityIdentityForImpls(index: ProgramIndex): Map<Hash, Hash> = buildMap {
     for ((implKey, implDecl) in index.abilityImplsByHash) {
         if (implDecl.isInherent) continue

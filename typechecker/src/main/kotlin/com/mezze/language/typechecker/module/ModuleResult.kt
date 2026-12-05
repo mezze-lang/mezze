@@ -489,6 +489,11 @@ data class ModuleImportContext(
     // imported it); such an impl stays untagged and reachable by name, exactly as
     // before. See BUG 24.
     val abilityDeclHashByImpl: Map<Hash, Hash> = emptyMap(),
+    // The declared identity of each imported INHERENT impl's target type, resolved
+    // in the impl's OWN module. Read in the importer, a bare target name means
+    // whichever same-named type the importer sees, so two modules' `impl Widget`
+    // collided on one hash (or none) and dispatch fell back to the name.
+    val inherentTargetHashByImpl: Map<Hash, Hash> = emptyMap(),
     // Performers that answer at COMPILE time (they raise `Comptime`): a `perform`
     // of one is folded during the build. Decided in the performer's own module,
     // from its typed bodies; see CompileTimePerformers.
@@ -532,6 +537,7 @@ data class ModuleImportContext(
             inherentImplOpParamTypes = inherentImplOpParamTypes + other.inherentImplOpParamTypes,
             inherentImplOpEffects = inherentImplOpEffects + other.inherentImplOpEffects,
             abilityDeclHashByImpl = abilityDeclHashByImpl + other.abilityDeclHashByImpl,
+            inherentTargetHashByImpl = inherentTargetHashByImpl + other.inherentTargetHashByImpl,
             inherentImplOpConstraints = inherentImplOpConstraints + other.inherentImplOpConstraints,
             compileTimePerformers = compileTimePerformers + other.compileTimePerformers,
             comptimeLeavingPerformers = comptimeLeavingPerformers + other.comptimeLeavingPerformers,

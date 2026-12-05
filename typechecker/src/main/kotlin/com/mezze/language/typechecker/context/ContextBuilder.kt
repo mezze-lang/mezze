@@ -1169,7 +1169,7 @@ class ContextBuilder {
     )
 
     /** The target of the imported inherent impl [implDecl]; null when it names none. */
-    internal fun importedInherentTarget(implDecl: ParsedImplAbilityDecl): ImportedInherentTarget? {
+    internal fun importedInherentTarget(implDecl: ParsedImplAbilityDecl, ownTargetHash: Hash? = null): ImportedInherentTarget? {
         val targetTypeName = implDecl.targetTypes.map { getTypeName(it) }.firstOrNull() ?: return null
         val implTargetType = implDecl.targetTypes.firstOrNull()?.let { convertParsedTypeAnnotation(it) }
         // Constructor-level declared hash (see the identical note + rationale in
@@ -1178,7 +1178,9 @@ class ContextBuilder {
         // declared hash ONLY for a genuine type application with args
         // (`impl Result <T> <E>`) — never a bare nominal, whose cross-module hash
         // could differ from the receiver's and break name-fallback dispatch.
-        val targetTypeHash = currentTypeDecls[targetTypeName]?.contentHash
+        // The impl's own module's answer first: the importer's table is keyed by bare name.
+        val targetTypeHash = ownTargetHash
+            ?: currentTypeDecls[targetTypeName]?.contentHash
             ?: implTargetType?.takeIf { it is MezzeType.TypeApplication && it.args.isNotEmpty() }
                 ?.let { com.mezze.language.typechecker.util.declaredHashOf(it) }
         val targetTypeVarsByName = mutableMapOf<String, TypeVar>()
@@ -1285,9 +1287,10 @@ class ContextBuilder {
         opReturnTypes: Map<String, MezzeType> = emptyMap(),
         opParamTypes: Map<String, MezzeType> = emptyMap(),
         opEffects: Map<String, MezzeType.EffectRow> = emptyMap(),
-        opConstraints: Map<String, List<MezzeType.FunctionAbilityConstraint>> = emptyMap()
+        opConstraints: Map<String, List<MezzeType.FunctionAbilityConstraint>> = emptyMap(),
+        ownTargetHash: Hash? = null,
     ): TypingContext {
-        val target = importedInherentTarget(implDecl) ?: return ctx
+        val target = importedInherentTarget(implDecl, ownTargetHash) ?: return ctx
         var result = ctx
         for (op in implDecl.operations) {
             result = result.extendWithAnonymousMethod(

@@ -77,7 +77,8 @@ internal fun mergeImportContext(
                 opReturnTypes = opReturnTypes,
                 opParamTypes = opParamTypes,
                 opEffects = opEffects,
-                opConstraints = opConstraints
+                opConstraints = opConstraints,
+                ownTargetHash = importContext.inherentTargetHashByImpl[implKey],
             )
         } else {
             // The impl's OWN module first: inside it, `impl Show for B` can only mean
