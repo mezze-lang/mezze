@@ -18,12 +18,6 @@ import com.mezze.language.parsedast.Visibility
 import com.mezze.language.typedast.Hash
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.security.MessageDigest
 
 /*
@@ -37,9 +31,10 @@ import java.security.MessageDigest
  * interfaces are unchanged checks the same way, up to the identities it names.
  *
  * So a checked module keeps a [CheckTrace]: its source hash, and for every
- * project module in its import closure that module's [ModuleIface] as it was —
- * the shape (everything but exported values' types) and the types of the
- * exported values whose names its source mentions. While the trace holds, its
+ * project module it imports that module's [ModuleIface] as it was — the shape
+ * (everything but exported values' types) of it and of everything it imports in
+ * turn, as one digest, and the types of its exported values whose names the
+ * module's source mentions. While the trace holds, its
  * result is taken; the identities it holds are re-pointed ([Repoint]) to what
  * stamping gives them now. Identities are compared nowhere in the trace: an
  * interface names a declaration whose identity can change without its
@@ -148,16 +143,92 @@ internal class Normalizer(private val parts: List<Part>) {
  * name are still two).
  */
 internal object Canon {
-    private val json = Json { allowStructuredMapKeys = true; encodeDefaults = true; classDiscriminator = "#k" }
     private val dropped = setOf("loc", "leadingComments", "trailingComment", "docComment", "doc")
-    private val locKeys = setOf("file", "startLine", "startCol", "endLine", "endCol")
-    private val hexRun = Regex("^[0-9a-f]{32,}$")
     private val rowName = Regex("^(userOpen_)?row\\d+$")
 
     fun <T> of(serializer: KSerializer<T>, value: T, n: Normalizer): String {
         val sb = StringBuilder()
-        walk(json.encodeToJsonElement(serializer, value), n, HashMap(), sb)
+        Text(n, sb).encodeSerializableValue(serializer, value)
         return sb.toString()
+    }
+
+    /**
+     * [of]'s text, written as the value is encoded: element by element, a location
+     * or a comment left out, an identity normalized, a variable numbered by first
+     * appearance. (Encoded to a JSON tree and that tree walked, it was most of what
+     * working out an interface allocated.) It is only ever digested, by a build
+     * that keeps it beside its own compiler tag: what matters is what it covers.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private class Text(val n: Normalizer, val sb: StringBuilder) : kotlinx.serialization.encoding.AbstractEncoder() {
+        override val serializersModule: kotlinx.serialization.modules.SerializersModule = kotlinx.serialization.modules.EmptySerializersModule()
+        private val vars = HashMap<String, String>()
+
+        override fun encodeElement(descriptor: kotlinx.serialization.descriptors.SerialDescriptor, index: Int): Boolean {
+            val kind = descriptor.kind
+            if (kind == kotlinx.serialization.descriptors.StructureKind.CLASS || kind == kotlinx.serialization.descriptors.StructureKind.OBJECT) {
+                val name = descriptor.getElementName(index)
+                if (name in dropped) return false
+                sb.append(name).append(':')
+            } else sb.append(',')
+            return true
+        }
+
+        override fun beginStructure(descriptor: kotlinx.serialization.descriptors.SerialDescriptor): kotlinx.serialization.encoding.CompositeEncoder {
+            sb.append('{'); return this
+        }
+
+        override fun beginCollection(descriptor: kotlinx.serialization.descriptors.SerialDescriptor, collectionSize: Int): kotlinx.serialization.encoding.CompositeEncoder {
+            sb.append('[').append(collectionSize); return this
+        }
+
+        override fun endStructure(descriptor: kotlinx.serialization.descriptors.SerialDescriptor) { sb.append('}') }
+
+        override fun <T> encodeSerializableValue(serializer: kotlinx.serialization.SerializationStrategy<T>, value: T) {
+            when (value) {
+                is com.mezze.language.parsedast.Loc -> { sb.append('L'); return }
+                // A type variable: its identity is its id; its name only for what a name decides
+                // (a placeholder, a foreign kind, a written `'` variable) — a fresh one's number is noise.
+                is com.mezze.language.ast.TypeVar -> {
+                    val name = value.name
+                    val cls = when {
+                        name == com.mezze.language.ast.TypeVar.UNKNOWN_NAME || name == com.mezze.language.ast.TypeVar.FOREIGN_KIND_NAME -> name
+                        name.startsWith("'") -> "'"
+                        else -> ""
+                    }
+                    sb.append("TV(").append(vars.getOrPut(name + "/" + value.id) { cls + "#" + vars.size }).append(')')
+                    return
+                }
+                is com.mezze.language.ast.RowVar -> if (rowName.matches(value.name)) {
+                    sb.append("RV(").append(vars.getOrPut("row:" + value.name) { (if (value.name.startsWith("userOpen_")) "u" else "r") + "#" + vars.size }).append(')')
+                    return
+                }
+            }
+            super.encodeSerializableValue(serializer, value)
+        }
+
+        override fun encodeNull() { sb.append('n') }
+        override fun encodeNotNullMark() {}
+        override fun encodeBoolean(value: Boolean) { sb.append(if (value) 't' else 'f') }
+        override fun encodeByte(value: Byte) { sb.append(value.toInt()) }
+        override fun encodeShort(value: Short) { sb.append(value.toInt()) }
+        override fun encodeInt(value: Int) { sb.append(value) }
+        override fun encodeLong(value: Long) { sb.append(value) }
+        override fun encodeFloat(value: Float) { sb.append(value) }
+        override fun encodeDouble(value: Double) { sb.append(value) }
+        override fun encodeChar(value: Char) { sb.append('\'').append(value) }
+        override fun encodeEnum(enumDescriptor: kotlinx.serialization.descriptors.SerialDescriptor, index: Int) { sb.append(enumDescriptor.getElementName(index)) }
+        override fun encodeString(value: String) {
+            val shown = if (isIdentity(value)) n.norm(value) else value
+            sb.append('"').append(shown.length).append(':').append(shown)
+        }
+
+        /** A run of 32 or more hex digits: an identity, normalized where it is an unstable one. */
+        private fun isIdentity(s: String): Boolean {
+            if (s.length < 32) return false
+            for (c in s) if (!(c in '0'..'9' || c in 'a'..'f')) return false
+            return true
+        }
     }
 
     /**
@@ -173,6 +244,25 @@ internal object Canon {
 
     private class TypeText(val n: Normalizer) {
         val vars = HashMap<String, String>()
+
+        /**
+         * A long text refers back to a part it has written before, by number: a type that is a graph
+         * (`x1 = { a = x0, b = x0 }`, level upon level) written out doubles at every level. A short one
+         * — nearly every type — is written whole, as it always was (see [com.mezze.language.ast.SharedWalk]).
+         */
+        private var steps = 0
+        private var written: HashMap<MezzeType, Int>? = null
+
+        /** True when [t] was written before, and its number is now written instead. */
+        private fun writtenBefore(t: MezzeType, sb: StringBuilder): Boolean {
+            val w = written ?: run {
+                if (++steps <= com.mezze.language.ast.SharedWalk.LONG) return false
+                HashMap<MezzeType, Int>().also { written = it }
+            }
+            w[t]?.let { sb.append('@').append(it); return true }
+            w[t] = w.size
+            return false
+        }
 
         fun tv(v: com.mezze.language.ast.TypeVar, sb: StringBuilder) {
             val cls = when {
@@ -210,6 +300,8 @@ internal object Canon {
         }
 
         fun type(t: MezzeType, sb: StringBuilder) {
+            if ((t is MezzeType.RecordType || t is MezzeType.VariantType || t is MezzeType.FunctionType ||
+                    t is MezzeType.TypeApplication || t is MezzeType.NewtypeType) && writtenBefore(t, sb)) return
             when (t) {
                 is MezzeType.IntType -> sb.append("Int")
                 is MezzeType.FloatType -> sb.append("Float")
@@ -259,58 +351,6 @@ internal object Canon {
         }
     }
 
-    private fun walk(e: JsonElement, n: Normalizer, vars: MutableMap<String, String>, sb: StringBuilder) {
-        when (e) {
-            is JsonNull -> sb.append("null")
-            is JsonPrimitive -> {
-                val c = e.content
-                if (e.isString && hexRun.matches(c)) sb.append('"').append(n.norm(c)).append('"')
-                else if (e.isString) sb.append('"').append(c.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
-                else sb.append(c)
-            }
-            is JsonArray -> {
-                sb.append('[')
-                e.forEachIndexed { i, x -> if (i > 0) sb.append(','); walk(x, n, vars, sb) }
-                sb.append(']')
-            }
-            is JsonObject -> {
-                if (e.keys == locKeys) { sb.append("L"); return }
-                // A type variable: {name, level, id}; its identity is its id.
-                if ("id" in e && "name" in e && e.keys.all { it == "id" || it == "name" || it == "level" }) {
-                    val name = (e["name"] as? JsonPrimitive)?.content ?: ""
-                    val key = name + "/" + (e["id"] as? JsonPrimitive)?.content
-                    // Its name only for what a name decides (a placeholder, a foreign
-                    // kind, a written `'` variable): a fresh one's number is noise.
-                    val cls = when {
-                        name == com.mezze.language.ast.TypeVar.UNKNOWN_NAME || name == com.mezze.language.ast.TypeVar.FOREIGN_KIND_NAME -> name
-                        name.startsWith("'") -> "'"
-                        else -> ""
-                    }
-                    sb.append("TV(").append(vars.getOrPut(key) { cls + "#" + vars.size }).append(')')
-                    return
-                }
-                // A row variable: {name}, named `row<n>` or `userOpen_row<n>`.
-                if (e.keys == setOf("name")) {
-                    val name = (e["name"] as? JsonPrimitive)?.content ?: ""
-                    if (rowName.matches(name)) {
-                        val key = "row:$name"
-                        sb.append("RV(").append(vars.getOrPut(key) { (if (name.startsWith("userOpen_")) "u" else "r") + "#" + vars.size }).append(')')
-                        return
-                    }
-                }
-                sb.append('{')
-                var first = true
-                for ((k, v) in e) {
-                    if (k in dropped) continue
-                    if (!first) sb.append(','); first = false
-                    sb.append(k).append(':')
-                    walk(v, n, vars, sb)
-                }
-                sb.append('}')
-            }
-        }
-    }
-
     fun sha256(s: String): String =
         java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
 
@@ -336,7 +376,11 @@ data class ModuleIface(val shape: String, val lets: Map<String, String>) {
     internal val sortedLets: List<CheckTrace.Let> by lazy { lets.map { (k, v) -> CheckTrace.Let(k, v) }.sortedBy { it.name } }
 }
 
-/** See the file comment. [deps] is the project import closure, by path. */
+/**
+ * See the file comment. [deps] are the project modules the module imports itself, by path: each with
+ * its deep shape (its own interface shape and, transitively, those of what it imports — one digest)
+ * and the types of the values of it that the module's source names.
+ */
 @Serializable
 data class CheckTrace(
     val format: Int,
@@ -367,7 +411,7 @@ data class CheckTrace(
 
     companion object {
         /** Bump when what a trace covers, or how an interface is hashed, changes. */
-        const val FORMAT = 2
+        const val FORMAT = 3
     }
 }
 

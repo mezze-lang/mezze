@@ -61,6 +61,10 @@ class ModuleTypeChecker(
             val abilities = HashMap<String, com.mezze.language.parsedast.ParsedAbilityDecl>()
             var headersStale = false
 
+            /** [cachedEffectsAndAbilities]'s answer, with the [headerVersion] it was worked out at. */
+            @Volatile
+            var mergedHeaders: Pair<Long, Pair<Map<String, com.mezze.language.parsedast.ParsedEffectDecl>, Map<String, com.mezze.language.parsedast.ParsedAbilityDecl>>>? = null
+
             /**
              * The modules THIS THREAD is checking in this world, innermost last:
              * the chain of imports it is inside, which is what an import cycle is.
@@ -84,6 +88,9 @@ class ModuleTypeChecker(
 
             /** Each module's import closure ([closureOf]), with the resolver's [ModuleResolver.stampView] it was worked out in. */
             val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, List<String>?>>()
+
+            /** Each checked module's [deepShape], with the check (epoch) and the result it was worked out for. */
+            val deepShapes = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, TypedModuleResult, String>>()
         }
 
         /** See [Caches.verdicts]. [failure] is how it failed — null when it checks. */
@@ -135,7 +142,7 @@ class ModuleTypeChecker(
         @JvmOverloads
         fun clearCache(world: World = World.DEFAULT) {
             val c = caches(world)
-            synchronized(c.modulesLock) { c.modules.clear(); c.effects.clear(); c.abilities.clear(); c.headersStale = false }
+            synchronized(c.modulesLock) { c.modules.clear(); c.effects.clear(); c.abilities.clear(); c.headersStale = false; headerVersion.incrementAndGet() }
             c.verdicts.clear()
             // The catch here read "PrecompiledStdlib not initialized yet". It is an
             // object: touching it initialises it. Swallowing the failure left the
@@ -180,6 +187,7 @@ class ModuleTypeChecker(
             synchronized(c.modulesLock) {
                 if (c.modules.put(modulePath, module) != null) c.headersStale = true
                 else addHeaders(c, module)
+                headerVersion.incrementAndGet()
             }
         }
 
@@ -196,7 +204,20 @@ class ModuleTypeChecker(
         @JvmOverloads
         fun cachedEffectsAndAbilities(world: World = World.DEFAULT):
             Pair<Map<String, com.mezze.language.parsedast.ParsedEffectDecl>, Map<String, com.mezze.language.parsedast.ParsedAbilityDecl>> {
-            val base = synchronized(sharedBaseLock) { baseHeaders() }
+            // Asked by every module checked, and for each effect name an import merges: worked out once
+            // for every change to what is cached, not copied and merged whole under two locks per ask.
+            val c0 = caches(world)
+            val version = headerVersion.get()
+            c0.mergedHeaders?.takeIf { it.first == version }?.let { return it.second }
+            return mergedHeadersNow(world).also { c0.mergedHeaders = version to it }
+        }
+
+        /** Bumped by every change to a world's or the base's effect and ability declarations. */
+        private val headerVersion = java.util.concurrent.atomic.AtomicLong()
+
+        private fun mergedHeadersNow(world: World):
+            Pair<Map<String, com.mezze.language.parsedast.ParsedEffectDecl>, Map<String, com.mezze.language.parsedast.ParsedAbilityDecl>> {
+            val base = synchronized(sharedBaseLock) { baseHeaders().let { HashMap(it.effects) to HashMap(it.abilities) } }
             val c = caches(world)
             val own = synchronized(c.modulesLock) {
                 if (c.headersStale) {
@@ -206,7 +227,7 @@ class ModuleTypeChecker(
                 }
                 HashMap(c.effects) to HashMap(c.abilities)
             }
-            return (base.effects + own.first) to (base.abilities + own.second)
+            return (base.first + own.first) to (base.second + own.second)
         }
 
         private val sharedHeaders = Caches()
@@ -243,6 +264,7 @@ class ModuleTypeChecker(
             synchronized(sharedBaseLock) {
                 if (sharedBase.put(modulePath, module) != null) sharedHeaders.headersStale = true
                 else addHeaders(sharedHeaders, module)
+                headerVersion.incrementAndGet()
             }
         }
 
@@ -269,6 +291,7 @@ class ModuleTypeChecker(
                     else -> {}
                 }
                 sharedHeaders.headersStale = true
+                headerVersion.incrementAndGet()
             }
         }
 
@@ -323,6 +346,7 @@ class ModuleTypeChecker(
             synchronized(c.modulesLock) {
                 for (path in modulePaths) c.modules.remove(path)
                 c.headersStale = true
+                headerVersion.incrementAndGet()
             }
             // What imports them was confirmed against what they were.
             c.verdicts.clear()
@@ -498,16 +522,54 @@ class ModuleTypeChecker(
         if (trace.sourceHash != module.sourceHash?.hex) return false
         val raw = ModuleResolver.peekFromCache(world, module.modulePath) ?: return false
         if (!raw.keyable || raw.identity != module.identity) return false
-        val closure = closureOf(module.modulePath) ?: return false
-        if (closure != trace.deps.map { it.path }) return false
+        val direct = directImports(module.modulePath) ?: return false
+        if (direct != trace.deps.map { it.path }) return false
         if (!importsChecked) return true
         for (dep in trace.deps) {
             val r = getFromGlobalCacheIfChecked(dep.path) ?: return false
             val iface = r.cutoff?.value?.iface ?: return false
-            if (iface.shape != dep.shape) return false
+            if (deepShape(dep.path) != dep.shape) return false
             for (l in dep.lets) if (iface.lets[l.name] != l.hash) return false
         }
         return true
+    }
+
+    /**
+     * The project modules [path] imports itself, sorted — as stamping resolved them, no tree read.
+     * Null when it is not known to the resolver.
+     */
+    private fun directImports(path: String): List<String>? {
+        val against = ModuleResolver.peekFromCache(world, path)?.stampedAgainst ?: return null
+        val out = ArrayList<String>()
+        for ((dep, was) in against) if (was != null && dep != path && !ModulePathConventions.isStdlib(dep)) out.add(dep)
+        out.sort()
+        return out
+    }
+
+    /**
+     * [path]'s interface shape together with those of everything it imports, transitively, as one digest:
+     * its own shape and, for each module it imports itself, that module's deep shape. Equal exactly when
+     * every shape of the import closure, and the closure itself, is — what a trace compared module by
+     * module, one entry per module of the closure, in every importer's trace (a trace grew with the depth
+     * of the import graph, and keeping a project with the square of it). Kept per module, so each is
+     * worked out once. Null when a module of the closure is not checked here, or has no interface.
+     */
+    private fun deepShape(path: String, visiting: HashSet<String> = HashSet()): String? {
+        val r = getFromGlobalCacheIfChecked(path) ?: return null
+        val c = caches(world)
+        // Kept for this check only: a module's identity can stay what it was while a module it imports
+        // offers another interface (an impl removed two imports away), so it is no key for its imports'.
+        val epoch = ModuleResolver.checkEpoch(world)
+        c.deepShapes[path]?.takeIf { it.first == epoch && it.second === r }?.let { return it.third }
+        val shape = r.cutoff?.value?.iface?.shape ?: return null
+        val imports = directImports(path) ?: return null
+        if (!visiting.add(path)) return null
+        val text = StringBuilder(shape)
+        for (d in imports) text.append('\n').append(d).append(' ').append(deepShape(d, visiting) ?: return null)
+        visiting.remove(path)
+        val digest = Canon.sha256(text.toString())
+        c.deepShapes[path] = Triple(epoch, r, digest)
+        return digest
     }
 
     /** [path] as checked in this world, under the identity stamping gives it now; null when it is not. */
@@ -610,11 +672,8 @@ class ModuleTypeChecker(
         val closure = closureOf(path)
         val tables = ArrayList<Pair<String, Map<String, com.mezze.language.typedast.Hash>>>()
         raw?.declTable?.let { tables += path to it }
-        val deps = LinkedHashMap<String, TypedModuleResult?>()
-        for (p in closure.orEmpty()) {
-            ModuleResolver.peekFromCache(world, p)?.declTable?.let { tables += p to it }
-            deps[p] = getFromGlobalCacheIfChecked(p)
-        }
+        for (p in closure.orEmpty()) ModuleResolver.peekFromCache(world, p)?.declTable?.let { tables += p to it }
+        val direct = directImports(path)
         val text = moduleResolver?.sourceTextOf(path)
         val compiler = ModuleResolver.compilerTag
         val keyable = raw != null && raw.keyable && raw.identity == module.identity && closure != null && module.sourceHash != null
@@ -625,11 +684,12 @@ class ModuleTypeChecker(
                 val ops = r.inherentOps ?: r.typedModule?.let { harvestInherentImplOps(it, r.exports) }
                 val iface = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-iface") { Interfaces.of(r, tree, n, ops) }
                 val cached = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-encode") { CheckedModuleCache.encodeInterface(r, ops) } ?: return@lazy null
-                val trace = if (!keyable) null else run {
+                val trace = if (!keyable || direct == null) null else run {
                     val words = text?.let(Interfaces::words)
-                    val traced = deps.map { (p, d) ->
-                        val di = d?.cutoff?.value?.iface ?: return@run null
-                        CheckTrace.Dep(p, di.shape, if (words == null) di.sortedLets else di.sortedLets.filter { it.name in words })
+                    val traced = direct.map { p ->
+                        val di = getFromGlobalCacheIfChecked(p)?.cutoff?.value?.iface ?: return@run null
+                        val deep = deepShape(p) ?: return@run null
+                        CheckTrace.Dep(p, deep, if (words == null) di.sortedLets else di.sortedLets.filter { it.name in words })
                     }
                     CheckTrace(CheckTrace.FORMAT, compiler, com.mezze.language.ast.hashing.HashScheme.VERSION,
                         module.sourceHash!!.hex, traced, com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-repoints") { Interfaces.repoints(cached, n) })

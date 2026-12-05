@@ -3,9 +3,9 @@ package com.mezze.language.typechecker.types
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeVar
 
-private fun collectFreeTypeVarsInEffectRow(effectRow: MezzeType.EffectRow): Set<TypeVar> =
+private fun collectFreeTypeVarsInEffectRow(effectRow: MezzeType.EffectRow, walk: com.mezze.language.ast.SharedWalk<Set<TypeVar>>): Set<TypeVar> =
     effectRow.effectInstances
-        .flatMap { instance -> instance.associatedTypes.values.flatMap { collectFreeTypeVars(it) } }
+        .flatMap { instance -> instance.associatedTypes.values.flatMap { collectFreeTypeVars(it, walk) } }
         .toSet()
 
 /**
@@ -20,22 +20,27 @@ private fun collectFreeTypeVarsInEffectRow(effectRow: MezzeType.EffectRow): Set<
  *
  * [MezzeType.anyChild] is the structural reference for which positions exist.
  */
-fun collectFreeTypeVars(type: MezzeType): Set<TypeVar> {
+fun collectFreeTypeVars(type: MezzeType): Set<TypeVar> = collectFreeTypeVars(type, com.mezze.language.ast.SharedWalk())
+
+/** Each part's variables worked out once, however often a type built as a graph holds it. */
+private fun collectFreeTypeVars(type: MezzeType, walk: com.mezze.language.ast.SharedWalk<Set<TypeVar>>): Set<TypeVar> {
     if (type.isGround) return emptySet()
-    return when (type) {
+    if (type is MezzeType.VarType) return setOf(type.variable)
+    walk.get(type)?.let { return it }
+    return walk.put(type, when (type) {
         is MezzeType.VarType -> setOf(type.variable)
 
         is MezzeType.FunctionType -> {
-            val paramVars = collectFreeTypeVars(type.paramType)
-            val returnVars = collectFreeTypeVars(type.returnType)
+            val paramVars = collectFreeTypeVars(type.paramType, walk)
+            val returnVars = collectFreeTypeVars(type.returnType, walk)
             val constraintVars = type.abilityConstraints.flatMap { constraint ->
-                constraint.typeArgs.flatMap { collectFreeTypeVars(it) }
+                constraint.typeArgs.flatMap { collectFreeTypeVars(it, walk) }
             }.toSet()
             // Effects ride on ARROWS, so this row — not the standalone EffectRow
             // arm below — is where an `<Exception having 'error = 'e>` var lives.
             // #264 collected the standalone row and missed the arrow-embedded one,
             // which is the ordinary case.
-            val effectVars = type.effects?.let { collectFreeTypeVarsInEffectRow(it) } ?: emptySet()
+            val effectVars = type.effects?.let { collectFreeTypeVarsInEffectRow(it, walk) } ?: emptySet()
             // NOT COLLECTED, and this is a KNOWN GAP rather than a decision:
             // the ability constraints' own `associatedTypeBindings`
             // (`having 'out = 'r`). [occursCheck] and [MezzeType.anyChild] both
@@ -89,19 +94,19 @@ fun collectFreeTypeVars(type: MezzeType): Set<TypeVar> {
         }
 
         is MezzeType.RecordType ->
-            type.fields.values.flatMap { collectFreeTypeVars(it) }.toSet()
+            type.fields.values.flatMap { collectFreeTypeVars(it, walk) }.toSet()
 
         is MezzeType.VariantType ->
             (type.constructors.values.flatMap { dataType ->
-                dataType?.let { collectFreeTypeVars(it) } ?: emptySet()
-            } + type.typeArgs.flatMap { collectFreeTypeVars(it) }).toSet()
+                dataType?.let { collectFreeTypeVars(it, walk) } ?: emptySet()
+            } + type.typeArgs.flatMap { collectFreeTypeVars(it, walk) }).toSet()
 
         is MezzeType.TypeApplication ->
-            type.args.flatMap { collectFreeTypeVars(it) }.toSet()
+            type.args.flatMap { collectFreeTypeVars(it, walk) }.toSet()
 
-        is MezzeType.NewtypeType -> collectFreeTypeVars(type.wrappedType)
+        is MezzeType.NewtypeType -> collectFreeTypeVars(type.wrappedType, walk)
 
-        is MezzeType.EffectRow -> collectFreeTypeVarsInEffectRow(type)
+        is MezzeType.EffectRow -> collectFreeTypeVarsInEffectRow(type, walk)
 
         is MezzeType.IntType,
         is MezzeType.FloatType,
@@ -109,5 +114,5 @@ fun collectFreeTypeVars(type: MezzeType): Set<TypeVar> {
         is MezzeType.FracType,
         is MezzeType.BytesType,
         is MezzeType.CharType -> emptySet()
-    }
+    })
 }

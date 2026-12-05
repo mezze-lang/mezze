@@ -1268,27 +1268,32 @@ class ImportResolver(
         return false
     }
 
-    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>) {
+    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>) =
+        collectTypeApplicationConstructors(type, result, com.mezze.language.ast.SharedWalk())
+
+    /** A part met again adds no constructor: see [com.mezze.language.ast.SharedWalk]. */
+    private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>, walk: com.mezze.language.ast.SharedWalk<Unit>) {
+        if (type != null && !walk.first(type)) return
         when (type) {
             null -> {}
             is MezzeType.TypeApplication -> {
                 result.add(type.constructor)
-                type.args.forEach { collectTypeApplicationConstructors(it, result) }
+                type.args.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.FunctionType -> {
-                collectTypeApplicationConstructors(type.paramType, result)
-                collectTypeApplicationConstructors(type.returnType, result)
+                collectTypeApplicationConstructors(type.paramType, result, walk)
+                collectTypeApplicationConstructors(type.returnType, result, walk)
             }
             is MezzeType.RecordType -> {
-                type.fields.values.forEach { collectTypeApplicationConstructors(it, result) }
+                type.fields.values.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.VariantType -> {
-                type.constructors.values.forEach { collectTypeApplicationConstructors(it, result) }
+                type.constructors.values.forEach { collectTypeApplicationConstructors(it, result, walk) }
             }
             is MezzeType.EffectRow -> {
             }
             is MezzeType.NewtypeType -> {
-                collectTypeApplicationConstructors(type.wrappedType, result)
+                collectTypeApplicationConstructors(type.wrappedType, result, walk)
             }
             is MezzeType.VarType,
             is MezzeType.IntType,

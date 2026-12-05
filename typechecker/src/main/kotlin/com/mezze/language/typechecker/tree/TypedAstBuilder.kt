@@ -1730,24 +1730,32 @@ class TypedAstBuilder(
      * silently merged two distinct variables that happened to share a spelling —
      * reachable, and measured twice on `out` (the `having 'out` associated type).
      */
-    internal fun harvestVarBindings(pattern: MezzeType, value: MezzeType, out: MutableMap<TypeVar, MezzeType>) {
+    internal fun harvestVarBindings(pattern: MezzeType, value: MezzeType, out: MutableMap<TypeVar, MezzeType>) =
+        harvestVarBindings(pattern, value, out, com.mezze.language.ast.SharedWalk<MutableSet<MezzeType>>())
+
+    /** A pair met again adds nothing (bindings are first-come): each pattern part is walked once against each value part. */
+    private fun harvestVarBindings(pattern: MezzeType, value: MezzeType, out: MutableMap<TypeVar, MezzeType>, walk: com.mezze.language.ast.SharedWalk<MutableSet<MezzeType>>) {
         if (pattern is MezzeType.VarType) {
             out.putIfAbsent(pattern.variable, value)
             return
         }
+        val against = walk.get(pattern)
+        if (against != null) {
+            if (!against.add(value)) return
+        } else walk.put(pattern, java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>()).also { it.add(value) })
         when {
             pattern is MezzeType.RecordType && value is MezzeType.RecordType ->
-                for ((k, pt) in pattern.fields) value.fields[k]?.let { harvestVarBindings(pt, it, out) }
+                for ((k, pt) in pattern.fields) value.fields[k]?.let { harvestVarBindings(pt, it, out, walk) }
             pattern is MezzeType.FunctionType && value is MezzeType.FunctionType -> {
-                harvestVarBindings(pattern.paramType, value.paramType, out)
-                harvestVarBindings(pattern.returnType, value.returnType, out)
+                harvestVarBindings(pattern.paramType, value.paramType, out, walk)
+                harvestVarBindings(pattern.returnType, value.returnType, out, walk)
             }
             pattern is MezzeType.TypeApplication && value is MezzeType.TypeApplication ->
                 if (pattern.constructor == value.constructor && pattern.args.size == value.args.size)
-                    pattern.args.zip(value.args).forEach { (p, v) -> harvestVarBindings(p, v, out) }
+                    pattern.args.zip(value.args).forEach { (p, v) -> harvestVarBindings(p, v, out, walk) }
             pattern is MezzeType.VariantType && value is MezzeType.VariantType ->
                 for ((k, pt) in pattern.constructors)
-                    if (pt != null) value.constructors[k]?.let { harvestVarBindings(pt, it, out) }
+                    if (pt != null) value.constructors[k]?.let { harvestVarBindings(pt, it, out, walk) }
             else -> Unit
         }
     }

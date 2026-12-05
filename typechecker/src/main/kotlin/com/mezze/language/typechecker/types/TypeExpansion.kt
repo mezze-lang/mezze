@@ -61,22 +61,44 @@ private val expandContextBuilder = ThreadLocal.withInitial { ContextBuilder() }
  * both rewritten by the name-keyed version, and that is reachable. Measured at
  * `TypedAstBuilder.buildFunctionCall`, twice, both on `out`.
  */
-internal fun substituteTypeVars(type: MezzeType, subst: Map<TypeVar, MezzeType>): MezzeType {
-    if (subst.isEmpty()) return type
+internal fun substituteTypeVars(type: MezzeType, subst: Map<TypeVar, MezzeType>): MezzeType =
+    if (subst.isEmpty()) type else substituteTypeVars(type, subst, com.mezze.language.ast.SharedWalk())
+
+/**
+ * Each part substituted once, however often the type holds it, and a part no
+ * substitution reaches kept as the same object: a type built as a graph stays
+ * one (see [com.mezze.language.ast.SharedWalk]).
+ */
+private fun substituteTypeVars(type: MezzeType, subst: Map<TypeVar, MezzeType>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType {
     if (type is MezzeType.VarType) return subst[type.variable] ?: type
+    walk.get(type)?.let { return it }
+    return walk.put(type, substituteTypeVarsOnce(type, subst, walk))
+}
+
+private fun substituteTypeVarsOnce(type: MezzeType, subst: Map<TypeVar, MezzeType>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType {
     // Same reason as the name-keyed version: rebuilding a well-known application
     // through transformChildren would lose an identity hash it should regain.
     if (type is MezzeType.TypeApplication) {
         return com.mezze.language.typechecker.util.WellKnownTypeApp.of(
             type.constructor,
-            type.args.map { substituteTypeVars(it, subst) },
+            type.args.map { substituteTypeVars(it, subst, walk) },
             (type.identity as? TypeIdentity.Declared)?.hash,
         )
     }
-    return type.transformChildren { substituteTypeVars(it, subst) }
+    var changed = false
+    val out = type.transformChildren { c -> substituteTypeVars(c, subst, walk).also { if (it !== c) changed = true } }
+    return if (changed) out else type
 }
 
-internal fun substituteTypeParamsByName(type: MezzeType, subst: Map<String, MezzeType>): MezzeType {
+internal fun substituteTypeParamsByName(type: MezzeType, subst: Map<String, MezzeType>): MezzeType =
+    substituteTypeParamsByName(type, subst, com.mezze.language.ast.SharedWalk())
+
+private fun substituteTypeParamsByName(type: MezzeType, subst: Map<String, MezzeType>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType {
+    if (type !is MezzeType.VarType) walk.get(type)?.let { return it }
+    return substituteTypeParamsByNameOnce(type, subst, walk).also { if (type !is MezzeType.VarType) walk.put(type, it) }
+}
+
+private fun substituteTypeParamsByNameOnce(type: MezzeType, subst: Map<String, MezzeType>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType {
     // Only a type var is replaced (by name, tolerating the `'` prefix either
     // way); every other node just recurses via transformChildren, which
     // rebuilds it with copy() and so preserves typeName/typeHash/rowVar/effects.
@@ -92,11 +114,11 @@ internal fun substituteTypeParamsByName(type: MezzeType, subst: Map<String, Mezz
     if (type is MezzeType.TypeApplication) {
         return com.mezze.language.typechecker.util.WellKnownTypeApp.of(
             type.constructor,
-            type.args.map { substituteTypeParamsByName(it, subst) },
+            type.args.map { substituteTypeParamsByName(it, subst, walk) },
             (type.identity as? TypeIdentity.Declared)?.hash,
         )
     }
-    return type.transformChildren { substituteTypeParamsByName(it, subst) }
+    return type.transformChildren { substituteTypeParamsByName(it, subst, walk) }
 }
 
 internal fun expandTypeApplicationToRecord(typeApp: MezzeType.TypeApplication, registry: DeclarationRegistry): MezzeType.RecordType? {

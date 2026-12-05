@@ -95,7 +95,7 @@ class MezzeTextDocumentService(
     // single-thread scheduler keeps order — a slow analysis cannot get
     // overtaken by a faster later one.
     private val analysisScheduler = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "mezze-lsp-analysis").apply { isDaemon = true }
+        Thread(null, r, "mezze-lsp-analysis", 1L shl 28).apply { isDaemon = true }
     }
     private val pendingAnalysis = ConcurrentHashMap<String, ScheduledFuture<*>>()
     // Debounce after the last keystroke before re-analyzing. Balances two

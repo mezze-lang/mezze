@@ -91,11 +91,24 @@ class ParallelParseTest {
 
     @Test
     fun `declarations that together spend more than the file's budget fail as the sequential parse does`() {
-        // Each takes a few million steps of backtracking, under the budget alone, over it together.
-        val heavy = { k: Int -> "let x$k = " + "f {g = {a} -> ".repeat(142) + "a" + "}".repeat(142) }
+        // Each takes a few million steps of backtracking, under the budget alone, over it together. The `()` at the
+        // bottom is what sends each to the backtracking parser (the fast parser leaves `()` to it, and no longer
+        // gives up on nesting this deep).
+        val heavy = { k: Int -> "let x$k = " + "f {g = {a} -> ".repeat(142) + "()" + "}".repeat(142) }
         val src = (0 until 4).joinToString("\n\n") { heavy(it) } + "\n"
-        val seq = render { MezzeParser().parseParsedModule(src, "f.mz") }
-        assertTrue("P0132" in seq, seq.take(200))
-        same(src)
+        // On the stack every frontend parses on (the CLI's, the LSP's, the parse pools'): the backtracking parser
+        // goes as deep as the nesting, and on a test thread's default stack it would overflow before the budget trips.
+        onBigStack {
+            val seq = render { MezzeParser().parseParsedModule(src, "f.mz") }
+            assertTrue("P0132" in seq, seq.take(200))
+            same(src)
+        }
+    }
+
+    private fun onBigStack(body: () -> Unit) {
+        var failure: Throwable? = null
+        val t = Thread(null, { try { body() } catch (e: Throwable) { failure = e } }, "parse", 1L shl 30)
+        t.start(); t.join()
+        failure?.let { throw it }
     }
 }

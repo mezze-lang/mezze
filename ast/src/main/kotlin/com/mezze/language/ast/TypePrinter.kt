@@ -233,9 +233,9 @@ private fun printRecordType(
     }
 }
 
-fun prettyPrintType(type: MezzeType): String {
+fun prettyPrintType(type: MezzeType): String = sharing(listOf(type)) {
     val typeVarMapping = collectTypeVariables(type)
-    return prettyPrintTypeWithMapping(type, typeVarMapping)
+    prettyPrintTypeWithMapping(type, typeVarMapping) + it.definitions { t -> prettyPrintTypeWithMapping(t, typeVarMapping) }
 }
 
 /**
@@ -244,6 +244,12 @@ fun prettyPrintType(type: MezzeType): String {
  */
 fun prettyPrintScheme(type: MezzeType, constraints: List<MezzeType.FunctionAbilityConstraint>): String {
     if (constraints.isEmpty()) return prettyPrintType(type)
+    return sharing(listOf(type) + constraints.flatMap { it.typeArgs + it.associatedTypeBindings.values }) { shared ->
+        prettyPrintSchemeShared(type, constraints, shared)
+    }
+}
+
+private fun prettyPrintSchemeShared(type: MezzeType, constraints: List<MezzeType.FunctionAbilityConstraint>, shared: Sharing): String {
     val parts = LinkedHashMap<String, MezzeType>()
     parts["0"] = type
     constraints.forEachIndexed { i, c ->
@@ -251,7 +257,7 @@ fun prettyPrintScheme(type: MezzeType, constraints: List<MezzeType.FunctionAbili
         c.associatedTypeBindings.entries.forEachIndexed { j, (_, a) -> parts["c${i}_b$j"] = a }
     }
     val mapping = collectTypeVariables(MezzeType.RecordType(parts))
-    return prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping)
+    return prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping) + shared.definitions { t -> prettyPrintTypeWithMapping(t, mapping) }
 }
 
 /** ` with Ability 'a, …` for [constraints], or nothing. */
@@ -283,12 +289,109 @@ private fun withClause(constraints: List<MezzeType.FunctionAbilityConstraint>, t
  * — or worse, two different variables under the same one. Sharing the mapping
  * keeps the pair comparable, which is the whole point of showing them together.
  */
-fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, String> {
+fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, String> = sharing(listOf(first, second)) { sh ->
     val shared = collectTypeVariables(
         MezzeType.RecordType(mapOf("a" to first, "b" to second)),
     )
-    return prettyPrintTypeWithMapping(first, shared) to
-        prettyPrintTypeWithMapping(second, shared)
+    val a = prettyPrintTypeWithMapping(first, shared) + sh.definitions { t -> prettyPrintTypeWithMapping(t, shared) }
+    val b = prettyPrintTypeWithMapping(second, shared) + sh.definitions { t -> prettyPrintTypeWithMapping(t, shared) }
+    a to b
+}
+
+/**
+ * A type that is a graph, printed as one.
+ *
+ * Inference keeps a type as the graph it is — `x1 = { a = x0, b = x0 }` holds
+ * `x0` once — and written out in full such a type doubles at every level: forty
+ * levels would be a trillion fields. Where a type written out would exceed
+ * [WRITTEN_OUT_LIMIT] parts, each part of it that occurs more than once (and is
+ * not tiny) is printed once, under a name — `%1` — and the type refers to it by
+ * that name: `{ a: %1, b: %1 } where %1 = { a: %2, b: %2 }, %2 = …`. Every type
+ * of an ordinary size prints exactly as it always has.
+ */
+internal class Sharing(private val names: Map<MezzeType, String>) {
+    private var defining: MezzeType? = null
+    private val emitted = LinkedHashSet<MezzeType>()
+    private val defined = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+
+    /** [type]'s name where it is printed by name. */
+    fun nameOf(type: MezzeType): String? {
+        if (type === defining) { defining = null; return null }
+        val name = names[type] ?: return null
+        emitted.add(type)
+        return name
+    }
+
+    /** ` where %1 = …, %2 = …` for the names printed since the last call (and those their definitions print). */
+    fun definitions(print: (MezzeType) -> String): String {
+        if (names.isEmpty() || emitted.isEmpty()) return ""
+        val out = StringBuilder()
+        defined.clear()
+        while (true) {
+            val next = emitted.firstOrNull { it !in defined } ?: break
+            defined.add(next)
+            defining = next
+            val body = print(next)
+            out.append(if (out.isEmpty()) " where " else ", ").append(names[next]).append(" = ").append(body)
+        }
+        emitted.clear()
+        return out.toString()
+    }
+
+    companion object {
+        val current = ThreadLocal<Sharing?>()
+        val NONE = Sharing(emptyMap())
+    }
+}
+
+/** Parts a written-out type may hold before its shared parts are named. */
+private const val WRITTEN_OUT_LIMIT = 4000L
+
+/** A part this small is written out wherever it occurs. */
+private const val NAMED_AT_LEAST = 16L
+
+/** [body] with [roots] printed sharing what they share (see [Sharing]); nested printing joins the outermost. */
+private fun <R> sharing(roots: List<MezzeType>, body: (Sharing) -> R): R {
+    Sharing.current.get()?.let { return body(it) }
+    val names = sharedParts(roots) ?: return body(Sharing.NONE)
+    val sh = Sharing(names)
+    Sharing.current.set(sh)
+    try { return body(sh) } finally { Sharing.current.set(null) }
+}
+
+/**
+ * The parts of [roots] to print by name, numbered in the order a printer meets them; null when,
+ * written out, they are small. A part is named by what it is, not by which object holds it: an
+ * equal copy of a named part prints as the same name.
+ */
+private fun sharedParts(roots: List<MezzeType>): Map<MezzeType, String>? {
+    val size = java.util.IdentityHashMap<MezzeType, Long>()
+    fun writtenOut(t: MezzeType): Long {
+        size[t]?.let { return it }
+        var n = 1L
+        t.anyChild { n = minOf(Long.MAX_VALUE / 4, n + writtenOut(it)); false }
+        size[t] = n
+        return n
+    }
+    if (roots.sumOf { writtenOut(it) } <= WRITTEN_OUT_LIMIT) return null
+    // How often each part occurs as a child — each object's edges once — and the order a walk meets them.
+    val refs = HashMap<MezzeType, Int>()
+    val order = ArrayList<MezzeType>()
+    val walked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+    fun walk(t: MezzeType) {
+        if (!walked.add(t)) return
+        t.anyChild { c ->
+            val n = refs[c]
+            refs[c] = (n ?: 0) + 1
+            if (n == null) order.add(c)
+            walk(c)
+            false
+        }
+    }
+    for (r in roots) walk(r)
+    val names = HashMap<MezzeType, String>()
+    for (t in order) if ((refs[t] ?: 0) > 1 && (size[t] ?: 0) >= NAMED_AT_LEAST && t !in names) names[t] = "%" + (names.size + 1)
+    return names
 }
 
 /**
@@ -330,6 +433,7 @@ private fun collectTypeVariables(type: MezzeType): MutableMap<TypeVar, String> {
 
 private fun prettyPrintTypeWithMapping(type: MezzeType, typeVarMapping: MutableMap<TypeVar, String>): String {
     PrimitiveTypes.toName(type)?.let { return it }
+    Sharing.current.get()?.nameOf(type)?.let { return it }
 
     return when (type) {
     is MezzeType.VarType -> nameOf(type.variable, typeVarMapping)
@@ -396,8 +500,18 @@ fun prettyPrintTypeWithAliases(
     type: MezzeType,
     typeAliases: Map<String, TypeAliasInfo> = emptyMap(),
     showExpansion: Boolean = false
-): String {
+): String = sharing(listOf(type)) { sh ->
     val typeVarMapping = collectTypeVariables(type)
+    prettyPrintTypeWithAliasesUnshared(type, typeAliases, showExpansion, typeVarMapping) +
+        sh.definitions { t -> prettyPrintWithAliasCheck(t, typeAliases, showExpansion, typeVarMapping) }
+}
+
+private fun prettyPrintTypeWithAliasesUnshared(
+    type: MezzeType,
+    typeAliases: Map<String, TypeAliasInfo>,
+    showExpansion: Boolean,
+    typeVarMapping: MutableMap<TypeVar, String>,
+): String {
 
     if (type is MezzeType.VariantType && type.identity.displayNameOrNull() != null) {
         val alias = typeAliases[type.identity.displayNameOrNull()]
@@ -451,6 +565,7 @@ private fun prettyPrintWithAliasCheck(
     showExpansion: Boolean,
     typeVarMapping: MutableMap<TypeVar, String>
 ): String {
+    Sharing.current.get()?.nameOf(type)?.let { return it }
     if (type is MezzeType.VariantType) {
         if (type.identity.displayNameOrNull() != null) {
             val alias = typeAliases[type.identity.displayNameOrNull()]
@@ -537,6 +652,7 @@ private fun prettyPrintTypeWithAliasesRecursive(
     showExpansion: Boolean,
     typeVarMapping: MutableMap<TypeVar, String>
 ): String {
+    Sharing.current.get()?.nameOf(type)?.let { return it }
     PrimitiveTypes.toName(type)?.let { return it }
 
     return when (type) {

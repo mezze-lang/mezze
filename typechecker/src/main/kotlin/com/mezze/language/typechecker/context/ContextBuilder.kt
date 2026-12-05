@@ -1510,9 +1510,17 @@ class ContextBuilder {
         return collectTypeVarsInOrder(type, sortFields = false).distinct()
     }
 
-    private fun mapVarTypes(type: MezzeType, transform: (TypeVar) -> MezzeType?): MezzeType {
+    private fun mapVarTypes(type: MezzeType, transform: (TypeVar) -> MezzeType?): MezzeType =
+        mapVarTypes(type, transform, com.mezze.language.ast.SharedWalk())
+
+    /** Each part mapped once, however often a type built as a graph holds it; a part no variable of changes is kept. */
+    private fun mapVarTypes(type: MezzeType, transform: (TypeVar) -> MezzeType?, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType {
         if (type is MezzeType.VarType) return transform(type.variable) ?: type
-        return type.transformChildren { mapVarTypes(it, transform) }
+        if (type.isGround) return type
+        walk.get(type)?.let { return it }
+        var changed = false
+        val out = type.transformChildren { c -> mapVarTypes(c, transform, walk).also { if (it !== c) changed = true } }
+        return walk.put(type, if (changed) out else type)
     }
 
     private fun alignVarTypesByMapping(

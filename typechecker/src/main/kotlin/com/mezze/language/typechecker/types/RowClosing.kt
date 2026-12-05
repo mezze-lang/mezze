@@ -39,41 +39,48 @@ private fun closeLabeledRowVar(existingRowVar: RowVar?, mustBeOpenRowVars: Set<R
         existingRowVar
     }
 
-fun closeGeneratedRowVars(type: MezzeType, mustBeOpenRowVars: Set<RowVar> = emptySet()): MezzeType = when (type) {
+fun closeGeneratedRowVars(type: MezzeType, mustBeOpenRowVars: Set<RowVar> = emptySet()): MezzeType =
+    closeGeneratedRowVars(type, mustBeOpenRowVars, com.mezze.language.ast.SharedWalk())
+
+/** Each part closed once, however often the type holds it: see [com.mezze.language.ast.SharedWalk]. */
+private fun closeGeneratedRowVars(type: MezzeType, mustBeOpenRowVars: Set<RowVar>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType =
+    walk.get(type) ?: walk.put(type, closeGeneratedRowVarsOnce(type, mustBeOpenRowVars, walk))
+
+private fun closeGeneratedRowVarsOnce(type: MezzeType, mustBeOpenRowVars: Set<RowVar>, walk: com.mezze.language.ast.SharedWalk<MezzeType>): MezzeType = when (type) {
     is MezzeType.RecordType -> {
         val closedRowVar = closeLabeledRowVar(type.rowVar, mustBeOpenRowVars)
         MezzeType.RecordType(
-            fields = type.fields.mapValues { (_, fieldType) -> closeGeneratedRowVars(fieldType, mustBeOpenRowVars) },
+            fields = type.fields.mapValues { (_, fieldType) -> closeGeneratedRowVars(fieldType, mustBeOpenRowVars, walk) },
             rowVar = closedRowVar,
             identity = type.identity,
-            typeArgs = type.typeArgs.map { closeGeneratedRowVars(it, mustBeOpenRowVars) },
+            typeArgs = type.typeArgs.map { closeGeneratedRowVars(it, mustBeOpenRowVars, walk) },
         )
     }
     is MezzeType.VariantType -> {
         val closedRowVar = closeLabeledRowVar(type.rowVar, mustBeOpenRowVars)
         MezzeType.VariantType(
             constructors = type.constructors.mapValues { (_, payloadType) ->
-                payloadType?.let { closeGeneratedRowVars(it, mustBeOpenRowVars) }
+                payloadType?.let { closeGeneratedRowVars(it, mustBeOpenRowVars, walk) }
             },
             rowVar = closedRowVar,
-            typeArgs = type.typeArgs.map { closeGeneratedRowVars(it, mustBeOpenRowVars) },
+            typeArgs = type.typeArgs.map { closeGeneratedRowVars(it, mustBeOpenRowVars, walk) },
             identity = type.identity,
             ascriptionWall = type.ascriptionWall
         )
     }
     is MezzeType.FunctionType -> MezzeType.FunctionType(
-        paramType = closeGeneratedRowVars(type.paramType, mustBeOpenRowVars),
-        returnType = closeGeneratedRowVars(type.returnType, mustBeOpenRowVars),
+        paramType = closeGeneratedRowVars(type.paramType, mustBeOpenRowVars, walk),
+        returnType = closeGeneratedRowVars(type.returnType, mustBeOpenRowVars, walk),
         effects = type.effects,
         abilityConstraints = type.abilityConstraints
     )
     is MezzeType.TypeApplication -> MezzeType.TypeApplication(
         constructor = type.constructor,
-        args = type.args.map { closeGeneratedRowVars(it, mustBeOpenRowVars) },
+        args = type.args.map { closeGeneratedRowVars(it, mustBeOpenRowVars, walk) },
         identity = type.identity
     )
     is MezzeType.NewtypeType -> type.copy(
-        wrappedType = closeGeneratedRowVars(type.wrappedType, mustBeOpenRowVars)
+        wrappedType = closeGeneratedRowVars(type.wrappedType, mustBeOpenRowVars, walk)
     )
     is MezzeType.VarType, is MezzeType.IntType, is MezzeType.FloatType,
     is MezzeType.StringType,
