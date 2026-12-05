@@ -56,6 +56,33 @@ class ImportResolver(
                 ))
             }
         }
+        // A TYPE or a VALUE written in two `use` groups: the same question, and a
+        // map union answered it with whichever line came last. Only names both
+        // imports WRITE — a type another import merely brought along yields to a
+        // written one (ModuleImportContext.selectedTypeNames), and two of those
+        // are refused where the bare name is used, not here.
+        for (name in incoming.selectedTypeNames) {
+            if (name !in accumulated.selectedTypeNames) continue
+            val existing = accumulated.importedTypes[name] ?: continue
+            val incomingType = incoming.importedTypes[name] ?: continue
+            val a = existing.contentHash ?: continue
+            val b = incomingType.contentHash ?: continue
+            if (a != b) {
+                add(ModuleError.AmbiguousImportedName(
+                    "type", name,
+                    accumulated.typeOrigins[name] ?: declaredIn(existing.loc.file, "an earlier import"),
+                    incoming.typeOrigins[name] ?: declaredIn(incomingType.loc.file, incomingPath),
+                ))
+            }
+        }
+        for ((name, incomingBinding) in incoming.importedBindings) {
+            if (incomingBinding.isQualified) continue
+            val existing = accumulated.importedBindings[name] ?: continue
+            if (existing.isQualified || existing.contentHash == incomingBinding.contentHash) continue
+            add(ModuleError.AmbiguousImportedName(
+                "value", name, existing.modulePath, incomingBinding.modulePath,
+            ))
+        }
     }
 
     fun resolveImports(module: ParsedModule): ImportResolutionResult {
@@ -565,6 +592,8 @@ class ImportResolver(
                             // a re-exported one is no less so — it must act as the
                             // same nominal wall (#148) as a directly imported one.
                             explicitlyImportedTypeNames = reexportedTypes.keys,
+                            selectedTypeNames = reexportedTypes.keys,
+                            typeOrigins = reexportedTypes.mapValues { modulePath },
                             importedAbilities = reexportedAbilities,
                             importedEffects = reexportedEffects,
                             importedAbilityImpls = reexportedAbilityImpls + reexportedInherentImpls,
@@ -809,6 +838,7 @@ class ImportResolver(
             importedBindings = bindings,
             importedTypes = types,
             explicitlyImportedTypeNames = explicitTypeNames,
+            typeOrigins = types.mapValues { modulePath },
             importedAbilities = abilities,
             importedEffects = effects,
             importedImpls = impls,
@@ -1009,6 +1039,10 @@ class ImportResolver(
             importedBindings = bindings,
             importedTypes = types,
             explicitlyImportedTypeNames = explicitTypeNames,
+            // The names written in the group: they outrank a same-named type that
+            // another import only brought along (see selectedTypeNames).
+            selectedTypeNames = explicitTypeNames,
+            typeOrigins = types.mapValues { modulePath },
             importedAbilities = abilities,
             importedEffects = effects,
             importedImpls = impls,

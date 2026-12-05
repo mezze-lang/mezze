@@ -735,11 +735,10 @@ class CoreDiagnosticsTest {
         )
         assertTrue(told.errors.isNotEmpty(), "the program is rejected")
         assertNull(told.outcome.internalFailure, "inference checks the module")
-        // Worded today as the mismatch it is (`'a` against a function of `'a`), not as T0207 by name.
+        // Named as what it is — the variable that would contain itself — not as a mismatch between two sides.
         val first = told.errors.first()
-        assertTrue(first.code == com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE ||
-            (first.code == com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH && first.message.contains("expected 'a but got { x: 'a }")),
-            shown(first))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE, first.code, shown(first))
+        assertTrue(first.message.startsWith("Infinite type: 'a would have to be { x: 'a } -> ") && first.message.contains("which contains 'a itself"), shown(first))
     }
 
     /** Was SubstitutionClobberGateTest's invariant: two answers for one variable that disagree are a type error, never one of them kept. */

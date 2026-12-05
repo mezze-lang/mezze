@@ -51,6 +51,12 @@ class ContextBuilder {
         val typeDecls = module.decls.filterIsInstance<ParsedTypeDecl>()
             .associateBy { it.name }
             .toMutableMap()
+        // A type this module DECLARES is what its bare name means here: an import
+        // that only brought along a same-named type (`use a`, whose `Widget` is
+        // reachable bare) does not replace it. (A type imported BY NAME beside a
+        // local one is a duplicate declaration, refused by the validator.)
+        @Suppress("NAME_SHADOWING")
+        val importedTypes = importedTypes.filterKeys { it !in typeDecls }
 
         addBuiltInParsedTypes(typeDecls)
 

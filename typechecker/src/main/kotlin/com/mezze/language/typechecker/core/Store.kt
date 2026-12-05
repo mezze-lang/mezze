@@ -209,7 +209,11 @@ class Store(private val registry: DeclarationRegistry) {
             if (t is VarType) { if (t.variable.id < 0) foreign[-t.variable.id - 1] = true }
             else if (structured(t)) throw TypeError("foreign-handle", "A polyglot foreign handle cannot be a ${TypeText.of(t)}").also { it.left = v; it.right = t }
         }
-        adjust(t, v, levels[k])
+        // A variable met with a type that contains it: the two sides are what the diagnosis names.
+        try { adjust(t, v, levels[k]) } catch (x: TypeError) {
+            if (x.kind == "infinite" && x.left == null) { x.left = v; x.right = t }
+            throw x
+        }
         trail?.let { it.add(k); it.add(watchers[k]) }
         bound[k] = through ?: t
         if (recording && t is VarType && t.variable.id >= 0) met += t.variable

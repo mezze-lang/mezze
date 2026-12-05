@@ -18,7 +18,16 @@ class DeclarationRegistry(
     // to make a name resolvable — so import-scoping for name references is
     // unchanged, but a cross-module ability-op type can later resolve by hash.
     private val allTypeHashesByName: Map<String, Hash> = emptyMap(),
+    /**
+     * Bare type names that mean more than one declaration here and that nothing
+     * in scope settles: the name → the modules declaring them. Never resolved by
+     * name — see [ambiguousType].
+     */
+    private val ambiguousTypeNames: Map<String, Set<String>> = emptyMap(),
 ) {
+    /** The modules a bare [name] could mean, when it means more than one and none is in scope; else null. */
+    fun ambiguousType(name: String): Set<String>? = ambiguousTypeNames[name]
+
     init {
         // Remember every ability's declared arity while we can see it. A later
         // pass asks `lookupAbility` and gets null — measured — and the tuple
@@ -179,13 +188,26 @@ class DeclarationRegistry(
             // `sameDeclaredIdentity` — the same mechanism that already makes a
             // renamed import unify with its declaration.
             qualifiedTypeHashes: Map<String, Hash> = emptyMap(),
+            ambiguousTypeNames: Map<String, Set<String>> = emptyMap(),
+            // Abilities and effects reachable by identity only: those of the loaded
+            // modules whose bare name means more than one declaration.
+            hashOnlyAbilityDecls: Collection<ParsedAbilityDecl> = emptyList(),
+            hashOnlyEffectDecls: Collection<ParsedEffectDecl> = emptyList(),
         ): DeclarationRegistry {
             // Every type decl arrives stamped (DeclIdentity), so every MezzeType
             // built from a registry decl carries a real nominal identity (Declared).
             val typeDeclsStamped = typeDecls
             val byHash = LinkedHashMap<Hash, ParsedTypeDecl>()
             val hashByName = LinkedHashMap<String, Hash>()
-            for (d in hashOnlyTypeDecls) d.contentHash?.let { byHash[it] = d; hashByName[d.name] = it }
+            // A bare name stamps a hash only when it means ONE declaration: two
+            // loaded modules may each declare `Widget`, and which of them a loop
+            // over the loaded modules met last is not an answer.
+            val transitiveNames = HashMap<String, Hash?>()
+            for (d in hashOnlyTypeDecls) d.contentHash?.let { h ->
+                byHash[h] = d
+                transitiveNames.merge(d.name, h) { a, b -> if (a == b) a else null }
+            }
+            for ((name, h) in transitiveNames) if (h != null && name !in ambiguousTypeNames) hashByName[name] = h
             // Locally-declared / imported types win over transitive ones on hash
             // collision (same hash = same type, so order is immaterial, but keep
             // it deterministic).
@@ -197,10 +219,11 @@ class DeclarationRegistry(
                 typesByName = typeDeclsStamped,
                 typesByHash = byHash,
                 abilitiesByName = abilityDecls,
-                abilitiesByHash = abilityDecls.values.mapNotNull { d -> d.contentHash?.let { h -> h to d } }.toMap(),
+                abilitiesByHash = (hashOnlyAbilityDecls.asSequence() + abilityDecls.values.asSequence()).mapNotNull { d -> d.contentHash?.let { h -> h to d } }.toMap(),
                 effectsByName = effectDecls,
-                effectsByHash = effectDecls.values.mapNotNull { d -> d.contentHash?.let { h -> h to d } }.toMap(),
+                effectsByHash = (hashOnlyEffectDecls.asSequence() + effectDecls.values.asSequence()).mapNotNull { d -> d.contentHash?.let { h -> h to d } }.toMap(),
                 allTypeHashesByName = hashByName,
+                ambiguousTypeNames = ambiguousTypeNames.filterKeys { it !in typeDeclsStamped },
             )
         }
     }

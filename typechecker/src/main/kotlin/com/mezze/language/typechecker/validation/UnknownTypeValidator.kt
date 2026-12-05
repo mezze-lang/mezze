@@ -191,33 +191,18 @@ internal class UnknownTypeValidator(
                 }
                 expr.returnType?.let { walk(it, errors) }
                 for (c in expr.abilityConstraints) walkConstraint(c, errors)
-                walkLambdaSignatures(expr.body, errors)
             }
-            is ParsedDo -> {
-                for (stmt in expr.statements) when (stmt) {
-                    is ParsedStatement.Let -> {
-                        stmt.typeAnnotation?.let { walk(it, errors) }
-                        walkLambdaSignatures(stmt.value, errors)
-                    }
-                    is ParsedStatement.Expr -> walkLambdaSignatures(stmt.expr, errors)
-                }
-                walkLambdaSignatures(expr.result, errors)
+            is ParsedDo -> for (stmt in expr.statements) {
+                if (stmt is ParsedStatement.Let) stmt.typeAnnotation?.let { walk(it, errors) }
             }
-            is ParsedIf -> {
-                walkLambdaSignatures(expr.condition, errors)
-                walkLambdaSignatures(expr.thenBranch, errors)
-                walkLambdaSignatures(expr.elseBranch, errors)
-            }
-            is ParsedMatch -> {
-                walkLambdaSignatures(expr.scrutinee, errors)
-                for (case in expr.cases) walkLambdaSignatures(case.body, errors)
-            }
-            is ParsedFunctionCall -> {
-                walkLambdaSignatures(expr.function, errors)
-                walkLambdaSignatures(expr.arguments, errors)
-            }
+            // A quote's types are the expansion's, resolved where it is spliced.
+            is ParsedQuote, is ParsedMacroCall -> return
             else -> {}
         }
+        // Every sub-expression, through the one walker that lists them: a hand-written
+        // list here missed `perform … in do …`, so an annotation in a handled body was
+        // never checked.
+        for (child in expr.children()) walkLambdaSignatures(child, errors)
     }
 
     /**
@@ -385,6 +370,10 @@ internal class UnknownTypeValidator(
         if (registry.lookupType(name) != null) return
         if (registry.typeHashFor(name) != null) return          // import-scoped / transitive
         if (WellKnownHashConstants.resolveTypeHash(name) != null) return  // stdlib well-known
+        registry.ambiguousType(name)?.let { modules ->
+            errors.add(ValidationError.AmbiguousType(name, modules.sorted(), loc))
+            return
+        }
         // An ABILITY or EFFECT name is a declared thing in ANOTHER NAMESPACE, so
         // neither may stand in a type position — and saying so needs its own
         // error, because UnknownType would be wrong twice over: the name is
