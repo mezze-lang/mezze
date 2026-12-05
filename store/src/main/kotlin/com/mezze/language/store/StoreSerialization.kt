@@ -139,9 +139,31 @@ object StoreSerialization {
     fun deserializeFunctionIR(bytes: ByteArray): com.mezze.language.truffleir.FunctionIR =
         readBlob(com.mezze.language.truffleir.FunctionIR.serializer(), bytes)
 
+    /**
+     * A closure as one CBOR list — what a built app embeds.
+     *
+     * Encoded element by element on every core: the list is an INDEFINITE-length
+     * array (`0x9F` elem… `0xFF`, this codec's form), so it is exactly its
+     * elements' own encodings between those two bytes, in order — byte for byte
+     * what encoding the list whole gives ([serializeFunctionIRListSequential]; a
+     * test holds the two equal). A 9,000-function app was 0.3–0.5 s of every
+     * build on one thread.
+     */
     fun serializeFunctionIRList(fns: List<com.mezze.language.truffleir.FunctionIR>): ByteArray {
-        return cbor.encodeToByteArray(fns)
+        if (fns.size < 64) return serializeFunctionIRListSequential(fns)
+        val element = com.mezze.language.truffleir.FunctionIR.serializer()
+        val parts = fns.parallelStream().map { cbor.encodeToByteArray(element, it) }.toList()
+        val out = ByteArray(2 + parts.sumOf { it.size })
+        out[0] = 0x9F.toByte()
+        var at = 1
+        for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
+        out[at] = 0xFF.toByte()
+        return out
     }
+
+    /** [serializeFunctionIRList] on one thread, the whole list at once: the form the parallel one must equal. */
+    fun serializeFunctionIRListSequential(fns: List<com.mezze.language.truffleir.FunctionIR>): ByteArray =
+        cbor.encodeToByteArray(fns)
 
     fun deserializeFunctionIRList(bytes: ByteArray): List<com.mezze.language.truffleir.FunctionIR> {
         return cbor.decodeFromByteArray(bytes)

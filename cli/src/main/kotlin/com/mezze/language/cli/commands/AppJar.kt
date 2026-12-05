@@ -1,0 +1,180 @@
+package com.mezze.language.cli.commands
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+
+/**
+ * The app's jar: every entry of the runtime jar (bar its manifest and
+ * signatures), then the app's IR and descriptor, then a manifest naming the app's
+ * main class.
+ *
+ * The runtime's part is the same for every build of every app on one toolchain,
+ * so it is written ONCE, as a template (`.mez/build/jar-template/`), and each
+ * build copies the template's entries — one kernel copy of ~30 MB — appends its
+ * own three entries, and writes the central directory: the template's records
+ * as they are, its own after them. Re-copying the runtime's ~12,000 entries one
+ * by one through a zip writer was most of the jar's time on every build.
+ *
+ * The result is the jar the entry-by-entry writer produced: the same entries, in
+ * the same order, with the same data. A template that is not a plain zip (zip64,
+ * or one this reader does not follow) is not used; the caller writes the jar the
+ * old way.
+ */
+internal object AppJar {
+    private const val LOCAL = 0x04034b50
+    private const val CENTRAL = 0x02014b50
+    private const val END = 0x06054b50
+
+    /** The runtime's entries an app jar does not carry: its manifest (the app writes its own) and signatures. */
+    fun skipsRuntimeEntry(name: String): Boolean =
+        name == "META-INF/MANIFEST.MF" ||
+            (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC")))
+
+    /** Where the end-of-central-directory record says the directory is. */
+    private class Directory(val offset: Long, val size: Long, val entries: Int)
+
+    /**
+     * Write [outputJar] from the template for [runtimeJar] (made if missing, in
+     * [templateDir]) and [entries] (name → bytes, deflated at the fastest level).
+     * False when the template cannot be used: the caller writes the jar itself.
+     */
+    fun write(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, ByteArray>>): Boolean {
+        val template = template(runtimeJar, templateDir) ?: return false
+        val dir = directory(template) ?: return false
+        val tmp = File(outputJar.parentFile, outputJar.name + ".tmp")
+        try {
+            FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use { out ->
+                FileChannel.open(template.toPath(), StandardOpenOption.READ).use { tin ->
+                    copy(tin, 0, dir.offset, out)
+                    var at = dir.offset
+                    val central = java.io.ByteArrayOutputStream()
+                    val (time, date) = dosNow()
+                    for ((name, data) in entries) {
+                        val nameBytes = name.toByteArray(Charsets.UTF_8)
+                        val crc = CRC32().apply { update(data) }.value
+                        val packed = deflate(data)
+                        if (at + 30 + nameBytes.size + packed.size >= 0xFFFFFFFFL || data.size.toLong() >= 0xFFFFFFFFL) return false
+                        val local = ByteBuffer.allocate(30 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+                        local.putInt(LOCAL).putShort(20).putShort(0x0800).putShort(8)
+                            .putShort(time).putShort(date).putInt(crc.toInt())
+                            .putInt(packed.size).putInt(data.size).putShort(nameBytes.size.toShort()).putShort(0)
+                            .put(nameBytes)
+                        writeFully(out, local.flip())
+                        writeFully(out, ByteBuffer.wrap(packed))
+                        val rec = ByteBuffer.allocate(46 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+                        rec.putInt(CENTRAL).putShort(20).putShort(20).putShort(0x0800).putShort(8)
+                            .putShort(time).putShort(date).putInt(crc.toInt())
+                            .putInt(packed.size).putInt(data.size).putShort(nameBytes.size.toShort())
+                            .putShort(0).putShort(0).putShort(0).putShort(0).putInt(0).putInt(at.toInt())
+                            .put(nameBytes)
+                        central.write(rec.array())
+                        at += 30 + nameBytes.size + packed.size
+                    }
+                    val cdOffset = at
+                    copy(tin, dir.offset, dir.size, out)
+                    val ours = central.toByteArray()
+                    writeFully(out, ByteBuffer.wrap(ours))
+                    val total = dir.entries + entries.size
+                    val cdSize = dir.size + ours.size
+                    if (total >= 0xFFFF || cdOffset + cdSize >= 0xFFFFFFFFL) return false
+                    val end = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
+                    end.putInt(END).putShort(0).putShort(0).putShort(total.toShort()).putShort(total.toShort())
+                        .putInt(cdSize.toInt()).putInt(cdOffset.toInt()).putShort(0)
+                    writeFully(out, end.flip())
+                }
+            }
+            Files.move(tmp.toPath(), outputJar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            return true
+        } catch (_: Exception) {
+            return false
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /**
+     * The runtime's entries an app jar carries, as one zip, for [runtimeJar] as
+     * it is now (keyed by its path, size and modification time). Written through
+     * the same raw copy the jar writer used, once; an older template is removed.
+     */
+    private fun template(runtimeJar: File, templateDir: File): File? = try {
+        val key = BuildInputs.sha256("${runtimeJar.absolutePath}\t${runtimeJar.length()}\t${runtimeJar.lastModified()}".toByteArray()).take(24)
+        val f = File(templateDir, "runtime-$key.zip")
+        if (!f.isFile) {
+            templateDir.mkdirs()
+            templateDir.listFiles()?.filter { it.name.startsWith("runtime-") }?.forEach { it.delete() }
+            val tmp = File(templateDir, f.name + ".tmp")
+            val seen = HashSet<String>()
+            org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(java.io.FileOutputStream(tmp).buffered(64 * 1024)).use { out ->
+                @Suppress("DEPRECATION")
+                val src = org.apache.commons.compress.archivers.zip.ZipFile(runtimeJar)
+                try {
+                    src.copyRawEntries(out) { e -> !skipsRuntimeEntry(e.name) && seen.add(e.name) }
+                } finally {
+                    src.close()
+                }
+            }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+        f
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The template's central directory, from its end record; null for zip64 or a trailing comment. */
+    private fun directory(zip: File): Directory? = FileChannel.open(zip.toPath(), StandardOpenOption.READ).use { ch ->
+        val len = ch.size()
+        if (len < 22) return null
+        val end = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
+        ch.read(end, len - 22)
+        end.flip()
+        if (end.getInt(0) != END || end.getShort(20).toInt() != 0) return null
+        val entries = end.getShort(10).toInt() and 0xFFFF
+        val size = end.getInt(12).toLong() and 0xFFFFFFFFL
+        val offset = end.getInt(16).toLong() and 0xFFFFFFFFL
+        if (entries == 0xFFFF || size == 0xFFFFFFFFL || offset == 0xFFFFFFFFL || offset + size != len - 22) return null
+        Directory(offset, size, entries)
+    }
+
+    private fun deflate(data: ByteArray): ByteArray {
+        val d = Deflater(Deflater.BEST_SPEED, true)
+        try {
+            d.setInput(data)
+            d.finish()
+            val out = java.io.ByteArrayOutputStream(data.size / 4 + 64)
+            val buf = ByteArray(64 * 1024)
+            while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+            return out.toByteArray()
+        } finally {
+            d.end()
+        }
+    }
+
+    private fun copy(from: FileChannel, start: Long, count: Long, to: FileChannel) {
+        var done = 0L
+        while (done < count) {
+            val n = from.transferTo(start + done, count - done, to)
+            if (n <= 0) throw java.io.IOException("short copy")
+            done += n
+        }
+    }
+
+    private fun writeFully(ch: FileChannel, b: ByteBuffer) {
+        while (b.hasRemaining()) ch.write(b)
+    }
+
+    /** Now, as a zip entry's MS-DOS time and date. */
+    private fun dosNow(): Pair<Short, Short> {
+        val t = java.time.LocalDateTime.now()
+        val time = (t.hour shl 11) or (t.minute shl 5) or (t.second / 2)
+        val date = ((t.year - 1980).coerceAtLeast(0) shl 9) or (t.monthValue shl 5) or t.dayOfMonth
+        return time.toShort() to date.toShort()
+    }
+}

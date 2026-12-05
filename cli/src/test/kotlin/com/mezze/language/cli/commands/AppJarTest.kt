@@ -1,0 +1,89 @@
+package com.mezze.language.cli.commands
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.util.jar.JarFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+/**
+ * The app jar written from a template holds what the entry-by-entry writer put
+ * in it: the runtime's entries bar its manifest and signatures, in order, then
+ * the app's — and a JVM reads it as a jar with the app's manifest.
+ */
+class AppJarTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    private fun runtimeJar(): File = File(dir, "mezze-runtime.jar").apply {
+        ZipOutputStream(outputStream()).use { z ->
+            fun put(name: String, text: String, stored: Boolean = false) {
+                val e = ZipEntry(name)
+                if (stored) {
+                    val b = text.toByteArray()
+                    e.method = ZipEntry.STORED; e.size = b.size.toLong(); e.compressedSize = b.size.toLong()
+                    e.crc = java.util.zip.CRC32().apply { update(b) }.value
+                }
+                z.putNextEntry(e); z.write(text.toByteArray()); z.closeEntry()
+            }
+            put("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nMulti-Release: true\n\n")
+            put("META-INF/SIGNER.SF", "signature")
+            put("com/example/A.class", "class A ".repeat(500))
+            put("com/example/B.class", "class B", stored = true)
+            put("META-INF/services/x", "svc")
+        }
+    }
+
+    private val app = listOf(
+        "META-INF/mezze/embedded-app.cbor" to ByteArray(200_000) { (it % 251).toByte() },
+        "META-INF/mezze/embedded-app.meta" to "meta".toByteArray(),
+        "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nMain-Class: Main\nMulti-Release: true\n\n".toByteArray(),
+    )
+
+    private fun contents(jar: File): List<Pair<String, String>> = ZipFile(jar).use { z ->
+        z.entries().toList().map { e -> e.name to z.getInputStream(e).readBytes().contentHashCode().toString() }
+    }
+
+    @Test
+    fun `the jar has the runtime's entries then the app's, and is a jar`() {
+        val rt = runtimeJar()
+        val out = File(dir, "app.jar")
+        val templates = File(dir, "templates")
+        assertTrue(AppJar.write(out, rt, templates, app), "a plain runtime jar is used as a template")
+
+        val names = contents(out).map { it.first }
+        assertEquals(
+            listOf("com/example/A.class", "com/example/B.class", "META-INF/services/x") + app.map { it.first },
+            names,
+            "manifest and signatures dropped, order kept, the app's last",
+        )
+        ZipFile(out).use { z ->
+            for ((name, bytes) in app) assertTrue(bytes.contentEquals(z.getInputStream(z.getEntry(name)).readBytes()), name)
+            assertEquals("class B", String(z.getInputStream(z.getEntry("com/example/B.class")).readBytes()))
+        }
+        JarFile(out).use { j -> assertEquals("Main", j.manifest.mainAttributes.getValue("Main-Class")) }
+
+        // Again from the same template: the same entries and data.
+        val again = File(dir, "again.jar")
+        assertTrue(AppJar.write(again, rt, templates, app))
+        assertEquals(contents(out), contents(again))
+        assertEquals(1, templates.listFiles()!!.count { it.name.startsWith("runtime-") })
+    }
+
+    @Test
+    fun `a changed runtime jar gets a new template`() {
+        val rt = runtimeJar()
+        val templates = File(dir, "templates")
+        assertTrue(AppJar.write(File(dir, "a.jar"), rt, templates, app))
+        ZipOutputStream(rt.outputStream()).use { z -> z.putNextEntry(ZipEntry("com/example/C.class")); z.write("c".toByteArray()); z.closeEntry() }
+        rt.setLastModified(rt.lastModified() + 5_000)
+        val out = File(dir, "b.jar")
+        assertTrue(AppJar.write(out, rt, templates, app))
+        assertEquals(listOf("com/example/C.class") + app.map { it.first }, contents(out).map { it.first })
+    }
+}

@@ -404,7 +404,7 @@ class BuildCommand {
             //    appends the user's app as a pair of CBOR resources that
             //    EmbeddedAppLoader decodes on boot.
             com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-write") {
-                createStandaloneJar(jarFile, runtimeJar, packed.first, packed.second)
+                createStandaloneJar(jarFile, runtimeJar, packed.first, packed.second, File(currentDir, ".mez/build/jar-template"))
             }
             if (timing) System.err.println("[${ms()}ms] standalone JAR packed")
 
@@ -878,7 +878,25 @@ class BuildCommand {
         runtimeJar: File,
         fnBytes: ByteArray,
         metaBytes: ByteArray,
+        /** Where the runtime's part is kept between builds (AppJar). */
+        templateDir: File,
     ) {
+        // Fresh MANIFEST.MF — points at MezzeAppMain in :interpreter.
+        // Multi-Release MUST be true: Truffle API is a multi-release JAR
+        // and the JDK 21+ overlay of JDKAccessor is what implements
+        // virtual threads. Without this header the pre-21 base class is
+        // loaded and Async.spawn immediately throws
+        // "VirtualThread is not supported on this JDK".
+        val manifest = "Manifest-Version: 1.0\n" +
+            "Main-Class: com.mezze.interpreter.standalone.MezzeAppMain\n" +
+            "Multi-Release: true\n\n"
+        // The runtime's entries copied whole from a template, the app's three
+        // appended — the same jar as below, without re-copying ~12,000 entries.
+        if (AppJar.write(outputJar, runtimeJar, templateDir, listOf(
+                "META-INF/mezze/embedded-app.cbor" to fnBytes,
+                "META-INF/mezze/embedded-app.meta" to metaBytes,
+                "META-INF/MANIFEST.MF" to manifest.toByteArray(),
+            ))) return
         val seen = HashSet<String>()
         org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(
             java.io.FileOutputStream(outputJar).buffered(64 * 1024)
@@ -891,15 +909,8 @@ class BuildCommand {
             val src = org.apache.commons.compress.archivers.zip.ZipFile(runtimeJar)
             try {
                 src.copyRawEntries(out, org.apache.commons.compress.archivers.zip.ZipArchiveEntryPredicate { e ->
-                    val name = e.name
-                    when {
-                        name == "META-INF/MANIFEST.MF" -> false  // we write our own
-                        name.startsWith("META-INF/") &&
-                            (name.endsWith(".SF") || name.endsWith(".RSA") ||
-                             name.endsWith(".DSA") || name.endsWith(".EC")) -> false
-                        !seen.add(name) -> false
-                        else -> true
-                    }
+                    // The manifest is ours to write; signatures would not match.
+                    !AppJar.skipsRuntimeEntry(e.name) && seen.add(e.name)
                 })
             } finally {
                 src.close()
@@ -915,15 +926,6 @@ class BuildCommand {
             put("META-INF/mezze/embedded-app.cbor", fnBytes)
             put("META-INF/mezze/embedded-app.meta", metaBytes)
 
-            // Fresh MANIFEST.MF — points at MezzeAppMain in :interpreter.
-            // Multi-Release MUST be true: Truffle API is a multi-release JAR
-            // and the JDK 21+ overlay of JDKAccessor is what implements
-            // virtual threads. Without this header the pre-21 base class is
-            // loaded and Async.spawn immediately throws
-            // "VirtualThread is not supported on this JDK".
-            val manifest = "Manifest-Version: 1.0\n" +
-                "Main-Class: com.mezze.interpreter.standalone.MezzeAppMain\n" +
-                "Multi-Release: true\n\n"
             put("META-INF/MANIFEST.MF", manifest.toByteArray())
         }
     }
