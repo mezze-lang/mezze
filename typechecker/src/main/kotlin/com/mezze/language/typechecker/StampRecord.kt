@@ -49,16 +49,18 @@ internal class StampRecord(
     val lookups: Lookups? = null,
     /** Its declarations by symbol, with their identities (see [Module.declTable]). */
     val decls: Map<String, Hash> = emptyMap(),
+    /** [token] and [treeKey] as the record was written with them: each is a digest of the record, worked out once. */
+    private val stored: Pair<String, String>? = null,
 ) {
     /** What a module that imports this one is stamped with, as one string. */
-    val token: String by lazy { token(identity, surface) }
+    val token: String by lazy { stored?.first ?: token(identity, surface) }
 
     /**
      * The key its tree is kept under: what the tree was built from — the source,
      * and what its names meant — so a record rewritten for other tokens of the
      * same answers still finds it.
      */
-    val treeKey: String by lazy { sha256(
+    val treeKey: String by lazy { stored?.second ?: sha256(
         sourceHash + ":" + identity.hex + ":" +
             (lookups?.let { l -> ByteArrayOutputStream().also { o -> DataOutputStream(o).use { writeLookups(it, l) } }.toByteArray() }
                 ?.let { sha256(it) } ?: against.entries.joinToString(",") { it.key + "=" + it.value })
@@ -87,13 +89,15 @@ internal class StampRecord(
             }
             d.writeInt(decls.size)
             for ((sym, id) in decls) { d.writeUTF(sym); d.writeUTF(id.hex) }
+            d.writeUTF(token)
+            d.writeUTF(treeKey)
         }
         return out.toByteArray()
     }
 
     companion object {
         /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
-        const val FORMAT = 3
+        const val FORMAT = 4
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -123,7 +127,8 @@ internal class StampRecord(
                     lookups = readLookups(d)
                 }
                 val decls = LinkedHashMap<String, Hash>().also { m -> repeat(d.readInt()) { m[d.readUTF()] = Hash(d.readUTF()) } }
-                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, surface, uses, lookups, decls)
+                val stored = d.readUTF() to d.readUTF()
+                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, surface, uses, lookups, decls, stored)
             }
         } catch (_: Exception) {
             null

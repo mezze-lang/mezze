@@ -184,6 +184,13 @@ object EditCheck {
         }
         recordsAhead(changed.flatMap { listOf(it) + importers[it].orEmpty() })
 
+        // Every module the edit cannot reach — neither changed nor importing, transitively, one that did — is
+        // as the last check left it, and so is everything it imports: restored from its record, not verified again.
+        val upward = HashSet(changed)
+        val climb = ArrayDeque(changed)
+        while (climb.isNotEmpty()) for (i in importers[climb.removeFirst()].orEmpty()) if (upward.add(i)) climb.addLast(i)
+        ModuleResolver.trustUnchanged(world, project.nodes.keys - upward)
+
         // Stamped: each changed module, and upwards for as long as what importers are stamped with changes.
         val tokens = HashMap<String, String>()
         val reached = LinkedHashSet<String>()
