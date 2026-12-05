@@ -92,6 +92,28 @@ object PrecompiledStdlib {
     var stdlibModuleHashes: Set<Hash> = emptySet()
         private set
 
+    /**
+     * Each name a stdlib module exports as a value, with the paths of the modules that export it:
+     * the stdlib's own, the same in every run — not whatever this process happened to check before.
+     * Read the first time an "is exported from" hint asks: from the snapshot's module exports, or,
+     * with no snapshot (a build that has not made one yet), from the `pub let` lines of the stdlib's
+     * own source files.
+     */
+    val valueExporters: Map<String, List<String>> by lazy {
+        if (StdlibSnapshotData.present) return@lazy StdlibSnapshotData.valueExporters
+        val byName = HashMap<String, MutableList<String>>()
+        val loader = PrecompiledStdlib::class.java.classLoader
+        val manifest = loader.getResourceAsStream("std/MANIFEST.txt")?.bufferedReader()?.use { it.readLines() } ?: emptyList()
+        val pubLet = Regex("""^pub let ([a-z_][A-Za-z0-9_]*)""", RegexOption.MULTILINE)
+        for (file in manifest) {
+            if (file.isBlank() || file.substringAfterLast('/').startsWith("_")) continue
+            val text = loader.getResourceAsStream("std/$file".replace("std/std/", "std/"))?.bufferedReader()?.use { it.readText() } ?: continue
+            val path = file.removeSuffix(".mz").replace("/", "::")
+            for (m in pubLet.findAll(text)) byName.getOrPut(m.groupValues[1]) { ArrayList(2) }.add(path)
+        }
+        byName
+    }
+
     var preloweredFunctions: Map<Hash, FunctionIR>
         private set
 

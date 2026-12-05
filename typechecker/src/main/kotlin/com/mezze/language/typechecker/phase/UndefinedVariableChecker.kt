@@ -1,7 +1,6 @@
 package com.mezze.language.typechecker.phase
 
 import com.mezze.language.ast.ModulePath
-import com.mezze.language.ast.debug.ContentHashRegistry
 import com.mezze.language.parsedast.*
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.FixHint
@@ -71,7 +70,7 @@ internal fun checkUndefinedVariables(
                 val similarNames = validator.findSimilarNames(undefinedVar.name, candidateNames)
                 val preludeMethodCarriers = findPreludeMethodCarriers(undefinedVar.name)
                 val freeFunctionCarriers =
-                    if (!undefinedVar.isQualified) findStdlibFreeFunctionCarriers(undefinedVar.name)
+                    if (!undefinedVar.isQualified) findStdlibFreeFunctionCarriers(undefinedVar.name, loadedModules)
                     else emptyList()
                 buildString {
                     append("Undefined variable or function: ${undefinedVar.name}")
@@ -212,24 +211,19 @@ private fun checkIfItemExistsInModule(module: TypedModuleResult, itemName: Strin
 }
 
 /**
- * For an unresolved bare name, find stdlib modules that export a
- * top-level binding with the same name. Powers the "available in
- * std::xxx -- try `use std::xxx::{name}`" hint.
+ * For an unresolved bare name, the modules that export a top-level value of that name: the
+ * stdlib's (from its snapshot) and the modules this one imports. Powers the "is exported from
+ * std::xxx -- try `use std::xxx::{name}`" hint. Both sets are fixed by the program alone — never
+ * by what else this process checked before, nor by the order modules finished on many threads.
  */
-internal fun findStdlibFreeFunctionCarriers(name: String): List<String> {
+internal fun findStdlibFreeFunctionCarriers(name: String, loadedModules: Map<ModulePath, TypedModuleResult> = emptyMap()): List<String> {
     val modules = LinkedHashSet<String>()
-    for ((hash, qualifiedName) in ContentHashRegistry.allMappings()) {
-        val sepIdx = qualifiedName.lastIndexOf("::")
-        if (sepIdx <= 0) continue
-        val simpleName = qualifiedName.substring(sepIdx + 2)
-        if (simpleName != name) continue
-        val kind = ContentHashRegistry.kindForHash(hash)
-        if (kind != ContentHashRegistry.DeclarationKind.FUNCTION &&
-            kind != ContentHashRegistry.DeclarationKind.CONSTANT) continue
-        modules.add(qualifiedName.substring(0, sepIdx))
+    PrecompiledStdlib.valueExporters[name]?.let { modules.addAll(it) }
+    for ((path, m) in loadedModules) {
+        val e = m.exports[name] ?: continue
+        if (e.type == com.mezze.language.typechecker.module.ExportedItemType.FUNCTION) modules.add(path.fullPath)
     }
-    // By path, the stdlib's first — not by when each was registered, which is the order modules
-    // happened to finish checking on many threads: the hint reads the same on every run.
+    // By path, the stdlib's first.
     return modules.sortedWith(compareBy<String>({ !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }, { it })).take(3)
 }
 

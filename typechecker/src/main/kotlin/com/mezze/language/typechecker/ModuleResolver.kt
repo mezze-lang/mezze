@@ -3,8 +3,6 @@ package com.mezze.language.typechecker
 import com.mezze.language.typechecker.module.ModuleIdentity
 
 import com.mezze.language.ast.*
-import com.mezze.language.ast.debug.ContentHashRegistry
-import com.mezze.language.ast.debug.ContentHashRegistry.DeclarationKind
 import com.mezze.language.ast.hashing.MezzeHash
 import java.security.MessageDigest
 import com.mezze.language.parser.MezzeParser
@@ -874,14 +872,6 @@ class ModuleResolver(
                         originalName = name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::$name" else name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = if (mezzeType is MezzeType.FunctionType) DeclarationKind.FUNCTION
-                               else DeclarationKind.CONSTANT
-                    )
                 }
 
                 is ParsedTypeDecl -> {
@@ -896,13 +886,6 @@ class ModuleResolver(
                         mezzeType = typeMezzeType,
                         originalName = decl.name,
                         contentHash = contentHash
-                    )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.TYPE
                     )
 
                     if (decl.definition is ParsedVariantDef) {
@@ -930,13 +913,6 @@ class ModuleResolver(
                         originalName = decl.name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.EFFECT
-                    )
 
                     // Effect operations are NOT exported as standalone functions.
                     // They are only callable through their effect: `Environment.process_args {}`.
@@ -956,13 +932,6 @@ class ModuleResolver(
                         originalName = decl.name,
                         contentHash = contentHash
                     )
-                    val qualifiedName = if (modulePath != null) "$modulePath::${decl.name}" else decl.name
-                    ContentHashRegistry.register(
-                        hash = contentHash,
-                        qualifiedName = qualifiedName,
-                        modulePath = modulePath,
-                        kind = DeclarationKind.ABILITY
-                    )
                 }
 
                 is ParsedPerformerDecl -> {
@@ -979,13 +948,6 @@ class ModuleResolver(
                             mezzeType = performerMezzeType,
                             originalName = decl.performerName,
                             contentHash = contentHash
-                        )
-                        val qualifiedName = if (modulePath != null) "$modulePath::${decl.performerName}" else decl.performerName
-                        ContentHashRegistry.register(
-                            hash = contentHash,
-                            qualifiedName = qualifiedName,
-                            modulePath = modulePath,
-                            kind = DeclarationKind.EFFECT_HANDLER
                         )
                     }
                 }
