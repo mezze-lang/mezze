@@ -411,7 +411,7 @@ data class CheckTrace(
 
     companion object {
         /** Bump when what a trace covers, or how an interface is hashed, changes. */
-        const val FORMAT = 3
+        const val FORMAT = 4
     }
 }
 

@@ -376,7 +376,7 @@ class CheckCommand {
         if (hadStore && !storeOpening) openStoreAhead()
         preload()
         /** What a passing check printed, kept for [CheckReplay] where there is a store — with the project's modules, for checking an edit. */
-        fun remember(output: String) {
+        fun remember(output: String, entry: com.mezze.language.parsedast.ParsedModule?) {
             // A store still being opened is waited for: the result is printed, and the modules checked are
             // kept in it before the process ends. Checked on many threads, a project was done before its
             // new store was open, and its first check kept nothing to say again or to check an edit from.
@@ -384,7 +384,7 @@ class CheckCommand {
             val read = com.mezze.language.typechecker.ModuleResolver.loadedFiles().map { File(it) }
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
                 val rootAbs = root.absoluteFile
-                val project = com.mezze.language.typechecker.module.EditCheck.capture { file ->
+                val project = com.mezze.language.typechecker.module.EditCheck.capture(entry = entry) { file ->
                     File(file).absoluteFile.takeIf { it.startsWith(rootAbs) }?.let { CheckReplay.name(root, it) }
                 }
                 CheckReplay.record(records, root, appConfig.name, quiet, manifestText, read + appFile, output, began,
@@ -515,7 +515,7 @@ class CheckCommand {
             } else if (quiet) {
                 val shown = printed { printWarnings(rawResult.warnings, source) }
                 println("OK (${String.format("%.1f", totalTime)}ms)")
-                remember(shown)
+                remember(shown, ast)
             } else {
                 val shown = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { printed {
                     printWarnings(rawResult.warnings, source)
@@ -526,7 +526,7 @@ class CheckCommand {
                     println()
                 } }
                 println("Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
-                remember(shown)
+                remember(shown, ast)
             }
         } catch (e: TypeCheckError) {
             if (jsonMode) {

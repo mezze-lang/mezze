@@ -86,6 +86,7 @@ object CheckedModuleCache {
         val raw = PhaseTiming.phase(module.modulePath, "cache-interface") {
             store.getCheckedInterface(module.modulePath, key)
         } ?: return null
+        ResolverStats.keptRead.add(module.modulePath)
         val (cachedBytes, cutoffBytes) = Interfaces.open(raw) ?: return null
         val kept = read(cutoffBytes, Kept.serializer()) ?: return null
         // Decoded when something reads it; a part that cannot be read then is a broken store, as a missing body is.

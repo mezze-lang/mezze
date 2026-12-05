@@ -131,7 +131,8 @@ class EditCheckTest {
     private fun first(appText: String): EditCheck.Project {
         val (outcome, _) = check(appText)
         assertTrue(outcome.startsWith("OK"), outcome)
-        val kept = EditCheck.capture { it }
+        // As a command keeps it: with the modules the program names.
+        val kept = EditCheck.capture(entry = MezzeParser().parseParsedModule(appText.trimIndent() + "\n", "app.mz")) { it }
         assertNotNull(kept, "a project of plain modules is kept")
         // As a command keeps it: as text.
         return EditCheck.Project.decode(kept!!.encode())!!
@@ -314,6 +315,61 @@ class EditCheckTest {
         assertEquals(checked.toSet().size, checked.size, "each module is checked once: $checked")
         assertEquals(cold(chainApp).first, outcome)
         assertTrue(said(outcome) != said(was), outcome)
+    }
+
+    /**
+     * An exported value's type moved, and nothing else of its module's interface: only the modules that import it
+     * themselves can read it differently. `low` names `shape` and is checked again; its own `lshape` moves too, but
+     * `mid` names only `lo`, and `side` never names `shape` — both are read back by their traces, and the program,
+     * which imports neither `base` nor `low`, stands.
+     */
+    @Test
+    fun `a value's type that moved checks the modules that import it, and the program stands`() {
+        writeChain()
+        val kept = first(chainApp)
+        val was = check(chainApp).first
+
+        edit("base", "pub let shape = { x: Int } -> { v = x }", "pub let shape = { x: Int } -> { v = x, w = x }")
+        val (now, _) = recheck(kept, "base")
+        assertNotNull(now, "the program's result stands")
+        assertEquals(setOf("base", "low"), ResolverStats.checked.toSet())
+        assertTrue(now!!.nodes.getValue("base").iface != kept.nodes.getValue("base").iface)
+        assertTrue(now.nodes.getValue("low").iface != kept.nodes.getValue("low").iface)
+        assertEquals(kept.nodes.getValue("mid").iface, now.nodes.getValue("mid").iface)
+        assertStandsAsCold(chainApp, was)
+
+        // What it left is what the next edit is checked from: moved back, it stands again.
+        edit("base", "pub let shape = { x: Int } -> { v = x, w = x }", "pub let shape = { x: Int } -> { v = x }")
+        val (back, _) = recheck(now, "base")
+        assertNotNull(back)
+        assertEquals(kept.nodes.getValue("low").iface, back!!.nodes.getValue("low").iface)
+        assertStandsAsCold(chainApp, was)
+    }
+
+    /**
+     * What an edit cannot reach — a module neither changed nor importing, transitively, one that was — is not
+     * confirmed again by reading the check kept for everything it imports: of a chain of [n] modules edited at
+     * the top, the edited module's own imports are read, and none of theirs. MEASURED before: the kept check of
+     * every module of the chain was read, so an edit cost grew with the project.
+     */
+    @ParameterizedTest(name = "a chain of {0}")
+    @ValueSource(ints = [8, 24])
+    fun `an edit reads the kept checks of what it reaches, not of the whole import closure`(n: Int) {
+        for (i in 0 until n) write("c$i", (if (i > 0) "use c${i - 1}\n" else "") +
+            "pub let v$i = { x: Int } -> " + (if (i > 0) "c${i - 1}::v${i - 1} { x = x } + 1" else "x"))
+        val app = """
+            use c${n - 1}::{ v${n - 1} }
+            let a = {} -> v${n - 1} { x = 1 }
+        """
+        val kept = first(app)
+        val was = check(app).first
+
+        edit("c${n - 1}", "+ 1", "+ 2")
+        val (now, _) = recheck(kept, "c${n - 1}")
+        assertNotNull(now)
+        assertEquals(setOf("c${n - 1}"), ResolverStats.checked.toSet())
+        assertEquals(setOf("c${n - 2}"), ResolverStats.keptRead.toSet(), "only the edited module's import is read back")
+        assertStandsAsCold(app, was)
     }
 
     /**
@@ -502,6 +558,5 @@ class EditCheckTest {
             }
         }
         assertTrue(stood >= 12, "most body edits stand: $stood of ${stood + left}")
-        assertTrue(left >= 3, "interface edits are left to the program: $left")
     }
 }

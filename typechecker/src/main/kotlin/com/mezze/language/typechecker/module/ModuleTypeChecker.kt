@@ -386,6 +386,9 @@ class ModuleTypeChecker(
             return r.cutoff?.value?.iface
         }
 
+        /** [path]'s deep interface shape in [world] (see [deepShape]); null when a module of its closure is not checked there. */
+        internal fun deepShapeOf(world: World, path: String): String? = ModuleTypeChecker(world = world).deepShape(path)
+
         fun create() = ModuleTypeChecker()
         fun withContext(context: TypingContext) = ModuleTypeChecker(context)
         @JvmOverloads
@@ -484,8 +487,12 @@ class ModuleTypeChecker(
         if (lowering && !identityUnchanged) return null
         if (com.mezze.language.typechecker.Lowering.isForced() && !lowered) return null
         if (!traceHolds(trace, module, importsChecked = false)) return null
-        if (!importsCheck(module)) return null
-        if (!traceHolds(trace, module, importsChecked = true)) return null
+        // A module the edit cannot reach checks, with everything it imports, as the last passing check found:
+        // its trace held then, and nothing it covers has changed since.
+        if (!ModuleResolver.isTrusted(world, module.modulePath)) {
+            if (!importsCheck(module)) return null
+            if (!traceHolds(trace, module, importsChecked = true)) return null
+        }
         val moved = repointing(trace) ?: return null
         if (moved.isEmpty() && identityUnchanged) asKept()?.let { return it }
         if (lowering) return null
@@ -556,6 +563,7 @@ class ModuleTypeChecker(
      * worked out once. Null when a module of the closure is not checked here, or has no interface.
      */
     private fun deepShape(path: String, visiting: HashSet<String> = HashSet()): String? {
+        ModuleResolver.trustedDeepShape(world, path)?.let { return it }
         val r = getFromGlobalCacheIfChecked(path) ?: return null
         val c = caches(world)
         // Kept for this check only: a module's identity can stay what it was while a module it imports
@@ -568,7 +576,8 @@ class ModuleTypeChecker(
         val text = StringBuilder(shape)
         for (d in imports) text.append('\n').append(d).append(' ').append(deepShape(d, visiting) ?: return null)
         visiting.remove(path)
-        val digest = Canon.sha256(text.toString())
+        // 128 bits: every importer's trace, and the project an edit check keeps, holds one per module it imports.
+        val digest = Canon.sha256(text.toString()).substring(0, 32)
         c.deepShapes[path] = Triple(epoch, r, digest)
         return digest
     }
@@ -584,7 +593,10 @@ class ModuleTypeChecker(
     private fun repointing(trace: CheckTrace): Map<String, String>? {
         val moved = HashMap<String, String>()
         for (r in trace.repoint) {
-            val now = ModuleResolver.peekFromCache(world, r.module)?.declTable?.get(r.symbol) ?: return null
+            // A trusted module is restored when first asked for: nothing else may have asked for it.
+            val held = ModuleResolver.peekFromCache(world, r.module)
+                ?: if (ModuleResolver.isTrusted(world, r.module)) moduleResolver?.let { res -> try { res.resolveStamped(r.module) } catch (_: ModuleError) { null } } else null
+            val now = held?.declTable?.get(r.symbol) ?: return null
             if (now.hex != r.hex) {
                 if (now.hex.length != r.hex.length) return null
                 moved[r.hex] = now.hex
@@ -715,6 +727,8 @@ class ModuleTypeChecker(
         val path = module.modulePath
         // The stdlib imports nothing of a project's, and never changes.
         if (ModulePathConventions.isStdlib(path)) return true
+        // Nor does a module the edit cannot reach, nor anything it imports: they check as they did.
+        if (ModuleResolver.isTrusted(world, path)) return true
         val c = caches(world)
         val epoch = ModuleResolver.checkEpoch(world)
         c.verdicts[path]?.takeIf { it.epoch == epoch && it.identity == module.identity }?.let { return it.failure == null }
