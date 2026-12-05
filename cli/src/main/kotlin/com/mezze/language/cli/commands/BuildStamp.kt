@@ -9,8 +9,8 @@ import java.io.File
  *
  * Written after a build succeeds, beside its [BuildInputs] record. It holds a
  * digest of those inputs, a digest of everything else the artifacts depend on
- * ([options]: the command line, the runtime jar, the JVM that trains the CDS
- * archive, the native shell), and the [Stat] of every artifact. The next build
+ * ([options]: the command line, the runtime jar, the JDKs the build resolves,
+ * the native shell), and the [Stat] of every artifact. The next build
  * with the same inputs and options, finding every artifact as it was left,
  * reports the same artifacts without packing anything.
  *
@@ -42,9 +42,8 @@ internal object BuildStamp {
             // Order matters for the flags that take a value; the rest is the user's spelling, kept as typed.
             appendLine(args.joinToString("\u0001"))
             appendLine("runtime=${runtimeJar?.absolutePath}\t${runtimeJar?.let { Stat.of(it.toPath())?.encode() }}")
-            // The CDS archive is trained by this JVM and is only valid for it; the
-            // JDK the build resolves (and checks) is found through these.
-            for (name in listOf("MEZZE_NO_CDS", "MEZZE_JAVA", "MEZZE_SHELL_BIN", "MEZZE_GRAALVM_HOME", "GRAALVM_HOME", "MEZZE_JAVA_HOME", "JAVA_HOME", "PATH")) {
+            // The JDK the build resolves (and checks) is found through these.
+            for (name in listOf("MEZZE_JAVA", "MEZZE_SHELL_BIN", "MEZZE_GRAALVM_HOME", "GRAALVM_HOME", "MEZZE_JAVA_HOME", "JAVA_HOME", "PATH")) {
                 appendLine("$name=${env(name) ?: ""}")
             }
             // And each candidate JDK as a file, so one replaced where it stands is another build.

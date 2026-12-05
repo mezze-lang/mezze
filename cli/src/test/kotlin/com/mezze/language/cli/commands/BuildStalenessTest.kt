@@ -38,8 +38,6 @@ class BuildStalenessTest {
             .redirectErrorStream(true)
             .also {
                 it.environment()["MEZZE_HOME"] = project.resolve(".home").toString()
-                // Training a CDS archive runs the jar; this one is not runnable (see runtimeJar).
-                it.environment()["MEZZE_NO_CDS"] = "1"
                 it.environment()["MEZZE_TIMING"] = "1"
                 it.environment().putAll(env)
             }
@@ -144,6 +142,11 @@ class BuildStalenessTest {
         assertEquals(0, c2, o2)
         assertFalse(upToDate in o2, "a jar that is not the one written is rebuilt: $o2")
         packedIr()
+
+        // No class-data archive and no runtime copy: a build is the jar and its launchers.
+        assertFalse(Files.exists(project.resolve(".build/stale.jsa")), "no CDS archive is written")
+        assertFalse(Files.exists(project.resolve(".build/lib/mezze-runtime.jar")), "no runtime copy is written")
+        assertFalse(Files.readString(project.resolve(".build/stale")).contains("SharedArchiveFile"), "the launcher names no archive")
 
         // The artifact deleted: rebuilt.
         Files.delete(project.resolve(".build/stale"))

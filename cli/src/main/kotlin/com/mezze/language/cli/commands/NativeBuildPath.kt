@@ -69,8 +69,6 @@ object NativeBuildPath {
         extraClasspath: List<File> = emptyList(),
         timing: Boolean,
         relativeTime: () -> Long,
-        /** The app already serialized by the caller (the jar's own bytes): not walked and packed a second time. */
-        packed: Pair<ByteArray, ByteArray>? = null,
     ): File? {
         var shell = locateShellBinary(polyglot, extraClasspath)
         if (shell == null) {
@@ -92,7 +90,6 @@ object NativeBuildPath {
                 extraClasspath = extraClasspath,
                 timing = timing,
                 relativeTime = relativeTime,
-                packed = packed,
             )
             if (shellBinary == null) {
                 // build() already reported the native-image failure (graceful,
@@ -112,12 +109,9 @@ object NativeBuildPath {
         }
         val outBinary = File(outputDir, outputName)
         outputDir.mkdirs()
-        val (fnBytes, metaBytes) = packed ?: run {
-            val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
-            packEmbeddedAppCbor(embedded.functions, appName, entryHash, entryName, embedded.performerRecords)
-        }
-        // The kernel's copy, not a stream through the heap: a shell is hundreds of MB.
-        java.nio.file.Files.copy(shell.toPath(), outBinary.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
+        val (fnBytes, metaBytes) = packEmbeddedAppCbor(embedded.functions, appName, entryHash, entryName, embedded.performerRecords)
+        shell.copyTo(outBinary, overwrite = true)
         outBinary.setExecutable(true, false)
         appendCborTrailer(outBinary, fnBytes, metaBytes)
         if (timing) System.err.println(
@@ -230,8 +224,6 @@ object NativeBuildPath {
         extraClasspath: List<File> = emptyList(),
         timing: Boolean,
         relativeTime: () -> Long,
-        /** The app already serialized by the caller: not walked and packed a second time. */
-        packed: Pair<ByteArray, ByteArray>? = null,
     ): File? {
         val nativeImage = NativeImageRunner.locate()
             ?: error("native-image disappeared between probe and build")
@@ -242,12 +234,10 @@ object NativeBuildPath {
         // (content-addressed, deterministic) for the native-image cache key.
         // Hashing the jar bytes directly is non-determ because JarEntry stamps
         // with current time.
-        val (fnBytes, metaBytes) = packed ?: run {
-            val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
-            val closure = embedded.functions
-            if (timing) System.err.println("[${relativeTime()}ms] native: closure computed (${closure.size} fns, ${embedded.performerRecords.size} performers)")
-            packEmbeddedAppCbor(closure, appName, entryHash, entryName, embedded.performerRecords)
-        }
+        val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
+        val closure = embedded.functions
+        if (timing) System.err.println("[${relativeTime()}ms] native: closure computed (${closure.size} fns, ${embedded.performerRecords.size} performers)")
+        val (fnBytes, metaBytes) = packEmbeddedAppCbor(closure, appName, entryHash, entryName, embedded.performerRecords)
 
         // Native-image cache: hash everything that determines the produced
         // binary; on cache hit, copy the prior binary and skip the 70s
@@ -267,7 +257,7 @@ object NativeBuildPath {
         val cacheFile = cacheDir?.let { File(it, "$cacheKey.bin") }
         if (cacheFile != null && cacheFile.exists()) {
             if (timing) System.err.println("[${relativeTime()}ms] native: cache hit ($cacheKey) — copying instead of building")
-            java.nio.file.Files.copy(cacheFile.toPath(), outBinary.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            cacheFile.copyTo(outBinary, overwrite = true)
             outBinary.setExecutable(true, false)
             try { stagingDir.deleteRecursively() } catch (_: Exception) {}
             // Bundle venv + user JVM jars alongside the binary even on a

@@ -359,8 +359,7 @@ class BuildCommand {
             //    appends the user's app as a pair of CBOR resources that
             //    EmbeddedAppLoader decodes on boot.
             val jarFile = File(targetDir, "$outputJarName.jar")
-            // The app, serialized once: into the jar, the CDS dry run's sidecar,
-            // and a native binary's tail.
+            // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
                 NativeBuildPath.packEmbeddedAppCbor(
                     closure = closure,
@@ -371,42 +370,51 @@ class BuildCommand {
                 )
             }
 
-            // 7. (Optional) Train an AppCDS archive next to the jar. The jar
-            //    is run once with MEZZE_CDS_DRYRUN=1, which loads everything
-            //    (Engine + Context + language + Truffle nodes) but skips
-            //    user-code eval. The JVM writes a .jsa snapshot of every
-            //    class touched. Subsequent runs mmap that snapshot at startup
-            //    and skip ~50% of classloading. Opt-out: MEZZE_NO_CDS=1
-            //    during build. (#215)
-            //    Serial GC is used (avoids G1's worker-thread startup
-            //    overhead; CDS and Serial GC are compatible — only ZGC is not).
-            //    Trained against a copy of the runtime jar alone, so that it
-            //    is reused until the runtime or the JVM changes — see
-            //    CdsArchive for why, and for what the launcher runs instead.
-            //    It needs the runtime copy and the app's bytes, not the jar, so
-            //    it runs while the jar is written and any native binary made.
-            val jsaFile = File(targetDir, "$outputJarName.jsa")
-            val cdsEnabled = System.getenv("MEZZE_NO_CDS") != "1"
-            val runtimeCopy = File(targetDir, CdsArchive.RUNTIME_PATH)
             val runtimeJar = findRuntimeJar() ?: run {
                 println("Error: mezze-runtime.jar not found. Reinstall mez with `./gradlew :cli:installNative`.")
                 kotlin.system.exitProcess(1)
             }
-            val cdsJob: java.util.concurrent.CompletableFuture<File?> = if (!cdsEnabled) java.util.concurrent.CompletableFuture.completedFuture(null)
-            else java.util.concurrent.CompletableFuture.supplyAsync({
-                CdsArchive.stageRuntime(runtimeJar, runtimeCopy)?.takeIf { staged ->
-                    CdsArchive.ensure(currentDir, appConfig.name, staged, jsaFile, packed.first, packed.second, timing, ::ms)
-                }
-            }, { r -> Thread(r, "mez-build-cds").start() })
 
-            // 6. Create runnable JAR — clones mezze-runtime.jar (slim
-            //    interpreter + Truffle, no parser/typechecker/CLI/LSP),
-            //    appends the user's app as a pair of CBOR resources that
-            //    EmbeddedAppLoader decodes on boot.
             com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-write") {
                 createStandaloneJar(jarFile, runtimeJar, packed.first, packed.second, File(currentDir, ".mez/build/jar-template"))
             }
             if (timing) System.err.println("[${ms()}ms] standalone JAR packed")
+
+            // 8. Generate launcher scripts (Unix sh + Windows bat).
+            //    These pre-set production-grade JVM flags so users don't have
+            //    to remember them. They invoke `java -jar <app>.jar` with:
+            //      -XX:MaxRAMPercentage=80
+            //          → the heap grows with the machine; no fixed size is written.
+            //      --enable-native-access=ALL-UNNAMED
+            //      --sun-misc-unsafe-memory-access=allow
+            //          → silences the JVM warnings that SQLite (JNI load) and
+            //            Truffle (sun.misc.Unsafe.objectFieldOffset) trigger
+            //            on every startup. Both uses are legitimate.
+            //    Users can still run the bare jar with `java -jar` if they
+            //    want different flags (will see the warnings, code still works).
+            // Polyglot / [jars] / [maven] language jars (e.g. graalpy, graaljs)
+            // resolved from ~/.mezze/cache/maven and ~/.mezze/store/jars. `mez
+            // dev` puts these on the child JVM classpath via the SAME helper; a
+            // jar build must too, or polyglot silently stops working once you
+            // ship the jar. Copy them next to the launcher and add to its -cp so
+            // the built app is self-contained. Empty for non-polyglot projects.
+            // (polyglotJars resolved once up front.)
+            val bundledLibDir = if (polyglotJars.isNotEmpty()) File(targetDir, "lib").apply { mkdirs() } else null
+            val launcherExtraCp = polyglotJars.mapNotNull { src ->
+                val dest = File(bundledLibDir, src.name)
+                runCatching { src.copyTo(dest, overwrite = true) }.getOrNull()?.let { "lib/${src.name}" }
+            }
+
+            // No class-data archive: a build is the jar and its launchers (user
+            // decision). One an earlier build left would be stale — removed.
+            File(targetDir, "$outputJarName.jsa").delete()
+            File(targetDir, "lib/mezze-runtime.jar").delete()
+
+            val unixLauncher = File(targetDir, outputJarName)
+            writeUnixLauncher(unixLauncher, jarFile.name, launcherExtraCp)
+            val winLauncher = File(targetDir, "$outputJarName.bat")
+            writeWindowsLauncher(winLauncher, jarFile.name, launcherExtraCp)
+            if (timing) System.err.println("[${ms()}ms] launchers written")
 
             // 8. Optional: produce a native executable.
             //    -O1 (default): shell + CBOR tail-append. Seconds.
@@ -445,7 +453,6 @@ class BuildCommand {
                         extraClasspath = polyglotJars,
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
-                        packed = packed,
                     )
                 } else {
                     println("Building native binary -O1 (shell + CBOR append)...")
@@ -466,54 +473,9 @@ class BuildCommand {
                         extraClasspath = polyglotJars,
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
-                        packed = packed,
                     )
                 }
             }
-
-            // 8. Generate launcher scripts (Unix sh + Windows bat).
-            //    These pre-set production-grade JVM flags so users don't have
-            //    to remember them. They invoke `java -jar <app>.jar` with:
-            //      -XX:SharedArchiveFile=<jar>.jsa (if step 7 succeeded)
-            //          → mmap the AppCDS archive at startup; ~50% cold-start
-            //            reduction on hello-style apps.
-            //      -XX:MaxRAMPercentage=80
-            //          → the heap grows with the machine; no fixed size is written.
-            //      --enable-native-access=ALL-UNNAMED
-            //      --sun-misc-unsafe-memory-access=allow
-            //          → silences the JVM warnings that SQLite (JNI load) and
-            //            Truffle (sun.misc.Unsafe.objectFieldOffset) trigger
-            //            on every startup. Both uses are legitimate.
-            //    Users can still run the bare jar with `java -jar` if they
-            //    want different flags (will see the warnings, code still works).
-            // Polyglot / [jars] / [maven] language jars (e.g. graalpy, graaljs)
-            // resolved from ~/.mezze/cache/maven and ~/.mezze/store/jars. `mez
-            // dev` puts these on the child JVM classpath via the SAME helper; a
-            // jar build must too, or polyglot silently stops working once you
-            // ship the jar. Copy them next to the launcher and add to its -cp so
-            // the built app is self-contained. Empty for non-polyglot projects.
-            // (polyglotJars resolved once up front.)
-            val bundledLibDir = if (polyglotJars.isNotEmpty()) File(targetDir, "lib").apply { mkdirs() } else null
-            val launcherExtraCp = polyglotJars.mapNotNull { src ->
-                val dest = File(bundledLibDir, src.name)
-                runCatching { src.copyTo(dest, overwrite = true) }.getOrNull()?.let { "lib/${src.name}" }
-            }
-
-            // The archive, once its training (if it needed any) is over.
-            val cdsRuntime: File? = cdsJob.join()
-            if (cdsRuntime == null) {
-                jsaFile.delete()
-                runtimeCopy.delete()
-            }
-            val jsaName: String? = if (cdsRuntime != null) jsaFile.name else null
-            if (timing && jsaName != null) System.err.println("[${ms()}ms] CDS archive written")
-
-            val unixLauncher = File(targetDir, outputJarName)
-            val runtimeCp = if (cdsRuntime != null) CdsArchive.RUNTIME_PATH else null
-            writeUnixLauncher(unixLauncher, jarFile.name, jsaName, launcherExtraCp, runtimeCp)
-            val winLauncher = File(targetDir, "$outputJarName.bat")
-            writeWindowsLauncher(winLauncher, jarFile.name, jsaName, launcherExtraCp, runtimeCp)
-            if (timing) System.err.println("[${ms()}ms] launchers written")
 
             // A native build was requested but produced no binary → native-image
             // failed (it already reported why, honoring --verbose). Fail loudly
@@ -549,8 +511,6 @@ class BuildCommand {
             if (inputsDigest != null && !embedded.hadComptime && !polyglotProject) {
                 val written = buildList {
                     add(jarFile); add(unixLauncher); add(winLauncher)
-                    if (jsaName != null) add(jsaFile)
-                    cdsRuntime?.let { add(it) }
                     if (nativeBinary != null) add(nativeBinary)
                 }
                 BuildStamp.record(currentDir, appConfig.name, inputsDigest, buildOptions, summaryArtifacts, written)
@@ -735,42 +695,30 @@ class BuildCommand {
          * explicit classpath — jar FIRST so its embedded app CBOR still
          * resolves — and name the main class. Pure so it's unit-testable.
          */
-        fun unixLaunchLine(extraCp: List<String>, runtimeCp: String? = null): String = if (extraCp.isEmpty() && runtimeCp == null) {
+        fun unixLaunchLine(extraCp: List<String>): String = if (extraCp.isEmpty()) {
             "exec \"\$JAVA\" \$OPTS -jar \"\$JAR\" \"\$@\""
         } else {
-            // The runtime copy FIRST: the class-data archive was trained with it
-            // alone on the class path, and is only used when it is a prefix of
-            // this one (see CdsArchive).
-            val cp = (listOfNotNull(runtimeCp?.let { "\$DIR/$it" }) + "\$JAR" + extraCp.map { "\$DIR/$it" }).joinToString(":")
+            val cp = (listOf("\$JAR") + extraCp.map { "\$DIR/$it" }).joinToString(":")
             "exec \"\$JAVA\" \$OPTS -cp \"$cp\" $APP_MAIN_CLASS \"\$@\""
         }
 
         /** Windows .bat counterpart of [unixLaunchLine]. */
-        fun windowsLaunchLine(extraCp: List<String>, runtimeCp: String? = null): String = if (extraCp.isEmpty() && runtimeCp == null) {
+        fun windowsLaunchLine(extraCp: List<String>): String = if (extraCp.isEmpty()) {
             "\"%MEZZE_JAVA%\" %MEZZE_JAVA_OPTS% -jar \"%JAR%\" %*"
         } else {
-            val cp = (listOfNotNull(runtimeCp?.let { "%DIR%${it.replace('/', '\\')}" }) + "%JAR%" + extraCp.map { "%DIR%${it.replace('/', '\\')}" }).joinToString(";")
+            val cp = (listOf("%JAR%") + extraCp.map { "%DIR%${it.replace('/', '\\')}" }).joinToString(";")
             "\"%MEZZE_JAVA%\" %MEZZE_JAVA_OPTS% -cp \"$cp\" $APP_MAIN_CLASS %*"
         }
     }
 
     internal fun writeUnixLauncher(
-        launcher: File, jarName: String, jsaName: String? = null,
+        launcher: File, jarName: String,
         extraCp: List<String> = emptyList(),
-        /** The runtime copy the CDS archive was trained on, relative to the launcher; null without one. */
-        runtimeCp: String? = null,
     ) {
-        // AppCDS: if a .jsa archive was generated at build time, the launcher
-        // mmaps it at startup to skip ~50% of class-loading. The archive
-        // requires the default GC (G1 on JDK 21+); ZGC and CDS are
-        // incompatible. G1 pauses are higher but for the kind of program
-        // that runs `mez build` (short scripts and small services), the
-        // startup-time win dominates the GC-pause concern. Users can still
-        // opt back into ZGC via MEZZE_JAVA_OPTS. (#215)
-        val cdsFlag = if (jsaName != null)
-            "-XX:SharedArchiveFile=${'$'}DIR/$jsaName "
-        else ""
-        val launchExec = unixLaunchLine(extraCp, runtimeCp)
+        // No class-data archive (-XX:SharedArchiveFile): `mez build` writes the
+        // jar and its launchers only (user decision, 2026-12). JVM options for a
+        // built app will come from Mezze.toml.
+        val launchExec = unixLaunchLine(extraCp)
         val script = """
             #!/usr/bin/env sh
             # Auto-generated by `mez build`. Production launcher with sane JVM flags.
@@ -819,7 +767,7 @@ class BuildCommand {
             # Truffle uses for Mezze code — causing a 10-20× regression on
             # compute-heavy workloads (e.g. 12ms → 139ms for a 20M-iteration
             # tail loop). The Graal JIT requires at least tier 4 (C2 level).
-            DEFAULT_OPTS="$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
+            DEFAULT_OPTS="$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 -Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
             OPTS="${'$'}{MEZZE_JAVA_OPTS:-${'$'}DEFAULT_OPTS}"
 
             $launchExec
@@ -830,14 +778,10 @@ class BuildCommand {
 
     /** Windows .bat counterpart of [writeUnixLauncher]. */
     internal fun writeWindowsLauncher(
-        launcher: File, jarName: String, jsaName: String? = null,
+        launcher: File, jarName: String,
         extraCp: List<String> = emptyList(),
-        runtimeCp: String? = null,
     ) {
-        val cdsFlag = if (jsaName != null)
-            "-XX:SharedArchiveFile=%DIR%$jsaName "
-        else ""
-        val launchExec = windowsLaunchLine(extraCp, runtimeCp)
+        val launchExec = windowsLaunchLine(extraCp)
         val script = """
             @echo off
             REM Auto-generated by `mez build`. Production launcher with sane JVM flags.
@@ -852,7 +796,7 @@ class BuildCommand {
                 exit /b 1
             )
             if "%MEZZE_JAVA%"=="" set "MEZZE_JAVA=java"
-            if "%MEZZE_JAVA_OPTS%"=="" set "MEZZE_JAVA_OPTS=$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 $cdsFlag-Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
+            if "%MEZZE_JAVA_OPTS%"=="" set "MEZZE_JAVA_OPTS=$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 -Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
             $launchExec
         """.trimIndent() + "\r\n"
         launcher.writeText(script)
@@ -1066,7 +1010,7 @@ class BuildCommand {
  *
  * It is for the NEXT build (the IR cache) and the codebase index — nothing the
  * artifacts of this one are made from — so it runs while the closure is walked,
- * the jar packed and the CDS archive trained, instead of before them. MEASURED
+ * and the jar packed, instead of before them. MEASURED
  * on a 96-module project: the write was 2.6 s of a 7.9 s cold build, the packing
  * after it 3.5 s.
  *
