@@ -602,6 +602,11 @@ class TypedAstBuilder(
     }
 
     fun buildCodecImpl(decl: ParsedImplAbilityDecl, impls: MutableList<TypedAbilityImpl>) {
+        // Its locals belong to it: built after the module's own declarations, it took the identities of
+        // its `let`s from whichever declaration was built last — so one impl, under one identity, was
+        // stored with other local identities whenever the module's last declaration changed.
+        enclosing = decl.identity
+        doBlocksInDecl = 0
         // Codec bodies dispatch every step through `config`'s Tier-2 methods and
         // were shaped for untyped params — keep them as they were. A DERIVED shape
         // impl (anonymous-record Eq) built through this same path does compare
