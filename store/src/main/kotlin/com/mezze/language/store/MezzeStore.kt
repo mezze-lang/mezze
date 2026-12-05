@@ -88,6 +88,15 @@ interface MezzeStore : AutoCloseable {
     /** Bulk existence check — returns the subset of hashes already present. */
     fun blobsExist(hashes: Collection<Hash>): Set<Hash>
 
+    /** The subset of [hashes] whose blob, in any tier, already holds lowered IR. One question instead of a [getBlob] each. */
+    fun blobsWithIR(hashes: Collection<Hash>): Set<Hash> = hashes.filterTo(HashSet()) { getBlob(it)?.ir != null }
+
+    /** The subset of [hashes] whose blob is in this store's own tier ([ownsBlob] for many). */
+    fun ownedBlobs(hashes: Collection<Hash>): Set<Hash> = hashes.filterTo(HashSet()) { ownsBlob(it) }
+
+    /** The subset of [hashes] with at least one recorded edge out of them. */
+    fun edgeSources(hashes: Collection<Hash>): Set<Hash> = hashes.filterTo(HashSet()) { getEdgesFrom(it).isNotEmpty() }
+
     /** Get IR bytes only (avoids deserializing typed). For executor hot path. */
     fun getIR(hash: Hash): ByteArray?
 
@@ -700,6 +709,10 @@ interface MezzeStore : AutoCloseable {
 
     /** The code hash of the function stored under [hash], or null when none is recorded. */
     fun getCodeHash(hash: Hash): Hash?
+
+    /** [getCodeHash] for many: each of [hashes] that has a code hash recorded, with it. */
+    fun codeHashesOf(hashes: Collection<Hash>): Map<Hash, Hash> =
+        buildMap { for (h in hashes) getCodeHash(h)?.let { put(h, it) } }
 
     /** Every stored function whose code is [code] — any of them is that code. */
     fun getHashesForCode(code: Hash): List<Hash>

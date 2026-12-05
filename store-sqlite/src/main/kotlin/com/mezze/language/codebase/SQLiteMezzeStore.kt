@@ -1518,6 +1518,39 @@ class SQLiteMezzeStore private constructor(
         return present
     }
 
+    /**
+     * The hashes among [hashes] a query answers with, asked in chunks: [template]
+     * selects one hash column, `<IN>` is the placeholder list and `<DB>` the tier
+     * (every tier, UNION ALL, or only `main`).
+     */
+    private fun selectHashes(hashes: Collection<Hash>, allTiers: Boolean, template: String): Set<Hash> {
+        if (hashes.isEmpty()) return emptySet()
+        val found = HashSet<Hash>()
+        for (chunk in hashes.distinct().chunked(300)) {
+            val one = template.replace("<IN>", chunk.joinToString(",", "(", ")") { "?" })
+            val sql = if (allTiers) unionAll(one) else one.replace("<DB>", "main")
+            conn.prepareStatement(sql).use { stmt ->
+                for (tier in 0 until (if (allTiers) 3 else 1)) {
+                    chunk.forEachIndexed { i, h -> stmt.setString(tier * chunk.size + i + 1, h.hex) }
+                }
+                stmt.executeQuery().use { rs -> while (rs.next()) found.add(Hash(rs.getString(1))) }
+            }
+        }
+        return found
+    }
+
+    @Synchronized
+    override fun blobsWithIR(hashes: Collection<Hash>): Set<Hash> =
+        selectHashes(hashes, allTiers = true, "SELECT hash FROM <DB>.blobs WHERE ir IS NOT NULL AND hash IN <IN>")
+
+    @Synchronized
+    override fun ownedBlobs(hashes: Collection<Hash>): Set<Hash> =
+        selectHashes(hashes, allTiers = false, "SELECT hash FROM <DB>.blobs WHERE hash IN <IN>")
+
+    @Synchronized
+    override fun edgeSources(hashes: Collection<Hash>): Set<Hash> =
+        selectHashes(hashes, allTiers = true, "SELECT DISTINCT from_hash FROM <DB>.edges WHERE from_hash IN <IN>")
+
     private val getIRStmt: PreparedStatement by lazy {
         // Filter `ir IS NOT NULL` PER-TIER (inside each branch of UNION ALL)
         // rather than wrapping the union. Otherwise `LIMIT 1` picks `main`'s
@@ -3648,17 +3681,38 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun putCodeHash(hash: Hash, code: Hash) {
-        conn.prepareStatement("INSERT OR REPLACE INTO code_hashes (hash, code_hash) VALUES (?, ?)").use { ps ->
-            ps.setString(1, hash.hex); ps.setString(2, code.hex); ps.executeUpdate()
-        }
+        // Prepared once: a build records one per function it lowered.
+        putCodeHashStmt.apply { setString(1, hash.hex); setString(2, code.hex); executeUpdate() }
+    }
+
+    private val putCodeHashStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO code_hashes (hash, code_hash) VALUES (?, ?)")
+    }
+
+    private val getCodeHashStmt: PreparedStatement by lazy {
+        conn.prepareStatement(unionAll("SELECT code_hash FROM <DB>.code_hashes WHERE hash = ?") + " LIMIT 1")
     }
 
     @Synchronized
-    override fun getCodeHash(hash: Hash): Hash? =
-        conn.prepareStatement(unionAll("SELECT code_hash FROM <DB>.code_hashes WHERE hash = ?") + " LIMIT 1").use { ps ->
-            for (i in 1..3) ps.setString(i, hash.hex)
-            ps.executeQuery().use { rs -> if (rs.next()) Hash(rs.getString(1)) else null }
+    override fun getCodeHash(hash: Hash): Hash? {
+        for (i in 1..3) getCodeHashStmt.setString(i, hash.hex)
+        return getCodeHashStmt.executeQuery().use { rs -> if (rs.next()) Hash(rs.getString(1)) else null }
+    }
+
+    @Synchronized
+    override fun codeHashesOf(hashes: Collection<Hash>): Map<Hash, Hash> {
+        if (hashes.isEmpty()) return emptyMap()
+        val found = HashMap<Hash, Hash>()
+        for (chunk in hashes.distinct().chunked(300)) {
+            val ph = chunk.joinToString(",", "(", ")") { "?" }
+            conn.prepareStatement(unionAll("SELECT hash, code_hash FROM <DB>.code_hashes WHERE hash IN $ph")).use { stmt ->
+                for (tier in 0 until 3) chunk.forEachIndexed { i, h -> stmt.setString(tier * chunk.size + i + 1, h.hex) }
+                // Tiers in order, the first answer kept: as [getCodeHash]'s LIMIT 1.
+                stmt.executeQuery().use { rs -> while (rs.next()) found.putIfAbsent(Hash(rs.getString(1)), Hash(rs.getString(2))) }
+            }
         }
+        return found
+    }
 
     @Synchronized
     override fun getHashesForCode(code: Hash): List<Hash> =

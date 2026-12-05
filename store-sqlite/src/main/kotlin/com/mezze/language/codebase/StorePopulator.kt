@@ -109,7 +109,7 @@ object StorePopulator {
             }
 
             val typedModule = result.typedModule
-            if (typedModule != null) {
+            if (typedModule != null) com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-entry") {
                 scatterTypedModule(store, typedModule, modulePath, existing)
 
                 // Cache the whole TypedModule blob keyed by (path, sourceHash).
@@ -144,7 +144,7 @@ object StorePopulator {
             // (#-prefixed SHA-512). Hydration uses SHA-256 of file bytes for
             // compatibility with DevRunner's keying. Re-compute SHA-256 here
             // so both tools share the same `(modulePath, sourceHash)` keys.
-            for ((loadedPathTyped, loadedTyped) in result.loadedModules) {
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-deps") { for ((loadedPathTyped, loadedTyped) in result.loadedModules) {
                 val loadedPath = loadedPathTyped.fullPath
                 if (loadedPath == modulePath) continue
                 // Skip stdlib here. Stdlib lives in its own attached
@@ -159,39 +159,53 @@ object StorePopulator {
                 val file = File(src.filePath).takeIf { it.exists() } ?: continue
                 val depSource = file.readText()
                 val sha256 = sha256Hex(depSource)
+                val blob = com.mezze.language.typechecker.PhaseTiming.acc("dep-serialize-typed") { StoreSerialization.serializeTypedModule(loadedTyped) }
+                // Indexed already, from this very text and this very typed tree:
+                // every row below is a function of those two (and the file, which
+                // the module row names), so writing them again changes nothing.
+                // An edit build rewrote each import unchanged — most of its write.
+                // The imports rows are the exception (they resolve names against
+                // OTHER modules), and are cheap: written regardless.
+                val unchanged = com.mezze.language.typechecker.PhaseTiming.acc("dep-same") {
+                    store.getModule(loadedPath)?.let { it.filePath == src.filePath && it.sourceHash == sha256 } == true &&
+                        store.getTypedModule(loadedPath, sha256)?.contentEquals(blob) == true
+                }
+                if (unchanged) {
+                    loadedParsedModules[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
+                    continue
+                }
                 store.putModule(loadedPath, src.filePath, sha256)
-                val blob = StoreSerialization.serializeTypedModule(loadedTyped)
-                store.putTypedModule(loadedPath, sha256, blob)
+                com.mezze.language.typechecker.PhaseTiming.acc("dep-put-typed") { store.putTypedModule(loadedPath, sha256, blob) }
 
                 // Scatter dep decls into per-decl blobs + register names.
                 // Without this, cross-file imports that resolveName() into
                 // dep modules can't find a target hash, and per-decl
                 // executor lookups against cache.sqlite always miss.
-                scatterTypedModule(store, loadedTyped, loadedPath, existing)
+                com.mezze.language.typechecker.PhaseTiming.acc("dep-scatter-typed") { scatterTypedModule(store, loadedTyped, loadedPath, existing) }
 
                 // Cache the dep's ParsedModule too, if the caller provided it.
                 // Same (path, sourceHash) keying as typed_modules.
                 val depParsed = loadedParsedModules[loadedPath]
-                if (depParsed != null) {
+                if (depParsed != null) com.mezze.language.typechecker.PhaseTiming.acc("dep-parsed") {
                     val parsedBlob = StoreSerialization.serializeParsedModule(depParsed)
                     store.putParsedModule(loadedPath, sha256, parsedBlob)
                     store.putModuleDoc(loadedPath, depParsed.doc)
                 }
 
                 // Per-decl index for the dep too. We have its source in hand.
-                scatterDecls(store, loadedTyped, loadedPath, depSource, depParsed)
-                scatterOccurrences(store, loadedPath, depParsed)
+                com.mezze.language.typechecker.PhaseTiming.acc("dep-decls") { scatterDecls(store, loadedTyped, loadedPath, depSource, depParsed) }
+                com.mezze.language.typechecker.PhaseTiming.acc("dep-occurrences") { scatterOccurrences(store, loadedPath, depParsed) }
 
                 // Imports for the dep — only if we have its ParsedModule.
                 // Without the ParsedModule we don't have the use-decl source
                 // ranges, and the index is uninteresting without them.
-                if (depParsed != null) {
+                if (depParsed != null) com.mezze.language.typechecker.PhaseTiming.acc("dep-imports") {
                     scatterImports(store, depParsed, loadedPath)
                 }
 
                 // Usages for the dep — same walk, attributed to its file.
-                scatterUsages(store, loadedTyped, src.filePath)
-            }
+                com.mezze.language.typechecker.PhaseTiming.acc("dep-usages") { scatterUsages(store, loadedTyped, src.filePath) }
+            } }
 
             // Now that all deps have scattered their `names`, write the
             // entry's imports — `resolveName` lookups inside scatterImports
@@ -202,8 +216,8 @@ object StorePopulator {
 
             val functions = result.loweredFunctions
             if (functions.isNotEmpty()) {
-                val written = scatterFunctionIRs(store, functions, modulePath, existing)
-                recordCodeHashes(store, functions, justWritten = written)
+                val written = com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-ir") { scatterFunctionIRs(store, functions, modulePath, existing) }
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { recordCodeHashes(store, functions, justWritten = written) }
                 // Only when this run lowered: a check-only index has no functions,
                 // and that says nothing about which ones the program still needs.
                 store.replaceBlobOwnership("lowered:$modulePath", functions.mapTo(HashSet()) { it.hash })
@@ -767,16 +781,21 @@ object StorePopulator {
         /** Functions whose stored form IS the one in [functions]: written from it a moment ago. */
         justWritten: Set<Hash> = emptySet(),
     ) {
+        // What is recorded already, asked once for all of them.
+        val known = com.mezze.language.typechecker.PhaseTiming.acc("codehash-query") { store.codeHashesOf(functions.map { it.hash }) }
         val toHash = if (rewritten) functions else functions.mapNotNull { fn ->
             when {
-                store.getCodeHash(fn.hash) != null -> null
+                fn.hash in known -> null
                 fn.hash in justWritten -> fn
                 else -> store.getIR(fn.hash)?.let { StoreSerialization.deserializeFunctionIR(it) }
             }
         }
         if (toHash.isEmpty()) return
-        val codes = com.mezze.language.store.CodeHash.of(toHash) { store.getCodeHash(it) ?: stdlibCodeHashes[it] }
-        for ((hash, code) in codes) if (store.ownsBlob(hash)) store.putCodeHash(hash, code)
+        val codes = com.mezze.language.typechecker.PhaseTiming.acc("codehash-compute") { com.mezze.language.store.CodeHash.of(toHash) { known[it] ?: store.getCodeHash(it) ?: stdlibCodeHashes[it] } }
+        com.mezze.language.typechecker.PhaseTiming.acc("codehash-put") {
+            val owned = store.ownedBlobs(codes.keys)
+            for ((hash, code) in codes) if (hash in owned) store.putCodeHash(hash, code)
+        }
     }
 
     /** The standard library's functions as code, from the lowering this compiler carries. Only on a miss. */
@@ -791,12 +810,18 @@ object StorePopulator {
         preExistingWithIR: Set<Hash>
     ): Set<Hash> {
         val written = HashSet<Hash>()
+        // Asked once for all: which already hold IR (most, on any build but the
+        // first) — a lookup each read and inflated every blob just to see.
+        val withIR = com.mezze.language.typechecker.PhaseTiming.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
         for (fn in functions) {
-            // Read current blob — covers both cases:
-            //   (a) blob written by scatterTypedModule moments ago (typed set, ir=null)
-            //   (b) blob existed before this run (nothing to write)
-            val row = store.getBlob(fn.hash)
-            if (row?.ir == null) {
+            if (fn.hash in withIR) {
+                verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
+                continue
+            }
+            // Read current blob — it may have been written by scatterTypedModule
+            // moments ago (typed set, ir=null), whose typed form is kept.
+            val row = com.mezze.language.typechecker.PhaseTiming.acc("ir-getblob") { store.getBlob(fn.hash) }
+            com.mezze.language.typechecker.PhaseTiming.acc("ir-write") {
                 val irBytes = StoreSerialization.serializeFunctionIR(fn)
                 store.putBlob(
                     fn.hash,
@@ -806,28 +831,32 @@ object StorePopulator {
                     irBytes
                 )
                 written.add(fn.hash)
-            } else verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
+            }
+        }
 
-            // Edges UNCONDITIONALLY, and after the blob exists — `edges.from_hash`
-            // has a foreign key to `blobs`, so this ordering is required.
-            //
-            // It used to sit behind a `continue` that skipped the whole iteration when
-            // the blob already carried IR. Edges are a SEPARATE fact, and "the blob is
-            // already there" says nothing about whether they were recorded — so a
-            // store whose blobs came from an earlier pass, which is exactly how the
-            // stdlib is precompiled, ended up with IR for 1,882 functions and ZERO
-            // call edges. Not an error: `--callers` answered "nothing calls this" for
-            // the entire stdlib, and a dead-code report named every private helper.
-            //
-            // Safe to repeat: an edge is a set member, so re-recording is a no-op.
-            //
-            // But only for a blob THIS store owns. A user compile also lowers some
-            // stdlib functions (performers, impl lambdas) whose blobs, IR and all,
-            // already live in the attached stdlib tier — so nothing is written above,
-            // and `edges.from_hash` references `main.blobs`: recording them here
-            // failed the foreign key and with it every `mez build` that reached one.
-            // Their edges are the stdlib tier's, recorded when it was built.
-            if (store.ownsBlob(fn.hash)) recordEdges(store, fn)
+        // Edges, after every blob exists — `edges.from_hash` has a foreign key to
+        // `blobs`, so this ordering is required.
+        //
+        // For every function whose edges are not already there. They used to be
+        // skipped whenever the blob already carried IR — and a store whose blobs
+        // came from an earlier pass, which is exactly how the stdlib is
+        // precompiled, ended up with IR for 1,882 functions and ZERO call edges.
+        // Not an error: `--callers` answered "nothing calls this" for the entire
+        // stdlib, and a dead-code report named every private helper. So the test
+        // is the edges themselves, not the IR: a function that held its IR
+        // before this run AND has edges recorded keeps them (they are a set, and
+        // the IR they came from is the stored one); any other is walked.
+        //
+        // But only for a blob THIS store owns. A user compile also lowers some
+        // stdlib functions (performers, impl lambdas) whose blobs, IR and all,
+        // already live in the attached stdlib tier — so nothing is written above,
+        // and `edges.from_hash` references `main.blobs`: recording them here
+        // failed the foreign key and with it every `mez build` that reached one.
+        // Their edges are the stdlib tier's, recorded when it was built.
+        com.mezze.language.typechecker.PhaseTiming.acc("ir-edges") {
+            val owned = store.ownedBlobs(functions.map { it.hash })
+            val haveEdges = store.edgeSources(functions.mapNotNull { fn -> fn.hash.takeIf { it in owned && it in withIR } })
+            for (fn in functions) if (fn.hash in owned && fn.hash !in haveEdges) recordEdges(store, fn)
         }
         return written
     }

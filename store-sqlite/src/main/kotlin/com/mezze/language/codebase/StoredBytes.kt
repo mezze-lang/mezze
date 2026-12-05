@@ -20,9 +20,14 @@ import java.util.zip.Inflater
  * format from the uncompressed one before it.
  */
 internal object StoredBytes {
+    // One per thread, reset between uses: a deflater's native state is ~256 KB,
+    // and a build packs one per function it stores.
+    private val deflaters = ThreadLocal.withInitial { Deflater(Deflater.BEST_SPEED) }
+    private val inflaters = ThreadLocal.withInitial { Inflater() }
+
     fun pack(bytes: ByteArray?): ByteArray? {
         if (bytes == null) return null
-        val deflater = Deflater(Deflater.BEST_SPEED)
+        val deflater = deflaters.get()
         try {
             deflater.setInput(bytes)
             deflater.finish()
@@ -31,13 +36,13 @@ internal object StoredBytes {
             while (!deflater.finished()) out.write(buf, 0, deflater.deflate(buf))
             return out.toByteArray()
         } finally {
-            deflater.end()
+            deflater.reset()
         }
     }
 
     fun unpack(bytes: ByteArray?): ByteArray? {
         if (bytes == null) return null
-        val inflater = Inflater()
+        val inflater = inflaters.get()
         try {
             inflater.setInput(bytes)
             val out = ByteArrayOutputStream(bytes.size * 8)
@@ -51,7 +56,7 @@ internal object StoredBytes {
             }
             return out.toByteArray()
         } finally {
-            inflater.end()
+            inflater.reset()
         }
     }
 }
