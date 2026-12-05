@@ -226,11 +226,11 @@ internal fun findStdlibFreeFunctionCarriers(name: String): List<String> {
         val kind = ContentHashRegistry.kindForHash(hash)
         if (kind != ContentHashRegistry.DeclarationKind.FUNCTION &&
             kind != ContentHashRegistry.DeclarationKind.CONSTANT) continue
-        val modulePath = qualifiedName.substring(0, sepIdx)
-        modules.add(modulePath)
-        if (modules.size >= 3) break
+        modules.add(qualifiedName.substring(0, sepIdx))
     }
-    return modules.toList()
+    // By path, the stdlib's first — not by when each was registered, which is the order modules
+    // happened to finish checking on many threads: the hint reads the same on every run.
+    return modules.sortedWith(compareBy<String>({ !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }, { it })).take(3)
 }
 
 /**
