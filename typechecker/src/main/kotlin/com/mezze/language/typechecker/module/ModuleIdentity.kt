@@ -133,10 +133,12 @@ internal object ModuleIdentity {
     fun scope(module: ParsedModule, loader: Loader, prelude: List<Visible>, group: IdentityGroup?): IdentityScope {
         val unqualified = HashMap<Pair<RefKind, String>, Referent>()
         val qualified = HashMap<String, Map<Pair<RefKind, String>, Referent>>()
-        val providers = HashMap<String, MutableSet<Referent>>()
-        fun provideAll(s: Surface) {
-            for ((member, rs) in s.provides) providers.getOrPut(member) { LinkedHashSet() }.addAll(rs)
-        }
+        // Who provides each member, in the order the surfaces were met: worked out for a name when it is asked
+        // about. Copying every imported surface's providers into each module's scope was most of what stamping it
+        // allocated, and a module asks about few names.
+        val providing = ArrayList<Surface>()
+        fun provideAll(s: Surface) { providing.add(s) }
+        val providers = HashMap<String, Set<Referent>>()
 
         val imported = ArrayList<Surface>()
         for (d in module.decls) {
@@ -187,7 +189,21 @@ internal object ModuleIdentity {
                 if (qualifier == null) unqualified[kind to name]
                 else qualified[qualifier.last()]?.get(kind to name)
 
-            override fun providers(name: String): Set<Referent> = providers[name].orEmpty()
+            override fun providers(name: String): Set<Referent> = synchronized(providers) {
+                providers.getOrPut(name) {
+                    var one: Set<Referent>? = null
+                    var all: LinkedHashSet<Referent>? = null
+                    for (s in providing) {
+                        val rs = s.provides[name] ?: continue
+                        when {
+                            all != null -> all.addAll(rs)
+                            one == null -> one = rs
+                            else -> all = LinkedHashSet(one).also { it.addAll(rs) }
+                        }
+                    }
+                    all ?: one ?: emptySet()
+                }
+            }
         }
     }
 
