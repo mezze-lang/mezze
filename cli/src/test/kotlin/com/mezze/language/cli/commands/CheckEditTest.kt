@@ -38,7 +38,7 @@ class CheckEditTest {
 
     private fun check(): Ran {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check"))
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check"))
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString(); it.environment()["MEZZE_TIMING"] = "1" }
@@ -181,5 +181,24 @@ class CheckEditTest {
         assertEquals(0, added.code, added.printed)
         assertTrue("check-total" in added.phases, "a file the project did not have: ${added.phases}")
         assertEquals(cold().printed, added.printed)
+    }
+
+    /**
+     * `use base::{ bump }` names `base::bump` as well as `base`: it might have been a module. Stamping never asks
+     * about it, so the project kept does not list it, and an edit to a module that imports this way was taken for
+     * one that names a module it did not — and checked as always. MEASURED on a 101-module project whose every
+     * module imports an ability so: every edit outside the root module ran the whole check (262 ms, not 6 ms).
+     */
+    @Test
+    fun `an edit to a module that imports items of another is checked by what it reaches`() {
+        writeProject()
+        val first = passing()
+
+        edit("src/lib.mz", "bump { x = n } * 2", "bump { x = n } * 5")
+        val body = check()
+        assertEquals(0, body.code, body.printed)
+        assertEquals(first.printed, body.printed)
+        assertTrue("edit-check" in body.phases && "check-total" !in body.phases, "${body.phases}")
+        assertEquals(cold().printed, body.printed)
     }
 }

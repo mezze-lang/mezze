@@ -1158,6 +1158,13 @@ class ModuleResolver(
      * and nothing else: no module is loaded or stamped. Null when it has no
      * source here. Its parse is kept for the stamping pass that asks for it.
      */
+    /** Whether [modulePath] names a module with a source, here: false for none (an imported item's name, say). A path that cannot be decided is taken as one. */
+    internal fun hasSource(modulePath: String): Boolean = try {
+        readSource(modulePath) != null
+    } catch (_: Exception) {
+        true
+    }
+
     internal fun importsNow(modulePath: String): List<String>? {
         val src = readSource(modulePath) ?: return null
         if (resolverFor(src.filePath) !== this) return null

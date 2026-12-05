@@ -163,7 +163,9 @@ object EditCheck {
         for (path in changed.sorted()) {
             val node = project.nodes.getValue(path)
             val named = resolver.importsNow(path) ?: return null
-            if (named.any { !ModulePathConventions.isStdlib(it) && it !in node.imports && it !in node.absent }) return null
+            // A name stamping never asked about (`m::Item` of `use m::{ Item }`, which may have been a module) is
+            // one only where it has a source; the project's set of files is what it was, so it had none then either.
+            if (named.any { !ModulePathConventions.isStdlib(it) && it !in node.imports && it !in node.absent && resolver.hasSource(it) }) return null
         }
 
         // What stamping a module asks for is the record of every module it imports, transitively: read
