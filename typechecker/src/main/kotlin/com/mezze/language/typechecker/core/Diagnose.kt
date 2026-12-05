@@ -225,6 +225,12 @@ internal class Diagnosis(private val c: Checker) {
         fixed(x)?.let { throw it }
         skolem(x)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
+        infinite(x, site)?.let { fault ->
+            inOperation(fault, site.loc)?.let { throw it }
+            family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
+            solving += Entry(group, 0, seq++, fault)
+            return
+        }
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
         // What about the two types differs: the place the unifier found them to differ, as the types are written out.
@@ -240,6 +246,25 @@ internal class Diagnosis(private val c: Checker) {
         inOperation(fault, site.loc)?.let { throw it }
         family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
         solving += Entry(group, 0, seq++, fault)
+    }
+
+    /**
+     * The occurs check: a variable would have to be a type that contains it — `{x} -> x { x = x }` makes `x`'s
+     * type `'a` a function taking `{ x: 'a }`. Worded as that, naming the variable, rather than as the mismatch
+     * between the two (`expected 'a but got { x: 'a } -> 'b`), which reads as if either side could be changed.
+     */
+    private fun infinite(x: TypeError, site: Site): TypeChecker.TypeCheckError? {
+        if (x.kind != "infinite" || x.code != null) return null
+        val v = shown(x.left ?: return null)
+        val t = shown(x.right ?: return null)
+        val (vs, ts) = com.mezze.language.ast.prettyPrintTypePair(v, t)
+        return TypeChecker.TypeCheckError(
+            phase = "Constraint Solving",
+            message = "Infinite type: $vs would have to be $ts, which contains $vs itself. No type is equal to a type built from it.",
+            loc = site.loc,
+            code = ErrorCode.T0207_INFINITE_TYPE,
+            hints = listOf("a value is being used as a part of itself, e.g. a function applied to a record holding that same function; pass something else, or give it its own parameter"),
+        )
     }
 
     /** A fault in an impl's or a performer's operation, worded as that operation's. */
@@ -432,7 +457,7 @@ internal class Diagnosis(private val c: Checker) {
                 it.fields.keys to (it.rowVar != null)
             }
             t is TypeApplication && e.receiver is ParsedIdentifier ->
-                (c.registry.typeDeclarations[t.constructor]?.definition as? ParsedRecordDef)?.let { def -> def.fields.map { it.name }.toSet() to def.isOpen } ?: return
+                (c.registry.declOf(t)?.definition as? ParsedRecordDef)?.let { def -> def.fields.map { it.name }.toSet() to def.isOpen } ?: return
             else -> return
         }
         if (e.member in names) return

@@ -96,6 +96,21 @@ class NewtypeOpacitySpecTest : VariantSpecBase() {
         )
     }
 
+    /** Nor is its representation one outside its module: a newtype is a wall, not a spelling (was NominalHashIdentityTest's isOpaqueWall). */
+    @Test fun `a newtype's representation is not the newtype outside its module`() {
+        givenUnits()
+        rejectsMain(
+            """
+            use std::int
+            use units::{ Millis, get }
+            pub let bad = {} -> get { m = 5 }
+            $MAIN
+            """.trimIndent(),
+            "T0201",
+            "An Int where a Millis is asked for would be a forged Millis by another route.",
+        )
+    }
+
     /** And inside its own module the constructor is available. */
     @Test fun `a newtype is transparent inside its own module`() {
         accepts(

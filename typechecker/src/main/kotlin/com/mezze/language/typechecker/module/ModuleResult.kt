@@ -133,14 +133,18 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         val firstModule: String,
         val secondModule: String,
     ) : ModuleError(
-        "Both '$firstModule' and '$secondModule' export an $kind named '$name', and they are " +
+        "Both '$firstModule' and '$secondModule' export ${if (kind[0] in "aeiou") "an" else "a"} $kind named '$name', and they are " +
             "different declarations. Importing both leaves no way to say which one a use site " +
             "means."
     ) {
         override val code = ErrorCode.M0805_AMBIGUOUS_MODULE
         override val hints: List<String> = listOf(
-            "import only one of them, or rename one at its declaration — " +
-                "an $kind cannot be disambiguated at a use site"
+            if (kind == "type" || kind == "value")
+                "import only one of them by name, or rename one where it is imported (`use m::{ $name as ${if (kind == "type") "Other$name" else "other_$name"} }`), " +
+                    "or reach it qualified through `use m` and `m::$name`"
+            else
+                "import only one of them, or rename one at its declaration — " +
+                    "an $kind cannot be disambiguated at a use site"
         )
     }
 
@@ -489,6 +493,11 @@ data class ModuleImportContext(
     // imported it); such an impl stays untagged and reachable by name, exactly as
     // before. See BUG 24.
     val abilityDeclHashByImpl: Map<Hash, Hash> = emptyMap(),
+    // The declared identity of each imported INHERENT impl's target type, resolved
+    // in the impl's OWN module. Read in the importer, a bare target name means
+    // whichever same-named type the importer sees, so two modules' `impl Widget`
+    // collided on one hash (or none) and dispatch fell back to the name.
+    val inherentTargetHashByImpl: Map<Hash, Hash> = emptyMap(),
     // Performers that answer at COMPILE time (they raise `Comptime`): a `perform`
     // of one is folded during the build. Decided in the performer's own module,
     // from its typed bodies; see CompileTimePerformers.
@@ -504,7 +513,70 @@ data class ModuleImportContext(
     // is how `#{deprecated}` and the other author-written messages reach the
     // module that uses it. Metadata never affects a hash; it only travels here.
     val metadataByHash: Map<Hash, com.mezze.language.parsedast.ParsedMetadata> = emptyMap(),
+    /**
+     * The type names an import brings in by WRITING them: `use m::{ Widget }`, or
+     * a re-export of one. A whole-module `use m` also puts `m`'s types into
+     * [importedTypes] under their bare names (so `Widget` alone resolves after
+     * `use m`), and so does a type an imported signature mentions — neither was
+     * asked for by name. A written name outranks those: `use a` beside
+     * `use f::{ Widget }` means f's Widget whichever line comes first.
+     */
+    val selectedTypeNames: Set<String> = emptySet(),
+    /** The module each entry of [importedTypes] came from, to name the candidates of an ambiguity. */
+    val typeOrigins: Map<String, String> = emptyMap(),
+    /**
+     * Bare type names that two imports bring in as DIFFERENT declarations, neither
+     * by writing the name: the name → the modules declaring them. Such a name is
+     * not in [importedTypes] — spelling it bare is an error that names both, and
+     * the qualified spellings still resolve. Picking one would make the program's
+     * meaning depend on the order of its `use` lines.
+     */
+    val ambiguousTypes: Map<String, Set<String>> = emptyMap(),
 ) {
+    /**
+     * [importedTypes] of `this` and [other] together, by the precedence of
+     * [selectedTypeNames]: a written name outranks one that merely arrived; two
+     * written names for different declarations are the resolver's import error
+     * (the later is kept so checking can go on); two that merely arrived are
+     * [ambiguousTypes]. One declaration reached twice is not a conflict.
+     */
+    private fun mergedTypes(other: ModuleImportContext): Triple<Map<String, ParsedTypeDecl>, Map<String, String>, Map<String, Set<String>>> {
+        if (other.importedTypes.isEmpty() && other.ambiguousTypes.isEmpty()) return Triple(importedTypes, typeOrigins, ambiguousTypes)
+        val types = LinkedHashMap(importedTypes)
+        val origins = HashMap(typeOrigins)
+        val ambiguous = HashMap<String, Set<String>>(ambiguousTypes)
+        fun same(a: ParsedTypeDecl, b: ParsedTypeDecl) = a === b || a.contentHash != null && a.contentHash == b.contentHash
+        fun originOf(ctx: ModuleImportContext, name: String, decl: ParsedTypeDecl) = ctx.typeOrigins[name] ?: decl.loc.file
+        for ((name, decl) in other.importedTypes) {
+            val written = name in other.selectedTypeNames
+            val held = types[name]
+            if (held == null) {
+                val tied = ambiguous[name]
+                if (tied != null && !written) { ambiguous[name] = tied + originOf(other, name, decl); continue }
+                types[name] = decl; origins[name] = originOf(other, name, decl)
+                if (written) ambiguous.remove(name)
+                continue
+            }
+            if (same(held, decl)) continue
+            val heldWritten = name in selectedTypeNames
+            when {
+                heldWritten && !written -> {}
+                written && !heldWritten -> { types[name] = decl; origins[name] = originOf(other, name, decl) }
+                written -> { types[name] = decl; origins[name] = originOf(other, name, decl) }
+                else -> {
+                    ambiguous[name] = setOf(origins[name] ?: held.loc.file, originOf(other, name, decl))
+                    types.remove(name); origins.remove(name)
+                }
+            }
+        }
+        for ((name, modules) in other.ambiguousTypes) {
+            if (name in selectedTypeNames) continue
+            val held = types.remove(name)
+            ambiguous[name] = (ambiguous[name] ?: emptySet()) + modules + listOfNotNull(held?.let { origins.remove(name) ?: it.loc.file })
+        }
+        return Triple(types, origins, ambiguous)
+    }
+
     companion object {
         fun empty() = ModuleImportContext(
             importedBindings = emptyMap(),
@@ -517,9 +589,13 @@ data class ModuleImportContext(
     }
 
     fun merge(other: ModuleImportContext): ModuleImportContext {
+        val (types, origins, ambiguous) = mergedTypes(other)
         return ModuleImportContext(
             importedBindings = importedBindings + other.importedBindings,
-            importedTypes = importedTypes + other.importedTypes,
+            importedTypes = types,
+            selectedTypeNames = selectedTypeNames + other.selectedTypeNames,
+            typeOrigins = origins,
+            ambiguousTypes = ambiguous,
             explicitlyImportedTypeNames = explicitlyImportedTypeNames + other.explicitlyImportedTypeNames,
             importedAbilities = importedAbilities + other.importedAbilities,
             importedEffects = importedEffects + other.importedEffects,
@@ -532,6 +608,7 @@ data class ModuleImportContext(
             inherentImplOpParamTypes = inherentImplOpParamTypes + other.inherentImplOpParamTypes,
             inherentImplOpEffects = inherentImplOpEffects + other.inherentImplOpEffects,
             abilityDeclHashByImpl = abilityDeclHashByImpl + other.abilityDeclHashByImpl,
+            inherentTargetHashByImpl = inherentTargetHashByImpl + other.inherentTargetHashByImpl,
             inherentImplOpConstraints = inherentImplOpConstraints + other.inherentImplOpConstraints,
             compileTimePerformers = compileTimePerformers + other.compileTimePerformers,
             comptimeLeavingPerformers = comptimeLeavingPerformers + other.comptimeLeavingPerformers,

@@ -162,7 +162,8 @@ private fun declarationFor(
     val declaredHash = (typeApp.identity as? TypeIdentity.Declared)?.hash
     return registry.lookupType(typeApp.constructor, declaredHash)
         ?: ModuleResolver.lookupTypeDeclaration(typeApp.constructor)?.takeIf { d ->
-            declaredHash == null || (d.identity) == declaredHash
+            // With no identity to agree with, a name two declarations here share names neither.
+            if (declaredHash == null) registry.ambiguousType(typeApp.constructor) == null else d.identity == declaredHash
         }
 }
 

@@ -88,7 +88,13 @@ object MonoDriver {
 
     private fun openDeclaredTarget(target: MezzeType): MezzeType {
         if (target !is MezzeType.TypeApplication) return target
-        val (params, shape) = currentDeclShapes.get()?.get(target.constructor) ?: return target
+        // The declaration the target IS, by its identity: this module may declare another type of its name.
+        val want = (target.identity as? com.mezze.language.ast.TypeIdentity.Declared)?.hash
+        val shapes = currentDeclShapes.get() ?: return target
+        fun hashOf(t: MezzeType) = com.mezze.language.typechecker.util.declaredHashOf(t)
+        val (params, shape) = shapes[target.constructor]?.takeIf { want == null || hashOf(it.second) == want }
+            ?: want?.let { w -> shapes.values.firstOrNull { hashOf(it.second) == w } }
+            ?: return target
         if (params.size != target.args.size) return target
         val subst = params.zip(target.args).toMap()
         return com.mezze.language.typechecker.types.substituteTypeParamsByName(shape, subst)

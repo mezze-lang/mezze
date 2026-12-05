@@ -34,9 +34,9 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem symlink roundtrips its target`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/real", bytes = bytes::from_str { s = "x" }, mode = CreateOrTruncate
@@ -53,8 +53,8 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem allows a dangling symlink`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSystem.create_directory { path = "/d" }
               match FileSymlinks.create_symlink { link = "/d/next", target = "/d/not-yet" } is
                 Ok { ... } -> match FileSymlinks.is_symlink { path = "/d/next" } is
@@ -68,9 +68,9 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem read_symlink on a regular file is an error`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/plain", bytes = bytes::from_str { s = "x" }, mode = CreateOrTruncate
@@ -87,9 +87,9 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem hardlink shares content with its target`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/a", bytes = bytes::from_str { s = "shared" }, mode = CreateOrTruncate
@@ -107,8 +107,8 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem hardlink to a missing target reports NotFound`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, WriteMode }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSystem.create_directory { path = "/d" }
               match FileSymlinks.create_hardlink { link = "/d/b", target = "/d/nope" } is
                 Ok { ... } -> "unexpectedly-ok"
@@ -122,8 +122,8 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem real_path refuses a symlink cycle`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, FilePermissions, MemoryFileSystem, MemoryFileSymlinks, MemoryFilePermissions, WriteMode }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in perform MemoryFilePermissions in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, FilePermissions, MemoryFileSystem, MemoryFileSymlinks, MemoryFilePermissions, WriteMode }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in perform MemoryFilePermissions in do
               FileSystem.create_directory { path = "/d" }
               FileSymlinks.create_symlink { link = "/d/a", target = "/d/b" }
               FileSymlinks.create_symlink { link = "/d/b", target = "/d/a" }
@@ -139,10 +139,10 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem set_mode then get_mode roundtrips the bits`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
             use std::collections::bytes
             let flag = { v: Bool } -> if v then "true" else "false"
-            perform MemoryFileSystem in perform MemoryFilePermissions in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFilePermissions in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/secret", bytes = bytes::from_str { s = "s" }, mode = CreateOrTruncate
@@ -159,9 +159,9 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem set_owner then get_owner roundtrips`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFilePermissions in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFilePermissions in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/f", bytes = bytes::from_str { s = "x" }, mode = CreateOrTruncate
@@ -179,9 +179,9 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem set_modified is visible through stat`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFilePermissions in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFilePermissions in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes {
                 path = "/d/f", bytes = bytes::from_str { s = "x" }, mode = CreateOrTruncate
@@ -197,8 +197,8 @@ class FilePosixEffectsTest {
     @Test
     fun `MemoryFileSystem get_mode on a missing path reports NotFound`() {
         val code = """
-            use std::effects::filesystem::{ FilePermissions, MemoryFilePermissions }
-            perform MemoryFilePermissions in
+            use std::effects::filesystem::{ MemoryDisk, FilePermissions, MemoryFilePermissions }
+            perform MemoryDisk in perform MemoryFilePermissions in
               match FilePermissions.get_mode { path = "/nope" } is
                 Ok { ... } -> "unexpectedly-ok"
                 Err { error = FsNotFound { ... } } -> "not-found"

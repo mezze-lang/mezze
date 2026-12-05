@@ -707,4 +707,55 @@ class CoreDiagnosticsTest {
         assertNull(new.outcome.internalFailure, "inference checks the module")
         assertTrue(new.errors.first().message.contains("performs effect <Tick>"), new.errors.first().message)
     }
+
+    // ── Behaviour the deleted old-core unit tests guarded, checked through inference itself ──
+
+    /** Was ConstraintSimplifierTest's "keeps the first occurrence (earliest loc) for diagnostics". */
+    @Test
+    fun `the same fault at two sites is reported first where it comes first`() {
+        val told = check(
+            """
+            let f = {x: Int} -> x
+            let a = f { x = "s" }
+            let b = f { x = "t" }
+            """,
+        )
+        assertTrue(told.errors.isNotEmpty(), "the program is rejected")
+        assertNull(told.outcome.internalFailure, "inference checks the module")
+        assertEquals(2, told.errors.first().loc?.startLine, "first reported: ${told.errors.map(::shown)}")
+    }
+
+    /** Was InvariantCheckerTest's occurs-check: a variable bound to a type containing itself is refused, never kept. */
+    @Test
+    fun `a type that would have to contain itself is refused as an infinite type`() {
+        val told = check(
+            """
+            let f = {x} -> x { x = x }
+            """,
+        )
+        assertTrue(told.errors.isNotEmpty(), "the program is rejected")
+        assertNull(told.outcome.internalFailure, "inference checks the module")
+        // Named as what it is — the variable that would contain itself — not as a mismatch between two sides.
+        val first = told.errors.first()
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE, first.code, shown(first))
+        assertTrue(first.message.startsWith("Infinite type: 'a would have to be { x: 'a } -> ") && first.message.contains("which contains 'a itself"), shown(first))
+    }
+
+    /** Was SubstitutionClobberGateTest's invariant: two answers for one variable that disagree are a type error, never one of them kept. */
+    @Test
+    fun `two answers for one variable that disagree are refused, not one kept`() {
+        val told = check(
+            """
+            let f = {x} -> do
+              let a: Int = x
+              let b: Str = x
+              a
+            """,
+        )
+        assertTrue(told.errors.isNotEmpty(), "a variable that is Int and Str at once must be refused")
+        assertNull(told.outcome.internalFailure, "inference checks the module")
+        val first = told.errors.first()
+        assertEquals(3, first.loc?.startLine, shown(first))
+        assertTrue(first.message.contains("declared as Str but expression has type Int"), shown(first))
+    }
 }

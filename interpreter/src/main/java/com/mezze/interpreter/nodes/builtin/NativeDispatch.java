@@ -3043,12 +3043,14 @@ public final class NativeDispatch extends MezzeNode {
     // ==================== Memory Filesystem (MemoryFileSystem, #82) ====================
 
     private static void registerMemoryFilesystemHandlers() {
+        // The disk itself: `MemoryDisk`'s initialize_scope / finalize_scope
+        HANDLERS.put("__native_memfs_disk_open",        (r, c) -> MemoryFilesystemNatives.diskOpen(r));
+        HANDLERS.put("__native_memfs_disk_close",       (r, c) -> MemoryFilesystemNatives.diskClose(r));
         // Whole-file
         HANDLERS.put("__native_memfs_read_bytes",       (r, c) -> MemoryFilesystemNatives.readBytes(r));
         HANDLERS.put("__native_memfs_write_bytes",      (r, c) -> MemoryFilesystemNatives.writeBytes(r));
         // Metadata
         HANDLERS.put("__native_memfs_stat",             (r, c) -> MemoryFilesystemNatives.stat(r));
-        HANDLERS.put("__native_memfs_list",             (r, c) -> MemoryFilesystemNatives.list(r));
         HANDLERS.put("__native_memfs_list_with_stat",   (r, c) -> MemoryFilesystemNatives.listWithStat(r));
         // Structural
         HANDLERS.put("__native_memfs_delete",           (r, c) -> MemoryFilesystemNatives.delete(r));
@@ -3081,8 +3083,8 @@ public final class NativeDispatch extends MezzeNode {
         HANDLERS.put("__native_memfs_write_at", (r, c) -> MemoryFilesystemNatives.writeAt(r));
         HANDLERS.put("__native_memfs_seek", (r, c) -> MemoryFilesystemNatives.seek(r));
         HANDLERS.put("__native_memfs_truncate", (r, c) -> MemoryFilesystemNatives.truncate(r));
-        // No `__native_memfs_clear`: the in-memory filesystem is per context,
-        // so a fresh program starts empty and there is nothing to wipe.
+        // No `__native_memfs_clear`: a disk lives for one `perform MemoryDisk`
+        // block, so each block starts empty and its finalize wipes it.
     }
 
     // ==================== Environment ====================

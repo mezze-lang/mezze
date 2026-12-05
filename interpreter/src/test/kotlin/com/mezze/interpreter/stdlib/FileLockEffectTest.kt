@@ -32,8 +32,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem exclusive lock then unlock`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
                 Ok { val = h } -> match FileLock.unlock { handle = h } is
                   Ok { ... } -> "locked-unlocked"
@@ -47,8 +47,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem exclusive lock excludes a second acquire`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
                 Ok { ... } ->
                   match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
@@ -64,8 +64,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem unlock lets the next acquire succeed`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
                 Ok { val = h } -> do
                   FileLock.unlock { handle = h }
@@ -80,8 +80,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem shared locks stack and exclude an exclusive`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
                 Ok { ... } ->
                   match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
@@ -99,8 +99,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem one unlock does not release both shared holds`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
                 Ok { val = h1 } ->
                   match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
@@ -119,8 +119,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem blocking acquire on a held lock reports rather than hanging`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
                 Ok { ... } ->
                   match FileLock.lock { path = "/l", kind = Exclusive, blocking = True } is
@@ -135,8 +135,8 @@ class FileLockEffectTest {
     @Test
     fun `MemoryFileSystem unlock is idempotent`() {
         val code = """
-            use std::effects::filesystem::{ FileLock, MemoryFileLock, LockKind }
-            perform MemoryFileLock in
+            use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, LockKind }
+            perform MemoryDisk in perform MemoryFileLock in
               match FileLock.lock { path = "/l", kind = Exclusive, blocking = False } is
                 Ok { val = h } -> do
                   FileLock.unlock { handle = h }

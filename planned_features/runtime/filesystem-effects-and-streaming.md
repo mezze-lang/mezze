@@ -62,6 +62,16 @@ Consequences that fall out of it:
 | `FileDurability` | 2 | `LocalFileDurability` | `MemoryFileDurability` |
 | `FileLock` | 2 | `LocalFileLock` | `MemoryFileLock` |
 
+**The memory performers share one `MemoryDisk`.** Each `Memory*` performer
+implements its effect by performing ops of `effect MemoryDisk`, whose one
+performer (also `MemoryDisk`, no parameters) opens a fresh, empty disk in
+`initialize_scope` and clears it in `finalize_scope`. So `perform MemoryDisk in
+perform MemoryFileSystem in perform MemoryFileWatch in …` shares one disk, a
+nested `perform MemoryDisk` is a separate disk, nothing survives the block, and
+a memory performer with no `MemoryDisk` around it is a type error. Like
+`SqliteDb`'s connection the disk is not a value; the runtime finds it per scope
+(this thread's innermost, else the single open one, so spawned tasks share it).
+
 **34 ops across 7 effects**, against 13 in one effect before. For comparison:
 Cats Effect's `fs2.io.file.Files` is ~40 methods on one class, ZIO's
 `zio.nio.file.Files` ~60, fsspec ~80. The split supersets their POSIX coverage
@@ -164,7 +174,7 @@ a backend that does not offer the effect at all.
 Performers are chosen per effect, so
 
 ```mezze
-perform LocalFileSystem in perform MemoryFilePermissions in …
+perform LocalFileSystem in perform MemoryDisk in perform MemoryFilePermissions in …
 ```
 
 is ordinary, supported composition — real file content with fake modes, or the

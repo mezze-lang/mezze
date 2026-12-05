@@ -33,7 +33,7 @@ class HostNativeErrorHandlingTest {
     fun setUp() {
         com.mezze.language.typechecker.ModuleResolver.clearCache()
         com.mezze.language.typechecker.TypeChecker.clearCache()
-        // MemoryFileSystem is per context now; a fresh program starts empty.
+        // A MemoryDisk lives for one `perform MemoryDisk` block, so each starts empty.
     }
 
     private fun eval(src: String): Any = MezzeTestHelper.run(src)

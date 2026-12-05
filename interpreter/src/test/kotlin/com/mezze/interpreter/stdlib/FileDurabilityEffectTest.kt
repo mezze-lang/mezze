@@ -29,7 +29,7 @@ class FileDurabilityEffectTest {
     fun setUp() {
         com.mezze.language.typechecker.ModuleResolver.clearCache()
         com.mezze.language.typechecker.TypeChecker.clearCache()
-        // MemoryFileSystem state is per CONTEXT and every run is its own context.
+        // Each `perform MemoryDisk` block is a fresh, empty disk.
     }
 
     private fun eval(src: String): Any = MezzeTestHelper.run(src)
@@ -39,9 +39,9 @@ class FileDurabilityEffectTest {
     @Test
     fun `MemoryFileSystem fsync on a write handle succeeds`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in perform MemoryFileDurability in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in perform MemoryFileDurability in do
               FileSystem.create_directory { path = "/d" }
               match FileStreaming.open { path = "/d/wal", mode = Write } is
                 Ok { val = h } -> do
@@ -65,9 +65,9 @@ class FileDurabilityEffectTest {
     @Test
     fun `MemoryFileSystem fsync publishes a buffered write before close`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability, FileStreaming, MemoryFileStreaming, LocalFileStreaming, OpenMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in perform MemoryFileDurability in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in perform MemoryFileDurability in do
               FileSystem.create_directory { path = "/d" }
               match FileStreaming.open { path = "/d/wal", mode = Write } is
                 Ok { val = h } -> do
@@ -89,8 +89,8 @@ class FileDurabilityEffectTest {
     @Test
     fun `MemoryFileSystem fsync_dir succeeds for a directory and reports a missing one`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability }
-            perform MemoryFileSystem in perform MemoryFileDurability in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileDurability, MemoryFileSystem, MemoryFileDurability }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileDurability in do
               FileSystem.create_directory { path = "/d" }
               let here = match FileDurability.fsync_dir { path = "/d" } is
                 Ok { ... } -> "ok"
