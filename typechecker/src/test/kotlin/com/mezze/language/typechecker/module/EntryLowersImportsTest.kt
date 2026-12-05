@@ -93,13 +93,15 @@ class EntryLowersImportsTest {
     }
 
     @Test
-    fun `a build checks again a module that check kept`() {
+    fun `a build takes back a module that check kept, and still compiles it`() {
+        // One writer, one key: check keeps the typed module a build reads (lowering wires decoders on its own copy).
         Lowering.enabled = false
         check()
         Lowering.enabled = true
         TypeChecker.clearCache()
         ResolverStats.reset()
-        check()
-        assertTrue("lib" in ResolverStats.checked, "lib was kept by check, which does not check it as a build does")
+        val entry = check()
+        assertFalse("lib" in ResolverStats.checked, "lib was kept by check, so the build reads it back")
+        assertTrue(libDecl("area") in entry.loweredFunctions.orEmpty().map { it.hash }, "and still compiles it")
     }
 }
