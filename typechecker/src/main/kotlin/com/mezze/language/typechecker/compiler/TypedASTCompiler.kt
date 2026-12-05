@@ -477,6 +477,7 @@ class TypedASTCompiler(
         extractedFunctions.clear()
         performerRecords.clear()
         files.clear()
+        for (f in fileOrder) files.getOrPut(f) { files.size }
         hashToFunctionIR.clear()
         for ((h, fnIR) in preloweredFunctions) {
             hashToFunctionIR[h] = fnIR
@@ -516,7 +517,7 @@ class TypedASTCompiler(
         // Compile entry module declarations
         for (decl in module.decls) {
             if (decl is TypedLetDecl && decl.hash !in stdlibHashes) {
-                val fnIR = compileLetDecl(decl)
+                val fnIR = unit(decl.hash) { compileLetDecl(decl) }
                 functions.add(fnIR)
                 hashToFunctionIR[fnIR.hash] = fnIR
                 compiledHashes.add(decl.hash)
@@ -527,7 +528,7 @@ class TypedASTCompiler(
         for (importedModule in additionalModules) {
             for (decl in importedModule.decls) {
                 if (decl is TypedLetDecl && decl.hash !in stdlibHashes && decl.hash !in compiledHashes) {
-                    val fnIR = compileLetDecl(decl)
+                    val fnIR = unit(decl.hash) { compileLetDecl(decl) }
                     functions.add(fnIR)
                     hashToFunctionIR[fnIR.hash] = fnIR
                     compiledHashes.add(decl.hash)
@@ -551,13 +552,12 @@ class TypedASTCompiler(
                 if (opHash in compiledOpHashes || opHash in stdlibHashes) continue
                 compiledOpHashes.add(opHash)
                 currentCaptureNames = emptyMap() // ability ops aren't closures
-                if (opBody is TypedLambda) {
-                    functions.add(compileFunctionBody(opHash, opName, opBody.params, opBody.body, opBody.loc,
-                        assocBindings = impl.associatedTypeBindings))
-                } else {
-                    functions.add(compileFunctionBody(opHash, opName, emptyList(), opBody, opBody.loc,
-                        assocBindings = impl.associatedTypeBindings))
-                }
+                functions.add(unit(opHash) {
+                    if (opBody is TypedLambda) compileFunctionBody(opHash, opName, opBody.params, opBody.body, opBody.loc,
+                        assocBindings = impl.associatedTypeBindings)
+                    else compileFunctionBody(opHash, opName, emptyList(), opBody, opBody.loc,
+                        assocBindings = impl.associatedTypeBindings)
+                })
             }
         }
 
@@ -584,12 +584,12 @@ class TypedASTCompiler(
             specTypeArgs = spec.typeArgs
             specGenericHash = spec.genericHash
             specAbilityImpls = spec.abilityImpls
-            val fn = try {
+            val fn = try { unit(spec.specializedHash) {
                 if (body is TypedLambda) {
                     compileFunctionBody(spec.specializedHash, "", body.params, body.body, body.loc)
                 } else {
                     compileFunctionBody(spec.specializedHash, "", emptyList(), body, body.loc)
-                }
+                } }
             } finally {
                 specLambdaSalt = null
                 specTypeArgs = null
@@ -656,110 +656,7 @@ class TypedASTCompiler(
             }
         }
 
-        // β-reduce `Mut.mutate { act = λ }` in every compiled function.
-        // Mut is hermetic — the type system already proves no Mut value
-        // escapes its handler region — so the effect-dispatch dance is
-        // statically unobservable when LocalMut is on top of the chain.
-        // After this pass, e.g. `incr1` directly calls `__native_mut_int_incr`
-        // with no OpCallNode, no fiber, no marker. Same function hash; only
-        // the body changes. The lookup map seeds from PrecompiledStdlib so
-        // act-lambdas in already-precompiled stdlib functions resolve.
-        val erasureMap = HashMap<Hash, FunctionIR>(deduped.size + 1200)
-        for ((h, fnIR) in preloweredFunctions) erasureMap[h] = fnIR
-        for (fn in deduped) erasureMap[fn.hash] = fn
-        val erasedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-muterase") { com.mezze.language.truffleir.MutEraser.erase(erasureMap) }
-        // Trivial-wrapper inlining for user code. Stdlib already
-        // inlined its own intra-stdlib calls at precompile time; this
-        // pass picks up user-side calls into stdlib wrappers. Disable
-        // with MEZZE_INLINE_WRAPPERS=0. See TrivialWrapperInliner.
-        val inlinedMap = if (System.getenv("MEZZE_INLINE_WRAPPERS") == "0") erasedMap
-            // No `doNotInline` any more: that existed to stop the inliner deleting
-            // `comptime`'s `{ eval } -> eval {}` body, which is a textbook trivial
-            // wrapper. As an effect operation there is no wrapper to delete.
-            else com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-inline") { com.mezze.language.truffleir.TrivialWrapperInliner.inline(erasedMap) }
-        // A record that never escapes its binding is not built: its fields
-        // become locals. AFTER the inliner, because the shape it matches —
-        // `let p = { … }` with every use a field read — is what a helper
-        // returning a record looks like once that helper is inlined. It needs
-        // boxing elimination on to pay, and an inlined producer to see anything
-        // A variant built as the scrutinee of the match that destructures it is
-        // not built: the match folds to the case carrying its tag and the
-        // payload's fields bind straight to that case's slots. BEFORE the
-        // record scalarizer, because the fold's result is ordinary `let`s that
-        // the passes below then handle — and in a loop branch that is exactly
-        // what LetCopyPropagation collapses, after which the tier fuses.
-        val variantFoldedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-vfold") { com.mezze.language.truffleir.VariantMatchFolder.fold(inlinedMap) }
-        val scalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-rscalar") { com.mezze.language.truffleir.RecordScalarizer.scalarize(variantFoldedMap) }
-        // A binding read once, holding a value that can be recomputed at the
-        // read, is substituted and dropped. AFTER the scalarizer, whose
-        // per-field locals are exactly that shape, and before canonicalization
-        // so the chain matcher sees the collapsed form. The point is not the
-        // slot: the fastest self-tail-loop tier matches on the branch BEING the
-        // tail call, and a `do` block around it declined the whole tier — 3x on
-        // a formatting choice. Off with MEZZE_LET_PROPAGATE=0.
-        // FOLD AGAIN AFTER PROPAGATING, then propagate the fold's own output. The
-        // fold above runs BEFORE propagation by design, so a variant BOUND TO A
-        // NAME is not yet adjacent to its match when the folder first looks, and
-        // propagation is what makes it so. Worth 5.9x and 10.4x — the
-        // measurement is in LetCopyPropagation's note on constructions.
-        val p0 = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-prop") { com.mezze.language.truffleir.LetCopyPropagation.propagate(scalarizedMap) }
-        val refolded = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-vfold2") { com.mezze.language.truffleir.VariantMatchFolder.fold(p0) }
-        val propagatedMap = if (refolded !== p0)
-            com.mezze.language.truffleir.LetCopyPropagation.propagate(refolded) else p0
-        // A parameter only ever FIELD-READ becomes one parameter per field, and
-        // the record its callers built stops existing — the loop-state shape
-        // `go { st = { i = …, acc = … } }`, which allocates once per iteration
-        // and costs 12x. Changing a function's arity is sound only if every
-        // caller is rewritten with it, so this one takes the WHOLE map and
-        // refuses any candidate whose references it cannot classify.
-        val paramScalarizedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-pscalar") { com.mezze.language.truffleir.ParamScalarizer.scalarize(propagatedMap) }
-
-        // A pipeline step bound to a `let` is still a pipeline step. Must run
-        // BEFORE the canonicalizer; see ChainLetInliner.
-        val chainInlinedMap = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-chaininl") { com.mezze.language.truffleir.ChainLetInliner.inline(paramScalarizedMap) }
-
-        // #446 — canonicalize iter chains into FusedChainIR so the BDSL
-        // fusion peel matches one shape. Only user-compiled functions
-        // go through; stdlib was already canonicalized at precompile time
-        // (StdlibPrecompiler). Passing the full inlinedMap (which merges
-        // stdlib for MutEraser/TrivialWrapperInliner lookups) would re-
-        // canonicalize stdlib functions without the precompiler's context,
-        // producing Opaque sources for param-references that crash at
-        // runtime (list::sum → BuiltinSumLongSeq with List input).
-        val userHashes = deduped.map { it.hash }.toHashSet()
-        val userFunctions = HashMap<Hash, FunctionIR>(userHashes.size)
-        for ((h, fn) in chainInlinedMap) {
-            if (h in userHashes) userFunctions[h] = fn
-        }
-        // Before the canonicalizer, so a rewritten `sum` takes its ordinary sum
-        // handling. See FoldToSumRewriter for the measurements and the guard.
-        for ((h, fn) in userFunctions.entries.toList()) {
-            val nb = com.mezze.language.truffleir.FoldToSumRewriter.rewrite(fn.body, chainInlinedMap)
-            if (nb !== fn.body) userFunctions[h] = fn.copy(body = nb)
-        }
-        // Same idea for a bytes map whose mapper is one arithmetic operation
-        // against a literal: recognise it instead of calling it per byte.
-        // 17.2x, with `bytes::reverse` as the measured ceiling — see
-        // BytesMapArithRewriter, which also records the via-seq route that
-        // looks like the answer and is 1.63x WORSE.
-        for ((h, fn) in userFunctions.entries.toList()) {
-            val nb = com.mezze.language.truffleir.BytesMapArithRewriter
-                .rewrite(fn.body, chainInlinedMap)
-            if (nb !== fn.body) userFunctions[h] = fn.copy(body = nb)
-        }
-
-        val canonicalizedUser = com.mezze.language.typechecker.PhaseTiming.phase(null, "lp-canon") { com.mezze.language.truffleir.ChainCanonicalizer
-            .canonicalize(userFunctions, chainInlinedMap) }
-        // Merge back: canonicalized user functions over the full inlined map.
-        val canonicalizedMap = HashMap(chainInlinedMap)
-        canonicalizedMap.putAll(canonicalizedUser)
-        // Dead-let elimination is opt-in: MEZZE_DEAD_LET_ELIMINATION=1.
-        // The pass exists but its purity check needs work — see
-        // DeadLetEliminator's file comment for the design notes.
-        val cleanedMap = if (System.getenv("MEZZE_DEAD_LET_ELIMINATION") == "1")
-            com.mezze.language.truffleir.DeadLetEliminator.eliminate(canonicalizedMap)
-            else canonicalizedMap
-        val final = deduped.map { cleanedMap[it.hash] ?: it }
+        val final = ProgramPasses.run(deduped, preloweredFunctions)
 
         // Rule 1 — `comptime` applied, never referenced. Decided here rather than
         // during expression lowering because only the lowered form distinguishes
@@ -779,6 +676,37 @@ class TypedASTCompiler(
             }
         }
         return CompileResult(final, performerRecords.toList())
+    }
+
+    /** Lowering kept in the store, when the build reads it ([LoweredUnits]); null lowers everything. */
+    internal var units: LoweredUnits.Session? = null
+
+    /** Files in a fixed order, numbered before lowering so a position's file index never depends on what lowered first. */
+    internal var fileOrder: List<String> = emptyList()
+
+    /** Lambdas the unit being lowered made visible to the units after it (a devirtualised local lambda's IR). */
+    private val publishedInUnit = ArrayList<Hash>()
+
+    /**
+     * Lower one unit — [id]'s function and what lowering it extracts — or read it
+     * back from [units], doing to this compiler what lowering it did: its lambdas
+     * are extracted, and those it published are visible to the units after it.
+     */
+    private inline fun unit(id: Hash, lower: () -> FunctionIR): FunctionIR {
+        units?.hit(id)?.let { kept ->
+            extractedFunctions.addAll(kept.fns.subList(1, kept.fns.size))
+            for (h in kept.published) {
+                val ir = extractedFunctions.lastOrNull { it.hash == h } ?: continue
+                hashToFunctionIR.putIfAbsent(h, ir)
+                hashToParamNames.putIfAbsent(h, ir.paramNames)
+            }
+            return kept.fns[0]
+        }
+        // A wrapper is built once per unit, never once per program: a unit read back must carry its own.
+        builtDictedOpWrappers.clear()
+        publishedInUnit.clear()
+        val mark = extractedFunctions.size
+        return lower().also { units?.lowered(id, listOf(it) + extractedFunctions.subList(mark, extractedFunctions.size), publishedInUnit.toList()) }
     }
 
     private fun compileLetDecl(decl: TypedLetDecl): FunctionIR {
@@ -4203,7 +4131,7 @@ class TypedASTCompiler(
                         val calleeIR = hashToFunctionIR[plainLambdaIR.functionHash]
                             ?: extractedFunctions.lastOrNull { it.hash == plainLambdaIR.functionHash }
                         if (calleeIR != null) {
-                            hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeIR)
+                            if (hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeIR) == null) publishedInUnit.add(calleeIR.hash)
                             hashToParamNames.putIfAbsent(calleeIR.hash, calleeIR.paramNames)
                             plainLocalLambdaBySlot[slot] = calleeIR.hash
                         }

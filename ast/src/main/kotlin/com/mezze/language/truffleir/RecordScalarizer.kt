@@ -62,9 +62,7 @@ object RecordScalarizer {
     private const val ENTRY_FUNCTION = "__entry__"
 
     fun scalarize(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
-        var anyChanged = false
-        val out = HashMap<Hash, FunctionIR>(functions.size)
-        for ((hash, fn) in functions) {
+        return PerFunction.rewriteEach(functions) { fn ->
             // NEVER THE ENTRY BLOCK. A module-level `let` lives there, and its
             // binding is reachable from OTHER functions by hash rather than
             // through this block — which the use check cannot see. Rewriting one
@@ -73,24 +71,16 @@ object RecordScalarizer {
             // "null cannot be cast to MezzeRecord". A binding inside an ordinary
             // function is only reachable lexically, by a read or a capture, and
             // both are checked.
-            if (fn.name == ENTRY_FUNCTION) {
-                out[hash] = fn
-                continue
-            }
+            if (fn.name == ENTRY_FUNCTION) return@rewriteEach fn
             val alloc = SlotAllocator(fn)
             val newBody = rewrite(fn.body, alloc)
-            if (newBody === fn.body) {
-                out[hash] = fn
-            } else {
-                anyChanged = true
-                out[hash] = fn.copy(
-                    body = newBody,
-                    localSlots = fn.localSlots + alloc.addedKinds,
-                    localNames = fn.localNames + alloc.addedNames,
-                )
-            }
-        }
-        return if (anyChanged) out else functions
+            if (newBody === fn.body) fn
+            else fn.copy(
+                body = newBody,
+                localSlots = fn.localSlots + alloc.addedKinds,
+                localNames = fn.localNames + alloc.addedNames,
+            )
+        } ?: functions
     }
 
     /** Appends locals to the function being rewritten; the frame is laid out

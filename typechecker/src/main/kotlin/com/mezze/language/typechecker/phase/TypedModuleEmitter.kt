@@ -208,17 +208,27 @@ private fun compileModule(
 ): CompileResult {
     val unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
 
+    // Every module the program sees, ONCE and in ONE order — by path, never by whether
+    // it was checked in this run or read back: lowering reads them first-wins in
+    // several places, so the order is part of what it produces, and an edit build
+    // must produce what a cold build of the same source does.
+    val cachedResults = ModuleTypeChecker.getAllCachedModules()
+    // Lowering reads every module's body; a module read back from the store decodes
+    // its body when first asked — on every core here, not one at a time below.
+    PhaseTiming.phase(null, "bodies") {
+        val all = (loadedModules.values + cachedResults.values).filter { !it.bodyRead }
+        if (all.size > 1 && com.mezze.language.typechecker.MezzeExecutors.platformThreadsAvailable) all.parallelStream().forEach { it.typedModule }
+    }
+    val seenModules = (loadedModules.values.asSequence() + cachedResults.values.asSequence()).mapNotNull { it.typedModule }.distinctBy { it.hash }
+        // The module being lowered is lowered as itself: an earlier check of it, kept
+        // from a previous run, is not one of its imports.
+        .filter { it.path != typedModule.path }
+        .sortedWith(compareBy({ it.path }, { it.hash.hex })).toList()
+
     val allAbilityImpls = mutableListOf<TypedAbilityImpl>()
     allAbilityImpls.addAll(unthunked.abilityImpls)
     allAbilityImpls.addAll(PrecompiledStdlib.stdlibAbilityImpls)
-    for ((_, loaded) in loadedModules) {
-        val stdlibModule = loaded.typedModule ?: continue
-        allAbilityImpls.addAll(stdlibModule.abilityImpls)
-    }
-    for ((_, cached) in ModuleTypeChecker.getAllCachedModules()) {
-        val stdlibModule = cached.typedModule ?: continue
-        allAbilityImpls.addAll(stdlibModule.abilityImpls)
-    }
+    for (m in seenModules) allAbilityImpls.addAll(m.abilityImpls)
 
     // Every visible ability's operation names, keyed by the ability's CONTENT HASH
     // — the ability decides what its ops are called, and two abilities sharing an
@@ -227,9 +237,7 @@ private fun compileModule(
     val abilityOpNames = buildMap {
         val decls = unthunked.abilityDecls.asSequence() +
             PrecompiledStdlib.stdlibTypedModules.values.asSequence().flatMap { it.abilityDecls } +
-            loadedModules.values.asSequence().mapNotNull { it.typedModule }.flatMap { it.abilityDecls } +
-            ModuleTypeChecker.getAllCachedModules().values.asSequence()
-                .mapNotNull { it.typedModule }.flatMap { it.abilityDecls }
+            seenModules.asSequence().flatMap { it.abilityDecls }
         for (decl in decls) put(decl.hash, decl.operations.mapTo(HashSet()) { it.name })
     }
 
@@ -247,16 +255,7 @@ private fun compileModule(
     val importedModules = mutableListOf<TypedModule>()
     val importedPerformers = mutableListOf<TypedPerformerDecl>()
     val seenHashes = mutableSetOf<Hash>()
-    for ((_, loaded) in loadedModules) {
-        val stdlibModule = loaded.typedModule ?: continue
-        if (stdlibModule.hash in preludeModuleHashes) continue
-        if (stdlibModule.hash in seenHashes) continue
-        seenHashes.add(stdlibModule.hash)
-        importedModules.add(stdlibModule)
-        importedPerformers.addAll(stdlibModule.performerDecls)
-    }
-    for ((_, cached) in ModuleTypeChecker.getAllCachedModules()) {
-        val stdlibModule = cached.typedModule ?: continue
+    for (stdlibModule in seenModules) {
         if (stdlibModule.hash in preludeModuleHashes) continue
         if (stdlibModule.hash in seenHashes) continue
         seenHashes.add(stdlibModule.hash)
@@ -344,7 +343,7 @@ private fun compileModule(
         .filterIsInstance<TypedLetDecl>()
         .filter { it.value !is TypedLambda }
         .mapTo(HashSet()) { it.hash }
-    val compiler = TypedASTCompiler(
+    fun newCompiler() = TypedASTCompiler(
         abilityImpls = allAbilityImpls,
         stdlibHashes = preludeHashes,
         monoCallSiteRewrites = monoResult.bySiteLoc,
@@ -357,7 +356,6 @@ private fun compileModule(
         decodeOpBySite = decodeOpBySite,
         abilityOpNames = abilityOpNames,
     )
-    compiler.setDeclIndex(declIndex)
 
     // #394: declared type NAME → resolved underlying MezzeType, so the
     // PrintType builder can render a nominal `TypeApplication(name)` receiver
@@ -366,7 +364,14 @@ private fun compileModule(
     // Local declarations first, so one shadows an imported type of the same name
     // rather than the reverse.
     val printTypes = com.mezze.language.typechecker.compiler.PrintTypeDefs.forModule(typedModule, importedModules)
-    compiler.setPrintTypeDefs(printTypes.defs, printTypes.params, printTypes.byIdentity)
+    val fileOrder = (sequenceOf(wrapped) + importedModules.asSequence())
+        .flatMap { m -> m.decls.asSequence().filterIsInstance<TypedLetDecl>().map { it.loc.file } }.distinct().toList()
+    fun configured(c: TypedASTCompiler) = c.apply {
+        setDeclIndex(declIndex)
+        setPrintTypeDefs(printTypes.defs, printTypes.params, printTypes.byIdentity)
+        this.fileOrder = fileOrder
+    }
+    val compiler = configured(newCompiler())
 
     // Compile the decls the local-lambda pass produced, not the ones handed to
     // mono: a polymorphic local lambda is monomorphised in place, and the only
@@ -374,12 +379,53 @@ private fun compileModule(
     val moduleToCompile = monoResult.entryDecls
         ?.let { wrapped.copy(decls = it) } ?: wrapped
 
-    val result = PhaseTiming.phase(null, "lower-compile") { compiler.compile(
+    val specializations = monoResult.specializations.values.toList()
+    // Lowering kept in the project store: what this build would lower the same way
+    // is read back (see LoweredUnits for what the key covers).
+    val store = com.mezze.language.typechecker.ModuleResolver.cacheStore?.value
+    compiler.units = if (store == null) null else PhaseTiming.phase(null, "units-keys") {
+        val keys = com.mezze.language.typechecker.compiler.LoweredUnits.keys(
+            com.mezze.language.typechecker.compiler.LoweredUnits.Program(
+                imported = importedModules,
+                moduleOf = run {
+                    val known = com.mezze.language.typechecker.ModuleResolver.snapshotUnread(com.mezze.language.typechecker.World.DEFAULT)
+                        .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
+                    val byFile = known.values.associateBy { it.filePath }
+                    val fileOfPath = known.mapValues { it.value.filePath };
+                    { file: String ->
+                        byFile[file]?.let { m ->
+                            val src = m.sourceHash ?: return@let null
+                            src to (m.dependencies.map { it.modulePath } + m.stampedAgainst.keys).mapNotNull(fileOfPath::get)
+                        }
+                    }
+                },
+                entry = wrapped,
+                // The project's own: the standard library is fixed for this compiler, and
+                // which of its modules a run happens to have loaded is not a property of the program.
+                abilityImpls = typedModule.abilityImpls + importedModules.flatMap { it.abilityImpls },
+                allModules = listOf(typedModule) + importedModules,
+                specializations = specializations,
+                constrainedValues = constrainedValues.keys,
+                siteTables = listOf(monoResult.bySiteLoc, monoResult.stripBySiteLoc, decodeOpBySite, resolvedCallSiteArrows),
+                depDeclHashes = PrecompiledDeps.declHashes,
+            ),
+        ) { h, n -> Hash.computeOpHash(h, n) }
+        com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys)
+    }
+    fun lower(c: TypedASTCompiler) = c.compile(
         module = moduleToCompile,
         additionalModules = importedModules,
         additionalPerformers = importedPerformers,
-        monoSpecializations = monoResult.specializations.values.toList()
-    ) }
+        monoSpecializations = specializations,
+    )
+    val result = PhaseTiming.phase(null, "lower-compile") { lower(compiler) }
+    compiler.units?.let { units ->
+        units.keep()
+        if (PhaseTiming.on) System.err.println("[units] reused=${units.hits} keyed=${units.keys.size} kept=${units.found}")
+        if (com.mezze.language.typechecker.compiler.LoweredUnits.verifying && units.hits > 0) {
+            com.mezze.language.typechecker.compiler.LoweredUnits.verify(result.functions) { lower(configured(newCompiler())).functions }
+        }
+    }
 
     val performerRecords = result.performerRecords.map { pr ->
         val arr = mutableListOf(pr.performerHash, pr.effectHash)

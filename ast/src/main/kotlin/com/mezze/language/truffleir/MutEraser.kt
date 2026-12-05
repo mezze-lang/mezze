@@ -49,18 +49,12 @@ object MutEraser {
      * instance is returned unchanged.
      */
     fun erase(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
-        val out = HashMap<Hash, FunctionIR>(functions.size)
-        var changed = 0
-        for ((hash, fn) in functions) {
+        val changed = java.util.concurrent.atomic.AtomicInteger()
+        val out = PerFunction.rewriteEach(functions) { fn ->
             val newBody = rewrite(fn.body, functions)
-            if (newBody === fn.body) {
-                out[hash] = fn
-            } else {
-                out[hash] = fn.copy(body = newBody)
-                changed++
-            }
-        }
-        if (changed > 0 && System.getenv("MEZZE_DEBUG") != null) {
+            if (newBody === fn.body) fn else fn.copy(body = newBody).also { changed.incrementAndGet() }
+        } ?: HashMap(functions)
+        if (changed.get() > 0 && System.getenv("MEZZE_DEBUG") != null) {
             System.err.println("MutEraser: rewrote $changed of ${functions.size} functions")
         }
         return out

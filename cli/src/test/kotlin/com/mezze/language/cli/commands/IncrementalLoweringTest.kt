@@ -1,0 +1,237 @@
+package com.mezze.language.cli.commands
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/**
+ * `mez build` lowers only what an edit can have changed and reads the rest back
+ * from the project store (`LoweredUnits`) — and what it packs is, byte for byte,
+ * what a build from nothing packs.
+ *
+ * Each edit below is one of the ways a reused unit could be stale: a callee it
+ * inlined changed, a callee it inlined MOVED (positions are in the IR, not in an
+ * identity), an impl it dispatches to changed, a specialization appeared, a type it
+ * reads changed shape. [`each part of the key is what keeps a reused unit fresh`]
+ * proves the key is what catches each one: with that part of the key left out
+ * (`-Dmezze.lowering.omit`, a test-only switch), the incremental build packs
+ * something a from-scratch build does not.
+ */
+class IncrementalLoweringTest {
+
+    @TempDir
+    lateinit var project: Path
+
+    private fun write(path: String, text: String) {
+        project.resolve(path).also { it.parent.createDirectories() }.writeText(text.trimIndent() + "\n")
+    }
+
+    private fun edit(path: String, from: String, to: String) {
+        val p = project.resolve(path)
+        val text = p.readText()
+        assertTrue(from in text, "$path does not contain `$from`")
+        p.writeText(text.replace(from, to))
+    }
+
+    private fun mez(vararg args: String, jvm: List<String> = emptyList()): Pair<Int, String> {
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val process = ProcessBuilder(listOf(java) + jvm + listOf("-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
+            .directory(project.toFile())
+            .redirectErrorStream(true)
+            .also {
+                it.environment()["MEZZE_HOME"] = project.resolve(".home").toString()
+                it.environment()["MEZZE_TIMING"] = "1"
+            }
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        return process.exitValue() to output
+    }
+
+    /** A stand-in for `mezze-runtime.jar`: what is under test is the IR the jar gets. */
+    private fun runtimeJar() {
+        val jar = project.resolve(".home/lib/mezze-runtime.jar").also { it.parent.createDirectories() }
+        java.util.zip.ZipOutputStream(Files.newOutputStream(jar)).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("placeholder.txt"))
+            z.write("runtime".toByteArray())
+            z.closeEntry()
+        }
+    }
+
+    private fun program() {
+        runtimeJar()
+        write("Mezze.toml", """
+            [package]
+            name = "inc"
+            version = "0.1.0"
+
+            [[app]]
+            name = "inc"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/leaf.mz", """
+            use std::abilities::numeric::{ NumAdd }
+
+            pub newtype Money = Int
+
+            impl NumAdd Money for Money having 'out = Money where {
+              add = { it, r } -> match it is
+                Money.(a) -> match r is
+                  Money.(b) -> Money.(a + b + 1)
+            }
+
+            pub type Point = { x: Int, y: Int }
+
+            pub let inc = { n: Int } -> n + 1
+            pub let scale = { x } -> x * 2
+            pub let money = { n: Int } -> Money.(n)
+            pub let cents = { m: Money } -> match m is
+              Money.(v) -> v
+            pub let point = { n: Int } -> { x = n, y = n + 1 }
+        """)
+        write("src/mid.mz", """
+            use leaf
+
+            pub let twice = { n: Int } -> leaf::inc { n = n } * 2
+            pub let total = { n: Int } -> leaf::cents { m = leaf::money { n = n } + leaf::money { n = n } }
+            pub let across = { n: Int } -> do
+              let p = leaf::point { n = n }
+              p.x + p.y
+            pub let si = { n: Int } -> leaf::scale { x = n }
+        """)
+        // Imports nothing the edits touch: its units are the ones an edit build reads back.
+        write("src/side.mz", """
+            pub let side = { n: Int } -> n * 3
+            pub let side2 = { n: Int } -> side { n = n } + 1
+        """)
+        write("src/app.mz", """
+            use mid
+            use side
+
+            let main = {} -> do
+              let a = mid::twice { n = 3 }
+              let b = mid::total { n = 4 }
+              let c = mid::across { n = 5 }
+              let d = mid::si { n = 6 }
+              let e = side::side2 { n = 7 }
+              {}
+        """)
+    }
+
+    /**
+     * The edits, each a way a kept unit could go stale. The first two leave the
+     * program's types, impls and specializations alone, so `side` is read back; the
+     * rest change what every unit's key covers ([LoweredUnits] world), and lower all.
+     */
+    private val edits: List<Pair<String, () -> Unit>> = listOf(
+        "a callee that is inlined changed" to { edit("src/leaf.mz", "n + 1\n", "n + 7\n") },
+        "a callee that is inlined moved" to { edit("src/leaf.mz", "pub newtype Money", "\n\npub newtype Money") },
+        "an impl changed" to { edit("src/leaf.mz", "a + b + 1", "a + b + 2") },
+        "a specialization appeared" to { edit("src/mid.mz", "pub let si = ", "pub let sf = { x: Float } -> leaf::scale { x = x }\npub let si = ") },
+        "a type changed shape" to {
+            edit("src/leaf.mz", "{ x: Int, y: Int }", "{ x: Int, y: Int, z: Int }")
+            edit("src/leaf.mz", "{ x = n, y = n + 1 }", "{ x = n, y = n + 1, z = 0 }")
+        },
+    )
+
+    /** The IR packed into the app's jar. */
+    private fun packedIr(): ByteArray =
+        ZipFile(project.resolve(".build/inc.jar").toFile()).use { z ->
+            z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes()
+        }
+
+    private fun reused(out: String): Int =
+        Regex("""\[units] reused=(\d+)""").find(out)?.groupValues?.get(1)?.toInt() ?: error("no [units] line:\n$out")
+
+    private fun build(jvm: List<String>): Pair<ByteArray, String> {
+        val (rc, out) = mez("build", jvm = jvm)
+        assertEquals(0, rc, out)
+        return packedIr() to out
+    }
+
+    /**
+     * The same sources built from nothing, in the same place; the incremental
+     * build's store and output are put back after, so the sequence goes on from them.
+     */
+    private fun fromScratch(jvm: List<String>): ByteArray {
+        val kept = listOf(".mez", ".build").map { project.resolve(it).toFile() }
+        val aside = kept.map { File(it.path + "-kept") }
+        kept.zip(aside).forEach { (k, a) -> a.deleteRecursively(); if (k.exists()) check(k.renameTo(a)) }
+        try {
+            return build(jvm).first
+        } finally {
+            kept.forEach { it.deleteRecursively() }
+            kept.zip(aside).forEach { (k, a) -> if (a.exists()) check(a.renameTo(k)) }
+        }
+    }
+
+    private val verify = listOf("-Dmezze.store.verify=1")
+
+    private val localEdits = setOf("a callee that is inlined changed", "a callee that is inlined moved")
+
+    @Test
+    fun `each build in a sequence of edits packs what a build from nothing packs, reusing what it can`() {
+        program()
+        build(verify)
+        for ((what, change) in edits) {
+            change()
+            val (incremental, out) = build(verify)
+            if (what in localEdits) assertTrue(reused(out) > 0, "after `$what` nothing was reused:\n$out")
+            assertTrue(incremental.contentEquals(fromScratch(verify)), "after `$what` the incremental build packed other IR than a build from nothing")
+        }
+        // Nothing changed: the build is skipped altogether, and still the same.
+        val (again, _) = build(verify)
+        assertTrue(again.contentEquals(fromScratch(verify)))
+    }
+
+    @Test
+    fun `the packed IR is the same whatever the number of threads lowering runs on`() {
+        program()
+        val one = fromScratch(listOf("-Dmezze.lowering.threads=1"))
+        for (n in listOf(2, 8)) {
+            assertTrue(one.contentEquals(fromScratch(listOf("-Dmezze.lowering.threads=$n"))), "lowering on $n threads packed other IR than on one")
+        }
+    }
+
+    /**
+     * For each edit, the parts of the key that each alone keep the units it
+     * affects from being reused; left out together, the incremental build is stale.
+     */
+    @Test
+    fun `each part of the key is what keeps a reused unit fresh`() {
+        val needs = mapOf(
+            "a callee that is inlined changed" to "identity,closure",
+            "a callee that is inlined moved" to "closure,sites",
+            "an impl changed" to "identity,closure,world",
+            "a specialization appeared" to "identity,closure,world,sites",
+            "a type changed shape" to "identity,closure,world",
+        )
+        val stale = mutableListOf<String>()
+        for ((what, change) in edits) {
+            project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+            program()
+            // Every earlier edit first, as the sequence makes them; only this one is checked.
+            for ((before, earlier) in edits) {
+                if (before == what) break
+                earlier()
+            }
+            val omit = listOf("-Dmezze.lowering.omit=${needs.getValue(what)}")
+            build(omit)
+            change()
+            val (incremental, _) = build(omit)
+            if (!incremental.contentEquals(fromScratch(omit))) stale += what
+        }
+        assertEquals(edits.map { it.first }, stale, "an edit whose key parts were left out was still lowered fresh")
+    }
+}

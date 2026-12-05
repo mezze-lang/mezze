@@ -52,18 +52,10 @@ import com.mezze.language.typedast.Hash
 object VariantMatchFolder {
 
     fun fold(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
-        var changed = false
-        val out = HashMap<Hash, FunctionIR>(functions.size)
-        for ((h, fn) in functions) {
+        return PerFunction.rewriteEach(functions) { fn ->
             val body = rewrite(fn.body)
-            if (body === fn.body) {
-                out[h] = fn
-            } else {
-                changed = true
-                out[h] = fn.copy(body = body)
-            }
-        }
-        return if (changed) out else functions
+            if (body === fn.body) fn else fn.copy(body = body)
+        } ?: functions
     }
 
     private fun rewrite(node: NodeIR): NodeIR {

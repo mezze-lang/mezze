@@ -195,6 +195,7 @@ object CheckedModuleCache {
     /** Wait until every [save] so far is kept; a failed one is rethrown. (A save's put is queued before the save is done.) */
     fun flush() {
         com.mezze.language.typechecker.StampRecords.flush()
+        com.mezze.language.typechecker.compiler.LoweredUnits.flush()
         while (true) (pending.poll() ?: return).get()
     }
 

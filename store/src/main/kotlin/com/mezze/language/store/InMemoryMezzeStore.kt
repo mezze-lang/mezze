@@ -336,6 +336,11 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         checked[modulePath]?.takeIf { it.key == key }?.body
 
+    private val loweredUnits = java.util.concurrent.ConcurrentHashMap<Hash, Pair<Hash, ByteArray>>()
+    override fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) { loweredUnits[unit] = key to ir }
+    override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> =
+        wanted.mapNotNull { (u, k) -> loweredUnits[u]?.takeIf { it.first == k }?.let { u to it.second } }.toMap()
+
     private class Stamped(val key: String, val record: ByteArray, val tree: ByteArray, val impls: ByteArray)
     private val stamped = java.util.concurrent.ConcurrentHashMap<String, Stamped>()
 

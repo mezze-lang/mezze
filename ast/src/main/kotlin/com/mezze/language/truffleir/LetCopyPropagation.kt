@@ -71,22 +71,11 @@ object LetCopyPropagation {
     private const val ENTRY_FUNCTION = "__entry__"
 
     fun propagate(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
-        var anyChanged = false
-        val out = HashMap<Hash, FunctionIR>(functions.size)
-        for ((hash, fn) in functions) {
-            if (fn.name == ENTRY_FUNCTION) {
-                out[hash] = fn
-                continue
-            }
+        return PerFunction.rewriteEach(functions) { fn ->
+            if (fn.name == ENTRY_FUNCTION) return@rewriteEach fn
             val newBody = rewriteSelfTailLoop(fn)
-            if (newBody === fn.body) {
-                out[hash] = fn
-            } else {
-                anyChanged = true
-                out[hash] = fn.copy(body = newBody)
-            }
-        }
-        return if (anyChanged) out else functions
+            if (newBody === fn.body) fn else fn.copy(body = newBody)
+        } ?: functions
     }
 
     /**

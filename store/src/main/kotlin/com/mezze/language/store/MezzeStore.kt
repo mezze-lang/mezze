@@ -374,6 +374,20 @@ interface MezzeStore : AutoCloseable {
     fun getCheckedBody(modulePath: String, key: String): ByteArray?
 
     /**
+     * A declaration as lowering left it before the whole-program passes — its
+     * function and the lambdas and wrappers lowering it extracted — so a build that
+     * finds it under the same [key] reads it back instead of lowering it again.
+     * [unit] is the declaration's hash (an impl operation's, a specialization's);
+     * [key] is everything its lowering read (`LoweredUnits.keys`). One per unit:
+     * keeping a newer one replaces the older. Compiler-derived, wiped with the
+     * typecheck caches.
+     */
+    fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) {}
+
+    /** The units kept under exactly the keys [wanted] names, by unit; a unit kept under another key is absent. */
+    fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> = emptyMap()
+
+    /**
      * A module as last STAMPED (its declarations given their identities): the
      * [record] of what it was stamped from and what its importers need of it, the
      * stamped [tree], and the ability [impls] it declares — each read only when

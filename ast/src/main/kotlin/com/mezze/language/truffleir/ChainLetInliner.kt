@@ -98,22 +98,11 @@ object ChainLetInliner {
 
 
     fun inline(functions: Map<Hash, FunctionIR>): Map<Hash, FunctionIR> {
-        var anyChanged = false
-        val out = HashMap<Hash, FunctionIR>(functions.size)
-        for ((hash, fn) in functions) {
-            if (fn.name == ENTRY_FUNCTION) {
-                out[hash] = fn
-                continue
-            }
+        return PerFunction.rewriteEach(functions) { fn ->
+            if (fn.name == ENTRY_FUNCTION) return@rewriteEach fn
             val newBody = rewrite(fn.body, functions)
-            if (newBody === fn.body) {
-                out[hash] = fn
-            } else {
-                anyChanged = true
-                out[hash] = fn.copy(body = newBody)
-            }
-        }
-        return if (anyChanged) out else functions
+            if (newBody === fn.body) fn else fn.copy(body = newBody)
+        } ?: functions
     }
 
     /** Every block in the body, innermost first so a nested one is done before

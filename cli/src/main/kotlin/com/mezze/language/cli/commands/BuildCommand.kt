@@ -131,7 +131,7 @@ class BuildCommand {
         // the ONE path that cannot degrade: it needs a matching-line GraalVM
         // with native-image, so it hard-fails cleanly here instead of letting
         // native-image die deep in the build with a cryptic trace.
-        val resolved = com.mezze.language.cli.GraalvmResolver.resolve()
+        val resolved = com.mezze.language.typechecker.PhaseTiming.phase(null, "pre-jdk") { com.mezze.language.cli.GraalvmResolver.resolve() }
         if (!resolved.canRun) {
             throw com.mezze.language.cli.MezzeCliError(
                 resolved.degradeReason ?: "no usable JDK found",
@@ -144,7 +144,7 @@ class BuildCommand {
         // (a project's shell must match its languages/versions), so the "do we
         // need native-image?" decision depends on whether a shell for THIS
         // capability set already exists.
-        val polyglot = com.mezze.language.cli.`package`.PolyglotResolver.resolve(currentDir)
+        val polyglot = com.mezze.language.typechecker.PhaseTiming.phase(null, "pre-polyglot") { com.mezze.language.cli.`package`.PolyglotResolver.resolve(currentDir) }
         val resolvedJarsReport = com.mezze.language.cli.`package`.ResolvedJarsClasspath
             .collect(currentDir).also { r -> r.warnings.forEach { System.err.println("[mez] $it") } }
         // A pinned dependency missing from the cache would build a jar/binary
@@ -180,7 +180,7 @@ class BuildCommand {
         // Opens + invalidates any cache a different mez version wrote (the
         // stale-IR-at-runtime guard). Shared with check / exec / dev — see
         // ProjectStore.
-        val store = ProjectStore.open(currentDir)
+        val store = com.mezze.language.typechecker.PhaseTiming.phase(null, "pre-store") { ProjectStore.open(currentDir) }
         com.mezze.language.typechecker.PrecompiledStdlib.setStore(store)
         com.mezze.language.typechecker.ModuleResolver.setStore(store)
         // Incremental typecheck reuse: a project module unchanged since the last
@@ -219,7 +219,7 @@ class BuildCommand {
             // the same way consumers import it.
             val modulePath = com.mezze.language.cli.`package`.packageNameToModule(manifest.`package`.name)
 
-            val cached = BuildCache.tryLoad(store, appConfig.name, currentDir, inputsNow)
+            val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "pre-buildcache") { BuildCache.tryLoad(store, appConfig.name, currentDir, inputsNow) }
             val compiledFunctions: List<FunctionIR>
             val performerRecords: List<Array<String>>
             // typedModule available only on the recompile path. The only
@@ -634,7 +634,9 @@ class BuildCommand {
                     appFile.absolutePath, sourceHash,
                     entrySource = source,
                     parsedModule = ast,
-                    loadedParsedModules = depParsedModules
+                    loadedParsedModules = depParsedModules,
+                    // What the last build of this app wrote is in the store whole.
+                    stored = store.getAppFunctionHashes(appName).toHashSet(),
                 )
             }
             store.transaction {

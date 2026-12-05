@@ -148,7 +148,9 @@ class SQLiteMezzeStore private constructor(
         // 26: checked_modules and stamped_modules hold their bytes as written,
         //    not deflated: they are compact already, and deflating them was a
         //    third of what keeping a check cost.
-        const val SCHEMA_VERSION = 26
+        // 27: lowered_units — a declaration as lowering left it, under the key
+        //    of everything its lowering read, so an unchanged one is not lowered again.
+        const val SCHEMA_VERSION = 27
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1289,6 +1291,17 @@ class SQLiteMezzeStore private constructor(
                 )
             """.trimIndent())
 
+            // A declaration as lowering left it (its function and what lowering it
+            // extracted), under the key of everything that lowering read. One row
+            // per unit. Compiler-derived, wiped with the rest by a new `mez`.
+            s.executeUpdate("""
+                CREATE TABLE lowered_units (
+                    unit TEXT PRIMARY KEY,
+                    key  TEXT NOT NULL,
+                    ir   BLOB NOT NULL
+                ) WITHOUT ROWID
+            """.trimIndent())
+
             // A module as last stamped: the record of what it was stamped from
             // and what its importers need of it, and the stamped tree, read only
             // when asked for. One row per module. Compiler-derived, wiped with
@@ -2357,6 +2370,38 @@ class SQLiteMezzeStore private constructor(
             getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed
+    }
+
+    private val putLoweredUnitStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO lowered_units (unit, key, ir) VALUES (?, ?, ?)")
+    }
+
+    override fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) {
+        synchronized(this) {
+            putLoweredUnitStmt.setString(1, unit.hex)
+            putLoweredUnitStmt.setString(2, key.hex)
+            putLoweredUnitStmt.setBytes(3, ir)
+            putLoweredUnitStmt.executeUpdate()
+            putSinceCheckpoint += ir.size
+        }
+    }
+
+    // One scan, not one query per unit: a build asks for nearly every row.
+    override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> {
+        if (wanted.isEmpty()) return emptyMap()
+        val byHex = wanted.entries.associate { (u, k) -> u.hex to (u to k.hex) }
+        val out = HashMap<Hash, ByteArray>()
+        synchronized(this) {
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT unit, key, ir FROM lowered_units").use { rs ->
+                    while (rs.next()) {
+                        val (unit, key) = byHex[rs.getString(1)] ?: continue
+                        if (rs.getString(2) == key) out[unit] = rs.getBytes(3)
+                    }
+                }
+            }
+        }
+        return out
     }
 
     private val putStampedStmt: PreparedStatement by lazy {
@@ -3819,6 +3864,8 @@ class SQLiteMezzeStore private constructor(
     override fun wipeTypecheckCaches() {
         val preserved = setOf("modules", "parsed_modules", "metadata", "schema_version", "sqlite_sequence")
         transaction {
+            // What a module was last indexed from goes with what it was indexed into.
+            conn.prepareStatement("DELETE FROM metadata WHERE key LIKE ?").use { it.setString(1, StorePopulator.INDEXED + "%"); it.executeUpdate() }
             // Virtual tables and their SHADOW tables have to be told apart here.
             //
             // An FTS5 table owns `<name>_data`, `_idx`, `_content`, `_docsize` and

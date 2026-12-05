@@ -36,6 +36,9 @@ data class PopulateDelta(
 )
 
 object StorePopulator {
+    /** Metadata prefix: what a project module was last indexed from (see populate's imports loop); wiped with the typecheck caches. */
+    const val INDEXED = "indexed:"
+
 
     /**
      * The structural hash of a type — its identity, independent of any name.
@@ -78,7 +81,13 @@ object StorePopulator {
         sourceHash: String,
         entrySource: String? = null,
         parsedModule: com.mezze.language.parsedast.ParsedModule? = null,
-        loadedParsedModules: Map<String, com.mezze.language.parsedast.ParsedModule> = emptyMap()
+        loadedParsedModules: Map<String, com.mezze.language.parsedast.ParsedModule> = emptyMap(),
+        /**
+         * Functions an earlier populate of this store wrote in full — IR, edges and
+         * code hash (a build's previous function list): nothing below would write
+         * anything for them, so they are not even asked about.
+         */
+        stored: Set<Hash> = emptySet(),
     ): PopulateDelta {
         // Collect all hashes we might write so we can do one bulk existence check.
         val candidateHashes = mutableSetOf<Hash>()
@@ -90,7 +99,7 @@ object StorePopulator {
             module.effectDecls.mapTo(candidateHashes) { it.hash }
             module.performerDecls.mapTo(candidateHashes) { it.hash }
         }
-        result.loweredFunctions.mapTo(candidateHashes) { it.hash }
+        result.loweredFunctions.mapNotNullTo(candidateHashes) { fn -> fn.hash.takeIf { it !in stored } }
 
         val existing = store.blobsExist(candidateHashes)
         val newHashes = candidateHashes - existing
@@ -110,27 +119,26 @@ object StorePopulator {
 
             val typedModule = result.typedModule
             if (typedModule != null) com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-entry") {
-                scatterTypedModule(store, typedModule, modulePath, existing)
+                com.mezze.language.typechecker.PhaseTiming.acc("entry-scatter") { scatterTypedModule(store, typedModule, modulePath, existing) }
 
                 // Cache the whole TypedModule blob keyed by (path, sourceHash).
                 // Lets future JVM starts skip re-typecheck if source matches.
                 // Idempotent: same (path, hash) → same bytes → INSERT OR REPLACE no-op.
-                val typedBlob = StoreSerialization.serializeTypedModule(typedModule)
-                store.putTypedModule(modulePath, sourceHash, typedBlob)
+                com.mezze.language.typechecker.PhaseTiming.acc("entry-typed") { store.putTypedModule(modulePath, sourceHash, StoreSerialization.serializeTypedModule(typedModule)) }
 
                 // Per-decl index. Slice F will diff source_hash to skip
                 // typecheck per-decl; LSP workspace symbol uses the name
                 // index. We need source bytes to compute per-decl ranges,
                 // so the entry's decls only land if `entrySource` was passed.
                 if (entrySource != null) {
-                    scatterDecls(store, typedModule, modulePath, entrySource, parsedModule)
-                    scatterOccurrences(store, modulePath, parsedModule)
+                    com.mezze.language.typechecker.PhaseTiming.acc("entry-decls") { scatterDecls(store, typedModule, modulePath, entrySource, parsedModule) }
+                    com.mezze.language.typechecker.PhaseTiming.acc("entry-occurrences") { scatterOccurrences(store, modulePath, parsedModule) }
                 }
 
                 // Cross-file find-references index. Walks every TypedExpr
                 // in the entry's decls + impl/performer bodies and writes
                 // one row per BindingRef.ByHash use site.
-                scatterUsages(store, typedModule, filePath)
+                com.mezze.language.typechecker.PhaseTiming.acc("entry-usages") { scatterUsages(store, typedModule, filePath) }
             }
             // The entry's `imports` rows are written AFTER the dep loop below
             // — the loop scatters dep `names`, which scatterImports needs to
@@ -144,6 +152,9 @@ object StorePopulator {
             // (#-prefixed SHA-512). Hydration uses SHA-256 of file bytes for
             // compatibility with DevRunner's keying. Re-compute SHA-256 here
             // so both tools share the same `(modulePath, sourceHash)` keys.
+            // What each import was last indexed from: its text and its identity (which
+            // moves when anything it uses does). One read for all of them.
+            val indexed = com.mezze.language.typechecker.PhaseTiming.acc("dep-indexed") { store.getMetadataByPrefix(INDEXED) }
             com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-deps") { for ((loadedPathTyped, loadedTyped) in result.loadedModules) {
                 val loadedPath = loadedPathTyped.fullPath
                 if (loadedPath == modulePath) continue
@@ -159,21 +170,21 @@ object StorePopulator {
                 val file = File(src.filePath).takeIf { it.exists() } ?: continue
                 val depSource = file.readText()
                 val sha256 = sha256Hex(depSource)
-                val blob = com.mezze.language.typechecker.PhaseTiming.acc("dep-serialize-typed") { StoreSerialization.serializeTypedModule(loadedTyped) }
                 // Indexed already, from this very text and this very typed tree:
                 // every row below is a function of those two (and the file, which
                 // the module row names), so writing them again changes nothing.
                 // An edit build rewrote each import unchanged — most of its write.
+                // The typed tree is the text checked against what it imports, which
+                // its identity names; so the text, the file and the identity say
+                // it is the same, without encoding the tree to compare it.
                 // The imports rows are the exception (they resolve names against
                 // OTHER modules), and are cheap: written regardless.
-                val unchanged = com.mezze.language.typechecker.PhaseTiming.acc("dep-same") {
-                    store.getModule(loadedPath)?.let { it.filePath == src.filePath && it.sourceHash == sha256 } == true &&
-                        store.getTypedModule(loadedPath, sha256)?.contentEquals(blob) == true
-                }
-                if (unchanged) {
+                val stamp = "${src.filePath}|$sha256|${loadedTyped.hash.hex}"
+                if (indexed[INDEXED + loadedPath] == stamp) {
                     loadedParsedModules[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
                     continue
                 }
+                val blob = com.mezze.language.typechecker.PhaseTiming.acc("dep-serialize-typed") { StoreSerialization.serializeTypedModule(loadedTyped) }
                 store.putModule(loadedPath, src.filePath, sha256)
                 com.mezze.language.typechecker.PhaseTiming.acc("dep-put-typed") { store.putTypedModule(loadedPath, sha256, blob) }
 
@@ -205,6 +216,7 @@ object StorePopulator {
 
                 // Usages for the dep — same walk, attributed to its file.
                 com.mezze.language.typechecker.PhaseTiming.acc("dep-usages") { scatterUsages(store, loadedTyped, src.filePath) }
+                store.setMetadata(INDEXED + loadedPath, stamp)
             } }
 
             // Now that all deps have scattered their `names`, write the
@@ -214,13 +226,13 @@ object StorePopulator {
                 scatterImports(store, parsedModule, modulePath)
             }
 
-            val functions = result.loweredFunctions
-            if (functions.isNotEmpty()) {
+            val functions = result.loweredFunctions.filter { it.hash !in stored }
+            if (result.loweredFunctions.isNotEmpty()) {
                 val written = com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-ir") { scatterFunctionIRs(store, functions, modulePath, existing) }
                 com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { recordCodeHashes(store, functions, justWritten = written) }
                 // Only when this run lowered: a check-only index has no functions,
                 // and that says nothing about which ones the program still needs.
-                store.replaceBlobOwnership("lowered:$modulePath", functions.mapTo(HashSet()) { it.hash })
+                store.replaceBlobOwnership("lowered:$modulePath", result.loweredFunctions.mapTo(HashSet()) { it.hash })
             }
         }
 
