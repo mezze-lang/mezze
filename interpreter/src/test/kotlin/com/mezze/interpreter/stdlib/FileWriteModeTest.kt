@@ -43,7 +43,7 @@ class FileWriteModeTest {
     private fun eval(src: String): Any = MezzeTestHelper.run(src)
 
     private val memHead = """
-        use std::effects::filesystem::{ FileSystem, MemoryFileSystem, read_text, write_text, append_text, create_exclusive, WriteMode }
+        use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, read_text, write_text, append_text, create_exclusive, WriteMode }
         use std::collections::bytes
     """.trimIndent()
 
@@ -59,7 +59,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem CreateOrTruncate replaces existing content`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "aaaaaa" }, mode = CreateOrTruncate }
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "bb" }, mode = CreateOrTruncate }
               match read_text { path = "/f" } is
@@ -90,7 +90,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem CreateNew creates a missing file`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.write_bytes { path = "/new", bytes = bytes::from_str { s = "hi" }, mode = CreateNew }
               match read_text { path = "/new" } is
                 Ok { val } -> val
@@ -104,7 +104,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem CreateNew refuses an existing file`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/f", text = "first" }
               match FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "second" }, mode = CreateNew } is
                 Ok { ... } -> "overwrote"
@@ -155,7 +155,7 @@ class FileWriteModeTest {
         val code = """
             $memHead
             use std::bool
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               let first = create_exclusive { path = "/app.lock", bytes = bytes::from_str { s = "pid" } }
               let second = create_exclusive { path = "/app.lock", bytes = bytes::from_str { s = "pid" } }
               match first is
@@ -191,7 +191,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem CreateOrAppend extends existing content`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/log", text = "one\n" }
               FileSystem.write_bytes { path = "/log", bytes = bytes::from_str { s = "two\n" }, mode = CreateOrAppend }
               FileSystem.write_bytes { path = "/log", bytes = bytes::from_str { s = "three\n" }, mode = CreateOrAppend }
@@ -223,7 +223,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem CreateOrAppend creates a missing file`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.write_bytes { path = "/fresh", bytes = bytes::from_str { s = "x" }, mode = CreateOrAppend }
               match read_text { path = "/fresh" } is
                 Ok { val } -> val
@@ -259,7 +259,7 @@ class FileWriteModeTest {
     fun `append_text needs only FileSystem now`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/log", text = "a" }
               append_text { path = "/log", text = "b" }
               append_text { path = "/log", text = "c" }
@@ -276,7 +276,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem copy_file refuses an existing destination by default`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "from-a" }
               write_text { path = "/b", text = "from-b" }
               match FileSystem.copy_file { src = "/a", dest = "/b", replace_existing = False, preserve_attrs = False, follow_symlinks = True } is
@@ -291,7 +291,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem copy_file replace_existing overwrites`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "from-a" }
               write_text { path = "/b", text = "from-b" }
               FileSystem.copy_file { src = "/a", dest = "/b", replace_existing = True, preserve_attrs = False, follow_symlinks = True }
@@ -343,9 +343,9 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem copy_file preserve_attrs carries the mode`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, write_text }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, write_text }
             use std::bool
-            perform MemoryFileSystem in perform MemoryFilePermissions in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFilePermissions in do
               write_text { path = "/a", text = "x" }
               FilePermissions.set_mode { path = "/a", mode = { owner_read = True, owner_write = True, owner_exec = True, group_read = False, group_write = False, group_exec = False, other_read = False, other_write = False, other_exec = False } }
               FileSystem.copy_file { src = "/a", dest = "/b", replace_existing = False, preserve_attrs = True, follow_symlinks = True }
@@ -362,7 +362,7 @@ class FileWriteModeTest {
     fun `MemoryFileSystem move_file refuses an existing destination by default`() {
         val code = """
             $memHead
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "from-a" }
               write_text { path = "/b", text = "from-b" }
               match FileSystem.move_file { src = "/a", dest = "/b", replace_existing = False, require_atomic = False } is
@@ -379,7 +379,7 @@ class FileWriteModeTest {
             $memHead
             use std::bool
             use std::effects::filesystem::{ exists }
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "from-a" }
               write_text { path = "/b", text = "from-b" }
               FileSystem.move_file { src = "/a", dest = "/b", replace_existing = True, require_atomic = False }
@@ -465,8 +465,8 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem stat tells a dangling symlink from a missing path`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSymlinks.create_symlink { link = "/link", target = "/nowhere" }
               match FileSystem.stat { path = "/link", follow_symlinks = False } is
                 Ok { val = unfollowed } -> match FileSystem.stat { path = "/link", follow_symlinks = True } is
@@ -502,9 +502,9 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem exists follows a symlink`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, write_text, exists }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, write_text, exists }
             use std::bool
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               write_text { path = "/real", text = "x" }
               FileSymlinks.create_symlink { link = "/live", target = "/real" }
               FileSymlinks.create_symlink { link = "/dead", target = "/gone" }
@@ -538,11 +538,11 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem concurrent appends keep every record`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, read_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, read_text, WriteMode }
             use std::effects::async::{ Async, LoomAsync, await }
             use std::collections::{ bytes, iter, seq }
             use std::str
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               write_text { path = "/log", text = "" }
               let ps = seq::map {
                 xs = seq::range { start = 0, end = 8 },
@@ -575,8 +575,8 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem move_file declines require_atomic instead of faking it`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text }
-            perform MemoryFileSystem in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text }
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "payload" }
               match FileSystem.move_file { src = "/a", dest = "/b", replace_existing = False, require_atomic = True } is
                 Ok { ... } -> "claimed-atomic"
@@ -590,8 +590,8 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem move_file without require_atomic still moves`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, read_text }
-            perform MemoryFileSystem in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, read_text }
+            perform MemoryDisk in perform MemoryFileSystem in do
               write_text { path = "/a", text = "payload" }
               FileSystem.move_file { src = "/a", dest = "/b", replace_existing = False, require_atomic = False }
               match read_text { path = "/b" } is
@@ -610,8 +610,8 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem stat follows a chain of symlinks`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, write_text }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks, write_text }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               write_text { path = "/real", text = "12345" }
               FileSymlinks.create_symlink { link = "/one", target = "/real" }
               FileSymlinks.create_symlink { link = "/two", target = "/one" }
@@ -651,8 +651,8 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem stat on a symlink cycle reports an error, not a hang`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks }
-            perform MemoryFileSystem in perform MemoryFileSymlinks in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileSymlinks, MemoryFileSystem, MemoryFileSymlinks }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileSymlinks in do
               FileSymlinks.create_symlink { link = "/a", target = "/b" }
               FileSymlinks.create_symlink { link = "/b", target = "/a" }
               match FileSystem.stat { path = "/a", follow_symlinks = True } is
@@ -792,9 +792,9 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem copy_file carries the mode even without preserve_attrs`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, write_text }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FilePermissions, MemoryFileSystem, MemoryFilePermissions, write_text }
             use std::bool
-            perform MemoryFileSystem in perform MemoryFilePermissions in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFilePermissions in do
               write_text { path = "/a", text = "x" }
               FilePermissions.set_mode { path = "/a", mode = { owner_read = True, owner_write = True, owner_exec = True, group_read = False, group_write = False, group_exec = False, other_read = False, other_write = False, other_exec = False } }
               FileSystem.copy_file { src = "/a", dest = "/b", replace_existing = False, preserve_attrs = False, follow_symlinks = True }
@@ -817,9 +817,9 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem CreateOrAppend fires Modified and CreateNew fires Created`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, write_text, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               write_text { path = "/d/existing", text = "a" }
               match FileWatch.watch { path = "/d", recursive = False } is
@@ -844,9 +844,9 @@ class FileWriteModeTest {
     @Test
     fun `MemoryFileSystem a refused CreateNew fires no event`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, write_text, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               write_text { path = "/d/taken", text = "a" }
               match FileWatch.watch { path = "/d", recursive = False } is

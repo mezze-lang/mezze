@@ -16,10 +16,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * In-memory FileSystem impl for tests (#82).
+ * The ops of `effect MemoryDisk`: an in-memory disk for tests (#82), which the
+ * seven `Memory*` file performers implement their effects on.
  *
- * Same 13-op surface as LocalFileSystem, backed by a ConcurrentHashMap of
- * path → { bytes, modifiedMs }. Directories tracked as a separate map.
+ * Each disk is a ConcurrentHashMap of path → { bytes, modifiedMs }, with
+ * directories as a separate map, and lives for one `perform MemoryDisk` block.
  * Streaming handles carry their own position and refer back to the map.
  */
 public final class MemoryFilesystemNatives {
@@ -58,23 +59,28 @@ public final class MemoryFilesystemNatives {
     }
 
     /**
-     * One in-memory filesystem PER CONTEXT.
+     * One in-memory disk: what a `perform MemoryDisk in …` block IS.
      *
-     * These were static, so every Context on the Engine shared one filesystem:
-     * two programs that never heard of each other saw each other's writes, and
-     * nothing ever freed the bytes. A filesystem belongs to the program that
-     * writes to it.
+     * A disk lives exactly as long as its block. `initialize_scope` opens a
+     * fresh, empty one and `finalize_scope` clears and drops it, so files
+     * written inside one block are gone in the next — two programs, or two
+     * tests, never see each other's files. It used to be one hidden store per
+     * CONTEXT, which outlived every `perform` that wrote to it.
+     *
+     * The disk is never a Mezze value (the way `SqliteDb`'s connection is
+     * not): it is found through {@link Disks}, so nothing can hold it past
+     * the block that opened it.
      */
     private static final class State {
         final ConcurrentHashMap<String, Entry> files = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, ConcurrentHashMap.KeySetView<String, Boolean>> directories =
             new ConcurrentHashMap<>();
-        /** Mock clock, also per context — a test that advances time must not
+        /** Mock clock, per disk — a test that advances time must not
          *  move another program's clock. */
         final AtomicLong nowMs = new AtomicLong(0);
 
         /**
-         * `FileLock` state: path -> who holds it. Per context like the rest,
+         * `FileLock` state: path -> who holds it. Per disk like the rest,
          * so one program's lockfile is invisible to another — which is what
          * the real backend does across processes.
          *
@@ -98,53 +104,90 @@ public final class MemoryFilesystemNatives {
         final AtomicLong nextWatchId = new AtomicLong(1);
 
         State() {
-            // `directories`, not `directories()`: this IS the state being built,
-            // and the accessor would come straight back here for it.
             directories.put("/", ConcurrentHashMap.newKeySet());
+        }
+
+        /** Drop everything, so a handle that somehow outlived the block reads an empty disk. */
+        void clear() {
+            files.clear();
+            directories.clear();
+            locks.clear();
+            watches.clear();
         }
     }
 
+    /**
+     * The open disks of one context — the same two views `DbNatives.DbScopes`
+     * keeps for the same reasons.
+     *
+     *   `entered`  per thread, innermost last: what `perform` nesting means on
+     *              the thread that wrote it. A nested `perform MemoryDisk` is
+     *              a separate, fresh disk, like a nested `SqliteDb`.
+     *
+     *   `live`     every open disk, in open order: what a thread that never
+     *              ran the `perform` reads — a spawned task on a carrier, or a
+     *              server handler on a thread Helidon owns. They inherit the
+     *              handler CHAIN, not this thread-local, so with exactly one
+     *              disk open that disk is theirs.
+     *
+     * Per context, because static state crosses Contexts on one Engine.
+     */
+    private static final class Disks {
+        final ThreadLocal<ArrayList<State>> entered = ThreadLocal.withInitial(ArrayList::new);
+        final List<State> live = java.util.Collections.synchronizedList(new ArrayList<>());
+    }
+
+    @TruffleBoundary
+    private static Disks disks() {
+        return com.mezze.interpreter.runtime.MezzeContext.get(null)
+            .nativeState(Disks.class, Disks::new);
+    }
+
+    /**
+     * The disk an operation on this thread means: the innermost one this
+     * thread entered, else the single open one. With several open and none
+     * entered there is no one disk it could mean, and that is reported, not
+     * guessed — picking the first would read some other block's files.
+     */
     @TruffleBoundary
     private static State state() {
-        return com.mezze.interpreter.runtime.MezzeContext.get(null)
-            .nativeState(State.class, State::new);
+        Disks all = disks();
+        ArrayList<State> stack = all.entered.get();
+        if (!stack.isEmpty()) return stack.get(stack.size() - 1);
+        int n;
+        synchronized (all.live) {
+            if (all.live.size() == 1) return all.live.get(0);
+            n = all.live.size();
+        }
+        throw new com.mezze.interpreter.values.MezzeGuestException(n == 0
+            ? "no MemoryDisk is open here — a memory file operation ran outside "
+              + "the `perform MemoryDisk in …` block that holds its files"
+            : "this thread did not enter a MemoryDisk, and " + n + " are open, so "
+              + "there is no one disk this operation could mean — perform MemoryDisk "
+              + "on this thread, or arrange for only one to be open");
     }
 
+    /** `MemoryDisk`'s `initialize_scope`: a fresh, empty disk for this block. */
     @TruffleBoundary
-    private static ConcurrentHashMap<String, Entry> files() {
-        return state().files;
+    public static Object diskOpen(MezzeRecord args) {
+        State d = new State();
+        Disks all = disks();
+        all.entered.get().add(d);
+        all.live.add(d);
+        return MezzeRecord.empty();
     }
 
+    /** `MemoryDisk`'s `finalize_scope`: clear and drop this thread's innermost disk. */
     @TruffleBoundary
-    private static ConcurrentHashMap<String, ConcurrentHashMap.KeySetView<String, Boolean>> directories() {
-        return state().directories;
+    public static Object diskClose(MezzeRecord args) {
+        Disks all = disks();
+        ArrayList<State> stack = all.entered.get();
+        if (stack.isEmpty()) return MezzeRecord.empty();
+        State d = stack.remove(stack.size() - 1);
+        all.live.remove(d);
+        d.clear();
+        return MezzeRecord.empty();
     }
-
-    @TruffleBoundary
-    private static ConcurrentHashMap<Long, Watch> watches() {
-        return state().watches;
-    }
-
-    @TruffleBoundary
-    private static ConcurrentHashMap<String, LockState> locks() {
-        return state().locks;
-    }
-
-    @TruffleBoundary
-    private static AtomicLong nowMs() {
-        return state().nowMs;
-    }
-
-    // A `clear()` used to live here, registered as `__native_memfs_clear`.
-    // Tests called it from `setUp` because the filesystem was static and one
-    // test's files were every test's files. Both are gone: the state is per
-    // context, so a fresh program starts empty, and no Mezze code could reach
-    // the native anyway — it was never bound to an op. It was also silently
-    // stale, clearing `files` and `directories` but not the `locks` and
-    // `watches` added later, which would have left a path locked against a
-    // filesystem that no longer had the file. Deleted rather than fixed,
-    // because a `clear` op would have to sit on `FileSystem` and oblige
-    // LocalFileSystem to wipe a real disk.
 
     // ==================== Path normalization ====================
 
@@ -169,8 +212,8 @@ public final class MemoryFilesystemNatives {
         return path.substring(i + 1);
     }
 
-    private static boolean isFile(String p) { return files().containsKey(p); }
-    private static boolean isDir(String p)  { return directories().containsKey(p); }
+    private static boolean isFile(State d, String p) { return d.files.containsKey(p); }
+    private static boolean isDir(State d, String p)  { return d.directories.containsKey(p); }
 
     // ==================== FileHandle (in-memory) ====================
 
@@ -188,8 +231,11 @@ public final class MemoryFilesystemNatives {
         int pos;                          // read position
         ByteArrayOutputStream writeBuf;   // null for read handles
         final AtomicBoolean closed = new AtomicBoolean(false);
+        /** The disk it was opened on: used after that block ends, it reads a cleared disk. */
+        final State disk;
 
-        MemFileHandle(String path, String mode) {
+        MemFileHandle(State disk, String path, String mode) {
+            this.disk = disk;
             this.path = path;
             this.mode = mode;
         }
@@ -199,10 +245,11 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object readBytes(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) {
-            return isDir(path) ? errIO(path, "Is a directory") : errNotFound(path);
+            return isDir(d, path) ? errIO(path, "Is a directory") : errNotFound(path);
         }
         return ok(new MezzeBytes(e.bytes));
     }
@@ -224,17 +271,18 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     public static Object writeBytes(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
         MezzeBytes bytes = getBytes(args, "bytes");
         String parent = parentOf(path);
-        if (!isDir(parent)) return errNotFound(parent);
-        if (isDir(path)) return errIO(path, "Is a directory");
+        if (!isDir(d, parent)) return errNotFound(parent);
+        if (isDir(d, path)) return errIO(path, "Is a directory");
 
         if (variantIs(args, "mode", "CreateNew")) {
-            Entry prior = files().putIfAbsent(path, new Entry(bytes.getData()));
+            Entry prior = d.files.putIfAbsent(path, new Entry(bytes.getData()));
             if (prior != null) return errAlreadyExists(path);
-            directories().get(parent).add(basenameOf(path));
-            notifyWatchers(path, "Created");
+            d.directories.get(parent).add(basenameOf(path));
+            notifyWatchers(d, path, "Created");
             return ok(MezzeRecord.empty());
         }
 
@@ -251,7 +299,7 @@ public final class MemoryFilesystemNatives {
             // the granularity O_APPEND gives.
             byte[] add = bytes.getData();
             boolean[] created = { false };
-            files().compute(path, (k, existing) -> {
+            d.files.compute(path, (k, existing) -> {
                 if (existing == null) {
                     created[0] = true;
                     return new Entry(add.clone());
@@ -260,23 +308,23 @@ public final class MemoryFilesystemNatives {
                 System.arraycopy(existing.bytes, 0, grown, 0, existing.bytes.length);
                 System.arraycopy(add, 0, grown, existing.bytes.length, add.length);
                 existing.bytes = grown;
-                existing.modifiedMs = nowMs().get() > 0 ? nowMs().get() : System.currentTimeMillis();
+                existing.modifiedMs = d.nowMs.get() > 0 ? d.nowMs.get() : System.currentTimeMillis();
                 return existing;
             });
             if (created[0]) {
                 // Append to a missing file creates it, like O_APPEND|O_CREAT.
-                directories().get(parent).add(basenameOf(path));
-                notifyWatchers(path, "Created");
+                d.directories.get(parent).add(basenameOf(path));
+                notifyWatchers(d, path, "Created");
             } else {
-                notifyWatchers(path, "Modified");
+                notifyWatchers(d, path, "Modified");
             }
             return ok(MezzeRecord.empty());
         }
 
-        boolean existed = isFile(path);
-        files().put(path, new Entry(bytes.getData()));
-        directories().get(parent).add(basenameOf(path));
-        notifyWatchers(path, existed ? "Modified" : "Created");
+        boolean existed = isFile(d, path);
+        d.files.put(path, new Entry(bytes.getData()));
+        d.directories.get(parent).add(basenameOf(path));
+        notifyWatchers(d, path, existed ? "Modified" : "Created");
         return ok(MezzeRecord.empty());
     }
 
@@ -295,9 +343,10 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     public static Object stat(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
         boolean follow = getBool(args, "follow_symlinks");
-        Entry direct = files().get(path);
+        Entry direct = d.files.get(path);
         if (direct != null && direct.symlinkTarget != null) {
             if (!follow) return ok(fileStatRecord("FileOther", 0L, direct.modifiedMs));
             // Follow the whole CHAIN, not one hop: NIO resolves link -> link
@@ -313,13 +362,13 @@ public final class MemoryFilesystemNatives {
                     return errIO(path, "Too many levels of symbolic links");
                 }
                 path = normalize(link.symlinkTarget);
-                link = files().get(path);
+                link = d.files.get(path);
             }
         }
-        if (isDir(path)) {
+        if (isDir(d, path)) {
             return ok(fileStatRecord("FileDirectory", 0L, 0L));
         }
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) {
             return ok(fileStatRecord("FileMissing", 0L, 0L));
         }
@@ -327,31 +376,21 @@ public final class MemoryFilesystemNatives {
     }
 
     @TruffleBoundary
-    public static Object list(MezzeRecord args) {
-        String path = normalize(getString(args, "path"));
-        var children = directories().get(path);
-        if (children == null) {
-            return isFile(path) ? errNotADirectory(path) : errNotFound(path);
-        }
-        List<Object> names = new ArrayList<>(children);
-        return ok(MezzeSeq.fromArray(names.toArray()));
-    }
-
-    @TruffleBoundary
     public static Object listWithStat(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
-        var children = directories().get(path);
+        var children = d.directories.get(path);
         if (children == null) {
-            return isFile(path) ? errNotADirectory(path) : errNotFound(path);
+            return isFile(d, path) ? errNotADirectory(path) : errNotFound(path);
         }
         List<Object> entries = new ArrayList<>();
         for (String name : children) {
             String childPath = path.equals("/") ? "/" + name : path + "/" + name;
             Object stat;
-            if (isDir(childPath)) {
+            if (isDir(d, childPath)) {
                 stat = fileStatRecord("FileDirectory", 0L, 0L);
             } else {
-                Entry e = files().get(childPath);
+                Entry e = d.files.get(childPath);
                 if (e == null) continue;  // race with delete; skip
                 stat = fileStatRecord("FileRegular", (long) e.bytes.length, e.modifiedMs);
             }
@@ -364,19 +403,20 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object delete(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
-        if (isDir(path)) {
-            var children = directories().get(path);
+        if (isDir(d, path)) {
+            var children = d.directories.get(path);
             if (children != null && !children.isEmpty()) return errNotEmpty(path);
-            directories().remove(path);
-        } else if (isFile(path)) {
-            files().remove(path);
-            notifyWatchers(path, "Deleted");
+            d.directories.remove(path);
+        } else if (isFile(d, path)) {
+            d.files.remove(path);
+            notifyWatchers(d, path, "Deleted");
         } else {
             return errNotFound(path);
         }
         String parent = parentOf(path);
-        var parentChildren = directories().get(parent);
+        var parentChildren = d.directories.get(parent);
         if (parentChildren != null) {
             parentChildren.remove(basenameOf(path));
         }
@@ -385,23 +425,25 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object createDirectory(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
-        if (isDir(path) || isFile(path)) return errAlreadyExists(path);
+        if (isDir(d, path) || isFile(d, path)) return errAlreadyExists(path);
         String parent = parentOf(path);
-        if (!isDir(parent)) return errNotFound(parent);
-        directories().put(path, ConcurrentHashMap.newKeySet());
-        directories().get(parent).add(basenameOf(path));
-        notifyWatchers(path, "Created");
+        if (!isDir(d, parent)) return errNotFound(parent);
+        d.directories.put(path, ConcurrentHashMap.newKeySet());
+        d.directories.get(parent).add(basenameOf(path));
+        notifyWatchers(d, path, "Created");
         return ok(MezzeRecord.empty());
     }
 
     @TruffleBoundary
     public static Object copyFile(MezzeRecord args) {
+        State d = state();
         String src = normalize(getString(args, "src"));
         String dest = normalize(getString(args, "dest"));
-        Entry srcEntry = files().get(src);
+        Entry srcEntry = d.files.get(src);
         if (srcEntry == null) {
-            return isDir(src) ? errIO(src, "Is a directory") : errNotFound(src);
+            return isDir(d, src) ? errIO(src, "Is a directory") : errNotFound(src);
         }
         boolean replaceExisting = getBool(args, "replace_existing");
         boolean preserveAttrs = getBool(args, "preserve_attrs");
@@ -409,20 +451,20 @@ public final class MemoryFilesystemNatives {
         if (srcEntry.symlinkTarget != null && !follow) {
             // Copy the LINK: a new entry pointing at the same raw target,
             // not the bytes it resolves to.
-            if ((isFile(dest) || isDir(dest)) && !replaceExisting) return errAlreadyExists(dest);
+            if ((isFile(d, dest) || isDir(d, dest)) && !replaceExisting) return errAlreadyExists(dest);
             String linkParent = parentOf(dest);
-            if (!isDir(linkParent)) return errNotFound(linkParent);
+            if (!isDir(d, linkParent)) return errNotFound(linkParent);
             Entry link = new Entry(new byte[0]);
             link.symlinkTarget = srcEntry.symlinkTarget;
-            files().put(dest, link);
-            directories().get(linkParent).add(basenameOf(dest));
-            notifyWatchers(dest, "Created");
+            d.files.put(dest, link);
+            d.directories.get(linkParent).add(basenameOf(dest));
+            notifyWatchers(d, dest, "Created");
             return ok(MezzeRecord.empty());
         }
-        boolean destExisted = isFile(dest) || isDir(dest);
+        boolean destExisted = isFile(d, dest) || isDir(d, dest);
         if (destExisted && !replaceExisting) return errAlreadyExists(dest);
         String destParent = parentOf(dest);
-        if (!isDir(destParent)) return errNotFound(destParent);
+        if (!isDir(d, destParent)) return errNotFound(destParent);
         // MemoryFileSystem is a byte-array copy — no kernel path, but still
         // faster than deriving read+write because we skip the
         // intermediate MezzeBytes allocation.
@@ -443,19 +485,20 @@ public final class MemoryFilesystemNatives {
             copy.ownerGroup = srcEntry.ownerGroup;
             copy.modifiedMs = srcEntry.modifiedMs;
         }
-        files().put(dest, copy);
-        notifyWatchers(dest, destExisted ? "Modified" : "Created");
-        directories().get(destParent).add(basenameOf(dest));
+        d.files.put(dest, copy);
+        notifyWatchers(d, dest, destExisted ? "Modified" : "Created");
+        d.directories.get(destParent).add(basenameOf(dest));
         return ok(MezzeRecord.empty());
     }
 
     @TruffleBoundary
     public static Object moveFile(MezzeRecord args) {
+        State d = state();
         String src = normalize(getString(args, "src"));
         String dest = normalize(getString(args, "dest"));
-        Entry srcEntry = files().get(src);
+        Entry srcEntry = d.files.get(src);
         if (srcEntry == null) {
-            return isDir(src) ? errIO(src, "Is a directory") : errNotFound(src);
+            return isDir(d, src) ? errIO(src, "Is a directory") : errNotFound(src);
         }
         boolean replaceExisting = getBool(args, "replace_existing");
         // A move here is `put(dest)` then `remove(src)` on a
@@ -474,17 +517,17 @@ public final class MemoryFilesystemNatives {
         if (requireAtomic) {
             return errNotSupported(src, "move_file (atomic; the in-memory backend is not)");
         }
-        boolean destExisted = isFile(dest) || isDir(dest);
+        boolean destExisted = isFile(d, dest) || isDir(d, dest);
         if (destExisted && !replaceExisting) return errAlreadyExists(dest);
         String destParent = parentOf(dest);
-        if (!isDir(destParent)) return errNotFound(destParent);
-        files().put(dest, srcEntry);
-        files().remove(src);
-        notifyWatchers(dest, destExisted ? "Modified" : "Created");
-        notifyWatchers(src, "Deleted");
+        if (!isDir(d, destParent)) return errNotFound(destParent);
+        d.files.put(dest, srcEntry);
+        d.files.remove(src);
+        notifyWatchers(d, dest, destExisted ? "Modified" : "Created");
+        notifyWatchers(d, src, "Deleted");
         String srcParent = parentOf(src);
-        directories().get(srcParent).remove(basenameOf(src));
-        directories().get(destParent).add(basenameOf(dest));
+        d.directories.get(srcParent).remove(basenameOf(src));
+        d.directories.get(destParent).add(basenameOf(dest));
         return ok(MezzeRecord.empty());
     }
 
@@ -492,6 +535,7 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object open(MezzeRecord args) {
+        State d = state();
         String path = normalize(getString(args, "path"));
         // Resolve the mode to a CANONICAL name by tag, rather than recovering
         // a name from the tag registry — which yields "Unknown(<tag>)" in an
@@ -503,19 +547,19 @@ public final class MemoryFilesystemNatives {
                     : variantIs(args, "mode", "WriteSync") ? "WriteSync"
                     : null;
         if (mode == null) return errIO(path, "Unrecognised OpenMode");
-        MemFileHandle h = new MemFileHandle(path, mode);
+        MemFileHandle h = new MemFileHandle(d, path, mode);
         switch (mode) {
             case "Read":
-                if (!isFile(path)) return errNotFound(path);
+                if (!isFile(d, path)) return errNotFound(path);
                 h.pos = 0;
                 return ok(h);
             case "WriteSync":
                 // Same open semantics as Write — truncate-or-create. What
                 // differs is write_chunk, which publishes immediately.
             case "Write":
-                if (isDir(path)) return errIO(path, "Is a directory");
+                if (isDir(d, path)) return errIO(path, "Is a directory");
                 String parentW = parentOf(path);
-                if (!isDir(parentW)) return errNotFound(parentW);
+                if (!isDir(d, parentW)) return errNotFound(parentW);
                 // Truncate NOW, not lazily when close republishes the buffer.
                 // OpenMode says "Write — truncate-or-create. Existing content
                 // replaced", and LocalFileSystem opens with TRUNCATE_EXISTING, so
@@ -523,22 +567,22 @@ public final class MemoryFilesystemNatives {
                 // the two backends disagree: a write_at on a freshly opened
                 // Write handle patched the OLD bytes here and an empty file
                 // there. Found by a test asserting the same thing of both.
-                Entry existingW = files().get(path);
+                Entry existingW = d.files.get(path);
                 if (existingW != null) {
                     existingW.bytes = new byte[0];
                 } else {
-                    files().put(path, new Entry(new byte[0]));
-                    directories().get(parentW).add(basenameOf(path));
-                    notifyWatchers(path, "Created");
+                    d.files.put(path, new Entry(new byte[0]));
+                    d.directories.get(parentW).add(basenameOf(path));
+                    notifyWatchers(d, path, "Created");
                 }
                 h.writeBuf = new ByteArrayOutputStream();
                 return ok(h);
             case "Append":
-                if (isDir(path)) return errIO(path, "Is a directory");
+                if (isDir(d, path)) return errIO(path, "Is a directory");
                 String parentA = parentOf(path);
-                if (!isDir(parentA)) return errNotFound(parentA);
+                if (!isDir(d, parentA)) return errNotFound(parentA);
                 h.writeBuf = new ByteArrayOutputStream();
-                Entry existing = files().get(path);
+                Entry existing = d.files.get(path);
                 if (existing != null) {
                     try {
                         h.writeBuf.write(existing.bytes);
@@ -555,10 +599,11 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object readChunk(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long maxBytes = getLong(args, "max_bytes");
         if (h.closed.get()) return errClosedHandle(h.path);
         if (!"Read".equals(h.mode)) return errIO(h.path, "Handle not opened for reading");
-        Entry e = files().get(h.path);
+        Entry e = d.files.get(h.path);
         if (e == null) return errNotFound(h.path);
         if (h.pos >= e.bytes.length) return ok(new MezzeBytes(new byte[0]));
         int cap = (int) Math.min(maxBytes, e.bytes.length - h.pos);
@@ -572,6 +617,7 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object streamRead(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long maxBytes = getLong(args, "max_bytes");
         if (h.closed.get()) {
             throw new com.mezze.interpreter.values.MezzeGuestException(
@@ -581,7 +627,7 @@ public final class MemoryFilesystemNatives {
             throw new com.mezze.interpreter.values.MezzeGuestException(
                 "streamed file body: " + h.path + " was not opened for reading");
         }
-        Entry e = files().get(h.path);
+        Entry e = d.files.get(h.path);
         if (e == null) {
             throw new com.mezze.interpreter.values.MezzeGuestException(
                 "streamed file body: " + h.path + " no longer exists");
@@ -597,6 +643,7 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object writeChunk(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         MezzeBytes bytes = getBytes(args, "bytes");
         if (h.closed.get()) return errClosedHandle(h.path);
         if (h.writeBuf == null) return errIO(h.path, "Handle not opened for writing");
@@ -634,18 +681,19 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object fsync(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         if (h.closed.get()) {
             return errClosedHandle(h.path);
         }
         if (h.writeBuf != null) {
             String parent = parentOf(h.path);
-            if (!isDir(parent)) {
+            if (!isDir(d, parent)) {
                 return errNotFound(parent);
             }
-            boolean existedBefore = isFile(h.path);
-            files().put(h.path, new Entry(h.writeBuf.toByteArray()));
-            directories().get(parent).add(basenameOf(h.path));
-            notifyWatchers(h.path, existedBefore ? "Modified" : "Created");
+            boolean existedBefore = isFile(d, h.path);
+            d.files.put(h.path, new Entry(h.writeBuf.toByteArray()));
+            d.directories.get(parent).add(basenameOf(h.path));
+            notifyWatchers(d, h.path, existedBefore ? "Modified" : "Created");
         }
         return ok(MezzeRecord.empty());
     }
@@ -658,9 +706,10 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     public static Object fsyncDir(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
-        if (!isDir(path)) {
-            return isFile(path) ? errNotADirectory(path) : errNotFound(path);
+        if (!isDir(d, path)) {
+            return isFile(d, path) ? errNotADirectory(path) : errNotFound(path);
         }
         return ok(MezzeRecord.empty());
     }
@@ -694,37 +743,39 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     private static Entry publishSequential(MemFileHandle h) {
-        if (h.writeBuf == null) return files().get(h.path);
+        State d = h.disk;
+        if (h.writeBuf == null) return d.files.get(h.path);
         String parent = parentOf(h.path);
-        if (!isDir(parent)) return null;
+        if (!isDir(d, parent)) return null;
         byte[] pending = h.writeBuf.toByteArray();
-        Entry cur = files().get(h.path);
+        Entry cur = d.files.get(h.path);
         if (cur == null) {
             cur = new Entry(pending);
-            files().put(h.path, cur);
-            directories().get(parent).add(basenameOf(h.path));
-            notifyWatchers(h.path, "Created");
+            d.files.put(h.path, cur);
+            d.directories.get(parent).add(basenameOf(h.path));
+            notifyWatchers(d, h.path, "Created");
         } else {
             cur.bytes = pending;
-            notifyWatchers(h.path, "Modified");
+            notifyWatchers(d, h.path, "Modified");
         }
         return cur;
     }
 
     private static Entry publishAndGet(MemFileHandle h) {
+        State d = h.disk;
         if (h.writeBuf != null) {
             String parent = parentOf(h.path);
-            if (isDir(parent)) {
-                Entry cur = files().get(h.path);
+            if (isDir(d, parent)) {
+                Entry cur = d.files.get(h.path);
                 byte[] pending = h.writeBuf.toByteArray();
                 if (cur == null) {
                     cur = new Entry(pending);
-                    files().put(h.path, cur);
-                    directories().get(parent).add(basenameOf(h.path));
-                    notifyWatchers(h.path, "Created");
+                    d.files.put(h.path, cur);
+                    d.directories.get(parent).add(basenameOf(h.path));
+                    notifyWatchers(d, h.path, "Created");
                 } else if (pending.length > 0) {
                     cur.bytes = pending;
-                    notifyWatchers(h.path, "Modified");
+                    notifyWatchers(d, h.path, "Modified");
                 }
                 // Hand authority to the Entry: a positional op has touched
                 // it, so `close` must NOT republish the sequential buffer
@@ -735,18 +786,19 @@ public final class MemoryFilesystemNatives {
                 return cur;
             }
         }
-        return files().get(h.path);
+        return d.files.get(h.path);
     }
 
     @TruffleBoundary
     public static Object readAt(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long offset = getLong(args, "offset");
         long maxBytes = getLong(args, "max_bytes");
         if (h.closed.get()) return errClosedHandle(h.path);
         if (!"Read".equals(h.mode)) return errIO(h.path, "handle not opened for reading");
         if (offset < 0) return errIO(h.path, "negative offset: " + offset);
-        Entry e = files().get(h.path);
+        Entry e = d.files.get(h.path);
         if (e == null) return errNotFound(h.path);
         byte[] src = e.bytes;
         if (offset >= src.length) return ok(new MezzeBytes(new byte[0]));
@@ -759,6 +811,7 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object writeAt(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long offset = getLong(args, "offset");
         MezzeBytes bytes = getBytes(args, "bytes");
         if (h.closed.get()) return errClosedHandle(h.path);
@@ -778,7 +831,7 @@ public final class MemoryFilesystemNatives {
         }
         System.arraycopy(data, 0, cur, (int) offset, data.length);
         e.bytes = cur;
-        notifyWatchers(h.path, "Modified");
+        notifyWatchers(d, h.path, "Modified");
         return ok(MezzeRecord.empty());
     }
 
@@ -786,6 +839,7 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object seek(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long offset = getLong(args, "offset");
         if (h.closed.get()) return errClosedHandle(h.path);
         if (offset < 0) return errIO(h.path, "negative offset: " + offset);
@@ -798,6 +852,7 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object truncate(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         long size = getLong(args, "size");
         if (h.closed.get()) return errClosedHandle(h.path);
         if ("Read".equals(h.mode)) return errIO(h.path, "handle not opened for writing");
@@ -809,7 +864,7 @@ public final class MemoryFilesystemNatives {
             byte[] cut = new byte[(int) size];
             System.arraycopy(cur, 0, cut, 0, (int) size);
             e.bytes = cut;
-            notifyWatchers(h.path, "Modified");
+            notifyWatchers(d, h.path, "Modified");
         }
         return ok(MezzeRecord.empty());
     }
@@ -839,10 +894,11 @@ public final class MemoryFilesystemNatives {
         }
     }
 
-    /** Opaque watch handle. Carries only the id; the state lives per context. */
+    /** Opaque watch handle: the id, and the disk whose state holds the watch. */
     public static final class MemWatchHandle {
         final long id;
-        MemWatchHandle(long id) { this.id = id; }
+        final State disk;
+        MemWatchHandle(State disk, long id) { this.disk = disk; this.id = id; }
     }
 
     /**
@@ -853,8 +909,8 @@ public final class MemoryFilesystemNatives {
      * A non-recursive watch sees its DIRECT children only, which is what
      * inotify without IN_ONLYDIR recursion gives you.
      */
-    private static void notifyWatchers(String path, String kind) {
-        ConcurrentHashMap<Long, Watch> ws = watches();
+    private static void notifyWatchers(State d, String path, String kind) {
+        ConcurrentHashMap<Long, Watch> ws = d.watches;
         if (ws.isEmpty()) return;  // the overwhelmingly common case
         for (Watch w : ws.values()) {
             boolean under = w.recursive
@@ -871,14 +927,15 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object watch(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         boolean recursive = getBool(args, "recursive");
-        if (!isDir(path)) {
-            return isFile(path) ? errNotADirectory(path) : errNotFound(path);
+        if (!isDir(d, path)) {
+            return isFile(d, path) ? errNotADirectory(path) : errNotFound(path);
         }
-        long id = state().nextWatchId.getAndIncrement();
-        watches().put(id, new Watch(path, recursive));
-        return ok(new MemWatchHandle(id));
+        long id = d.nextWatchId.getAndIncrement();
+        d.watches.put(id, new Watch(path, recursive));
+        return ok(new MemWatchHandle(d, id));
     }
 
     /**
@@ -890,7 +947,8 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object poll(MezzeRecord args) {
         MemWatchHandle h = getMemWatchHandle(args, "handle");
-        Watch w = watches().get(h.id);
+        State d = h.disk;
+        Watch w = d.watches.get(h.id);
         if (w == null) return errIO("<watch>", "watch handle is not registered");
         java.util.List<Object> out = new java.util.ArrayList<>();
         if (w.overflowed) {
@@ -909,7 +967,8 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object unwatch(MezzeRecord args) {
         MemWatchHandle h = getMemWatchHandle(args, "handle");
-        watches().remove(h.id);
+        State d = h.disk;
+        d.watches.remove(h.id);
         return ok(MezzeRecord.empty());
     }
 
@@ -934,46 +993,49 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object createSymlink(MezzeRecord args) {
+        State d = state();
         String link = getString(args, "link");
         String target = getString(args, "target");
-        if (isFile(link) || isDir(link)) return errAlreadyExists(link);
+        if (isFile(d, link) || isDir(d, link)) return errAlreadyExists(link);
         String parent = parentOf(link);
-        if (!isDir(parent)) return errNotFound(parent);
+        if (!isDir(d, parent)) return errNotFound(parent);
         // The target is NOT required to exist: a dangling symlink is legal,
         // and staging one is how a blue/green swap works.
         Entry e = new Entry(new byte[0]);
         e.symlinkTarget = target;
-        files().put(link, e);
-        directories().get(parent).add(basenameOf(link));
-        notifyWatchers(link, "Created");
+        d.files.put(link, e);
+        d.directories.get(parent).add(basenameOf(link));
+        notifyWatchers(d, link, "Created");
         return ok(MezzeRecord.empty());
     }
 
     @TruffleBoundary
     public static Object createHardlink(MezzeRecord args) {
+        State d = state();
         String link = getString(args, "link");
         String target = getString(args, "target");
-        if (isFile(link) || isDir(link)) return errAlreadyExists(link);
-        Entry src = files().get(target);
+        if (isFile(d, link) || isDir(d, link)) return errAlreadyExists(link);
+        Entry src = d.files.get(target);
         // Unlike a symlink, a hard link needs a real target: there is no
         // inode to give a second name to otherwise.
         if (src == null) return errNotFound(target);
         if (src.symlinkTarget != null) return errNotSupported(target, "create_hardlink to a symlink");
         String parent = parentOf(link);
-        if (!isDir(parent)) return errNotFound(parent);
+        if (!isDir(d, parent)) return errNotFound(parent);
         // The SAME Entry under both names — that is what a hard link is, and
         // it means a later write through one name is visible through the
         // other, as on a real filesystem.
-        files().put(link, src);
-        directories().get(parent).add(basenameOf(link));
-        notifyWatchers(link, "Created");
+        d.files.put(link, src);
+        d.directories.get(parent).add(basenameOf(link));
+        notifyWatchers(d, link, "Created");
         return ok(MezzeRecord.empty());
     }
 
     @TruffleBoundary
     public static Object readSymlink(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) return errNotFound(path);
         if (e.symlinkTarget == null) return errIO(path, "not a symbolic link");
         return ok(e.symlinkTarget);
@@ -981,12 +1043,13 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object isSymlink(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) {
             // A directory is not a symlink; a missing path is an error, which
             // is what distinguishes "no" from "not there".
-            return isDir(path) ? ok(false) : errNotFound(path);
+            return isDir(d, path) ? ok(false) : errNotFound(path);
         }
         return ok(e.symlinkTarget != null);
     }
@@ -995,9 +1058,10 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object getMode(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
-        Entry e = files().get(path);
-        if (e == null) return isDir(path) ? ok(defaultDirMode()) : errNotFound(path);
+        Entry e = d.files.get(path);
+        if (e == null) return isDir(d, path) ? ok(defaultDirMode()) : errNotFound(path);
         Object[] vals = new Object[9];
         boolean[] m = e.mode;
         for (int i = 0; i < 9; i++) vals[i] = m[i];
@@ -1006,9 +1070,10 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object setMode(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         MezzeRecord mode = getRecord(args, "mode");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) return errNotFound(path);
         boolean[] m = new boolean[9];
         for (int i = 0; i < 9; i++) m[i] = getBool(mode, MODE_FIELDS[i]);
@@ -1018,8 +1083,9 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object getOwner(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) return errNotFound(path);
         return ok(MezzeRecord.fromFields(OWNER_FIELDS,
             new Object[]{e.ownerUser, e.ownerGroup}));
@@ -1027,9 +1093,10 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object setOwner(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         MezzeRecord owner = getRecord(args, "owner");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) return errNotFound(path);
         e.ownerUser = getString(owner, "user");
         e.ownerGroup = getString(owner, "group");
@@ -1038,9 +1105,10 @@ public final class MemoryFilesystemNatives {
 
     @TruffleBoundary
     public static Object setModified(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         long millis = getLong(args, "millis");
-        Entry e = files().get(path);
+        Entry e = d.files.get(path);
         if (e == null) return errNotFound(path);
         e.modifiedMs = millis;
         return ok(MezzeRecord.empty());
@@ -1054,18 +1122,19 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     public static Object realPath(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         boolean follow = getBool(args, "follow_symlinks");
         String cur = path;
         if (follow) {
             for (int hops = 0; hops < 40; hops++) {
-                Entry e = files().get(cur);
+                Entry e = d.files.get(cur);
                 if (e == null || e.symlinkTarget == null) break;
                 cur = e.symlinkTarget;
                 if (hops == 39) return errIO(path, "too many symbolic links");
             }
         }
-        if (!isFile(cur) && !isDir(cur)) return errNotFound(cur);
+        if (!isFile(d, cur) && !isDir(d, cur)) return errNotFound(cur);
         return ok(cur);
     }
 
@@ -1090,8 +1159,10 @@ public final class MemoryFilesystemNatives {
         final String path;
         final boolean shared;
         final AtomicBoolean released = new AtomicBoolean(false);
+        final State disk;
 
-        MemLockHandle(String path, boolean shared) {
+        MemLockHandle(State disk, String path, boolean shared) {
+            this.disk = disk;
             this.path = path;
             this.shared = shared;
         }
@@ -1110,10 +1181,11 @@ public final class MemoryFilesystemNatives {
      */
     @TruffleBoundary
     public static Object lock(MezzeRecord args) {
+        State d = state();
         String path = getString(args, "path");
         boolean shared = variantIs(args, "kind", "Shared");
         boolean blocking = getBool(args, "blocking");
-        LockState st = locks().computeIfAbsent(path, p -> new LockState());
+        LockState st = d.locks.computeIfAbsent(path, p -> new LockState());
         synchronized (st) {
             boolean free = shared ? !st.exclusive : (!st.exclusive && st.shared == 0);
             if (!free) {
@@ -1126,17 +1198,18 @@ public final class MemoryFilesystemNatives {
             }
             if (shared) st.shared++; else st.exclusive = true;
         }
-        return ok(new MemLockHandle(path, shared));
+        return ok(new MemLockHandle(d, path, shared));
     }
 
     /** `FileLock.unlock` — idempotent; decrements a shared hold. */
     @TruffleBoundary
     public static Object unlock(MezzeRecord args) {
         MemLockHandle h = getMemLockHandle(args, "handle");
+        State d = h.disk;
         if (!h.released.compareAndSet(false, true)) {
             return ok(MezzeRecord.empty());
         }
-        LockState st = locks().get(h.path);
+        LockState st = d.locks.get(h.path);
         if (st != null) {
             synchronized (st) {
                 if (h.shared) {
@@ -1152,15 +1225,16 @@ public final class MemoryFilesystemNatives {
     @TruffleBoundary
     public static Object close(MezzeRecord args) {
         MemFileHandle h = getMemHandle(args, "handle");
+        State d = h.disk;
         if (!h.closed.compareAndSet(false, true)) {
             return ok(MezzeRecord.empty());  // idempotent
         }
         if (h.writeBuf != null) {
             byte[] finalBytes = h.writeBuf.toByteArray();
             String parent = parentOf(h.path);
-            if (isDir(parent)) {
-                files().put(h.path, new Entry(finalBytes));
-                directories().get(parent).add(basenameOf(h.path));
+            if (isDir(d, parent)) {
+                d.files.put(h.path, new Entry(finalBytes));
+                d.directories.get(parent).add(basenameOf(h.path));
             }
         }
         return ok(MezzeRecord.empty());

@@ -33,9 +33,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem read_at reads from an offset`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "0123456789" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Read } is
                 Err { ... } -> "open-failed"
@@ -56,9 +56,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem read_at leaves the sequential position alone`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "0123456789" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Read } is
                 Err { ... } -> "open-failed"
@@ -77,9 +77,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem read_at past the end returns empty`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "abc" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Read } is
                 Err { ... } -> 0 - 1
@@ -93,9 +93,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem write_at patches in place`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "aaaa" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Write } is
                 Err { ... } -> "open-failed"
@@ -119,9 +119,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem write_at past the end extends with a zero-filled gap`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "ab" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Write } is
                 Err { ... } -> 0 - 1
@@ -138,9 +138,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem truncate cuts the file`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "0123456789" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Append } is
                 Err { ... } -> 0 - 1
@@ -158,9 +158,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem truncate does not grow a short file`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "abc" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Append } is
                 Err { ... } -> 0 - 1
@@ -177,9 +177,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem seek moves the sequential position`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "0123456789" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Read } is
                 Err { ... } -> "open-failed"
@@ -197,9 +197,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem a negative offset is rejected`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "abc" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Read } is
                 Err { ... } -> "open-failed"
@@ -214,9 +214,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem read_at on a write handle is refused`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, OpenMode, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               FileSystem.write_bytes { path = "/f", bytes = bytes::from_str { s = "abc" }, mode = CreateOrTruncate }
               match FileStreaming.open { path = "/f", mode = Write } is
                 Err { ... } -> "open-failed"
@@ -374,9 +374,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem WriteSync is visible before close`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in
               match FileStreaming.open { path = "/wal", mode = WriteSync } is
                 Err { ... } -> "open-failed"
                 Ok { val = h } -> do
@@ -415,10 +415,10 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem a plain Write is not visible before close`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
             use std::collections::bytes
             use std::str
-            perform MemoryFileSystem in perform MemoryFileStreaming in
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in
               match FileStreaming.open { path = "/buffered", mode = Write } is
                 Err { ... } -> 0 - 1
                 Ok { val = h } -> do
@@ -434,9 +434,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem successive WriteSync writes accumulate`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, read_text, OpenMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in
               match FileStreaming.open { path = "/wal", mode = WriteSync } is
                 Err { ... } -> "open-failed"
                 Ok { val = h } -> do
@@ -476,9 +476,9 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem WriteSync truncates on open`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, write_text, read_text, OpenMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, write_text, read_text, OpenMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform MemoryFileStreaming in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
               write_text { path = "/f", text = "old-and-long" }
               match FileStreaming.open { path = "/f", mode = WriteSync } is
                 Err { ... } -> "open-failed"
@@ -516,8 +516,8 @@ class FileStreamingEffectTest {
     @Test
     fun `MemoryFileSystem WriteSync refuses a read`() {
         val code = """
-            use std::effects::filesystem::{ FileStreaming, MemoryFileStreaming, OpenMode }
-            perform MemoryFileStreaming in
+            use std::effects::filesystem::{ MemoryDisk, FileStreaming, MemoryFileStreaming, OpenMode }
+            perform MemoryDisk in perform MemoryFileStreaming in
               match FileStreaming.open { path = "/f", mode = WriteSync } is
                 Err { ... } -> "open-failed"
                 Ok { val = h } -> match FileStreaming.read_chunk { handle = h, max_bytes = 4 } is

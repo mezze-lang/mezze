@@ -29,7 +29,7 @@ class HttpStreamedResponseTest {
 
     private val head = """
         use std::effects::http::{ Request, Response, Method, request, format_error, body_str, response_stream, HttpClient, SimpleHttpClient, HttpServer, HelidonHttpServerWith, ServerConfig, route, otherwise, Matched }
-        use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
+        use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
         use std::collections::{ bytes, iter, map, seq }
         use std::int
 
@@ -215,7 +215,7 @@ class HttpStreamedResponseTest {
             """
             $head
             $fetch
-            use std::effects::filesystem::{ FileStreaming, MemoryFileStreaming }
+            use std::effects::filesystem::{ MemoryDisk, FileStreaming, MemoryFileStreaming }
             use std::effects::http::{ response_file }
             let app = otherwise {
               routes = route { method = Get, path = "/file",
@@ -225,7 +225,7 @@ class HttpStreamedResponseTest {
               fallback = not_found,
             }
             let go: {} -> Str <*> = {} ->
-              perform MemoryFileSystem in
+              perform MemoryDisk in perform MemoryFileSystem in
                 perform MemoryFileStreaming in
                   perform HelidonHttpServerWith { config = listen_on_any_port } in
                     perform SimpleHttpClient in do

@@ -30,7 +30,7 @@ class IterSourcesTest {
     private fun eval(src: String): Any = MezzeTestHelper.run(src)
 
     private val head = """
-        use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, with_lines, lines, write_text }
+        use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, with_lines, lines, write_text }
         use std::collections::seq
         use std::int
 
@@ -47,7 +47,7 @@ class IterSourcesTest {
             Err { ... } -> "failed"
     """.trimIndent()
 
-    private val scopes = "perform MemoryFileSystem in perform MemoryFileStreaming in do"
+    private val scopes = "perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do"
 
     /** `head`, optional extra imports, the scopes, then `body` indented under the `do`. */
     private fun prog(body: String, extra: String = ""): String =
@@ -195,7 +195,7 @@ class IterSourcesTest {
     // ==================== watch ====================
 
     private val watchHead = """
-        use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, watch, write_text }
+        use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, watch, write_text }
         use std::collections::seq
     """.trimIndent()
 
@@ -204,7 +204,7 @@ class IterSourcesTest {
     fun `watch flattens a poll batch into events`() {
         val code = """
             $watchHead
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> 0 - 1
@@ -222,7 +222,7 @@ class IterSourcesTest {
     fun `watch answers init on a quiet watch`() {
         val code = """
             $watchHead
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> 0 - 1
@@ -236,7 +236,7 @@ class IterSourcesTest {
     fun `watch preserves the event payload`() {
         val code = """
             $watchHead
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> "watch-failed"

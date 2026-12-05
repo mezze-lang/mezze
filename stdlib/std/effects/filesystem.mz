@@ -47,8 +47,8 @@ pub type FsError = |
 ## A backend that cannot do CreateNew atomically returns FsNotSupported for that mode only.
 pub type WriteMode = | CreateOrTruncate, CreateNew, CreateOrAppend |
 
-# Backed by a native FileChannel (LocalFileSystem) or in-memory byte
-# buffer (MemoryFileSystem).
+# Backed by a native FileChannel (LocalFileSystem) or an in-memory byte
+# buffer on a MemoryDisk (MemoryFileStreaming).
 ## Opaque handle for streaming I/O; prefer the with_read / with_write scope helpers.
 pub newtype FileHandle = __NativeFileHandle
 
@@ -94,17 +94,19 @@ impl FileSystem for LocalFileSystem where {
 }
 
 # No `clear` op: it would have to live on FileSystem, and LocalFileSystem would then wipe a real disk.
-## In-memory filesystem for tests, held per context: each program starts empty.
+## In-memory filesystem for tests, on the enclosing `perform MemoryDisk`'s disk.
 impl FileSystem for MemoryFileSystem where {
-  read_bytes = { path } -> __native_memfs_read_bytes { path = path },
-  write_bytes = { path, bytes, mode } -> __native_memfs_write_bytes { path = path, bytes = bytes, mode = mode },
-  stat = { path, follow_symlinks } -> __native_memfs_stat { path = path, follow_symlinks = follow_symlinks },
-  list = { path } -> __native_memfs_list { path = path },
-  list_with_stat = { path } -> __native_memfs_list_with_stat { path = path },
-  delete = { path } -> __native_memfs_delete { path = path },
-  create_directory = { path } -> __native_memfs_create_directory { path = path },
-  copy_file = { src, dest, replace_existing, preserve_attrs, follow_symlinks } -> __native_memfs_copy_file { src = src, dest = dest, replace_existing = replace_existing, preserve_attrs = preserve_attrs, follow_symlinks = follow_symlinks },
-  move_file = { src, dest, replace_existing, require_atomic } -> __native_memfs_move_file { src = src, dest = dest, replace_existing = replace_existing, require_atomic = require_atomic },
+  read_bytes = { path } -> MemoryDisk.read_bytes { path = path },
+  write_bytes = { path, bytes, mode } -> MemoryDisk.write_bytes { path = path, bytes = bytes, mode = mode },
+  stat = { path, follow_symlinks } -> MemoryDisk.stat { path = path, follow_symlinks = follow_symlinks },
+  list = { path } -> match MemoryDisk.list_with_stat { path = path } is
+    Ok { val = entries } -> Ok { val = seq::map { xs = entries, f = { x } -> x.name } }
+    Err { error } -> Err { error = error },
+  list_with_stat = { path } -> MemoryDisk.list_with_stat { path = path },
+  delete = { path } -> MemoryDisk.delete { path = path },
+  create_directory = { path } -> MemoryDisk.create_directory { path = path },
+  copy_file = { src, dest, replace_existing, preserve_attrs, follow_symlinks } -> MemoryDisk.copy_file { src = src, dest = dest, replace_existing = replace_existing, preserve_attrs = preserve_attrs, follow_symlinks = follow_symlinks },
+  move_file = { src, dest, replace_existing, require_atomic } -> MemoryDisk.move_file { src = src, dest = dest, replace_existing = replace_existing, require_atomic = require_atomic },
 }
 
 # Split from FileSystem so an object store (no seek, no partial write) need not stub half its ops.
@@ -144,20 +146,20 @@ impl FileStreaming for LocalFileStreaming where {
 }
 
 impl FileStreaming for MemoryFileStreaming where {
-  open = { path, mode } -> __native_memfs_open { path = path, mode = mode },
+  open = { path, mode } -> MemoryDisk.open { path = path, mode = mode },
   read_chunk = { handle, max_bytes } ->
-    __native_memfs_read_chunk { handle = handle, max_bytes = max_bytes },
-  write_chunk = { handle, bytes } -> __native_memfs_write_chunk { handle = handle, bytes = bytes },
+    MemoryDisk.read_chunk { handle = handle, max_bytes = max_bytes },
+  write_chunk = { handle, bytes } -> MemoryDisk.write_chunk { handle = handle, bytes = bytes },
   read_at = { handle, offset, max_bytes } ->
-    __native_memfs_read_at { handle = handle, offset = offset, max_bytes = max_bytes },
+    MemoryDisk.read_at { handle = handle, offset = offset, max_bytes = max_bytes },
   write_at = { handle, offset, bytes } ->
-    __native_memfs_write_at { handle = handle, offset = offset, bytes = bytes },
-  seek = { handle, offset } -> __native_memfs_seek { handle = handle, offset = offset },
-  truncate = { handle, size } -> __native_memfs_truncate { handle = handle, size = size },
-  close = { handle } -> __native_memfs_close { handle = handle },
+    MemoryDisk.write_at { handle = handle, offset = offset, bytes = bytes },
+  seek = { handle, offset } -> MemoryDisk.seek { handle = handle, offset = offset },
+  truncate = { handle, size } -> MemoryDisk.truncate { handle = handle, size = size },
+  close = { handle } -> MemoryDisk.close { handle = handle },
 }
 
-# Backends: LocalFileSystem (FileChannel.force), MemoryFileSystem (publishes
+# Backends: LocalFileDurability (FileChannel.force), MemoryFileDurability (publishes
 # its write buffer — see the native, it is deliberately not a no-op).
 ## fsync as its own effect, so a function needing real durability says so in its row.
 ## `close` only flushes to the OS; this guarantees the device has the bytes.
@@ -177,8 +179,8 @@ impl FileDurability for LocalFileDurability where {
 }
 
 impl FileDurability for MemoryFileDurability where {
-  fsync = { handle } -> __native_memfs_fsync { handle = handle },
-  fsync_dir = { path } -> __native_memfs_fsync_dir { path = path },
+  fsync = { handle } -> MemoryDisk.fsync { handle = handle },
+  fsync_dir = { path } -> MemoryDisk.fsync_dir { path = path },
 }
 
 ## Whether a lock is shared or exclusive. Shared locks stack; exclusive excludes everything.
@@ -206,8 +208,8 @@ impl FileLock for LocalFileLock where {
 ## In-memory locks with real contention; `blocking = True` on a held lock fails instead of deadlocking.
 impl FileLock for MemoryFileLock where {
   lock = { path, kind, blocking } ->
-    __native_memfs_lock { path = path, kind = kind, blocking = blocking },
-  unlock = { handle } -> __native_memfs_unlock { handle = handle },
+    MemoryDisk.lock { path = path, kind = kind, blocking = blocking },
+  unlock = { handle } -> MemoryDisk.unlock { handle = handle },
 }
 
 ## Create and inspect symbolic and hard links. POSIX-only.
@@ -234,11 +236,11 @@ impl FileSymlinks for LocalFileSymlinks where {
 
 impl FileSymlinks for MemoryFileSymlinks where {
   create_symlink = { link, target } ->
-    __native_memfs_create_symlink { link = link, target = target },
+    MemoryDisk.create_symlink { link = link, target = target },
   create_hardlink = { link, target } ->
-    __native_memfs_create_hardlink { link = link, target = target },
-  read_symlink = { path } -> __native_memfs_read_symlink { path = path },
-  is_symlink = { path } -> __native_memfs_is_symlink { path = path },
+    MemoryDisk.create_hardlink { link = link, target = target },
+  read_symlink = { path } -> MemoryDisk.read_symlink { path = path },
+  is_symlink = { path } -> MemoryDisk.is_symlink { path = path },
 }
 
 ## The nine POSIX permission bits as named Bools rather than an octal Int.
@@ -277,14 +279,14 @@ impl FilePermissions for LocalFilePermissions where {
 
 ## In-memory permissions: records mode, owner and mtime for assertions but enforces nothing.
 impl FilePermissions for MemoryFilePermissions where {
-  get_mode = { path } -> __native_memfs_get_mode { path = path },
-  set_mode = { path, mode } -> __native_memfs_set_mode { path = path, mode = mode },
-  get_owner = { path } -> __native_memfs_get_owner { path = path },
-  set_owner = { path, owner } -> __native_memfs_set_owner { path = path, owner = owner },
+  get_mode = { path } -> MemoryDisk.get_mode { path = path },
+  set_mode = { path, mode } -> MemoryDisk.set_mode { path = path, mode = mode },
+  get_owner = { path } -> MemoryDisk.get_owner { path = path },
+  set_owner = { path, owner } -> MemoryDisk.set_owner { path = path, owner = owner },
   set_modified = { path, millis } ->
-    __native_memfs_set_modified { path = path, millis = millis },
+    MemoryDisk.set_modified { path = path, millis = millis },
   real_path = { path, follow_symlinks } ->
-    __native_memfs_real_path { path = path, follow_symlinks = follow_symlinks },
+    MemoryDisk.real_path { path = path, follow_symlinks = follow_symlinks },
 }
 
 ## A change reported by a watch. `Overflow` means events were dropped: rescan the tree.
@@ -320,9 +322,95 @@ impl FileWatch for LocalFileWatch where {
 ## In-memory watches, synthesised from this backend's own writes. `timeout_ms` is ignored.
 impl FileWatch for MemoryFileWatch where {
   watch = { path, recursive } ->
-    __native_memfs_watch { path = path, recursive = recursive },
+    MemoryDisk.watch { path = path, recursive = recursive },
   poll = { handle, timeout_ms } ->
-    __native_memfs_poll { handle = handle, timeout_ms = timeout_ms },
+    MemoryDisk.poll { handle = handle, timeout_ms = timeout_ms },
+  unwatch = { handle } -> MemoryDisk.unwatch { handle = handle },
+}
+
+# ── The in-memory disk ──
+# The disk is not a value: it lives in the runtime per scope, so it cannot outlive it (as `SqliteDb`'s
+# connection). The `Memory*` performers perform these ops, so using one outside a disk is a type error.
+## The in-memory disk the seven `Memory*` file performers share: `perform MemoryDisk in …`.
+## Each block is a fresh, empty disk, cleared when it ends; a nested block is a separate disk.
+## Tasks and threads started inside the block use its disk.
+effect MemoryDisk where {
+  read_bytes: { path: Str } -> Result Bytes FsError <MemoryDisk>,
+  write_bytes: { path: Str, bytes: Bytes, mode: WriteMode } -> Result {} FsError <MemoryDisk>,
+  stat: { path: Str, follow_symlinks: Bool } -> Result FileStat FsError <MemoryDisk>,
+  list_with_stat: { path: Str } -> Result [DirEntry] FsError <MemoryDisk>,
+  delete: { path: Str } -> Result {} FsError <MemoryDisk>,
+  create_directory: { path: Str } -> Result {} FsError <MemoryDisk>,
+  copy_file: { src: Str, dest: Str, replace_existing: Bool, preserve_attrs: Bool, follow_symlinks: Bool } -> Result {} FsError <MemoryDisk>,
+  move_file: { src: Str, dest: Str, replace_existing: Bool, require_atomic: Bool } -> Result {} FsError <MemoryDisk>,
+  open: { path: Str, mode: OpenMode } -> Result FileHandle FsError <MemoryDisk>,
+  read_chunk: { handle: FileHandle, max_bytes: Int } -> Result Bytes FsError <MemoryDisk>,
+  write_chunk: { handle: FileHandle, bytes: Bytes } -> Result {} FsError <MemoryDisk>,
+  read_at: { handle: FileHandle, offset: Int, max_bytes: Int } -> Result Bytes FsError <MemoryDisk>,
+  write_at: { handle: FileHandle, offset: Int, bytes: Bytes } -> Result {} FsError <MemoryDisk>,
+  seek: { handle: FileHandle, offset: Int } -> Result {} FsError <MemoryDisk>,
+  truncate: { handle: FileHandle, size: Int } -> Result {} FsError <MemoryDisk>,
+  close: { handle: FileHandle } -> Result {} FsError <MemoryDisk>,
+  ## Publishes the handle's buffered writes; there is no device to force.
+  fsync: { handle: FileHandle } -> Result {} FsError <MemoryDisk>,
+  fsync_dir: { path: Str } -> Result {} FsError <MemoryDisk>,
+  lock: { path: Str, kind: LockKind, blocking: Bool } -> Result LockHandle FsError <MemoryDisk>,
+  unlock: { handle: LockHandle } -> Result {} FsError <MemoryDisk>,
+  create_symlink: { link: Str, target: Str } -> Result {} FsError <MemoryDisk>,
+  create_hardlink: { link: Str, target: Str } -> Result {} FsError <MemoryDisk>,
+  read_symlink: { path: Str } -> Result Str FsError <MemoryDisk>,
+  is_symlink: { path: Str } -> Result Bool FsError <MemoryDisk>,
+  get_mode: { path: Str } -> Result FileMode FsError <MemoryDisk>,
+  set_mode: { path: Str, mode: FileMode } -> Result {} FsError <MemoryDisk>,
+  get_owner: { path: Str } -> Result FileOwner FsError <MemoryDisk>,
+  set_owner: { path: Str, owner: FileOwner } -> Result {} FsError <MemoryDisk>,
+  set_modified: { path: Str, millis: Int } -> Result {} FsError <MemoryDisk>,
+  real_path: { path: Str, follow_symlinks: Bool } -> Result Str FsError <MemoryDisk>,
+  watch: { path: Str, recursive: Bool } -> Result WatchHandle FsError <MemoryDisk>,
+  poll: { handle: WatchHandle, timeout_ms: Int } -> Result [WatchEvent] FsError <MemoryDisk>,
+  unwatch: { handle: WatchHandle } -> Result {} FsError <MemoryDisk>,
+}
+
+# The disk's natives, typed as the host answers them.
+let memory_disk_open: {} -> {} = {} -> __native_memfs_disk_open {}
+let memory_disk_close: {} -> {} = {} -> __native_memfs_disk_close {}
+
+## A fresh, empty in-memory disk for the block; its files are dropped when the block ends.
+impl MemoryDisk for MemoryDisk where {
+  initialize_scope = {} -> memory_disk_open {},
+  finalize_scope = {} -> memory_disk_close {},
+  read_bytes = { path } -> __native_memfs_read_bytes { path = path },
+  write_bytes = { path, bytes, mode } -> __native_memfs_write_bytes { path = path, bytes = bytes, mode = mode },
+  stat = { path, follow_symlinks } -> __native_memfs_stat { path = path, follow_symlinks = follow_symlinks },
+  list_with_stat = { path } -> __native_memfs_list_with_stat { path = path },
+  delete = { path } -> __native_memfs_delete { path = path },
+  create_directory = { path } -> __native_memfs_create_directory { path = path },
+  copy_file = { src, dest, replace_existing, preserve_attrs, follow_symlinks } -> __native_memfs_copy_file { src = src, dest = dest, replace_existing = replace_existing, preserve_attrs = preserve_attrs, follow_symlinks = follow_symlinks },
+  move_file = { src, dest, replace_existing, require_atomic } -> __native_memfs_move_file { src = src, dest = dest, replace_existing = replace_existing, require_atomic = require_atomic },
+  open = { path, mode } -> __native_memfs_open { path = path, mode = mode },
+  read_chunk = { handle, max_bytes } -> __native_memfs_read_chunk { handle = handle, max_bytes = max_bytes },
+  write_chunk = { handle, bytes } -> __native_memfs_write_chunk { handle = handle, bytes = bytes },
+  read_at = { handle, offset, max_bytes } -> __native_memfs_read_at { handle = handle, offset = offset, max_bytes = max_bytes },
+  write_at = { handle, offset, bytes } -> __native_memfs_write_at { handle = handle, offset = offset, bytes = bytes },
+  seek = { handle, offset } -> __native_memfs_seek { handle = handle, offset = offset },
+  truncate = { handle, size } -> __native_memfs_truncate { handle = handle, size = size },
+  close = { handle } -> __native_memfs_close { handle = handle },
+  fsync = { handle } -> __native_memfs_fsync { handle = handle },
+  fsync_dir = { path } -> __native_memfs_fsync_dir { path = path },
+  lock = { path, kind, blocking } -> __native_memfs_lock { path = path, kind = kind, blocking = blocking },
+  unlock = { handle } -> __native_memfs_unlock { handle = handle },
+  create_symlink = { link, target } -> __native_memfs_create_symlink { link = link, target = target },
+  create_hardlink = { link, target } -> __native_memfs_create_hardlink { link = link, target = target },
+  read_symlink = { path } -> __native_memfs_read_symlink { path = path },
+  is_symlink = { path } -> __native_memfs_is_symlink { path = path },
+  get_mode = { path } -> __native_memfs_get_mode { path = path },
+  set_mode = { path, mode } -> __native_memfs_set_mode { path = path, mode = mode },
+  get_owner = { path } -> __native_memfs_get_owner { path = path },
+  set_owner = { path, owner } -> __native_memfs_set_owner { path = path, owner = owner },
+  set_modified = { path, millis } -> __native_memfs_set_modified { path = path, millis = millis },
+  real_path = { path, follow_symlinks } -> __native_memfs_real_path { path = path, follow_symlinks = follow_symlinks },
+  watch = { path, recursive } -> __native_memfs_watch { path = path, recursive = recursive },
+  poll = { handle, timeout_ms } -> __native_memfs_poll { handle = handle, timeout_ms = timeout_ms },
   unwatch = { handle } -> __native_memfs_unwatch { handle = handle },
 }
 
