@@ -384,7 +384,7 @@ private fun compileModule(
     // is read back (see LoweredUnits for what the key covers).
     val store = com.mezze.language.typechecker.ModuleResolver.cacheStore?.value
     compiler.units = if (store == null) null else PhaseTiming.phase(null, "units-keys") {
-        val keys = com.mezze.language.typechecker.compiler.LoweredUnits.keys(
+        val keys = PhaseTiming.phase(null, "units-keyall") { com.mezze.language.typechecker.compiler.LoweredUnits.keys(
             com.mezze.language.typechecker.compiler.LoweredUnits.Program(
                 imported = importedModules,
                 moduleOf = run {
@@ -409,8 +409,8 @@ private fun compileModule(
                 siteTables = listOf(monoResult.bySiteLoc, monoResult.stripBySiteLoc, decodeOpBySite, resolvedCallSiteArrows),
                 depDeclHashes = PrecompiledDeps.declHashes,
             ),
-        ) { h, n -> Hash.computeOpHash(h, n) }
-        com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys)
+        ) { h, n -> Hash.computeOpHash(h, n) } }
+        PhaseTiming.phase(null, "units-open") { com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys) }
     }
     fun lower(c: TypedASTCompiler) = c.compile(
         module = moduleToCompile,

@@ -183,8 +183,8 @@ internal object LoweredUnits {
      * project modules, the operations of their impls, and every specialization.
      */
     fun keys(p: Program, opHash: (Hash, String) -> Hash): Map<Hash, Ref> {
-        val world = if ("world" in omit) EMPTY else world(p)
-        val siteDigest = siteDigests(p.siteTables)
+        val world = if ("world" in omit) EMPTY else com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-world") { world(p) }
+        val siteDigest = com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-sites") { siteDigests(p.siteTables) }
         val closureOf = HashMap<String, ByteArray?>()
         fun closure(m: TypedModule): ByteArray? = if ("closure" in omit) EMPTY else closureOf.getOrPut(m.path) {
             // Every project module reachable from [m] by imports, with its source;
@@ -205,23 +205,25 @@ internal object LoweredUnits {
                 ?: m.abilityImpls.firstOrNull()?.loc?.file
 
         val keys = HashMap<Hash, Ref>()
-        fun put(unit: Hash, kind: String, moduleClosure: ByteArray, file: String?, name: String) {
+        fun put(unit: Hash, kind: String, moduleClosure: ByteArray, file: String?, name: () -> String) {
             if (unit in keys) return
-            val id = if ("identity" in omit) Hash(hex(digest { str(kind); str(name) })) else unit
+            com.mezze.language.typechecker.PhaseTiming.acc("put") {
+            val id = if ("identity" in omit) Hash(hex(digest { str(kind); str(name()) })) else unit
             keys[unit] = Ref(id, Hash(hex(digest {
                 str(SCHEME); bytes(world); str(kind); str(id.hex); bytes(moduleClosure)
                 bytes(file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
             })))
+            }
         }
         val moduleOfDecl = HashMap<Hash, TypedModule>()
         for (m in p.imported) {
-            val c = closure(m) ?: continue
+            val c = com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-closure") { closure(m) } ?: continue
             for (d in m.decls) if (d is TypedLetDecl) {
                 moduleOfDecl.putIfAbsent(d.hash, m)
-                put(d.hash, "let", c, d.loc.file, m.path + "::" + d.name)
+                put(d.hash, "let", c, d.loc.file) { m.path + "::" + d.name }
             }
             for (impl in m.abilityImpls) for ((name, _) in impl.operations) {
-                put(opHash(impl.hash, name), "op", c, impl.loc.file, m.path + "::" + impl.loc + "." + name)
+                put(opHash(impl.hash, name), "op", c, impl.loc.file) { m.path + "::" + impl.loc + "." + name }
             }
         }
         // A specialization is its generic's body at concrete types: keyed by the
@@ -230,7 +232,7 @@ internal object LoweredUnits {
         for (spec in p.specializations) {
             val home = moduleOfDecl[spec.genericHash]
             val c = if (home != null) closure(home) ?: continue else EMPTY
-            put(spec.specializedHash, "spec", c, spec.specializedBody.loc.file, spec.genericHash.hex + spec.typeArgs)
+            put(spec.specializedHash, "spec", c, spec.specializedBody.loc.file) { spec.genericHash.hex + spec.typeArgs }
         }
         return keys
     }
@@ -284,7 +286,18 @@ internal object LoweredUnits {
     private inline fun digest(body: Digest.() -> Unit): ByteArray =
         Digest(MessageDigest.getInstance("SHA-512")).apply(body).md.digest()
 
-    private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
+    private val DIGITS = "0123456789abcdef".toCharArray()
+
+    // Not `"%02x".format`: two digests per unit, and formatting each byte was most of keying a build.
+    private fun hex(b: ByteArray): String {
+        val out = CharArray(b.size * 2)
+        for (i in b.indices) {
+            val v = b[i].toInt() and 0xff
+            out[2 * i] = DIGITS[v ushr 4]
+            out[2 * i + 1] = DIGITS[v and 0x0f]
+        }
+        return String(out)
+    }
 
     /**
      * With store verification on: [incremental] — lowered reusing units — must be
