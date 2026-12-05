@@ -40,6 +40,7 @@ class ChainedMezzeStore(
     }
 
     override fun putBlobs(rows: List<BlobRow>) = primary.putBlobs(rows)
+    override fun putIRs(irs: Map<Hash, ByteArray>) = primary.putIRs(irs)
 
     override fun getBlob(hash: Hash): BlobRow? = firstNonNull { it.getBlob(hash) }
     override fun getIR(hash: Hash): ByteArray? = firstNonNull { it.getIR(hash) }
@@ -97,6 +98,8 @@ class ChainedMezzeStore(
     override fun addEdge(fromHash: Hash, toHash: Hash, kind: EdgeKind) {
         primary.addEdge(fromHash, toHash, kind)
     }
+
+    override fun addEdges(edges: Collection<EdgeRow>) = primary.addEdges(edges)
 
     override fun getEdgesFrom(hash: Hash): List<EdgeRow> =
         all.flatMap { it.getEdgesFrom(hash) }.distinct()
@@ -350,6 +353,7 @@ class ChainedMezzeStore(
     override fun getMonoSpecialization(specializedHash: Hash): MonoSpecializationRow? =
         firstNonNull { it.getMonoSpecialization(specializedHash) }
     override fun putCodeHash(hash: Hash, code: Hash) = primary.putCodeHash(hash, code)
+    override fun putCodeHashes(codes: Map<Hash, Hash>) = primary.putCodeHashes(codes)
     override fun getCodeHash(hash: Hash): Hash? = firstNonNull { it.getCodeHash(hash) }
     override fun getHashesForCode(code: Hash): List<Hash> = all.flatMap { it.getHashesForCode(code) }.distinct()
 

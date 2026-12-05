@@ -318,12 +318,20 @@ object FinalPrograms {
         }
 
         /** Keep this build's index and pack for the next: after the jar is written, off its path. */
-        fun keep() {
+        fun keep() { prepareKeep()?.invoke() }
+
+        /**
+         * What [keep] does, in two halves: the index and the changed buckets worked
+         * out now, on the calling thread, and returned is the write of them — for the
+         * thread that writes the store, so this half can run beside that thread's
+         * other writes. Null when there is nothing to keep.
+         */
+        fun prepareKeep(): (() -> Unit)? {
             val e = engine
             val reused = e?.packedClosure
-            val c = reused ?: closureRows ?: return
+            val c = reused ?: closureRows ?: return null
             val closure = c.order
-            val f = facts ?: return
+            val f = facts ?: return null
             val n = Numbering()
             val user = IntArray(rows.size); val digests = ArrayList<ByteArray>(); val s0 = ArrayList<IntArray>(); val s10 = ArrayList<IntArray>(); val m = ArrayList<IntArray>()
             for ((i, r) in rows.withIndex()) {
@@ -348,13 +356,15 @@ object FinalPrograms {
             val bytes = Index(n.hashes.toTypedArray(), user, digests.toTypedArray(), s0.toTypedArray(), s10.toTypedArray(), m.toTypedArray(),
                 facts[0], facts[1], facts[2], facts[3], shapedIdx, plansIdx, closureIdx, c.sizes, keys).encode()
             val was = index?.buckets
-            store.transaction {
-                for (b in 0 until BUCKETS) {
-                    val bb = buckets[b] ?: continue
-                    if (was != null && was[b] == keys[b]) continue
-                    store.putLoweredUnit(packId(entry, b), Hash(keys[b]), bb)
+            return {
+                store.transaction {
+                    for (b in 0 until BUCKETS) {
+                        val bb = buckets[b] ?: continue
+                        if (was != null && was[b] == keys[b]) continue
+                        store.putLoweredUnit(packId(entry, b), Hash(keys[b]), bb)
+                    }
+                    store.putLoweredUnit(indexId(entry), key(), bytes)
                 }
-                store.putLoweredUnit(indexId(entry), key(), bytes)
             }
         }
     }

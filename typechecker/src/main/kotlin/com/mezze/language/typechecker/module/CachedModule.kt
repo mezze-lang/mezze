@@ -96,6 +96,7 @@ data class CachedModule(
             body: Lazy<Pair<TypedModule?, ParsedModule?>>,
             cutoff: Lazy<Cutoff?>?,
             reused: Boolean = false,
+            parsed: Lazy<ParsedModule?>? = null,
         ): TypedModuleResult = TypedModuleResult(
             modulePath = modulePath,
             context = TypingContext.empty,
@@ -108,6 +109,7 @@ data class CachedModule(
             reusedByInterface = reused,
             kept = kept,
             keptHeaders = headers,
+            parsed = parsed,
         )
 
         /** [result] to keep, or null when it has no typed module to keep. */

@@ -90,6 +90,18 @@ interface MezzeStore : AutoCloseable {
      */
     fun ownsBlob(hash: Hash): Boolean
 
+    /**
+     * Lowered IR for many functions: a blob not yet stored is written as a private
+     * function; one stored already (its typed form written by a check) keeps its
+     * typed form, kind and visibility and gains [irs]'s IR. No blob is read back.
+     */
+    fun putIRs(irs: Map<Hash, ByteArray>) {
+        putBlobs(irs.map { (h, ir) ->
+            val row = getBlob(h)
+            BlobRow(h, row?.kind ?: BlobKind.FUNCTION, row?.visibility ?: Visibility.PRIVATE, row?.typed, ir)
+        })
+    }
+
     /** Bulk existence check — returns the subset of hashes already present. */
     fun blobsExist(hashes: Collection<Hash>): Set<Hash>
 
@@ -175,6 +187,9 @@ interface MezzeStore : AutoCloseable {
 
     /** Record that fromHash depends on toHash. INSERT OR IGNORE. */
     fun addEdge(fromHash: Hash, toHash: Hash, kind: EdgeKind)
+
+    /** [addEdge] for many, in one batch. */
+    fun addEdges(edges: Collection<EdgeRow>) { for (e in edges) addEdge(e.fromHash, e.toHash, e.kind) }
 
     /** Get all hashes that `hash` depends on (outgoing edges). */
     fun getEdgesFrom(hash: Hash): List<EdgeRow>
@@ -728,6 +743,9 @@ interface MezzeStore : AutoCloseable {
 
     /** Record the code hash of the function stored under [hash]. INSERT OR REPLACE. */
     fun putCodeHash(hash: Hash, code: Hash)
+
+    /** [putCodeHash] for many, in one batch. */
+    fun putCodeHashes(codes: Map<Hash, Hash>) { for ((h, c) in codes) putCodeHash(h, c) }
 
     /** The code hash of the function stored under [hash], or null when none is recorded. */
     fun getCodeHash(hash: Hash): Hash?

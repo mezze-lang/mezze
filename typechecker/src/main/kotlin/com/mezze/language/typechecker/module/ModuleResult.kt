@@ -352,6 +352,11 @@ class TypedModuleResult(
     private val kept: Lazy<CachedModule>? = null,
     /** With [kept]: its effect and ability declarations, known without decoding it. */
     private val keptHeaders: List<com.mezze.language.parsedast.ParsedDecl>? = null,
+    /**
+     * Its parsed module, read when first asked for apart from [body]'s typed one —
+     * kept apart so that reading one never decodes the other. Null: [body] has both.
+     */
+    parsed: Lazy<ParsedModule?>? = null,
 ) {
     private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
         if (kept != null) ofKept(kept.value) else given ?: default
@@ -393,10 +398,16 @@ class TypedModuleResult(
      * from where it was kept when something asks for it. One field, so a reader sees one or
      * the other whole.
      */
-    private class Held(val body: Lazy<Pair<TypedModule?, ParsedModule?>>, val released: Boolean, val parsed: ParsedModule? = null)
+    private class Held(
+        val body: Lazy<Pair<TypedModule?, ParsedModule?>>,
+        val released: Boolean,
+        val parsed: ParsedModule? = null,
+        /** The parsed module, when it is read apart from [body] (whose second is then not read). */
+        val parsedApart: Lazy<ParsedModule?>? = null,
+    )
 
     @Volatile
-    private var held = Held(body ?: lazyOf(typedModule to parsedModule), released = false)
+    private var held = Held(body ?: lazyOf(typedModule to parsedModule), released = false, parsedApart = parsed)
 
     /**
      * What importers read of the typed module without its declarations' bodies: its ability
@@ -415,7 +426,10 @@ class TypedModuleResult(
     internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
 
     val typedModule: TypedModule? get() = held.body.value.first
-    val parsedModule: ParsedModule? get() = held.body.value.second
+    val parsedModule: ParsedModule? get() = held.let { h -> if (h.parsedApart != null) h.parsedApart.value else h.body.value.second }
+
+    /** Whether the parsed module is in memory now (asking for it would not read it back). */
+    val parsedRead: Boolean get() = held.let { h -> !h.released && (h.parsedApart?.isInitialized() ?: h.body.isInitialized()) }
 
     /**
      * [typedModule] as importing reads it — its ability declarations and impls, effects,
@@ -434,7 +448,7 @@ class TypedModuleResult(
      * new [reload] (kept somewhere cheaper to hold), whether or not it was read back meanwhile.
      * Called by one thread at a time for a module: the one keeping it.
      */
-    internal fun releaseBody(reload: () -> Pair<TypedModule?, ParsedModule?>?) {
+    internal fun releaseBody(reload: () -> Pair<TypedModule?, ParsedModule?>?, reloadParsed: (() -> ParsedModule?)? = null) {
         val h = held
         if (!h.released) {
             if (!h.body.isInitialized()) return
@@ -446,7 +460,7 @@ class TypedModuleResult(
         }
         // The parsed module goes too: the resolver lets go of the same tree ([ModuleResolver.release]),
         // and a reader of either reads it back from where it was kept.
-        held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null)
+        held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null, parsedApart = reloadParsed?.let { lazy(it) })
     }
 
     /** Whether [releaseBody] has let the typed body go. */

@@ -336,6 +336,53 @@ class SQLiteMezzeStoreTest {
     }
 
     @Test
+    fun `addEdges records what addEdge records, ignoring an edge it holds already`() {
+        val a = stubBlob(Hash("a".repeat(64)))
+        val b = stubBlob(Hash("b".repeat(64)))
+        val c = stubBlob(Hash("c".repeat(64)))
+        store.addEdge(a, b, EdgeKind.CALLS)
+        store.addEdges(listOf(EdgeRow(a, b, EdgeKind.CALLS), EdgeRow(a, c, EdgeKind.REFERENCES), EdgeRow(b, c, EdgeKind.CALLS)))
+        assertEquals(setOf(EdgeRow(a, b, EdgeKind.CALLS), EdgeRow(a, c, EdgeKind.REFERENCES)), store.getEdgesFrom(a).toSet())
+        assertEquals(listOf(EdgeRow(b, c, EdgeKind.CALLS)), store.getEdgesFrom(b))
+    }
+
+    @Test
+    fun `putCodeHashes records each code hash, replacing one recorded before`() {
+        val a = stubBlob(Hash("a".repeat(64)))
+        val b = stubBlob(Hash("b".repeat(64)))
+        store.putCodeHash(a, Hash("1".repeat(64)))
+        store.putCodeHashes(mapOf(a to Hash("2".repeat(64)), b to Hash("3".repeat(64))))
+        assertEquals(Hash("2".repeat(64)), store.getCodeHash(a))
+        assertEquals(Hash("3".repeat(64)), store.getCodeHash(b))
+    }
+
+    /**
+     * A build gives the functions it lowered their IR. One a check stored already
+     * (its typed form) keeps that row — typed form, kind, visibility — and the edges
+     * hanging off it: a REPLACE deletes the row first, and the delete cascades.
+     */
+    @Test
+    fun `putIRs gives a stored declaration its IR and keeps its typed form and its edges`() {
+        val a = Hash("a".repeat(64))
+        val b = stubBlob(Hash("b".repeat(64)))
+        val fresh = Hash("c".repeat(64))
+        store.putBlob(a, BlobKind.FUNCTION, Visibility.PUBLIC, "typed".toByteArray(), null)
+        store.addEdge(a, b, EdgeKind.CALLS)
+        store.putIRs(mapOf(a to "ir-a".toByteArray(), fresh to "ir-c".toByteArray()))
+
+        val row = store.getBlob(a)!!
+        assertEquals(Visibility.PUBLIC, row.visibility)
+        assertArrayEquals("typed".toByteArray(), row.typed)
+        assertArrayEquals("ir-a".toByteArray(), row.ir)
+        assertEquals(listOf(EdgeRow(a, b, EdgeKind.CALLS)), store.getEdgesFrom(a))
+        val c = store.getBlob(fresh)!!
+        assertEquals(BlobKind.FUNCTION, c.kind)
+        assertEquals(Visibility.PRIVATE, c.visibility)
+        assertNull(c.typed)
+        assertArrayEquals("ir-c".toByteArray(), store.getIR(fresh))
+    }
+
+    @Test
     fun `addEdge is idempotent — INSERT OR IGNORE`() {
         val a = stubBlob(Hash("a".repeat(64)))
         val b = stubBlob(Hash("b".repeat(64)))

@@ -389,7 +389,12 @@ class BuildCommand {
                 }
             }
             // Kept for the next build, beside the rest of the store write.
-            finalSession?.let { s -> persisting = (persisting ?: Persist.start {}).then { com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep") { s.keep() } } }
+            // Worked out on a thread of its own, beside the store write; written by the thread that writes the store,
+            // after it — one writer on the connection, so neither's transaction takes in the other's rows.
+            finalSession?.let { s ->
+                val prepared = java.util.concurrent.CompletableFuture.supplyAsync({ com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep-prepare") { s.prepareKeep() } }) { r -> Thread(r, "mez-final-keep").start() }
+                persisting = (persisting ?: Persist.start {}).then { com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep") { prepared.join()?.invoke() } }
+            }
 
             val runtimeJar = findRuntimeJar() ?: run {
                 println("Error: mezze-runtime.jar not found. Reinstall mez with `./gradlew :cli:installNative`.")
@@ -399,7 +404,7 @@ class BuildCommand {
             com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-write") {
                 createStandaloneJar(jarFile, runtimeJar, packed.first, packed.second, File(currentDir, ".mez/build/jar-template"))
             }
-            if (timing) System.err.println("[${ms()}ms] standalone JAR packed")
+            if (timing) System.err.println("[${ms()}ms] standalone JAR packed (allocated ${com.mezze.language.typechecker.PhaseTiming.totalAlloc() / 1_000_000} MB)")
 
             // 8. Generate launcher scripts (Unix sh + Windows bat).
             //    These pre-set production-grade JVM flags so users don't have
@@ -650,7 +655,12 @@ class BuildCommand {
         val persist = {
             // Read here, beside packing, not before it: the trees of unchanged imports come
             // out of the store, and on an edit that was 110 ms on the way to the jar.
-            val depParsedModules = com.mezze.language.typechecker.ModuleResolver.getAllParsedModules()
+            // A module's tree read only when the write asks for that module (one it indexes), not every module's.
+            val depParsedModules = object : AbstractMap<String, com.mezze.language.parsedast.ParsedModule>() {
+                override val entries by lazy { com.mezze.language.typechecker.ModuleResolver.getAllParsedModules().entries }
+                override fun get(key: String) = com.mezze.language.typechecker.ModuleResolver.parsedModuleOf(key)
+                override fun containsKey(key: String) = get(key) != null
+            }
             com.mezze.language.typechecker.PhaseTiming.phase(null, "store-populate") {
                 StorePopulator.populate(
                     store, typeCheckResult, modulePath,
@@ -662,11 +672,11 @@ class BuildCommand {
                     stored = store.getAppFunctionHashes(appName).toHashSet(),
                 )
             }
-            store.transaction {
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "store-app") { store.transaction {
                 store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
-                store.setAppFunctionHashes(appName, typeCheckResult.loweredFunctions.functionHashes())
+                com.mezze.language.typechecker.PhaseTiming.acc("app-functions") { store.setAppFunctionHashes(appName, typeCheckResult.loweredFunctions.functionHashes()) }
                 store.setAppPerformerRecords(appName, typeCheckResult.performerRecords)
-            }
+            } }
             if (timing) System.err.println("[${ms()}ms] store populated")
         }
 

@@ -797,7 +797,7 @@ class ModuleTypeChecker(
             // one would read the whole body for the exports' sake.
             // A module whose trees were let go after its check has its exports as checked already.
             if (module.isReleased) return ModuleTypeCheckResult.Success(cached)
-            val cachedParsedModule = (if (cached.bodyRead) cached.parsedModule else null) ?: module.parsedModule
+            val cachedParsedModule = (if (cached.parsedRead) cached.parsedModule else null) ?: module.parsedModule
             if (cachedParsedModule != null) {
                 moduleResolver?.updateModuleExports(cached.modulePath, cachedParsedModule, cached.typeContext)
             }

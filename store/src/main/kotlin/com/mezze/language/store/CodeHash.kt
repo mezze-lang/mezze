@@ -51,15 +51,46 @@ object CodeHash {
      * as the identity it is: still one function, only not yet shared under
      * another name.
      */
-    fun of(functions: Collection<FunctionIR>, known: (Hash) -> Hash? = { null }): Map<Hash, Hash> {
+    fun of(functions: Collection<FunctionIR>, known: (Hash) -> Hash? = { null }): Map<Hash, Hash> = prepare(functions).finish(known)
+
+    /**
+     * [of] in two halves: what needs only the functions — their contents and the
+     * names in them, on every core — now; and [Prepared.finish], given what
+     * [known] says of the names that are not among them ([Prepared.external]). A
+     * caller holding the store between the two asks it once for all of those.
+     */
+    fun prepare(functions: Collection<FunctionIR>): Prepared {
         val byHash = LinkedHashMap<String, FunctionIR>()
         for (fn in functions) byHash.putIfAbsent(fn.hash.hex, fn)
         val order = byHash.keys.toList()
         val index = HashMap<String, Int>().apply { order.forEachIndexed { i, h -> put(h, i) } }
-
         // Each function's content and the names in it are its own: worked out on every core.
         val contents: List<ByteArray> = order.parallelStream().map { content(byHash.getValue(it)) }.toList()
         val names: List<List<Named>> = contents.parallelStream().map { namedHashes(it) }.toList()
+        return Prepared(order, index, contents, names)
+    }
+
+    class Prepared internal constructor(
+        private val order: List<String>,
+        private val index: Map<String, Int>,
+        private val contents: List<ByteArray>,
+        private val names: List<List<Named>>,
+    ) {
+        /** Every name in the functions that is not one of them: what [finish]'s `known` is asked about. */
+        val external: Set<Hash> by lazy {
+            names.flatMapTo(HashSet()) { refs -> refs.mapNotNull { r -> r.hex.takeIf { it !in index } } }.mapTo(HashSet()) { Hash(it) }
+        }
+
+        fun finish(known: (Hash) -> Hash?): Map<Hash, Hash> = finish(order, index, contents, names, known)
+    }
+
+    private fun finish(
+        order: List<String>,
+        index: Map<String, Int>,
+        contents: List<ByteArray>,
+        names: List<List<Named>>,
+        known: (Hash) -> Hash?,
+    ): Map<Hash, Hash> {
         val uses = names.map { refs -> refs.mapNotNullTo(sortedSetOf()) { index[it.hex] } }
 
         val result = arrayOfNulls<String>(order.size)
@@ -100,7 +131,7 @@ object CodeHash {
     private fun content(fn: FunctionIR): ByteArray =
         StoreSerialization.contentOf(StoreSerialization.serializeFunctionIR(fn.copy(name = "", qualifiedName = "")))
 
-    private class Named(val hex: String, val at: Int)
+    internal class Named(val hex: String, val at: Int)
 
     /**
      * Every hash written in [content], with where. A [Hash] is stored as its one

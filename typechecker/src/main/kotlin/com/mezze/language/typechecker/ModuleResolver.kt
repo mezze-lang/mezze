@@ -892,6 +892,11 @@ class ModuleResolver(
             }
         }
 
+        /** [modulePath]'s parsed module, its tree read back if it was let go; no other module's is read. */
+        @JvmStatic
+        @JvmOverloads
+        fun parsedModuleOf(modulePath: String, world: World = World.DEFAULT): ParsedModule? = getFromCache(world, modulePath)?.parsedModule
+
         fun getAllParsedModules(world: World = World.DEFAULT): Map<String, ParsedModule> {
             return materializedModules(world).mapNotNull { (key, module) ->
                 module.parsedModule?.let { key to it }

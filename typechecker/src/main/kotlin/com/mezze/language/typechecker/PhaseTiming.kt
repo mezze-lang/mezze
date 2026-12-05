@@ -22,6 +22,7 @@ object PhaseTiming {
         var childCpu = 0L
         var startCpu = 0L
         var startAlloc = 0L
+        var startTotal = 0L
         var childModules = 0L
         var accNanos: HashMap<String, LongArray>? = null
     }
@@ -29,7 +30,7 @@ object PhaseTiming {
     private val stack = ThreadLocal.withInitial { ArrayList<Frame>() }
 
     fun begin(): Long {
-        stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc() })
+        stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc(); if (stack.get().size < 3) it.startTotal = totalAlloc() })
         return System.nanoTime()
     }
 
@@ -41,6 +42,12 @@ object PhaseTiming {
 
     /** Bytes this thread has allocated (where the VM says), so a phase's line says what it costs the collector. */
     private fun alloc(): Long = try { (threads as? com.sun.management.ThreadMXBean)?.currentThreadAllocatedBytes ?: 0L } catch (_: Throwable) { 0L }
+
+    /**
+     * Bytes every thread has allocated (where the VM says; -1 where not): what the
+     * collector sees, workers included. Printed as `galloc=` for the outer depths.
+     */
+    fun totalAlloc(): Long = try { (threads as? com.sun.management.ThreadMXBean)?.totalThreadAllocatedBytes ?: -1L } catch (_: Throwable) { -1L }
 
     fun end(module: String?, name: String, start: Long) {
         val dt = System.nanoTime() - start
@@ -55,7 +62,8 @@ object PhaseTiming {
         }
         val label = module ?: "<entry>"
         val own = if (name == "check-module") " own=${ms(dt - f.childModules)}ms" else ""
-        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own cpu=${ms(dc - f.childCpu)}ms alloc=${(alloc() - f.startAlloc) / 1_000_000}MB d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
+        val galloc = if (s.size < 3 && f.startTotal > 0) " galloc=${(totalAlloc() - f.startTotal) / 1_000_000}MB" else ""
+        System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own cpu=${ms(dc - f.childCpu)}ms alloc=${(alloc() - f.startAlloc) / 1_000_000}MB$galloc d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
         f.accNanos?.forEach { (k, v) -> System.err.println("[timing] $label $name/$k self=${ms(v[0])}ms n=${v[1]} t=${Thread.currentThread().name}") }
     }
 

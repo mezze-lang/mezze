@@ -22,9 +22,6 @@ import com.mezze.language.ast.hashing.HashTags
 import com.mezze.language.typechecker.types.closeGeneratedRowVars
 import com.mezze.language.typechecker.types.collectFreeTypeVars
 
-/** The hash of each module path, computed once per process: every import of a module carries it. */
-private val moduleHashes = java.util.concurrent.ConcurrentHashMap<String, Hash>()
-
 class TypedAstBuilder(
     // S5.2 (#365): the SINGLE immutable solver→emit hand-off. Emit reads every
     // decided side-table (substitution, dispatch resolutions, tail calls, open
@@ -480,7 +477,6 @@ class TypedAstBuilder(
             }
         }
 
-        val imports = buildImports(module.path)
 
         val allHashes = decls.map { it.hash.hex } +
             abilityDeclsList.map { it.hash.hex } +
@@ -492,7 +488,10 @@ class TypedAstBuilder(
         return TypedModule(
             path = module.path,
             hash = moduleHash,
-            imports = imports,
+            // Not recorded: nothing reads a typed module's import list, and holding
+            // every binding in scope with its type was a third of every typed module
+            // a build decodes (and a check encodes).
+            imports = emptyList(),
             exports = exports,
             decls = decls,
             abilityDecls = abilityDeclsList,
@@ -2099,19 +2098,6 @@ class TypedAstBuilder(
         override fun containsKey(key: BindingKey): Boolean = get(key) != null
     }
 
-    private fun buildImports(file: String): List<TypedImport> {
-        val ctx = importContext ?: return emptyList()
-        return ctx.importedBindings.map { (_, binding) ->
-            TypedImport(
-                localName = binding.name,
-                originalName = binding.originalName,
-                moduleHash = moduleHashes.computeIfAbsent(binding.modulePath) { p -> MezzeHashBuilder().also { it.append(p) }.buildHash() },
-                declHash = binding.contentHash,
-                type = binding.type,
-                kind = ExportKind.FUNCTION
-            )
-        }
-    }
 
     internal fun emitRecordDestructureFields(
         entries: List<ParsedRecordPatternEntry>,

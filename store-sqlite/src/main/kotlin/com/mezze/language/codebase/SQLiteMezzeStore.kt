@@ -1482,6 +1482,37 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
+    private val putIRStmt: PreparedStatement by lazy {
+        conn.prepareStatement("""
+            INSERT INTO blobs (hash, kind, visibility, typed, ir) VALUES (?, 'FUNCTION', 'PRIVATE', NULL, ?)
+            ON CONFLICT(hash) DO UPDATE SET ir = excluded.ir
+        """.trimIndent())
+    }
+
+    /**
+     * One statement a function, nothing read back: an existing row keeps its typed
+     * form, kind and visibility (an UPDATE, not the REPLACE that deletes the row and
+     * every edge hanging off it). Compressed on every core first, as [putBlobs].
+     */
+    override fun putIRs(irs: Map<Hash, ByteArray>) {
+        if (irs.isEmpty()) return
+        val rows = irs.entries.toList()
+        val packed = rows.parallelStream().map { StoredBytes.pack(it.value) }.toList()
+        synchronized(this) {
+            for (i in rows.indices) {
+                val (h, ir) = rows[i]
+                if (StoreVerification.enabled) getBlob(h)?.let { held -> refuseDifferentContent(h, "lowered", held.ir, ir) }
+                putIRStmt.setString(1, h.hex)
+                putIRStmt.setBytes(2, packed[i])
+                putIRStmt.addBatch()
+                // The row as it now is, if it is cached: its IR is this.
+                l1Blobs[h.hex]?.let { l1Blobs[h.hex] = it.copy(ir = ir) }
+                l1IR[h.hex] = ir
+            }
+            putIRStmt.executeBatch()
+        }
+    }
+
     @Synchronized
     override fun putBlob(hash: Hash, kind: BlobKind, visibility: Visibility, typed: ByteArray?, ir: ByteArray?) {
         // Across every tier: the stdlib's or a dependency's declaration under
@@ -1867,6 +1898,15 @@ class SQLiteMezzeStore private constructor(
 
     private val addEdgeStmt: PreparedStatement by lazy {
         conn.prepareStatement("INSERT OR IGNORE INTO edges (from_hash, to_hash, kind) VALUES (?, ?, ?)")
+    }
+
+    @Synchronized
+    override fun addEdges(edges: Collection<EdgeRow>) {
+        if (edges.isEmpty()) return
+        addEdgeStmt.apply {
+            for (e in edges) { setString(1, e.fromHash.hex); setString(2, e.toHash.hex); setString(3, e.kind.name); addBatch() }
+            executeBatch()
+        }
     }
 
     @Synchronized
@@ -3784,6 +3824,15 @@ class SQLiteMezzeStore private constructor(
     // ====================================================================
     // MONO SPECIALIZATIONS
     // ====================================================================
+
+    @Synchronized
+    override fun putCodeHashes(codes: Map<Hash, Hash>) {
+        if (codes.isEmpty()) return
+        putCodeHashStmt.apply {
+            for ((h, c) in codes) { setString(1, h.hex); setString(2, c.hex); addBatch() }
+            executeBatch()
+        }
+    }
 
     @Synchronized
     override fun putCodeHash(hash: Hash, code: Hash) {

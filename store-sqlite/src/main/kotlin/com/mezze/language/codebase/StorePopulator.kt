@@ -36,6 +36,8 @@ data class PopulateDelta(
     val unchangedHashes: Set<Hash>,
 )
 
+private typealias T = com.mezze.language.typechecker.PhaseTiming
+
 object StorePopulator {
     /** Metadata prefix: what a project module was last indexed from (see populate's imports loop); wiped with the typecheck caches. */
     const val INDEXED = "indexed:"
@@ -104,10 +106,15 @@ object StorePopulator {
         val loweredHashes = result.loweredFunctions.functionHashes()
         loweredHashes.filterTo(candidateHashes) { it !in stored }
 
-        val existing = store.blobsExist(candidateHashes)
+        val existing = T.acc("blobs-exist") { store.blobsExist(candidateHashes) }
         val newHashes = candidateHashes - existing
 
-        store.transaction {
+        // The functions' IR, edges and code hashes are worked out on other threads while the
+        // index below is written: only the writes are this thread's (the connection is one).
+        val functions = loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] }
+        val irWork = if (result.loweredFunctions.isNotEmpty()) T.acc("ir-start") { IrWork.start(store, functions) } else null
+
+        T.acc("transaction") { store.transaction {
             // Register the module — always update (file may have new sourceHash).
             store.putModule(modulePath, filePath, sourceHash)
 
@@ -147,14 +154,13 @@ object StorePopulator {
             // — the loop scatters dep `names`, which scatterImports needs to
             // resolve `target_hash`. Ordering matters here.
 
-            // Cache typed bytes for every transitively-loaded project module
-            // (skip stdlib — its modulePath starts with "std::" and lives
-            // inside the install dir, never a project file).
+            // Index every loaded project module (skip stdlib — its modulePath
+            // starts with "std::" and lives inside the install dir, never a
+            // project file): its row, decls, names, usages and imports.
             //
             // The LoadedModule.sourceHash from ImportResolver is a MezzeHash
-            // (#-prefixed SHA-512). Hydration uses SHA-256 of file bytes for
-            // compatibility with DevRunner's keying. Re-compute SHA-256 here
-            // so both tools share the same `(modulePath, sourceHash)` keys.
+            // (#-prefixed SHA-512); the `modules` row keys by the SHA-256 of
+            // the file's text, recomputed here.
             // What each import was last indexed from: its text and its identity (which
             // moves when anything it uses does). One read for all of them.
             val indexed = com.mezze.language.typechecker.PhaseTiming.acc("dep-indexed") { store.getMetadataByPrefix(INDEXED) }
@@ -187,9 +193,9 @@ object StorePopulator {
                     loadedParsedModules[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
                     continue
                 }
-                val blob = com.mezze.language.typechecker.PhaseTiming.acc("dep-serialize-typed") { StoreSerialization.serializeTypedModule(loadedTyped) }
                 store.putModule(loadedPath, src.filePath, sha256)
-                com.mezze.language.typechecker.PhaseTiming.acc("dep-put-typed") { store.putTypedModule(loadedPath, sha256, blob) }
+                // Its typed module is not written here: checking it kept it, under the key every
+                // command reads it by (CheckedModuleCache) — one writer, not a second copy.
 
                 // Scatter dep decls into per-decl blobs + register names.
                 // Without this, cross-file imports that resolveName() into
@@ -229,15 +235,14 @@ object StorePopulator {
                 scatterImports(store, parsedModule, modulePath)
             }
 
-            val functions = loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] }
-            if (result.loweredFunctions.isNotEmpty()) {
-                val written = com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-ir") { scatterFunctionIRs(store, functions, modulePath, existing) }
-                com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { recordCodeHashes(store, functions, justWritten = written) }
+            if (irWork != null) {
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-ir") { irWork.writeIR() }
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { irWork.writeCodeHashes() }
                 // Only when this run lowered: a check-only index has no functions,
                 // and that says nothing about which ones the program still needs.
-                store.replaceBlobOwnership("lowered:$modulePath", loweredHashes.toHashSet())
+                T.acc("ownership") { store.replaceBlobOwnership("lowered:$modulePath", loweredHashes.toHashSet()) }
             }
-        }
+        } }
 
         return PopulateDelta(newHashes = newHashes, unchangedHashes = existing)
     }
@@ -812,7 +817,7 @@ object StorePopulator {
         val codes = com.mezze.language.typechecker.PhaseTiming.acc("codehash-compute") { com.mezze.language.store.CodeHash.of(toHash) { known[it] ?: store.getCodeHash(it) ?: stdlibCodeHashes[it] } }
         com.mezze.language.typechecker.PhaseTiming.acc("codehash-put") {
             val owned = store.ownedBlobs(codes.keys)
-            for ((hash, code) in codes) if (hash in owned) store.putCodeHash(hash, code)
+            store.putCodeHashes(codes.filterKeys { it in owned })
         }
     }
 
@@ -821,85 +826,117 @@ object StorePopulator {
         com.mezze.language.store.CodeHash.of(com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions.values)
     }
 
-    private fun scatterFunctionIRs(
-        store: MezzeStore,
-        functions: List<FunctionIR>,
-        modulePath: String,
-        preExistingWithIR: Set<Hash>
-    ): Set<Hash> {
-        val written = HashSet<Hash>()
-        // Asked once for all: which already hold IR (most, on any build but the
-        // first) — a lookup each read and inflated every blob just to see.
-        val withIR = com.mezze.language.typechecker.PhaseTiming.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
-        // The new functions' IR serialized on every core; written in order below.
-        val irBytesOf: Map<Hash, ByteArray> = com.mezze.language.typechecker.PhaseTiming.acc("ir-serialize") {
-            functions.filter { it.hash !in withIR }.distinctBy { it.hash }.parallelStream()
-                .map { it.hash to StoreSerialization.serializeFunctionIR(it) }.toList().toMap()
-        }
-        val rows = ArrayList<com.mezze.language.store.BlobRow>()
-        for (fn in functions) {
-            if (fn.hash in withIR) {
-                verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
-                continue
-            }
-            if (!written.add(fn.hash)) continue
-            // Read current blob — it may have been written by scatterTypedModule
-            // moments ago (typed set, ir=null), whose typed form is kept.
-            val row = com.mezze.language.typechecker.PhaseTiming.acc("ir-getblob") { store.getBlob(fn.hash) }
-            val irBytes = irBytesOf[fn.hash] ?: StoreSerialization.serializeFunctionIR(fn)
-            rows.add(com.mezze.language.store.BlobRow(fn.hash, row?.kind ?: BlobKind.FUNCTION, row?.visibility ?: Visibility.PRIVATE, row?.typed, irBytes))
-        }
-        com.mezze.language.typechecker.PhaseTiming.acc("ir-write") { store.putBlobs(rows) }
+    /**
+     * Writing a build's functions: what is CPU — each one's encoding, its call
+     * edges, its code hash — runs on worker threads, and every store access on the
+     * calling thread (a transaction holds the store: a worker that asked it would
+     * wait for the transaction, and the transaction for the worker). [start] asks
+     * the store what it holds and starts the work; [writeIR] and [writeCodeHashes]
+     * write what it found, inside the transaction.
+     */
+    private class IrWork private constructor(
+        private val store: MezzeStore,
+        private val functions: List<FunctionIR>,
+        private val withIR: Set<Hash>,
+        private val known: Map<Hash, Hash>,
+        private val bytes: java.util.concurrent.Future<Map<Hash, ByteArray>>,
+        private val edges: java.util.concurrent.Future<List<List<EdgeRow>>>,
+        private val prepared: java.util.concurrent.Future<com.mezze.language.store.CodeHash.Prepared?>,
+    ) {
+        private var codes: java.util.concurrent.Future<Map<Hash, Hash>>? = null
 
-        // Edges, after every blob exists — `edges.from_hash` has a foreign key to
-        // `blobs`, so this ordering is required.
-        //
-        // For every function whose edges are not already there. They used to be
-        // skipped whenever the blob already carried IR — and a store whose blobs
-        // came from an earlier pass, which is exactly how the stdlib is
-        // precompiled, ended up with IR for 1,882 functions and ZERO call edges.
-        // Not an error: `--callers` answered "nothing calls this" for the entire
-        // stdlib, and a dead-code report named every private helper. So the test
-        // is the edges themselves, not the IR: a function that held its IR
-        // before this run AND has edges recorded keeps them (they are a set, and
-        // the IR they came from is the stored one); any other is walked.
-        //
-        // But only for a blob THIS store owns. A user compile also lowers some
-        // stdlib functions (performers, impl lambdas) whose blobs, IR and all,
-        // already live in the attached stdlib tier — so nothing is written above,
-        // and `edges.from_hash` references `main.blobs`: recording them here
-        // failed the foreign key and with it every `mez build` that reached one.
-        // Their edges are the stdlib tier's, recorded when it was built.
-        com.mezze.language.typechecker.PhaseTiming.acc("ir-edges") {
-            val owned = store.ownedBlobs(functions.map { it.hash })
-            val haveEdges = store.edgeSources(functions.mapNotNull { fn -> fn.hash.takeIf { it in owned && it in withIR } })
-            for (fn in functions) if (fn.hash in owned && fn.hash !in haveEdges) recordEdges(store, fn)
+        /** The code hashes worked out on a worker: the names outside the functions asked of the store first, here. */
+        private fun startCodes() {
+            val p = T.acc("codehash-prepare") { prepared.get() }
+            if (p == null) { codes = java.util.concurrent.CompletableFuture.completedFuture(emptyMap()); return }
+            val outside = T.acc("codehash-query") { store.codeHashesOf(p.external) }
+            codes = workers.submit<Map<Hash, Hash>> { p.finish { known[it] ?: outside[it] ?: stdlibCodeHashes[it] } }
         }
-        return written
+
+        /** The IR of every function not stored with IR yet, then the edges of each that has none. */
+        fun writeIR() {
+            startCodes()
+            for (fn in functions) if (fn.hash in withIR) verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
+            val irs = T.acc("ir-serialize") { bytes.get() }
+            T.acc("ir-write") { store.putIRs(irs) }
+            // Edges, after every blob exists — `edges.from_hash` has a foreign key to
+            // `blobs`, so this ordering is required.
+            //
+            // For every function whose edges are not already there. They used to be
+            // skipped whenever the blob already carried IR — and a store whose blobs
+            // came from an earlier pass, which is exactly how the stdlib is
+            // precompiled, ended up with IR for 1,882 functions and ZERO call edges.
+            // Not an error: `--callers` answered "nothing calls this" for the entire
+            // stdlib, and a dead-code report named every private helper. So the test
+            // is the edges themselves, not the IR: a function that held its IR
+            // before this run AND has edges recorded keeps them (they are a set, and
+            // the IR they came from is the stored one); any other is walked.
+            //
+            // But only for a blob THIS store owns. A user compile also lowers some
+            // stdlib functions (performers, impl lambdas) whose blobs, IR and all,
+            // already live in the attached stdlib tier — so nothing is written above,
+            // and `edges.from_hash` references `main.blobs`: recording them here
+            // failed the foreign key and with it every `mez build` that reached one.
+            // Their edges are the stdlib tier's, recorded when it was built.
+            T.acc("ir-edges") {
+                val owned = store.ownedBlobs(functions.map { it.hash })
+                val haveEdges = store.edgeSources(functions.mapNotNull { fn -> fn.hash.takeIf { it in owned && it in withIR } })
+                val all = edges.get()
+                val rows = ArrayList<EdgeRow>()
+                for ((i, fn) in functions.withIndex()) if (fn.hash in owned && fn.hash !in haveEdges) rows.addAll(all[i])
+                store.addEdges(rows)
+            }
+        }
+
+        fun writeCodeHashes() {
+            val c = T.acc("codehash-compute") { codes!!.get() }
+            T.acc("codehash-put") {
+                val owned = store.ownedBlobs(c.keys)
+                store.putCodeHashes(c.filterKeys { it in owned })
+            }
+        }
+
+        companion object {
+            private val workers = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r, "mez-populate-cpu").apply { isDaemon = true } }
+
+            fun start(store: MezzeStore, functions: List<FunctionIR>): IrWork {
+                // Asked once for all: which already hold IR (most, on any build but the
+                // first) — a lookup each read and inflated every blob just to see.
+                val withIR = T.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
+                // What is recorded already, asked once for all of them.
+                val known = T.acc("codehash-known") { store.codeHashesOf(functions.map { it.hash }) }
+                val fresh = functions.filter { it.hash !in withIR }.distinctBy { it.hash }
+                val justWritten = fresh.mapTo(HashSet()) { it.hash }
+                val toHash = functions.mapNotNull { fn ->
+                    when {
+                        fn.hash in known -> null
+                        fn.hash in justWritten -> fn
+                        else -> store.getIR(fn.hash)?.let { StoreSerialization.deserializeFunctionIR(it) }
+                    }
+                }
+                // The new functions' IR serialized on every core.
+                val bytes = workers.submit<Map<Hash, ByteArray>> {
+                    fresh.parallelStream().map { it.hash to StoreSerialization.serializeFunctionIR(it) }.toList().toMap()
+                }
+                val edges = workers.submit<List<List<EdgeRow>>> { functions.parallelStream().map { fn -> edgesOf(fn) }.toList() }
+                val prepared = workers.submit<com.mezze.language.store.CodeHash.Prepared?> {
+                    if (toHash.isEmpty()) null else com.mezze.language.store.CodeHash.prepare(toHash)
+                }
+                return IrWork(store, functions, withIR, known, bytes, edges, prepared)
+            }
+        }
     }
 
-    /**
-     * Walk a FunctionIR's body and record dependency edges in the store.
-     * These edges power:
-     * - `mez build` transitive closure (which blobs go into the JAR)
-     * - LSP find-references (reverse edge lookup)
-     * - Incremental invalidation (what to recompile when X changes)
-     */
-    private fun recordEdges(store: MezzeStore, fn: FunctionIR) {
-        val fromHash = fn.hash
+    /** [fn]'s dependency edges: every hash its body calls or refers to. */
+    private fun edgesOf(fn: FunctionIR): List<EdgeRow> {
+        val out = ArrayList<EdgeRow>()
         collectEdgesFromNode(fn.body) { toHex, kind ->
             // Only a non-hex TARGET is skipped — `Hash`'s init rejects one, and a
-            // native function's name is not a hash. The insert itself is deliberately
-            // NOT guarded: wrapping it swallowed a foreign-key violation and turned
-            // "every edge was dropped" into silence, which is how the empty call
-            // graph went unnoticed.
-            val to = try {
-                Hash(toHex)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            if (to != null) store.addEdge(fromHash, to, kind)
+            // native function's name is not a hash.
+            val to = try { Hash(toHex) } catch (_: IllegalArgumentException) { null }
+            if (to != null) out.add(EdgeRow(fn.hash, to, kind))
         }
+        return out
     }
 
     /**

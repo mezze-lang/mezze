@@ -35,8 +35,40 @@ import kotlinx.serialization.Serializable
  */
 @OptIn(ExperimentalSerializationApi::class)
 object CheckedModuleCache {
-    @Serializable
-    private class Body(val typed: TypedModule, val parsed: ParsedModule?)
+    /**
+     * A body as kept: its typed module and its parsed module, encoded apart, so a
+     * reader of one never decodes the other — lowering reads the typed modules of a
+     * project's imports and none of their trees, which were most of a body.
+     */
+    private object Body {
+        fun encode(typed: TypedModule, parsed: ParsedModule?): ByteArray {
+            val t = write(TypedModule.serializer(), typed)
+            val p = parsed?.let { write(ParsedModule.serializer(), it) }
+            val out = java.nio.ByteBuffer.allocate(5 + t.size + (p?.size ?: 0))
+            out.put(if (p == null) 0 else 1).putInt(t.size).put(t)
+            if (p != null) out.put(p)
+            return out.array()
+        }
+
+        /** The typed half of [bytes]; null when unreadable. */
+        fun typed(bytes: ByteArray): TypedModule? {
+            if (bytes.size < 5) return null
+            val n = java.nio.ByteBuffer.wrap(bytes, 1, 4).int
+            if (n < 0 || 5 + n > bytes.size) return null
+            return read(bytes.copyOfRange(5, 5 + n), TypedModule.serializer())
+        }
+
+        /** The parsed half of [bytes]: null when none was kept; [Unreadable] when it cannot be read. */
+        fun parsed(bytes: ByteArray): ParsedModule? {
+            if (bytes.size < 5) throw Unreadable()
+            if (bytes[0].toInt() == 0) return null
+            val n = java.nio.ByteBuffer.wrap(bytes, 1, 4).int
+            if (n < 0 || 5 + n > bytes.size) throw Unreadable()
+            return read(bytes.copyOfRange(5 + n, bytes.size), ParsedModule.serializer()) ?: throw Unreadable()
+        }
+
+        class Unreadable : RuntimeException()
+    }
 
     /**
      * What is kept beside the interface's encoding: the module's [ModuleIface] and trace, and what
@@ -70,11 +102,13 @@ object CheckedModuleCache {
         /** Its interface, decoded when first asked for. */
         val interfaceOf: Lazy<CachedModule>,
         val cutoff: Cutoff,
+        /** Its parsed module, decoded when first asked for, apart from the typed one. */
+        private val parsed: Lazy<ParsedModule?>,
         private val body: () -> Pair<TypedModule?, ParsedModule?>,
     ) {
-        /** The result as kept: its interface read when first asked for, its body when first asked for. */
+        /** The result as kept: its interface read when first asked for, its typed and parsed modules each when first asked for. */
         fun result(): TypedModuleResult =
-            CachedModule.lazyResult(modulePath, filePath, sourceHash, identity, interfaceOf, headers, lazy(body), lazyOf(cutoff))
+            CachedModule.lazyResult(modulePath, filePath, sourceHash, identity, interfaceOf, headers, lazy(body), lazyOf(cutoff), parsed = parsed)
     }
 
     /** What is kept for [module], whatever it was checked against; null for nothing (or nothing readable). */
@@ -97,15 +131,25 @@ object CheckedModuleCache {
             check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
             cached
         }
-        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers)) {
+        // Read once, by whichever half is asked for first; each half decoded when asked for.
+        val bytes = lazy {
+            store.getCheckedBody(module.modulePath, key) ?: error("the checked body of ${module.modulePath} is missing; delete .mez/store")
+        }
+        val parsed = lazy { parsedOf(module.modulePath, bytes.value) }
+        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), parsed) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
-            val body = PhaseTiming.phase(module.modulePath, "cache-body") {
-                store.getCheckedBody(module.modulePath, key)?.let { read(it, Body.serializer()) }
-            } ?: error("the checked body of ${module.modulePath} is missing or unreadable; delete .mez/store")
-            body.typed to body.parsed
+            typedOf(module.modulePath, bytes.value) to null
         }
     }
+
+    private fun typedOf(path: String, bytes: ByteArray): TypedModule =
+        PhaseTiming.phase(path, "cache-body") { Body.typed(bytes) } ?: error("the checked body of $path is unreadable; delete .mez/store")
+
+    private fun parsedOf(path: String, bytes: ByteArray): ParsedModule? =
+        PhaseTiming.phase(path, "cache-parsed") {
+            try { Body.parsed(bytes) } catch (_: Body.Unreadable) { error("the checked body of $path is unreadable; delete .mez/store") }
+        }
 
     /** [result]'s interface without its parsed tree, encoded — what is kept, and what re-pointing rewrites. */
     internal fun encodeInterface(result: TypedModuleResult, ops: InherentImplOps? = null): ByteArray? =
@@ -140,18 +184,18 @@ object CheckedModuleCache {
             // by nothing but its identity, which is what checking it again costs.
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
             val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders))) }
-            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed, result.parsedModule)) }
+            val body = PhaseTiming.phase(module.modulePath, "save-encode") { Body.encode(typed, result.parsedModule) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
             val path = module.modulePath
             if (release) {
-                result.releaseBody { readBackTyped(path) { body } }
+                result.releaseBody({ readBackTyped(path) { body } }) { readBackParsed(path) { body } }
                 if (result.bodyReleased) bodiesReleased.incrementAndGet()
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 val store = cacheStore.value
                 PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
-                if (release && result.bodyReleased) result.releaseBody { readBackTyped(path) { store.getCheckedBody(path, key) } }
+                if (release && result.bodyReleased) result.releaseBody({ readBackTyped(path) { store.getCheckedBody(path, key) } }) { readBackParsed(path) { store.getCheckedBody(path, key) } }
                 // Its stamp record was put before this (one putter, in order): the resolver's trees go now,
                 // read back from the record if anything asks.
                 if (release) ModuleResolver.releaseKept(com.mezze.language.typechecker.World.DEFAULT, path)
@@ -168,13 +212,16 @@ object CheckedModuleCache {
         })
     }
 
-    /** A released typed body read back, from [bytes] — its kept encoding. */
+    /** A released typed body read back, from [bytes] — its kept encoding; its parsed module only when asked for. */
     private fun readBackTyped(path: String, bytes: () -> ByteArray?): Pair<TypedModule?, ParsedModule?> {
         bodiesReloaded.incrementAndGet()
-        val body = PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }
-            ?: error("the checked body of $path is missing or unreadable; delete .mez/store")
-        return body.typed to body.parsed
+        val b = bytes() ?: error("the checked body of $path is missing; delete .mez/store")
+        return typedOf(path, b) to null
     }
+
+    /** A released body's parsed module read back from [bytes]. */
+    private fun readBackParsed(path: String, bytes: () -> ByteArray?): ParsedModule? =
+        parsedOf(path, bytes() ?: error("the checked body of $path is missing; delete .mez/store"))
 
     /**
      * Whether a module's typed body (and its trace) is let go once it is kept ([save]) — read back
@@ -231,5 +278,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v5"
+    private const val KEY_FORMAT = "v6"
 }
