@@ -39,6 +39,8 @@ class ChainedMezzeStore(
         primary.putBlob(hash, kind, visibility, typed, ir)
     }
 
+    override fun putBlobs(rows: List<BlobRow>) = primary.putBlobs(rows)
+
     override fun getBlob(hash: Hash): BlobRow? = firstNonNull { it.getBlob(hash) }
     override fun getIR(hash: Hash): ByteArray? = firstNonNull { it.getIR(hash) }
     override fun blobExists(hash: Hash): Boolean = all.any { it.blobExists(hash) }

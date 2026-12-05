@@ -410,7 +410,7 @@ private fun compileModule(
                 depDeclHashes = PrecompiledDeps.declHashes,
             ),
         ) { h, n -> Hash.computeOpHash(h, n) } }
-        PhaseTiming.phase(null, "units-open") { com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys) }
+        PhaseTiming.phase(null, "units-open") { com.mezze.language.typechecker.compiler.LoweredUnits.open(store, keys, stdlibFns) }
     }
     fun lower(c: TypedASTCompiler) = c.compile(
         module = moduleToCompile,
@@ -421,7 +421,7 @@ private fun compileModule(
     val result = PhaseTiming.phase(null, "lower-compile") { lower(compiler) }
     compiler.units?.let { units ->
         units.keep()
-        if (PhaseTiming.on) System.err.println("[units] reused=${units.hits} keyed=${units.keys.size} kept=${units.found}")
+        if (PhaseTiming.on) System.err.println("[units] reused=${units.hits} keyed=${units.keys.size} kept=${units.found} stale=${units.stale}")
         if (com.mezze.language.typechecker.compiler.LoweredUnits.verifying && units.hits > 0) {
             com.mezze.language.typechecker.compiler.LoweredUnits.verify(result.functions) { lower(configured(newCompiler())).functions }
         }

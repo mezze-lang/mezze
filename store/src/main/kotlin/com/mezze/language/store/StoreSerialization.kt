@@ -151,8 +151,15 @@ object StoreSerialization {
      */
     fun serializeFunctionIRList(fns: List<com.mezze.language.truffleir.FunctionIR>): ByteArray {
         if (fns.size < 64) return serializeFunctionIRListSequential(fns)
-        val element = com.mezze.language.truffleir.FunctionIR.serializer()
-        val parts = fns.parallelStream().map { cbor.encodeToByteArray(element, it) }.toList()
+        return joinFunctionIRList(fns.parallelStream().map { serializeFunctionIRElement(it) }.toList())
+    }
+
+    /** One function as an element of [serializeFunctionIRList]'s list. */
+    fun serializeFunctionIRElement(fn: com.mezze.language.truffleir.FunctionIR): ByteArray =
+        cbor.encodeToByteArray(com.mezze.language.truffleir.FunctionIR.serializer(), fn)
+
+    /** The list [serializeFunctionIRList] writes, from its elements' encodings ([serializeFunctionIRElement]), in order. */
+    fun joinFunctionIRList(parts: List<ByteArray>): ByteArray {
         val out = ByteArray(2 + parts.sumOf { it.size })
         out[0] = 0x9F.toByte()
         var at = 1

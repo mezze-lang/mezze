@@ -693,7 +693,7 @@ class TypedASTCompiler(
      * are extracted, and those it published are visible to the units after it.
      */
     private inline fun unit(id: Hash, lower: () -> FunctionIR): FunctionIR {
-        units?.hit(id)?.let { kept ->
+        units?.hit(id) { h -> hashToFunctionIR[h] }?.let { kept ->
             extractedFunctions.addAll(kept.fns.subList(1, kept.fns.size))
             for (h in kept.published) {
                 val ir = extractedFunctions.lastOrNull { it.hash == h } ?: continue
@@ -706,7 +706,28 @@ class TypedASTCompiler(
         builtDictedOpWrappers.clear()
         publishedInUnit.clear()
         val mark = extractedFunctions.size
-        return lower().also { units?.lowered(id, listOf(it) + extractedFunctions.subList(mark, extractedFunctions.size), publishedInUnit.toList()) }
+        unitMark = mark
+        val looked = if (units != null) ArrayList<Pair<Hash, FunctionIR?>>() else null
+        unitLookups = looked
+        try {
+            return lower().also { units?.lowered(id, listOf(it) + extractedFunctions.subList(mark, extractedFunctions.size), publishedInUnit.toList(), looked.orEmpty()) }
+        } finally {
+            unitLookups = null
+            unitMark = 0
+        }
+    }
+
+    /** The IR of other functions the unit being lowered looked at, as it was ([LoweredUnits.Kept.lookups]); null outside a kept unit. */
+    private var unitLookups: ArrayList<Pair<Hash, FunctionIR?>>? = null
+
+    /** Where the unit being lowered starts in [extractedFunctions]. */
+    private var unitMark = 0
+
+    /** Another function's IR as lowered so far, recorded as an input of the unit being lowered. */
+    private fun loweredIR(h: Hash): FunctionIR? {
+        val ir = hashToFunctionIR[h]
+        unitLookups?.add(h to ir)
+        return ir
     }
 
     private fun compileLetDecl(decl: TypedLetDecl): FunctionIR {
@@ -877,7 +898,7 @@ class TypedASTCompiler(
             captureSlots = captureInfo.map { it.second },
             captureNames = captureInfo.map { it.first },
             body = bodyIR,
-            maySuspend = bodyMaySuspend(bodyIR) { h -> hashToFunctionIR[h] ?: preloweredFunctions[h] },
+            maySuspend = bodyMaySuspend(bodyIR) { h -> loweredIR(h) ?: preloweredFunctions[h] },
             sourceFile = loc.file,
             sourceSection = locToSourceInfo(loc),
             returnOrd = ordKindOf(body.type),
@@ -2975,7 +2996,7 @@ class TypedASTCompiler(
         // declining to wrap and emitting the bare op leaves BOTH gates green.
         // A wrapper built on a guessed signature is worse than no wrapper, since
         // a wrong arity silently mis-binds every argument.
-        val preParams = hashToFunctionIR[opHash]?.paramNames
+        val preParams = loweredIR(opHash)?.paramNames
         val regularParamNames = if (preParams != null) {
             preParams.filterNot { com.mezze.language.ast.MagicParams.isDict(it) }
         } else {
@@ -3158,7 +3179,7 @@ class TypedASTCompiler(
         // A function of another module is not in `declIndex`; its lowered form — the standard library's is prelowered —
         // says what it takes, as it does for an impl's operation in `refToDictedOp`.
         val regularParamNames = originalLambda?.params?.map { it.name }
-            ?: (hashToFunctionIR[binding.hash]?.paramNames ?: hashToParamNames[binding.hash])
+            ?: (loweredIR(binding.hash)?.paramNames ?: hashToParamNames[binding.hash])
                 ?.filterNot { com.mezze.language.ast.MagicParams.isDict(it) }
             ?: return null
 
@@ -4128,8 +4149,9 @@ class TypedASTCompiler(
                     val plainLambdaIR = valueIR as? MakeLambdaIR
                     if (!stmt.isRecursive && ownDicts.isEmpty() && stmtValue is TypedLambda &&
                         plainLambdaIR != null && plainLambdaIR.captures.isEmpty()) {
-                        val calleeIR = hashToFunctionIR[plainLambdaIR.functionHash]
+                        val calleeIR = loweredIR(plainLambdaIR.functionHash)
                             ?: extractedFunctions.lastOrNull { it.hash == plainLambdaIR.functionHash }
+                                ?.also { if (extractedFunctions.lastIndexOf(it) < unitMark) unitLookups?.add(it.hash to it) }
                         if (calleeIR != null) {
                             if (hashToFunctionIR.putIfAbsent(calleeIR.hash, calleeIR) == null) publishedInUnit.add(calleeIR.hash)
                             hashToParamNames.putIfAbsent(calleeIR.hash, calleeIR.paramNames)
@@ -4820,7 +4842,7 @@ class TypedASTCompiler(
         if (System.getenv("MEZZE_DISABLE_INLINE") == "true") return null
         if (depth > inlineDepthBudget) return null
 
-        val callee = hashToFunctionIR[targetHash] ?: return null
+        val callee = loweredIR(targetHash) ?: return null
         if (callee.captureSlots.isNotEmpty()) return null
         if (callee.localSlots.isNotEmpty()) return null
         if (callee.paramSlots.size != args.size) return null

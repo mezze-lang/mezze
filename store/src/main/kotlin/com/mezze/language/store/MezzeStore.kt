@@ -71,6 +71,11 @@ interface MezzeStore : AutoCloseable {
      */
     fun putBlob(hash: Hash, kind: BlobKind, visibility: Visibility, typed: ByteArray?, ir: ByteArray?)
 
+    /** [putBlob] for each of [rows], in order; a store may prepare them (compress, check) on every core. */
+    fun putBlobs(rows: List<BlobRow>) {
+        for (r in rows) putBlob(r.hash, r.kind, r.visibility, r.typed, r.ir)
+    }
+
     /** Retrieve a blob by hash. Returns null if not found. */
     fun getBlob(hash: Hash): BlobRow?
 

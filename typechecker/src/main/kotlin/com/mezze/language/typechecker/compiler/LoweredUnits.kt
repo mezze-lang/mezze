@@ -26,9 +26,8 @@ import java.security.MessageDigest
  *    source and, by identity, every declaration it names (`DeclIdentity` hashes a
  *    reference by its target's identity, operators and `.member` by their
  *    providers);
- *  - the source of every project module its module imports, transitively, and its
- *    own: lowering inlines a callee's IR with its POSITIONS, and types a `let` by
- *    later declarations of its module — neither is in an identity;
+ *  - the source of its OWN file: positions are in the IR and not in an identity,
+ *    and a `let` is typed by later declarations of its module;
  *  - the per-call-site tables lowering reads for sites in its file (mono's
  *    rewrites and strips, decoder choice, instantiated arrows): the decoder table
  *    in particular is filled from the ENTRY module's derived decoders;
@@ -38,32 +37,29 @@ import java.security.MessageDigest
  *    shapes and dictionary plans read these by name or across modules, so a change
  *    to any of them lowers everything again.
  *
+ * WHAT IS CHECKED ON READ: the IR of other functions its lowering looked at — a
+ * callee it inlined (with the callee's positions, from another file), one whose
+ * suspension it asked about, a local lambda an earlier unit published. Each is
+ * kept with a digest of the IR it saw ([Kept.lookups]) and a unit is reused only
+ * when every one of them is the same IR now. That, and not the source of every
+ * module it imports, is what a callee's edit reaches: the units that inlined it
+ * or asked about it, and no others.
+ *
  * The scheme is checked, not trusted: with store verification on (every test JVM),
  * a build that reused a unit lowers the program again from scratch and fails if the
  * two differ ([verify]).
  */
 internal object LoweredUnits {
     /** Bumped when what a unit holds, or what its key covers, changes. */
-    private const val SCHEME = "lowered-units-1"
+    private const val SCHEME = "lowered-units-2"
 
-    /**
-     * The `System.getenv` flags read under lowering that change what it produces —
-     * a flag missing here makes a unit lowered under it reusable without it.
-     */
-    val LOWERING_FLAGS = listOf(
-        "MEZZE_CHAIN_CANONICALIZE",
-        "MEZZE_DEAD_LET_ELIMINATION",
-        "MEZZE_DISABLE_INLINE",
-        "MEZZE_DISABLE_SCALAR",
-        "MEZZE_INLINE_WRAPPERS",
-        "MEZZE_MONO_CLOSURES",
-        "MEZZE_MONO_SEED_STDLIB",
-        "MEZZE_MONO_STRIP",
-    )
+    /** The flags lowering reads ([LoweringFlags]). */
+    val LOWERING_FLAGS get() = LoweringFlags.NAMES
 
     /**
      * Parts of the key left out — `identity` (a unit is found by its module and NAME,
-     * as a name-keyed cache would find it), `closure`, `sites`, `world` — so a test
+     * as a name-keyed cache would find it), `file`, `sites`, `world`, and `lookups`
+     * (the IR it looked at, not checked on read) — so a test
      * can show that each part is what keeps a reused unit from being stale. Never set
      * outside tests; with any part left out, nothing verifies.
      */
@@ -75,32 +71,63 @@ internal object LoweredUnits {
     /** Where a unit is kept ([id]) and the key it must have been kept under. */
     data class Ref(val id: Hash, val key: Hash)
 
-    /** A unit: its function first, then what lowering it extracted; and the lambdas it made visible to later units. */
-    class Kept(val fns: List<FunctionIR>, val published: List<Hash>)
+    /**
+     * A unit: its function first, then what lowering it extracted, each with the
+     * digest of its encoding; the lambdas it made visible to later units; and the
+     * other functions' IR its lowering looked at, by hash, each with the digest of
+     * what it saw ([ABSENT] for nothing, [PRE] for the fixed standard library's).
+     */
+    class Kept(val fns: List<FunctionIR>, val digests: List<ByteArray>, val published: List<Hash>, val lookups: List<Pair<Hash, ByteArray>>)
 
-    private fun encode(u: Kept): ByteArray {
+    private val ABSENT = ByteArray(0)
+    private val PRE = byteArrayOf(1)
+
+    private fun sha(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
+
+    private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, digests: List<ByteArray>, elements: List<ByteArray>): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val data = java.io.DataOutputStream(out)
-        data.writeInt(u.published.size)
-        for (h in u.published) data.writeUTF(h.hex)
-        data.write(StoreSerialization.serializeFunctionIRListSequential(u.fns))
+        data.writeInt(published.size)
+        for (h in published) data.writeUTF(h.hex)
+        data.writeInt(lookups.size)
+        for ((h, d) in lookups) { data.writeUTF(h.hex); data.writeByte(d.size); data.write(d) }
+        data.writeInt(digests.size)
+        for (d in digests) { data.writeByte(d.size); data.write(d) }
+        data.write(StoreSerialization.joinFunctionIRList(elements))
         return out.toByteArray()
     }
 
     private fun decode(bytes: ByteArray): Kept {
         val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
+        fun digest() = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
         val published = List(input.readInt()) { Hash(input.readUTF()) }
-        return Kept(StoreSerialization.deserializeFunctionIRList(input.readAllBytes()), published)
+        val lookups = List(input.readInt()) { Hash(input.readUTF()) to digest() }
+        val digests = List(input.readInt()) { digest() }
+        return Kept(StoreSerialization.deserializeFunctionIRList(input.readAllBytes()), digests, published, lookups)
     }
+
+    /** What one unit's lowering produced, before it is encoded: the IR it looked at, as it was. */
+    private class Lowered(val fns: List<FunctionIR>, val published: List<Hash>, val lookups: List<Pair<Hash, FunctionIR?>>)
 
     /** One build's units: those read back, and those it lowered and will keep. */
     class Session internal constructor(
         private val store: MezzeStore,
         val keys: Map<Hash, Ref>,
         private val cached: Map<Hash, Kept>,
+        private val prelowered: Map<Hash, FunctionIR>,
     ) {
         /** What this build lowered of the units it has keys for, in the order lowered. */
-        private val lowered = LinkedHashMap<Hash, Kept>()
+        private val lowered = LinkedHashMap<Hash, Lowered>()
+
+        /** The digest of a function's encoding, by the function (never by its hash: two can share one). */
+        private val digestOf = java.util.IdentityHashMap<FunctionIR, ByteArray>()
+
+        /** What [Kept.lookups] holds for [ir]: what lowering saw. */
+        fun fingerprint(ir: FunctionIR?): ByteArray = when {
+            ir == null -> ABSENT
+            prelowered[ir.hash] === ir -> PRE
+            else -> digestOf.getOrPut(ir) { sha(StoreSerialization.serializeFunctionIRElement(ir)) }
+        }
 
         /** Units the store held under their keys. */
         val found: Int get() = cached.size
@@ -109,10 +136,27 @@ internal object LoweredUnits {
         var hits = 0
             private set
 
-        fun hit(unit: Hash): Kept? = cached[unit]?.also { hits++ }
+        /** Units the store held under their keys but whose lowering looked at IR that is different now. */
+        var stale = 0
+            private set
 
-        fun lowered(unit: Hash, fns: List<FunctionIR>, published: List<Hash>) {
-            if (unit in keys) lowered[unit] = Kept(fns, published)
+        /** [unit] as kept, if every function its lowering looked at is, in [current], what it saw then. */
+        fun hit(unit: Hash, current: (Hash) -> FunctionIR?): Kept? {
+            val kept = cached[unit] ?: return null
+            if ("lookups" !in omit) for ((h, d) in kept.lookups) {
+                if (!fingerprint(current(h)).contentEquals(d)) { stale++; return null }
+            }
+            for (i in kept.fns.indices) digestOf[kept.fns[i]] = kept.digests[i]
+            hits++
+            return kept
+        }
+
+        /** [unit] lowered: [fns] (its function first), the lambdas it [published], and the IR it looked at ([lookups]). */
+        fun lowered(unit: Hash, fns: List<FunctionIR>, published: List<Hash>, lookups: List<Pair<Hash, FunctionIR?>>) {
+            if (unit !in keys) return
+            // Its own functions are not inputs: they are what the unit makes.
+            val own = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<FunctionIR, Boolean>()).apply { addAll(fns) }
+            lowered[unit] = Lowered(fns, published, lookups.filter { (_, ir) -> ir == null || ir !in own }.distinctBy { it.first })
         }
 
         /** Keep what this build lowered, encoded on every core and put in the background. */
@@ -120,7 +164,16 @@ internal object LoweredUnits {
             if (lowered.isEmpty()) return
             val todo = lowered.entries.toList()
             val encoded = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-encode") {
-                todo.parallelStream().map { (u, unit) -> u to encode(unit) }.toList()
+                val elements = todo.parallelStream().map { (_, u) -> u.fns.map { StoreSerialization.serializeFunctionIRElement(it) } }.toList()
+                val digests = elements.parallelStream().map { es -> es.map { sha(it) } }.toList()
+                for (i in todo.indices) {
+                    val fns = todo[i].value.fns
+                    for (j in fns.indices) digestOf.putIfAbsent(fns[j], digests[i][j])
+                }
+                todo.indices.map { i ->
+                    val (u, l) = todo[i]
+                    u to encode(l.published, l.lookups.map { (h, ir) -> h to fingerprint(ir) }, digests[i], elements[i])
+                }
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 store.transaction { for ((u, bytes) in encoded) keys.getValue(u).let { store.putLoweredUnit(it.id, it.key, bytes) } }
@@ -143,6 +196,7 @@ internal object LoweredUnits {
     fun open(
         store: MezzeStore?,
         keys: Map<Hash, Ref>,
+        prelowered: Map<Hash, FunctionIR>,
     ): Session? {
         if (store == null) return null
         val unitOf = keys.entries.associate { (u, r) -> r.id to u }
@@ -154,7 +208,7 @@ internal object LoweredUnits {
                 .map { (id, b) -> unitOf.getValue(id) to decode(b) }
                 .toList().toMap()
         }
-        return Session(store, keys, cached)
+        return Session(store, keys, cached, prelowered)
     }
 
     /** What a build's lowering reads beyond each unit's own declaration. */
@@ -185,39 +239,26 @@ internal object LoweredUnits {
     fun keys(p: Program, opHash: (Hash, String) -> Hash): Map<Hash, Ref> {
         val world = if ("world" in omit) EMPTY else com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-world") { world(p) }
         val siteDigest = com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-sites") { siteDigests(p.siteTables) }
-        val closureOf = HashMap<String, ByteArray?>()
-        fun closure(m: TypedModule): ByteArray? = if ("closure" in omit) EMPTY else closureOf.getOrPut(m.path) {
-            // Every project module reachable from [m] by imports, with its source;
-            // one the resolver cannot account for keeps nothing.
-            val seen = HashMap<String, Hash>()
-            val queue = ArrayDeque(listOf(m.path))
-            while (queue.isNotEmpty()) {
-                val file = queue.removeFirst()
-                if (file in seen) continue
-                val (src, imports) = p.moduleOf(file) ?: return@getOrPut null
-                seen[file] = src
-                queue.addAll(imports)
-            }
-            digest { for ((file, src) in seen.entries.sortedBy { it.key }) str(file + "=" + src.hex) }
+        val ownFile = HashMap<String, ByteArray?>()
+        // The source of [m]'s own file; null for one the resolver cannot account for, which keeps nothing.
+        fun file(m: TypedModule): ByteArray? = if ("file" in omit) EMPTY else ownFile.getOrPut(m.path) {
+            val (src, _) = p.moduleOf(m.path) ?: return@getOrPut null
+            digest { str(m.path + "=" + src.hex) }
         }
-        fun fileOf(m: TypedModule): String? =
-            m.decls.firstOrNull()?.let { (it as? TypedLetDecl)?.loc?.file }
-                ?: m.abilityImpls.firstOrNull()?.loc?.file
-
         val keys = HashMap<Hash, Ref>()
-        fun put(unit: Hash, kind: String, moduleClosure: ByteArray, file: String?, name: () -> String) {
+        fun put(unit: Hash, kind: String, ownSource: ByteArray, file: String?, name: () -> String) {
             if (unit in keys) return
             com.mezze.language.typechecker.PhaseTiming.acc("put") {
             val id = if ("identity" in omit) Hash(hex(digest { str(kind); str(name()) })) else unit
             keys[unit] = Ref(id, Hash(hex(digest {
-                str(SCHEME); bytes(world); str(kind); str(id.hex); bytes(moduleClosure)
+                str(SCHEME); bytes(world); str(kind); str(id.hex); bytes(ownSource)
                 bytes(file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
             })))
             }
         }
         val moduleOfDecl = HashMap<Hash, TypedModule>()
         for (m in p.imported) {
-            val c = com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-closure") { closure(m) } ?: continue
+            val c = file(m) ?: continue
             for (d in m.decls) if (d is TypedLetDecl) {
                 moduleOfDecl.putIfAbsent(d.hash, m)
                 put(d.hash, "let", c, d.loc.file) { m.path + "::" + d.name }
@@ -231,7 +272,7 @@ internal object LoweredUnits {
         // library, fixed for this compiler) by nothing more than the world.
         for (spec in p.specializations) {
             val home = moduleOfDecl[spec.genericHash]
-            val c = if (home != null) closure(home) ?: continue else EMPTY
+            val c = if (home != null) file(home) ?: continue else EMPTY
             put(spec.specializedHash, "spec", c, spec.specializedBody.loc.file) { spec.genericHash.hex + spec.typeArgs }
         }
         return keys

@@ -211,11 +211,11 @@ class IncrementalLoweringTest {
     @Test
     fun `each part of the key is what keeps a reused unit fresh`() {
         val needs = mapOf(
-            "a callee that is inlined changed" to "identity,closure",
-            "a callee that is inlined moved" to "closure,sites",
-            "an impl changed" to "identity,closure,world",
-            "a specialization appeared" to "identity,closure,world,sites",
-            "a type changed shape" to "identity,closure,world",
+            "a callee that is inlined changed" to "identity,file,lookups",
+            "a callee that is inlined moved" to "file,sites,lookups",
+            "an impl changed" to "identity,file,world,lookups",
+            "a specialization appeared" to "identity,file,world,sites,lookups",
+            "a type changed shape" to "identity,file,world,lookups",
         )
         val stale = mutableListOf<String>()
         for ((what, change) in edits) {
@@ -233,5 +233,32 @@ class IncrementalLoweringTest {
             if (!incremental.contentEquals(fromScratch(omit))) stale += what
         }
         assertEquals(edits.map { it.first }, stale, "an edit whose key parts were left out was still lowered fresh")
+    }
+
+    /**
+     * A unit is not keyed on the source of what it imports, only on its own file:
+     * what keeps a caller fresh when a callee it INLINED moves (same identity, new
+     * positions) is the check, on read, of the IR its lowering looked at. Without
+     * that check alone, the caller's kept unit — positions of the old callee — is
+     * reused. And a module that inlines nothing of the edited one is read back.
+     */
+    @Test
+    fun `a unit that inlined a callee is lowered again when the callee's IR moved, and only then`() {
+        program()
+        build(verify)
+        edits.first { it.first == "a callee that is inlined moved" }.second()
+        val (incremental, out) = build(verify)
+        assertTrue(incremental.contentEquals(fromScratch(verify)))
+        val stale = Regex("""stale=(\d+)""").find(out)?.groupValues?.get(1)?.toInt() ?: error("no stale count:\n$out")
+        assertTrue(stale > 0, "no kept unit was found stale by what it looked at:\n$out")
+        assertTrue(reused(out) >= 2, "side's units were not read back:\n$out")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        program()
+        val omit = listOf("-Dmezze.lowering.omit=lookups")
+        build(omit)
+        edits.first { it.first == "a callee that is inlined moved" }.second()
+        val (unchecked, _) = build(omit)
+        assertFalse(unchecked.contentEquals(fromScratch(omit)), "with what a unit looked at unchecked, the moved callee's caller was still lowered fresh")
     }
 }
