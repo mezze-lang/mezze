@@ -300,6 +300,42 @@ class IncrementalLoweringTest {
         assertFalse(unchecked.contentEquals(fromScratch(omit)), "with only changed functions computed again, the entry that inlined the wrapper was still packed fresh")
     }
 
+    /**
+     * A build with nothing to compile — its jar gone, its sources as the last build
+     * left them — packs what that build packed. Moving the wrapper the entry inlines
+     * keeps the entry's identity and changes its final IR: IR kept per identity
+     * (a function's blob, written once) gave the next such build the entry as the
+     * build BEFORE the move packed it.
+     */
+    @Test
+    fun `a build from the store packs the last build's final IR, not an earlier one's`() {
+        runtimeJar()
+        write("Mezze.toml", """
+            [package]
+            name = "inc"
+            version = "0.1.0"
+
+            [[app]]
+            name = "inc"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/app.mz", """
+            let bump = { n: Int } -> n + 1
+
+            let main = {} -> do
+              let f = bump { n = 8 }
+              {}
+        """)
+        build(emptyList())
+        edit("src/app.mz", "let bump", "\n\nlet bump")
+        val (moved, _) = build(emptyList())
+        project.resolve(".build").toFile().deleteRecursively()
+        val (again, _) = build(emptyList())
+        assertTrue(again.contentEquals(moved), "the build after the jar was deleted packed other IR than the build before it")
+        assertTrue(again.contentEquals(fromScratch(emptyList())))
+    }
+
     /** Reusing final IR, the packed IR is the same whatever the number of threads the passes run on. */
     @Test
     fun `an incremental build packs the same IR at any thread count`() {

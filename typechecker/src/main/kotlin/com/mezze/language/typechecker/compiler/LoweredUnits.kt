@@ -137,9 +137,6 @@ internal object LoweredUnits {
 
     internal fun sha(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
 
-    /** Where a unit's functions' encodings are kept: a row of their own, read only when one is decoded. */
-    private fun bodyId(unit: Hash): Hash = Hash("b" + unit.hex)
-
     /** A unit's header (all a build reads of a unit it reuses unchanged) and its body (the encodings). */
     private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, fns: List<Fn>): Pair<ByteArray, ByteArray> {
         val out = java.io.ByteArrayOutputStream()
@@ -231,7 +228,7 @@ internal object LoweredUnits {
                 store.transaction {
                     for ((u, parts) in encoded) keys.getValue(u).let {
                         store.putLoweredUnit(it.id, it.key, parts.first)
-                        store.putLoweredUnit(bodyId(it.id), it.key, parts.second)
+                        store.putLoweredUnitBody(it.id, it.key, parts.second)
                     }
                 }
                 store
@@ -266,7 +263,7 @@ internal object LoweredUnits {
                     val key = keys.getValue(unitOf.getValue(id)).key
                     unitOf.getValue(id) to decode(b) {
                         // Written with the header, in one transaction, under the same key.
-                        store.getLoweredUnit(bodyId(id), key) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
+                        store.getLoweredUnitBody(id, key) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
                     }
                 }
                 .toList().toMap()
@@ -308,16 +305,11 @@ internal object LoweredUnits {
             val (src, _) = p.moduleOf(m.path) ?: return@getOrPut null
             digest { str(m.path + "=" + src.hex) }
         }
-        val keys = HashMap<Hash, Ref>()
+        // Each unit's key worked out after, on every core: a digest each, and thousands of units.
+        class Todo(val unit: Hash, val kind: String, val ownSource: ByteArray, val file: String?, val name: () -> String)
+        val todo = LinkedHashMap<Hash, Todo>()
         fun put(unit: Hash, kind: String, ownSource: ByteArray, file: String?, name: () -> String) {
-            if (unit in keys) return
-            com.mezze.language.typechecker.PhaseTiming.acc("put") {
-            val id = if ("identity" in omit) Hash(hex(digest { str(kind); str(name()) })) else unit
-            keys[unit] = Ref(id, Hash(hex(digest {
-                str(SCHEME); bytes(world); str(kind); str(id.hex); bytes(ownSource)
-                bytes(file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
-            })))
-            }
+            todo.putIfAbsent(unit, Todo(unit, kind, ownSource, file, name))
         }
         val moduleOfDecl = HashMap<Hash, TypedModule>()
         for (m in p.imported) {
@@ -338,7 +330,15 @@ internal object LoweredUnits {
             val c = if (home != null) file(home) ?: continue else EMPTY
             put(spec.specializedHash, "spec", c, spec.specializedBody.loc.file) { spec.genericHash.hex + spec.typeArgs }
         }
-        return keys
+        return com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-digest") {
+            todo.values.toList().parallelStream().map { t ->
+                val id = if ("identity" in omit) Hash(hex(digest { str(t.kind); str(t.name()) })) else t.unit
+                t.unit to Ref(id, Hash(hex(digest {
+                    str(SCHEME); bytes(world); str(t.kind); str(id.hex); bytes(t.ownSource)
+                    bytes(t.file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
+                })))
+            }.toList().toMap(HashMap())
+        }
     }
 
     private fun world(p: Program): ByteArray = digest {

@@ -154,7 +154,11 @@ class SQLiteMezzeStore private constructor(
         //    third of what keeping a check cost.
         // 27: lowered_units — a declaration as lowering left it, under the key
         //    of everything its lowering read, so an unchanged one is not lowered again.
-        const val SCHEMA_VERSION = 27
+        // 28: a program's final IR is kept ONCE, by the digest of its bytes
+        //    (`ir_elements`), and each entry's packed closure as its functions'
+        //    digests (`final_closure`); lowered functions no longer carry their IR
+        //    in `blobs` (it could go stale: one identity, two final forms).
+        const val SCHEMA_VERSION = 28
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -461,10 +465,12 @@ class SQLiteMezzeStore private constructor(
             s.executeUpdate("PRAGMA journal_mode=WAL")
             s.executeUpdate("PRAGMA synchronous=NORMAL")
             s.executeUpdate("PRAGMA temp_store=MEMORY")
-            // Page cache and memory map: 64 MB and 256 MB unless MEZZE_SQLITE_CACHE_KB /
+            // Page cache 64 MB and no memory map, unless MEZZE_SQLITE_CACHE_KB /
             // MEZZE_SQLITE_MMAP_BYTES say otherwise (for measuring what each costs and buys).
+            // MEASURED (bench, native): a 256 MB map cost ~100 MB of resident memory per
+            // build for the same wall time.
             val cacheKb = System.getenv("MEZZE_SQLITE_CACHE_KB")?.toLongOrNull() ?: 64000L
-            val mmap = System.getenv("MEZZE_SQLITE_MMAP_BYTES")?.toLongOrNull() ?: 268435456L
+            val mmap = System.getenv("MEZZE_SQLITE_MMAP_BYTES")?.toLongOrNull() ?: 0L
             s.executeUpdate("PRAGMA cache_size=-$cacheKb")
             s.executeUpdate("PRAGMA mmap_size=$mmap")
             // FKs ON (v7+): every hash-pointing column has REFERENCES
@@ -1309,6 +1315,35 @@ class SQLiteMezzeStore private constructor(
                     ir   BLOB NOT NULL
                 ) WITHOUT ROWID
             """.trimIndent())
+
+            // A program's final IR, once: each function's element (the bytes a jar
+            // carries) under the digest of those bytes, written if absent. Which
+            // elements an entry's packed closure is made of: one row a function, in
+            // hash order — the order it is packed in. An edit rewrites the rows of
+            // the functions it changed; an element no closure names is deleted.
+            // A unit's body (its functions' encodings), apart from the headers every build scans.
+            s.executeUpdate("""
+                CREATE TABLE lowered_unit_bodies (
+                    unit TEXT PRIMARY KEY,
+                    key  TEXT NOT NULL,
+                    ir   BLOB NOT NULL
+                )
+            """.trimIndent())
+            s.executeUpdate("""
+                CREATE TABLE ir_elements (
+                    digest BLOB PRIMARY KEY,
+                    bytes  BLOB NOT NULL
+                )
+            """.trimIndent())
+            s.executeUpdate("""
+                CREATE TABLE final_closure (
+                    entry  TEXT NOT NULL,
+                    hash   TEXT NOT NULL,
+                    digest BLOB NOT NULL,
+                    PRIMARY KEY (entry, hash)
+                ) WITHOUT ROWID
+            """.trimIndent())
+            s.executeUpdate("CREATE INDEX idx_final_closure_digest ON final_closure(digest)")
 
             // A module as last stamped: the record of what it was stamped from
             // and what its importers need of it, and the stamped tree, read only
@@ -2489,6 +2524,90 @@ class SQLiteMezzeStore private constructor(
         getLoweredUnitStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
     }
 
+    // ── a program's final IR, once (schema 28) ──────────────────────────────
+
+    @Synchronized
+    override fun readFinalClosure(entry: String, withBytes: Boolean, each: (com.mezze.language.store.FinalElement) -> Unit): Boolean {
+        val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? ORDER BY c.hash"
+            else "SELECT c.hash, c.digest FROM final_closure c WHERE c.entry = ? ORDER BY c.hash"
+        var any = false
+        conn.prepareStatement(sql).use { st ->
+            st.setString(1, entry)
+            st.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val bytes = if (withBytes) rs.getBytes(3) ?: return false else null
+                    each(com.mezze.language.store.FinalElement(Hash(rs.getString(1)), rs.getBytes(2), bytes))
+                    any = true
+                }
+            }
+        }
+        return any
+    }
+
+    @Synchronized
+    override fun updateFinalClosure(entry: String, put: List<com.mezze.language.store.FinalElement>, removed: Collection<Hash>) {
+        if (put.isEmpty() && removed.isEmpty()) return
+        // The digests rows named before: one no row names after is garbage.
+        val replaced = ArrayList<ByteArray>()
+        conn.prepareStatement("SELECT digest FROM final_closure WHERE entry = ? AND hash = ?").use { st ->
+            for (h in put.map { it.hash } + removed) {
+                st.setString(1, entry); st.setString(2, h.hex)
+                st.executeQuery().use { rs -> if (rs.next()) replaced.add(rs.getBytes(1)) }
+            }
+        }
+        conn.prepareStatement("INSERT OR IGNORE INTO ir_elements (digest, bytes) VALUES (?, ?)").use { st ->
+            for (e in put) {
+                val b = e.bytes ?: continue
+                st.setBytes(1, e.digest); st.setBytes(2, b); st.addBatch()
+                putSinceCheckpoint += b.size
+            }
+            st.executeBatch()
+        }
+        conn.prepareStatement("INSERT OR REPLACE INTO final_closure (entry, hash, digest) VALUES (?, ?, ?)").use { st ->
+            for (e in put) { st.setString(1, entry); st.setString(2, e.hash.hex); st.setBytes(3, e.digest); st.addBatch() }
+            st.executeBatch()
+        }
+        conn.prepareStatement("DELETE FROM final_closure WHERE entry = ? AND hash = ?").use { st ->
+            for (h in removed) { st.setString(1, entry); st.setString(2, h.hex); st.addBatch() }
+            st.executeBatch()
+        }
+        if (replaced.isEmpty()) return
+        conn.prepareStatement("DELETE FROM ir_elements WHERE digest = ? AND NOT EXISTS (SELECT 1 FROM final_closure WHERE digest = ?)").use { st ->
+            for (d in replaced) { st.setBytes(1, d); st.setBytes(2, d); st.addBatch() }
+            st.executeBatch()
+        }
+    }
+
+    @Synchronized
+    override fun putFunctionStubs(hashes: Collection<Hash>) {
+        if (hashes.isEmpty()) return
+        conn.prepareStatement("INSERT OR IGNORE INTO blobs (hash, kind, visibility, typed, ir) VALUES (?, 'FUNCTION', 'PRIVATE', NULL, NULL)").use { st ->
+            for (h in hashes) { st.setString(1, h.hex); st.addBatch() }
+            st.executeBatch()
+        }
+    }
+
+    private val putUnitBodyStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO lowered_unit_bodies (unit, key, ir) VALUES (?, ?, ?)")
+    }
+
+    override fun putLoweredUnitBody(unit: Hash, key: Hash, body: ByteArray) {
+        synchronized(this) {
+            putUnitBodyStmt.setString(1, unit.hex); putUnitBodyStmt.setString(2, key.hex); putUnitBodyStmt.setBytes(3, body)
+            putUnitBodyStmt.executeUpdate()
+            putSinceCheckpoint += body.size
+        }
+    }
+
+    private val getUnitBodyStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT ir FROM lowered_unit_bodies WHERE unit = ? AND key = ?")
+    }
+
+    override fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = synchronized(this) {
+        getUnitBodyStmt.setString(1, unit.hex); getUnitBodyStmt.setString(2, key.hex)
+        getUnitBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+    }
+
     private val putStampedStmt: PreparedStatement by lazy {
         conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
     }
@@ -2679,10 +2798,14 @@ class SQLiteMezzeStore private constructor(
     // APPS
     // ====================================================================
 
+    // An upsert, not a REPLACE: a REPLACE deletes the row, and with it (ON DELETE
+    // CASCADE) the app's function list and performer records.
     private val putAppStmt: PreparedStatement by lazy {
         conn.prepareStatement("""
-            INSERT OR REPLACE INTO apps (name, entry_hash, entry_name, entry_module, source_file)
+            INSERT INTO apps (name, entry_hash, entry_name, entry_module, source_file)
             VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET entry_hash = excluded.entry_hash, entry_name = excluded.entry_name,
+                entry_module = excluded.entry_module, source_file = excluded.source_file
         """.trimIndent())
     }
 
@@ -2774,6 +2897,31 @@ class SQLiteMezzeStore private constructor(
                 "internal: mezze store failed to register app function hashes for '$name' " +
                 "(count=${deduped.size}, distinct=${seen.size}): ${e.message}", e
             )
+        }
+    }
+
+    /**
+     * The difference only: an edit changes a few of thousands of rows. A row added
+     * takes the next free position (positions say nothing but that two rows differ;
+     * every reader sorts by hash).
+     */
+    @Synchronized
+    override fun updateAppFunctionHashes(name: String, was: Set<Hash>, now: Collection<Hash>) {
+        val nowSet = now.toHashSet()
+        val gone = was.filter { it !in nowSet }
+        val added = nowSet.filter { it !in was }
+        if (gone.isEmpty() && added.isEmpty()) return
+        conn.prepareStatement("DELETE FROM app_functions WHERE app_name = ? AND hash = ?").use { st ->
+            for (h in gone) { st.setString(1, name); st.setString(2, h.hex); st.addBatch() }
+            st.executeBatch()
+        }
+        if (added.isEmpty()) return
+        var next = conn.prepareStatement("SELECT COALESCE(MAX(ord), -1) + 1 FROM app_functions WHERE app_name = ?").use { st ->
+            st.setString(1, name); st.executeQuery().use { rs -> rs.next(); rs.getInt(1) }
+        }
+        conn.prepareStatement("INSERT OR IGNORE INTO app_functions (app_name, hash, ord) VALUES (?, ?, ?)").use { st ->
+            for (h in added.sortedBy { it.hex }) { st.setString(1, name); st.setString(2, h.hex); st.setInt(3, next++); st.addBatch() }
+            st.executeBatch()
         }
     }
 
@@ -3117,8 +3265,9 @@ class SQLiteMezzeStore private constructor(
     // Not its own transaction: a nested one commits the caller's early. The
     // populate that computes [hashes] already runs in one.
     @Synchronized
-    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>) {
-        val before = conn.prepareStatement("SELECT hash FROM blob_owners WHERE owner = ?").use { st ->
+    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) {
+        // What the owner claimed: as the caller knows it (the list it keeps beside it), or read.
+        val before = before?.mapTo(HashSet()) { it.hex } ?: conn.prepareStatement("SELECT hash FROM blob_owners WHERE owner = ?").use { st ->
             st.setString(1, owner)
             st.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }
         }

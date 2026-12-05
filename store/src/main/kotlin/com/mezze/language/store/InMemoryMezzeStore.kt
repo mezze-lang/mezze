@@ -379,7 +379,32 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getCodeHash(hash: Hash): Hash? = codeHashes[hash]
     override fun getHashesForCode(code: Hash): List<Hash> = codeHashes.filterValues { it == code }.keys.toList()
 
-    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>) {
+    private class Kept(val digest: ByteArray)
+    private val finalClosures = HashMap<String, java.util.TreeMap<String, Kept>>()
+    private val irElements = HashMap<String, ByteArray>()
+    private fun hexOf(d: ByteArray) = d.joinToString("") { "%02x".format(it) }
+
+    @Synchronized
+    override fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean {
+        val rows = finalClosures[entry] ?: return false
+        if (rows.values.any { hexOf(it.digest) !in irElements }) return false
+        for ((h, k) in rows) each(FinalElement(Hash(h), k.digest, if (withBytes) irElements.getValue(hexOf(k.digest)) else null))
+        return true
+    }
+
+    @Synchronized
+    override fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) {
+        val rows = finalClosures.getOrPut(entry) { java.util.TreeMap() }
+        for (e in put) {
+            e.bytes?.let { irElements.putIfAbsent(hexOf(e.digest), it) }
+            rows[e.hash.hex] = Kept(e.digest)
+        }
+        for (h in removed) rows.remove(h.hex)
+        val live = finalClosures.values.flatMapTo(HashSet()) { r -> r.values.map { hexOf(it.digest) } }
+        irElements.keys.retainAll(live)
+    }
+
+    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) {
         val dropped = (blobOwners.put(owner, hashes.toSet()) ?: emptySet()) - hashes
         val garbage = dropped.filterTo(HashSet()) { h -> blobOwners.values.none { h in it } }
         if (garbage.isEmpty()) return

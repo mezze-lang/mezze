@@ -102,6 +102,15 @@ interface MezzeStore : AutoCloseable {
         })
     }
 
+    /**
+     * A row for each of [hashes] that has none: a private function, with neither
+     * typed form nor IR (what its edges and code hash hang off). A row that exists
+     * is left as it is.
+     */
+    fun putFunctionStubs(hashes: Collection<Hash>) {
+        for (h in hashes) if (getBlob(h) == null) putBlob(h, BlobKind.FUNCTION, Visibility.PRIVATE, null, null)
+    }
+
     /** Bulk existence check — returns the subset of hashes already present. */
     fun blobsExist(hashes: Collection<Hash>): Set<Hash>
 
@@ -411,6 +420,32 @@ interface MezzeStore : AutoCloseable {
     fun getLoweredUnit(unit: Hash, key: Hash): ByteArray? = getLoweredUnits(mapOf(unit to key))[unit]
 
     /**
+     * A unit's body (its functions' encodings), kept apart from the units
+     * [getLoweredUnits] scans: a build reads every unit's header and only the
+     * bodies of the units it decodes.
+     */
+    fun putLoweredUnitBody(unit: Hash, key: Hash, body: ByteArray) = putLoweredUnit(Hash("b" + unit.hex), key, body)
+
+    /** [unit]'s body kept under exactly [key]. */
+    fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = getLoweredUnit(Hash("b" + unit.hex), key)
+
+    /**
+     * [entry]'s packed closure as the last build of it kept it: each function's
+     * element digest, and its bytes when [withBytes], in hash order (the order it
+     * is packed in). False — and nothing to rely on — when there is none, or an
+     * element it names is missing.
+     */
+    fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = false
+
+    /**
+     * [entry]'s packed closure changed: each of [put] names its function's element
+     * now (its bytes given when the element may not be stored yet: written if
+     * absent), each of [removed] is in it no more. An element no closure names any
+     * more is deleted.
+     */
+    fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) {}
+
+    /**
      * A module as last STAMPED (its declarations given their identities): the
      * [record] of what it was stamped from and what its importers need of it, the
      * stamped [tree], and the ability [impls] it declares — each read only when
@@ -483,6 +518,9 @@ interface MezzeStore : AutoCloseable {
      * The store enforces it as a defense-in-depth invariant.
      */
     fun setAppFunctionHashes(name: String, hashes: List<Hash>)
+
+    /** [setAppFunctionHashes] to [now], for a caller that knows the list [was] (what the store holds): only the difference is written. */
+    fun updateAppFunctionHashes(name: String, was: Set<Hash>, now: Collection<Hash>) = setAppFunctionHashes(name, now.distinct())
     fun getAppFunctionHashes(name: String): List<Hash>
     fun setAppPerformerRecords(name: String, records: List<Array<String>>)
     fun getAppPerformerRecords(name: String): List<Array<String>>
@@ -542,7 +580,7 @@ interface MezzeStore : AutoCloseable {
      * Only blobs some owner once claimed are ever deleted: a blob written by
      * anything that records no ownership is never touched.
      */
-    fun replaceBlobOwnership(owner: String, hashes: Set<Hash>)
+    fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>? = null)
     fun getDeclsForModule(modulePath: String): List<DeclRow>
     fun searchDeclsByName(query: String): List<DeclRow>
     fun getDeclsByKind(kind: DeclKind): List<DeclRow>
@@ -915,3 +953,6 @@ data class MonoSpecializationRow(
         other is MonoSpecializationRow && specializedHash == other.specializedHash
     override fun hashCode(): Int = specializedHash.hashCode()
 }
+
+/** One function of a packed closure: its [hash], the [digest] of its element's bytes, and the [bytes] when read or to be written. */
+class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?)

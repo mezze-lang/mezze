@@ -674,10 +674,8 @@ object WireRunner {
                 }
                 com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-persist") {
                     com.mezze.language.codebase.StorePopulator.populate(store, toWrite, modulePath, appFile.absolutePath, sourceHash,
-                        entrySource = source, parsedModule = ast, loadedParsedModules = parsedOf, stored = stored)
-                    store.transaction {
+                        entrySource = source, parsedModule = ast, loadedParsedModules = parsedOf, stored = stored, keepIR = false, app = appName) {
                         store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
-                        store.setAppFunctionHashes(appName, hashes)
                         store.setAppPerformerRecords(appName, result.performerRecords)
                     }
                 }

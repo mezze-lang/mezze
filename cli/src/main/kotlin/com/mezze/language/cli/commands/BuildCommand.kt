@@ -673,13 +673,14 @@ class BuildCommand {
                     loadedParsedModules = depParsedModules,
                     // What the last build of this app wrote is in the store whole.
                     stored = store.getAppFunctionHashes(appName).toHashSet(),
-                )
+                    // The program's final IR is kept once, packed (FinalPrograms), not in each function's blob.
+                    keepIR = false,
+                    app = appName,
+                ) {
+                    store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
+                    store.setAppPerformerRecords(appName, typeCheckResult.performerRecords)
+                }
             }
-            com.mezze.language.typechecker.PhaseTiming.phase(null, "store-app") { store.transaction {
-                store.putApp(appName, entryHash, entryName, modulePath, appFile.absolutePath)
-                com.mezze.language.typechecker.PhaseTiming.acc("app-functions") { store.setAppFunctionHashes(appName, typeCheckResult.loweredFunctions.functionHashes()) }
-                store.setAppPerformerRecords(appName, typeCheckResult.performerRecords)
-            } }
             if (timing) System.err.println("[${ms()}ms] store populated")
         }
 

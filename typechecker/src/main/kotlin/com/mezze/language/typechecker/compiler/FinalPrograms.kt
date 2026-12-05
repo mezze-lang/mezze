@@ -44,7 +44,7 @@ import java.io.DataOutputStream
  * packed closure differs (`LoweredUnits.verify`, `NativeBuildPath`).
  */
 object FinalPrograms {
-    private const val SCHEME = "final-program-1"
+    private const val SCHEME = "final-program-2"
 
     /** Set by a build that packs an app: only it keeps and reads final IR. */
     @Volatile
@@ -64,14 +64,9 @@ object FinalPrograms {
     private fun key(): Hash = Hash(sha(SCHEME + "\u0000" + LoweringFlags.NAMES.joinToString("\u0000") { it + "=" + (System.getenv(it) ?: "") }))
 
     private fun indexId(entry: String) = Hash(sha("final-program-index\u0000$entry"))
-    /**
-     * The packed closure is kept in [BUCKETS] rows by the first two hex digits of a
-     * function's hash — the closure is in hash order, so the buckets in order are the
-     * pack — and an edit rewrites only the buckets whose functions changed.
-     */
-    private const val BUCKETS = 256
-    private fun packId(entry: String, bucket: Int) = Hash(sha("final-program-pack\u0000$entry\u0000$bucket"))
-    private fun bucketOf(h: Hash): Int = Character.digit(h.hex[0], 16) * 16 + Character.digit(h.hex[1], 16)
+
+    /** The digest an element is kept under: of its bytes, and nothing else. */
+    internal fun digestOf(element: ByteArray): ByteArray = java.security.MessageDigest.getInstance("SHA-256").digest(element)
 
     @Volatile private var pendingKeep: Thread? = null
 
@@ -83,19 +78,25 @@ object FinalPrograms {
         awaitKept()
         val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
         val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.decode(it) }.getOrNull() } }
-        // The pack is large and needed only at packing: read beside lowering.
-        val pack = index?.let { ix ->
-            java.util.concurrent.CompletableFuture.supplyAsync {
-                val out = arrayOfNulls<ByteArray>(BUCKETS)
-                for (b in 0 until BUCKETS) {
-                    val k = ix.buckets[b]
-                    if (k.isEmpty()) continue
-                    out[b] = store.getLoweredUnit(packId(entry, b), Hash(k)) ?: return@supplyAsync null
-                }
-                out
+        // The closure's elements are needed only at packing: read beside lowering.
+        val pack = index?.let { java.util.concurrent.CompletableFuture.supplyAsync { OldPack.read(store, entry) } }
+        return Session(store, entry, index, pack).also { last = it }
+    }
+
+    /**
+     * The closure the last build packed, as the store keeps it ([MezzeStore.readFinalClosure]):
+     * its functions in hash order, each one's element digest and bytes.
+     */
+    internal class OldPack(val order: Array<Hash>, val digests: Array<ByteArray>, val bytes: Array<ByteArray>) {
+        val at: HashMap<Hash, Int> = HashMap<Hash, Int>(order.size * 2).also { m -> for (i in order.indices) m[order[i]] = i }
+
+        companion object {
+            fun read(store: MezzeStore, entry: String): OldPack? = PhaseTiming.phase(null, "final-closure-read") {
+                val hs = ArrayList<Hash>(); val ds = ArrayList<ByteArray>(); val bs = ArrayList<ByteArray>()
+                val ok = store.readFinalClosure(entry, withBytes = true) { e -> hs.add(e.hash); ds.add(e.digest); bs.add(e.bytes!!) }
+                if (!ok) null else OldPack(hs.toTypedArray(), ds.toTypedArray(), bs.toTypedArray())
             }
         }
-        return Session(store, entry, index, pack).also { last = it }
     }
 
     // ── the index ───────────────────────────────────────────────────────────
@@ -120,10 +121,6 @@ object FinalPrograms {
         /** A candidate (by number) → who mentions it. */
         val shaped: Map<Int, IntArray>,
         val plans: Map<Int, ParamScalarizer.Plan>,
-        val closure: IntArray,
-        val closureSizes: IntArray,
-        /** Each bucket's key (the digest of its bytes); empty for an empty bucket. */
-        val buckets: Array<String>,
     ) {
         val position: HashMap<Hash, Int> = HashMap<Hash, Int>(user.size * 2).also { m -> for (i in user.indices) m[hashes[user[i]]] = i }
 
@@ -142,8 +139,6 @@ object FinalPrograms {
             d.writeInt(shaped.size); for ((h, m) in shaped.entries.sortedBy { it.key }) { d.writeInt(h); ints(m) }
             d.writeInt(plans.size)
             for ((h, p) in plans.entries.sortedBy { it.key }) { d.writeInt(h); d.writeUTF(p.paramName); d.writeInt(p.fields.size); for (f in p.fields) d.writeUTF(f) }
-            ints(closure); ints(closureSizes)
-            for (b in buckets) d.writeUTF(b)
             return out.toByteArray()
         }
 
@@ -168,10 +163,9 @@ object FinalPrograms {
                         m[h] = ParamScalarizer.Plan(hashes[h], p, fields)
                     }
                 }
-                val closure = ints(); val sizes = ints()
                 @Suppress("UNCHECKED_CAST")
                 return Index(hashes, user, digests as Array<ByteArray>, s0 as Array<IntArray>, s10 as Array<IntArray>, mentions as Array<IntArray>,
-                    wrappers, refolded, hofs, closureHofs, shaped, plans, closure, sizes, Array(BUCKETS) { d.readUTF() })
+                    wrappers, refolded, hofs, closureHofs, shaped, plans)
             }
         }
     }
@@ -235,7 +229,7 @@ object FinalPrograms {
         private val store: MezzeStore,
         private val entry: String,
         private val index: Index?,
-        private val pack: java.util.concurrent.CompletableFuture<Array<ByteArray?>?>?,
+        private var pack: java.util.concurrent.CompletableFuture<OldPack?>?,
     ) {
         /** Why final IR was not reused, or null when it was (for tests and timing). */
         var fullBecause: String? = "not lowered"
@@ -309,17 +303,20 @@ object FinalPrograms {
             val e = engine ?: return null
             val ix = index!!
             val old = pack?.join() ?: run { fullBecause = "no pack"; return null }
+            oldPack = old
             return PhaseTiming.phase(null, "final-pack") { e.pack(ix, old, ownRecords, stdlibPerformers) }
                 .also { if (it == null) fullBecause = e.closureBail }
         }
 
         private var closureRows: Closure? = null
+        /** The closure the last build kept, once read for packing (what an edit's write is the difference from). */
+        private var oldPack: OldPack? = null
         private var closureHofs: Set<Hash> = emptySet()
 
         /** The closure a build packed the ordinary way, element by element, for the index it keeps. */
         fun packedFully(closure: List<FunctionIR>, elements: List<ByteArray>, hadComptime: Boolean) {
             if (hadComptime) { closureRows = null; return }
-            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }, { null })
+            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }) { null }
             // The classifier the closure's canonicalization built: over the closure before it.
             val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
             val e = engine
@@ -343,7 +340,7 @@ object FinalPrograms {
          * compile reads what it needs from the store.
          */
         fun release() {
-            rows = emptyList(); facts = null; fullFinal = null; closureRows = null
+            rows = emptyList(); facts = null; fullFinal = null; closureRows = null; pack = null; oldPack = null
             engine?.packedClosure = null
             engine = null; held?.set(null); held = null
             if (last === this) last = null
@@ -370,31 +367,29 @@ object FinalPrograms {
                 user[i] = n.of(r.hash); digests.add(r.digest)
                 s0.add(r.s0refs.map { n.of(it) }.toIntArray()); s10.add(r.s10refs.map { n.of(it) }.toIntArray()); m.add(n.all(r.mentions))
             }
-            // The pack by bucket; a bucket the last build kept the same is neither assembled nor written again.
-            val members = Array(BUCKETS) { ArrayList<Int>() }
-            for ((i, h) in closure.withIndex()) members[bucketOf(h)].add(i)
-            val buckets = arrayOfNulls<ByteArray>(BUCKETS)
-            val keys = Array(BUCKETS) { b ->
-                if (members[b].isEmpty()) "" else c.sameAs(b) ?: run {
-                    val out = ByteArrayOutputStream(members[b].sumOf { c.sizes[it] })
-                    for (i in members[b]) out.write(c.element(i))
-                    out.toByteArray().also { buckets[b] = it }.let { hex(LoweredUnits.sha(it)) }
-                }
-            }
-            val closureIdx = closure.map { n.of(it) }.toIntArray()
             val facts = arrayOf(n.all(f.wrappers), n.all(f.refolded), n.all(f.hofs), n.all(if (reused != null) e!!.closureHofsNow else closureHofs))
             val shapedIdx = f.shaped.entries.associate { (h, ms) -> n.of(h) to n.all(ms) }
             val plansIdx = f.plans.entries.associate { (h, p) -> n.of(h) to p }
             val bytes = Index(n.hashes.toTypedArray(), user, digests.toTypedArray(), s0.toTypedArray(), s10.toTypedArray(), m.toTypedArray(),
-                facts[0], facts[1], facts[2], facts[3], shapedIdx, plansIdx, closureIdx, c.sizes, keys).encode()
-            val was = index?.buckets
+                facts[0], facts[1], facts[2], facts[3], shapedIdx, plansIdx).encode()
+            // Each element's digest: kept for one reused as it was, worked out for the rest.
+            val elementDigests = java.util.stream.IntStream.range(0, closure.size).parallel()
+                .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList()
+            val was = oldPack
             return {
                 store.transaction {
-                    for (b in 0 until BUCKETS) {
-                        val bb = buckets[b] ?: continue
-                        if (was != null && was[b] == keys[b]) continue
-                        store.putLoweredUnit(packId(entry, b), Hash(keys[b]), bb)
+                    // What the store's closure names now, as read for packing or (a full build) asked here.
+                    val old = HashMap<Hash, ByteArray>()
+                    if (was != null) for (i in was.order.indices) old[was.order[i]] = was.digests[i]
+                    else store.readFinalClosure(entry, withBytes = false) { r -> old[r.hash] = r.digest }
+                    val put = ArrayList<com.mezze.language.store.FinalElement>()
+                    for ((k, h) in closure.withIndex()) {
+                        val d = elementDigests[k]
+                        if (old[h]?.contentEquals(d) == true) continue
+                        put.add(com.mezze.language.store.FinalElement(h, d, c.element(k)))
                     }
+                    val now = closure.toHashSet()
+                    store.updateFinalClosure(entry, put, old.keys.filter { it !in now })
                     store.putLoweredUnit(indexId(entry), key(), bytes)
                 }
             }
@@ -402,11 +397,11 @@ object FinalPrograms {
     }
 
     /**
-     * A packed closure, for the index: its functions in order, each element's size
-     * and bytes, and for a bucket that holds exactly what the last build's did, its
-     * kept key (null: assemble and write it).
+     * A packed closure, to keep: its functions in order, each element's size and
+     * bytes, and for an element reused as the last build kept it, its digest (null:
+     * work it out).
      */
-    private class Closure(val order: List<Hash>, val sizes: IntArray, val element: (Int) -> ByteArray, val sameAs: (Int) -> String?)
+    private class Closure(val order: List<Hash>, val sizes: IntArray, val element: (Int) -> ByteArray, val keptDigest: (Int) -> ByteArray?)
 
     /** The whole-program facts a build keeps ([Index]). */
     private class Facts(
@@ -657,7 +652,7 @@ object FinalPrograms {
 
         fun pack(
             ix: Index,
-            oldPack: Array<ByteArray?>,
+            old: OldPack,
             ownRecords: List<Array<String>>,
             stdlibPerformers: (seed: Set<Hash>) -> Pair<List<Array<String>>, List<FunctionIR>>,
         ): Packed? {
@@ -685,16 +680,7 @@ object FinalPrograms {
             for (h in all) if (h in stdlib) closure.add(h)
             val order = closure.sortedBy { it.hex }
 
-            // Where each function of the last closure is in its bucket.
-            val oldAt = HashMap<Hash, Int>(ix.closure.size * 2)
-            val oldStart = IntArray(ix.closure.size)
-            val fill = IntArray(BUCKETS)
-            val oldMembers = Array(BUCKETS) { ArrayList<Hash>() }
-            for (i in ix.closure.indices) {
-                val h = ix.hashes[ix.closure[i]]
-                val b = bucketOf(h)
-                oldAt[h] = i; oldStart[i] = fill[b]; fill[b] += ix.closureSizes[i]; oldMembers[b].add(h)
-            }
+            val oldAt = old.at
             val fresh = order.filter { it in dirty || it !in oldAt }
             val comptime = com.mezze.language.comptime.ComptimeIr()
             fun s10(h: Hash): FunctionIR? = if (h !in closure) null else if (h in user) at(LAST, h) else stdlib[h]
@@ -709,25 +695,11 @@ object FinalPrograms {
             val canon = ChainCanonicalizer.canonicalize(StageView(own) { s10(it) }, anyHof = hofsNow.isNotEmpty())
             val encoded = own.keys.toList().parallelStream().map { h -> h to com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(canon[h] ?: own.getValue(h)) }
                 .toList().toMap()
-            val sizes = IntArray(order.size) { k -> encoded[order[k]]?.size ?: ix.closureSizes[oldAt.getValue(order[k])] }
-            // The list never joined: each element is a slice of its bucket as read from the store, or
-            // its fresh encoding — and neighbours in one bucket are one slice. Written to the jar as is.
-            val arrays = arrayOfNulls<ByteArray>(order.size)
-            val starts = IntArray(order.size)
-            val segments = ArrayList<Segment>()
-            for ((k, h) in order.withIndex()) {
-                val fresh = encoded[h]
-                val (arr, from) = if (fresh != null) fresh to 0 else { val i = oldAt.getValue(h); oldPack[bucketOf(h)]!! to oldStart[i] }
-                arrays[k] = arr; starts[k] = from
-                val last = segments.lastOrNull()
-                if (last != null && last.array === arr && last.from + last.length == from) segments[segments.size - 1] = Segment(arr, last.from, last.length + sizes[k])
-                else segments.add(Segment(arr, from, sizes[k]))
-            }
-            val newMembers = Array(BUCKETS) { ArrayList<Hash>() }
-            for (h in order) newMembers[bucketOf(h)].add(h)
-            packedClosure = Closure(order, sizes, { k -> arrays[k]!!.copyOfRange(starts[k], starts[k] + sizes[k]) }) { b ->
-                ix.buckets[b].takeIf { it.isNotEmpty() && newMembers[b] == oldMembers[b] && newMembers[b].none { it in encoded } }
-            }
+            val sizes = IntArray(order.size) { k -> encoded[order[k]]?.size ?: old.bytes[oldAt.getValue(order[k])].size }
+            // The list never joined: each element is its bytes as read from the store, or its fresh encoding.
+            val arrays = Array(order.size) { k -> encoded[order[k]] ?: old.bytes[oldAt.getValue(order[k])] }
+            val segments = arrays.map { Segment(it, 0, it.size) }
+            packedClosure = Closure(order, sizes, { k -> arrays[k] }) { k -> if (order[k] in encoded) null else old.digests[oldAt.getValue(order[k])] }
             return Packed(segments, order.size, ownRecords + records, order, sizes)
         }
     }

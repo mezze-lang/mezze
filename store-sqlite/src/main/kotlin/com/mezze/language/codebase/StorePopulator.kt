@@ -91,6 +91,16 @@ object StorePopulator {
          * anything for them, so they are not even asked about.
          */
         stored: Set<Hash> = emptySet(),
+        /**
+         * Whether each function's lowered IR is written into its blob. A build and
+         * `mez dev` keep a program's final IR once, packed (`FinalPrograms`), and
+         * pass false: their functions get a row (for edges and code hash) and no IR.
+         */
+        keepIR: Boolean = true,
+        /** The app whose function list ([stored], when given) is brought to this run's, in this write. */
+        app: String? = null,
+        /** More of the caller's writes, in this write's transaction (one commit, not two). */
+        alsoWrite: () -> Unit = {},
     ): PopulateDelta {
         // Collect all hashes we might write so we can do one bulk existence check.
         val candidateHashes = T.phase(null, "pop-candidates") { candidatesOf(result, stored) }
@@ -102,7 +112,7 @@ object StorePopulator {
         // The functions' IR, edges and code hashes are worked out on other threads while the
         // index below is written: only the writes are this thread's (the connection is one).
         val functions = T.phase(null, "pop-functions") { loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] } }
-        val irWork = if (result.loweredFunctions.isNotEmpty()) T.phase(null, "pop-ir-start") { IrWork.start(store, functions) } else null
+        val irWork = if (result.loweredFunctions.isNotEmpty()) T.phase(null, "pop-ir-start") { IrWork.start(store, functions, keepIR) } else null
 
         T.phase(null, "pop-transaction") { store.transaction {
             // Register the module — always update (file may have new sourceHash).
@@ -230,8 +240,12 @@ object StorePopulator {
                 com.mezze.language.typechecker.PhaseTiming.phase(null, "populate-codehash") { irWork.writeCodeHashes() }
                 // Only when this run lowered: a check-only index has no functions,
                 // and that says nothing about which ones the program still needs.
-                T.acc("ownership") { store.replaceBlobOwnership("lowered:$modulePath", loweredHashes.toHashSet()) }
+                // What the owner claimed is the app's last function list when the caller read it ([stored]).
+                T.acc("ownership") { store.replaceBlobOwnership("lowered:$modulePath", loweredHashes.toHashSet(), before = if (app != null) stored else null) }
             }
+            // The app's row first: its function list refers to it.
+            T.acc("also-write") { alsoWrite() }
+            if (app != null && irWork != null) T.acc("app-functions") { store.updateAppFunctionHashes(app, stored, loweredHashes.toHashSet()) }
         } }
 
         return PopulateDelta(newHashes = newHashes, unchangedHashes = existing)
@@ -853,6 +867,7 @@ object StorePopulator {
      */
     private class IrWork private constructor(
         private val store: MezzeStore,
+        private val keepIR: Boolean,
         private val functions: List<FunctionIR>,
         private val withIR: Set<Hash>,
         private val known: Map<Hash, Hash>,
@@ -873,9 +888,16 @@ object StorePopulator {
         /** The IR of every function not stored with IR yet, then the edges of each that has none. */
         fun writeIR() {
             startCodes()
-            for (fn in functions) if (fn.hash in withIR) verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
-            val irs = T.acc("ir-serialize") { bytes.get() }
-            T.acc("ir-write") { store.putIRs(irs) }
+            if (keepIR) {
+                for (fn in functions) if (fn.hash in withIR) verifyHeld(store, fn.hash, "lowered") { StoreSerialization.serializeFunctionIR(fn) }
+                val irs = T.acc("ir-serialize") { bytes.get() }
+                T.acc("ir-write") { store.putIRs(irs) }
+            } else T.acc("ir-write") {
+                // A row for each that has none in any tier (a standard library function lowered here has its own).
+                val hashes = functions.map { it.hash }
+                val have = store.blobsExist(hashes)
+                store.putFunctionStubs(hashes.filter { it !in have })
+            }
             // Edges, after every blob exists — `edges.from_hash` has a foreign key to
             // `blobs`, so this ordering is required.
             //
@@ -897,7 +919,7 @@ object StorePopulator {
             // Their edges are the stdlib tier's, recorded when it was built.
             T.acc("ir-edges") {
                 val owned = store.ownedBlobs(functions.map { it.hash })
-                val haveEdges = store.edgeSources(functions.mapNotNull { fn -> fn.hash.takeIf { it in owned && it in withIR } })
+                val haveEdges = store.edgeSources(functions.mapNotNull { fn -> fn.hash.takeIf { it in owned && (!keepIR || it in withIR) } })
                 val all = edges.get()
                 val rows = ArrayList<EdgeRow>()
                 for ((i, fn) in functions.withIndex()) if (fn.hash in owned && fn.hash !in haveEdges) rows.addAll(all[i])
@@ -916,21 +938,22 @@ object StorePopulator {
         companion object {
             private val workers = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r, "mez-populate-cpu").apply { isDaemon = true } }
 
-            fun start(store: MezzeStore, functions: List<FunctionIR>): IrWork {
+            fun start(store: MezzeStore, functions: List<FunctionIR>, keepIR: Boolean = true): IrWork {
                 // Asked once for all: which already hold IR (most, on any build but the
                 // first) — a lookup each read and inflated every blob just to see.
-                val withIR = T.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
+                val withIR = if (!keepIR) emptySet() else T.acc("ir-query") { store.blobsWithIR(functions.map { it.hash }) }
                 // What is recorded already, asked once for all of them.
                 val known = T.acc("codehash-known") { store.codeHashesOf(functions.map { it.hash }) }
-                val fresh = functions.filter { it.hash !in withIR }.distinctBy { it.hash }
+                val fresh = if (!keepIR) emptyList() else functions.filter { it.hash !in withIR }.distinctBy { it.hash }
                 val justWritten = fresh.mapTo(HashSet()) { it.hash }
                 val toHash = functions.mapNotNull { fn ->
                     when {
                         fn.hash in known -> null
-                        fn.hash in justWritten -> fn
+                        // Without IR kept, every function here is the one in hand.
+                        !keepIR || fn.hash in justWritten -> fn
                         else -> store.getIR(fn.hash)?.let { StoreSerialization.deserializeFunctionIR(it) }
                     }
-                }
+                }.let { l -> if (keepIR) l else l.distinctBy { it.hash } }
                 // The new functions' IR serialized on every core.
                 val bytes = workers.submit<Map<Hash, ByteArray>> {
                     fresh.parallelStream().map { it.hash to StoreSerialization.serializeFunctionIR(it) }.toList().toMap()
@@ -939,7 +962,7 @@ object StorePopulator {
                 val prepared = workers.submit<com.mezze.language.store.CodeHash.Prepared?> {
                     if (toHash.isEmpty()) null else com.mezze.language.store.CodeHash.prepare(toHash)
                 }
-                return IrWork(store, functions, withIR, known, bytes, edges, prepared)
+                return IrWork(store, keepIR, functions, withIR, known, bytes, edges, prepared)
             }
         }
     }

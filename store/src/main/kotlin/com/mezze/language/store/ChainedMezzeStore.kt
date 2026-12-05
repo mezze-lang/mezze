@@ -275,6 +275,8 @@ class ChainedMezzeStore(
     override fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) = primary.putLoweredUnit(unit, key, ir)
     override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> = primary.getLoweredUnits(wanted)
     override fun getLoweredUnit(unit: Hash, key: Hash): ByteArray? = primary.getLoweredUnit(unit, key)
+    override fun putLoweredUnitBody(unit: Hash, key: Hash, body: ByteArray) = primary.putLoweredUnitBody(unit, key, body)
+    override fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = primary.getLoweredUnitBody(unit, key)
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
         primary.putStampedModule(modulePath, key, record, tree, impls)
     override fun writesPaused() = primary.writesPaused()
@@ -288,8 +290,12 @@ class ChainedMezzeStore(
         primary.getStampedTree(modulePath, key)
     override fun findOccurrences(kind: String, symbol: String?): List<OccurrenceRow> =
         all.flatMap { it.findOccurrences(kind, symbol) }.distinct()
-    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>) =
-        primary.replaceBlobOwnership(owner, hashes)
+    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) =
+        primary.replaceBlobOwnership(owner, hashes, before)
+    override fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = primary.readFinalClosure(entry, withBytes, each)
+    override fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) = primary.updateFinalClosure(entry, put, removed)
+    override fun putFunctionStubs(hashes: Collection<Hash>) = primary.putFunctionStubs(hashes)
+    override fun updateAppFunctionHashes(name: String, was: Set<Hash>, now: Collection<Hash>) = primary.updateAppFunctionHashes(name, was, now)
     override fun getDeclsForModule(modulePath: String): List<DeclRow> =
         all.flatMap { it.getDeclsForModule(modulePath) }.distinct()
     override fun searchDeclsByName(query: String): List<DeclRow> =
