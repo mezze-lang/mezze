@@ -143,14 +143,45 @@ internal object AppJar {
         Directory(offset, size, entries)
     }
 
-    private fun deflate(data: ByteArray): ByteArray {
+    /** Input deflated per chunk, on every core; the app's IR is ~20 MB, ~150 ms on one. */
+    internal const val CHUNK = 1 shl 20
+
+    /**
+     * [data] as one raw deflate stream, its [CHUNK]s compressed on every core:
+     * each but the last ends in a full flush (byte-aligned, no back-references
+     * across it), so the parts concatenated are one valid stream — pigz's
+     * construction. The output depends only on [data], never on the thread count.
+     */
+    internal fun deflate(data: ByteArray): ByteArray {
+        val chunks = (data.size + CHUNK - 1) / CHUNK
+        if (chunks <= 1) return deflateChunk(data, 0, data.size, last = true)
+        val parts = java.util.stream.IntStream.range(0, chunks).parallel().mapToObj { i ->
+            val from = i * CHUNK
+            deflateChunk(data, from, minOf(data.size, from + CHUNK) - from, last = i == chunks - 1)
+        }.toList()
+        val out = ByteArray(parts.sumOf { it.size })
+        var at = 0
+        for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
+        return out
+    }
+
+    private fun deflateChunk(data: ByteArray, from: Int, len: Int, last: Boolean): ByteArray {
         val d = Deflater(Deflater.BEST_SPEED, true)
         try {
-            d.setInput(data)
-            d.finish()
-            val out = java.io.ByteArrayOutputStream(data.size / 4 + 64)
+            d.setInput(data, from, len)
+            val out = java.io.ByteArrayOutputStream(len / 4 + 64)
             val buf = ByteArray(64 * 1024)
-            while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+            if (last) {
+                d.finish()
+                while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+            } else {
+                // FULL_FLUSH until a call leaves the buffer not full: then all input is out, aligned.
+                while (true) {
+                    val n = d.deflate(buf, 0, buf.size, Deflater.FULL_FLUSH)
+                    out.write(buf, 0, n)
+                    if (n < buf.size && d.needsInput()) break
+                }
+            }
             return out.toByteArray()
         } finally {
             d.end()

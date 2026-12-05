@@ -86,4 +86,25 @@ class AppJarTest {
         assertTrue(AppJar.write(out, rt, templates, app))
         assertEquals(listOf("com/example/C.class") + app.map { it.first }, contents(out).map { it.first })
     }
+
+    @Test
+    fun `an entry deflated in parallel chunks reads back whole, the same at any thread count`() {
+        // 3.5 chunks of compressible but not trivial bytes: every chunk boundary, and a short last chunk.
+        val rnd = java.util.Random(7)
+        val data = ByteArray(AppJar.CHUNK * 7 / 2) { i -> if (i % 97 < 60) (i % 251).toByte() else rnd.nextInt().toByte() }
+        val packed = AppJar.deflate(data)
+        val one = java.util.concurrent.ForkJoinPool(1).let { p -> try { p.submit<ByteArray> { AppJar.deflate(data) }.get() } finally { p.shutdown() } }
+        assertTrue(packed.contentEquals(one), "the deflated bytes do not depend on the thread count")
+        val inf = java.util.zip.Inflater(true).apply { setInput(packed) }
+        val back = ByteArray(data.size)
+        var n = 0
+        while (n < back.size && !inf.finished()) n += inf.inflate(back, n, back.size - n)
+        assertEquals(data.size, n)
+        assertTrue(inf.finished(), "one stream, ended once")
+        assertTrue(data.contentEquals(back))
+        val rt = runtimeJar()
+        val out = File(dir, "big.jar")
+        assertTrue(AppJar.write(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to data)))
+        ZipFile(out).use { z -> assertTrue(data.contentEquals(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes())) }
+    }
 }

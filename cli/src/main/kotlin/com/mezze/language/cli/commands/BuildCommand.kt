@@ -626,8 +626,10 @@ class BuildCommand {
             }
         // Scatter result into store so next run hits the cache. Returned, not
         // run: the caller runs it beside packing the artifacts (see [Persist]).
-        val depParsedModules = com.mezze.language.typechecker.ModuleResolver.getAllParsedModules()
         val persist = {
+            // Read here, beside packing, not before it: the trees of unchanged imports come
+            // out of the store, and on an edit that was 110 ms on the way to the jar.
+            val depParsedModules = com.mezze.language.typechecker.ModuleResolver.getAllParsedModules()
             com.mezze.language.typechecker.PhaseTiming.phase(null, "store-populate") {
                 StorePopulator.populate(
                     store, typeCheckResult, modulePath,
