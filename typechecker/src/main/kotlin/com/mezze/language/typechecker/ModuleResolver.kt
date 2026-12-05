@@ -805,6 +805,19 @@ class ModuleResolver(
          * without a tree ([ModuleLoader]); a caller that wants the tree decodes its own copy.
          * Not for a module in an import cycle, one that re-exports, or one with no stamp: those keep theirs.
          */
+        /**
+         * [modulePath]'s declarations as a module importing it is stamped against them: its parsed
+         * module — or, for one let go after its check, the declarations its slim index keeps (its
+         * types, abilities, effects, performers and impls; its lets without bodies), its tree unread.
+         */
+        internal fun declarationsOf(world: World, modulePath: String): ParsedModule? {
+            val raw = peekFromCache(world, modulePath) ?: return null
+            val released = raw.released ?: return getFromCache(world, modulePath)?.parsedModule
+            val ix = released.index
+            return ParsedModule(modulePath, ix.typeDeclarations.values + ix.abilityDeclarations.values + ix.effectDeclarations.values +
+                ix.performersByName.values + ix.abilityImplsByHash.values + ix.letBindings.values)
+        }
+
         /** [release] [modulePath], its tree read back from its stamp record if anything asks; nothing when it has none. */
         internal fun releaseKept(world: World, modulePath: String) {
             val rec = StampRecords.load(modulePath) ?: return
@@ -1786,7 +1799,7 @@ class ModuleResolver(
                     // them in order then only puts them. (A stdlib module's identities are registered as its
                     // record is built, on that thread.)
                     if (it.members.none(ModulePathConventions::isStdlib)) {
-                        it.built = buildModules(it, raws) { dep -> builtParsed[dep] ?: getFromCache(world, dep)?.parsedModule }
+                        it.built = buildModules(it, raws) { dep -> builtParsed[dep] ?: declarationsOf(world, dep) }
                         it.built!!.forEachIndexed { k, m -> builtParsed[it.members[k]] = m.parsedModule!! }
                     }
                     trees[i].complete(it)
@@ -2129,7 +2142,7 @@ class ModuleResolver(
         val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
             members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null }
 
-        val builtModules = g.built ?: buildModules(g, raws) { dep -> getFromCache(world, dep)?.parsedModule }
+        val builtModules = g.built ?: buildModules(g, raws) { dep -> declarationsOf(world, dep) }
         members.forEachIndexed { i, path ->
             val built = builtModules[i]
             val module = built.parsedModule!!
@@ -2548,6 +2561,21 @@ class ModuleResolver(
         if (parsedModule.decls.isEmpty()) return
         DebugLogger.debug(Category.ModuleResolver) {
             "updateModuleExports: modulePath=$modulePath, ${parsedModule.decls.size} decls"
+        }
+
+        // A module whose trees live in the store keeps them there: its exports, as checked, and its
+        // slim index are worked out from the checked tree, which is not kept.
+        run {
+            val c = caches(world)
+            synchronized(c.lock) {
+                val raw = c.modules[modulePath] ?: return@run
+                val released = raw.released ?: return@run
+                c.modules[modulePath] = raw.copy(
+                    exports = extractExportsFromParsedModule(parsedModule, modulePath, typeContext),
+                    released = ReleasedTree(released.tree, released.reexports, ReleasedTree.slimIndex(parsedModule)),
+                )
+            }
+            return
         }
 
         val module = getFromCache(world, modulePath)
