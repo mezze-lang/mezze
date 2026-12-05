@@ -119,12 +119,12 @@ echo "AOT parity (JVM vs native), $(basename "$NATIVE_MEZ")"
 
 # WriteMode: the three arms must be distinguishable. CreateNew must refuse the
 # second caller, and CreateOrAppend must not truncate.
-parity writemode 'use std::effects::filesystem::{ FileSystem, MemoryFileSystem, CreateNew, CreateOrAppend, CreateOrTruncate, read_text, write_text, create_exclusive, append_text }
+parity writemode 'use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, CreateNew, CreateOrAppend, CreateOrTruncate, read_text, write_text, create_exclusive, append_text }
 use std::collections::bytes
 use std::bool
 use std::effects::log::{ println, Console }
 
-let main = {} -> perform Console in perform MemoryFileSystem in do
+let main = {} -> perform Console in perform MemoryDisk in perform MemoryFileSystem in do
   let first = create_exclusive { path = "/lock", bytes = bytes::from_str { s = "a" } }
   let second = create_exclusive { path = "/lock", bytes = bytes::from_str { s = "b" } }
   let _ = write_text { path = "/log", text = "a" }
@@ -144,10 +144,10 @@ let main = {} -> perform Console in perform MemoryFileSystem in do
 # code work; verified by reverting the fix and watching this stay green. Kept
 # as a plain parity check, since lock semantics crossing JVM/AOT is worth
 # knowing about on its own.
-parity lockkind 'use std::effects::filesystem::{ FileLock, MemoryFileLock, Shared }
+parity lockkind 'use std::effects::filesystem::{ MemoryDisk, FileLock, MemoryFileLock, Shared }
 use std::effects::log::{ println, Console }
 
-let main = {} -> perform Console in perform MemoryFileLock in do
+let main = {} -> perform Console in perform MemoryDisk in perform MemoryFileLock in do
   let report = match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
     Ok { val = a } -> match FileLock.lock { path = "/l", kind = Shared, blocking = False } is
       Ok { val = b } -> "two-shared-locks-coexist"
@@ -157,11 +157,11 @@ let main = {} -> perform Console in perform MemoryFileLock in do
 
 # OpenMode: Append must not truncate what is already there. Same caveat as
 # lockkind — `Append` is constructed here, so this is parity, not a guard.
-parity openmode 'use std::effects::filesystem::{ FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, Append, read_text, write_text }
+parity openmode 'use std::effects::filesystem::{ MemoryDisk, FileSystem, FileStreaming, MemoryFileSystem, MemoryFileStreaming, Append, read_text, write_text }
 use std::collections::bytes
 use std::effects::log::{ println, Console }
 
-let main = {} -> perform Console in perform MemoryFileSystem in perform MemoryFileStreaming in do
+let main = {} -> perform Console in perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileStreaming in do
   let _ = write_text { path = "/f", text = "keep" }
   let report = match FileStreaming.open { path = "/f", mode = Append } is
     Ok { val = h } -> do

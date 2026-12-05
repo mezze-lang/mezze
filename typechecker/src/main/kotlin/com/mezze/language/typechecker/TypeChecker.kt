@@ -794,13 +794,9 @@ class TypeChecker(
         importContext: ModuleImportContext?,
     ): DeclarationRegistry {
         val (cachedEffects, cachedAbilities) = ModuleTypeChecker.cachedEffectsAndAbilities()
-        val transitiveEffects = mutableMapOf<String, ParsedEffectDecl>()
-        for ((_, mod) in loadedModules) {
-            mod.declarationHeaders.filterIsInstance<ParsedEffectDecl>().forEach {
-                transitiveEffects[it.name] = it
-            }
-        }
-        transitiveEffects.putAll(cachedEffects)
+        val (transitiveEffects, loadedEffects) = byUniqueName(
+            loadedModules.values.flatMap { it.declarationHeaders.filterIsInstance<ParsedEffectDecl>() }, cachedEffects,
+        ) { it.contentHash }
         val allEffectDeclarations = transitiveEffects +
             buildResult.registry.effectDeclarations +
             (importContext?.importedEffects ?: emptyMap())
@@ -817,7 +813,11 @@ class TypeChecker(
         // Restricted to modules actually loaded for THIS typecheck (not the
         // shared getAllCachedModules() set), so unrelated modules can't leak in
         // and shadow a same-named type/ability across independent typechecks.
-        val transitiveTypesByHash = mutableMapOf<String, ParsedTypeDecl>()
+        // Keyed by HASH: two loaded modules may each declare `Widget`, and keyed
+        // by name the later one erased the other from the hash index, so a value
+        // of the first could no longer be expanded.
+        val transitiveTypesByHash = LinkedHashMap<Hash, ParsedTypeDecl>()
+        val transitiveModules = HashMap<String, MutableMap<Hash, String>>()
         // …and the same declarations under their qualified spelling, so
         // `std::syntax::Expr` in an annotation resolves to the same declaration
         // `use std::syntax::{ Expr }` would reach. The module path was being
@@ -825,21 +825,31 @@ class TypeChecker(
         val qualifiedTypeHashes = mutableMapOf<String, Hash>()
         for ((modulePath, mod) in loadedModules) {
             mod.declarationHeaders.filterIsInstance<ParsedTypeDecl>().forEach {
-                transitiveTypesByHash[it.name] = it
-                it.contentHash?.let { h -> qualifiedTypeHashes["${modulePath.fullPath}::${it.name}"] = h }
+                val h = it.contentHash ?: return@forEach
+                transitiveTypesByHash[h] = it
+                transitiveModules.getOrPut(it.name) { LinkedHashMap() }.putIfAbsent(h, modulePath.fullPath)
+                qualifiedTypeHashes["${modulePath.fullPath}::${it.name}"] = h
             }
         }
+        // An import still outranks a local type of the same name here. A local one
+        // should (`use a` beside `type Widget` resolves `Widget` to a's), but types
+        // an imported impl's operations write are stamped by bare name in this
+        // module (WellKnownTypeApp's hash resolver), so making the local one win
+        // re-stamps an imported `newtype Key`'s impl onto a local `type Key`.
+        // Open: see the hand-back of 2026-12-05.
         val allTypeDeclarations = buildResult.registry.typeDeclarations +
             (importContext?.importedTypes ?: emptyMap())
+        // A bare name that means two declarations and that nothing in scope
+        // settles: refused where it is written, never picked.
+        val ambiguousTypeNames = HashMap<String, Set<String>>(importContext?.ambiguousTypes ?: emptyMap())
+        for ((name, byHash) in transitiveModules) {
+            if (byHash.size > 1 && name !in allTypeDeclarations) ambiguousTypeNames.merge(name, byHash.values.toSet()) { a, b -> a + b }
+        }
 
         val importedAbilities = importContext?.importedAbilities ?: emptyMap()
-        val transitiveAbilities = mutableMapOf<String, ParsedAbilityDecl>()
-        for ((_, mod) in loadedModules) {
-            mod.declarationHeaders.filterIsInstance<ParsedAbilityDecl>().forEach {
-                transitiveAbilities[it.name] = it
-            }
-        }
-        transitiveAbilities.putAll(cachedAbilities)
+        val (transitiveAbilities, loadedAbilities) = byUniqueName(
+            loadedModules.values.flatMap { it.declarationHeaders.filterIsInstance<ParsedAbilityDecl>() }, cachedAbilities,
+        ) { it.contentHash }
         // Built-in ability decls (NumAdd, Ord, Eq, …) go in at LOWEST precedence so
         // `2 + 3` resolves `.add` through the class-param-aware ability path even
         // with no `use`. Map-`+` is right-biased: any real decl of the same name on
@@ -852,7 +862,43 @@ class TypeChecker(
             allTypeDeclarations, allAbilityDeclarations, allEffectDeclarations,
             hashOnlyTypeDecls = transitiveTypesByHash.values,
             qualifiedTypeHashes = qualifiedTypeHashes,
+            ambiguousTypeNames = ambiguousTypeNames,
+            hashOnlyAbilityDecls = loadedAbilities,
+            hashOnlyEffectDecls = loadedEffects,
         )
+    }
+
+    /**
+     * Declarations of one kind that the loaded modules (and the checker's cache of
+     * headers, [cached]) declare: by bare name only where the name means ONE of
+     * them, and all of them for the index by identity. Two loaded modules may each
+     * declare `Tick`; keyed by name, the module a loop met last decided what a bare
+     * `Tick` meant here, and the other one vanished from the hash index too. A name
+     * this module imports or declares is settled by that, above these.
+     */
+    private fun <D : ParsedDecl> byUniqueName(
+        loaded: List<D>, cached: Map<String, D>, hashOf: (D) -> Hash?,
+    ): Pair<Map<String, D>, List<D>> {
+        fun nameOf(d: D): String = when (d) {
+            is ParsedEffectDecl -> d.name
+            is ParsedAbilityDecl -> d.name
+            else -> error("byUniqueName: ${d::class.simpleName}")
+        }
+        val byName = LinkedHashMap<String, D>()
+        val clashing = HashSet<String>()
+        for (d in loaded) {
+            val n = nameOf(d)
+            val held = byName[n]
+            if (held == null) { if (n !in clashing) byName[n] = d }
+            else if (held !== d && hashOf(held) != hashOf(d)) { byName.remove(n); clashing += n }
+        }
+        for ((n, d) in cached) {
+            if (n in clashing) continue
+            val held = byName[n]
+            if (held == null) byName[n] = d
+            else if (held !== d && hashOf(held) != hashOf(d)) { byName.remove(n); clashing += n }
+        }
+        return byName to (loaded + cached.values.filter { nameOf(it) in clashing })
     }
 
     /** An unused binding's warning: what to write instead, by what bound it. */

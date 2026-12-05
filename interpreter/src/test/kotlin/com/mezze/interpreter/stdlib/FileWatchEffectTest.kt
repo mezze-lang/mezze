@@ -38,9 +38,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem reports a Created event for a new file`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> "watch-failed"
@@ -59,9 +59,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem reports Modified when an existing file is rewritten`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes { path = "/d/f", bytes = bytes::from_str { s = "a" }, mode = CreateOrTruncate }
               match FileWatch.watch { path = "/d", recursive = False } is
@@ -82,9 +82,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem reports Deleted`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.write_bytes { path = "/d/f", bytes = bytes::from_str { s = "a" }, mode = CreateOrTruncate }
               match FileWatch.watch { path = "/d", recursive = False } is
@@ -105,9 +105,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem a second poll returns nothing new`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> 0 - 1
@@ -125,9 +125,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem non-recursive watch ignores a nested write`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.create_directory { path = "/d/sub" }
               match FileWatch.watch { path = "/d", recursive = False } is
@@ -144,9 +144,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem recursive watch sees a nested write`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               FileSystem.create_directory { path = "/d/sub" }
               match FileWatch.watch { path = "/d", recursive = True } is
@@ -163,8 +163,8 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem watching a missing directory reports NotFound`() {
         val code = """
-            use std::effects::filesystem::{ FileWatch, MemoryFileWatch }
-            perform MemoryFileWatch in
+            use std::effects::filesystem::{ MemoryDisk, FileWatch, MemoryFileWatch }
+            perform MemoryDisk in perform MemoryFileWatch in
               match FileWatch.watch { path = "/nope", recursive = False } is
                 Ok { ... } -> "unexpectedly-ok"
                 Err { error = FsNotFound { ... } } -> "not-found"
@@ -176,8 +176,8 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem unwatch then poll reports the handle is gone`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> "watch-failed"
@@ -315,9 +315,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem reports Overflow once the queue passes its cap`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> "watch-failed"
@@ -342,9 +342,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem an overflowed poll returns exactly one event`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> 0 - 1
@@ -364,9 +364,9 @@ class FileWatchEffectTest {
     @Test
     fun `MemoryFileSystem recovers after an overflow`() {
         val code = """
-            use std::effects::filesystem::{ FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, FileWatch, MemoryFileSystem, MemoryFileWatch, WriteMode }
             use std::collections::{ bytes, seq }
-            perform MemoryFileSystem in perform MemoryFileWatch in do
+            perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
               FileSystem.create_directory { path = "/d" }
               match FileWatch.watch { path = "/d", recursive = False } is
                 Err { ... } -> "watch-failed"

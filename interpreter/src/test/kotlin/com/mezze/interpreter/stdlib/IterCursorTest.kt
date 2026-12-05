@@ -286,8 +286,8 @@ class IterCursorTest {
         val code = """
             $concurrentHead
             use std::effects::early_return::{ EarlyReturn, return }
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
-            perform MemoryFileSystem in perform LoomAsync in do
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/seen" }
               perform EarlyReturn in do
                 fold_concurrent_ordered {
@@ -316,9 +316,9 @@ class IterCursorTest {
     fun `fold_concurrent_ordered mapper can perform FileSystem`() {
         val code = """
             $concurrentHead
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, read_text, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, read_text, write_text, WriteMode }
             use std::str
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/in" }
               seq::for_each { xs = seq::range { start = 0, end = 5 }, f = { x } -> write_text { path = "/in/$(int::to_str { n = x })", text = "ab" } }
               fold_concurrent_ordered {

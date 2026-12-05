@@ -522,16 +522,13 @@ class Resolve(
                     registry.abilityDeclarations.values.filter { ad -> ad.operations.any { it.name == d.member } }.map { it.identity }.distinct().size >= 2
                 }) a.decl.identity else null
         }
-        if (ambiguous != null && staticReceiver != null) throw com.mezze.language.typechecker.TypeCheckError(
-            "Operation '${d.member}' is declared by more than one ability loaded in this program, and a call that names the ability and passes the receiver as `it` " +
-                "cannot say which of them it dispatches through.",
-            d.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0216_AMBIGUOUS_DISPATCH,
-            hints = listOf("call the operation on the receiver instead: `value.${d.member} { … }`"),
-        )
         val fn: TypedExpr = when {
             inherent -> TypedVar(d.member, BindingRef.ByHash(Hash.computeOpHash(implHash!!, d.member)), solvedFn!!, d.memberLoc)
+            // `Weigh.rank { it = x }` names its ability: with another ability declaring `rank` too, the name is what says
+            // which one, exactly as the receiver form's chosen ability does.
             staticReceiver != null -> TypedFieldAccess(staticReceiver, d.member, -1,
-                solvedFn ?: ctx ?: unknown("static ability op field access with no solved signature"), d.memberLoc, abilityHash = ambiguous)
+                solvedFn ?: ctx ?: unknown("static ability op field access with no solved signature"), d.memberLoc,
+                abilityHash = ambiguous, dispatchedAbility = info.ability!!.decl.identity)
             else -> {
                 val arrow = solvedFn ?: FunctionType(arg.type, z(d.ty))
                 TypedFieldAccess(receiver, d.member, -1, closeGeneratedRowVars(arrow, s.kept), d.accessLoc,

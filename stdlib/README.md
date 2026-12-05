@@ -216,7 +216,7 @@ let main = {} ->
 
 **`std::effects::filesystem`** - File system operations
 ```mezze
-use std::effects::filesystem::{FileSystem, LocalFileSystem, MemoryFileSystem}
+use std::effects::filesystem::{MemoryDisk, FileSystem, LocalFileSystem, MemoryFileSystem}
 
 let program = {} -> do
     FileSystem.write_file { path = "test.txt", content = "Hello!" }
@@ -229,7 +229,7 @@ let main = {} ->
 
 # Or MemoryFileSystem for testing
 let test = {} ->
-    perform MemoryFileSystem in program {}
+    perform MemoryDisk in perform MemoryFileSystem in program {}
 ```
 
 **`std::effects::time`** - Time operations
@@ -329,7 +329,7 @@ arr::map { xs = [1, 2, 3], f = { x } -> x * 2 }
 
 ### Effects
 - `std::effects::log` - Logging (Console, QuietConsole)
-- `std::effects::filesystem` - Files (LocalFileSystem, MemoryFileSystem)
+- `std::effects::filesystem` - Files (LocalFileSystem, MemoryFileSystem + MemoryDisk)
 - `std::effects::time` - Time (SystemTime, MockTime)
 - `std::effects::random` - Random (SystemRandom, SeededRandom)
 - `std::effects::environment` - Environment (SystemEnvironment, MockEnvironment)
@@ -341,7 +341,7 @@ arr::map { xs = [1, 2, 3], f = { x } -> x * 2 }
 Most effect modules provide both production and testing implementations:
 
 - **Log**: `Console` (real), `QuietConsole` (testing)
-- **FileSystem**: `LocalFileSystem` (real), `MemoryFileSystem` (testing)
+- **FileSystem**: `LocalFileSystem` (real), `MemoryFileSystem` on a `MemoryDisk` (testing)
 - **Time**: `SystemTime` (real), `MockTime` (testing)
 - **Random**: `SystemRandom` (crypto), `SeededRandom` (reproducible)
 - **Environment**: `SystemEnvironment` (real), `MockEnvironment` (testing)
@@ -358,7 +358,7 @@ let main = {} ->
 
 # Testing
 let test = {} ->
-    perform MemoryFileSystem in
+    perform MemoryDisk in perform MemoryFileSystem in
     perform MockTime { current_time = 0 } in
     perform QuietConsole in
         my_program {}

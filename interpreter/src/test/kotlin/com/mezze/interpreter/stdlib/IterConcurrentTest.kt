@@ -57,9 +57,9 @@ class IterConcurrentTest {
     fun `for_each_concurrent visits every element once`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/d" }
               for_each_concurrent {
                 it = iter::range { start = 0, end = 20 },
@@ -105,10 +105,10 @@ class IterConcurrentTest {
     fun `for_each_concurrent never exceeds max_in_flight`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, exists, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, exists, WriteMode }
             use std::collections::bytes
             use std::bool
-            perform MemoryFileSystem in perform LoomAsync in perform SystemTime in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in perform SystemTime in do
               FileSystem.create_directory { path = "/live" }
               FileSystem.create_directory { path = "/peak" }
               for_each_concurrent {
@@ -155,9 +155,9 @@ class IterConcurrentTest {
     fun `for_each_concurrent bounded by take over an endless source`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/d" }
               for_each_concurrent {
                 it = iter::take {
@@ -180,9 +180,9 @@ class IterConcurrentTest {
     fun `for_each_concurrent drains a source smaller than the window`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/d" }
               for_each_concurrent {
                 it = iter::range { start = 0, end = 2 },
@@ -202,9 +202,9 @@ class IterConcurrentTest {
     fun `for_each_concurrent on an empty source is a no-op`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, write_text, WriteMode }
             use std::collections::bytes
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/d" }
               for_each_concurrent {
                 it = iter::range { start = 0, end = 0 },
@@ -352,10 +352,10 @@ class IterConcurrentTest {
     fun `map_concurrent mapper can perform FileSystem`() {
         val code = """
             $head
-            use std::effects::filesystem::{ FileSystem, MemoryFileSystem, read_text, write_text, WriteMode }
+            use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, read_text, write_text, WriteMode }
             use std::collections::bytes
             use std::str
-            perform MemoryFileSystem in perform LoomAsync in do
+            perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync in do
               FileSystem.create_directory { path = "/in" }
               seq::for_each { xs = seq::range { start = 0, end = 6 }, f = { x } -> write_text { path = "/in/$(int::to_str { n = x })", text = "ab" } }
               seq::fold {

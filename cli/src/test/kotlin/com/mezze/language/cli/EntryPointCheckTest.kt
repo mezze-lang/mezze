@@ -230,6 +230,37 @@ class EntryPointCheckTest {
     }
 
     /**
+     * The `Memory*` file performers implement their effects by performing
+     * `MemoryDisk`, so one installed with no `perform MemoryDisk` around it is
+     * refused, and the message names `MemoryDisk` and the performer that brought it.
+     */
+    @Test
+    fun `a memory file performer without a MemoryDisk is refused, naming MemoryDisk`() {
+        fun entryError(body: String): String? {
+            val source = """
+                use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem, write_text }
+                use std::effects::log::{ Console, println }
+
+                let main = {} -> perform Console in $body
+            """.trimIndent()
+            val parsed = MezzeParser().parseParsedModule(source, "test.mz")
+            val wrapped = TypeChecker().typeCheck(parsed, Paths.get("."), enablePrelude = true)
+            val decls = wrapped.typedModule!!.decls.filterIsInstance<TypedLetDecl>()
+            return EntryPointCheck.entryError(decls, "main", wrapped.metadataByHash, wrapped.allEffects, wrapped.performerEffects)
+        }
+        val write = "do\n  write_text { path = \"/f\", text = \"x\" }\n  println { msg = \"done\" }"
+
+        val msg = entryError("perform MemoryFileSystem in $write")
+        assertNotNull(msg, "a MemoryFileSystem with no MemoryDisk must be refused")
+        assertTrue(msg!!.contains("performs MemoryDisk"), "names the missing effect: $msg")
+        val brought = msg.substringAfter("MemoryDisk: brought by ", "")
+        assertTrue(brought.contains("`MemoryFileSystem`"), "names who brought it: $msg")
+
+        assertNull(entryError("perform MemoryDisk in perform MemoryFileSystem in $write"),
+            "under a MemoryDisk the same entry is accepted")
+    }
+
+    /**
      * Each entry error carries a CODE, so `mez check --json`, `--explain` and a
      * spec suite can name it. They used to print `Error: …` with no code at all,
      * and `--json` stamped every one of them V0501, the shape errors included.

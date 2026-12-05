@@ -4,6 +4,7 @@ import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.TypeIdentity
 import com.mezze.language.parsedast.ParsedTypeDecl
 import com.mezze.language.parsedast.ParsedVariantDef
+import com.mezze.language.parsedast.identity
 import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.context.DeclarationRegistry
 
@@ -94,8 +95,9 @@ object AliasStripper {
             return type.copy(args = strippedArgs)
         }
 
-        val decl = registry.lookupType(type.constructor)
-            ?: ModuleResolver.lookupTypeDeclaration(type.constructor)
+        val declared = (type.identity as? TypeIdentity.Declared)?.hash
+        val decl = registry.declOf(type)
+            ?: ModuleResolver.lookupTypeDeclaration(type.constructor)?.takeIf { declared == null || it.identity == declared }
             ?: return type.copy(args = strippedArgs)
 
         if (decl.definition !is ParsedVariantDef) {

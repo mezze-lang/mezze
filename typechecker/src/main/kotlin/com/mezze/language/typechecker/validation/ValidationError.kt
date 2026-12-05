@@ -469,6 +469,32 @@ sealed interface ValidationError {
         override fun location(): Loc? = loc
     }
 
+    /**
+     * A bare type name two imports bring in as different declarations, none of
+     * them by writing the name (`use a` and `use d`, each declaring `Widget`).
+     * Neither is picked: which one won used to depend on the order of the `use`
+     * lines. The qualified spellings still resolve.
+     */
+    data class AmbiguousType(
+        val typeName: String,
+        val modules: List<String>,
+        val loc: Loc? = null,
+    ) : ValidationError {
+        override val code: ErrorCode = ErrorCode.M0805_AMBIGUOUS_MODULE
+
+        override fun message(): String =
+            "'$typeName' is ambiguous here: ${modules.joinToString(" and ") { "'$it'" }} each declare a different " +
+                "type of that name, and this module imports both without naming either"
+
+        override fun location() = loc
+
+        override val hints: List<String>
+            get() = listOf(
+                "write the one you mean qualified: " + modules.joinToString(" or ") { "`$it::$typeName`" },
+                "or import it by name: `use ${modules.first()}::{ $typeName }`",
+            )
+    }
+
     data class UnknownType(
         val typeName: String,
         val availableTypes: List<String> = emptyList(),

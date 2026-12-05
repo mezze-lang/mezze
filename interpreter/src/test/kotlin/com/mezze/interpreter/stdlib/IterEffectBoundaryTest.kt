@@ -38,7 +38,7 @@ class IterEffectBoundaryTest {
     private fun eval(src: String): Any = MezzeTestHelper.run(src)
 
     private val head = """
-        use std::effects::filesystem::{ FileSystem, MemoryFileSystem, exists, WriteMode }
+        use std::effects::filesystem::{ MemoryDisk, FileSystem, MemoryFileSystem, exists, WriteMode }
         use std::collections::{ bytes, iter, seq }
         use std::int
     """.trimIndent()
@@ -54,7 +54,7 @@ class IterEffectBoundaryTest {
     fun `for_each performs FileSystem once per element`() {
         val code = """
             $head
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/d" }
               iter::for_each {
                 it = iter::range { start = 0, end = 5 },
@@ -74,7 +74,7 @@ class IterEffectBoundaryTest {
     fun `fold performs FileSystem and still accumulates`() {
         val code = """
             $head
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/d" }
               let total = iter::fold {
                 it = iter::range { start = 1, end = 5 },
@@ -97,7 +97,7 @@ class IterEffectBoundaryTest {
     fun `pure stages feed a sink that reads through FileSystem`() {
         val code = """
             $head
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/keep" }
               FileSystem.write_bytes { path = "/keep/4", bytes = bytes::from_str { s = "y" }, mode = CreateOrTruncate }
               FileSystem.write_bytes { path = "/keep/8", bytes = bytes::from_str { s = "y" }, mode = CreateOrTruncate }
@@ -118,7 +118,7 @@ class IterEffectBoundaryTest {
     fun `any short-circuits on an effectful predicate`() {
         val code = """
             $head
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/keep" }
               FileSystem.write_bytes { path = "/keep/3", bytes = bytes::from_str { s = "y" }, mode = CreateOrTruncate }
               iter::any {
@@ -136,7 +136,7 @@ class IterEffectBoundaryTest {
     fun `any with an effectful predicate is False when nothing matches`() {
         val code = """
             $head
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/keep" }
               iter::any {
                 it = iter::range { start = 0, end = 6 },
@@ -195,7 +195,7 @@ class IterEffectBoundaryTest {
         val code = """
             $head
             use std::effects::exception::{ Exception, ExceptionToOption }
-            perform MemoryFileSystem in do
+            perform MemoryDisk in perform MemoryFileSystem in do
               FileSystem.create_directory { path = "/d" }
               perform ExceptionToOption in do
                 iter::for_each {
