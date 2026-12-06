@@ -25,7 +25,7 @@ import java.security.MessageDigest
  */
 internal object CheckReplay {
     private const val KEY = "check-replay:"
-    private const val FORMAT = "check-replay 3"
+    private const val FORMAT = "check-replay 4"
     private const val OUTPUT = "\u0000output"
     private const val PROJECT = "\u0000project"
     private const val WARNED = "\u0000warned"
@@ -227,13 +227,16 @@ internal object CheckReplay {
         }
         val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, warnedAt)
         val warned = HashMap<String, String>()
-        // An empty section shares its newline with the output's marker.
-        val warnedFrom = warnedAt + WARNED.length + 2
-        for (line in (if (warnedFrom >= split) "" else record.substring(warnedFrom, split)).split('\n')) {
-            if (line.isEmpty()) continue
-            val tab = line.indexOf('\t')
-            if (tab < 0) return null
-            warned[line.substring(0, tab)] = unescape(line.substring(tab + 1))
+        // Each module's text after a line of its path and length: taken as it is, not scanned.
+        var at = warnedAt + WARNED.length + 2
+        while (at < split) {
+            val eol = record.indexOf('\n', at)
+            val tab = record.indexOf('\t', at)
+            if (eol < 0 || tab < 0 || tab > eol) return null
+            val length = record.substring(tab + 1, eol).toIntOrNull() ?: return null
+            if (eol + 1 + length > split) return null
+            warned[record.substring(at, tab)] = record.substring(eol + 1, eol + 1 + length)
+            at = eol + 1 + length
         }
         return Last(record.substring(split + OUTPUT.length + 2), warned, files, changed, sources, stats, project)
     }
@@ -293,22 +296,11 @@ internal object CheckReplay {
             for ((f, e) in sorted.zip(entries)) appendLine("${e.first}\t${e.second?.encode() ?: "-"}\t${name(root, f)}")
             if (project != null) append(PROJECT).append('\n').append(project).append('\n')
             append(WARNED).append('\n')
-            for ((path, text) in warned.toSortedMap()) if (text.isNotEmpty()) append(path).append('\t').append(escape(text)).append('\n')
-            append(OUTPUT).append('\n').append(output)
+            for ((path, text) in warned.toSortedMap()) if (text.isNotEmpty()) append(path).append('\t').append(text.length).append('\n').append(text)
+            // The output's marker starts a line of its own: the section ends exactly where it begins.
+            append('\n').append(OUTPUT).append('\n').append(output)
         }
         records.set(key(app, quiet), text)
-    }
-
-    /** [text] on one line: a backslash, a newline and a tab written as two characters each. */
-    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
-
-    private fun unescape(text: String): String = buildString(text.length) {
-        var i = 0
-        while (i < text.length) {
-            val c = text[i++]
-            if (c != '\\' || i == text.length) { append(c); continue }
-            when (val n = text[i++]) { 'n' -> append('\n'); 't' -> append('\t'); else -> append(n) }
-        }
     }
 
     /** No record for this app: the next check runs. */

@@ -399,7 +399,7 @@ class CheckCommand {
             val replayStart = System.nanoTime()
             last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan) }
             last?.takeIf { it.changed.isEmpty() }?.let {
-                printAll(listOf(it.output))
+                printAll(java.util.TreeMap(it.warned).values + it.own)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
                 println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
                 return
