@@ -126,7 +126,7 @@ class ModuleDiagnosticsTest {
         // A store that no longer keeps the modules checked: the record names rows that are not there.
         val db = project.resolve(".mez/store/src.sqlite").toAbsolutePath()
         java.sql.DriverManager.getConnection("jdbc:sqlite:$db").use { c ->
-            c.createStatement().use { it.executeUpdate("DELETE FROM checked_warnings"); it.executeUpdate("DELETE FROM checked_modules") }
+            c.createStatement().use { it.executeUpdate("DELETE FROM module_warnings"); it.executeUpdate("DELETE FROM checked_modules") }
         }
 
         val (second, out2, _) = check()
@@ -136,7 +136,7 @@ class ModuleDiagnosticsTest {
         val (third, out3, _) = check()
         assertEquals(body(out1), body(out3))
         val left = java.sql.DriverManager.getConnection("jdbc:sqlite:$db").use { c ->
-            c.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM checked_warnings").use { it.next(); it.getInt(1) } }
+            c.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM module_warnings").use { it.next(); it.getInt(1) } }
         }
         assertEquals(1, left, "`spare`'s row")
     }
