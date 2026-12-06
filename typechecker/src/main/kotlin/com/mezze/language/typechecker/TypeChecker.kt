@@ -199,7 +199,8 @@ class TypeChecker(
             )
     }
 
-        data class TypeCheckWarning(
+        @kotlinx.serialization.Serializable
+    data class TypeCheckWarning(
         val message: String,
         val loc: Loc? = null,
         val code: com.mezze.language.parsedast.diagnostics.WarningCode? = null

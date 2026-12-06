@@ -644,14 +644,9 @@ class ModuleResolver(
                 val blob = s.getParsedModule(modulePath, sourceHash.hex) ?: return null
                 StoreSerialization.deserializeParsedModule(blob)
             } catch (e: Exception) {
-                // Cache hit but blob can't be deserialized — almost always
-                // serialized-shape mismatch (older cache from a different
-                // build). Surface under MEZZE_DEBUG; falling through to a
-                // fresh parse is the right runtime behavior. (#308)
-                DebugLogger.debug(DebugLogger.Category.ModuleResolver) {
-                    "[ModuleResolver] failed to deserialize parsed module $modulePath@${sourceHash.hex.take(8)}: " +
-                    "${e.javaClass.simpleName}: ${e.message}. Re-parsing."
-                }
+                // A store another compiler wrote is wiped when this one opens it: a blob this build
+                // cannot read is a fault. Parsed afresh, and said. (#308)
+                InternalFailure.report("decoding the parsed module kept for $modulePath@${sourceHash.hex.take(8)}", e)
                 null
             }
         }
@@ -1631,7 +1626,12 @@ class ModuleResolver(
      */
     private fun replay(path: String, r: StampRecord, memo: MutableMap<String, Boolean>): Map<String, Hash?>? {
         val lookups = r.lookups ?: return null
-        val uses = try { StoreSerialization.deserializeParsedModule(r.uses ?: return null) } catch (_: Exception) { return null }
+        val uses = try {
+            StoreSerialization.deserializeParsedModule(r.uses ?: return null)
+        } catch (e: Exception) {
+            InternalFailure.report("decoding the imports kept in $path's stamp record", e)
+            return null
+        }
         val seen = LinkedHashMap<String, Hash?>()
         val loader = ModuleIdentity.Loader { segments ->
             val dep = segments.joinToString("::")

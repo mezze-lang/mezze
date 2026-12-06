@@ -61,7 +61,15 @@ object EditCheck {
      * [entry] are the project modules the program itself names, where that is known: a module whose
      * interface an edit changes is read by the program's check only if it is one of them.
      */
-    class Project(val stdlib: List<String>, val nodes: Map<String, Node>, val entry: List<String>? = null) {
+    class Project(
+        val stdlib: List<String>, val nodes: Map<String, Node>, val entry: List<String>? = null,
+        /**
+         * The modules [recheck] checked to answer (not kept by [encode]): their results in this run are
+         * what checking them now gives — their diagnostics among it — and every other module's are as
+         * the last check left them.
+         */
+        val rechecked: Set<String> = emptySet(),
+    ) {
         /** As lines of text; [decode] reads them back. */
         fun encode(): String = buildString {
             append(FORMAT).append('\n')
@@ -155,8 +163,18 @@ object EditCheck {
         StampRecords.readOneByOne(ModuleResolver.checkEpoch(world))
         val now = try {
             TypeChecker.asPartOfCheck { PhaseTiming.phase("<edit>", "edit-check") { recheckNow(root, world, project, changed, checker) } }
-        } catch (e: Exception) {
+        } catch (e: ModuleError) {
             null    // the program's check meets it again, and reports it
+        } catch (e: com.mezze.language.typechecker.ModuleError) {
+            null
+        } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+            null
+        } catch (e: com.mezze.language.parser.ParseException) {
+            null
+        } catch (e: Exception) {
+            // Nothing the edit check expects: the program is checked whole, and the fault said.
+            com.mezze.language.typechecker.InternalFailure.report("the edit check", e)
+            null
         } catch (e: StackOverflowError) {
             null
         } finally {
@@ -263,7 +281,7 @@ object EditCheck {
         }
         return Project(project.stdlib, project.nodes.mapValues { (path, n) ->
             if (path in tokens || path in ifaces) n.with(tokens[path] ?: n.token, ifaces[path] ?: n.iface) else n
-        }, project.entry)
+        }, project.entry, checked)
     }
 
     /** A module [recheck] follows: stamped alone, from its source and what its imports answer, and nothing else. */

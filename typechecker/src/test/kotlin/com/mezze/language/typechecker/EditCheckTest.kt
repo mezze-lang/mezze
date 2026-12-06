@@ -501,10 +501,11 @@ class EditCheckTest {
 
     private val modules = 36
 
-    private fun moduleText(i: Int, salt: Int, shape: Int): String = buildString {
+    private fun moduleText(i: Int, salt: Int, shape: Int, fields: Int = 0): String = buildString {
         val deps = listOf(i - 1, i - 3, i - 7).filter { it >= 0 }
         for (d in deps) append("use g$d\n")
-        append("\npub type Item$i = { id: Int, name: Str }\n")
+        // The exported type an edit of [fields] changes: a module's shape, which no trace takes for what it was.
+        append("\npub type Item$i = { id: Int, name: Str" + (1..fields).joinToString("") { ", extra$it: Int" } + " }\n")
         append("pub let make$i = { id: Int } -> { id = id + $i, name = \"n\" }\n")
         append("pub let pick$i = { a: Int, b: Int } -> if a > b then a + $salt else b - $salt\n")
         // The exported value an interface edit changes the type of.
@@ -524,7 +525,8 @@ class EditCheckTest {
     fun `many edits on many threads each leave what a check from nothing gives`() = onThreads(8) {
         val salts = IntArray(modules) { 3 }
         val shapes = IntArray(modules)
-        for (i in 0 until modules) project.resolve("g$i.mz").writeText(moduleText(i, salts[i], shapes[i]))
+        val fields = IntArray(modules)
+        for (i in 0 until modules) project.resolve("g$i.mz").writeText(moduleText(i, salts[i], shapes[i], fields[i]))
         val app = generatedApp()
         var kept = first(app)
         var was = check(app).first
@@ -532,11 +534,16 @@ class EditCheckTest {
         var stood = 0
         var left = 0
         repeat(24) { round ->
-            // One to three modules get a new body; every fifth round one changes an exported type instead.
+            // One to three modules get a new body; every fifth round one changes an exported value's type
+            // instead (followed to its importers), and every sixth an exported type (left to the program).
             val changed = List(1 + random.nextInt(3)) { random.nextInt(modules) }.distinct()
             for (i in changed) {
-                if (round % 5 == 4 && i == changed.first()) shapes[i]++ else salts[i] += 1 + random.nextInt(50)
-                project.resolve("g$i.mz").writeText(moduleText(i, salts[i], shapes[i]))
+                when {
+                    round % 5 == 4 && i == changed.first() -> shapes[i]++
+                    round % 6 == 5 && i == changed.first() -> fields[i]++
+                    else -> salts[i] += 1 + random.nextInt(50)
+                }
+                project.resolve("g$i.mz").writeText(moduleText(i, salts[i], shapes[i], fields[i]))
             }
             val (now, _) = recheck(kept, *changed.map { "g$it" }.toTypedArray())
             if (now != null) {
@@ -558,5 +565,6 @@ class EditCheckTest {
             }
         }
         assertTrue(stood >= 12, "most body edits stand: $stood of ${stood + left}")
+        assertTrue(left >= 3, "an exported type's edit is left to the program: $left")
     }
 }

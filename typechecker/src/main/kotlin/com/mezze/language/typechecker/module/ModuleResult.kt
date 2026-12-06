@@ -352,6 +352,11 @@ class TypedModuleResult(
     private val kept: Lazy<CachedModule>? = null,
     /** With [kept]: its effect and ability declarations, known without decoding it. */
     private val keptHeaders: List<com.mezze.language.parsedast.ParsedDecl>? = null,
+    /**
+     * What checking its source warned of, as it was checked: kept with its entry, so a module read
+     * back reports what checking it again would.
+     */
+    val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList(),
 ) {
     private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
         if (kept != null) ofKept(kept.value) else given ?: default
