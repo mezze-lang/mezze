@@ -93,7 +93,7 @@ class CheckedModuleCacheTest {
     /** The key lib is kept under: the source it was last checked from (its trace says against what). */
     private fun key(): String {
         val lib = ModuleResolver(project).resolveModule("lib")
-        return "v9:${lib.sourceHash!!.hex}"
+        return CheckedModuleCache.keyFor(lib.sourceHash)!!
     }
 
     private fun lib(): TypedModuleResult =

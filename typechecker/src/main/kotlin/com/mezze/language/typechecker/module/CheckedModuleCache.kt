@@ -8,6 +8,7 @@ import com.mezze.language.store.MezzeStore
 import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.PhaseTiming
 import com.mezze.language.typechecker.ResolverStats
+import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typedast.Hash
 import com.mezze.language.typedast.TypedModule
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -58,8 +59,8 @@ object CheckedModuleCache {
         val lowered: Boolean,
         /** Its effect and ability declarations: what the world's registry of them takes of every module cached. */
         val headers: List<com.mezze.language.parsedast.ParsedDecl>,
-        /** What checking it warned of: reported again whenever it is read back instead of checked. */
-        val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>,
+        /** How many warnings checking it gave: their rows are put beside it, before it. */
+        val warned: Int,
     )
 
     /** What is kept of a module: its interface, decoded, and its body, read when asked for. */
@@ -76,8 +77,8 @@ object CheckedModuleCache {
         /** Its interface, decoded when first asked for. */
         val interfaceOf: Lazy<CachedModule>,
         val cutoff: Cutoff,
-        /** What checking it warned of. */
-        val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>,
+        /** What checking it warned of: kept as rows beside it, read when asked for. */
+        val warnings: KeptWarnings,
         private val body: () -> Pair<TypedModule?, ParsedModule?>,
     ) {
         /**
@@ -113,7 +114,7 @@ object CheckedModuleCache {
             check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
             cached
         }
-        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), kept.warnings) {
+        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), KeptWarnings(module.modulePath, key, kept.filePath, kept.warned)) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
             val body = PhaseTiming.phase(module.modulePath, "cache-body") {
@@ -151,22 +152,32 @@ object CheckedModuleCache {
         // Encoded without the store: on a first check it is still being created, and only the put needs it.
         val (_, key) = entryFor(module, open = false) ?: return
         val cacheStore = ModuleResolver.cacheStore ?: return
+        val path = module.modulePath
         pending.add(writers.submit {
+            // Its warnings are kept whatever else is: what `mez check` prints of a module it does not check again.
+            val warned = rowsOf(result.warnings, result.filePath)
             // No interface, no entry: a module kept without one could be taken
             // by nothing but its identity, which is what checking it again costs.
-            val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
-            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, result.warnings))) }
-            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed)) }
+            val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: run {
+                pending.add(com.mezze.language.typechecker.StorePuts.submit { cacheStore.value.also { it.putCheckedWarnings(path, key, warned) } })
+                return@submit
+            }
+            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size))) }
+            // A body is never re-pointed in place: its hashes are kept as bytes, half their text.
+            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed), rawHashes = true) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
-            val path = module.modulePath
             if (release) {
                 result.releaseBody({ readBackTyped(path) { body } })
                 if (result.bodyReleased) bodiesReleased.incrementAndGet()
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 val store = cacheStore.value
-                PhaseTiming.phase(path, "save-put") { store.putCheckedModule(path, key, iface, body) }
+                // The rows first: a module kept is one whose warnings are.
+                PhaseTiming.phase(path, "save-put") {
+                    store.putCheckedWarnings(path, key, warned)
+                    store.putCheckedModule(path, key, iface, body)
+                }
                 if (release && result.bodyReleased) result.releaseBody({ readBackTyped(path) { store.getCheckedBody(path, key) } })
                 // Its stamp record was put before this (one putter, in order): the resolver's trees go now,
                 // read back from the record if anything asks.
@@ -207,6 +218,65 @@ object CheckedModuleCache {
             ModuleResolver.releaseKept(com.mezze.language.typechecker.World.DEFAULT, path)
         }
     }
+
+    /**
+     * What checking a module kept here warned of: the rows [save] put beside it under [key], read when
+     * first asked for — or, for many modules, together ([load]).
+     */
+    class KeptWarnings internal constructor(val path: String, val key: String, private val filePath: String?, private val count: Int) {
+        @Volatile private var loaded: List<TypeChecker.TypeCheckWarning>? = null
+
+        val value: List<TypeChecker.TypeCheckWarning>
+            get() = loaded ?: run {
+                load(listOf(this))
+                loaded!!
+            }
+
+        val isLoaded: Boolean get() = loaded != null
+
+        internal fun take(found: com.mezze.language.store.CheckedWarnings?) {
+            // Rows under another key are another check's, of other text.
+            val rows = found?.takeIf { it.key == key }?.rows.orEmpty()
+            if (rows.size != count) com.mezze.language.typechecker.InternalFailure.report(
+                "reading the warnings kept for $path", IllegalStateException("$count kept, ${rows.size} found; delete .mez/store"))
+            loaded = warningsOf(rows, filePath)
+        }
+
+        companion object {
+            /** Read every one of [kept] not yet read, in one query. */
+            fun load(kept: Collection<KeptWarnings>) {
+                // A module that warned of nothing has no rows to read.
+                for (k in kept) if (k.count == 0 && !k.isLoaded) k.loaded = emptyList()
+                val wanted = kept.filter { !it.isLoaded }
+                if (wanted.isEmpty()) return
+                val store = ModuleResolver.cacheStore?.value
+                val found = store?.getCheckedWarnings(wanted.mapTo(HashSet()) { it.path }).orEmpty()
+                for (k in wanted) k.take(found[k.path])
+            }
+        }
+    }
+
+    /** The key a module of source [sourceHash] is kept under: what its warnings' rows are put under too. */
+    fun keyFor(sourceHash: Hash?): String? = sourceHash?.let { "$KEY_FORMAT:${it.hex}" }
+
+    private val CODES = com.mezze.language.parsedast.diagnostics.WarningCode.entries.associateBy { it.name }
+
+    /** [warnings] as rows; a location in [filePath] has no file of its own, and none at all is line 0. */
+    fun rowsOf(warnings: List<TypeChecker.TypeCheckWarning>, filePath: String?): List<com.mezze.language.store.WarningRow> =
+        warnings.map { w ->
+            val loc = w.loc
+            if (loc == null) com.mezze.language.store.WarningRow(w.code?.name, null, 0, 0, 0, 0, w.message)
+            else com.mezze.language.store.WarningRow(w.code?.name, loc.file.takeIf { it != filePath }, loc.startLine, loc.startCol, loc.endLine, loc.endCol, w.message)
+        }
+
+    /** [rows] as the warnings they were made from ([rowsOf]). */
+    fun warningsOf(rows: List<com.mezze.language.store.WarningRow>, filePath: String?): List<TypeChecker.TypeCheckWarning> =
+        rows.map { r ->
+            val code = r.code?.let(CODES::get)
+            val loc = if (r.startLine == 0) null
+                else com.mezze.language.parsedast.Loc(r.file ?: filePath.orEmpty(), r.startLine, r.startCol, r.endLine, r.endCol)
+            TypeChecker.TypeCheckWarning(r.message, loc, code)
+        }
 
     /** A released typed body read back, from [bytes] — its kept encoding; its parsed module only when asked for. */
     private fun readBackTyped(path: String, bytes: () -> ByteArray?): Pair<TypedModule?, ParsedModule?> {
@@ -261,8 +331,8 @@ object CheckedModuleCache {
         null
     }
 
-    private fun <T> write(serializer: KSerializer<T>, value: T): ByteArray =
-        TypeSharing.write { CompactBinary.encode(serializer, value) }
+    private fun <T> write(serializer: KSerializer<T>, value: T, rawHashes: Boolean = false): ByteArray =
+        TypeSharing.write { CompactBinary.encode(serializer, value, rawHashes) }
 
     /** Where [module] is kept, and under what key; with [open] false, only whether it would be. */
     private fun entryFor(module: LoadedModule, open: Boolean = true): Pair<MezzeStore?, String>? {
@@ -274,5 +344,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v9"
+    private const val KEY_FORMAT = "v10"
 }

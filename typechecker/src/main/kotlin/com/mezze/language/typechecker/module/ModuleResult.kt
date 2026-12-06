@@ -352,6 +352,8 @@ class TypedModuleResult(
     private val kept: Lazy<CachedModule>? = null,
     /** With [kept]: its effect and ability declarations, known without decoding it. */
     private val keptHeaders: List<com.mezze.language.parsedast.ParsedDecl>? = null,
+    /** What checking its source warned of, where it was checked in this run. */
+    warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList(),
     /**
      * Its parsed module, read when first asked for apart from [body]'s typed one —
      * kept apart so that reading one never decodes the other. Null: [body] has both.
@@ -363,11 +365,17 @@ class TypedModuleResult(
      */
     private val source: Pair<() -> Pair<TypedModule?, ParsedModule?>, () -> ParsedModule?>? = null,
     /**
-     * What checking its source warned of, as it was checked: kept with its entry, so a module read
-     * back reports what checking it again would.
+     * Where it was read back instead: what checking it warned of then, kept beside its entry, so a module
+     * read back reports what checking it again would — read when asked for.
      */
-    val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList(),
+    val keptWarnings: CheckedModuleCache.KeptWarnings? = null,
 ) {
+    private val givenWarnings = warnings
+
+    /** What checking it warned of: as it was checked in this run, or as it was kept ([keptWarnings]). */
+    val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>
+        get() = keptWarnings?.value ?: givenWarnings
+
     private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
         if (kept != null) ofKept(kept.value) else given ?: default
 

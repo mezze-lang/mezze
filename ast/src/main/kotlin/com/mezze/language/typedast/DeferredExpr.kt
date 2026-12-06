@@ -25,15 +25,17 @@ class DeferredExpr private constructor(
     internal val len: Int,
     /** A lambda's parameter names; null for any other value. */
     val paramNames: List<String>?,
+    /** Whether [buf]'s hashes are written raw (CompactBinary's raw-hash form). */
+    internal val rawHashes: Boolean,
 ) {
-    constructor(value: TypedExpr) : this(value, null, 0, 0, (value as? TypedLambda)?.params?.map { it.name })
+    constructor(value: TypedExpr) : this(value, null, 0, 0, (value as? TypedLambda)?.params?.map { it.name }, false)
 
     val isLambda: Boolean get() = paramNames != null
 
     /** The value: decoded from its bytes the first time it is asked for. */
     fun get(): TypedExpr {
         value?.let { return it }
-        val v = com.mezze.language.ast.CompactBinary.decodeDeferred(buf!!, off, len)
+        val v = com.mezze.language.ast.CompactBinary.decodeDeferred(buf!!, off, len, rawHashes)
         observer?.invoke()
         value = v
         return v
@@ -43,7 +45,7 @@ class DeferredExpr private constructor(
     val decoded: Boolean get() = value != null
 
     internal companion object {
-        fun ofBytes(buf: ByteArray, off: Int, len: Int, paramNames: List<String>?) = DeferredExpr(null, buf, off, len, paramNames)
+        fun ofBytes(buf: ByteArray, off: Int, len: Int, paramNames: List<String>?, rawHashes: Boolean) = DeferredExpr(null, buf, off, len, paramNames, rawHashes)
 
         /** Called after each decode: for tests and measurement only. */
         @Volatile var observer: (() -> Unit)? = null

@@ -432,6 +432,50 @@ class EditCheckTest {
     }
 
     /**
+     * The walk for impls past an edited module's imports reads, of every module the edit cannot reach, the one
+     * small row its stamping kept — what it imports and its impls' abilities — all in one query, instead of
+     * restoring each from its record. MEASURED before: every module of the chain was restored, a record read
+     * and decoded each, so an edit's cost grew with the depth of what it imports.
+     */
+    @ParameterizedTest(name = "a chain of {0}")
+    @ValueSource(ints = [8, 24])
+    fun `an edit walks for impls by the rows of what it cannot reach, not by restoring them`(n: Int) {
+        write("base", """
+            ability Describe for 'a where {
+              describe: { it: 'a } -> Str
+            }
+        """)
+        for (i in 0 until n) write("c$i", (if (i > 0) "use c${i - 1}\n" else "") + """
+            use base::{ Describe }
+            pub type T$i = | T$i { n: Int } |
+            impl Describe for T$i where {
+              describe = { it } -> "t$i"
+            }
+            pub let v$i = { x: Int } -> x + $i
+        """.trimIndent())
+        write("asker", """
+            use base::{ Describe }
+            use c${n - 1}
+            use c0::{ T0 }
+            pub let said = { x: Int } -> (T0 { n = x }).describe {}
+        """)
+        val app = """
+            use asker::{ said }
+            let b = {} -> said { x = 2 }
+        """
+        val kept = first(app)
+        val was = check(app).first
+
+        edit("asker", "(T0 { n = x })", "(T0 { n = x + 1 })")
+        val (now, _) = recheck(kept, "asker")
+        assertNotNull(now)
+        val deep = (0 until n - 1).map { "c$it" }.filter { it != "c0" }
+        assertEquals(emptySet<String>(), ResolverStats.recordHits.toSet().intersect(deep.toSet()), "no module past the edited one's imports is restored")
+        assertTrue(ResolverStats.implsRead.isNotEmpty(), "`Describe`'s impls are asked about, and answer as reading every impl does")
+        assertStandsAsCold(app, was)
+    }
+
+    /**
      * A `pub` value whose type keeps a constraint (`r : 'a with Convert 'a Int`): an edit to what it reads changes only
      * what the constraint asks — its own text, identity and type `'a` stay — and its importer is checked again, here to
      * find no impl for what it now asks.
@@ -618,7 +662,7 @@ class EditCheckTest {
                 val next = check(app)
                 assertEquals(cold.first, next.first, "round $round")
                 assertEquals(cold.second, next.second, "round $round")
-                assertTrue(described.keys == cold.second.keys, "round $round")
+                assertTrue(described.keys == cold.second.keys, "round $round: only checked here ${described.keys - cold.second.keys}, only cold ${cold.second.keys - described.keys}")
                 kept = first(app)
                 was = check(app).first
             }

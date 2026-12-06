@@ -104,6 +104,44 @@ class ModuleDiagnosticsTest {
     }
 
     @Test
+    fun `a replay record keeps where each module's warnings are, not their text, and the replay prints them`() {
+        project()
+        val (first, out1, _) = check()
+        assertEquals(0, first, out1)
+        assertTrue("`spare` is never used" in out1, out1)
+        val records = project.resolve(".mez/store/check-replay").toFile().listFiles().orEmpty()
+        assertTrue(records.isNotEmpty(), "a passing check leaves a record")
+        for (r in records) assertFalse("is never used" in r.readText(), "the record holds no warning's text: ${r.readText()}")
+
+        val (second, out2, _) = check()
+        assertEquals(0, second, out2)
+        assertEquals(body(out1), body(out2), "the replay renders the kept rows as the check printed them")
+    }
+
+    @Test
+    fun `a replay whose warnings the store no longer has checks again, and reports them`() {
+        project()
+        val (first, out1, _) = check()
+        assertEquals(0, first, out1)
+        // A store that no longer keeps the modules checked: the record names rows that are not there.
+        val db = project.resolve(".mez/store/src.sqlite").toAbsolutePath()
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$db").use { c ->
+            c.createStatement().use { it.executeUpdate("DELETE FROM checked_warnings"); it.executeUpdate("DELETE FROM checked_modules") }
+        }
+
+        val (second, out2, _) = check()
+        assertEquals(0, second, out2)
+        assertEquals(body(out1), body(out2))
+        // Checked again, the rows are kept again: the next check replays them.
+        val (third, out3, _) = check()
+        assertEquals(body(out1), body(out3))
+        val left = java.sql.DriverManager.getConnection("jdbc:sqlite:$db").use { c ->
+            c.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM checked_warnings").use { it.next(); it.getInt(1) } }
+        }
+        assertEquals(1, left, "`spare`'s row")
+    }
+
+    @Test
     fun `a warning an edit introduces is reported, as a cold check reports it`() {
         project()
         val (first, out1, _) = check()

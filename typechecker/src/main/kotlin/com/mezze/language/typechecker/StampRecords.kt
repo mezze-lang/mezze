@@ -136,15 +136,44 @@ internal object StampRecords {
             pending.add(StorePuts.submit {
                 // Apart from the put: on a first check the store is still being created while the first records are made.
                 val opened = PhaseTiming.phase(modulePath, "record-wait") { store.value }
-                PhaseTiming.phase(modulePath, "record-put") { opened.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes) }
+                PhaseTiming.phase(modulePath, "record-put") {
+                    opened.putStampedModule(modulePath, record.treeKey, bytes, treeBytes, implBytes)
+                    opened.putModuleClosure(modulePath, closureRow(record))
+                }
                 opened
             })
         })
     }
 
+    /** What walking imports for impls needs of a module stamped as [record]: none for one stamped with others. */
+    private fun closureRow(record: StampRecord): com.mezze.language.store.ModuleClosureRow? =
+        if (record.groupSources.isNotEmpty()) null
+        else com.mezze.language.store.ModuleClosureRow(
+            record.compiler, record.filePath, record.sourceHash, record.treeKey, record.dependencies,
+            record.implNames.entries.map { (k, n) -> k.hex to n },
+        )
+
+    /**
+     * Every module's closure row, read in one query for the check [epoch] — the store as it was when first
+     * asked, as [load]'s batch is.
+     */
+    fun closures(epoch: Long): Map<String, com.mezze.language.store.ModuleClosureRow> {
+        closureBatch?.takeIf { it.first == epoch }?.let { return it.second }
+        synchronized(this) {
+            closureBatch?.takeIf { it.first == epoch }?.let { return it.second }
+            val rows = ModuleResolver.cacheStore?.takeIf { !ModuleResolver.cacheStoreIsNew }?.value?.let { s ->
+                PhaseTiming.phase("<records>", "closure-read") { s.getModuleClosures() }
+            }.orEmpty()
+            closureBatch = epoch to rows
+            return rows
+        }
+    }
+
+    @Volatile private var closureBatch: Pair<Long, Map<String, com.mezze.language.store.ModuleClosureRow>>? = null
+
     /** A stamped tree as kept ([com.mezze.language.ast.CompactBinary]); [StampRecord.FORMAT] covers it. */
     private fun encodeTree(tree: ParsedModule): ByteArray =
-        TypeSharing.write { CompactBinary.encode(ParsedModule.serializer(), tree) }
+        TypeSharing.write { CompactBinary.encode(ParsedModule.serializer(), tree, rawHashes = true) }
 
     private fun decodeTree(bytes: ByteArray): ParsedModule =
         TypeSharing.read { CompactBinary.decode(ParsedModule.serializer(), bytes) }

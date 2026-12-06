@@ -45,15 +45,24 @@ object CompactBinary {
     private const val MAGIC_0: Byte = 0x4D // 'M'
     private const val MAGIC_1: Byte = 0x42 // 'B'
     private const val VERSION: Byte = 2
+    /** [VERSION], with every [Hash] written as its 32 bytes (see [encode]'s `rawHashes`). */
+    private const val VERSION_RAW_HASHES: Byte = 3
 
-    fun <T> encode(serializer: SerializationStrategy<T>, value: T): ByteArray {
+    /**
+     * [value] as compact binary. With [rawHashes], each [Hash] is written once as its 32 raw bytes (one that is
+     * not 64 lowercase hex digits, as its text) and then by number, and read back as one object: half the size
+     * of its text. Not for bytes rewritten in place by an identity's hex (a checked interface re-pointed by
+     * its identities' text): there a hash must appear as its text.
+     */
+    fun <T> encode(serializer: SerializationStrategy<T>, value: T, rawHashes: Boolean = false): ByteArray {
         // This thread's spare buffer when it is free (an encoding may encode another inside it): growing
         // a fresh one from small, a copy per doubling, was a sixth of what keeping checked modules allocated.
         val spare = SPARE.get()
         if (spare != null) SPARE.set(null)
         val out = Out(spare ?: ByteArray(4096))
         try {
-            out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte(VERSION.toInt())
+            out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte((if (rawHashes) VERSION_RAW_HASHES else VERSION).toInt())
+            out.rawHashes = rawHashes
             out.types = TypeSharing.writing.get()
             out.positions = Positions.writing.get() != null
             Writer(out).encodeSerializableValue(serializer, value)
@@ -68,8 +77,9 @@ object CompactBinary {
 
     fun <T> decode(deserializer: DeserializationStrategy<T>, bytes: ByteArray): T {
         require(bytes.size >= 3 && bytes[0] == MAGIC_0 && bytes[1] == MAGIC_1) { "not a compact binary value (${bytes.size} bytes)" }
-        require(bytes[2] == VERSION) { "a compact binary value in version ${bytes[2]}; this build reads $VERSION" }
+        require(bytes[2] == VERSION || bytes[2] == VERSION_RAW_HASHES) { "a compact binary value in version ${bytes[2]}; this build reads $VERSION and $VERSION_RAW_HASHES" }
         val input = In(bytes, 3, TypeSharing.reading.get(), Positions.reading.get() != null)
+        input.rawHashes = bytes[2] == VERSION_RAW_HASHES
         val value = Reader(input).decodeSerializableValue(deserializer)
         check(input.at == bytes.size) { "a compact binary value with ${bytes.size - input.at} bytes left over" }
         return value
@@ -79,12 +89,13 @@ object CompactBinary {
      * A deferred `let` value written in [Writer]: decoded alone, in type-sharing and
      * string scopes of its own, from [len] bytes of [buf] at [off].
      */
-    internal fun decodeDeferred(buf: ByteArray, off: Int, len: Int): com.mezze.language.typedast.TypedExpr {
+    internal fun decodeDeferred(buf: ByteArray, off: Int, len: Int, rawHashes: Boolean): com.mezze.language.typedast.TypedExpr {
         val outerPositions = Positions.reading.get()
         if (outerPositions != null) Positions.reading.set(null)
         try {
             return TypeSharing.read {
                 val input = In(buf, off, TypeSharing.reading.get(), false)
+                input.rawHashes = rawHashes
                 val value = Reader(input).decodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer())
                 check(input.at == off + len) { "a deferred compact binary value with ${off + len - input.at} bytes left over" }
                 value
@@ -99,6 +110,21 @@ object CompactBinary {
         val strings = HashMap<String, Int>()
         var types: TypeSharing.Table? = null
         var positions = false
+        var rawHashes = false
+        val hashes = HashMap<String, Int>()
+
+        /** A hash: its number, plus two, when written before; else 0 and its 32 bytes, or 1 and its text. */
+        fun hash(hex: String) {
+            val known = hashes[hex]
+            if (known != null) { varint(known + 2); return }
+            hashes[hex] = hashes.size
+            if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) {
+                byte(0); room(32)
+                for (i in 0 until 32) buf[n++] = ((Character.digit(hex[2 * i], 16) shl 4) or Character.digit(hex[2 * i + 1], 16)).toByte()
+            } else {
+                byte(1); string(hex)
+            }
+        }
 
         fun room(k: Int) {
             if (n + k > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, n + k))
@@ -151,6 +177,25 @@ object CompactBinary {
 
     private class In(val buf: ByteArray, var at: Int, val types: ArrayList<MezzeType>?, val positions: Boolean) {
         val strings = ArrayList<String>()
+        var rawHashes = false
+        val hashes = ArrayList<Hash>()
+
+        fun hash(): Hash {
+            val n = varint()
+            if (n >= 2) return hashes.getOrNull(n - 2) ?: throw IllegalStateException("a compact binary value names hash ${n - 2} before writing it")
+            val h = if (n == 0) {
+                if (at + 32 > buf.size) throw IllegalStateException("a compact binary hash runs past the value")
+                val chars = CharArray(64)
+                for (i in 0 until 32) {
+                    val b = buf[at + i].toInt() and 0xff
+                    chars[2 * i] = HEX[b ushr 4]; chars[2 * i + 1] = HEX[b and 0xf]
+                }
+                at += 32
+                Hash(String(chars))
+            } else Hash(string())
+            hashes.add(h)
+            return h
+        }
 
         fun byte(): Int {
             if (at >= buf.size) throw IllegalStateException("a compact binary value ends early")
@@ -240,18 +285,22 @@ object CompactBinary {
                     out.varint(zigzag(l.startLine)); out.varint(zigzag(l.startCol))
                     out.varint(zigzag(l.endLine)); out.varint(zigzag(l.endCol))
                 }
-                serializer === HASH -> out.string((value as Hash).hex)
+                serializer === HASH -> if (out.rawHashes) out.hash((value as Hash).hex) else out.string((value as Hash).hex)
                 serializer === com.mezze.language.typedast.DeferredExprSerializer && !out.positions -> {
-                    // A value of its own: its bytes as read when it has them, else written alone.
+                    // A value of its own: its bytes as read when it has them, else written alone. Inside a
+                    // raw-hash value a byte says whether the sub-value's own hashes are raw; a text-hash value
+                    // holds only text-hash sub-values (the version 2 layout, unchanged).
                     val d = value as com.mezze.language.typedast.DeferredExpr
                     val params = d.paramNames
                     if (params == null) out.varint(0) else { out.varint(params.size + 1); for (n in params) out.string(n) }
                     val raw = d.buf
-                    if (raw != null) {
+                    if (raw != null && (out.rawHashes || !d.rawHashes)) {
+                        if (out.rawHashes) out.byte(if (d.rawHashes) 1 else 0)
                         out.varint(d.len); out.room(d.len)
                         System.arraycopy(raw, d.off, out.buf, out.n, d.len); out.n += d.len
                     } else {
-                        val alone = deferredBytes(d.get())
+                        if (out.rawHashes) out.byte(1)
+                        val alone = deferredBytes(d.get(), out.rawHashes)
                         out.varint(alone.size); out.room(alone.size)
                         System.arraycopy(alone, 0, out.buf, out.n, alone.size); out.n += alone.size
                     }
@@ -296,9 +345,10 @@ object CompactBinary {
     }
 
     private val HASH: KSerializer<Hash> = Hash.serializer()
+    private val HEX = "0123456789abcdef".toCharArray()
 
     /** [value] written alone, as [decodeDeferred] reads it: no magic, its own string and type scopes. */
-    private fun deferredBytes(value: com.mezze.language.typedast.TypedExpr): ByteArray {
+    private fun deferredBytes(value: com.mezze.language.typedast.TypedExpr, rawHashes: Boolean): ByteArray {
         val outerTypes = TypeSharing.writing.get()
         val outerFile = TypeSharing.lastFile.get()
         TypeSharing.writing.set(TypeSharing.Table())
@@ -307,6 +357,7 @@ object CompactBinary {
         try {
             out.types = TypeSharing.writing.get()
             out.positions = false
+            out.rawHashes = rawHashes
             Writer(out).encodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer(), value)
             return out.bytes()
         } finally {
@@ -352,13 +403,14 @@ object CompactBinary {
             return when {
                 deserializer === LocSerializer && !input.positions ->
                     Loc(input.string(), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint())) as T
-                deserializer === HASH -> Hash(input.string()) as T
+                deserializer === HASH -> (if (input.rawHashes) input.hash() else Hash(input.string())) as T
                 deserializer === com.mezze.language.typedast.DeferredExprSerializer && !input.positions -> {
                     val count = input.varint()
                     val params = if (count == 0) null else List(count - 1) { input.string() }
+                    val subRaw = if (input.rawHashes) input.byte() == 1 else false
                     val len = input.varint()
                     if (len < 0 || input.at + len > input.buf.size) throw IllegalStateException("a compact binary deferred value runs past the value")
-                    com.mezze.language.typedast.DeferredExpr.ofBytes(input.buf, input.at, len, params).also { input.at += len } as T
+                    com.mezze.language.typedast.DeferredExpr.ofBytes(input.buf, input.at, len, params, subRaw).also { input.at += len } as T
                 }
                 deserializer === MezzeTypeSerializer && input.types != null -> {
                     val types = input.types

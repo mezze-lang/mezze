@@ -71,4 +71,26 @@ class DeferredExprTest {
         val viaCompact = read(write(m))
         assertEquals(m, cbor.decodeFromByteArray(TypedModule.serializer(), cbor.encodeToByteArray(TypedModule.serializer(), viaCompact)))
     }
+
+    private fun rawModule() = module().let { m ->
+        m.copy(decls = m.decls + let("g", 'c', TypedVar("f", BindingRef.ByHash(Hash("a".repeat(64))), arrow, loc)))
+    }
+    private fun writeRaw(m: TypedModule) = TypeSharing.write { CompactBinary.encode(TypedModule.serializer(), m, rawHashes = true) }
+
+    @Test
+    fun `a value inside a raw-hash module keeps its hashes raw, and reads back under either outer form`() {
+        val m = rawModule()
+        val raw = writeRaw(m)
+        val back = read(raw)
+        assertTrue(back.decls.none { (it as TypedLetDecl).valueDecoded })
+        assertEquals(m, back)
+        // Kept as read, written again raw: the same bytes; written as text: the value is re-encoded, still readable.
+        assertArrayEquals(raw, writeRaw(read(raw)))
+        val text = write(read(raw))
+        assertEquals(m, read(text))
+        assertArrayEquals(write(m), text)
+        // And a text-hash value carried into a raw-hash module unchanged reads back too.
+        assertEquals(m, read(writeRaw(read(write(m)))))
+        assertTrue(raw.size < write(m).size, "raw hashes are smaller than their text")
+    }
 }
