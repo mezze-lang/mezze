@@ -33,11 +33,11 @@ object SourcePaths {
         roots.add(root.toAbsolutePath().normalize())
     }
 
-    /** The name of [file] in the project rooted at [root] (see the class comment). */
-    fun name(file: Path, root: Path): String {
+    /** The name of [file] in the project rooted at [root] (see the class comment); null [root]: outside any project. */
+    fun name(file: Path, root: Path?): String {
         val abs = file.toAbsolutePath().normalize()
         dependencyName(abs)?.let { return it }
-        val r = root.toAbsolutePath().normalize()
+        val r = root?.toAbsolutePath()?.normalize() ?: return abs.toString()
         return if (abs.startsWith(r) && abs != r) r.relativize(abs).joinToString("/") else abs.toString()
     }
 

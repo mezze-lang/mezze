@@ -104,7 +104,7 @@ class CheckCommand {
             // partial ParsedModule from a failed parse is still fed to the
             // typechecker so cross-decl errors in surviving code also surface.
             // Named relative to its project (SourcePaths), as every module it imports is.
-            val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(file.toPath(), com.mezze.language.parsedast.SourcePaths.projectRootOf(file.toPath()) ?: projectRoot))
+            val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.typechecker.ModuleResolver.sourceName(absPath))
             val parsedModule = parseResult.module
             val parseTime = (System.nanoTime() - startTime) / 1_000_000.0
 

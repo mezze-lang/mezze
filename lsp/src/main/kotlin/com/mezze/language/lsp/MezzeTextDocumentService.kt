@@ -2910,7 +2910,7 @@ class MezzeTextDocumentService(
                 val callerFile = callerItem.uri
                 val callerFilePath = java.net.URI(callerFile).path
                 val ranges = store.getUsages(targetHash)
-                    .filter { it.filePath == callerFilePath }
+                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
                     .map { Range(
                         Position(it.startLine - 1, it.startCol - 1),
                         Position(it.endLine - 1, it.endCol)
@@ -2941,7 +2941,7 @@ class MezzeTextDocumentService(
                 if (edge.kind != com.mezze.language.store.EdgeKind.CALLS) continue
                 val calleeItem = makeCallHierarchyItem(edge.toHash) ?: continue
                 val ranges = store.getUsages(edge.toHash)
-                    .filter { it.filePath == callerFilePath }
+                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
                     .map { Range(
                         Position(it.startLine - 1, it.startCol - 1),
                         Position(it.endLine - 1, it.endCol)

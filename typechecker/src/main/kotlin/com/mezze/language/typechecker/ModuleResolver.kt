@@ -484,13 +484,30 @@ class ModuleResolver(
 ) {
     private val projectRoot: Path = findProjectRoot(currentPath).also { com.mezze.language.parsedast.SourcePaths.register(it) }
 
-    /** [file]'s name in what a build keeps: relative to the project ([com.mezze.language.parsedast.SourcePaths]). */
-    private fun nameOf(file: String): String = com.mezze.language.parsedast.SourcePaths.name(file, projectRoot)
+    /** [file]'s name in what a build keeps ([sourceName]). */
+    private fun nameOf(file: String): String = sourceName(file)
 
     /** This project's file frontends (`[frontends]` in its `Mezze.toml`). */
     private val frontends by lazy { com.mezze.language.typechecker.macro.Frontends.of(projectRoot) }
 
     companion object {
+        /** Each directory's project root (the nearest `Mezze.toml` above it, outside `.deps`), or none. */
+        private val rootOfDir = java.util.concurrent.ConcurrentHashMap<Path, java.util.Optional<Path>>()
+
+        /**
+         * The name the file at [filePath] goes by in everything a build keeps
+         * ([com.mezze.language.parsedast.SourcePaths]): relative to its project, a
+         * dependency's as `package@version/…`; as given outside any project. A
+         * [Module]'s `filePath` is where it is on disk; this is what its Locs say.
+         */
+        fun sourceName(filePath: String): String {
+            if (filePath.isEmpty() || filePath.startsWith("<") || filePath == "built-in") return filePath
+            val path = try { Paths.get(filePath).toAbsolutePath().normalize() } catch (_: Exception) { return filePath }
+            val dir = path.parent ?: return filePath
+            val root = rootOfDir.computeIfAbsent(dir) { java.util.Optional.ofNullable(com.mezze.language.parsedast.SourcePaths.projectRootOf(path)) }
+            return com.mezze.language.parsedast.SourcePaths.name(path, root.orElse(null))
+        }
+
         /** See [stdlibResourceFile]: each stdlib resource path's file, or none, for the life of the process. */
         private val stdlibResourceFiles = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Path>>()
 
