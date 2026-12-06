@@ -362,6 +362,11 @@ class TypedModuleResult(
      * not held: what [forgetBody] lets them go to. Null for a result made in memory.
      */
     private val source: Pair<() -> Pair<TypedModule?, ParsedModule?>, () -> ParsedModule?>? = null,
+    /**
+     * What checking its source warned of, as it was checked: kept with its entry, so a module read
+     * back reports what checking it again would.
+     */
+    val warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList(),
 ) {
     private fun <T> pick(given: T?, default: T, ofKept: (CachedModule) -> T): T =
         if (kept != null) ofKept(kept.value) else given ?: default
@@ -434,7 +439,12 @@ class TypedModuleResult(
     internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
 
     val typedModule: TypedModule? get() = held.body.value.first
+    /**
+     * Its parsed module: as checked, read apart from the typed one, or — for a body read back from the
+     * store, which keeps the typed module alone — the resolver's tree of it, kept with its stamp record.
+     */
     val parsedModule: ParsedModule? get() = held.let { h -> if (h.parsedApart != null) h.parsedApart.value else h.body.value.second }
+        ?: com.mezze.language.typechecker.ModuleResolver.getFromCache(com.mezze.language.typechecker.World.DEFAULT, modulePath)?.parsedModule
 
     /** Whether the parsed module is in memory now (asking for it would not read it back). */
     val parsedRead: Boolean get() = held.let { h -> !h.released && (h.parsedApart?.isInitialized() ?: h.body.isInitialized()) }

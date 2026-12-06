@@ -22,7 +22,7 @@ class ImplUniverse {
     @Synchronized fun idOf(path: String, info: ClosureInfo): Int = ids[path] ?: run {
         val id = infos.size
         ids[path] = id; infos.add(info); named.add(null)
-        for (key in info.impls.keys) owners[key] = owners[key]?.let { it + id } ?: intArrayOf(id)
+        for (key in info.implNames.keys) owners[key] = owners[key]?.let { it + id } ?: intArrayOf(id)
         id
     }
 
@@ -33,7 +33,7 @@ class ImplUniverse {
     /** Module [id]'s own impls of the ability named [name], by identity. */
     @Synchronized internal fun namedIn(id: Int, name: String?): List<Hash> {
         val m = named[id] ?: HashMap<String?, ArrayList<Hash>>().also { out ->
-            for ((k, d) in infos[id].impls) out.getOrPut(d.abilityName) { ArrayList() }.add(k)
+            for ((k, name) in infos[id].implNames) out.getOrPut(name) { ArrayList() }.add(k)
         }.also { named[id] = it }
         return m[name].orEmpty()
     }

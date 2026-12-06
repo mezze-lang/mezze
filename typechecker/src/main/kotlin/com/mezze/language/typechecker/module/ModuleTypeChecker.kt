@@ -397,6 +397,23 @@ class ModuleTypeChecker(
             return r.cutoff?.value?.iface
         }
 
+        /**
+         * What checking each of [paths] warned of in [world] — or, for null, each project module checked or
+         * read back there: not the stdlib's, nor a dependency package's, whose warnings are their authors'.
+         * Sorted by module path; a module with none is listed with none.
+         */
+        @JvmStatic
+        fun warningsOf(world: World = World.DEFAULT, paths: Collection<String>? = null): List<ModuleWarnings> {
+            val c = caches(world)
+            val own = synchronized(c.modulesLock) { c.modules.toMap() }
+            return (paths ?: own.keys).asSequence()
+                .filter { !ModulePathConventions.isStdlib(it) }
+                .mapNotNull { p -> own[p]?.let { r -> ModuleWarnings(p, r.filePath, r.warnings) } }
+                .filter { m -> m.file == null || "/.deps/" !in m.file.replace('\\', '/') }
+                .sortedBy { it.path }
+                .toList()
+        }
+
         /** [path]'s deep interface shape in [world] (see [deepShape]); null when a module of its closure is not checked there. */
         internal fun deepShapeOf(world: World, path: String): String? = ModuleTypeChecker(world = world).deepShape(path)
 
@@ -444,7 +461,7 @@ class ModuleTypeChecker(
             if (same && !bodiless) return cached.takeIf { importsCheck(module) }
             // Checked in this process under other identities: taken while its trace holds.
             if (!same) cached.cutoff?.value?.let { cutoff ->
-                byInterface(module, cutoff, identityUnchanged = false, lowered = false) { null }?.let {
+                byInterface(module, cutoff, identityUnchanged = false, lowered = false, cached.warnings) { null }?.let {
                     putInGlobalCache(world, module.modulePath, it)
                     return it
                 }
@@ -464,7 +481,7 @@ class ModuleTypeChecker(
                     ?.takeIf { importsCheck(module) }
                     ?.result()
             } else {
-                byInterface(module, stored.cutoff, identityUnchanged, stored.lowered) { stored.result() }
+                byInterface(module, stored.cutoff, identityUnchanged, stored.lowered, stored.warnings) { stored.result() }
             }
             result?.let {
                 putInGlobalCache(world, module.modulePath, it)
@@ -491,6 +508,8 @@ class ModuleTypeChecker(
         cutoff: Cutoff,
         identityUnchanged: Boolean,
         lowered: Boolean,
+        /** What checking it warned of: its source is unchanged, and what it reads of its imports is too. */
+        warnings: List<TypeChecker.TypeCheckWarning>,
         asKept: () -> TypedModuleResult?,
     ): TypedModuleResult? {
         val trace = cutoff.trace ?: return null
@@ -525,7 +544,7 @@ class ModuleTypeChecker(
         }
         return CachedModule.lazyResult(
             path, module.filePath, module.sourceHash, module.identity, interfaceOf, headers, BodyCheckedAgain(path),
-            lazyOf(Cutoff(cutoff.iface, trace2, bytes, headers)), reused = true,
+            lazyOf(Cutoff(cutoff.iface, trace2, bytes, headers)), warnings, reused = true,
         )
     }
 
@@ -732,9 +751,8 @@ class ModuleTypeChecker(
                 }
                 Cutoff(iface, trace, cached)
             } catch (e: Exception) {
-                com.mezze.language.typechecker.debug.DebugLogger.debug(com.mezze.language.typechecker.debug.DebugLogger.Category.TypeChecker) {
-                    "no interface for $path: ${e.javaClass.simpleName}: ${e.message}"
-                }
+                // Kept with none, it is checked next time rather than read back: a bug all the same.
+                com.mezze.language.typechecker.InternalFailure.report("working out the interface of $path", e)
                 null
             }
         }
@@ -882,6 +900,7 @@ class ModuleTypeChecker(
                         loweredPerformers = result.loweredPerformers,
                         buildTimeSummary = result.buildTimeSummary,
                         performerEffects = result.performerEffects,
+                        warnings = result.warnings,
                     )
                     made = typedModule
 
@@ -960,3 +979,6 @@ class ModuleTypeChecker(
     }
 
 }
+
+/** What checking one project module warned of: [file] is its source. */
+class ModuleWarnings(val path: String, val file: String?, val warnings: List<TypeChecker.TypeCheckWarning>)

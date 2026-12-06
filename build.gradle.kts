@@ -78,6 +78,11 @@ subprojects {
         // came to stand for two different declarations.
         systemProperty("mezze.store.verify", "1")
 
+        // An exception the checker works around (a module checked instead of read back, a program
+        // checked whole instead of by what an edit reached) is a bug: in a test it is thrown on, at
+        // the place it happened, instead of surfacing as some other test's failure (InternalFailure).
+        systemProperty("mezze.internal.strict", "1")
+
         // GATE MEMORY GUARD (2026-11-20). A test task is `maxParallelForks` JVMs of
         // `maxHeapSize` each, plus ~1 GB per fork of metaspace, Truffle code and
         // off-heap. Several sessions run gates on one machine at once; when their

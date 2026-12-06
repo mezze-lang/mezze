@@ -572,6 +572,17 @@ class StampRecordsTest {
     }
 
     @Test
+    fun `a record keeps its hashes as raw bytes, not as hex text`() {
+        run()
+        val bytes = store.getStampRecord("base")!!
+        val record = StampRecord.decode(bytes, "test-a")!!
+        val text = String(bytes, Charsets.ISO_8859_1)
+        assertFalse(record.identity.hex in text, "the identity is kept as its 32 bytes")
+        for (id in record.decls.values) assertFalse(id.hex in text, "a declaration's identity is kept as its 32 bytes")
+        assertTrue(record.decls.isNotEmpty())
+    }
+
+    @Test
     fun `a record written under another hash scheme or layout is ignored`() {
         run()
         val bytes = store.getStampRecord("base")!!

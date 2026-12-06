@@ -25,9 +25,10 @@ import java.security.MessageDigest
  */
 internal object CheckReplay {
     private const val KEY = "check-replay:"
-    private const val FORMAT = "check-replay 2"
+    private const val FORMAT = "check-replay 4"
     private const val OUTPUT = "\u0000output"
     private const val PROJECT = "\u0000project"
+    private const val WARNED = "\u0000warned"
 
     /** How long before a record was begun a file must have last been written for its [Stat] to vouch for it: a filesystem's times can be as coarse as 2 s. */
     private const val SETTLE_NANOS = 2_000_000_000L
@@ -90,8 +91,10 @@ internal object CheckReplay {
      * each source it read either as it was or in [changed].
      */
     class Last(
-        /** What that check printed. */
-        val output: String,
+        /** What that check printed of the program itself: its warnings and its summary. */
+        val own: String,
+        /** What it printed of each other project module's warnings, by module path: one with none is not listed. */
+        val warned: Map<String, String>,
         /** Every source it read, by the name it was recorded under ([name]). */
         val files: Map<String, File>,
         /** The names of those whose file is now other text, or cannot be read. */
@@ -102,7 +105,10 @@ internal object CheckReplay {
         val stats: Map<String, Stat>,
         /** What the check kept of the project's modules for checking an edit ([record]'s `project`), if anything. */
         val project: String?,
-    )
+    ) {
+        /** What that check printed: each module's warnings, by module path, then the program's own. */
+        val output: String get() = java.util.TreeMap(warned).values.joinToString("") + own
+    }
 
     /** Where a record is kept: a key's text, or null for none. */
     interface Records {
@@ -177,8 +183,10 @@ internal object CheckReplay {
         val record = records.get(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
-        val projectAt = record.lastIndexOf("\n$PROJECT\n", split)
-        val lines = record.substring(0, if (projectAt < 0) split else projectAt).lines()
+        val warnedAt = record.lastIndexOf("\n$WARNED\n", split)
+        if (warnedAt < 0) return null
+        val projectAt = record.lastIndexOf("\n$PROJECT\n", warnedAt)
+        val lines = record.substring(0, if (projectAt < 0) warnedAt else projectAt).lines()
         if (lines.size < 5) return null
         if (lines[0] != FORMAT) return null
         if (lines[1] != ProjectStore.binaryIdentity) return null
@@ -217,8 +225,20 @@ internal object CheckReplay {
             if (now.source != null) sources[sourceKey(e.file)] = now.source
             if (now.source != null && now.stat != null) stats[sourceKey(e.file)] = now.stat
         }
-        val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, split)
-        return Last(record.substring(split + OUTPUT.length + 2), files, changed, sources, stats, project)
+        val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, warnedAt)
+        val warned = HashMap<String, String>()
+        // Each module's text after a line of its path and length: taken as it is, not scanned.
+        var at = warnedAt + WARNED.length + 2
+        while (at < split) {
+            val eol = record.indexOf('\n', at)
+            val tab = record.indexOf('\t', at)
+            if (eol < 0 || tab < 0 || tab > eol) return null
+            val length = record.substring(tab + 1, eol).toIntOrNull() ?: return null
+            if (eol + 1 + length > split) return null
+            warned[record.substring(at, tab)] = record.substring(eol + 1, eol + 1 + length)
+            at = eol + 1 + length
+        }
+        return Last(record.substring(split + OUTPUT.length + 2), warned, files, changed, sources, stats, project)
     }
 
     /** What a source file read for a check is kept under in [Last.sources]. */
@@ -254,6 +274,8 @@ internal object CheckReplay {
         stats: Map<String, Stat>? = null,
         /** The project's [listing] as a [Scan] took it before the check read anything: not walked again. */
         listed: String? = null,
+        /** What it printed of each other project module's warnings, by module path ([Last.warned]). */
+        warned: Map<String, String> = emptyMap(),
     ) {
         // A file found other than it was known to be during this check: no record, and none left from before to vouch for it.
         if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty()) return forget(records, app, quiet)
@@ -273,7 +295,10 @@ internal object CheckReplay {
             }.toList()
             for ((f, e) in sorted.zip(entries)) appendLine("${e.first}\t${e.second?.encode() ?: "-"}\t${name(root, f)}")
             if (project != null) append(PROJECT).append('\n').append(project).append('\n')
-            append(OUTPUT).append('\n').append(output)
+            append(WARNED).append('\n')
+            for ((path, text) in warned.toSortedMap()) if (text.isNotEmpty()) append(path).append('\t').append(text.length).append('\n').append(text)
+            // The output's marker starts a line of its own: the section ends exactly where it begins.
+            append('\n').append(OUTPUT).append('\n').append(output)
         }
         records.set(key(app, quiet), text)
     }
