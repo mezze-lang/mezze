@@ -180,6 +180,26 @@ class CheckedModuleCacheTest {
     }
 
     /**
+     * A body a compile let go once it was kept, and read back since (lowering reads every
+     * module's body), is let go again between compiles: a `mez dev` session held every
+     * module it ever lowered.
+     */
+    @Test
+    fun `a released body read back is let go again between compiles`() {
+        CheckedModuleCache.releaseBodies = true
+        check()
+        assertTrue(lib().bodyReleased)
+        // Read back, as lowering reads it; nothing but lib holds it after.
+        fun readBack() = lib().typedModule!!.let { java.lang.ref.WeakReference(it) to it.hash }
+        val (weak, hash) = readBack()
+        assertTrue(weak.get() != null)
+        ModuleTypeChecker.forgetBodies()
+        repeat(50) { if (weak.get() != null) { System.gc(); Thread.sleep(10) } }
+        assertTrue(weak.get() == null, "the body read back is still held after the compile")
+        assertEquals(hash, lib().typedModule!!.hash, "and is read back, the same, when next asked for")
+    }
+
+    /**
      * What `mez check` keeps is what a build reads: one typed module per module, under one key. A check
      * once kept a module "not as a build checks it" (lowering wired each `from_json` call into the typed
      * module it kept), so a build after a check took nothing a check kept and checked every module again.

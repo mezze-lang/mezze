@@ -409,6 +409,9 @@ class TypedModuleResult(
         val parsed: ParsedModule? = null,
         /** The parsed module, when it is read apart from [body] (whose second is then not read). */
         val parsedApart: Lazy<ParsedModule?>? = null,
+        /** For a released body: how it is read back, and its parsed module — so one read back can be let go again. */
+        val reload: (() -> Pair<TypedModule?, ParsedModule?>?)? = null,
+        val reloadParsed: (() -> ParsedModule?)? = null,
     )
 
     @Volatile
@@ -465,7 +468,8 @@ class TypedModuleResult(
         }
         // The parsed module goes too: the resolver lets go of the same tree ([ModuleResolver.release]),
         // and a reader of either reads it back from where it was kept.
-        held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null, parsedApart = reloadParsed?.let { lazy(it) })
+        held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null, parsedApart = reloadParsed?.let { lazy(it) },
+            reload = reload, reloadParsed = reloadParsed)
     }
 
     /**
@@ -475,9 +479,16 @@ class TypedModuleResult(
      * reads ([typedShell]) is kept. Nothing for a result made in memory, or released.
      */
     fun forgetBody() {
-        val src = source ?: return
         val h = held
-        if (h.released) return
+        if (h.released) {
+            // Released, and read back since (a compile lowered it): let go again, read back the same way when next asked.
+            val reload = h.reload ?: return
+            if (!h.body.isInitialized() && h.parsedApart?.isInitialized() != true) return
+            held = Held(lazy { reload() ?: (null to null) }, released = true, parsed = null, parsedApart = h.reloadParsed?.let { lazy(it) },
+                reload = reload, reloadParsed = h.reloadParsed)
+            return
+        }
+        val src = source ?: return
         val typedRead = h.body.isInitialized()
         if (!typedRead && h.parsedApart?.isInitialized() != true) return
         if (typedRead && shell == null) h.body.value.first?.let { shell = it.copy(imports = emptyList(), decls = emptyList()) }
