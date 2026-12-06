@@ -328,6 +328,38 @@ private fun compileModule(
                 !applied.holdsTypeVar()
             ) loc to applied else null
         }.toMap() }
+    // What mono's seed walk and the dictionary prescan work out of each imported module,
+    // kept in the project store: read back for a module the edit did not reach.
+    val store = com.mezze.language.typechecker.ModuleResolver.cacheStore?.value
+    val sourceOfFile: (String) -> Pair<Hash, Collection<String>>? = run {
+        val known = com.mezze.language.typechecker.ModuleResolver.snapshotUnread(com.mezze.language.typechecker.World.DEFAULT)
+            .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
+        val byFile = known.values.associateBy { it.filePath }
+        val fileOfPath = known.mapValues { it.value.filePath };
+        { file: String ->
+            byFile[file]?.let { m ->
+                val src = m.sourceHash ?: return@let null
+                src to (m.dependencies.map { it.modulePath } + m.stampedAgainst.keys).mapNotNull(fileOfPath::get)
+            }
+        }
+    }
+    val facts = if (store == null) null else PhaseTiming.phase(null, "facts-open") {
+        com.mezze.language.typechecker.compiler.LoweringFacts.open(
+            store,
+            com.mezze.language.typechecker.compiler.LoweringFacts.World(
+                entry = wrapped,
+                allModules = listOf(typedModule) + importedModules,
+                abilityImpls = typedModule.abilityImpls + importedModules.flatMap { it.abilityImpls },
+                constrainedValues = constrainedValues.keys,
+                depDeclHashes = PrecompiledDeps.declHashes,
+            ),
+            importedModules,
+            moduleOf = { file -> sourceOfFile(file)?.first },
+            siteTables = listOf(decodeOpBySite, resolvedCallSiteArrows),
+            // A module wired to derived decoders is lowered as the program around it decides.
+            skip = { m -> m.abilityImpls.any(com.mezze.language.typechecker.tree.DecodeTargetResolver::isCodecDecodeImpl) },
+        )
+    }
     val monoResult = PhaseTiming.phase(null, "lower-mono") { MonoDriver.run(
         entry = wrapped,
         imported = importedModules,
@@ -335,6 +367,7 @@ private fun compileModule(
         recordShapes = recordShapesForMono,
         callSiteArrows = resolvedCallSiteArrows,
         declShapes = declShapesForMono,
+        seedsOf = facts?.let { f -> { m, compute -> f.seeds(m, compute) } },
     ) }
 
     // Neither table is wrapped in a catch that substitutes an empty map: an empty
@@ -392,23 +425,12 @@ private fun compileModule(
     val specializations = monoResult.specializations.values.toList()
     // Lowering kept in the project store: what this build would lower the same way
     // is read back (see LoweredUnits for what the key covers).
-    val store = com.mezze.language.typechecker.ModuleResolver.cacheStore?.value
+    compiler.loweringFacts = facts
     compiler.units = if (store == null) null else PhaseTiming.phase(null, "units-keys") {
         val keys = PhaseTiming.phase(null, "units-keyall") { com.mezze.language.typechecker.compiler.LoweredUnits.keys(
             com.mezze.language.typechecker.compiler.LoweredUnits.Program(
                 imported = importedModules,
-                moduleOf = run {
-                    val known = com.mezze.language.typechecker.ModuleResolver.snapshotUnread(com.mezze.language.typechecker.World.DEFAULT)
-                        .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
-                    val byFile = known.values.associateBy { it.filePath }
-                    val fileOfPath = known.mapValues { it.value.filePath };
-                    { file: String ->
-                        byFile[file]?.let { m ->
-                            val src = m.sourceHash ?: return@let null
-                            src to (m.dependencies.map { it.modulePath } + m.stampedAgainst.keys).mapNotNull(fileOfPath::get)
-                        }
-                    }
-                },
+                moduleOf = sourceOfFile,
                 entry = wrapped,
                 // The project's own: the standard library is fixed for this compiler, and
                 // which of its modules a run happens to have loaded is not a property of the program.
@@ -433,6 +455,10 @@ private fun compileModule(
         monoSpecializations = specializations,
     )
     val result = PhaseTiming.phase(null, "lower-compile") { lower(compiler) }
+    facts?.let { f ->
+        f.keep()
+        if (PhaseTiming.on) System.err.println("[facts] reused=${f.hits} computed=${f.misses}")
+    }
     compiler.units?.let { units ->
         units.keep()
         if (PhaseTiming.on) System.err.println("[units] reused=${units.hits} keyed=${units.keys.size} kept=${units.found} stale=${units.stale}")

@@ -136,7 +136,7 @@ object MonoDriver {
         val fallbacks get() = mono.fallbacks
     }
 
-    fun run(
+    internal fun run(
         entry: TypedModule,
         imported: List<TypedModule> = emptyList(),
         resolutionOnly: List<TypedModule> = emptyList(),
@@ -169,6 +169,8 @@ object MonoDriver {
          * dictionary tests fail when that type changes).
          */
         callSiteArrows: Map<Loc, MezzeType.FunctionType> = emptyMap(),
+        /** An imported module's seeds as kept in the project store, or worked out by the function it is handed. */
+        seedsOf: ((TypedModule, () -> List<com.mezze.language.typechecker.compiler.LoweringFacts.Seed>) -> List<com.mezze.language.typechecker.compiler.LoweringFacts.Seed>)? = null,
     ): Result {
         // Index ordinary let decls.
         val declIndex = HashMap<Hash, TypedLetDecl>()
@@ -305,9 +307,9 @@ object MonoDriver {
         // It also reuses `rewriteConstrainedMethodCalls`, the same step the decl
         // path uses to turn a constraint-driven method call into a direct one, so
         // there is one rule for discharging a constraint and not two.
-        val entryDecls = LocalLambdaSpecializer.specializeDecls(
+        val entryDecls = com.mezze.language.typechecker.PhaseTiming.phase(null, "mono-local") { LocalLambdaSpecializer.specializeDecls(
             entry.decls, abilityImpls, recordShapeByHash,
-        ) { expr, impls -> monomorphizer.rewriteConstrainedMethodCalls(expr, impls) }
+        ) { expr, impls -> monomorphizer.rewriteConstrainedMethodCalls(expr, impls) } }
         // Point the index at the specialized bodies so a TRANSITIVE
         // specialization is cloned from one too. `resolveDecl` is a function
         // reference into this same map, so updating it now is seen by the
@@ -335,14 +337,27 @@ object MonoDriver {
         // list above, which no TypedModule holds.
         val seedFrom: List<List<com.mezze.language.typedast.TypedDecl>> =
             if (seedStdlib) listOf(entryDecls) + (imported + resolutionOnly).map { it.decls }
-            else            listOf(entryDecls) + imported.map { it.decls }
-        for (declList in seedFrom) {
+            else            listOf(entryDecls)
+        val seedT = com.mezze.language.typechecker.PhaseTiming.begin()
+        fun seedDecls(declList: List<com.mezze.language.typedast.TypedDecl>, seeds: MutableList<Monomorphizer.SpecRequest>, seedLocs: MutableList<Loc>) {
             for (d in declList) {
                 if (d !is TypedLetDecl) continue
                 if (d.typeParams.isNotEmpty()) continue
                 collectSeedsFromExpr(d.value, declIndex, abilityOpIndex, abilityImpls, seeds, seedLocs, counters, recordShapeByHash,
                     callSiteArrows)
             }
+        }
+        for (declList in seedFrom) seedDecls(declList, seeds, seedLocs)
+        // An imported module's seeds are its own: worked out from its declarations, or read back.
+        if (!seedStdlib) for (m in imported) {
+            fun compute(): List<com.mezze.language.typechecker.compiler.LoweringFacts.Seed> {
+                val s = ArrayList<Monomorphizer.SpecRequest>()
+                val l = ArrayList<Loc>()
+                seedDecls(m.decls, s, l)
+                return s.indices.map { com.mezze.language.typechecker.compiler.LoweringFacts.Seed.of(l[it], s[it]) }
+            }
+            if (seedsOf == null) seedDecls(m.decls, seeds, seedLocs)
+            else for (seed in seedsOf(m, ::compute)) { seeds.add(seed.request()); seedLocs.add(seed.loc) }
         }
 
         // An impl's operations, where the impl is for concrete types, are concrete bodies like any `let`: a call in one to a
@@ -355,7 +370,8 @@ object MonoDriver {
             }
         }
 
-        val result = monomorphizer.run(seeds)
+        com.mezze.language.typechecker.PhaseTiming.end(null, "mono-seed", seedT)
+        val result = com.mezze.language.typechecker.PhaseTiming.phase(null, "mono-run") { monomorphizer.run(seeds) }
 
         // Build the per-call-site lookup the compiler consumes. For each
         // seed loc, look up the SpecRequest in the rewrite map; if mono

@@ -92,90 +92,52 @@ internal fun TypedASTCompiler.prescanForDictMethods(modules: List<TypedModule>) 
     for ((h, methods) in preloweredDictMethods) {
         dictMethodsForHash[h] = methods
     }
+    val facts = loweringFacts
+    val p1 = com.mezze.language.typechecker.PhaseTiming.begin()
 
-    // Phase 1: find functions with direct VarType method calls
-    val allDecls = mutableListOf<TypedLetDecl>()
-    for (module in modules) {
-        for (decl in module.decls) {
-            if (decl is TypedLetDecl) {
-                allDecls.add(decl)
-                val value = decl.value
-                if (value is TypedLambda) {
-                    val constrained = arrowHasAbilityConstraint(value.type)
-                    val methods = scanExprForVarTypeMethodCalls(value.body, constrained, value.type)
-                    if (methods.isNotEmpty()) {
-                        dictMethodsForHash[decl.hash] = methods
-                    }
-                    declaredDictMethods(value.type).let {
-                        if (it.isNotEmpty()) declaredDictMethodsForHash[decl.hash] = it
-                    }
-                }
-            }
-        }
-    }
-
-    // Phase 1b: scan ability impl operation bodies for VarType method calls.
-    // Auto-generated codec impls have bodies like `fmt.encode_int { ... }` where
-    // `fmt` is a VarType param. These need dict params just like regular functions.
+    // Phase 1: what each function asks for itself, and its calls by hash — per
+    // module, read back for an imported module whose facts are kept.
     //
-    // Bug B (#86): blanket-impl bodies also gate off `with <Ability>` constraints
-    // on the enclosing arrow. When the impl is compiled at stdlib-precompile
-    // time, the abilityOpIndex has zero entries for the inner method (e.g. no
-    // `impl Encode` in scope yet), so the receiver-only check would miss the
-    // dispatch. Collect the constraint typevars from the op's own FunctionType
-    // and thread them so `receiver.method` on any of those typevars is marked
-    // regardless of impl-index size.
-    // Impl operation bodies, paired with their hashes, so phase 2 below can
-    // propagate through them as well. Keeping the list is the whole point: an
-    // impl op that needs no dict of its own may still CALL something that does.
-    val implOpBodies = mutableListOf<Pair<Hash, TypedExpr>>()
+    // Impl operations too (phase 1b). Auto-generated codec impls have bodies like
+    // `fmt.encode_int { ... }` where `fmt` is a VarType param; blanket-impl bodies
+    // gate off the `with <Ability>` constraints on the enclosing arrow (Bug B, #86)
+    // — see [prescanOpUnit]. An impl op that needs no dict of its own may still
+    // CALL something that does, so its calls are kept like a function's.
+    val owner = ArrayList<TypedModule?>()
+    val unitLists = ArrayList<List<LoweringFacts.Unit>>()
+    val opUnit = HashMap<Hash, LoweringFacts.Unit>()
+    val implByHash by lazy { HashMap<Hash, TypedAbilityImpl>().also { for (impl in abilityImpls) it[impl.hash] = impl } }
+    fun moduleUnits(m: TypedModule): List<LoweringFacts.Unit> = prescanModuleUnits(m, implByHash)
+    for ((i, module) in modules.withIndex()) {
+        val units = if (i > 0 && facts != null && facts.covers(module)) facts.units(module) { moduleUnits(module) } else moduleUnits(module)
+        owner.add(if (i > 0 && facts != null && facts.covers(module)) module else null)
+        unitLists.add(units)
+        // A module's own impl ops follow its declarations in its units.
+        for (u in units) if (u.isOp) opUnit[u.hash] = u
+    }
+    val declUnits = ArrayList<LoweringFacts.Unit>()
+    for (units in unitLists) for (u in units) if (!u.isOp) declUnits.add(u)
+    for (u in declUnits) {
+        if (u.direct.isNotEmpty()) dictMethodsForHash[u.hash] = u.direct
+        if (u.declared.isNotEmpty()) declaredDictMethodsForHash[u.hash] = u.declared
+    }
+    val opUnits = ArrayList<LoweringFacts.Unit>()
     for (impl in abilityImpls) {
         for ((opName, opBody) in impl.operations) {
             val opHash = TypedASTCompiler.computeOpHash(impl.hash, opName)
-            val bodyExpr = if (opBody is TypedLambda) opBody.body else opBody
-            implOpBodies.add(opHash to bodyExpr)
             declaredOpTypeByHash[opHash] = opBody.type
-            val constrained = arrowHasAbilityConstraint(opBody.type)
-            // A DECLARED `with` IS A REQUIREMENT, whether or not the body happens to
-            // call the op on the variable itself. The scan below asks what the body
-            // USES; it finds `x.show {}` and misses an op that FORWARDS instead:
-            //
-            //   direct: { it: A, x: 'p } with Show 'p -> Int = { it, x } -> x.show {}
-            //   fwd:    { it: A, x: 'p } with Show 'p -> Int = { it, x } -> it.direct { x = x }
-            //
-            // `fwd`'s receiver is concrete, so no VarType method call is there to
-            // find, and `fwd` compiled with `params=[it, x]` — NO `__dict_show` to
-            // forward. Phase 2 does not rescue it either: it matches `BindingRef.ByHash`
-            // callees, and an ability-op method call is not one. So `a.fwd { x = b }`
-            // resolved `show` from the only thing in reach — the RECEIVER — and
-            // answered 1 (`Show A`) where 2 (`Show B`) is correct, on both the
-            // interpreter and the monomorphised build.
-            //
-            // The declared set is already computed just below for
-            // `declaredDictMethodsForHash`; this unions it into the set that decides
-            // PARAMETERS. For an op whose body does call the constrained op directly
-            // the two sets agree and nothing changes — it only adds a slot where the
-            // scan was blind, which is exactly the forwarding shape.
-            val methods = scanExprForVarTypeMethodCalls(bodyExpr, constrained, opBody.type) +
-                declaredDictMethods(opBody.type)
-            if (methods.isNotEmpty()) {
-                dictMethodsForHash[opHash] = methods
-            }
-            declaredDictMethods(opBody.type).let {
-                if (it.isNotEmpty()) declaredDictMethodsForHash[opHash] = it
-            }
+            val u = opUnit[opHash] ?: prescanOpUnit(opHash, opBody)
+            opUnits.add(u)
+            if (u.direct.isNotEmpty()) dictMethodsForHash[opHash] = u.direct
+            if (u.declared.isNotEmpty()) declaredDictMethodsForHash[opHash] = u.declared
         }
     }
+    com.mezze.language.typechecker.PhaseTiming.end(null, "lc-prescan-p1", p1)
 
     // Phase 2: transitively propagate dict requirements.
     // If function A's body calls function B (by hash) and B needs dict
     // methods, A also needs those same dict methods (to forward them).
     //
-    // Census shows ~9 distinct dict-path call sites total, so the
-    // dependency graph between dict-needing functions is tiny. A real
-    // fixpoint converges in 1-2 passes; we cap at MAX_PASSES as a
-    // defensive guard against degenerate cases. If we ever hit the cap
-    // it means there's a deep call chain that needs investigation.
     // A REAL fixpoint, run to convergence. This used to stop after three
     // passes and log a warning if it was still changing — a magic bound that
     // could silently leave a function short of a dict it needs, which is the
@@ -184,44 +146,214 @@ internal fun TypedASTCompiler.prescanForDictMethods(modules: List<TypedModule>) 
     //
     // Termination is structural, not by counting: `dictMethodsForHash` only
     // ever GROWS, and it is bounded by (functions x method names), so the
-    // loop cannot run forever. That is the anti-hang invariant satisfied for
-    // the right reason.
+    // loop cannot run forever.
     //
-    // Measured: converges in 1-2 passes today (98 compiles at 1, 16 at 2), so
-    // the cap was never actually reached and removing it changes nothing now.
-    // It goes anyway — a bound that silently truncates is the exact shape of
-    // the defect above, and "it has not bitten yet" is not a termination
-    // argument.
+    // IMPL OPERATIONS propagate too. An inherent op like
+    // `impl Seq 'a { min = { it } -> min { xs = it } }` forwards to the
+    // constrained `seq::min` and does nothing else — so it must be told it
+    // forwards `__dict_lt`, or `x < acc` inside `seq::min` falls through to the
+    // primitive comparison node.
+    //
+    // Over the kept call sites, not the bodies: a site's types are worked out
+    // once, when its callee first needs a dictionary.
+    val p2 = com.mezze.language.typechecker.PhaseTiming.begin()
+    val moduleOfUnit = java.util.IdentityHashMap<LoweringFacts.Unit, TypedModule>()
+    for ((i, units) in unitLists.withIndex()) owner[i]?.let { m -> for (u in units) moduleOfUnit[u] = m }
+    fun typesOf(u: LoweringFacts.Unit, site: LoweringFacts.Site): List<MezzeType> {
+        site.types?.let { return it }
+        val call = site.call ?: throw LoweringFacts.NeedsBody(moduleOfUnit[u]?.path ?: "?")
+        return dictSiteTypes(call).also { site.types = it }
+    }
+    var all: List<LoweringFacts.Unit> = declUnits.filter { it.propagates } + opUnits
     var changed = true
     while (changed) {
         changed = false
-        fun propagate(hash: Hash, body: TypedExpr) {
-            val calleeDictMethods = scanExprForCallsToDictFunctions(body)
-            if (calleeDictMethods.isEmpty()) return
-            val existing = dictMethodsForHash[hash] ?: emptySet()
-            val merged = existing + calleeDictMethods
-            if (merged.size > existing.size) {
-                dictMethodsForHash[hash] = merged
-                changed = true
+        try {
+            for (u in all) {
+                var merged: MutableSet<String>? = null
+                val existing = dictMethodsForHash[u.hash] ?: emptySet()
+                for (site in u.sites) {
+                    val calleeDictMethods = dictMethodsForHash[site.callee] ?: continue
+                    for (methodName in calleeDictMethods) {
+                        // Callers forward PLAIN slots; a per-var split is decided by
+                        // each function's own body, never inherited from a callee.
+                        val calleeMethod = com.mezze.language.ast.MagicParams.methodOfKey(methodName)
+                        if (calleeMethod in existing || merged?.contains(calleeMethod) == true) continue
+                        val memo = site.resolved ?: HashMap<String, Boolean>().also { site.resolved = it }
+                        val resolves = memo.getOrPut(calleeMethod) {
+                            resolveOpHashFromConcreteTypes(calleeMethod, typesOf(u, site)) != null
+                        }
+                        if (!resolves) (merged ?: HashSet<String>().also { merged = it }).add(calleeMethod)
+                    }
+                }
+                if (merged != null) {
+                    dictMethodsForHash[u.hash] = existing + merged!!
+                    changed = true
+                }
+            }
+        } catch (e: LoweringFacts.NeedsBody) {
+            // A kept site whose callee needs a dictionary now: its module's units again, from its body.
+            val i = owner.indexOfFirst { it?.path == e.module }
+            val m = owner.getOrNull(i) ?: throw IllegalStateException("a kept call site of ${e.module} needs its types and has no module")
+            val again = facts!!.refresh(m) { moduleUnits(m) }
+            val replaced = java.util.IdentityHashMap<LoweringFacts.Unit, LoweringFacts.Unit>()
+            for ((a, b) in unitLists[i].zip(again)) { replaced[a] = b; moduleOfUnit[b] = m }
+            unitLists[i] = again
+            all = all.map { replaced[it] ?: it }
+            changed = true
+        }
+    }
+    com.mezze.language.typechecker.PhaseTiming.end(null, "lc-prescan-p2", p2)
+
+    if (facts != null) {
+        val needs = { h: Hash -> dictMethodsForHash.containsKey(h) }
+        for (units in facts.freshUnits) LoweringFacts.settle(units, needs) { s -> s.types ?: dictSiteTypes(s.call!!) }
+        for (m in owner) if (m != null) facts.verifyUnits(m, needs, { s -> s.types ?: dictSiteTypes(s.call!!) }) { moduleUnits(m) }
+    }
+}
+
+/** The prescan units of [m]: each `let` (a lambda's direct and declared dict methods, and its calls by hash), then each of its impls' operations. */
+internal fun TypedASTCompiler.prescanModuleUnits(m: TypedModule, implByHash: Map<Hash, TypedAbilityImpl>): List<LoweringFacts.Unit> {
+    val out = ArrayList<LoweringFacts.Unit>()
+    for (decl in m.decls) {
+        if (decl !is TypedLetDecl) continue
+        val value = decl.value
+        if (value is TypedLambda) {
+            val constrained = arrowHasAbilityConstraint(value.type)
+            val methods = scanExprForVarTypeMethodCalls(value.body, constrained, value.type)
+            out.add(LoweringFacts.Unit(decl.hash, true, methods, declaredDictMethods(value.type), dictCallSites(value.body)))
+        } else {
+            out.add(LoweringFacts.Unit(decl.hash, false, emptySet(), emptySet(), emptyList()))
+        }
+    }
+    // The impl as lowering resolves against it ([abilityImpls]), which the prescan of its ops reads.
+    for (own in m.abilityImpls) {
+        val impl = implByHash[own.hash] ?: continue
+        for ((opName, opBody) in impl.operations) out.add(prescanOpUnit(TypedASTCompiler.computeOpHash(impl.hash, opName), opBody))
+    }
+    return out
+}
+
+/**
+ * An impl operation's prescan unit.
+ *
+ * A DECLARED `with` IS A REQUIREMENT, whether or not the body happens to call
+ * the op on the variable itself. The scan asks what the body USES; it finds
+ * `x.show {}` and misses an op that FORWARDS instead:
+ *
+ *   direct: { it: A, x: 'p } with Show 'p -> Int = { it, x } -> x.show {}
+ *   fwd:    { it: A, x: 'p } with Show 'p -> Int = { it, x } -> it.direct { x = x }
+ *
+ * `fwd`'s receiver is concrete, so no VarType method call is there to find, and
+ * without the declared set `fwd` compiled with NO `__dict_show` to forward. So
+ * the declared set is unioned into the set that decides PARAMETERS.
+ */
+internal fun TypedASTCompiler.prescanOpUnit(opHash: Hash, opBody: TypedExpr): LoweringFacts.Unit {
+    val bodyExpr = if (opBody is TypedLambda) opBody.body else opBody
+    val constrained = arrowHasAbilityConstraint(opBody.type)
+    val declared = declaredDictMethods(opBody.type)
+    val methods = scanExprForVarTypeMethodCalls(bodyExpr, constrained, opBody.type) + declared
+    return LoweringFacts.Unit(opHash, true, methods, declared, dictCallSites(bodyExpr), isOp = true)
+}
+
+/** The types a call hands its callee, for resolving the callee's dictionaries: what can be known of each argument, fully concrete. */
+internal fun TypedASTCompiler.dictSiteTypes(expr: TypedCall): List<MezzeType> {
+    // Check if arg types can resolve the dict methods.
+    // If not (VarType args), the caller needs to forward its own dict params.
+    val concreteTypes = mutableListOf<MezzeType>()
+    if (expr.arg is TypedRecord) {
+        for (entry in (expr.arg as TypedRecord).entries) {
+            if (entry is TypedRecordEntry.Field) {
+                val refreshed = substitution.apply(entry.value.type)
+                val recovered = resolveVariantReceiverType(entry.value, refreshed) ?: refreshed
+                // Extract concrete element types from seq/list literals
+                // so VarType-wrapped containers (e.g. `['a]`)
+                // can still resolve the element-level impl.
+                val elementType = extractConcreteElementTypeFromExpr(entry.value)
+                if (elementType != null) concreteTypes.add(elementType)
+                concreteTypes.add(recovered)
+                collectDeepConcreteTypes(entry.value, concreteTypes)
             }
         }
-        for (decl in allDecls) {
-            val value = decl.value
-            if (value is TypedLambda) propagate(decl.hash, value.body)
-        }
-        // IMPL OPERATIONS propagate too. Phase 1b only asked whether an op's
-        // body uses an ability op DIRECTLY; it never asked whether the body
-        // CALLS something that needs a dict. An inherent op is exactly that
-        // shape — `impl Seq 'a { min = { it } -> min { xs = it } }` forwards to
-        // the constrained `seq::min` and does nothing else — so it was never
-        // told it must forward `__dict_lt`. The caller of `xs.min {}` then
-        // passed no dict, `seq::min` found none to use, and `x < acc` inside it
-        // fell through to the primitive comparison node: a crash on a record or
-        // variant element, and a SILENTLY WRONG answer for a newtype whose
-        // ordering differs from the type it wraps.
-        for ((opHash, body) in implOpBodies) propagate(opHash, body)
     }
+    // Filter out types that still contain VarType before resolution.
+    // A `['a]` could match a container-level impl like
+    // `impl Ord for ['a]` when the dict is actually for the element
+    // type — which is unknown. Only fully-concrete types (or types
+    // where expression-based extraction recovered the element type)
+    // can be safely resolved.
+    return concreteTypes.filter { !containsVarType(it) }
+}
 
+/**
+ * The calls by hash in [expr] whose callee's dictionaries the caller may have to
+ * forward — the sites [scanExprForDictFunctionCalls] reads, in its order.
+ *
+ * A `let` bound to a lambda whose constraint still holds a free variable is
+ * skipped: such a lambda takes its own dictionaries, supplied by its call sites,
+ * so it adds nothing to the enclosing function's needs (`ownDictMethodsOf` is
+ * non-empty exactly when its calls ask for something).
+ */
+internal fun TypedASTCompiler.dictCallSites(expr: TypedExpr): List<LoweringFacts.Site> {
+    val out = ArrayList<LoweringFacts.Site>()
+    fun go(e: TypedExpr) {
+        when (e) {
+            is TypedCall -> {
+                val fn = e.function
+                if (fn is TypedVar && fn.binding is BindingRef.ByHash) {
+                    out.add(LoweringFacts.Site((fn.binding as BindingRef.ByHash).hash).also { it.call = e })
+                }
+                if (fn is TypedFieldAccess) go(fn.record) else go(fn)
+                go(e.arg)
+            }
+            is TypedLambda -> go(e.body)
+            is TypedBlock -> {
+                for (s in e.statements) when (s) {
+                    is TypedStatement.Let -> if (!takesOwnDicts(s.value)) go(s.value)
+                    is TypedStatement.Expr -> go(s.expr)
+                }
+                go(e.result)
+            }
+            is TypedIf -> { go(e.condition); go(e.thenBranch); go(e.elseBranch) }
+            is TypedMatch -> {
+                go(e.scrutinee)
+                for (c in e.cases) { c.guard?.let { go(it) }; go(c.body) }
+            }
+            is TypedRecord -> for (x in e.entries) when (x) {
+                is TypedRecordEntry.Field -> go(x.value)
+                is TypedRecordEntry.Spread -> go(x.expr)
+            }
+            is TypedFieldAccess -> go(e.record)
+            is TypedVariantConstruct -> e.payload?.let { go(it) }
+            is TypedRecordUpdate -> {
+                go(e.record)
+                for (x in e.updates) if (x is TypedRecordEntry.Field) go(x.value)
+            }
+            is TypedPerform -> {
+                for (h in e.handlers) h.params?.let { go(it) }
+                go(e.body)
+            }
+            is TypedPerformOp -> go(e.arg)
+            is TypedPipe -> { go(e.left); go(e.right) }
+            is TypedBuildTime -> go(e.expr)
+            is TypedSeq -> for (x in e.elements) when (x) {
+                is TypedSeqElement.Regular -> go(x.expr)
+                is TypedSeqElement.Spread -> go(x.expr)
+            }
+            is TypedStringLit -> for (p in e.parts) if (p is TypedStringPart.Interpolation) go(p.expr)
+            is TypedVar, is TypedIntLit, is TypedNatLit, is TypedFloatLit,
+            is TypedFracLit, is TypedBoolLit, is TypedCharLit -> {}
+        }
+    }
+    go(expr)
+    return out
+}
+
+/** Whether [value] is a lambda taking its own dictionaries: one whose constraint still holds a free variable ([ownDictMethodsOf]'s test). */
+internal fun TypedASTCompiler.takesOwnDicts(value: TypedExpr): Boolean {
+    if (value !is TypedLambda) return false
+    val arrow = value.type as? MezzeType.FunctionType ?: return false
+    return arrow.abilityConstraints.any { c -> c.typeArgs.any { containsVarTypeDeep(substitution.apply(it)) } }
 }
 
 /**

@@ -705,6 +705,8 @@ class TypedASTCompiler(
 
     /** Lowering kept in the store, when the build reads it ([LoweredUnits]); null lowers everything. */
     internal var units: LoweredUnits.Session? = null
+    /** Prescan and seed facts of imported modules kept in the project store ([LoweringFacts]). */
+    internal var loweringFacts: LoweringFacts.Session? = null
 
     /** Files in a fixed order, numbered before lowering so a position's file index never depends on what lowered first. */
     internal var fileOrder: List<String> = emptyList()

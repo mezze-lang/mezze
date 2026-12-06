@@ -262,6 +262,44 @@ class IncrementalLoweringTest {
         assertFalse(unchecked.contentEquals(fromScratch(omit)), "with what a unit looked at unchecked, the moved callee's caller was still lowered fresh")
     }
 
+    private fun factsReused(out: String): Int =
+        Regex("""\[facts] reused=(\d+)""").find(out)?.groupValues?.get(1)?.toInt() ?: error("no [facts] line:\n$out")
+
+    /**
+     * An imported module's seeds and prescan facts are read back from the store
+     * (`LoweringFacts`) when the edit did not reach it, and each part of their key
+     * is what keeps them fresh: moving a module's calls changes no identity, only
+     * its file; changing the constraint of a generic it calls changes no byte of its file, only the
+     * identities of its declarations. With that part left out
+     * (`-Dmezze.facts.omit`), the incremental build packs something a build from
+     * nothing does not.
+     */
+    @Test
+    fun `each part of the facts key is what keeps an imported module's kept seeds fresh`() {
+        val factsEdits = listOf(
+            Triple("a module's calls moved", "file") { edit("src/mid.mz", "pub let twice", "\n\npub let twice") },
+            Triple("the constraint of a generic it calls changed", "decls") { edit("src/leaf.mz", "{ x } -> x * 2", "{ x } -> x + x") },
+        )
+        for ((what, part, change) in factsEdits) {
+            for (omitted in listOf(false, true)) {
+                project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+                program()
+                // A closure handed to a generic: the specialization splices it in, positions and all.
+                edit("src/mid.mz", "use leaf\n", "use leaf\nuse std::collections::seq\n")
+                edit("src/mid.mz", "pub let si = ", "pub let bumped = { xs: [Int] } -> seq::map { xs = xs, f = { x } -> x + 1 }\npub let si = ")
+                edit("src/app.mz", "let e = side::side2 { n = 7 }", "let e = side::side2 { n = 7 }\n  let g = mid::bumped { xs = [1, 2] }")
+                val jvm = if (omitted) listOf("-Dmezze.facts.omit=$part") else verify
+                build(jvm)
+                change()
+                val (incremental, out) = build(jvm)
+                if (!omitted) assertTrue(factsReused(out) > 0, "after `$what` no module's facts were read back:\n$out")
+                assertEquals(omitted, !incremental.contentEquals(fromScratch(jvm)),
+                    if (omitted) "after `$what` with `$part` left out of the facts key, the build was still fresh"
+                    else "after `$what` the build that read facts back packed other IR than a build from nothing")
+            }
+        }
+    }
+
     private fun finalLine(out: String): MatchResult =
         Regex("""\[final] reused=(\w+) computed=(\w+) full=(.*)""").find(out) ?: error("no [final] line:\n$out")
 

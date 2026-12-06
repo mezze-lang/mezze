@@ -271,6 +271,7 @@ object CheckedModuleCache {
     fun flush() {
         com.mezze.language.typechecker.StampRecords.flush()
         com.mezze.language.typechecker.compiler.LoweredUnits.flush()
+        com.mezze.language.typechecker.compiler.LoweringFacts.flush()
         while (true) (pending.poll() ?: return).get()
     }
 

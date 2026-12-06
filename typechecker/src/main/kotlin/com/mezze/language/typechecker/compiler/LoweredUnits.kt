@@ -325,9 +325,25 @@ internal object LoweredUnits {
         // A specialization is its generic's body at concrete types: keyed by the
         // generic's module where that is a project module, else (the standard
         // library, fixed for this compiler) by nothing more than the world.
-        for (spec in p.specializations) {
+        //
+        // A closure a call site handed it is spliced in, positions and all: the source
+        // of each closure's file is part of the key too — the generic's module alone
+        // does not move when the caller's does.
+        val moduleOfFile = HashMap<String, TypedModule>()
+        for (m in listOf(p.entry) + p.imported) for (d in m.decls) moduleOfFile.putIfAbsent(d.loc.file, m)
+        specs@ for (spec in p.specializations) {
             val home = moduleOfDecl[spec.genericHash]
-            val c = if (home != null) file(home) ?: continue else EMPTY
+            var c = if (home != null) file(home) ?: continue else EMPTY
+            if (spec.closureBodies.isNotEmpty() && "file" !in omit) {
+                val parts = ArrayList<ByteArray>()
+                parts.add(c)
+                for (f in spec.closureBodies.values.mapTo(sortedSetOf()) { it.loc.file }) {
+                    // A closure from a file the program does not account for: nothing to key it by, so not kept.
+                    val m = moduleOfFile[f] ?: continue@specs
+                    parts.add(file(m) ?: continue@specs)
+                }
+                c = digest { for (b in parts) bytes(b) }
+            }
             put(spec.specializedHash, "spec", c, spec.specializedBody.loc.file) { spec.genericHash.hex + spec.typeArgs }
         }
         return com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-digest") {
