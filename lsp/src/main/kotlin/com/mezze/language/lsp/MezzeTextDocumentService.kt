@@ -261,10 +261,10 @@ class MezzeTextDocumentService(
             server.logInfo("No Mezze.toml found, using in-memory mode")
             return
         }
-        // A batch re-analyzes many documents whose imports changed: the project modules among those are
-        // checked level by level through the import graph, many at a time, as `mez check` and `mez dev` do.
-        com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
-            System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
+        // MEZZE_CHECK_THREADS=N checks the project modules a batch reaches N at a time, level by level through
+        // the import graph. Off by default: MEASURED (bench x1/x4, 50 open documents) it bought the editor no
+        // time — a batch's cost is each document's own check, one after another — and doubled its memory at x4.
+        System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull()?.let { com.mezze.language.typechecker.module.ParallelModuleChecker.threads = it }
         try {
             projectStore = SQLiteMezzeStore.openProject(projectRoot)
             com.mezze.language.typechecker.PrecompiledStdlib.setStore(projectStore!!)
