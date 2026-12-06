@@ -165,7 +165,9 @@ class SQLiteMezzeStore private constructor(
         //    small row beside its stamp record: an edit check walks them in one read.
         // 30: module_warnings replaces checked_warnings — a module's warnings one compact
         //    row, read whole and printed without being made into rows.
-        const val SCHEMA_VERSION = 30
+        // 31: final_index — a program's final-IR index a row a user function (its
+        //    lowered digest and what it names), so an edit's build rewrites only its own rows.
+        const val SCHEMA_VERSION = 31
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1358,10 +1360,21 @@ class SQLiteMezzeStore private constructor(
                     entry  TEXT NOT NULL,
                     hash   TEXT NOT NULL,
                     digest BLOB NOT NULL,
+                    size   INTEGER NOT NULL,
                     PRIMARY KEY (entry, hash)
                 ) WITHOUT ROWID
             """.trimIndent())
             s.executeUpdate("CREATE INDEX idx_final_closure_digest ON final_closure(digest)")
+            // A program's final-IR index (FinalPrograms): a row a user function — its lowered
+            // digest and what it names — so an edit's build rewrites only the rows it computed.
+            s.executeUpdate("""
+                CREATE TABLE final_index (
+                    entry TEXT NOT NULL,
+                    hash  TEXT NOT NULL,
+                    row   BLOB NOT NULL,
+                    PRIMARY KEY (entry, hash)
+                ) WITHOUT ROWID
+            """.trimIndent())
 
             // What checking a module warned of: one row a module, its warnings in the order given as
             // one compact value (`WarningRows`), replaced whenever the module is checked again. A
@@ -2541,17 +2554,21 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    // One scan, not one query per unit: a build asks for nearly every row.
+    // One query, not one a unit: by the primary key, 500 to a statement.
     override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> {
         if (wanted.isEmpty()) return emptyMap()
-        val byHex = wanted.entries.associate { (u, k) -> u.hex to (u to k.hex) }
-        val out = HashMap<Hash, ByteArray>()
+        val byHex = HashMap<String, Pair<Hash, String>>(wanted.size * 2)
+        for ((u, k) in wanted) byHex[u.hex] = u to k.hex
+        val out = HashMap<Hash, ByteArray>(wanted.size * 2)
         synchronized(this) {
-            conn.createStatement().use { st ->
-                st.executeQuery("SELECT unit, key, ir FROM lowered_units").use { rs ->
-                    while (rs.next()) {
-                        val (unit, key) = byHex[rs.getString(1)] ?: continue
-                        if (rs.getString(2) == key) out[unit] = rs.getBytes(3)
+            for (chunk in byHex.keys.chunked(500)) {
+                conn.prepareStatement("SELECT unit, key, ir FROM lowered_units WHERE unit IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                    chunk.forEachIndexed { i, u -> st.setString(i + 1, u) }
+                    st.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val (unit, key) = byHex[rs.getString(1)] ?: continue
+                            if (rs.getString(2) == key) out[unit] = rs.getBytes(3)
+                        }
                     }
                 }
             }
@@ -2620,7 +2637,8 @@ class SQLiteMezzeStore private constructor(
     // time: read beside lowering, a scan of the whole closure held up every other reader.
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (com.mezze.language.store.FinalElement) -> Unit): Boolean {
         val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
-            else "SELECT c.hash, c.digest FROM final_closure c WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
+            // The element's length kept beside its digest: a scan of the closure's rows, no lookup of each element.
+            else "SELECT hash, digest, size FROM final_closure WHERE entry = ? AND hash >= ? AND hash < ? ORDER BY hash"
         var any = false
         val digits = "0123456789abcdef"
         for (i in digits.indices) {
@@ -2631,7 +2649,8 @@ class SQLiteMezzeStore private constructor(
                     st.executeQuery().use { rs ->
                         while (rs.next()) {
                             val bytes = if (withBytes) rs.getBytes(3) ?: return false else null
-                            rows.add(com.mezze.language.store.FinalElement(Hash(rs.getString(1)), rs.getBytes(2), bytes))
+                            val size = bytes?.size ?: rs.getInt(3).also { if (rs.wasNull()) return false }
+                            rows.add(com.mezze.language.store.FinalElement(com.mezze.language.typedast.HashIntern.of(rs.getString(1)), rs.getBytes(2), bytes, size))
                         }
                     }
                 }
@@ -2661,8 +2680,12 @@ class SQLiteMezzeStore private constructor(
             }
             st.executeBatch()
         }
-        conn.prepareStatement("INSERT OR REPLACE INTO final_closure (entry, hash, digest) VALUES (?, ?, ?)").use { st ->
-            for (e in put) { st.setString(1, entry); st.setString(2, e.hash.hex); st.setBytes(3, e.digest); st.addBatch() }
+        conn.prepareStatement("INSERT OR REPLACE INTO final_closure (entry, hash, digest, size) VALUES (?, ?, ?, ?)").use { st ->
+            for (e in put) {
+                val size = e.bytes?.size ?: e.size
+                require(size >= 0) { "a packed closure's element is kept with its length" }
+                st.setString(1, entry); st.setString(2, e.hash.hex); st.setBytes(3, e.digest); st.setInt(4, size); st.addBatch()
+            }
             st.executeBatch()
         }
         conn.prepareStatement("DELETE FROM final_closure WHERE entry = ? AND hash = ?").use { st ->
@@ -2670,6 +2693,32 @@ class SQLiteMezzeStore private constructor(
             st.executeBatch()
         }
         deleteUnnamedElements(replaced)
+    }
+
+    override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean {
+        val rows = ArrayList<Pair<Hash, ByteArray>>(10_000)
+        synchronized(this) {
+            conn.prepareStatement("SELECT hash, row FROM final_index WHERE entry = ?").use { st ->
+                st.setString(1, entry)
+                st.executeQuery().use { rs -> while (rs.next()) rows.add(com.mezze.language.typedast.HashIntern.of(rs.getString(1)) to rs.getBytes(2)) }
+            }
+        }
+        for ((h, r) in rows) each(h, r)
+        return rows.isNotEmpty()
+    }
+
+    @Synchronized
+    override fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {
+        if (replace) conn.prepareStatement("DELETE FROM final_index WHERE entry = ?").use { st -> st.setString(1, entry); st.executeUpdate() }
+        else if (removed.isNotEmpty()) conn.prepareStatement("DELETE FROM final_index WHERE entry = ? AND hash = ?").use { st ->
+            for (h in removed) { st.setString(1, entry); st.setString(2, h.hex); st.addBatch() }
+            st.executeBatch()
+        }
+        if (put.isEmpty()) return
+        conn.prepareStatement("INSERT OR REPLACE INTO final_index (entry, hash, row) VALUES (?, ?, ?)").use { st ->
+            for ((h, r) in put) { st.setString(1, entry); st.setString(2, h.hex); st.setBytes(3, r); st.addBatch(); putSinceCheckpoint += r.size }
+            st.executeBatch()
+        }
     }
 
     @Synchronized
@@ -2708,7 +2757,22 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    @Synchronized
+    override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean {
+        // Each element's bytes as the driver gives them, handed on in order: never joined here.
+        val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
+        synchronized(this) {
+            for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {
+                conn.prepareStatement("SELECT digest, bytes FROM ir_elements WHERE digest IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                    chunk.forEachIndexed { i, d -> st.setBytes(i + 1, d) }
+                    st.executeQuery().use { rs -> while (rs.next()) found[java.nio.ByteBuffer.wrap(rs.getBytes(1))] = rs.getBytes(2) }
+                }
+            }
+        }
+        for (d in digests) if (java.nio.ByteBuffer.wrap(d) !in found) return false
+        for (d in digests) each(found.getValue(java.nio.ByteBuffer.wrap(d)))
+        return true
+    }
+
     override fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? {
         val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
         for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {
@@ -3461,7 +3525,7 @@ class SQLiteMezzeStore private constructor(
     // Not its own transaction: a nested one commits the caller's early. The
     // populate that computes [hashes] already runs in one.
     @Synchronized
-    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) {
+    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) = com.mezze.language.typechecker.PhaseTiming.phase(null, "own-rows") {
         // What the owner claimed: as the caller knows it (the list it keeps beside it), or read.
         val before = before?.mapTo(HashSet()) { it.hex } ?: conn.prepareStatement("SELECT hash FROM blob_owners WHERE owner = ?").use { st ->
             st.setString(1, owner)
@@ -3482,7 +3546,7 @@ class SQLiteMezzeStore private constructor(
                 st.executeQuery().use { rs -> !rs.next() }
             }
         }
-        if (garbage.isEmpty()) return
+        if (garbage.isEmpty()) return@phase
         // `blobs` cascades to edges, ability_impls (and their targets),
         // effect_performers and mono_specializations. The rest is keyed on the
         // hash without a foreign key, and goes here.
@@ -3499,13 +3563,13 @@ class SQLiteMezzeStore private constructor(
             "def_node_constraints" to "owner_hash",
             "blobs" to "hash",
         )
-        for (chunk in garbage.chunked(500)) {
+        com.mezze.language.typechecker.PhaseTiming.phase(null, "own-garbage") { for (chunk in garbage.chunked(500)) {
             val marks = chunk.joinToString(",") { "?" }
             for ((table, column) in keyed) conn.prepareStatement("DELETE FROM $table WHERE $column IN ($marks)").use { st ->
                 chunk.forEachIndexed { i, h -> st.setString(i + 1, h) }
                 st.executeUpdate()
             }
-        }
+        } }
         for (h in garbage) { l1Blobs.remove(h); l1IR.remove(h) }
     }
 

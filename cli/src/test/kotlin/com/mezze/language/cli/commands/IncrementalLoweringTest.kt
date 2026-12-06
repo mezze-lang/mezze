@@ -339,6 +339,83 @@ class IncrementalLoweringTest {
     }
 
     /**
+     * The jar's IR entry is deflated in chunks of the closure, each kept and reused
+     * by the digest of its functions' elements (JarChunks). After an edit only the
+     * chunks it changed are deflated again, and the entry is what a build from
+     * nothing writes. Reusing a kept chunk by its place alone
+     * (`-Dmezze.jar.omit=digest`) packs the edited function as it was.
+     */
+    @Test
+    fun `a kept jar chunk is reused only while its functions' elements are the same`() {
+        program()
+        build(verify)
+        edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+        val (incremental, out) = build(verify)
+        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
+        val (chunks, fresh) = m.groupValues[1].toInt() to m.groupValues[2].toInt()
+        assertTrue(fresh in 1 until chunks, "an edit deflated $fresh of $chunks chunks again:\n$out")
+        assertTrue(incremental.contentEquals(fromScratch(verify)), "the jar written from kept chunks holds other IR than a build from nothing")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        program()
+        val omit = listOf("-Dmezze.jar.omit=digest")
+        build(omit)
+        edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+        val (unchecked, _) = build(omit)
+        assertFalse(unchecked.contentEquals(fromScratch(omit)), "with kept chunks reused by place alone, the edited function was still packed fresh")
+    }
+
+    /**
+     * The final-IR index is kept a row a function, and an edit's build writes only
+     * the rows of the functions it computed again (and drops those of functions
+     * gone): each build of a sequence of edits reuses what the one before it kept,
+     * and packs what a build from nothing packs. With the rows not written
+     * (`-Dmezze.final.omit=rows`), the next build finds the functions the last one
+     * computed unknown or changed, and computes them again.
+     */
+    @Test
+    fun `an edit's build rewrites the index rows of the functions it computed`() {
+        val sequence = { jvm: List<String> ->
+            program()
+            build(jvm)
+            edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+            val (_, out1) = build(jvm)
+            // Elsewhere: what the first edit computed is unchanged now, and read from its rows.
+            edit("src/side.mz", "n * 3", "n * 4")
+            val (ir, out2) = build(jvm)
+            Triple(ir, out1, out2)
+        }
+        val (kept, first, second) = sequence(verify)
+        assertEquals("true", finalLine(first).groupValues[1], first)
+        assertEquals("true", finalLine(second).groupValues[1], second)
+        assertTrue(kept.contentEquals(fromScratch(verify)), "the build after two edits packed other IR than a build from nothing")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        val (_, _, unwritten) = sequence(listOf("-Dmezze.final.omit=rows"))
+        val computed = { out: String -> finalLine(out).groupValues[2].toIntOrNull() ?: Int.MAX_VALUE }
+        assertTrue(computed(unwritten) > computed(second),
+            "with the rows not written, the next build computed no more than with them: ${finalLine(unwritten).value} vs ${finalLine(second).value}")
+    }
+
+    /**
+     * A `mez dev` compile packs no jar, but keeps the jar's chunks under the keys a
+     * build reads (JarChunks), off its path: a build after it deflates nothing again
+     * and writes what a build from nothing writes. Before, dev kept its final IR but
+     * no chunks, and the build after it deflated the whole closure.
+     */
+    @Test
+    fun `a build after a dev compile reuses the jar chunks the dev compile kept`() {
+        program()
+        // Compiles as `mez dev` does; the runtime is a stand-in, so running it fails — the compile is what is under test.
+        val (_, dev) = mez("dev", "--no-watch")
+        assertTrue("[final]" in dev, "the dev compile did not keep final IR:\n$dev")
+        val (packed, out) = build(verify)
+        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
+        assertEquals("0", m.groupValues[2], "the build after a dev compile deflated chunks again:\n$out")
+        assertTrue(packed.contentEquals(fromScratch(verify)), "the jar written from the chunks dev kept holds other IR than a build from nothing")
+    }
+
+    /**
      * A build with nothing to compile — its jar gone, its sources as the last build
      * left them — packs what that build packed. Moving the wrapper the entry inlines
      * keeps the entry's identity and changes its final IR: IR kept per identity

@@ -42,12 +42,27 @@ internal object AppJar {
      * into one array: the app's IR is spliced from what the store kept, and a
      * copy of it whole was the largest allocation of an edit build's packing.
      */
-    class Data(val parts: List<Part>) {
+    class Data(val parts: List<Part>, val pre: Deflated? = null) {
         class Part(val array: ByteArray, val from: Int, val length: Int)
 
-        val size: Long = parts.sumOf { it.length.toLong() }
+        /** An entry deflated already, as one raw stream in [parts], with its CRC and length uncompressed. */
+        class Deflated(val parts: List<ByteArray>, val crc: Long, val size: Long)
 
-        fun crc(): Long = CRC32().apply { for (p in parts) update(p.array, p.from, p.length) }.value
+        val size: Long = pre?.size ?: parts.sumOf { it.length.toLong() }
+
+        fun crc(): Long = pre?.crc ?: CRC32().apply { for (p in parts) update(p.array, p.from, p.length) }.value
+
+        /** A [pre]-deflated entry's bytes, inflated (for a writer that deflates itself); null for one given as its bytes. */
+        fun inflated(): ByteArray? = pre?.let { d ->
+            val inf = java.util.zip.Inflater(true)
+            try {
+                val all = java.io.ByteArrayOutputStream(); for (p in d.parts) all.write(p)
+                inf.setInput(all.toByteArray())
+                val out = ByteArray(d.size.toInt()); var at = 0
+                while (at < out.size && !inf.finished()) at += inf.inflate(out, at, out.size - at)
+                out
+            } finally { inf.end() }
+        }
 
         /** The bytes from [from], [len] of them, as the slices of [parts] they fall in. */
         fun range(from: Long, len: Long): List<Part> {
@@ -68,6 +83,7 @@ internal object AppJar {
 
         companion object {
             fun of(bytes: ByteArray) = Data(listOf(Part(bytes, 0, bytes.size)))
+            fun deflated(parts: List<ByteArray>, crc: Long, size: Long) = Data(emptyList(), Deflated(parts, crc, size))
         }
     }
 
@@ -97,7 +113,7 @@ internal object AppJar {
                     for ((name, data) in entries) {
                         val nameBytes = name.toByteArray(Charsets.UTF_8)
                         val crc = data.crc()
-                        val packedParts = deflateParts(data)
+                        val packedParts = data.pre?.parts ?: deflateParts(data)
                         val packedSize = packedParts.sumOf { it.size.toLong() }
                         if (at + 30 + nameBytes.size + packedSize >= 0xFFFFFFFFL || data.size >= 0xFFFFFFFFL) return false
                         val local = ByteBuffer.allocate(30 + nameBytes.size).order(ByteOrder.LITTLE_ENDIAN)

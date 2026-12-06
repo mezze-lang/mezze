@@ -85,20 +85,28 @@ object WireRunner {
         /** The closure's functions in hash order, as [bytes] lists them. */
         val order: List<Hash>,
         /** The closure as the CBOR list a runtime loads: element by element, [sizes] long each; let go once shipped. */
-        bytes: ByteArray,
+        bytes: ByteArray?,
         val sizes: IntArray,
         val metaBytes: ByteArray,
         val runDir: File,
+        /**
+         * Final IR packed from the store ([FinalPrograms.Packed]): each element's digest
+         * as kept, and its bytes read only when shipped — a reload ships the functions
+         * the child does not hold, never the whole closure.
+         */
+        private val kept: com.mezze.language.typechecker.compiler.FinalPrograms.Packed? = null,
     ) {
         val hashes: Set<Hash> = order.toHashSet()
-        var bytes: ByteArray = bytes
-            private set
+        private var held: ByteArray? = bytes
+        /** The whole list: as given, or read from the store when first asked (a first load). */
+        val bytes: ByteArray get() = held ?: kept!!.bytes.also { held = it }
         /** Shipped: the closure lives in the child (and the store) now, not in this process. */
-        fun shipped() { digests; bytes = ByteArray(0) }
+        fun shipped() { digests; held = ByteArray(0) }
         private val starts = IntArray(order.size).also { a -> var x = 1; for (i in order.indices) { a[i] = x; x += sizes[i] } }
-        fun element(i: Int): ByteArray = bytes.copyOfRange(starts[i], starts[i] + sizes[i])
+        fun element(i: Int): ByteArray = kept?.takeIf { held == null }?.elements(i, i + 1) ?: bytes.copyOfRange(starts[i], starts[i] + sizes[i])
         /** Each element's SHA-256: what a reload compares with what the child holds. */
         val digests: List<ByteArray> by lazy {
+            kept?.let { k -> return@lazy order.indices.map { k.digest(it) } }
             order.indices.toList().parallelStream().map { i ->
                 java.security.MessageDigest.getInstance("SHA-256").apply { update(bytes, starts[i], sizes[i]) }.digest()
             }.toList()
@@ -814,7 +822,7 @@ object WireRunner {
         if (timing && finalSession != null) System.err.println("[final] reused=${reused != null} computed=${finalSession.dirty?.size} full=${finalSession.fullBecause}")
         if (reused != null) {
             finalSession.keepLater()
-            return CompileResult(reused.order, reused.bytes, reused.sizes, metaBytes, runDir)
+            return CompileResult(reused.order, null, reused.sizes, metaBytes, runDir, kept = reused)
         }
         val rawClosure: List<FunctionIR> = try {
             val reach = T.phase(null, "dev-closure") { NativeBuildPath.computeReachableClosure(result.loweredFunctions) }

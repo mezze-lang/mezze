@@ -384,11 +384,17 @@ class BuildCommand {
                 // The CBOR list as its slices — the list's two framing bytes around its elements — never joined.
                 val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
                 fun part(b: ByteArray, from: Int = 0, len: Int = b.size) = AppJar.Data.Part(b, from, len)
-                if (reusedPack != null) AppJar.Data(listOf(part(open)) + reusedPack.segments.map { part(it.array, it.from, it.length) } + part(close)) to meta
+                // Deflated chunk by chunk, the chunks the last build kept reused (JarChunks).
+                fun chunked(e: com.mezze.language.typechecker.compiler.JarChunks.Entry): AppJar.Data {
+                    if (timing) System.err.println("[jar] chunks=${e.chunks.size} fresh=${e.fresh.size}")
+                    return AppJar.Data.deflated(e.parts, e.crc, e.size)
+                }
+                if (reusedPack != null) (reusedPack.jar()?.let(::chunked) ?: AppJar.Data.of(reusedPack.bytes)) to meta
                 else {
                     val elements = closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList()
                     finalSession?.packedFully(closure, elements, embedded.hadComptime)
-                    AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close)) to meta
+                    (finalSession?.jarFully(closure, elements)?.let(::chunked)
+                        ?: AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close))) to meta
                 }
             }
             // Kept for the next build, beside the rest of the store write.
@@ -908,7 +914,7 @@ class BuildCommand {
                 out.closeArchiveEntry()
             }
             out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry("META-INF/mezze/embedded-app.cbor"))
-            for (p in fnBytes.parts) out.write(p.array, p.from, p.length)
+            fnBytes.inflated()?.let { out.write(it) } ?: run { for (p in fnBytes.parts) out.write(p.array, p.from, p.length) }
             out.closeArchiveEntry()
             put("META-INF/mezze/embedded-app.meta", metaBytes)
 

@@ -403,8 +403,32 @@ class InMemoryMezzeStore : MezzeStore {
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean {
         val rows = finalClosures[entry] ?: return false
         if (rows.values.any { hexOf(it.digest) !in irElements }) return false
-        for ((h, k) in rows) each(FinalElement(Hash(h), k.digest, if (withBytes) irElements.getValue(hexOf(k.digest)) else null))
+        for ((h, k) in rows) irElements.getValue(hexOf(k.digest)).let { b -> each(FinalElement(Hash(h), k.digest, if (withBytes) b else null, b.size)) }
         return true
+    }
+
+    @Synchronized
+    override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean {
+        val parts = digests.map { irElements[hexOf(it)] ?: return false }
+        for (p in parts) each(p)
+        return true
+    }
+
+    private val finalIndexes = HashMap<String, HashMap<Hash, ByteArray>>()
+
+    @Synchronized
+    override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean {
+        val rows = finalIndexes[entry] ?: return false
+        for ((h, r) in rows) each(h, r)
+        return true
+    }
+
+    @Synchronized
+    override fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {
+        val rows = finalIndexes.getOrPut(entry) { HashMap() }
+        if (replace) rows.clear()
+        for (h in removed) rows.remove(h)
+        for ((h, r) in put) rows[h] = r
     }
 
     @Synchronized

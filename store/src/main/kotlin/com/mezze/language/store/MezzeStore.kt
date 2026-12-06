@@ -453,12 +453,32 @@ interface MezzeStore : AutoCloseable {
     fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = false
 
     /**
+     * The elements kept under [digests] (`ir_elements`), each handed to [each] in
+     * that order, never joined; false — and nothing handed on — when one is missing,
+     * or the store keeps none. What a packing reads of the functions it did not
+     * compute — only for the parts of a jar it writes again.
+     */
+    fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean = false
+
+    /**
      * [entry]'s packed closure changed: each of [put] names its function's element
      * now (its bytes given when the element may not be stored yet: written if
      * absent), each of [removed] is in it no more. An element no closure names any
      * more is deleted.
      */
     fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) {}
+
+    /**
+     * [entry]'s final-IR index (`FinalPrograms`): a row a user function, each handed
+     * to [each] with its hash, in no set order. False when the store keeps none.
+     */
+    fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean = false
+
+    /**
+     * [entry]'s final-IR index changed: each of [put] written, each of [removed]
+     * deleted — with [replace], every row it had deleted first.
+     */
+    fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {}
 
     /**
      * What checking [modulePath] warned of, as rows: replacing whatever was kept for it before, so a
@@ -1032,4 +1052,4 @@ data class MonoSpecializationRow(
 }
 
 /** One function of a packed closure: its [hash], the [digest] of its element's bytes, and the [bytes] when read or to be written. */
-class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?)
+class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?, /** The element's length in bytes, when read (-1: not asked). */ val size: Int = -1)
