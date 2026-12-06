@@ -38,28 +38,7 @@ object ParallelModuleChecker {
         val n = threads
         lastCheckedAhead = 0
         if (n <= 1) return
-        // Only each module's own fields are read, so no restored tree need be.
-        val modules = ModuleResolver.snapshotUnread(world)
-
-        // The project modules the entry reaches, each with the project modules it
-        // imports. The stdlib is precompiled, and a dependency package resolves
-        // through its own root — both are left to the import path.
-        fun isProject(path: String): Boolean {
-            val m = modules[path] ?: return false
-            // A member of an import cycle is an error the entry's pass reports.
-            return eligible(path, m)
-        }
-        val imports = LinkedHashMap<String, Set<String>>()
-        val entryImports = ModuleIdentity.dependencies(entry).map { it.joinToString("::") }.filter(::isProject)
-        val queue = ArrayDeque(entryImports)
-        while (queue.isNotEmpty()) {
-            val path = queue.removeFirst()
-            if (path in imports) continue
-            val module = modules.getValue(path)
-            val deps = module.stampedAgainst.keys.filter(::isProject).toSet()
-            imports[path] = deps
-            queue.addAll(deps)
-        }
+        val (entryImports, imports) = projectImports(entry, world)
         if (imports.size < 2) return
         // Every module looks itself up in the cache store first: open it now,
         // beside the work, rather than with every worker waiting on it.
@@ -85,15 +64,54 @@ object ParallelModuleChecker {
     }
 
     /**
+     * The project modules [entry] reaches, each with the project modules it imports, and those it imports
+     * itself. Worked out apart from the check: the snapshot of the world it reads holds every module as it
+     * was then, trees and all, and kept for the check it held each one long after the world let it go
+     * (MEASURED, 16x cold, JVM: 147 MB of a 724 MB live heap).
+     */
+    private fun projectImports(entry: ParsedModule, world: World): Pair<List<String>, LinkedHashMap<String, Set<String>>> {
+        // Only each module's own fields are read, so no restored tree need be.
+        val modules = ModuleResolver.snapshotUnread(world)
+
+        // The project modules the entry reaches, each with the project modules it
+        // imports. The stdlib is precompiled, and a dependency package resolves
+        // through its own root — both are left to the import path.
+        fun isProject(path: String): Boolean {
+            val m = modules[path] ?: return false
+            // A member of an import cycle is an error the entry's pass reports.
+            return eligible(path, m)
+        }
+        val imports = LinkedHashMap<String, Set<String>>()
+        val entryImports = ModuleIdentity.dependencies(entry).map { it.joinToString("::") }.filter(::isProject)
+        val queue = ArrayDeque(entryImports)
+        while (queue.isNotEmpty()) {
+            val path = queue.removeFirst()
+            if (path in imports) continue
+            val module = modules.getValue(path)
+            val deps = module.stampedAgainst.keys.filter(::isProject).toSet()
+            imports[path] = deps
+            queue.addAll(deps)
+        }
+        return entryImports to imports
+    }
+
+    /** Each of [paths] with those of them it imports; null when one is not in [world]. */
+    private fun importsAmong(paths: Set<String>, world: World): LinkedHashMap<String, Set<String>>? {
+        val modules = ModuleResolver.snapshotUnread(world)
+        val imports = LinkedHashMap<String, Set<String>>()
+        for (p in paths) imports[p] = (modules[p] ?: return null).stampedAgainst.keys.filterTo(LinkedHashSet()) { it in paths && it != p }
+        return imports
+    }
+
+    /**
      * Check exactly [paths] — project modules, stamped and current — each once
      * those of them it imports are: [threads] at a time, or one after another on
      * this thread. Whether every one of them checks; one that does not holds back
      * what imports it, and is left unreported.
      */
     internal fun checkThese(paths: Set<String>, world: World, loader: ModuleLoader, checker: () -> ModuleTypeChecker): Boolean {
-        val modules = ModuleResolver.snapshotUnread(world)
-        val imports = LinkedHashMap<String, Set<String>>()
-        for (p in paths) imports[p] = (modules[p] ?: return false).stampedAgainst.keys.filterTo(LinkedHashSet()) { it in paths && it != p }
+        // Worked out apart, so the world's snapshot is not held through the check (see [projectImports]).
+        val imports = importsAmong(paths, world) ?: return false
         val n = threads
         if (n > 1 && imports.size > 1 && com.mezze.language.typechecker.MezzeExecutors.platformThreadsAvailable)
             return inOrder(imports, n, {}) { path -> checkOne(path, loader, checker) } == imports.size

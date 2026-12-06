@@ -140,11 +140,15 @@ object BuildTimeUnits {
         val pass = Pass(handlers, asking)
         val decls = module.decls.map { d ->
             if (d is TypedLetDecl) {
+                // Nothing answers a request in a body with no `perform` of an answering handler: the pass would
+                // give it back as it is, after a set and a list at every node.
+                if (!answersAnything(d.value, handlers)) return@map d
                 val value = pass.top(d.value)
                 if (value === d.value) d else d.copy(value = value)
             } else d
         }
         val impls = module.abilityImpls.map { impl ->
+            if (impl.operations.values.none { answersAnything(it, handlers) }) return@map impl
             val ops = impl.operations.mapValues { (_, body) -> pass.top(body) }
             if (ops.all { (k, v) -> v === impl.operations[k] }) impl else impl.copy(operations = ops)
         }
@@ -170,6 +174,16 @@ object BuildTimeUnits {
             unit.loc,
         )
         return TypedPerformOp(COMPTIME, "comptime", arg, unit.type, unit.loc)
+    }
+
+    /**
+     * Whether [e] holds a `perform` whose handlers answer a request ([Pass.enter]: `Comptime` itself, or a
+     * handler that answers its questions inside): only under one does [Pass] find a request.
+     */
+    private fun answersAnything(e: TypedExpr, handlers: Handlers): Boolean {
+        if (e is TypedPerform && e.handlers.any { it.effectHash == COMPTIME || handlers.answersInside(it.performerHash) }) return true
+        e.forEachChild { if (answersAnything(it, handlers)) return true }
+        return false
     }
 
     /**

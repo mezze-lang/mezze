@@ -894,8 +894,11 @@ class ModuleTypeChecker(
                         cutoff = cutoffOf(module, { made!! }, resolvedModule),
                         modulePath = module.modulePath,
                         exports = exportsOut,
-                        context = moduleContext,
-                        substitution = result.substitution,
+                        // What an importer reads of a checked module is its exports and types, as of a kept one
+                        // (CachedModule.toResult); a run that will not lower holds neither its typing context nor its
+                        // substitution past its check (MEASURED, 16x cold: most of what the checked-module cache held).
+                        context = if (CheckedModuleCache.releaseBodies) com.mezze.language.typechecker.context.TypingContext.empty else moduleContext,
+                        substitution = if (CheckedModuleCache.releaseBodies) com.mezze.language.ast.solving.Substitution.empty else result.substitution,
                         typedModule = result.typedModule?.copy(sourceIdentity = module.identity),
                         parsedModule = resolvedModule,
                         typeContext = typeContext,
