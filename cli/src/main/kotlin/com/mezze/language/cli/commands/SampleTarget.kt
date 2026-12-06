@@ -77,7 +77,7 @@ object SampleTarget {
             return Result.Refused("cannot read ${moduleFile.path}: ${e.message}")
         }
 
-        val parsed = MezzeParser().parseWithRecovery(source, file = moduleFile.name)
+        val parsed = MezzeParser().parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(moduleFile.toPath(), projectRoot.toPath()))
         if (parsed.errors.isNotEmpty()) {
             return Result.Refused(
                 com.mezze.language.langservice.printing.ParseErrorFormatter.formatAll(parsed.errors)

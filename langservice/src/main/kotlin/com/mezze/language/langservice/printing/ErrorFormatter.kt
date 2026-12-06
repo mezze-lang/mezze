@@ -93,7 +93,7 @@ object ErrorFormatter {
         files: MutableMap<String, String?> = HashMap(),
     ): String {
         fun read(file: String): String? = files.getOrPut(file) {
-            try { java.io.File(file).takeIf { it.isFile }?.readText() } catch (_: Exception) { null }
+            try { com.mezze.language.parsedast.SourcePaths.resolve(file, null).toFile().takeIf { it.isFile }?.readText() } catch (_: Exception) { null }
         }
         val own = error.origin == null
         val loc = error.loc
@@ -217,7 +217,8 @@ object ErrorFormatter {
 
             if (loc.file.isNotEmpty()) {
                 try {
-                    val file = java.io.File(loc.file)
+                    // A project-relative name: the file under the project it names.
+                    val file = com.mezze.language.parsedast.SourcePaths.resolve(loc.file, null).toFile()
                     if (file.exists()) {
                         val src = file.readText()
                         append(SourceContext.formatCodeSnippet(src, loc))

@@ -610,7 +610,8 @@ class BuildCommand {
         ms: () -> Long,
     ): CompiledApp {
         val parser = MezzeParser()
-        val parseResult = parser.parseWithRecovery(source, file = appFile.name)
+        // Named relative to the project (SourcePaths): the same bytes wherever the project is.
+        val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(appFile.toPath(), currentDir.toPath()))
         if (parseResult.errors.isNotEmpty()) {
             println(ParseErrorFormatter.formatAll(parseResult.errors))
             kotlin.system.exitProcess(3)

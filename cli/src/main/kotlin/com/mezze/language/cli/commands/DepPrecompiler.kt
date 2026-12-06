@@ -65,7 +65,7 @@ object DepPrecompiler {
             com.mezze.language.typechecker.ModuleResolver.clearCache()
             com.mezze.language.typechecker.module.ModuleTypeChecker.clearCache()
             val source = libFile.readText()
-            val parsed = MezzeParser().parseWithRecovery(source, file = libFile.name)
+            val parsed = MezzeParser().parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(libFile.toPath(), libFile.toPath().toAbsolutePath().parent))
             if (parsed.errors.isNotEmpty()) return
 
             val tc = TypeChecker(strictTopLevel = true)

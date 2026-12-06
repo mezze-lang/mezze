@@ -167,7 +167,9 @@ class SQLiteMezzeStore private constructor(
         //    row, read whole and printed without being made into rows.
         // 31: final_index — a program's final-IR index a row a user function (its
         //    lowered digest and what it names), so an edit's build rewrites only its own rows.
-        const val SCHEMA_VERSION = 31
+        // 32: source files named relative to the project (SourcePaths) in every Loc and
+        //    function kept; a store from before names them where the project was on disk.
+        const val SCHEMA_VERSION = 32
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096

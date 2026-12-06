@@ -103,7 +103,8 @@ class CheckCommand {
             // (the throwing parseParsedModule stopped at the first one). The
             // partial ParsedModule from a failed parse is still fed to the
             // typechecker so cross-decl errors in surviving code also surface.
-            val parseResult = parser.parseWithRecovery(source, file = absPath)
+            // Named relative to its project (SourcePaths), as every module it imports is.
+            val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(file.toPath(), com.mezze.language.parsedast.SourcePaths.projectRootOf(file.toPath()) ?: projectRoot))
             val parsedModule = parseResult.module
             val parseTime = (System.nanoTime() - startTime) / 1_000_000.0
 
@@ -461,7 +462,7 @@ class CheckCommand {
             // parseWithRecovery: collect every parse error (synchronizes to
             // next top-level decl) so we can show them all at once and still
             // feed the partial ParsedModule into the typechecker.
-            val parseResult = parser.parseWithRecovery(source, file = appFile.name)
+            val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(appFile.toPath(), root.toPath()))
             val ast = parseResult.module
 
             // Text mode prints parse errors first then continues; JSON mode collects all.
@@ -630,13 +631,13 @@ class CheckCommand {
         // import reported only where it points, and only the first time.
         val listed = HashSet<com.mezze.language.typechecker.module.ErrorOrigin>()
         fun pointsInto(e: TypeChecker.TypeCheckError, file: File) = (listOfNotNull(e.loc) + e.related).any {
-            try { File(it.file).canonicalFile == file.canonicalFile } catch (_: Exception) { false }
+            try { com.mezze.language.parsedast.SourcePaths.resolve(it.file, root.toPath()).toFile().canonicalFile == file.canonicalFile } catch (_: Exception) { false }
         }
 
         for (f in files) {
             val rel = f.relativeTo(root).path
             val src = f.readText()
-            val parseResult = parser.parseWithRecovery(src, f.name)
+            val parseResult = parser.parseWithRecovery(src, com.mezze.language.parsedast.SourcePaths.name(f.toPath(), root.toPath()))
             val errs = StringBuilder()
             try {
                 val r = TypeChecker(strictTopLevel = true)
