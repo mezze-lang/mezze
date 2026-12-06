@@ -430,6 +430,21 @@ interface MezzeStore : AutoCloseable {
     fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = getLoweredUnit(Hash("b" + unit.hex), key)
 
     /**
+     * [unit]'s functions' encodings, each kept once, by its digest (the same
+     * element a packed closure names when its final IR is what lowering left):
+     * [digests] in order, [elements] their bytes, written if absent. Replaces what
+     * the unit named before; an element nothing names any more is deleted.
+     */
+    fun putLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>, elements: List<ByteArray>) {
+        val out = java.io.ByteArrayOutputStream(elements.sumOf { it.size })
+        for (e in elements) out.write(e)
+        putLoweredUnitBody(unit, key, out.toByteArray())
+    }
+
+    /** [unit]'s functions' encodings, in the order of [digests], joined; null when one is missing. */
+    fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? = getLoweredUnitBody(unit, key)
+
+    /**
      * [entry]'s packed closure as the last build of it kept it: each function's
      * element digest, and its bytes when [withBytes], in hash order (the order it
      * is packed in). False — and nothing to rely on — when there is none, or an

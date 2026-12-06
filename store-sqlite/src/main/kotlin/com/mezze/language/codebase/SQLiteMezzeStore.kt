@@ -1321,14 +1321,17 @@ class SQLiteMezzeStore private constructor(
             // elements an entry's packed closure is made of: one row a function, in
             // hash order — the order it is packed in. An edit rewrites the rows of
             // the functions it changed; an element no closure names is deleted.
-            // A unit's body (its functions' encodings), apart from the headers every build scans.
+            // Which elements a unit's functions are (in order in its header; here so an
+            // element some unit still names is never deleted). The encodings themselves are
+            // in `ir_elements`, each once, shared with the packed closures that name them.
             s.executeUpdate("""
-                CREATE TABLE lowered_unit_bodies (
-                    unit TEXT PRIMARY KEY,
-                    key  TEXT NOT NULL,
-                    ir   BLOB NOT NULL
-                )
+                CREATE TABLE unit_elements (
+                    unit   TEXT NOT NULL,
+                    digest BLOB NOT NULL,
+                    PRIMARY KEY (unit, digest)
+                ) WITHOUT ROWID
             """.trimIndent())
+            s.executeUpdate("CREATE INDEX idx_unit_elements_digest ON unit_elements(digest)")
             s.executeUpdate("""
                 CREATE TABLE ir_elements (
                     digest BLOB PRIMARY KEY,
@@ -2579,11 +2582,7 @@ class SQLiteMezzeStore private constructor(
             for (h in removed) { st.setString(1, entry); st.setString(2, h.hex); st.addBatch() }
             st.executeBatch()
         }
-        if (replaced.isEmpty()) return
-        conn.prepareStatement("DELETE FROM ir_elements WHERE digest = ? AND NOT EXISTS (SELECT 1 FROM final_closure WHERE digest = ?)").use { st ->
-            for (d in replaced) { st.setBytes(1, d); st.setBytes(2, d); st.addBatch() }
-            st.executeBatch()
-        }
+        deleteUnnamedElements(replaced)
     }
 
     @Synchronized
@@ -2595,25 +2594,47 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    private val putUnitBodyStmt: PreparedStatement by lazy {
-        conn.prepareStatement("INSERT OR REPLACE INTO lowered_unit_bodies (unit, key, ir) VALUES (?, ?, ?)")
+    @Synchronized
+    override fun putLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>, elements: List<ByteArray>) {
+        val before = conn.prepareStatement("SELECT digest FROM unit_elements WHERE unit = ?").use { st ->
+            st.setString(1, unit.hex); st.executeQuery().use { rs -> ArrayList<ByteArray>().also { while (rs.next()) it.add(rs.getBytes(1)) } }
+        }
+        conn.prepareStatement("DELETE FROM unit_elements WHERE unit = ?").use { st -> st.setString(1, unit.hex); st.executeUpdate() }
+        conn.prepareStatement("INSERT OR IGNORE INTO unit_elements (unit, digest) VALUES (?, ?)").use { st ->
+            for (d in digests) { st.setString(1, unit.hex); st.setBytes(2, d); st.addBatch() }
+            st.executeBatch()
+        }
+        conn.prepareStatement("INSERT OR IGNORE INTO ir_elements (digest, bytes) VALUES (?, ?)").use { st ->
+            for (i in digests.indices) { st.setBytes(1, digests[i]); st.setBytes(2, elements[i]); st.addBatch(); putSinceCheckpoint += elements[i].size }
+            st.executeBatch()
+        }
+        val now = digests.mapTo(HashSet()) { java.nio.ByteBuffer.wrap(it) }
+        deleteUnnamedElements(before.filter { java.nio.ByteBuffer.wrap(it) !in now })
     }
 
-    override fun putLoweredUnitBody(unit: Hash, key: Hash, body: ByteArray) {
-        synchronized(this) {
-            putUnitBodyStmt.setString(1, unit.hex); putUnitBodyStmt.setString(2, key.hex); putUnitBodyStmt.setBytes(3, body)
-            putUnitBodyStmt.executeUpdate()
-            putSinceCheckpoint += body.size
+    /** Each of [digests] that neither a unit nor a packed closure names any more, deleted. */
+    private fun deleteUnnamedElements(digests: Collection<ByteArray>) {
+        if (digests.isEmpty()) return
+        conn.prepareStatement("DELETE FROM ir_elements WHERE digest = ? AND NOT EXISTS (SELECT 1 FROM final_closure WHERE digest = ?) AND NOT EXISTS (SELECT 1 FROM unit_elements WHERE digest = ?)").use { st ->
+            for (d in digests) { st.setBytes(1, d); st.setBytes(2, d); st.setBytes(3, d); st.addBatch() }
+            st.executeBatch()
         }
     }
 
-    private val getUnitBodyStmt: PreparedStatement by lazy {
-        conn.prepareStatement("SELECT ir FROM lowered_unit_bodies WHERE unit = ? AND key = ?")
-    }
-
-    override fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = synchronized(this) {
-        getUnitBodyStmt.setString(1, unit.hex); getUnitBodyStmt.setString(2, key.hex)
-        getUnitBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+    @Synchronized
+    override fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? {
+        val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
+        for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {
+            conn.prepareStatement("SELECT digest, bytes FROM ir_elements WHERE digest IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                chunk.forEachIndexed { i, d -> st.setBytes(i + 1, d) }
+                st.executeQuery().use { rs -> while (rs.next()) found[java.nio.ByteBuffer.wrap(rs.getBytes(1))] = rs.getBytes(2) }
+            }
+        }
+        val parts = digests.map { found[java.nio.ByteBuffer.wrap(it)] ?: return null }
+        val out = ByteArray(parts.sumOf { it.size })
+        var at = 0
+        for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
+        return out
     }
 
     private val putStampedStmt: PreparedStatement by lazy {

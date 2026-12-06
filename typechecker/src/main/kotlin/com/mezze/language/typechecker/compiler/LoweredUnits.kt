@@ -138,7 +138,7 @@ internal object LoweredUnits {
     internal fun sha(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
 
     /** A unit's header (all a build reads of a unit it reuses unchanged) and its body (the encodings). */
-    private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, fns: List<Fn>): Pair<ByteArray, ByteArray> {
+    private fun encode(published: List<Hash>, lookups: List<Pair<Hash, ByteArray>>, fns: List<Fn>): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val data = java.io.DataOutputStream(out)
         data.writeInt(published.size)
@@ -147,12 +147,10 @@ internal object LoweredUnits {
         for ((h, d) in lookups) { data.writeUTF(h.hex); data.writeByte(d.size); data.write(d) }
         data.writeInt(fns.size)
         for (f in fns) { data.writeUTF(f.hash.hex); data.writeByte(f.digest.size); data.write(f.digest); data.writeInt(f.element.size) }
-        val body = java.io.ByteArrayOutputStream(fns.sumOf { it.element.size })
-        for (f in fns) body.write(f.element)
-        return out.toByteArray() to body.toByteArray()
+        return out.toByteArray()
     }
 
-    private fun decode(bytes: ByteArray, body: () -> ByteArray): Kept {
+    private fun decode(bytes: ByteArray, body: (List<ByteArray>) -> ByteArray): Kept {
         val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
         fun digest() = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
         val published = List(input.readInt()) { Hash(input.readUTF()) }
@@ -164,7 +162,7 @@ internal object LoweredUnits {
         for (i in 0 until n) { hashes.add(Hash(input.readUTF())); digests.add(digest()); sizes[i] = input.readInt() }
         val starts = IntArray(n + 1)
         for (i in 0 until n) starts[i + 1] = starts[i] + sizes[i]
-        return Kept(hashes, digests, published, lookups, body, starts)
+        return Kept(hashes, digests, published, lookups, { body(digests) }, starts)
     }
 
     /** What one unit's lowering produced, before it is encoded: the IR it looked at, as it was. */
@@ -226,9 +224,11 @@ internal object LoweredUnits {
             }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 store.transaction {
-                    for ((u, parts) in encoded) keys.getValue(u).let {
-                        store.putLoweredUnit(it.id, it.key, parts.first)
-                        store.putLoweredUnitBody(it.id, it.key, parts.second)
+                    for ((u, header) in encoded) keys.getValue(u).let {
+                        val fns = lowered.getValue(u).fns
+                        store.putLoweredUnit(it.id, it.key, header)
+                        // Its functions' encodings by digest: one a packed closure names too is kept once.
+                        store.putLoweredUnitElements(it.id, it.key, fns.map { f -> f.digest }, fns.map { f -> f.element })
                     }
                 }
                 store
@@ -261,9 +261,9 @@ internal object LoweredUnits {
             bytes.entries.parallelStream()
                 .map { (id, b) ->
                     val key = keys.getValue(unitOf.getValue(id)).key
-                    unitOf.getValue(id) to decode(b) {
-                        // Written with the header, in one transaction, under the same key.
-                        store.getLoweredUnitBody(id, key) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
+                    unitOf.getValue(id) to decode(b) { digests ->
+                        // Written with the header, in one transaction.
+                        store.getLoweredUnitElements(id, key, digests) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
                     }
                 }
                 .toList().toMap()

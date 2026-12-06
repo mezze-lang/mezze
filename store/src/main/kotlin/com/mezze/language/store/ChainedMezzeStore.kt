@@ -277,6 +277,8 @@ class ChainedMezzeStore(
     override fun getLoweredUnit(unit: Hash, key: Hash): ByteArray? = primary.getLoweredUnit(unit, key)
     override fun putLoweredUnitBody(unit: Hash, key: Hash, body: ByteArray) = primary.putLoweredUnitBody(unit, key, body)
     override fun getLoweredUnitBody(unit: Hash, key: Hash): ByteArray? = primary.getLoweredUnitBody(unit, key)
+    override fun putLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>, elements: List<ByteArray>) = primary.putLoweredUnitElements(unit, key, digests, elements)
+    override fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? = primary.getLoweredUnitElements(unit, key, digests)
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
         primary.putStampedModule(modulePath, key, record, tree, impls)
     override fun writesPaused() = primary.writesPaused()
