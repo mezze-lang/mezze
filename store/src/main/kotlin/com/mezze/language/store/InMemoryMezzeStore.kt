@@ -309,6 +309,37 @@ class InMemoryMezzeStore : MezzeStore {
         decls.removeAll { it.modulePath == modulePath }
     }
 
+    private val declTypeBins = HashMap<Hash, ByteArray>()
+
+    override fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>) {
+        val oldRows = this.decls.filter { it.modulePath == modulePath }
+        val old = oldRows.mapTo(HashSet()) { it.hash }
+        // An edge into a declaration that moved (same kind and name, new identity) follows it.
+        val byKey = oldRows.associate { (it.declKind to it.declName) to it.hash }
+        val followed = HashMap<Hash, Hash>()
+        for (d in decls) byKey[d.row.declKind to d.row.declName]?.let { o -> if (o != d.row.hash) followed[o] = d.row.hash }
+        retarget(followed)
+        edges.removeAll { it.kind == EdgeKind.DEPENDS && it.fromHash in old }
+        declTypeBins.keys.removeAll(old)
+        this.decls.removeAll { it.modulePath == modulePath }
+        for (d in decls) {
+            this.decls.add(d.row)
+            d.typeBin?.let { declTypeBins[d.row.hash] = it }
+            for (to in d.depends) addEdge(d.row.hash, to, EdgeKind.DEPENDS)
+        }
+    }
+
+    private fun retarget(moved: Map<Hash, Hash>) {
+        if (moved.isEmpty()) return
+        val hit = edges.filter { it.kind == EdgeKind.DEPENDS && it.toHash in moved }
+        edges.removeAll(hit.toSet())
+        for (e in hit) addEdge(e.fromHash, moved.getValue(e.toHash), EdgeKind.DEPENDS)
+    }
+
+    override fun getDeclTypeBin(hash: Hash): ByteArray? = declTypeBins[hash]
+
+    override fun findDeclsNamed(name: String): List<DeclRow> = decls.filter { it.declName == name }
+
     private val occurrences = HashMap<String, List<OccurrenceRow>>()   // module → its nodes
 
     override fun putOccurrences(modulePath: String, rows: List<OccurrenceRow>) {
@@ -449,7 +480,8 @@ class InMemoryMezzeStore : MezzeStore {
         if (garbage.isEmpty()) return
         val hex = garbage.mapTo(HashSet()) { it.hex }
         blobs.keys.removeAll(hex)
-        edges.removeAll { it.fromHash in garbage }
+        // A checked declaration's DEPENDS edges go with its row (replaceCheckedDecls), not with a lowered blob.
+        edges.removeAll { it.fromHash in garbage && it.kind != EdgeKind.DEPENDS }
         abilityImpls.removeAll { it.hash in garbage }
         implTargets.keys.removeAll(garbage)
         effectPerformers.removeAll { it.hash in garbage }
@@ -674,6 +706,7 @@ class InMemoryMezzeStore : MezzeStore {
         appPerformerRecords.clear()
         imports.clear()
         decls.clear()
+        declTypeBins.clear()
         typedModules.clear()
         monoSpecializations.clear()
         checked.clear()

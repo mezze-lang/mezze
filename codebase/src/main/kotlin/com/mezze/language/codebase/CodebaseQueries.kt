@@ -7,7 +7,6 @@ import com.mezze.language.store.Definition
 import com.mezze.language.store.DefinitionIndex
 import com.mezze.language.store.MezzeStore
 import com.mezze.language.store.SignatureIndex
-import com.mezze.language.store.Visibility
 import com.mezze.language.typedast.Hash
 import java.io.File
 
@@ -25,6 +24,9 @@ import java.io.File
  * cached result stays valid.
  */
 class CodebaseQueries(private val store: MezzeStore) {
+
+    private fun sha256Hex(s: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     /** A declaration, by identity, with the names a person reads it by. */
     data class DeclRef(val hash: Hash, val name: String, val module: String, val kind: DeclKind)
@@ -63,7 +65,8 @@ class CodebaseQueries(private val store: MezzeStore) {
         val module = store.getModule(row.modulePath)
         return DeclInfo(
             ref = row.toRef(),
-            isPublic = store.getBlob(hash)?.visibility == Visibility.PUBLIC,
+            // Checking writes it on the row (DeclFacts): there is no blob to ask after `mez check`.
+            isPublic = row.exported,
             doc = row.doc,
             span = Span(module?.filePath, row.startLine, row.startCol, row.endLine, row.endCol),
             metadata = row.metadata,
@@ -83,10 +86,24 @@ class CodebaseQueries(private val store: MezzeStore) {
 
     // ── what a declaration is ────────────────────────────────────────────
 
-    /** The type a caller sees, for a `let`; null for anything without one. */
-    fun signature(hash: Hash): MezzeType? {
-        val rows = store.getSignature(hash)
-        return if (rows.isEmpty) null else SignatureIndex.rebuild(rows, store::getTypeRows)
+    /**
+     * The type a caller sees, for a `let`; null for anything without one. Read from its row's binary
+     * form (written by checking), never parsed back from the printed text.
+     */
+    fun signature(hash: Hash): MezzeType? =
+        store.getDeclTypeBin(hash)?.let { com.mezze.language.typechecker.module.DeclFacts.decodeType(it) }
+
+    /**
+     * The type a caller sees as printed, for a `let`, from its row; null for anything without one. A type
+     * too large to print out ([com.mezze.language.store.DeclRow.typeTooLarge]) is printed from its binary
+     * form into [out], a part at a time, never held whole; then this returns null.
+     */
+    fun printedType(hash: Hash, out: Appendable? = null): String? {
+        val row = store.findDeclByHash(hash) ?: return null
+        if (!row.typeTooLarge) return row.type
+        val type = signature(hash) ?: return null
+        if (out != null) com.mezze.language.ast.LargeTypes.writeTo(com.mezze.language.ast.prettyPrintType(type), out)
+        return null
     }
 
     /** What a type, ability or effect defines; null for anything else. */
@@ -101,8 +118,16 @@ class CodebaseQueries(private val store: MezzeStore) {
      * no longer fits it.
      */
     fun source(hash: Hash): String? {
+        val row = store.findDeclByHash(hash) ?: return null
         val info = get(hash) ?: return null
         val file = info.span.file?.let { File(it) }?.takeIf { it.isFile } ?: return null
+        // By its offsets, where its row has them: the text between, if it is still the text it was.
+        if (row.startOffset >= 0) {
+            val text = file.readText()
+            if (row.endOffset > text.length || row.startOffset > row.endOffset) return null
+            val slice = text.substring(row.startOffset, row.endOffset)
+            return slice.takeIf { row.sourceHash.isEmpty() || sha256Hex(it) == row.sourceHash }
+        }
         val lines = file.readLines()
         val s = info.span
         if (s.startLine < 1 || s.endLine > lines.size || s.startLine > s.endLine) return null
@@ -181,9 +206,12 @@ class CodebaseQueries(private val store: MezzeStore) {
     fun callers(hash: Hash): List<DeclRef> =
         store.getUsages(hash).filter { it.isCall }.mapNotNull { ref(it.fromHash) }.distinct().sorted()
 
-    /** Declarations whose source mentions [hash] at all — calling it, or passing it as a value. */
+    /**
+     * Declarations whose source mentions [hash] at all — calling it, or passing it as a value: the
+     * DEPENDS edges checking writes with each declaration's row, there after `mez check` alone.
+     */
     fun references(hash: Hash): List<DeclRef> =
-        store.getUsages(hash).mapNotNull { ref(it.fromHash) }.distinct().sorted()
+        store.getEdgesTo(hash).filter { it.kind == com.mezze.language.store.EdgeKind.DEPENDS }.mapNotNull { ref(it.fromHash) }.distinct().sorted()
 
     /** Every place [hash] is written in source, in file and line order. */
     fun usages(hash: Hash): List<Span> =
@@ -390,7 +418,7 @@ class CodebaseQueries(private val store: MezzeStore) {
                 (q.namePrefix == null || d.declName.startsWith(q.namePrefix)) &&
                 (q.text == null || d.declName.contains(q.text, ignoreCase = true) || d.doc?.contains(q.text, ignoreCase = true) == true) &&
                 (q.modulePrefix == null || d.modulePath.startsWith(q.modulePrefix)) &&
-                (!q.publicOnly || store.getBlob(d.hash)?.visibility == Visibility.PUBLIC) &&
+                (!q.publicOnly || d.exported) &&
                 (!q.documentedOnly || !d.doc.isNullOrBlank()) &&
                 (!q.pureOnly || isPure(d.hash)) &&
                 (!q.unusedOnly || store.getUsages(d.hash).none { it.fromHash != d.hash })

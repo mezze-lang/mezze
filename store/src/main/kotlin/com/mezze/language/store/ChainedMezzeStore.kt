@@ -261,6 +261,11 @@ class ChainedMezzeStore(
     ) = primary.putDecl(modulePath, declName, declKind, sourceHash, hash, startLine, startCol, endLine, endCol,
         doc, metadata)
     override fun clearDeclsForModule(modulePath: String) = primary.clearDeclsForModule(modulePath)
+    override fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>) = primary.replaceCheckedDecls(modulePath, decls)
+    override fun repointCheckedDecls(modulePath: String, identities: Map<String, Hash>, moved: Map<String, String>) =
+        primary.repointCheckedDecls(modulePath, identities, moved)
+    override fun getDeclTypeBin(hash: Hash): ByteArray? = all.firstNotNullOfOrNull { it.getDeclTypeBin(hash) }
+    override fun findDeclsNamed(name: String): List<DeclRow> = all.flatMap { it.findDeclsNamed(name) }.distinct()
     override fun clearNamesForModule(modulePath: String) = primary.clearNamesForModule(modulePath)
     override fun putOccurrences(modulePath: String, rows: List<OccurrenceRow>) = primary.putOccurrences(modulePath, rows)
     override fun putExpansion(macro: Hash, inputHash: String, output: ByteArray) = primary.putExpansion(macro, inputHash, output)

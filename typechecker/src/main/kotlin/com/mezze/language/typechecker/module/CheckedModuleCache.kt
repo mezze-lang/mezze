@@ -126,13 +126,14 @@ object CheckedModuleCache {
 
     /** [result]'s interface without its parsed tree, encoded — what is kept, and what re-pointing rewrites. */
     internal fun encodeInterface(result: TypedModuleResult, ops: InherentImplOps? = null): ByteArray? =
-        CachedModule.of(result, ops)?.let { write(CachedModule.serializer(), it.copy(parsedModule = null)) }
+        // Its identities in its table: re-pointing rewrites the table (Interfaces.replace).
+        CachedModule.of(result, ops)?.let { write(CachedModule.serializer(), it.copy(parsedModule = null), rawHashes = true) }
 
     /** [decls] with every identity in [map] replaced, as [Interfaces.replace] does the interface they are part of. */
     internal fun repointed(decls: List<com.mezze.language.parsedast.ParsedDecl>, map: Map<String, String>): List<com.mezze.language.parsedast.ParsedDecl> {
         if (decls.isEmpty() || map.isEmpty()) return decls
         val ser = kotlinx.serialization.builtins.ListSerializer(com.mezze.language.parsedast.ParsedDecl.serializer())
-        return read(Interfaces.replace(write(ser, decls), map), ser) ?: error("re-pointed declarations are unreadable; delete .mez/store")
+        return read(Interfaces.replace(write(ser, decls, rawHashes = true), map), ser) ?: error("re-pointed declarations are unreadable; delete .mez/store")
     }
 
     internal fun decodeInterface(bytes: ByteArray): CachedModule? = read(bytes, CachedModule.serializer())
@@ -143,7 +144,7 @@ object CheckedModuleCache {
      * checking a project cold, and nothing in this run reads it back. [flush]
      * waits for what is pending.
      */
-    fun save(module: LoadedModule, result: TypedModuleResult) {
+    fun save(module: LoadedModule, result: TypedModuleResult, text: String? = null, tree: ParsedModule? = null) {
         if (entryFor(module, open = false) == null) return
         val typed = result.typedModule ?: return
         kept.add(module.modulePath)
@@ -162,8 +163,8 @@ object CheckedModuleCache {
                 pending.add(com.mezze.language.typechecker.StorePuts.submit { cacheStore.value.also { it.putCheckedWarnings(path, key, warned) } })
                 return@submit
             }
-            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size))) }
-            // A body is never re-pointed in place: its hashes are kept as bytes, half their text.
+            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size), rawHashes = true)) }
+            // Its identities (Hash or text) in its table, a third of their text.
             val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed), rawHashes = true) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
@@ -171,11 +172,14 @@ object CheckedModuleCache {
                 result.releaseBody({ readBackTyped(path) { body } })
                 if (result.bodyReleased) bodiesReleased.incrementAndGet()
             }
+            // Its declarations as rows (DeclFacts): checking is their one writer.
+            val decls = PhaseTiming.phase(module.modulePath, "save-decls") { DeclFacts.of(path, typed, text, tree) }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 val store = cacheStore.value
                 // The rows first: a module kept is one whose warnings are.
                 PhaseTiming.phase(path, "save-put") {
                     store.putCheckedWarnings(path, key, warned)
+                    store.replaceCheckedDecls(path, decls)
                     store.putCheckedModule(path, key, iface, body)
                 }
                 if (release && result.bodyReleased) result.releaseBody({ readBackTyped(path) { store.getCheckedBody(path, key) } })
@@ -254,6 +258,29 @@ object CheckedModuleCache {
                 for (k in wanted) k.take(found[k.path])
             }
         }
+    }
+
+    /**
+     * Whether checking writes [modulePath]'s declaration rows ([DeclFacts]): every project module of a
+     * run that keeps checked modules. Indexing ([com.mezze.language.store.MezzeStore.replaceCheckedDecls]
+     * from a build's populate) writes them only where this is false: one writer.
+     */
+    fun writesDeclRows(modulePath: String): Boolean =
+        ModuleResolver.cacheStore != null && !ModulePathConventions.isStdlib(modulePath)
+
+    /**
+     * [modulePath]'s declaration rows re-pointed as its result was, for a module taken by its interface:
+     * its rows name the identities stamping gives it now ([identities], by symbol; [moved]: old hex -> new).
+     */
+    fun repointDecls(modulePath: String, identities: Map<String, Hash>?, moved: Map<String, String>) {
+        if (!writesDeclRows(modulePath)) return
+        val cacheStore = ModuleResolver.cacheStore ?: return
+        // Read on the putter's thread: a record's table is decoded when first asked.
+        pending.add(com.mezze.language.typechecker.StorePuts.submit {
+            val store = cacheStore.value
+            PhaseTiming.phase(modulePath, "repoint-decls") { store.repointCheckedDecls(modulePath, identities.orEmpty(), moved) }
+            store
+        })
     }
 
     /** The key a module of source [sourceHash] is kept under: what its warnings' rows are put under too. */
@@ -344,5 +371,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v10"
+    private const val KEY_FORMAT = "v11"
 }

@@ -649,73 +649,30 @@ internal object Interfaces {
     private fun meta(d: ParsedDecl, n: Normalizer): String =
         d.metadata?.let { Canon.of(METADATA, it, n) } ?: "-"
 
-    private fun isHex(b: Byte): Boolean = b in '0'.code.toByte()..'9'.code.toByte() || b in 'a'.code.toByte()..'f'.code.toByte()
-
-    /**
-     * Each occurrence in [bytes] of a key of [known] — looked for in every window
-     * of a run of 32 or more hex digits, since a neighbouring byte of an encoding
-     * may itself read as one: (start, key).
-     */
-    private fun occurrences(bytes: ByteArray, known: Map<String, *>): List<Pair<Int, String>> =
-        occurrences(bytes, known.keys.mapTo(HashSet()) { it.length }) { if (it in known) it else null }
-
-    private fun occurrences(bytes: ByteArray, known: (String) -> String?): List<Pair<Int, String>> =
-        occurrences(bytes, setOf(HASH_LENGTH)) { known(it) }
-
-    private fun occurrences(bytes: ByteArray, lengthSet: Set<Int>, known: (String) -> String?): List<Pair<Int, String>> {
-        val lengths = lengthSet.sortedDescending()
-        val out = ArrayList<Pair<Int, String>>()
-        val size = bytes.size
-        var at = 0
-        while (at < size) {
-            if (!isHex(bytes[at])) { at++; continue }
-            var end = at + 1
-            while (end < size && isHex(bytes[end])) end++
-            if (end - at >= 32) {
-                var i = at
-                while (i < end) {
-                    var hit: String? = null
-                    for (l in lengths) {
-                        if (i + l > end) continue
-                        val window = String(bytes, i, l, Charsets.ISO_8859_1)
-                        if (known(window) != null) { hit = window; break }
-                    }
-                    if (hit != null) { out += i to hit; i += hit.length } else i++
-                }
-            }
-            at = end
-        }
-        return out
-    }
-
-    /** The length of an identity's hex — every hash this scheme makes. */
-    private val HASH_LENGTH = com.mezze.language.ast.hashing.MezzeHashBuilder().buildHash().hex.length
-
     /**
      * The unstable identities in [bytes] (a module's interface as kept), each
      * with the declaration [n] says it is: what to re-point when they change.
+     * Every identity an interface holds is an entry of its table ([CompactBinary.hashTable]):
+     * nothing in the value is searched for one.
      */
     fun repoints(bytes: ByteArray, n: Normalizer): List<CheckTrace.Repoint> {
         if (n.isEmpty) return emptyList()
         val out = LinkedHashMap<String, CheckTrace.Repoint>()
-        for ((_, hex) in occurrences(bytes, n::name)) {
-            val name = n.name(hex)!!
+        for ((_, hex) in tableOf(bytes)) {
+            val name = n.name(hex) ?: continue
             out.getOrPut(hex) { CheckTrace.Repoint(hex, name.substringBefore('|'), name.substringAfter('|')) }
         }
         return out.values.toList()
     }
 
-    /** [bytes] with every identity in [map] replaced by its new one — same length, so the encoding holds. */
+    /** [bytes] with every identity in [map] replaced by its new one: its table's entries rewritten. */
     fun replace(bytes: ByteArray, map: Map<String, String>): ByteArray {
         if (map.isEmpty()) return bytes
-        require(map.all { (a, b) -> a.length == b.length }) { "internal: an identity re-pointed to one of another length" }
-        val out = bytes.copyOf()
-        for ((at, hex) in occurrences(bytes, map)) {
-            val to = map.getValue(hex)
-            for (k in to.indices) out[at + k] = to[k].code.toByte()
-        }
-        return out
+        return com.mezze.language.ast.CompactBinary.repoint(bytes, map) ?: error("internal: an interface re-pointed without its identities' table")
     }
+
+    private fun tableOf(bytes: ByteArray): List<Pair<Int, String>> =
+        com.mezze.language.ast.CompactBinary.hashTable(bytes) ?: error("internal: an interface kept without its identities' table")
 
     /** The interface blob as kept: the [CachedModule]'s encoding, then the cutoff's. */
     fun envelope(cached: ByteArray, cutoff: ByteArray): ByteArray {

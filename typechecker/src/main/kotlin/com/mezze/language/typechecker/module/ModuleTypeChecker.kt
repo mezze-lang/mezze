@@ -535,6 +535,8 @@ class ModuleTypeChecker(
         // Nothing here reads the interface: its identities are re-pointed, and the result decodes it when
         // something reads its exports.
         val bytes = lazy { Interfaces.replace(cutoff.cached, moved) }
+        // Its declaration rows name what its result names.
+        if (world == World.DEFAULT) CheckedModuleCache.repointDecls(module.modulePath, ModuleResolver.peekFromCache(world, module.modulePath)?.declTable, moved)
         // The effect and ability declarations are what the world's registry takes at once: re-pointed as the interface is.
         val headers = CheckedModuleCache.repointed(cutoff.headers, moved)
         val trace2 = trace.copy(repoint = trace.repoint.map { r -> moved[r.hex]?.let { r.copy(hex = it) } ?: r })
@@ -916,7 +918,7 @@ class ModuleTypeChecker(
                     putInGlobalCache(world, module.modulePath, typedModule)
                     // Its imports checked, or it would not have.
                     if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
-                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule)
+                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule, moduleResolver?.sourceTextOf(module.modulePath), resolvedModule)
 
                     moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
 

@@ -517,142 +517,19 @@ object StorePopulator {
         source: String,
         parsedModule: com.mezze.language.parsedast.ParsedModule? = null
     ) {
-        store.clearDeclsForModule(modulePath)
-        val lineStarts = LineIndex(source)
-
-        // Build lookup from parsed decls for doc/metadata extraction
-        val parsedDeclsByName = buildParsedDeclLookup(parsedModule)
-
+        // The rows: checking writes them where it keeps checked modules (one writer); here, the rest.
+        if (!com.mezze.language.typechecker.module.CheckedModuleCache.writesDeclRows(modulePath)) {
+            store.replaceCheckedDecls(modulePath, com.mezze.language.typechecker.module.DeclFacts.of(modulePath, module, source, parsedModule))
+        }
+        // A `let`'s signature, and what a type, ability or effect DEFINES — its fields, constructors
+        // or operations — indexed beside the decl row. A bare top-level expression is no declaration.
         for (decl in module.decls.filterIsInstance<TypedLetDecl>()) {
-            // A bare top-level expression is lowered as a synthetic `let`, but
-            // nobody declared it and no program can name it, so it is not a
-            // declaration of the codebase. Its references are still recorded, from
-            // its own hash, by scatterUsages.
             if (decl.name.startsWith(com.mezze.language.ast.MagicParams.TOPLEVEL_EXPR_PREFIX)) continue
-            val parsed = parsedDeclsByName[decl.name]
-            writeDecl(store, modulePath, decl.name, DeclKind.LET, decl.hash, decl.loc, source, lineStarts, parsed,
-                type = decl.scheme.type)
+            store.putSignature(com.mezze.language.store.SignatureIndex.flatten(decl.hash, decl.scheme.type))
         }
-        // A type, ability or effect has no signature but a DEFINITION — its
-        // fields, constructors or operations — indexed beside the decl row.
-        for (decl in module.decls.filterIsInstance<TypedTypeDecl>()) {
-            val parsed = parsedDeclsByName[decl.name]
-            writeDecl(store, modulePath, decl.name, DeclKind.TYPE, decl.hash, decl.loc, source, lineStarts, parsed)
-            store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
-        }
-        for (decl in module.abilityDecls) {
-            val parsed = parsedDeclsByName[decl.name]
-            writeDecl(store, modulePath, decl.name, DeclKind.ABILITY, decl.hash, decl.loc, source, lineStarts, parsed)
-            store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
-        }
-        for (decl in module.effectDecls) {
-            val parsed = parsedDeclsByName[decl.name]
-            writeDecl(store, modulePath, decl.name, DeclKind.EFFECT, decl.hash, decl.loc, source, lineStarts, parsed)
-            store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
-        }
-        for (decl in module.performerDecls) {
-            val parsed = parsedDeclsByName[decl.name]
-            writeDecl(store, modulePath, decl.name, DeclKind.PERFORMER, decl.hash, decl.loc, source, lineStarts, parsed)
-        }
-        // Ability impls have no user-facing name; synthesize one from the
-        // hash so the (module, kind, name) primary key stays unique.
-        for (impl in module.abilityImpls) {
-            val synthName = "impl_${impl.hash.hex.take(12)}"
-            writeDecl(store, modulePath, synthName, DeclKind.IMPL, impl.hash, impl.loc, source, lineStarts, null)
-        }
-    }
-
-    private fun buildParsedDeclLookup(
-        parsedModule: com.mezze.language.parsedast.ParsedModule?
-    ): Map<String, com.mezze.language.parsedast.ParsedDecl> {
-        if (parsedModule == null) return emptyMap()
-        val result = mutableMapOf<String, com.mezze.language.parsedast.ParsedDecl>()
-        for (decl in parsedModule.decls) {
-            val name = when (decl) {
-                is com.mezze.language.parsedast.ParsedLetDecl -> if (decl.isSimpleBinding) decl.variableName else null
-                is com.mezze.language.parsedast.ParsedTypeDecl -> decl.name
-                is com.mezze.language.parsedast.ParsedAbilityDecl -> decl.name
-                is com.mezze.language.parsedast.ParsedEffectDecl -> decl.name
-                is com.mezze.language.parsedast.ParsedPerformerDecl -> decl.performerName
-                else -> null
-            }
-            if (name != null) result[name] = decl
-        }
-        return result
-    }
-
-    private fun serializeMetadata(metadata: com.mezze.language.parsedast.ParsedMetadata?): String? =
-        metadata?.takeIf { it.fields.isNotEmpty() }?.toJsonText()
-
-    private fun writeDecl(
-        store: MezzeStore,
-        modulePath: String,
-        name: String,
-        kind: DeclKind,
-        hash: Hash,
-        loc: com.mezze.language.parsedast.Loc,
-        source: String,
-        lineStarts: LineIndex,
-        parsedDecl: com.mezze.language.parsedast.ParsedDecl? = null,
-        // Only a `let` has a type worth indexing; type/ability/effect/performer
-        // decls pass null and their signature columns stay empty rather than
-        // holding something that is not a signature.
-        type: com.mezze.language.ast.MezzeType? = null
-    ) {
-        val sliced = lineStarts.slice(source, loc)
-        val perDeclSourceHash = sha256Hex(sliced)
-        store.putDecl(
-            modulePath = modulePath,
-            declName = name,
-            declKind = kind,
-            sourceHash = perDeclSourceHash,
-            hash = hash,
-            startLine = loc.startLine,
-            startCol = loc.startCol,
-            endLine = loc.endLine,
-            endCol = loc.endCol,
-            doc = parsedDecl?.docComment,
-            metadata = serializeMetadata(parsedDecl?.metadata),
-        )
-        // The signature is a separate value with its own tables, written after
-        // the decl so both land in one transaction. A decl with no type indexes
-        // no signature at all, which is distinguishable from indexing an empty
-        // one: a `type`/`ability`/`effect` declaration has no signature, and
-        // saying so is different from claiming it has a trivial one.
-        if (type != null) {
-            store.putSignature(com.mezze.language.store.SignatureIndex.flatten(hash, type))
-        }
-    }
-
-    /**
-     * Cheap line-start index. Built once per source string; lookups are O(1)
-     * because `lineStarts[line - 1]` is the offset of that line's first byte.
-     * Loc is 1-indexed for both line and column; we convert at the boundary.
-     */
-    private class LineIndex(source: String) {
-        private val starts: IntArray = run {
-            val list = ArrayList<Int>(source.length / 40 + 1)
-            list.add(0)
-            for (i in source.indices) {
-                if (source[i] == '\n') list.add(i + 1)
-            }
-            list.toIntArray()
-        }
-
-        /**
-         * Slice the source covered by [loc]. End is inclusive (matches Loc
-         * docs). Defensive against off-by-one: clamps to source bounds so
-         * a one-past-the-end col doesn't crash if the parser ever drifts.
-         */
-        fun slice(source: String, loc: com.mezze.language.parsedast.Loc): String {
-            val startLineIdx = (loc.startLine - 1).coerceIn(0, starts.size - 1)
-            val endLineIdx = (loc.endLine - 1).coerceIn(0, starts.size - 1)
-            val startOffset = (starts[startLineIdx] + (loc.startCol - 1)).coerceIn(0, source.length)
-            // endCol is inclusive of the last character of the decl, so add 1
-            // to land on the half-open offset for substring().
-            val endOffset = (starts[endLineIdx] + loc.endCol).coerceIn(startOffset, source.length)
-            return source.substring(startOffset, endOffset)
-        }
+        for (decl in module.decls.filterIsInstance<TypedTypeDecl>()) store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
+        for (decl in module.abilityDecls) store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
+        for (decl in module.effectDecls) store.putDefinition(com.mezze.language.store.DefinitionIndex.flatten(decl))
     }
 
     /**
