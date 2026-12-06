@@ -157,9 +157,25 @@ object FinalPrograms {
                 var i = 0
                 val ok = store.readFinalIndex(entry) { h, row ->
                     if (i >= count) { i++; return@readFinalIndex }
-                    val r = DataInputStream(row.inputStream())
-                    fun refs(): IntArray = IntArray(r.readInt()) { n.of(HashCodec.read(r, scratch)) }
-                    user[i] = n.of(h); digests[i] = ByteArray(r.readUnsignedByte()).also { r.readFully(it) }
+                    // Read in place: thousands of rows, each a few dozen hashes.
+                    var at = 0
+                    fun int(): Int { val v = ((row[at].toInt() and 0xff) shl 24) or ((row[at + 1].toInt() and 0xff) shl 16) or ((row[at + 2].toInt() and 0xff) shl 8) or (row[at + 3].toInt() and 0xff); at += 4; return v }
+                    fun hash(): Hash {
+                        val len = row[at].toInt() and 0xff
+                        if (len == 0xFF) {
+                            val r = DataInputStream(java.io.ByteArrayInputStream(row, at, row.size - at))
+                            val x = HashCodec.read(r, scratch)
+                            at = row.size - r.available()
+                            return x
+                        }
+                        val x = com.mezze.language.typedast.HashIntern.of(row, at + 1, len)
+                        at += 1 + len
+                        return x
+                    }
+                    fun refs(): IntArray = IntArray(int()) { n.of(hash()) }
+                    user[i] = n.of(h)
+                    val dl = row[0].toInt() and 0xff
+                    digests[i] = row.copyOfRange(1, 1 + dl); at = 1 + dl
                     s0[i] = refs(); s10[i] = refs(); mentions[i] = refs()
                     i++
                 }

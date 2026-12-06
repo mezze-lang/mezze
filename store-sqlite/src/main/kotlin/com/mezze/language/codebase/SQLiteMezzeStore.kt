@@ -3566,7 +3566,7 @@ class SQLiteMezzeStore private constructor(
     // Not its own transaction: a nested one commits the caller's early. The
     // populate that computes [hashes] already runs in one.
     @Synchronized
-    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) {
+    override fun replaceBlobOwnership(owner: String, hashes: Set<Hash>, before: Set<Hash>?) = com.mezze.language.typechecker.PhaseTiming.phase(null, "own-rows") {
         // What the owner claimed: as the caller knows it (the list it keeps beside it), or read.
         val before = before?.mapTo(HashSet()) { it.hex } ?: conn.prepareStatement("SELECT hash FROM blob_owners WHERE owner = ?").use { st ->
             st.setString(1, owner)
@@ -3587,7 +3587,7 @@ class SQLiteMezzeStore private constructor(
                 st.executeQuery().use { rs -> !rs.next() }
             }
         }
-        if (garbage.isEmpty()) return
+        if (garbage.isEmpty()) return@phase
         // `blobs` cascades to edges, ability_impls (and their targets),
         // effect_performers and mono_specializations. The rest is keyed on the
         // hash without a foreign key, and goes here.
@@ -3604,13 +3604,13 @@ class SQLiteMezzeStore private constructor(
             "def_node_constraints" to "owner_hash",
             "blobs" to "hash",
         )
-        for (chunk in garbage.chunked(500)) {
+        com.mezze.language.typechecker.PhaseTiming.phase(null, "own-garbage") { for (chunk in garbage.chunked(500)) {
             val marks = chunk.joinToString(",") { "?" }
             for ((table, column) in keyed) conn.prepareStatement("DELETE FROM $table WHERE $column IN ($marks)").use { st ->
                 chunk.forEachIndexed { i, h -> st.setString(i + 1, h) }
                 st.executeUpdate()
             }
-        }
+        } }
         for (h in garbage) { l1Blobs.remove(h); l1IR.remove(h) }
     }
 
