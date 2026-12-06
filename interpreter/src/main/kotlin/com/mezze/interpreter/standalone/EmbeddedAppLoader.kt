@@ -14,9 +14,9 @@ import com.mezze.language.store.StoreSerialization
  * exist on the build classpath, not in the final binary; we don't pass
  * `-H:IncludeResources` for it, so it's discarded after build init.
  *
- * For the JVM jar build (no embedded resource present), the init is a
- * no-op and [EmbeddedApp.present] stays false — the CLI's StandaloneMain
- * falls through to the SQLite path.
+ * In a JVM app jar (`mez build`) the init runs at the app's start, on
+ * [MezzeAppMain]'s [touch]: the IR entry is STORED (no deflate), so it is
+ * read straight into one array of its size ([readEntry]) — no inflate.
  */
 object EmbeddedAppLoader {
     init {
@@ -26,15 +26,10 @@ object EmbeddedAppLoader {
     private fun loadIfPresent() {
         try {
             val cl = javaClass.classLoader
-            val cborStream = cl.getResourceAsStream("META-INF/mezze/embedded-app.cbor")
-                ?: return  // jar mode: no embedded data, nothing to do
-            val descStream = cl.getResourceAsStream("META-INF/mezze/embedded-app.meta")
+            val fnBytes = readEntry(cl, "META-INF/mezze/embedded-app.cbor")
+                ?: return  // no embedded app: nothing to do
+            val descBytes = readEntry(cl, "META-INF/mezze/embedded-app.meta")
                 ?: return  // resource present but descriptor missing — abort
-
-            val fnBytes = cborStream.readBytes()
-            cborStream.close()
-            val descBytes = descStream.readBytes()
-            descStream.close()
 
             EmbeddedApp.functions = StoreSerialization.deserializeFunctionIRList(fnBytes)
 
@@ -59,6 +54,30 @@ object EmbeddedAppLoader {
             throw RuntimeException(
                 "EmbeddedAppLoader: failed to load embedded app at build time: ${e.message}", e
             )
+        }
+    }
+
+    /**
+     * A resource's bytes, read into one array of its size: for a STORED jar entry
+     * the stream's [java.io.InputStream.available] is exactly what is left, so
+     * this is one read of the file into the array — no inflate, no growing of
+     * buffers (`readBytes` collects 16 KB pieces and joins them: twice the entry).
+     * A stream that holds more than it said is read on to its end.
+     */
+    internal fun readEntry(cl: ClassLoader, name: String): ByteArray? {
+        val stream = cl.getResourceAsStream(name) ?: return null
+        return stream.use { s ->
+            val n = s.available()
+            val head = ByteArray(maxOf(n, 0))
+            val got = s.readNBytes(head, 0, head.size)
+            val first = s.read()
+            if (got == head.size && first < 0) head
+            else {
+                val out = java.io.ByteArrayOutputStream(maxOf(got, 0) + 8192)
+                out.write(head, 0, got)
+                if (first >= 0) { out.write(first); s.transferTo(out) }
+                out.toByteArray()
+            }
         }
     }
 

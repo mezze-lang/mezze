@@ -78,7 +78,7 @@ object FinalPrograms {
         awaitKept()
         val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
         val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.read(store, entry, it) }.getOrNull() } }
-        // The closure's elements are needed only at packing: read beside lowering.
+        // The closure the last build kept is needed only at packing: read beside lowering.
         val pack = index?.let { java.util.concurrent.CompletableFuture.supplyAsync { OldPack.read(store, entry) } }
         return Session(store, entry, index, pack).also { last = it }
     }
@@ -86,9 +86,9 @@ object FinalPrograms {
     /**
      * The closure the last build packed, as the store keeps it ([MezzeStore.readFinalClosure]):
      * its functions in hash order, each one's element digest and length — not its
-     * bytes, read only for a jar chunk written again ([JarChunks]) — and the chunks kept.
+     * bytes, read only as the jar is written.
      */
-    internal class OldPack(val order: Array<Hash>, val digests: Array<ByteArray>, val sizes: IntArray, val chunks: Array<JarChunks.Kept?>) {
+    internal class OldPack(val order: Array<Hash>, val digests: Array<ByteArray>, val sizes: IntArray) {
         val at: HashMap<Hash, Int> = HashMap<Hash, Int>(order.size * 2).also { m -> for (i in order.indices) m[order[i]] = i }
 
         companion object {
@@ -96,12 +96,15 @@ object FinalPrograms {
                 val hs = ArrayList<Hash>(); val ds = ArrayList<ByteArray>(); val ns = ArrayList<Int>()
                 val ok = store.readFinalClosure(entry, withBytes = false) { e -> hs.add(e.hash); ds.add(e.digest); ns.add(e.size) }
                 if (!ok || ns.any { it < 0 }) null
-                else OldPack(hs.toTypedArray(), ds.toTypedArray(), ns.toIntArray(), PhaseTiming.phase(null, "jar-chunks-read") { JarChunks.read(store, entry) })
+                else OldPack(hs.toTypedArray(), ds.toTypedArray(), ns.toIntArray())
             }
         }
     }
 
     /** The elements of [digests], each handed to [each] in order as the store keeps them; failing loudly: the closure named them. */
+    /** Elements read from the store in one go, at most (the store asks for 500 a query). */
+    private const val RUN = 500
+
     private fun readElements(store: MezzeStore, digests: List<ByteArray>, each: (ByteArray) -> Unit) {
         if (digests.isNotEmpty() && !store.readIrElements(digests, each)) error("the packed closure names an element the store does not hold; delete .mez/store")
     }
@@ -234,8 +237,8 @@ object FinalPrograms {
     /**
      * The closure a build packs from kept final IR: its functions in packing (hash)
      * order, each one's element size and digest, what the runtime registers — and
-     * the elements' bytes, read from the store only when something asks ([bytesOf]):
-     * the jar asks only for the chunks it deflates again ([jar]).
+     * the elements' bytes, read from the store only as something asks ([emit]): the
+     * jar's writer, which stores them as they come.
      */
     class Packed internal constructor(
         val size: Int,
@@ -243,10 +246,8 @@ object FinalPrograms {
         val order: List<Hash>,
         val sizes: IntArray,
         private val digestAt: (Int) -> ByteArray,
-        /** Elements [from] until [to], each handed on in order. */
-        private val emit: (Int, Int, (ByteArray) -> Unit) -> Unit,
-        private val kept: Array<JarChunks.Kept?>,
-        private val session: Session,
+        /** Elements [from] until [to], each handed on in order: fresh encodings, or read from the store a run at a time. */
+        val emit: (Int, Int, (ByteArray) -> Unit) -> Unit,
     ) {
         /** The list as one array — for a reader that needs it whole (a check, a delta); packing never does. */
         val bytes: ByteArray by lazy {
@@ -262,10 +263,6 @@ object FinalPrograms {
 
         /** Elements [from] until [to], joined: fresh encodings, or read from the store. */
         fun elements(from: Int, to: Int): ByteArray = joined(from, to, { sizes[it] }, emit)
-
-        /** The list as the jar carries it, deflated chunk by chunk, the chunks the last build kept reused; null to deflate [bytes]. */
-        fun jar(): JarChunks.Entry? = PhaseTiming.phase(null, "jar-chunks") { JarChunks.pack(order.size, { order[it] }, digestAt, emit, kept) }
-            ?.also { session.jarEntry = it }
     }
 
     class Session internal constructor(
@@ -347,7 +344,7 @@ object FinalPrograms {
             val ix = index!!
             val old = pack?.join() ?: run { fullBecause = "no pack"; return null }
             oldPack = old
-            return PhaseTiming.phase(null, "final-pack") { e.pack(ix, old, ownRecords, stdlibPerformers, store, this) }
+            return PhaseTiming.phase(null, "final-pack") { e.pack(ix, old, ownRecords, stdlibPerformers, store) }
                 .also { if (it == null) fullBecause = e.closureBail }
         }
 
@@ -356,30 +353,11 @@ object FinalPrograms {
         private var oldPack: OldPack? = null
         private var closureHofs: Set<Hash> = emptySet()
 
-        /** The chunks of the jar this build wrote, to keep ([JarChunks]). */
-        @Volatile internal var jarEntry: JarChunks.Entry? = null
-
-        /**
-         * The closure packed the ordinary way, as the jar carries it ([JarChunks]):
-         * chunks the store kept reused where their functions' elements are the same.
-         * Null when it cannot be chunked; the caller deflates it whole.
-         */
-        fun jarFully(closure: List<FunctionIR>, elements: List<ByteArray>): JarChunks.Entry? {
-            val digests = fullDigests ?: elements.parallelStream().map { digestOf(it) }.toList().also { fullDigests = it }
-            val kept = pack?.join()?.chunks ?: arrayOfNulls(JarChunks.COUNT)
-            return PhaseTiming.phase(null, "jar-chunks") {
-                JarChunks.pack(closure.size, { closure[it].hash }, { digests[it] }, { a, b, each -> for (i in a until b) each(elements[i]) }, kept)
-            }?.also { jarEntry = it }
-        }
-
-        /** The digests of the elements of a closure packed the ordinary way, once worked out. */
-        private var fullDigests: List<ByteArray>? = null
-
         /** The closure a build packed the ordinary way, element by element, for the index it keeps. */
         fun packedFully(closure: List<FunctionIR>, elements: List<ByteArray>, hadComptime: Boolean) {
             if (hadComptime) { closureRows = null; return }
-            val digests = elements.parallelStream().map { digestOf(it) }.toList().also { fullDigests = it }
-            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }, { a, b, each -> for (i in a until b) each(elements[i]) }) { digests[it] }
+            val digests = elements.parallelStream().map { digestOf(it) }.toList()
+            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }) { digests[it] }
             // The classifier the closure's canonicalization built: over the closure before it.
             val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
             val e = engine
@@ -403,7 +381,7 @@ object FinalPrograms {
          * compile reads what it needs from the store.
          */
         fun release() {
-            rows = emptyList(); facts = null; fullFinal = null; closureRows = null; pack = null; oldPack = null; jarEntry = null; fullDigests = null
+            rows = emptyList(); facts = null; fullFinal = null; closureRows = null; pack = null; oldPack = null
             engine?.packedClosure = null
             engine = null; held?.set(null); held = null
             if (last === this) last = null
@@ -447,13 +425,6 @@ object FinalPrograms {
             val elementDigests = java.util.stream.IntStream.range(0, closure.size).parallel()
                 .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList()
             val was = oldPack
-            // The jar's chunks: the ones this build's jar deflated, or — a compile that packs no
-            // jar (`mez dev`) — those the next build's jar would deflate, made here, off its path,
-            // under the keys the build reads ([JarChunks]): a build after a dev session reuses them.
-            val chunks = (jarEntry ?: PhaseTiming.phase(null, "jar-chunks-keep") {
-                val kept = (was ?: pack?.join())?.chunks ?: arrayOfNulls(JarChunks.COUNT)
-                JarChunks.pack(closure.size, { closure[it] }, { elementDigests[it] }, c.emit, kept)
-            })?.fresh.orEmpty()
             return {
                 store.transaction {
                     // What the store's closure names now, as read for packing or (a full build) asked here.
@@ -470,7 +441,6 @@ object FinalPrograms {
                     store.updateFinalClosure(entry, put, old.keys.filter { it !in now })
                     store.updateFinalIndex(entry, indexRows, gone, replace)
                     store.putLoweredUnit(indexId(entry), key(), bytes)
-                    JarChunks.keep(store, entry, chunks)
                 }
             }
         }
@@ -485,8 +455,6 @@ object FinalPrograms {
         val order: List<Hash>,
         val sizes: IntArray,
         val element: (Int) -> ByteArray,
-        /** Elements from until to, each handed on in order (a run the store holds read together). */
-        val emit: (Int, Int, (ByteArray) -> Unit) -> Unit,
         val keptDigest: (Int) -> ByteArray?,
     )
 
@@ -752,7 +720,6 @@ object FinalPrograms {
             ownRecords: List<Array<String>>,
             stdlibPerformers: (seed: Set<Hash>) -> Pair<List<Array<String>>, List<FunctionIR>>,
             store: MezzeStore,
-            session: Session,
         ): Packed? {
             val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
             // What the user functions name as final, kept or computed; then the standard library's own graph.
@@ -801,14 +768,15 @@ object FinalPrograms {
                 var k = from
                 while (k < to) {
                     encoded[order[k]]?.let { each(it); k++; continue }
-                    // A run of elements the store holds: read together.
-                    val run = ArrayList<ByteArray>()
-                    while (k < to && order[k] !in encoded) { run.add(old.digests[oldAt.getValue(order[k])]); k++ }
+                    // A run of elements the store holds: read together, a query's worth at a time, so no
+                    // more than that is held between the store and the jar.
+                    val run = ArrayList<ByteArray>(RUN)
+                    while (k < to && order[k] !in encoded && run.size < RUN) { run.add(old.digests[oldAt.getValue(order[k])]); k++ }
                     readElements(store, run, each)
                 }
             }
-            packedClosure = Closure(order, sizes, { k -> encoded[order[k]] ?: joined(k, k + 1, { sizes[it] }, ::emit) }, ::emit) { k -> if (order[k] in encoded) null else old.digests[oldAt.getValue(order[k])] }
-            return Packed(order.size, ownRecords + records, order, sizes, ::digestAt, ::emit, old.chunks, session)
+            packedClosure = Closure(order, sizes, { k -> encoded[order[k]] ?: joined(k, k + 1, { sizes[it] }, ::emit) }) { k -> if (order[k] in encoded) null else old.digests[oldAt.getValue(order[k])] }
+            return Packed(order.size, ownRecords + records, order, sizes, ::digestAt, ::emit)
         }
     }
 }

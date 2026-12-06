@@ -151,6 +151,33 @@ class IncrementalLoweringTest {
             z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes()
         }
 
+    /**
+     * The jar's IR entry is STORED, its central and local headers' CRC and sizes
+     * are its bytes', and ZipInputStream — which checks a stored entry's CRC as it
+     * reads — reads it whole.
+     */
+    private fun assertStored() {
+        val jar = project.resolve(".build/inc.jar").toFile()
+        val name = "META-INF/mezze/embedded-app.cbor"
+        val bytes = ZipFile(jar).use { z ->
+            val e = z.getEntry(name)
+            assertEquals(java.util.zip.ZipEntry.STORED, e.method, "the IR entry is not stored")
+            val b = z.getInputStream(e).readBytes()
+            assertEquals(b.size.toLong(), e.size); assertEquals(b.size.toLong(), e.compressedSize)
+            assertEquals(java.util.zip.CRC32().apply { update(b) }.value, e.crc, "the central directory's CRC is not the entry's")
+            b
+        }
+        java.util.zip.ZipInputStream(jar.inputStream().buffered()).use { zin ->
+            while (true) {
+                val e = zin.nextEntry ?: error("no $name in the jar's local headers")
+                if (e.name != name) continue
+                assertEquals(java.util.zip.ZipEntry.STORED, e.method)
+                assertTrue(bytes.contentEquals(zin.readBytes()), "the local entry is not the central one's bytes")
+                break
+            }
+        }
+    }
+
     private fun reused(out: String): Int =
         Regex("""\[units] reused=(\d+)""").find(out)?.groupValues?.get(1)?.toInt() ?: error("no [units] line:\n$out")
 
@@ -339,30 +366,22 @@ class IncrementalLoweringTest {
     }
 
     /**
-     * The jar's IR entry is deflated in chunks of the closure, each kept and reused
-     * by the digest of its functions' elements (JarChunks). After an edit only the
-     * chunks it changed are deflated again, and the entry is what a build from
-     * nothing writes. Reusing a kept chunk by its place alone
-     * (`-Dmezze.jar.omit=digest`) packs the edited function as it was.
+     * The jar's IR entry is STORED (no deflate): written as its elements come —
+     * those an edit changed fresh, the rest read from the store — with the CRC
+     * worked out on the way. After an edit the entry is what a build from nothing
+     * writes, its header's CRC and sizes are its bytes', and a reader that checks
+     * the CRC (ZipInputStream) reads it.
      */
     @Test
-    fun `a kept jar chunk is reused only while its functions' elements are the same`() {
+    fun `the IR entry is stored, and an edit's build stores what a build from nothing does`() {
         program()
         build(verify)
+        assertStored()
         edit("src/leaf.mz", "n + 1\n", "n + 7\n")
         val (incremental, out) = build(verify)
-        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
-        val (chunks, fresh) = m.groupValues[1].toInt() to m.groupValues[2].toInt()
-        assertTrue(fresh in 1 until chunks, "an edit deflated $fresh of $chunks chunks again:\n$out")
-        assertTrue(incremental.contentEquals(fromScratch(verify)), "the jar written from kept chunks holds other IR than a build from nothing")
-
-        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
-        program()
-        val omit = listOf("-Dmezze.jar.omit=digest")
-        build(omit)
-        edit("src/leaf.mz", "n + 1\n", "n + 7\n")
-        val (unchecked, _) = build(omit)
-        assertFalse(unchecked.contentEquals(fromScratch(omit)), "with kept chunks reused by place alone, the edited function was still packed fresh")
+        assertEquals("true", finalLine(out).groupValues[1], out)
+        assertStored()
+        assertTrue(incremental.contentEquals(fromScratch(verify)), "the jar an edit's build stored holds other IR than a build from nothing")
     }
 
     /**
@@ -398,21 +417,20 @@ class IncrementalLoweringTest {
     }
 
     /**
-     * A `mez dev` compile packs no jar, but keeps the jar's chunks under the keys a
-     * build reads (JarChunks), off its path: a build after it deflates nothing again
-     * and writes what a build from nothing writes. Before, dev kept its final IR but
-     * no chunks, and the build after it deflated the whole closure.
+     * A `mez dev` compile packs no jar but keeps its final IR: the build after it
+     * packs the closure from the store (reusing final IR) and stores what a build
+     * from nothing stores.
      */
     @Test
-    fun `a build after a dev compile reuses the jar chunks the dev compile kept`() {
+    fun `a build after a dev compile stores the closure the dev compile kept`() {
         program()
         // Compiles as `mez dev` does; the runtime is a stand-in, so running it fails — the compile is what is under test.
         val (_, dev) = mez("dev", "--no-watch")
         assertTrue("[final]" in dev, "the dev compile did not keep final IR:\n$dev")
         val (packed, out) = build(verify)
-        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
-        assertEquals("0", m.groupValues[2], "the build after a dev compile deflated chunks again:\n$out")
-        assertTrue(packed.contentEquals(fromScratch(verify)), "the jar written from the chunks dev kept holds other IR than a build from nothing")
+        assertEquals("true", finalLine(out).groupValues[1], out)
+        assertStored()
+        assertTrue(packed.contentEquals(fromScratch(verify)), "the jar written from what dev kept holds other IR than a build from nothing")
     }
 
     /**

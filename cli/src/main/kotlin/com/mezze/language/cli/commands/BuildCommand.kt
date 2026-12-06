@@ -381,20 +381,18 @@ class BuildCommand {
             // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
                 val meta = NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords)
-                // The CBOR list as its slices — the list's two framing bytes around its elements — never joined.
+                // The CBOR list as its slices — the list's two framing bytes around its elements — never
+                // joined, and STORED in the jar: no deflate at build, no inflate at the app's start.
                 val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
                 fun part(b: ByteArray, from: Int = 0, len: Int = b.size) = AppJar.Data.Part(b, from, len)
-                // Deflated chunk by chunk, the chunks the last build kept reused (JarChunks).
-                fun chunked(e: com.mezze.language.typechecker.compiler.JarChunks.Entry): AppJar.Data {
-                    if (timing) System.err.println("[jar] chunks=${e.chunks.size} fresh=${e.fresh.size}")
-                    return AppJar.Data.deflated(e.parts, e.crc, e.size)
-                }
-                if (reusedPack != null) (reusedPack.jar()?.let(::chunked) ?: AppJar.Data.of(reusedPack.bytes)) to meta
-                else {
+                if (reusedPack != null) {
+                    // Fresh encodings and the store's elements, handed to the jar as they are read.
+                    val size = 2L + reusedPack.sizes.sumOf { it.toLong() }
+                    AppJar.Data.stored(size) { sink -> sink(open); reusedPack.emit(0, reusedPack.size, sink); sink(close) } to meta
+                } else {
                     val elements = closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList()
                     finalSession?.packedFully(closure, elements, embedded.hadComptime)
-                    (finalSession?.jarFully(closure, elements)?.let(::chunked)
-                        ?: AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close))) to meta
+                    AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close), stored = true) to meta
                 }
             }
             // Kept for the next build, beside the rest of the store write.
@@ -891,9 +889,7 @@ class BuildCommand {
         org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(
             java.io.FileOutputStream(outputJar).buffered(64 * 1024)
         ).use { out ->
-            // The app's IR is the one entry compressed here (the runtime's are
-            // copied raw): the fastest level deflates its ~20 MB in under half the
-            // default's time, for a jar ~3% larger.
+            // The small entries the app adds are deflated at the fastest level (the IR is stored).
             out.setLevel(java.util.zip.Deflater.BEST_SPEED)
             @Suppress("DEPRECATION")
             val src = org.apache.commons.compress.archivers.zip.ZipFile(runtimeJar)
@@ -913,8 +909,13 @@ class BuildCommand {
                 out.write(bytes)
                 out.closeArchiveEntry()
             }
-            out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry("META-INF/mezze/embedded-app.cbor"))
-            fnBytes.inflated()?.let { out.write(it) } ?: run { for (p in fnBytes.parts) out.write(p.array, p.from, p.length) }
+            // The IR STORED, as the template path writes it: its size and CRC go in the header.
+            val ir = fnBytes.joined()
+            out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry("META-INF/mezze/embedded-app.cbor").apply {
+                method = java.util.zip.ZipEntry.STORED; size = ir.size.toLong(); compressedSize = ir.size.toLong()
+                crc = java.util.zip.CRC32().apply { update(ir) }.value
+            })
+            out.write(ir)
             out.closeArchiveEntry()
             put("META-INF/mezze/embedded-app.meta", metaBytes)
 
