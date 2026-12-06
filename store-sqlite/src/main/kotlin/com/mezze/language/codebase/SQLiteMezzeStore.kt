@@ -2468,9 +2468,11 @@ class SQLiteMezzeStore private constructor(
 
     private val allWarningsStmt: PreparedStatement by lazy {
         conn.prepareStatement(
-            "SELECT module_path, key, group_concat(" +
+            // Grouped by the key's first column, the rows are visited in key order — by seq — with no sort; a
+            // module's rows are put together, under one key.
+            "SELECT module_path, min(key), group_concat(" +
                 "ifnull(code, char(29)) || char(31) || ifnull(file, char(29)) || char(31) || start_line || char(31) || start_col || char(31) || " +
-                "end_line || char(31) || end_col || char(31) || message, char(30) ORDER BY seq) FROM checked_warnings GROUP BY module_path, key"
+                "end_line || char(31) || end_col || char(31) || message, char(30)) FROM checked_warnings GROUP BY module_path"
         )
     }
 
