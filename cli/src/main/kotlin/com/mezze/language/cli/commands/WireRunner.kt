@@ -97,6 +97,14 @@ object WireRunner {
         private val kept: com.mezze.language.typechecker.compiler.FinalPrograms.Packed? = null,
     ) {
         val hashes: Set<Hash> = order.toHashSet()
+        private val afterPack = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+        /** Run [then] once this closure has been packed for a runtime (or [packedNow] is called): the store write, off the way to the run. */
+        fun whenPacked(then: () -> Unit) { afterPack.set(then) }
+        /** The closure is packed (or will not be): start what waited for it. */
+        fun packedNow() {
+            val then = afterPack.getAndSet(null) ?: return
+            try { then() } catch (e: Exception) { System.err.println("warning: the project store was not updated: ${e.message}") }
+        }
         private var held: ByteArray? = bytes
         /** The whole list: as given, or read from the store when first asked (a first load). */
         val bytes: ByteArray get() = held ?: kept!!.bytes.also { held = it }
@@ -144,11 +152,12 @@ object WireRunner {
         if (!depsFetchedOrReport(currentDir)) return 4
         val compile = compile(currentDir, appFile, entryName, appName, timing, t0) ?: return 4
 
-        val session = WireSession.start(currentDir, timing, t0, devFlags) ?: return 1
+        val session = WireSession.start(currentDir, timing, t0, devFlags) ?: return 1.also { compile.packedNow() }
         return try {
             val outcome = session.runOnce(compile, appArgs = appArgs)
             outcome.exitCode
         } finally {
+            compile.packedNow()
             session.close()
         }
     }
@@ -910,13 +919,15 @@ object WireRunner {
         // A test holds the compile here, to save a file while it runs (DevWatchTest).
         holdForTest?.let { ms -> val end = System.nanoTime() + ms * 1_000_000; while (System.nanoTime() < end && !cancelled()) Thread.sleep(5) }
         checkpoint()
-        persist(result, appFile, source, ast, appName, entryName, entryHash)
         val finalSession = com.mezze.language.typechecker.compiler.FinalPrograms.last
         val reused = finalSession?.packed(result.performerRecords) { _ -> emptyList<Array<String>>() to emptyList() }
         if (timing && finalSession != null) System.err.println("[final] reused=${reused != null} computed=${finalSession.dirty?.size} full=${finalSession.fullBecause}")
         if (reused != null) {
+            // The store write after packing: packing reads the store, and the write's transaction held it for the
+            // whole write (~0.5 s at 100 modules), on the path from a save to its program running.
             finalSession.keepLater()
             return CompileResult(reused.order, null, reused.sizes, metaBytes, runDir, kept = reused)
+                .apply { whenPacked { persist(result, appFile, source, ast, appName, entryName, entryHash) } }
         }
         val rawClosure: List<FunctionIR> = try {
             val reach = T.phase(null, "dev-closure") { NativeBuildPath.computeReachableClosure(result.loweredFunctions) }
@@ -942,6 +953,7 @@ object WireRunner {
             s.keepLater()
         }
         return CompileResult(closure.map { it.hash }, com.mezze.language.store.StoreSerialization.joinFunctionIRList(elements), elements.map { it.size }.toIntArray(), metaBytes, runDir)
+            .apply { whenPacked { persist(result, appFile, source, ast, appName, entryName, entryHash) } }
     }
 
 }
@@ -1110,6 +1122,8 @@ internal class WireSession private constructor(
             send(WireFrame.of(MessageType.EVICT, Evict(hashes = evict.map { it.hex })))
         }
         val shipment = pack(compile)
+        // Packed: the store is free for the compile's own write now.
+        compile.packedNow()
         // Ship per-run process surface so the child's process_args / env
         // / cwd reflect what the user passed to mez, not the JVM launcher.
         val env: Map<String, String>? = try { System.getenv() } catch (_: Exception) { null }

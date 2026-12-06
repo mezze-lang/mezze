@@ -261,6 +261,10 @@ class MezzeTextDocumentService(
             server.logInfo("No Mezze.toml found, using in-memory mode")
             return
         }
+        // A batch re-analyzes many documents whose imports changed: the project modules among those are
+        // checked level by level through the import graph, many at a time, as `mez check` and `mez dev` do.
+        com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
+            System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
         try {
             projectStore = SQLiteMezzeStore.openProject(projectRoot)
             com.mezze.language.typechecker.PrecompiledStdlib.setStore(projectStore!!)
@@ -463,9 +467,10 @@ class MezzeTextDocumentService(
         }
         if (docs.isEmpty() && files.isEmpty()) return
         val (changedModules, upward) = if (files.isEmpty()) emptySet<String>() to emptySet() else upwardClosure(files)
+        // The checked modules only: the resolver sees a changed file by its hash on its own, and dropping its
+        // state (every module's currency) made each document of the batch stamp the whole project again.
         fun invalidate() {
             if (changedModules.isEmpty()) return
-            com.mezze.language.typechecker.ModuleResolver.invalidateModulePaths(changedModules)
             com.mezze.language.typechecker.module.ModuleTypeChecker.invalidateModulePaths(changedModules)
         }
         invalidate()
