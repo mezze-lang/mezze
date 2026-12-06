@@ -470,6 +470,23 @@ class ModuleResolver(
         private val stdlibResourceFiles = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Path>>()
 
         /**
+         * Every `stdlib/std/…` resource the class path has, as its manifest lists them; null where it has no
+         * manifest (and each path is probed). A miss probed the class path once for every project module.
+         */
+        private val stdlibResourceNames: Set<String>? by lazy {
+            try {
+                ModuleResolver::class.java.classLoader.getResourceAsStream("stdlib/MANIFEST.txt")?.bufferedReader()?.use { r ->
+                    r.readLines().mapNotNullTo(HashSet()) { line ->
+                        val at = line.indexOf("std/")
+                        if (at < 0 || line.isBlank()) null else "stdlib/" + line.substring(at).trim()
+                    }
+                }?.takeIf { it.isNotEmpty() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
          * One world's caches — the `(world, module)` key that replaced a bare path.
          *
          * Separable, not merely thread-safe: the maps were already synchronised, but
@@ -1589,7 +1606,7 @@ class ModuleResolver(
                     dependencies = emptyList(),
                     sourceHash = Hash(r.sourceHash),
                     identity = r.identity,
-                    stampedAgainst = answered[m] ?: r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } },
+                    stampedAgainst = answered[m] ?: LazyMap(lazy { r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } } }),
                     groupSources = r.groupSources.mapValues { Hash(it.value) },
                     stamp = StampInfo(lazy { r.surface }, r.token),
                     deferred = DeferredTree(tree, closure),
@@ -2350,7 +2367,8 @@ class ModuleResolver(
      * module of that name, and every stdlib module asked read its temporary file back to compare it.
      */
     private fun stdlibResourceFile(relativeFilePath: String): Path? =
-        stdlibResourceFiles.getOrPut(relativeFilePath) {
+        if (stdlibResourceNames?.let { relativeFilePath !in it } == true) null
+        else stdlibResourceFiles.getOrPut(relativeFilePath) {
             java.util.Optional.ofNullable(loadStdlibFromResource(relativeFilePath)?.let { materializeStdlibTempFile(relativeFilePath, it) })
         }.orElse(null)
 
