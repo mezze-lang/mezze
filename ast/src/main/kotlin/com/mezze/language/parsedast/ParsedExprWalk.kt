@@ -257,6 +257,17 @@ private fun ParsedRecordLit.mapEntries(f: (ParsedExpr) -> ParsedExpr): ParsedRec
     }
 })
 
+/** Each expression a declaration holds at its top, as [mapExprs] visits them, handed to [f]: no declaration copied. */
+inline fun ParsedDecl.forEachExpr(f: (ParsedExpr) -> Unit) {
+    when (this) {
+        is ParsedLetDecl -> f(value)
+        is ParsedImplAbilityDecl -> for (op in operations) f(op.implementation)
+        is ParsedPerformerDecl -> for (op in operations) f(op.implementation)
+        is ParsedTopLevelExpr -> f(expression)
+        is ParsedTypeDecl, is ParsedAbilityDecl, is ParsedEffectDecl, is ParsedUseDecl, is ParsedPubUseDecl -> {}
+    }
+}
+
 /** [f] applied to every expression a declaration holds at its top: a `let`'s value, each op's body. */
 fun ParsedDecl.mapExprs(f: (ParsedExpr) -> ParsedExpr): ParsedDecl = when (this) {
     is ParsedLetDecl -> copy(value = f(value))

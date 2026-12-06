@@ -96,16 +96,7 @@ class ModuleLoader(
         return LoadedModule(
             path = resolverModule.path,
             filePath = resolverModule.filePath,
-            exports = resolverModule.exports.mapValues { (_, exportedItem) ->
-                ExportedItem(
-                    name = exportedItem.name,
-                    type = convertExportType(exportedItem.type),
-                    mezzeType = exportedItem.mezzeType,
-                    originalName = exportedItem.originalName,
-                    visibility = exportedItem.visibility,
-                    contentHash = exportedItem.contentHash
-                )
-            },
+            exports = resolverModule.loadedExports,
             dependencies = resolverModule.dependencies.map { ModulePath.parse(it.modulePath) },
             givenIndex = resolverModule.index,
             sourceHash = resolverModule.sourceHash,
@@ -115,19 +106,32 @@ class ModuleLoader(
         )
     }
 
-    private fun convertExportType(
-        resolverType: ResolverItemType
-    ): ExportedItemType = when (resolverType) {
-        ResolverItemType.FUNCTION -> ExportedItemType.FUNCTION
-        ResolverItemType.TYPE -> ExportedItemType.TYPE
-        ResolverItemType.CONSTRUCTOR -> ExportedItemType.CONSTRUCTOR
-        ResolverItemType.ABILITY -> ExportedItemType.ABILITY
-        ResolverItemType.EFFECT -> ExportedItemType.EFFECT
-    }
-
     private fun convertResolverError(error: ResolverModuleError): ModuleError = toModuleError(error)
 
     companion object {
+        /** [exports] as a loaded module holds them. */
+        internal fun exportsOf(exports: Map<String, com.mezze.language.typechecker.ExportedItem>): Map<String, ExportedItem> =
+            exports.mapValues { (_, exportedItem) ->
+                ExportedItem(
+                    name = exportedItem.name,
+                    type = convertExportType(exportedItem.type),
+                    mezzeType = exportedItem.mezzeType,
+                    originalName = exportedItem.originalName,
+                    visibility = exportedItem.visibility,
+                    contentHash = exportedItem.contentHash
+                )
+            }
+
+        private fun convertExportType(
+            resolverType: ResolverItemType
+        ): ExportedItemType = when (resolverType) {
+            ResolverItemType.FUNCTION -> ExportedItemType.FUNCTION
+            ResolverItemType.TYPE -> ExportedItemType.TYPE
+            ResolverItemType.CONSTRUCTOR -> ExportedItemType.CONSTRUCTOR
+            ResolverItemType.ABILITY -> ExportedItemType.ABILITY
+            ResolverItemType.EFFECT -> ExportedItemType.EFFECT
+        }
+
         /**
          * Convert a resolver-side [ResolverModuleError] to the typechecker's
          * [ModuleError] for rendering. Used by the loader, and by CLI/LSP entry

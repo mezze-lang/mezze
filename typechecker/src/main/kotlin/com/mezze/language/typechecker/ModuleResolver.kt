@@ -157,6 +157,11 @@ data class Module(
 
     /** What a module that imports this one sees of its tree; one per module, so what it works out is kept. */
     internal val visible: ModuleIdentity.Visible? by lazy { source?.let { ModuleIdentity.Visible(it, null) } }
+
+    /** Its exports as a module importing it loads them: made once a module, not once an import. */
+    internal val loadedExports: Map<String, com.mezze.language.typechecker.module.ExportedItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        com.mezze.language.typechecker.module.ModuleLoader.exportsOf(exports)
+    }
 }
 
 /** See [Module.stamp]. */

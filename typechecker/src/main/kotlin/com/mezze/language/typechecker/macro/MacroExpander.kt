@@ -466,12 +466,15 @@ internal class MacroExpander(
 
         /** Whether [this] holds a macro call anywhere. */
         private fun ParsedDecl.hasMacroCall(): Boolean {
-            var found = false
-            mapExprs { e -> if (!found && e.hasMacroCall()) found = true; e }
-            return found
+            forEachExpr { e -> if (e.hasMacroCall()) return true }
+            return false
         }
 
-        private fun ParsedExpr.hasMacroCall(): Boolean =
-            this is ParsedMacroCall || children().any { it.hasMacroCall() }
+        /** Walked with no list of children made: every module is asked, and nearly none has one. */
+        private fun ParsedExpr.hasMacroCall(): Boolean {
+            if (this is ParsedMacroCall) return true
+            forEachChild { if (it.hasMacroCall()) return true }
+            return false
+        }
     }
 }

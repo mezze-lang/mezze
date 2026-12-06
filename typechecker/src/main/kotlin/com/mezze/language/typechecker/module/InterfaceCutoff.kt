@@ -393,6 +393,52 @@ internal object Canon {
     fun sha256(s: String): String =
         java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
 
+    /**
+     * [sha256] of lines joined by newlines, each digested as it is added: a line of [of] is written into one
+     * buffer kept for the next, never made a string.
+     */
+    class Digest {
+        private val md = MessageDigest.getInstance("SHA-256")
+        private var first = true
+        private val sb = StringBuilder(256)
+        private val encoder = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+        private val bytes = java.nio.ByteBuffer.allocate(8192)
+
+        operator fun plusAssign(line: String) {
+            if (!first) md.update('\n'.code.toByte())
+            first = false
+            md.update(line.toByteArray())
+        }
+
+        /** [prefix] and [Canon.of]'s text of [value], as one line. */
+        fun <T> of(serializer: KSerializer<T>, value: T, n: Normalizer, prefix: String = "") {
+            sb.setLength(0)
+            sb.append(prefix)
+            Text(n, sb).encodeSerializableValue(serializer, value)
+            if (!first) md.update('\n'.code.toByte())
+            first = false
+            // As String.toByteArray encodes: UTF-8, a lone surrogate as `?`.
+            encoder.reset()
+            val chars = java.nio.CharBuffer.wrap(sb)
+            while (true) {
+                val r = encoder.encode(chars, bytes, true)
+                bytes.flip(); md.update(bytes); bytes.clear()
+                if (r.isUnderflow) break
+            }
+            while (true) {
+                val r = encoder.flush(bytes)
+                bytes.flip(); md.update(bytes); bytes.clear()
+                if (r.isUnderflow) break
+            }
+            // A very long one is not kept for the next.
+            if (sb.length > 1 shl 16) { sb.setLength(0); sb.trimToSize() }
+        }
+
+        fun hex(): String = java.util.HexFormat.of().formatHex(md.digest())
+    }
+
     /** [sha256] of [lines] joined by newlines, without joining them. */
     fun sha256(lines: List<String>): String {
         val md = MessageDigest.getInstance("SHA-256")
@@ -533,7 +579,8 @@ internal object Interfaces {
     private val DECL = ParsedDecl.serializer()
 
     fun of(result: TypedModuleResult, tree: ParsedModule, n: Normalizer, inherent: InherentImplOps? = null): ModuleIface {
-        val lines = ArrayList<String>()
+        // Digested as written: an impl's text is its whole body, and was most of what working out an interface allocated.
+        val lines = Canon.Digest()
         // A type's text depends on the type alone: the same object, met again (an export's type is
         // usually its context's), is printed once.
         val texts = java.util.IdentityHashMap<MezzeType, String>()
@@ -565,7 +612,7 @@ internal object Interfaces {
             is ParsedAbilityDecl -> lines += "ability ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedEffectDecl -> lines += "effect ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedPerformerDecl, is ParsedImplAbilityDecl, is ParsedUseDecl, is ParsedPubUseDecl ->
-                lines += Canon.of(DECL, d, n)
+                lines.of(DECL, d, n)
             is ParsedTopLevelExpr -> lines += "expr"
         }
         for ((key, e) in result.exports.entries.sortedBy { it.key }) {
@@ -595,8 +642,8 @@ internal object Interfaces {
             lines += "added " + s.added.entries.map { n.norm(it.key.hex) + "=" + it.value.sorted() }.sorted()
             lines += "by-name " + s.byName.entries.map { it.key + "=" + it.value.sorted() }.sorted()
         } ?: run { lines += "performer-effects-none" }
-        for (h in result.declarationHeaders) lines += "header " + Canon.of(DECL, h, n)
-        return ModuleIface(Canon.sha256(lines), lets)
+        for (h in result.declarationHeaders) lines.of(DECL, h, n, "header ")
+        return ModuleIface(lines.hex(), lets)
     }
 
     private fun meta(d: ParsedDecl, n: Normalizer): String =
