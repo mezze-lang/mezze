@@ -316,51 +316,211 @@ object WireRunner {
             runCatching { it.toPath().let(currentDir.toPath()::relativize).toString() }.getOrNull()
         } ?: appFile.parent ?: "."
 
-        try {
-            val tFirst = System.nanoTime()
-            var lastCompile: CompileResult? = compile(currentDir, appFile, entryName, appName, timing, t0)
-            val compileSecs = (System.nanoTime() - tFirst) / 1e9
-            for (line in console.banner(watchedDirLabel, compileSecs)) System.err.println(line)
-
-            // The first run's separator precedes its output.
-            System.err.println(console.separator("running · ^C to stop"))
-            System.err.println(console.blank())
-            if (lastCompile != null) {
-                launchRun(lastCompile, null)
-                prevHashes = lastCompile.hashes
+        // Project modules that do not import each other are checked at once, level by level
+        // through the import graph — as `mez check` checks them. MEZZE_CHECK_THREADS=1: one at a time.
+        com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
+            System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
+        val window = BatchWindow.fromEnv()
+        // Every compile runs here, one at a time (the checker's state is per process): the watch
+        // thread stays free to see saves while one runs, and to drop it when they make it stale.
+        val compileThread = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(null, r, "mez-dev-compile", 1L shl 30).apply { isDaemon = true }
+        }
+        val ids = SourceIds()
+        var compiles = 0
+        var dropped = 0
+        /**
+         * Compile the program from the sources as they are now: [changed] read now, every
+         * other file as [ids] last recorded it — one snapshot. The compile's diagnostics are
+         * kept with it, printed only if it is not dropped.
+         */
+        fun startCompile(changed: Set<java.nio.file.Path>): CompileJob {
+            val job = CompileJob(changed, ids.snapshot(changed))
+            compiles++
+            val t = System.nanoTime()
+            compileThread.execute {
+                try {
+                    invalidateChangedModules(changed, currentDir)
+                    com.mezze.language.typechecker.ModuleResolver.preRead = job.sources
+                    job.result = compile(currentDir, appFile, entryName, appName, timing, t,
+                        diag = { job.log.appendLine(it) }, cancelled = { job.cancelled })
+                } catch (_: CompileCancelled) {
+                    job.cancelled = true
+                } catch (e: Throwable) {
+                    job.log.appendLine("${Glyphs.CROSS} the compile failed: ${e.message ?: e.javaClass.simpleName}")
+                } finally {
+                    com.mezze.language.typechecker.ModuleResolver.preRead = null
+                    job.secs = (System.nanoTime() - t) / 1e9
+                    events.add(DevEvent.CompileDone(job))
+                }
             }
-            collectIdle(timing)
+            return job
+        }
 
-            // Set up file watcher. No keyboard shortcuts — stdin belongs
-            // to the user program (see std::effects::stdin). Reload via
-            // file save; quit via Ctrl-C.
+        try {
+            // Watched BEFORE any source is read: a save between the two is an event, never lost.
             val watcher = java.nio.file.FileSystems.getDefault().newWatchService()
             val watchedDirs = HashMap<java.nio.file.Path, java.nio.file.WatchKey>()
             syncWatchedDirs(watcher, watchedDirs, appFile, currentDir)
-            val compiled = CompiledSources()
-            compiled.rememberAll(watchedDirs.keys)
-
             startFileWatcherThread(watcher, events)
+            ids.rememberAll(watchedDirs.keys)
+
             // When the runtime was last brought back after stopping on its own: one
             // that stops again straight away is not restarted in a loop.
             var lastRuntimeRestart = 0L
-
             // Carries how the PREVIOUS run ended so the NEXT reload separator
             // can fold it in (`… reloaded app.mz · prev exited 0 · 0.09s`).
             var priorOutcome: DevConsole.RunResult = DevConsole.RunResult.Reloading
             // True while the current source doesn't compile — so the next good
             // save shows a `recovered` separator instead of a plain `reloaded`.
             var inErrorState = false
+            var first = true
+            // Saves not yet compiled: what the next compile reads afresh.
+            val pending = LinkedHashSet<java.nio.file.Path>()
+            var job: CompileJob? = startCompile(emptySet())
+
+            /** Show and run what [done] compiled — a compile of the sources as they are now. */
+            fun show(done: CompileJob): Int? {
+                val next = done.result
+                if (first) {
+                    first = false
+                    if (done.log.isNotEmpty()) System.err.print(done.log)
+                    for (line in console.banner(watchedDirLabel, done.secs)) System.err.println(line)
+                    // The first run's separator precedes its output.
+                    System.err.println(console.separator("running · ^C to stop"))
+                    System.err.println(console.blank())
+                    if (next != null) {
+                        launchRun(next, null)
+                        prevHashes = next.hashes
+                    } else inErrorState = true
+                    return null
+                }
+                val changed = done.changed.map { it.fileName.toString() }.sorted().let { names ->
+                    when (names.size) { 0 -> appFile.name; 1 -> names[0]; else -> "${names[0]} +${names.size - 1}" }
+                }
+                // Clear the visible screen on EVERY reload (success OR
+                // error) so each save shows only the fresh result;
+                // scrollback keeps the old output. No-op off a TTY.
+                System.err.print(console.clearScreen())
+                if (done.log.isNotEmpty()) System.err.print(done.log)
+                if (next == null) {
+                    // Save doesn't compile: the diagnostic is printed; add a persistent
+                    // "waiting for a fix" marker and keep the prior run alive underneath.
+                    System.err.println(console.blank())
+                    System.err.println(console.errorSeparator(changed))
+                    inErrorState = true
+                    return null
+                }
+                // Separator PRECEDES this run's output. Coming out of
+                // an error → `recovered`; otherwise a normal reload
+                // that folds in how the previous run ended.
+                System.err.println(console.blank())
+                if (inErrorState) {
+                    System.err.println(console.recovered(changed, done.secs))
+                } else {
+                    System.err.println(console.separator(
+                        label = "reloaded $changed · ${fmtSecs(done.secs)}",
+                        priorStatus = console.priorStatus(priorOutcome),
+                    ))
+                }
+                inErrorState = false
+                System.err.println(console.blank())
+
+                // Is the previous run still going? A parked server
+                // is — and it holds its socket — so it must be
+                // force-killed and replaced with a fresh child
+                // before the recompiled code can bind. A run that
+                // already returned (the tour) keeps its child and
+                // hot-reloads with EVICT, which is faster.
+                val stillRunning = runThread?.isAlive == true
+                if (stillRunning) {
+                    priorOutcome = DevConsole.RunResult.Reloading
+                    if (!killAndRestart()) {
+                        System.err.println(console.separator("couldn't restart runtime — exiting"))
+                        return 1
+                    }
+                    launchRun(next, null)  // fresh child: no cached state to EVICT
+                } else {
+                    // EVICT: hashes that were in the previous closure
+                    // but aren't in the new one — functions whose
+                    // source changed. New hashes were never cached.
+                    val evict = prevHashes - next.hashes
+                    val ended = lastRunOutcome.get()
+                    priorOutcome = when (ended?.reason) {
+                        null -> DevConsole.RunResult.Reloading
+                        "wire_error", "crashed" -> DevConsole.RunResult.Crashed
+                        else -> DevConsole.RunResult.Exited(ended.exitCode)
+                    }
+                    // A dead/corrupt child can't be hot-reloaded —
+                    // bring up a fresh one first.
+                    if (ended?.reason == "wire_error" || ended?.reason == "crashed") {
+                        if (!killAndRestart()) {
+                            System.err.println(console.separator("couldn't restart runtime — exiting"))
+                            return 1
+                        }
+                        launchRun(next, null)
+                    } else {
+                        launchRun(next, if (evict.isEmpty()) null else evict)
+                    }
+                }
+                prevHashes = next.hashes
+                return null
+            }
 
             while (!quitRequested.get()) {
+                // With no compile running, saves waiting are compiled once the batch window says so.
+                val due = if (job == null) window.dueIn(System.nanoTime()) else Long.MAX_VALUE
                 val event = try {
-                    events.take()
+                    when {
+                        due == Long.MAX_VALUE -> events.take()
+                        due <= 0 -> null
+                        else -> events.poll(due, java.util.concurrent.TimeUnit.NANOSECONDS)
+                    }
                 } catch (_: InterruptedException) {
                     // Ctrl-C quit hook interrupted us — leave the loop, the
                     // finally-block closes the child.
                     break
                 }
                 when (event) {
+                    null -> {
+                        // The batch is due: every save since the last compile began, compiled once.
+                        window.taken()
+                        if (job == null && pending.isNotEmpty()) {
+                            if (timing) System.err.println("[dev] batch of ${pending.size} changed file(s)")
+                            job = startCompile(LinkedHashSet(pending))
+                            pending.clear()
+                        }
+                    }
+                    is DevEvent.FilesChanged -> {
+                        // A duplicate event of a save already compiled (or being compiled), or a
+                        // file back to what that compile read, changes nothing.
+                        val real = event.files.filter { it in pending || ids.changedSince(it) }
+                        if (real.isEmpty()) continue
+                        pending += real
+                        window.saw(System.nanoTime())
+                        // The compile running read these files as they were: what it makes would never
+                        // run. Dropped now — at its next checkpoint — and these join the next batch.
+                        job?.cancelled = true
+                    }
+                    is DevEvent.CompileDone -> {
+                        val done = event.job
+                        if (done !== job) continue
+                        job = null
+                        if (done.cancelled || pending.isNotEmpty()) {
+                            // Saved since it read its sources: never shown, never run. The next batch
+                            // (already waiting) compiles the sources as they are now.
+                            dropped++
+                            if (timing) System.err.println("[dev] dropped a stale compile (${pending.size} file(s) saved since); compiles=$compiles dropped=$dropped")
+                            continue
+                        }
+                        show(done)?.let { return it }
+                        syncWatchedDirs(watcher, watchedDirs, appFile, currentDir)
+                        ids.rememberAll(watchedDirs.keys)
+                        // Idle until the next save, and holding only ids: what the compile made is garbage now.
+                        // Collected here, while nothing waits on it, rather than promoted and kept until a
+                        // collection mid-compile — the heap (and the process) otherwise grew with every reload.
+                        if (events.isEmpty() && pending.isEmpty()) collectIdle(timing)
+                    }
                     is DevEvent.RuntimeStopped -> {
                         // Already replaced (a reload killed it, or an older report).
                         if (event.session !== session) continue
@@ -380,114 +540,13 @@ object WireRunner {
                         }
                         System.err.println(console.separator("runtime stopped (exit ${event.exitCode}) — restarted; save a file to run again"))
                     }
-                    is DevEvent.FilesChanged -> {
-                        // Coalesce any events that arrived during the take().
-                        val coalesced = mutableSetOf<String>().apply { addAll(event.files) }
-                        while (true) {
-                            val next = events.poll() ?: break
-                            if (next is DevEvent.FilesChanged) coalesced.addAll(next.files)
-                            else { events.add(next); break }
-                        }
-                        invalidateChangedModules(coalesced, currentDir)
-                        compiled.remember(watchedDirs.keys, coalesced)
-                        val tReload = System.nanoTime()
-                        val changed = coalesced.firstOrNull() ?: appFile.name
-                        // Clear the visible screen on EVERY reload (success OR
-                        // error) so each save shows only the fresh result;
-                        // scrollback keeps the old output. No-op off a TTY.
-                        System.err.print(console.clearScreen())
-                        val next = compile(currentDir, appFile, entryName, appName, timing, tReload)
-                        if (next == null) {
-                            // Save doesn't compile. compile() already printed the
-                            // pretty diagnostic; add a persistent "waiting for a
-                            // fix" marker and keep the prior run alive underneath.
-                            System.err.println(console.blank())
-                            System.err.println(console.errorSeparator(changed))
-                            inErrorState = true
-                        } else {
-                            val reloadSecs = (System.nanoTime() - tReload) / 1e9
-                            // Separator PRECEDES this run's output. Coming out of
-                            // an error → `recovered`; otherwise a normal reload
-                            // that folds in how the previous run ended.
-                            System.err.println(console.blank())
-                            if (inErrorState) {
-                                System.err.println(console.recovered(changed, reloadSecs))
-                            } else {
-                                System.err.println(console.separator(
-                                    label = "reloaded $changed · ${fmtSecs(reloadSecs)}",
-                                    priorStatus = console.priorStatus(priorOutcome),
-                                ))
-                            }
-                            inErrorState = false
-                            System.err.println(console.blank())
-
-                            // Is the previous run still going? A parked server
-                            // is — and it holds its socket — so it must be
-                            // force-killed and replaced with a fresh child
-                            // before the recompiled code can bind. A run that
-                            // already returned (the tour) keeps its child and
-                            // hot-reloads with EVICT, which is faster.
-                            val stillRunning = runThread?.isAlive == true
-                            if (stillRunning) {
-                                priorOutcome = DevConsole.RunResult.Reloading
-                                if (!killAndRestart()) {
-                                    System.err.println(console.separator("couldn't restart runtime — exiting"))
-                                    return 1
-                                }
-                                launchRun(next, null)  // fresh child: no cached state to EVICT
-                            } else {
-                                // EVICT: hashes that were in the previous closure
-                                // but aren't in the new one — functions whose
-                                // source changed. New hashes were never cached.
-                                val evict = prevHashes - next.hashes
-                                val done = lastRunOutcome.get()
-                                priorOutcome = when (done?.reason) {
-                                    null -> DevConsole.RunResult.Reloading
-                                    "wire_error", "crashed" -> DevConsole.RunResult.Crashed
-                                    "exit_called" -> DevConsole.RunResult.Exited(done.exitCode)
-                                    else -> DevConsole.RunResult.Exited(done.exitCode)
-                                }
-                                // A dead/corrupt child can't be hot-reloaded —
-                                // bring up a fresh one first.
-                                if (done?.reason == "wire_error" || done?.reason == "crashed") {
-                                    if (!killAndRestart()) {
-                                        System.err.println(console.separator("couldn't restart runtime — exiting"))
-                                        return 1
-                                    }
-                                    launchRun(next, null)
-                                } else {
-                                    launchRun(next, if (evict.isEmpty()) null else evict)
-                                }
-                            }
-                            prevHashes = next.hashes
-                            lastCompile = next
-                        }
-                        syncWatchedDirs(watcher, watchedDirs, appFile, currentDir)
-                        compiled.rememberAll(watchedDirs.keys)
-                        // Drain the duplicate FS events of the save just compiled
-                        // (macOS sends several per save) — but only those: a file
-                        // that differs from what this compile was given was saved
-                        // again while it ran, and is compiled next. Dropping every
-                        // event here lost the last saves of a quick burst; the app
-                        // ran the first one until the next save.
-                        val savedSince = mutableSetOf<String>()
-                        while (true) {
-                            val n = events.poll() ?: break
-                            if (n !is DevEvent.FilesChanged) { events.add(n); break }
-                            n.files.filterTo(savedSince) { compiled.changedSince(watchedDirs.keys, it) }
-                        }
-                        if (savedSince.isNotEmpty()) events.add(DevEvent.FilesChanged(savedSince))
-                        // Idle until the next save, and holding only ids: what the compile made is garbage now.
-                        // Collected here, while nothing waits on it, rather than promoted and kept until a
-                        // collection mid-compile — the heap (and the process) otherwise grew with every reload.
-                        else if (events.isEmpty()) collectIdle(timing)
-                    }
                 }
             }
             // Left the loop → Ctrl-C quit. 130 is the conventional
             // "terminated by SIGINT" exit code.
             return 130
         } finally {
+            compileThread.shutdownNow()
             // Force-kill rather than close(): a run is still on its background
             // thread draining the child, and close() would drain the SAME stream
             // concurrently — interleaved reads corrupt frame boundaries (seen as
@@ -520,55 +579,27 @@ object WireRunner {
     // ─── Watch helpers: file watcher, dep tracking ──────────
 
     private sealed class DevEvent {
-        data class FilesChanged(val files: Set<String>) : DevEvent()
+        /** Sources saved: absolute, normalized paths. */
+        data class FilesChanged(val files: Set<java.nio.file.Path>) : DevEvent()
         /** [session]'s runtime ended on its own with [exitCode]. */
         data class RuntimeStopped(val session: WireSession, val exitCode: Int) : DevEvent()
+        /** [job] ended: compiled, failed, or dropped at a checkpoint. */
+        class CompileDone(val job: CompileJob) : DevEvent()
     }
 
-    /**
-     * Each watched source's content as the latest compile was given it: read when
-     * a save is taken for a compile, and for everything else when its directory
-     * is first watched. Tells a duplicate event of a compiled save from a save
-     * made while the compile ran.
-     */
-    internal class CompiledSources {
-        private val content = HashMap<java.nio.file.Path, ByteArray?>()
+    /** A save came that a running compile's snapshot does not have: the compile stops at its next checkpoint. */
+    internal class CompileCancelled : RuntimeException(null, null, false, false)
 
-        private fun read(p: java.nio.file.Path): ByteArray? =
-            try { java.nio.file.Files.readAllBytes(p) } catch (_: Exception) { null }
-
-        /** Record [names] (basenames, as events carry them) in every watched dir, as they are now. */
-        fun remember(dirs: Collection<java.nio.file.Path>, names: Collection<String>) {
-            for (dir in dirs) for (name in names) {
-                val p = dir.resolve(name)
-                if (java.nio.file.Files.exists(p)) content[p] = read(p)
-            }
-        }
-
-        /** Record every `.mz` file in [dirs] not recorded yet. */
-        fun rememberAll(dirs: Collection<java.nio.file.Path>) {
-            for (dir in dirs) {
-                val files = dir.toFile().listFiles { f -> f.isFile && f.name.endsWith(".mz") } ?: continue
-                for (f in files) {
-                    val p = f.toPath()
-                    if (p !in content) content[p] = read(p)
-                }
-            }
-        }
-
-        /** Whether [name] in any of [dirs] differs from what was recorded — or was never recorded. */
-        fun changedSince(dirs: Collection<java.nio.file.Path>, name: String): Boolean = dirs.any { dir ->
-            val p = dir.resolve(name)
-            java.nio.file.Files.exists(p) && (p !in content || !java.util.Arrays.equals(read(p), content[p]))
-        }
+    /** One compile of one snapshot of the sources: [changed] read for it, every other file as last recorded. */
+    private class CompileJob(val changed: Set<java.nio.file.Path>, val sources: Map<String, com.mezze.language.typechecker.KnownSource>) {
+        /** Set by the watch thread when a save makes this compile stale. */
+        @Volatile var cancelled = false
+        /** Its diagnostics, printed only if it is shown. */
+        val log = StringBuilder()
+        @Volatile var result: CompileResult? = null
+        @Volatile var secs = 0.0
     }
 
-    /**
-     * Tell the typechecker that these source files changed, so the next
-     * compile re-reads them from disk instead of returning the cached
-     * typed-module. Only invalidates modules under the project root —
-     * stdlib never changes during a dev session.
-     */
     /** A full collection while `mez dev` waits for a save: a compile's garbage, gone before the next compile. */
     private fun collectIdle(timing: Boolean) {
         val t = System.nanoTime()
@@ -576,15 +607,21 @@ object WireRunner {
         if (timing) System.err.println("[dev] idle collection ${(System.nanoTime() - t) / 1_000_000}ms")
     }
 
-    private fun invalidateChangedModules(changedFiles: Set<String>, projectRoot: File) {
+    /**
+     * Tell the typechecker that these source files changed, so the next
+     * compile re-reads them instead of returning the cached typed-module.
+     * Only invalidates modules under the project root — stdlib never changes
+     * during a dev session.
+     */
+    private fun invalidateChangedModules(changedFiles: Set<java.nio.file.Path>, projectRoot: File) {
+        if (changedFiles.isEmpty()) return
         val rootPath = projectRoot.toPath().toAbsolutePath().normalize()
         val toEvict = mutableSetOf<String>()
-        for ((modulePath, module) in com.mezze.language.typechecker.ModuleResolver.snapshot()) {
-            val filePath = module.filePath.takeIf { it.isNotBlank() } ?: continue
+        for ((modulePath, module) in com.mezze.language.typechecker.ModuleResolver.projectModuleFiles()) {
+            val filePath = module.first.takeIf { it.isNotBlank() } ?: continue
             val abs = java.nio.file.Paths.get(filePath).toAbsolutePath().normalize()
             if (!abs.startsWith(rootPath)) continue
-            val basename = abs.fileName.toString()
-            if (basename in changedFiles) toEvict.add(modulePath)
+            if (abs in changedFiles) toEvict.add(modulePath)
         }
         if (toEvict.isNotEmpty()) {
             com.mezze.language.typechecker.ModuleResolver.invalidateModulePaths(toEvict)
@@ -608,8 +645,9 @@ object WireRunner {
         val wanted = HashSet<java.nio.file.Path>()
         // Always include the entry file's parent.
         wanted.add(sourceFile.parentFile.toPath().toAbsolutePath().normalize())
-        for ((_, module) in com.mezze.language.typechecker.ModuleResolver.snapshot()) {
-            val filePath = module.filePath.takeIf { it.isNotBlank() } ?: continue
+        // Files only: no module's tree is read for this (snapshot() read every one, every reload).
+        for ((_, module) in com.mezze.language.typechecker.ModuleResolver.projectModuleFiles()) {
+            val filePath = module.first.takeIf { it.isNotBlank() } ?: continue
             val abs = java.nio.file.Paths.get(filePath).toAbsolutePath().normalize()
             if (abs.startsWith(rootPath)) {
                 wanted.add(abs.parent ?: continue)
@@ -621,6 +659,7 @@ object WireRunner {
                     watcher,
                     java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY,
                     java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
+                    java.nio.file.StandardWatchEventKinds.ENTRY_DELETE,
                 )
             }
         }
@@ -637,22 +676,21 @@ object WireRunner {
     ) {
         Thread {
             while (true) {
-                val key = try { watcher.take() } catch (_: InterruptedException) { return@Thread }
-                // The watched directory. Previously discarded — only basenames were
-                // kept — but resolving the full path is what lets a write this
-                // process made be recognised by CONTENT and dropped.
+                val key = try { watcher.take() } catch (_: InterruptedException) { return@Thread } catch (_: java.nio.file.ClosedWatchServiceException) { return@Thread }
+                // The watched directory: resolving the full path is what lets a write
+                // this process made be recognised by CONTENT and dropped.
                 val dir = key.watchable() as? java.nio.file.Path
-                val files = mutableSetOf<String>()
+                val files = mutableSetOf<java.nio.file.Path>()
                 for (event in key.pollEvents()) {
                     val filename = event.context()?.toString() ?: continue
-                    if (!filename.endsWith(".mz")) continue
-                    val changed = dir?.resolve(filename)?.toFile()
-                    if (changed != null && SelfWrites.wasSelfWritten(changed)) {
+                    if (!filename.endsWith(".mz") || dir == null) continue
+                    val changed = dir.resolve(filename).toAbsolutePath().normalize()
+                    if (SelfWrites.wasSelfWritten(changed.toFile())) {
                         // Our own write, byte for byte. A real edit changes the hash
                         // and passes through, so this can never swallow a change.
                         continue
                     }
-                    files.add(filename)
+                    files.add(changed)
                 }
                 key.reset()
                 if (files.isNotEmpty()) events.add(DevEvent.FilesChanged(files))
@@ -746,6 +784,9 @@ object WireRunner {
         }) { r -> Thread(r, "mez-dev-persist").apply { isDaemon = false; start() } }
     }
 
+    /** `MEZZE_DEV_TEST_HOLD_MS`: how long a compile waits after checking, so a test can save a file while it runs. */
+    private val holdForTest: Long? = System.getenv("MEZZE_DEV_TEST_HOLD_MS")?.toLongOrNull()
+
     /** The project store [initStore] opened; what `std::codebase` questions are answered from. */
     private var projectStore: com.mezze.language.store.MezzeStore? = null
 
@@ -760,8 +801,10 @@ object WireRunner {
         appName: String,
         timing: Boolean,
         t0: Long,
+        diag: (String) -> Unit = System.err::println,
+        cancelled: () -> Boolean = { false },
     ): CompileResult? = try {
-        compileNow(currentDir, appFile, entryName, appName, timing, t0)
+        compileNow(currentDir, appFile, entryName, appName, timing, t0, diag, cancelled)
     } finally {
         // Between compiles the modules' bodies are the store's, not this process's: the next compile reads them back.
         com.mezze.language.typechecker.module.CheckedModuleCache.releaseKept()
@@ -775,18 +818,25 @@ object WireRunner {
         appName: String,
         timing: Boolean,
         t0: Long,
+        diag: (String) -> Unit,
+        cancelled: () -> Boolean,
     ): CompileResult? {
         fun ms() = (System.nanoTime() - t0) / 1_000_000
+        /** A save came that this compile's sources do not have: what it makes would never run. */
+        fun checkpoint() { if (cancelled()) throw CompileCancelled() }
 
-        val source = appFile.readText()
+        // The entry's text as this compile's snapshot holds it, when there is one.
+        val source = com.mezze.language.typechecker.ModuleResolver.preRead
+            ?.get(appFile.toPath().toAbsolutePath().normalize().toString())?.text ?: appFile.readText()
         val parser = MezzeParser()
         val parseResult = parser.parseWithRecovery(source, file = appFile.name)
         if (parseResult.errors.isNotEmpty()) {
-            System.err.println(ParseErrorFormatter.formatAll(parseResult.errors))
+            diag(ParseErrorFormatter.formatAll(parseResult.errors))
             return null
         }
         val ast = parseResult.module
         if (timing) System.err.println("[${ms()}ms] parsed")
+        checkpoint()
 
         // #46: load precompiled dependency IR so the typechecker serves it
         // instead of re-lowering deps. No-op when no dep has a compiled store.
@@ -798,7 +848,7 @@ object WireRunner {
         val rawResult = try {
             com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-check") { typeChecker.checkParsedModule(ast, currentDir.toPath(), enablePrelude = true) }
         } catch (e: com.mezze.language.typechecker.TypeCheckError) {
-            System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.format(e, source))
+            diag(com.mezze.language.langservice.printing.ErrorFormatter.format(e, source))
             return null
         } catch (e: com.mezze.language.typechecker.module.ModuleError) {
             // An error in an IMPORTED module (e.g. a parse error in a `use`d file)
@@ -806,20 +856,21 @@ object WireRunner {
             // diagnostic `mez check` uses (error[M08xx] + caret + hint) instead of
             // letting it escape to the top-level `✗ … re-run with --verbose`
             // boundary, which reads as a raw one-liner in the dev console.
-            System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(e))
+            diag(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(e))
             return null
         } catch (e: com.mezze.language.typechecker.ModuleError) {
             // The resolver's own ModuleError (an import cycle, an ambiguous path)
             // escapes before the loader converts it. Rendered as `mez check` renders
             // it; left uncaught it ended the whole watch loop on one bad save.
             val converted = com.mezze.language.typechecker.module.ModuleLoader.toModuleError(e)
-            System.err.println(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(converted))
+            diag(com.mezze.language.langservice.printing.ErrorFormatter.formatModuleError(converted))
             return null
         }
         if (rawResult is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure) {
-            System.err.println(TypeCheckRunner.formatErrors(rawResult, source))
+            diag(TypeCheckRunner.formatErrors(rawResult, source))
             return null
         }
+        checkpoint()
         val result = com.mezze.language.typechecker.PhaseTiming.phase(null, "dev-wrap") { TypeCheckRunner.wrapSuccess(
             rawResult as com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success
         ) }
@@ -827,7 +878,7 @@ object WireRunner {
 
         val decls = result.typedModule?.decls?.filterIsInstance<TypedLetDecl>().orEmpty()
         EntryPointCheck.entryDiagnostic(decls, entryName, result.metadataByHash, result.allEffects, result.performerEffects)?.let { d ->
-            System.err.println(d.render())
+            diag(d.render())
             return null
         }
         val entry = decls.first { it.name == entryName }
@@ -856,6 +907,9 @@ object WireRunner {
         val runDir = com.mezze.language.store.ProjectLayout.runDir(currentDir).apply { mkdirs() }
         // Final IR kept by the last compile of this app (dev's or build's): only what the
         // edit reached is computed, and the rest is spliced in from the store, never decoded.
+        // A test holds the compile here, to save a file while it runs (DevWatchTest).
+        holdForTest?.let { ms -> val end = System.nanoTime() + ms * 1_000_000; while (System.nanoTime() < end && !cancelled()) Thread.sleep(5) }
+        checkpoint()
         persist(result, appFile, source, ast, appName, entryName, entryHash)
         val finalSession = com.mezze.language.typechecker.compiler.FinalPrograms.last
         val reused = finalSession?.packed(result.performerRecords) { _ -> emptyList<Array<String>>() to emptyList() }
@@ -869,7 +923,7 @@ object WireRunner {
             reachList = reach
             T.phase(null, "dev-comptime") { ComptimeHost.reduce(reach, result.performerRecords, codebase) }
         } catch (e: com.mezze.language.comptime.ComptimeReduction.ComptimeFailure) {
-            System.err.println(e.message)
+            diag(e.message ?: "comptime failed")
             return null
         }
         // #446 — canonicalize iter/seq/list HOF chains into FusedChainIR.

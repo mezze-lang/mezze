@@ -158,6 +158,9 @@ class MezzeWorkspaceService(
      * Handle watched file changes.
      */
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
+        // Sources changed on disk — an agent or another tool may have written many at once: the
+        // open documents that read them are re-analyzed in one batch.
+        (server.textDocumentService as? MezzeTextDocumentService)?.filesChangedOnDisk(params.changes.map { it.uri })
         for (change in params.changes) {
             val uri = change.uri
             val type = change.type

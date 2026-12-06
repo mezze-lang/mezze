@@ -97,7 +97,6 @@ class MezzeTextDocumentService(
     private val analysisScheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(null, r, "mezze-lsp-analysis", 1L shl 28).apply { isDaemon = true }
     }
-    private val pendingAnalysis = ConcurrentHashMap<String, ScheduledFuture<*>>()
     // Debounce after the last keystroke before re-analyzing. Balances two
     // costs: a full re-check (constraint solve + imports) is O(100s of ms) so
     // too-frequent is laggy, but a long window leaves position-bearing features
@@ -304,7 +303,6 @@ class MezzeTextDocumentService(
      */
     fun shutdown() {
         analysisScheduler.shutdownNow()
-        pendingAnalysis.clear()
         projectStore?.close()
         documents.clear()
     }
@@ -355,7 +353,7 @@ class MezzeTextDocumentService(
         reanalyzeOpenDocuments()
     }
 
-    private fun reanalyzeOpenDocuments() {
+    private fun reanalyzeOpenDocuments() = onAnalysisThread {
         val snapshot = documents.toMap()
         for ((uri, state) in snapshot) {
             // Re-analyze with persistToStore=true so the freshly-empty
@@ -367,6 +365,154 @@ class MezzeTextDocumentService(
     }
 
     // ========== Document Synchronization ==========
+    //
+    // Many documents change at once when several agents (or one agent's tool) edit a
+    // project: every didChange, didSave and on-disk change is folded into ONE pending
+    // batch, analyzed on the single analysis thread once the batch window passes
+    // (DEBOUNCE_MS after typing, SAVE_BATCH_MS after a save or a file changed on disk,
+    // and never later than MAX_BATCH_WAIT_MS after the first). A batch re-analyzes the
+    // documents that changed and every open document that imports — transitively — a
+    // module that changed on disk; the module caches are invalidated once for the
+    // whole union. A change that arrives while a batch runs stops it after the
+    // document in hand: a result whose inputs changed meanwhile is never published,
+    // and what was left joins the next batch. Every analysis runs on the one thread,
+    // so diagnostics are published in the order their snapshots were taken.
+
+    private val batchLock = Any()
+    /** Open documents whose text changed since their last analysis. */
+    private val dirtyDocs = LinkedHashSet<String>()
+    /** Documents saved since the last batch: their analysis is written to the store. */
+    private val savedDocs = HashSet<String>()
+    /** Source files that changed on disk (saved, or written by another tool) since the last batch. */
+    private val changedOnDisk = LinkedHashSet<java.nio.file.Path>()
+    private var firstPendingAt = 0L
+    private var batchDue = Long.MAX_VALUE
+    private var batchTask: ScheduledFuture<*>? = null
+    /** Bumped by every change: a running batch compares it to see whether anything arrived. */
+    private val changeGeneration = java.util.concurrent.atomic.AtomicLong()
+    @Volatile var SAVE_BATCH_MS: Long = 30
+    @Volatile var MAX_BATCH_WAIT_MS: Long = 2000
+    /** How many documents have been analyzed (tests and the burst benchmark read it). */
+    val analysesRun = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Fold a change into the pending batch, due [delayMs] from now (or at the longest wait). */
+    private fun enqueue(docs: Collection<String> = emptyList(), saved: Collection<String> = emptyList(), files: Collection<java.nio.file.Path> = emptyList(), delayMs: Long) {
+        synchronized(batchLock) {
+            val now = System.nanoTime()
+            if (dirtyDocs.isEmpty() && changedOnDisk.isEmpty()) firstPendingAt = now
+            dirtyDocs += docs
+            savedDocs += saved
+            changedOnDisk += files
+            changeGeneration.incrementAndGet()
+            val due = minOf(now + delayMs * 1_000_000, firstPendingAt + MAX_BATCH_WAIT_MS * 1_000_000)
+            // A later keystroke postpones a typing batch (to the longest wait); a save never
+            // postpones a batch already due sooner. A batch already running is left to finish
+            // what it holds: it sees the generation move, and this one runs after it.
+            val keep = batchTask?.let { !it.isDone && batchDue <= due && delayMs < DEBOUNCE_MS } ?: false
+            if (!keep) {
+                batchTask?.cancel(false)
+                batchDue = due
+                batchTask = analysisScheduler.schedule({ runBatch() }, maxOf(0, due - now), TimeUnit.NANOSECONDS)
+            }
+        }
+    }
+
+    /** Run [body] on the analysis thread and wait for it: the typechecker is only ever used from there. */
+    private fun <T> onAnalysisThread(body: () -> T): T =
+        if (Thread.currentThread().name == "mezze-lsp-analysis") body()
+        else analysisScheduler.submit(java.util.concurrent.Callable { body() }).get()
+
+    /** The module paths [files] are, among the modules the checker has loaded, and every project module importing one, transitively. */
+    private fun upwardClosure(files: Collection<java.nio.file.Path>): Pair<Set<String>, Set<String>> {
+        val graph = com.mezze.language.typechecker.ModuleResolver.projectModuleFiles()
+        val changed = HashSet<String>()
+        for ((path, info) in graph) {
+            val f = info.first.takeIf { it.isNotBlank() } ?: continue
+            if (java.nio.file.Paths.get(f).toAbsolutePath().normalize() in files) changed += path
+        }
+        for (f in files) {
+            val uri = f.toUri().toString()
+            moduleUriToPath(uri)?.let { changed += it }
+        }
+        val importers = HashMap<String, MutableList<String>>()
+        for ((path, info) in graph) for (d in info.second) importers.getOrPut(d) { ArrayList() } += path
+        val up = HashSet(changed)
+        val walk = ArrayDeque(changed)
+        while (walk.isNotEmpty()) for (i in importers[walk.removeFirst()].orEmpty()) if (up.add(i)) walk.addLast(i)
+        return changed to up
+    }
+
+    /** Whether [state]'s last analysis read a module in [modules] (or nothing says what it read). */
+    private fun reads(state: DocumentState, modules: Set<String>, files: Set<java.nio.file.Path>): Boolean {
+        uriToPath(state.uri)?.toAbsolutePath()?.normalize()?.let { if (it in files) return true }
+        val imports = state.typeCheckResult?.resolvedImports ?: return true
+        return imports.any { it.modulePath in modules }
+    }
+
+    private fun runBatch() {
+        val docs: List<String>
+        val saved: Set<String>
+        val files: Set<java.nio.file.Path>
+        val gen: Long
+        synchronized(batchLock) {
+            docs = dirtyDocs.toList(); dirtyDocs.clear()
+            saved = HashSet(savedDocs); savedDocs.clear()
+            files = LinkedHashSet(changedOnDisk); changedOnDisk.clear()
+            gen = changeGeneration.get()
+            batchDue = Long.MAX_VALUE
+        }
+        if (docs.isEmpty() && files.isEmpty()) return
+        val (changedModules, upward) = if (files.isEmpty()) emptySet<String>() to emptySet() else upwardClosure(files)
+        fun invalidate() {
+            if (changedModules.isEmpty()) return
+            com.mezze.language.typechecker.ModuleResolver.invalidateModulePaths(changedModules)
+            com.mezze.language.typechecker.module.ModuleTypeChecker.invalidateModulePaths(changedModules)
+        }
+        invalidate()
+        // Saved documents first (their analysis is what the store keeps), then the rest of the union:
+        // every changed document, and every open one reading a module that changed on disk.
+        val order = LinkedHashSet<String>()
+        docs.filter { it in saved }.forEach { order += it }
+        val firstOthers = order.size
+        docs.forEach { order += it }
+        if (files.isNotEmpty()) for ((uri, state) in documents) if (uri !in order && reads(state, upward, files)) order += uri
+        val list = order.toList()
+        var published = false
+        for ((i, uri) in list.withIndex()) {
+            // Anything newer arrived: the rest joins the batch it starts (re-checked there with it).
+            if (i > 0 && changeGeneration.get() != gen) {
+                enqueue(docs = list.subList(i, list.size), saved = list.subList(i, list.size).filter { it in saved }, delayMs = SAVE_BATCH_MS)
+                break
+            }
+            // The saved modules' caches are dropped again once their documents are analyzed: an
+            // importer re-analyzed next resolves them as they are now, not as the analysis left them.
+            if (i == firstOthers && i > 0) invalidate()
+            val state = documents[uri] ?: continue
+            val content = state.content
+            val version = state.version
+            val fresh = withProgress("Mezze: type-checking") {
+                analyzeDocument(uri, content, version, persistToStore = uri in saved)
+            }
+            analysesRun.incrementAndGet()
+            // Stale already? Its text changed, or a module it reads changed on disk, while it was analyzed:
+            // the next batch analyzes it again, and this result is never shown.
+            val stale = synchronized(batchLock) {
+                uri in dirtyDocs || (changedOnDisk.isNotEmpty() && reads(fresh, upwardClosure(changedOnDisk).second, changedOnDisk))
+            } || documents[uri]?.version != version
+            if (stale) {
+                enqueue(docs = listOf(uri), delayMs = SAVE_BATCH_MS)
+                continue
+            }
+            documents[uri] = fresh
+            lastAnalyzedContent[uri] = content
+            publishDiagnostics(uri, fresh.diagnostics, version)
+            published = true
+        }
+        // The re-check produced fresh typed ASTs with up-to-date positions: the
+        // position-bearing features (CodeLens, inlay hints) are asked for again, or
+        // their anchors drift against the edited text.
+        if (published) refreshPositionFeatures()
+    }
 
     override fun didOpen(params: DidOpenTextDocumentParams) {
         val uri = params.textDocument.uri
@@ -376,13 +522,16 @@ class MezzeTextDocumentService(
         server.logInfo("Document opened: $uri")
 
         // didOpen's `content` is the on-disk file (the editor just loaded
-        // it), so persisting matches the "cache reflects files" rule.
-        val state = analyzeDocument(uri, content, version, persistToStore = true)
-        documents[uri] = state
-        lastAnalyzedContent[uri] = content
-
-        // Publish diagnostics
-        publishDiagnostics(uri, state.diagnostics)
+        // it), so persisting matches the "cache reflects files" rule. Analyzed
+        // before this returns — on the analysis thread, in order with any batch —
+        // so a request right after the open sees its state.
+        onAnalysisThread {
+            val state = analyzeDocument(uri, content, version, persistToStore = true)
+            analysesRun.incrementAndGet()
+            documents[uri] = state
+            lastAnalyzedContent[uri] = content
+            publishDiagnostics(uri, state.diagnostics, version)
+        }
     }
 
     override fun didChange(params: DidChangeTextDocumentParams) {
@@ -393,58 +542,25 @@ class MezzeTextDocumentService(
         val content = params.contentChanges.firstOrNull()?.text ?: return
 
         // Update the in-memory bytes immediately so hover/completion
-        // see current content. Analysis runs on the debounce timer.
+        // see current content. Analysis runs with the next batch.
         // We deliberately don't clear typeCheckResult — readers like
         // hover prefer it over lastSuccessfulResult, and a slightly
         // stale type is better UX than a sudden "no info" until the
-        // debounce fires.
+        // batch runs.
         val previous = documents[uri]
         if (previous != null) {
             documents[uri] = previous.copy(content = content, version = version)
         }
-
-        // Cancel any pending analysis for this URI — every keystroke
-        // bumps the debounce window. The latest task wins.
-        pendingAnalysis.remove(uri)?.cancel(false)
-
-        // Capture the slot reference so the running task can self-evict
-        // even if a later didChange overwrites the entry. Without this,
-        // completed ScheduledFutures pin their captured `content` String
-        // and the analyzeDocument closure forever — a real leak across
-        // long editing sessions.
-        lateinit var taskRef: ScheduledFuture<*>
-        taskRef = analysisScheduler.schedule({
-            try {
-                // Skip the (expensive) re-check if the text is byte-identical to
-                // what we last analyzed — a no-op edit shouldn't re-solve.
-                if (lastAnalyzedContent[uri] == content) return@schedule
-                val state = withProgress("Mezze: type-checking") {
-                    analyzeDocument(uri, content, version, persistToStore = false)
-                }
-                lastAnalyzedContent[uri] = content
-                documents[uri] = state
-                publishDiagnostics(uri, state.diagnostics)
-                // The re-check produced a fresh typed AST with up-to-date
-                // positions. Tell the editor to re-request the position-bearing
-                // features so their anchors don't drift against edited text —
-                // without this, CodeLens/inlay-hints kept showing stale
-                // positions (from the pre-edit AST) until an incidental
-                // re-request, which read as "references go out of sync".
-                refreshPositionFeatures()
-            } finally {
-                pendingAnalysis.remove(uri, taskRef)
-            }
-        }, DEBOUNCE_MS, TimeUnit.MILLISECONDS)
-        pendingAnalysis[uri] = taskRef
+        // A no-op edit (VS Code emits some for cursor ops) re-solves nothing.
+        if (lastAnalyzedContent[uri] == content) return
+        enqueue(docs = listOf(uri), delayMs = DEBOUNCE_MS)
     }
 
     override fun didClose(params: DidCloseTextDocumentParams) {
         val uri = params.textDocument.uri
         server.logInfo("Document closed: $uri")
 
-        // Cancel any in-flight analysis for this URI so its captured
-        // content + closure can be GC'd promptly.
-        pendingAnalysis.remove(uri)?.cancel(false)
+        synchronized(batchLock) { dirtyDocs.remove(uri); savedDocs.remove(uri) }
 
         // Remove document state
         documents.remove(uri)
@@ -464,62 +580,26 @@ class MezzeTextDocumentService(
         val uri = params.textDocument.uri
         server.logInfo("Document saved: $uri")
 
-        // Re-analyze on save if content provided. didSave's `content` is
-        // what just landed on disk — safe to persist into the store so
-        // `mez dev` and the next LSP cold-open share rows.
-        params.text?.let { content ->
-            val state = documents[uri]
-            if (state != null) {
-                val newState = analyzeDocument(uri, content, state.version, persistToStore = true)
-                documents[uri] = newState
-                lastAnalyzedContent[uri] = content
-                publishDiagnostics(uri, newState.diagnostics)
-                refreshPositionFeatures()
-
-                // Cross-file staleness: the saved module's exports may have
-                // changed, but ModuleTypeChecker.globalCache is keyed by module
-                // path and served on a path hit BEFORE re-checking — so open
-                // dependents (files that `use` this module) would keep showing
-                // diagnostics/hover computed against the OLD exports until a
-                // full restart. Invalidate this module's cache entry and
-                // re-analyze every open dependent so they pick up the change.
-                invalidateAndReanalyzeDependents(uri)
-            }
-        }
+        // didSave's `content` is what just landed on disk — safe to persist into
+        // the store so `mez dev` and the next LSP cold-open share rows. The saved
+        // module's exports may have changed: its importers among the open
+        // documents are re-analyzed with the batch (cross-file staleness).
+        val content = params.text
+        val state = documents[uri] ?: return
+        if (content != null && content != state.content) documents[uri] = state.copy(content = content)
+        enqueue(docs = listOf(uri), saved = listOf(uri), files = listOfNotNull(uriToPath(uri)?.toAbsolutePath()?.normalize()), delayMs = SAVE_BATCH_MS)
     }
 
     /**
-     * After a file is saved, drop its stale entry from the typechecker's global
-     * module cache and re-analyze every OTHER open document that imports it, so
-     * cross-file edits are reflected without a manual `mezze.restart`.
+     * Source files changed on disk — by the editor's save, or by another tool (an
+     * agent, `git checkout`) with the file not open here. Every open document that
+     * reads one, transitively, is re-analyzed with the next batch.
      */
-    private fun invalidateAndReanalyzeDependents(savedUri: String) {
-        try {
-            val savedPath = moduleUriToPath(savedUri) ?: return
-            // Drop the saved module's cached typed result so dependents that
-            // re-typecheck below resolve its exports freshly.
-            com.mezze.language.typechecker.module.ModuleTypeChecker
-                .invalidateModulePaths(listOf(savedPath))
-
-            // A dependent is any OTHER open doc whose resolved imports name the
-            // saved module. Re-analyze each; its diagnostics/hover then reflect
-            // the saved file's new exports.
-            val dependents = documents.entries.filter { (depUri, depState) ->
-                depUri != savedUri &&
-                    depState.typeCheckResult?.resolvedImports?.any { it.modulePath == savedPath } == true
-            }
-            for ((depUri, depState) in dependents) {
-                val fresh = analyzeDocument(depUri, depState.content, depState.version, persistToStore = false)
-                documents[depUri] = fresh
-                publishDiagnostics(depUri, fresh.diagnostics)
-            }
-            if (dependents.isNotEmpty()) {
-                server.logInfo("Re-analyzed ${dependents.size} open dependent(s) of $savedPath after save")
-                refreshPositionFeatures()
-            }
-        } catch (e: Exception) {
-            server.logError("Cross-file re-analysis after save failed: ${e.message}")
-        }
+    fun filesChangedOnDisk(uris: Collection<String>) {
+        val files = uris.filter { it.endsWith(".mz") }.mapNotNull { uriToPath(it)?.toAbsolutePath()?.normalize() }
+        if (files.isEmpty()) return
+        // An open, unsaved document is the editor's: its buffer, not the disk, is what it holds.
+        enqueue(files = files, delayMs = SAVE_BATCH_MS)
     }
 
     /**
@@ -1021,8 +1101,8 @@ class MezzeTextDocumentService(
     /**
      * Publish diagnostics to the client.
      */
-    private fun publishDiagnostics(uri: String, diagnostics: List<Diagnostic>) {
-        client.publishDiagnostics(PublishDiagnosticsParams(uri, diagnostics))
+    private fun publishDiagnostics(uri: String, diagnostics: List<Diagnostic>, version: Int? = null) {
+        client.publishDiagnostics(PublishDiagnosticsParams(uri, diagnostics, version))
     }
 
     /**
