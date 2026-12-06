@@ -222,6 +222,12 @@ object FinalPrograms {
             out
         }
 
+        /** Element [k]'s digest: kept, or worked out from its fresh encoding. */
+        fun digest(k: Int): ByteArray = digestAt(k)
+
+        /** Elements [from] until [to], joined: fresh encodings, or read from the store. */
+        fun elements(from: Int, to: Int): ByteArray = bytesOf(from, to)
+
         /** The list as the jar carries it, deflated chunk by chunk, the chunks the last build kept reused; null to deflate [bytes]. */
         fun jar(): JarChunks.Entry? = PhaseTiming.phase(null, "jar-chunks") { JarChunks.pack(order.size, { order[it] }, digestAt, bytesOf, kept) }
             ?.also { session.jarEntry = it }
