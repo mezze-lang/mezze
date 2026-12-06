@@ -173,7 +173,7 @@ internal object StampRecords {
 
     /** A stamped tree as kept ([com.mezze.language.ast.CompactBinary]); [StampRecord.FORMAT] covers it. */
     private fun encodeTree(tree: ParsedModule): ByteArray =
-        TypeSharing.write { CompactBinary.encode(ParsedModule.serializer(), tree) }
+        TypeSharing.write { CompactBinary.encode(ParsedModule.serializer(), tree, rawHashes = true) }
 
     private fun decodeTree(bytes: ByteArray): ParsedModule =
         TypeSharing.read { CompactBinary.decode(ParsedModule.serializer(), bytes) }

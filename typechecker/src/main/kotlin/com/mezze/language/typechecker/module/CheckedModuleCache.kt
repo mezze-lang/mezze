@@ -159,7 +159,8 @@ object CheckedModuleCache {
                 return@submit
             }
             val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size))) }
-            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed)) }
+            // A body is never re-pointed in place: its hashes are kept as bytes, half their text.
+            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed), rawHashes = true) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
             if (release) {
@@ -230,6 +231,8 @@ object CheckedModuleCache {
     /** The key a module of source [sourceHash] is kept under: what its warnings' rows are put under too. */
     fun keyFor(sourceHash: Hash?): String? = sourceHash?.let { "$KEY_FORMAT:${it.hex}" }
 
+    private val CODES = com.mezze.language.parsedast.diagnostics.WarningCode.entries.associateBy { it.name }
+
     /** [warnings] as rows; a location in [filePath] has no file of its own, and none at all is line 0. */
     fun rowsOf(warnings: List<TypeChecker.TypeCheckWarning>, filePath: String?): List<com.mezze.language.store.WarningRow> =
         warnings.map { w ->
@@ -241,7 +244,7 @@ object CheckedModuleCache {
     /** [rows] as the warnings they were made from ([rowsOf]). */
     fun warningsOf(rows: List<com.mezze.language.store.WarningRow>, filePath: String?): List<TypeChecker.TypeCheckWarning> =
         rows.map { r ->
-            val code = r.code?.let { c -> com.mezze.language.parsedast.diagnostics.WarningCode.entries.firstOrNull { it.name == c } }
+            val code = r.code?.let(CODES::get)
             val loc = if (r.startLine == 0) null
                 else com.mezze.language.parsedast.Loc(r.file ?: filePath.orEmpty(), r.startLine, r.startCol, r.endLine, r.endCol)
             TypeChecker.TypeCheckWarning(r.message, loc, code)
@@ -298,8 +301,8 @@ object CheckedModuleCache {
         null
     }
 
-    private fun <T> write(serializer: KSerializer<T>, value: T): ByteArray =
-        TypeSharing.write { CompactBinary.encode(serializer, value) }
+    private fun <T> write(serializer: KSerializer<T>, value: T, rawHashes: Boolean = false): ByteArray =
+        TypeSharing.write { CompactBinary.encode(serializer, value, rawHashes) }
 
     /** Where [module] is kept, and under what key; with [open] false, only whether it would be. */
     private fun entryFor(module: LoadedModule, open: Boolean = true): Pair<MezzeStore?, String>? {

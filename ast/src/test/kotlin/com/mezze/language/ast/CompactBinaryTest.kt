@@ -61,6 +61,28 @@ class CompactBinaryTest {
         assertEquals(h2, CompactBinary.decode(Holder.serializer(), CompactBinary.encode(Holder.serializer(), h2)))
     }
 
+    @Serializable
+    data class Hashed(val own: com.mezze.language.typedast.Hash, val refs: List<com.mezze.language.typedast.Hash>, val name: String)
+
+    @Test
+    fun `with raw hashes, each hash is its 32 bytes once, and reads back as itself`() {
+        val a = com.mezze.language.typedast.Hash("0123456789abcdef".repeat(4))
+        val b = com.mezze.language.typedast.Hash("fedcba9876543210".repeat(4))
+        val odd = com.mezze.language.typedast.Hash("ABC#12")    // not 64 lowercase hex digits: kept as its text
+        val v = listOf(Hashed(a, listOf(b, a, odd, b), "a"), Hashed(b, listOf(odd), "x"))
+        val ser = ListSerializer(Hashed.serializer())
+        val plain = CompactBinary.encode(ser, v)
+        val raw = CompactBinary.encode(ser, v, rawHashes = true)
+        val back = CompactBinary.decode(ser, raw)
+        assertEquals(v, back)
+        assertEquals(v, CompactBinary.decode(ser, plain), "a value written without them reads as before")
+        assertSame(back[0].own, back[0].refs[1], "a hash met again is the one read before")
+        val text = String(raw, Charsets.ISO_8859_1)
+        assertTrue(Regex(a.hex).findAll(text).none() && Regex(b.hex).findAll(text).none(), "the hashes are bytes")
+        assertTrue("ABC#12" in text, "one that is not 64 lowercase hex digits keeps its text")
+        assertTrue(raw.size + 2 * 32 - 8 <= plain.size, "${raw.size} vs ${plain.size}")
+    }
+
     @Test
     fun `every string is written once, and smaller than CBOR`() {
         val many = (1..200).map { Leaf("the same rather long name", it) }
