@@ -96,7 +96,7 @@ object CompactBinary {
             return TypeSharing.read {
                 val input = In(buf, off, TypeSharing.reading.get(), false)
                 input.rawHashes = rawHashes
-                val value = Reader(input).decodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer())
+                val value = Reader(input).decodeSerializableValue(TYPED_EXPR)
                 check(input.at == off + len) { "a deferred compact binary value with ${off + len - input.at} bytes left over" }
                 value
             }
@@ -345,6 +345,9 @@ object CompactBinary {
     }
 
     private val HASH: KSerializer<Hash> = Hash.serializer()
+
+    /** Made once: a sealed interface's `serializer()` builds a new serializer at every call. */
+    private val TYPED_EXPR: KSerializer<com.mezze.language.typedast.TypedExpr> = com.mezze.language.typedast.TypedExpr.serializer()
     private val HEX = "0123456789abcdef".toCharArray()
 
     /** [value] written alone, as [decodeDeferred] reads it: no magic, its own string and type scopes. */
@@ -358,7 +361,7 @@ object CompactBinary {
             out.types = TypeSharing.writing.get()
             out.positions = false
             out.rawHashes = rawHashes
-            Writer(out).encodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer(), value)
+            Writer(out).encodeSerializableValue(TYPED_EXPR, value)
             return out.bytes()
         } finally {
             TypeSharing.writing.set(outerTypes); TypeSharing.lastFile.set(outerFile)
@@ -367,11 +370,16 @@ object CompactBinary {
 
     private class Case(val base: SealedClassSerializer<*>, val serializer: SerializationStrategy<*>, val name: String)
 
-    /** Each concrete class's serializer, by the sealed hierarchy it is written through (a class may be a case of several). */
-    private val cases = java.util.concurrent.ConcurrentHashMap<SealedClassSerializer<*>, java.util.concurrent.ConcurrentHashMap<Class<*>, Case>>()
+    /**
+     * Each concrete class's serializer, by the sealed hierarchy it is written through (a class may be a case of several).
+     * Keyed by the hierarchy's class, not the serializer object: `serializer()` of a sealed interface is a new object
+     * at every call, and keying by it kept one table per call for the life of the process.
+     */
+    private val cases = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.concurrent.ConcurrentHashMap<Class<*>, Case>>()
 
     private fun caseOf(base: SealedClassSerializer<*>, value: Any): Case {
-        val byClass = cases[base] ?: cases.computeIfAbsent(base) { java.util.concurrent.ConcurrentHashMap() }
+        val key = base.baseClass.java
+        val byClass = cases[key] ?: cases.computeIfAbsent(key) { java.util.concurrent.ConcurrentHashMap() }
         byClass[value.javaClass]?.let { return it }
         @Suppress("UNCHECKED_CAST")
         val actual = (base as SealedClassSerializer<Any>).findPolymorphicSerializer(NoEncoder, value)

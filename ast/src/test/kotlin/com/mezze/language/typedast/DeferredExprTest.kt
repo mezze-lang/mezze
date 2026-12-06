@@ -72,6 +72,19 @@ class DeferredExprTest {
         assertEquals(m, cbor.decodeFromByteArray(TypedModule.serializer(), cbor.encodeToByteArray(TypedModule.serializer(), viaCompact)))
     }
 
+    @Test
+    fun `writing many modules keeps one table of sealed cases, not one per value written`() {
+        // The table of each sealed hierarchy's cases was keyed by the serializer object, and a sealed
+        // interface's `serializer()` is a new object at every call: one table, with its serializer, was
+        // kept for the life of the process for every deferred value written — most of what a cold check's
+        // heap grew by.
+        val cases = CompactBinary::class.java.getDeclaredField("cases").apply { isAccessible = true }.get(CompactBinary) as Map<*, *>
+        repeat(3) { write(module()) }
+        val settled = cases.size
+        repeat(200) { write(module()) }
+        assertEquals(settled, cases.size)
+    }
+
     private fun rawModule() = module().let { m ->
         m.copy(decls = m.decls + let("g", 'c', TypedVar("f", BindingRef.ByHash(Hash("a".repeat(64))), arrow, loc)))
     }

@@ -1227,33 +1227,9 @@ class ModuleResolver(
     
     // Only skip modules where ALL functionality is built-in and there's no stdlib wrapper.
     // Collection modules with stdlib wrappers (map.mz, set.mz) are NOT skipped.
-    private val coreTypeModules = setOf(
-        "std::core::primitives",
-        "std::core::abilities",
-        "std::core::operators",
-        "std::core::option",
-        "std::core::result",
-        "std::types::int",
-        "std::types::float",
-        "std::types::string",
-        "std::types::boolean",
-        "std::types::nat",
-        "std::types::frac"
-    )
     
+
         private fun checkForDeprecatedCoreModule(modulePath: String) {
-        val deprecatedModules = mapOf(
-            "std/core/abilities" to "Abilities are now built-in. Remove this import - Eq, Ord, Inspect, etc. are always available.",
-            "std/core/operators" to "Operators are now built-in. Remove this import - +, -, *, /, ==, <, etc. work automatically.",
-            "std/core/primitives" to "Primitive types are now built-in. Remove this import - Int, Float, String, Boolean are always available.",
-            "std/core/option" to "Option type is now built-in. For utility functions, use: import std/core/option",
-            "std/core/result" to "Result type is now built-in. For utility functions, use: import std/core/result",
-            "std/types/int" to "Int type is now built-in. For utility functions, use: import std/types/int",
-            "std/types/float" to "Float type is now built-in. For utility functions, use: import std/types/float",
-            "std/types/string" to "String type is now built-in. For utility functions, use: import std/types/string",
-            "std/types/boolean" to "Boolean type is now built-in. For utility functions, use: import std/types/boolean",
-            "std/types/nat" to "Nat type is now built-in. For utility functions, use: import std/types/nat"
-        )
         
         deprecatedModules[modulePath]?.let { suggestion ->
             // Reviewed in #380 and intentionally retained: `mezze.migration.strict`
@@ -2802,3 +2778,32 @@ class ModuleResolver(
     }
 
 }
+
+/** Made once: it was a new map at every module resolved, in a resolver made for each module. */
+private val deprecatedModules: Map<String, String> = mapOf(
+            "std/core/abilities" to "Abilities are now built-in. Remove this import - Eq, Ord, Inspect, etc. are always available.",
+            "std/core/operators" to "Operators are now built-in. Remove this import - +, -, *, /, ==, <, etc. work automatically.",
+            "std/core/primitives" to "Primitive types are now built-in. Remove this import - Int, Float, String, Boolean are always available.",
+            "std/core/option" to "Option type is now built-in. For utility functions, use: import std/core/option",
+            "std/core/result" to "Result type is now built-in. For utility functions, use: import std/core/result",
+            "std/types/int" to "Int type is now built-in. For utility functions, use: import std/types/int",
+            "std/types/float" to "Float type is now built-in. For utility functions, use: import std/types/float",
+            "std/types/string" to "String type is now built-in. For utility functions, use: import std/types/string",
+            "std/types/boolean" to "Boolean type is now built-in. For utility functions, use: import std/types/boolean",
+            "std/types/nat" to "Nat type is now built-in. For utility functions, use: import std/types/nat"
+        )
+
+/** Made once, not in each resolver (one is made for each module checked). */
+private val coreTypeModules = setOf(
+        "std::core::primitives",
+        "std::core::abilities",
+        "std::core::operators",
+        "std::core::option",
+        "std::core::result",
+        "std::types::int",
+        "std::types::float",
+        "std::types::string",
+        "std::types::boolean",
+        "std::types::nat",
+        "std::types::frac"
+    )

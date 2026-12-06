@@ -527,6 +527,11 @@ internal object Interfaces {
      * effects and constraints; its build-time and performer summaries; and its
      * type, ability and effect declarations as importers' registries read them.
      */
+    // Made once: a sealed interface's `serializer()` builds a new serializer at every call.
+    private val ANNOTATION = ParsedTypeAnnotation.serializer()
+    private val METADATA = com.mezze.language.parsedast.ParsedMetadata.serializer()
+    private val DECL = ParsedDecl.serializer()
+
     fun of(result: TypedModuleResult, tree: ParsedModule, n: Normalizer, inherent: InherentImplOps? = null): ModuleIface {
         val lines = ArrayList<String>()
         // A type's text depends on the type alone: the same object, met again (an export's type is
@@ -547,8 +552,8 @@ internal object Interfaces {
                     lines += "let $name ${d.visibility}"
                     lets[name] = Canon.sha256(listOf(
                         name, d.visibility.name,
-                        d.typeAnnotation?.let { Canon.of(ParsedTypeAnnotation.serializer(), it, n) } ?: "-",
-                        d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-",
+                        d.typeAnnotation?.let { Canon.of(ANNOTATION, it, n) } ?: "-",
+                        d.metadata?.let { Canon.of(METADATA, it, n) } ?: "-",
                         result.exports[name]?.let { "${it.type} ${it.originalName} ${it.visibility} ${n.norm(it.contentHash.hex)} ${type(it.mezzeType)}" +
                             // A value whose type keeps a constraint: what each importer's use asks is part of what it sees.
                             it.valueConstraints.joinToString("") { c -> " with ${n.norm(c.abilityHash.hex)} ${c.typeArgs.joinToString(" ") { a -> type(a) }}" } } ?: "-",
@@ -560,7 +565,7 @@ internal object Interfaces {
             is ParsedAbilityDecl -> lines += "ability ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedEffectDecl -> lines += "effect ${d.name} ${d.visibility} ${d.contentHash?.hex} ${meta(d, n)}"
             is ParsedPerformerDecl, is ParsedImplAbilityDecl, is ParsedUseDecl, is ParsedPubUseDecl ->
-                lines += Canon.of(ParsedDecl.serializer(), d, n)
+                lines += Canon.of(DECL, d, n)
             is ParsedTopLevelExpr -> lines += "expr"
         }
         for ((key, e) in result.exports.entries.sortedBy { it.key }) {
@@ -590,12 +595,12 @@ internal object Interfaces {
             lines += "added " + s.added.entries.map { n.norm(it.key.hex) + "=" + it.value.sorted() }.sorted()
             lines += "by-name " + s.byName.entries.map { it.key + "=" + it.value.sorted() }.sorted()
         } ?: run { lines += "performer-effects-none" }
-        for (h in result.declarationHeaders) lines += "header " + Canon.of(ParsedDecl.serializer(), h, n)
+        for (h in result.declarationHeaders) lines += "header " + Canon.of(DECL, h, n)
         return ModuleIface(Canon.sha256(lines), lets)
     }
 
     private fun meta(d: ParsedDecl, n: Normalizer): String =
-        d.metadata?.let { Canon.of(com.mezze.language.parsedast.ParsedMetadata.serializer(), it, n) } ?: "-"
+        d.metadata?.let { Canon.of(METADATA, it, n) } ?: "-"
 
     private fun isHex(b: Byte): Boolean = b in '0'.code.toByte()..'9'.code.toByte() || b in 'a'.code.toByte()..'f'.code.toByte()
 
