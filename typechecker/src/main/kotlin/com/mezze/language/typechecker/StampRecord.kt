@@ -117,18 +117,18 @@ internal class StampRecord private constructor(
             d.writeInt(groupSources.size)
             for ((m, h) in groupSources) { d.writeUTF(m); d.writeUTF(h) }
             d.writeInt(against.size)
-            for ((m, t) in against) { d.writeUTF(m); d.writeBoolean(t != null); if (t != null) d.writeUTF(t) }
+            for ((m, t) in against) { d.writeUTF(m); d.writeBoolean(t != null); if (t != null) writeHex(d, t) }
             d.writeInt(dependencies.size)
             for (m in dependencies) d.writeUTF(m)
-            d.writeUTF(identity.hex)
-            d.writeUTF(token)
-            d.writeUTF(treeKey)
+            writeHex(d, identity.hex)
+            writeHex(d, token)
+            writeHex(d, treeKey)
             d.writeInt(implNames.size)
-            for ((h, name) in implNames) { d.writeUTF(h.hex); d.writeBoolean(name != null); if (name != null) d.writeUTF(name) }
+            for ((h, name) in implNames) { writeHex(d, h.hex); d.writeBoolean(name != null); if (name != null) d.writeUTF(name) }
             // Its declarations, then the tail: each read only when asked for.
             val declBytes = ByteArrayOutputStream().also { o -> DataOutputStream(o).use { dd ->
                 dd.writeInt(decls.size)
-                for ((sym, id) in decls) { dd.writeUTF(sym); dd.writeUTF(id.hex) }
+                for ((sym, id) in decls) { dd.writeUTF(sym); writeHex(dd, id.hex) }
             } }.toByteArray()
             d.writeInt(declBytes.size); d.write(declBytes)
             writeSurface(d, surface)
@@ -144,7 +144,7 @@ internal class StampRecord private constructor(
 
     companion object {
         /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
-        const val FORMAT = 7
+        const val FORMAT = 8
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -163,20 +163,20 @@ internal class StampRecord private constructor(
                 val sourceHash = d.readUTF()
                 val group = LinkedHashMap<String, String>().also { m -> repeat(d.readInt()) { m[d.readUTF()] = d.readUTF() } }
                 val against = LinkedHashMap<String, String?>().also { m ->
-                    repeat(d.readInt()) { val k = d.readUTF(); m[k] = if (d.readBoolean()) d.readUTF() else null }
+                    repeat(d.readInt()) { val k = d.readUTF(); m[k] = if (d.readBoolean()) readHex(d) else null }
                 }
                 val dependencies = List(d.readInt()) { d.readUTF() }
-                val identity = Hash(d.readUTF())
-                val stored = d.readUTF() to d.readUTF()
+                val identity = Hash(readHex(d))
+                val stored = readHex(d) to readHex(d)
                 val implNames = LinkedHashMap<Hash, String?>().also { m ->
-                    repeat(d.readInt()) { val h = Hash(d.readUTF()); m[h] = if (d.readBoolean()) d.readUTF() else null }
+                    repeat(d.readInt()) { val h = Hash(readHex(d)); m[h] = if (d.readBoolean()) d.readUTF() else null }
                 }
                 val declsLength = d.readInt()
                 val declsAt = bytes.size - input.available()
                 val at = declsAt + declsLength
                 val declsOf = lazy {
                     DataInputStream(ByteArrayInputStream(bytes, declsAt, declsLength)).use { t ->
-                        LinkedHashMap<String, Hash>().also { m -> repeat(t.readInt()) { m[t.readUTF()] = Hash(t.readUTF()) } }
+                        LinkedHashMap<String, Hash>().also { m -> repeat(t.readInt()) { m[t.readUTF()] = Hash(readHex(t)) } }
                     }
                 }
                 val tail = lazy {
@@ -198,7 +198,7 @@ internal class StampRecord private constructor(
                         for ((sym, id) in declsOf.value) if (com.mezze.language.typechecker.module.DeclSymbols.unstable(sym)) out[id.hex] = "$path|$sym"
                     } else DataInputStream(ByteArrayInputStream(bytes, declsAt, declsLength)).use { t ->
                         repeat(t.readInt()) {
-                            val sym = t.readUTF(); val hex = t.readUTF()
+                            val sym = t.readUTF(); val hex = readHex(t)
                             if (com.mezze.language.typechecker.module.DeclSymbols.unstable(sym)) out[hex] = "$path|$sym"
                         }
                     }
@@ -208,6 +208,8 @@ internal class StampRecord private constructor(
                 StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, tail, hasLookupsAfterSurface(bytes, at), declsOf,
                     unstable.takeIf { path != null }, stored, implNames)
             }
+        } catch (e: java.io.EOFException) {
+            null    // a record cut short: none, and the module is stamped
         } catch (e: Exception) {
             // One this compiler wrote, in this format: a record it cannot read is a fault. The module is stamped instead.
             InternalFailure.report("decoding the stamp record of ${path ?: "a module"}", e)
@@ -219,8 +221,9 @@ internal class StampRecord private constructor(
             var p = at
             fun int(): Int { val v = ((bytes[p].toInt() and 0xff) shl 24) or ((bytes[p + 1].toInt() and 0xff) shl 16) or ((bytes[p + 2].toInt() and 0xff) shl 8) or (bytes[p + 3].toInt() and 0xff); p += 4; return v }
             fun utf() { val n = ((bytes[p].toInt() and 0xff) shl 8) or (bytes[p + 1].toInt() and 0xff); p += 2 + n }
-            repeat(2) { repeat(int()) { utf(); utf(); utf() } }
-            repeat(int()) { utf(); repeat(int()) { utf() } }
+            fun hex() { val tag = bytes[p].toInt() and 0xff; p += 1; if (tag == HEX_TEXT) utf() else repeat(tag) { p += 1 + (bytes[p].toInt() and 0xff) } }
+            repeat(2) { repeat(int()) { utf(); utf(); hex() } }
+            repeat(int()) { utf(); repeat(int()) { hex() } }
             return bytes[p].toInt() != 0
         }
 
@@ -237,12 +240,12 @@ internal class StampRecord private constructor(
         // bring is taken from whichever comes first, so the order is part of it.
         private fun writeNames(d: DataOutputStream, m: Map<Pair<RefKind, String>, Referent>) {
             d.writeInt(m.size)
-            for ((k, r) in m) { d.writeUTF(k.first.name); d.writeUTF(k.second); d.writeUTF(known(r).hex) }
+            for ((k, r) in m) { d.writeUTF(k.first.name); d.writeUTF(k.second); writeHex(d, known(r).hex) }
         }
 
         private fun readNames(d: DataInputStream): Map<Pair<RefKind, String>, Referent> =
             LinkedHashMap<Pair<RefKind, String>, Referent>().also { m ->
-                repeat(d.readInt()) { m[RefKind.valueOf(d.readUTF()) to d.readUTF()] = Referent.Known(Hash(d.readUTF())) }
+                repeat(d.readInt()) { m[RefKind.valueOf(d.readUTF()) to d.readUTF()] = Referent.Known(Hash(readHex(d))) }
             }
 
         private fun writeSurface(d: DataOutputStream, s: ModuleIdentity.Surface) {
@@ -252,7 +255,7 @@ internal class StampRecord private constructor(
             for ((member, rs) in s.provides) {
                 d.writeUTF(member)
                 d.writeInt(rs.size)
-                for (r in rs) d.writeUTF(known(r).hex)
+                for (r in rs) writeHex(d, known(r).hex)
             }
         }
 
@@ -262,7 +265,7 @@ internal class StampRecord private constructor(
             val provides = LinkedHashMap<String, Set<Referent>>()
             repeat(d.readInt()) {
                 val member = d.readUTF()
-                provides[member] = LinkedHashSet<Referent>().also { set -> repeat(d.readInt()) { set.add(Referent.Known(Hash(d.readUTF()))) } }
+                provides[member] = LinkedHashSet<Referent>().also { set -> repeat(d.readInt()) { set.add(Referent.Known(Hash(readHex(d)))) } }
             }
             return ModuleIdentity.Surface(names, brought, provides)
         }
@@ -275,13 +278,13 @@ internal class StampRecord private constructor(
                 r.qualifier?.let { q -> d.writeInt(q.size); q.forEach { d.writeUTF(it) } }
                 d.writeUTF(r.name)
                 d.writeBoolean(r.answer != null)
-                r.answer?.let { d.writeUTF(it.hex) }
+                r.answer?.let { writeHex(d, it.hex) }
             }
             d.writeInt(l.provides.size)
             for (p in l.provides) {
                 d.writeUTF(p.name)
                 d.writeInt(p.answers.size)
-                p.answers.forEach { d.writeUTF(it.hex) }
+                p.answers.forEach { writeHex(d, it.hex) }
             }
         }
 
@@ -290,10 +293,60 @@ internal class StampRecord private constructor(
                 val kind = RefKind.valueOf(d.readUTF())
                 val qualifier = if (d.readBoolean()) List(d.readInt()) { d.readUTF() } else null
                 val name = d.readUTF()
-                Lookup(kind, qualifier, name, if (d.readBoolean()) Hash(d.readUTF()) else null)
+                Lookup(kind, qualifier, name, if (d.readBoolean()) Hash(readHex(d)) else null)
             }
-            val provides = List(d.readInt()) { Provided(d.readUTF(), List(d.readInt()) { Hash(d.readUTF()) }) }
+            val provides = List(d.readInt()) { Provided(d.readUTF(), List(d.readInt()) { Hash(readHex(d)) }) }
             return Lookups(resolves, provides)
+        }
+
+        /** [writeHex]'s tag for text that is not lowercase hex in `:`-separated parts: written as text. */
+        private const val HEX_TEXT = 0xff
+
+        private val HEX = java.util.HexFormat.of()
+
+        private fun isHexPart(s: String, from: Int, to: Int): Boolean {
+            if ((to - from) % 2 != 0 || to - from > 2 * 254) return false
+            for (i in from until to) { val c = s[i]; if (c !in '0'..'9' && c !in 'a'..'f') return false }
+            return true
+        }
+
+        /**
+         * A hash, or a token of hashes (`identity:surface`), as raw bytes: its `:`-separated parts, each its
+         * length and bytes, after their count — half the size of the text, which was most of a record. Any
+         * other text is kept as text, after [HEX_TEXT].
+         */
+        private fun writeHex(d: DataOutputStream, s: String) {
+            var parts = 1
+            for (c in s) if (c == ':') parts++
+            var from = 0
+            var ok = parts < HEX_TEXT
+            while (ok) {
+                val to = s.indexOf(':', from).let { if (it < 0) s.length else it }
+                ok = isHexPart(s, from, to)
+                if (to == s.length) break
+                from = to + 1
+            }
+            if (!ok) { d.writeByte(HEX_TEXT); d.writeUTF(s); return }
+            d.writeByte(parts)
+            from = 0
+            repeat(parts) {
+                val to = s.indexOf(':', from).let { if (it < 0) s.length else it }
+                d.writeByte((to - from) / 2)
+                if (to > from) d.write(HEX.parseHex(s, from, to))
+                from = to + 1
+            }
+        }
+
+        private fun readHex(d: DataInputStream): String {
+            val tag = d.readUnsignedByte()
+            if (tag == HEX_TEXT) return d.readUTF()
+            val out = StringBuilder()
+            repeat(tag) { i ->
+                if (i > 0) out.append(':')
+                val n = d.readUnsignedByte()
+                if (n > 0) out.append(HEX.formatHex(ByteArray(n).also { d.readFully(it) }))
+            }
+            return out.toString()
         }
 
         fun sha256(bytes: ByteArray): String =

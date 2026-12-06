@@ -420,7 +420,15 @@ class TypedModuleResult(
     internal val importedWhole = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, ModuleImportContext>()
 
     val typedModule: TypedModule? get() = held.body.value.first
-    val parsedModule: ParsedModule? get() = held.body.value.second
+    /**
+     * Its parsed module: as checked, or — for a body read back from the store, which keeps the typed module
+     * alone — the resolver's tree of it, which is kept with its stamp record.
+     */
+    val parsedModule: ParsedModule? get() = held.body.value.second ?: storedTree.value
+
+    private val storedTree: Lazy<ParsedModule?> = lazy {
+        com.mezze.language.typechecker.ModuleResolver.getFromCache(com.mezze.language.typechecker.World.DEFAULT, modulePath)?.parsedModule
+    }
 
     /**
      * [typedModule] as importing reads it — its ability declarations and impls, effects,

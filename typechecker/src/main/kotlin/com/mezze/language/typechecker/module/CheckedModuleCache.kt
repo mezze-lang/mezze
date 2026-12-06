@@ -35,8 +35,12 @@ import kotlinx.serialization.Serializable
  */
 @OptIn(ExperimentalSerializationApi::class)
 object CheckedModuleCache {
+    /**
+     * The typed module alone. Its parsed tree is the resolver's, kept with its stamp record: read from there
+     * if something asks ([TypedModuleResult.parsedModule]), never kept twice.
+     */
     @Serializable
-    private class Body(val typed: TypedModule, val parsed: ParsedModule?)
+    private class Body(val typed: TypedModule)
 
     /**
      * What is kept beside the interface's encoding: the module's [ModuleIface] and trace, and what
@@ -111,7 +115,7 @@ object CheckedModuleCache {
             val body = PhaseTiming.phase(module.modulePath, "cache-body") {
                 store.getCheckedBody(module.modulePath, key)?.let { read(it, Body.serializer()) }
             } ?: error("the checked body of ${module.modulePath} is missing or unreadable; delete .mez/store")
-            body.typed to body.parsed
+            body.typed to null
         }
     }
 
@@ -148,7 +152,7 @@ object CheckedModuleCache {
             // by nothing but its identity, which is what checking it again costs.
             val cutoff = PhaseTiming.phase(module.modulePath, "save-cutoff") { result.cutoff?.value } ?: return@submit
             val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, result.warnings))) }
-            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed, result.parsedModule)) }
+            val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed)) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read
             // back, if asked, from its encoding while that waits to be put, and from the store once it is.
             val path = module.modulePath
@@ -181,7 +185,7 @@ object CheckedModuleCache {
         bodiesReloaded.incrementAndGet()
         val body = PhaseTiming.phase(path, "cache-body") { bytes()?.let { read(it, Body.serializer()) } }
             ?: error("the checked body of $path is missing or unreadable; delete .mez/store")
-        return body.typed to body.parsed
+        return body.typed to null
     }
 
     /**
@@ -240,5 +244,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v6"
+    private const val KEY_FORMAT = "v7"
 }
