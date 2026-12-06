@@ -24,7 +24,14 @@ sealed interface ParsedTypeAnnotation {
 @Serializable
 data class ParsedNamedType(
     val name: String,
-    override val loc: Loc
+    override val loc: Loc,
+    /**
+     * The declaration this name meant where it was WRITTEN, when something stamped it
+     * (a declaration's own module, or a compiler-written annotation naming a type it
+     * holds by identity). Converted by this, never by the name, so an annotation means
+     * the same type in whichever module it is read. Null for a name nobody stamped.
+     */
+    val resolved: com.mezze.language.typedast.Hash? = null,
 ) : ParsedTypeAnnotation
 
 /**
@@ -54,7 +61,9 @@ data class ParsedQualifiedType(
 data class ParsedTypeApp(
     val constructor: String,
     val args: List<ParsedTypeAnnotation>,
-    override val loc: Loc
+    override val loc: Loc,
+    /** What [constructor] meant where it was written: see [ParsedNamedType.resolved]. */
+    val resolved: com.mezze.language.typedast.Hash? = null,
 ) : ParsedTypeAnnotation
 
 /**

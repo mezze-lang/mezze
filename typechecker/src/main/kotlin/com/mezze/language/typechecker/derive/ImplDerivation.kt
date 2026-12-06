@@ -207,18 +207,26 @@ class ImplDerivation(
             // while a newtype/variant decl matches only by hash/name (nominal), so a
             // bare record still never satisfies a nominal target.
             val matchDecls = run {
+                // A target the impl's module resolved is THAT declaration, whatever its name means here:
+                // this module may declare a type of the same name.
+                val own = annotations.withIndex().mapNotNull { (i, a) ->
+                    val name = (a as? ParsedNamedType)?.name ?: (a as? com.mezze.language.parsedast.ParsedTypeApp)?.constructor ?: return@mapNotNull null
+                    val h = implInfo.targetTypeHashes.getOrNull(i - (annotations.size - implInfo.targetTypeHashes.size)) ?: return@mapNotNull null
+                    registry.lookupType(name, h)?.let { name to it }
+                }.toMap()
                 val unresolved = annotations
                     .filterIsInstance<ParsedNamedType>()
                     .map { it.name }
-                    .filter { it !in registry.typeDeclarations }
+                    .filter { it !in registry.typeDeclarations && it !in own }
                     .distinct()
-                if (unresolved.isEmpty()) {
+                if (unresolved.isEmpty() && own.isEmpty()) {
                     registry.typeDeclarations
                 } else {
                     val augmented = registry.typeDeclarations.toMutableMap()
                     for (name in unresolved) {
                         ModuleResolver.lookupTypeDeclaration(name)?.let { augmented[name] = it }
                     }
+                    augmented.putAll(own)
                     augmented
                 }
             }

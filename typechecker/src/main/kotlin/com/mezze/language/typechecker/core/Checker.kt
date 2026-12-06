@@ -1794,6 +1794,20 @@ class Checker(internal val input: CoreInput) {
                 return variable(name, null, e.loc, t.type)
             }
         }
+        // `m::Tag` names a constructor, and a constructor belongs to no module: it is the tag, exactly as
+        // `m::Tag { … }` is (the parser writes that one as the tag). `m::Type` is a type, and a type is not a value.
+        // Both used to be bound to a fresh variable — anything at all — and the program died at run time.
+        if (q != null) imported(name, q)?.contentHash?.let { h -> registry.lookupType(name, h) }?.let { decl ->
+            val def = decl.definition
+            if (def is ParsedVariantDef && def.constructors.any { it.name == name }) return variant(ParsedVariantConstruct(name, null, e.loc), env)
+            refuse(
+                "'${q.segments.joinToString("::")}::$name' is a type, not a value.",
+                com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+                if (def is ParsedNewtypeDef) "build a value of it with its constructor: `${def.constructor}.(…)`"
+                else "build a value of the type, or name a function or constant from that module",
+                e.loc,
+            )
+        }
         // A module is named by its last segment, however much of its path is written.
         val key = if (q == null) BindingKey.unqualified(name) else BindingKey(q.segments.lastOrNull(), name)
         val found = context.lookup(key) as? TypingContext.LookupResult.Found
@@ -2489,7 +2503,8 @@ class Checker(internal val input: CoreInput) {
                 if (picked != null) return inherentCall(e, ma, recv, picked, env)
                 if (able.isEmpty()) {
                     // A record has no methods: what is called is a field, and one it does not have is the program's fault.
-                    if (known is RecordType && known.rowVar == null) throw TypeError("record-fields", "no field '$m' in the receiver").worded { Faults.fieldNotFound(ma, known.fields.keys, false) }
+                    // A record a type declaration names is that type, and what is missing is its method, as for any other declared type.
+                    if (known is RecordType && known.rowVar == null && known.identity.displayNameOrNull() == null) throw TypeError("record-fields", "no field '$m' in the receiver").worded { Faults.fieldNotFound(ma, known.fields.keys, false) }
                     // A variable the program wrote stands for any type its caller chooses: no method is for every type.
                     if (known is VarType) throw TypeError("no-method", "a method called on a value of a written type variable").worded {
                         com.mezze.language.typechecker.TypeCheckError(
@@ -2500,8 +2515,16 @@ class Checker(internal val input: CoreInput) {
                         )
                     }
                     throw TypeError("no-method", "no impl of '$m' for the receiver's type").worded {
-                        Faults.noInherentMethod(m, com.mezze.language.typechecker.util.receiverTypeName(known) ?: com.mezze.language.ast.prettyPrintType(known),
-                            inherent.map { it.targetTypeName }, e.loc)
+                        val recv = com.mezze.language.typechecker.util.receiverTypeName(known) ?: com.mezze.language.ast.prettyPrintType(known)
+                        // A type the method exists for that is called what the receiver is called is another declaration: each is named with its module.
+                        val bare = recv.substringAfterLast("::")
+                        val q = com.mezze.language.ast.TypeNameQualifier.current.get()
+                        fun shown(name: String, h: com.mezze.language.typedast.Hash?): String =
+                            if (q == null || h == null || name.substringAfterLast("::") != bare) name
+                            else q(h)?.let { "$it::$bare" } ?: name
+                        val clash = inherent.any { it.targetTypeName.substringAfterLast("::") == bare }
+                        Faults.noInherentMethod(m, if (clash) shown(recv, com.mezze.language.typechecker.util.declaredHashOf(known)) else recv,
+                            inherent.map { shown(it.targetTypeName, it.targetTypeHash) }, e.loc)
                     }
                 }
             } else if (able.isEmpty()) {
@@ -3208,7 +3231,7 @@ class Checker(internal val input: CoreInput) {
             val def = decl.definition as? ParsedVariantDef ?: return@run null
             if (decl.typeParams.isEmpty()) return@run null
             val vars = HashMap<String, TypeVar>()
-            val written = TypeAnnotationConverter.convertWith(ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc), config, vars)
+            val written = TypeAnnotationConverter.convertWith(ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc, decl.identity), config, vars)
             val own = vars.values.toHashSet()
             // Every variable in it is one a use replaces: nothing of this conversion is left in a use's type.
             val probe = com.mezze.language.typechecker.types.substituteTypeVars(written, own.associateWith { IntType as MezzeType })
@@ -3281,7 +3304,7 @@ class Checker(internal val input: CoreInput) {
         )
         // Nothing in a declaration with no parameters differs from one use to the next: it is converted and opened once, not once per constructor met.
         val known = if (decl.typeParams.isNotEmpty()) null else plain[decl] ?: run {
-            val written = TypeAnnotationConverter.convertWith(ParsedNamedType(decl.name, decl.loc), config, HashMap())
+            val written = TypeAnnotationConverter.convertWith(ParsedNamedType(decl.name, decl.loc, decl.identity), config, HashMap())
             // A declaration that writes a row is opened per use: its rows are each use's own.
             if (!written.isGround || s.declared(written) !== written) return@run null
             val app = TypeApplication(decl.name, emptyList(), com.mezze.language.ast.TypeIdentity.declared(decl.name, decl.identity))
@@ -3313,8 +3336,8 @@ class Checker(internal val input: CoreInput) {
                 s.declared(folded(TypeAnnotationConverter.convertWith(data, config, HashMap(template.vars)), use.identity, decl.name)), use.fresh)
             return Triple(use.type, payload, true)
         }
-        val named: ParsedTypeAnnotation = if (decl.typeParams.isEmpty()) ParsedNamedType(decl.name, decl.loc)
-            else ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc)
+        val named: ParsedTypeAnnotation = if (decl.typeParams.isEmpty()) ParsedNamedType(decl.name, decl.loc, decl.identity)
+            else ParsedTypeApp(decl.name, decl.typeParams.map { ParsedNamedType(it, decl.loc) }, decl.loc, decl.identity)
         val vars = HashMap<String, TypeVar>()
         val written = TypeAnnotationConverter.convertWith(named, config, vars)
         val fresh = HashMap<TypeVar, MezzeType>()

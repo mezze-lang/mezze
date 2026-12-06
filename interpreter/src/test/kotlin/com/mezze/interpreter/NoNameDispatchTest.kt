@@ -164,9 +164,10 @@ class NoNameDispatchTest {
             val spelled = if (uses.contains("{Widget}")) "Widget" else "c::Widget"
             write("cc$i", uses + "\npub let rc = {} -> do\n  let w: $spelled = { n = 1, k = 2 }\n  w.render {}")
             val ex = assertThrows<TypeCheckError>("$uses / $spelled") { check("use cc$i::{rc}\nrc {}") }
-            // Spelled bare it is refused as a field read, qualified as a missing inherent method: either way not a's.
-            assertTrue(ex.message.contains("'render'"), "$uses: ${ex.message}")
-            assertTrue(ex.code == ErrorCode.T0205_FIELD_NOT_FOUND || ex.message.contains("No inherent method 'render' for type 'c::Widget'"), "$uses: ${ex.message}")
+            // However it is spelled, what is missing is c's `Widget`'s method `render` (T0206), never a's applied to it.
+            assertTrue(ex.message.contains("No inherent method 'render' for type '"), "$uses: ${ex.message}")
+            assertTrue(ex.message.contains("Widget"), "$uses: ${ex.message}")
+            assertEquals(ErrorCode.T0206_METHOD_NOT_FOUND, ex.code, "$uses: ${ex.message}")
         }
     }
 

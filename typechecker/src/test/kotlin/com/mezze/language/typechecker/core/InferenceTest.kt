@@ -1412,7 +1412,7 @@ class InferenceTest {
     @Test
     fun `an inherent method on a function is refused`() {
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")
-        assertEquals("T0201_TYPE_MISMATCH", e?.code?.name)
+        assertEquals("T0206_METHOD_NOT_FOUND", e?.code?.name)
         assertTrue(e!!.message!!.startsWith("No inherent method 'to_str' for type '{ p: 'a, q: 'b } -> 'a'"), e.message)
     }
 

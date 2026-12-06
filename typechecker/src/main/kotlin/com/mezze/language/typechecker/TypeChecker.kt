@@ -562,13 +562,21 @@ class TypeChecker(
                 com.mezze.language.typechecker.context.ImportedPerformerEffects.Summary.union(summarised.map { it.performerEffects!! }),
             )
         } }
-        val registry = PhaseTiming.phase(currentModulePath, "registry") { buildFullRegistry(loadedModules, buildResult, importContext) }
+        val registry = PhaseTiming.phase(currentModulePath, "registry") { buildFullRegistry(loadedModules, buildResult, importContext, module.decls.filterIsInstance<ParsedTypeDecl>().mapTo(HashSet()) { it.name }) }
 
         // Install the registry-backed hash resolver for the whole module check so
         // WellKnownTypeApp.of resolves a USER/LOCAL declared type's content hash in
         // ONE place — no call site needs to thread it. (Stdlib hashes come from the
         // well-known table; the registry supplies the rest; the hash is a pure fn of
         // the decl and always computable.) See WellKnownTypeApp.withHashResolver.
+        // The module each declared type in reach is written in, to tell two same-named types apart in a message.
+        val moduleOfType = HashMap<Hash, String>()
+        for ((modulePath, mod) in loadedModules) for (d in mod.declarationHeaders) {
+            if (d is ParsedTypeDecl) d.contentHash?.let { moduleOfType.putIfAbsent(it, modulePath.fullPath) }
+        }
+        val here = currentModulePath ?: parsedModule.decls.firstOrNull()?.loc?.file?.let { java.io.File(it).nameWithoutExtension }
+        if (here != null) for (d in parsedModule.decls) if (d is ParsedTypeDecl) d.contentHash?.let { moduleOfType[it] = here }
+        com.mezze.language.ast.TypeNameQualifier.with({ h -> moduleOfType[h]?.substringAfterLast("::") }) {
         WellKnownTypeApp.withHashResolver({ name ->
             // Resolve as broadly as ImplValidator.stampTypeHashes does (#312): a
             // cross-module ability-op type like `Config` isn't a DIRECT decl in
@@ -592,6 +600,33 @@ class TypeChecker(
         // reasoned faithfully about a nonexistent type; the real diagnostic was
         // further down the list. Returning here keeps the solver from being
         // asked about types the module never declared.
+        // A type named in a `use` group beside a type this module declares under the same name: two
+        // declarations the module asked for by one name. (A whole-module import merely brings its names
+        // along, and a local declaration outranks those.)
+        run {
+            val local = parsedModule.decls.filterIsInstance<ParsedTypeDecl>().associateBy { it.name }
+            val importedTypeNames = importContext?.explicitlyImportedTypeNames ?: emptySet()
+            val clashes = parsedModule.decls.flatMap { d ->
+                val path = (d as? com.mezze.language.parsedast.ParsedUseDecl)?.path ?: (d as? com.mezze.language.parsedast.ParsedPubUseDecl)?.path
+                ((path as? com.mezze.language.parsedast.ParsedUsePath.Selective)?.items ?: emptyList()).map { path!! to it }
+            }.mapNotNull { (path, item) ->
+                val name = item.alias ?: item.name
+                val decl = local[name] ?: return@mapNotNull null
+                if (name !in importedTypeNames) return@mapNotNull null
+                TypeCheckError(
+                    phase = "Validation",
+                    message = "'$name' is imported by name from '${(path as com.mezze.language.parsedast.ParsedUsePath.Selective).modulePath}' and also declared in this module: " +
+                        "one name cannot mean both types here.",
+                    loc = item.loc,
+                    code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                    hints = listOf(
+                        "rename the import (`use ${path.modulePath}::{ ${item.name} as Other${item.name} }`), or drop it and write `${path.modulePath.shortName}::${item.name}` through `use ${path.modulePath}`",
+                        "or rename this module's type, declared at line ${decl.loc.startLine}",
+                    ),
+                )
+            }
+            if (clashes.isNotEmpty()) return TypeCheckResult.Failure(errors = importFailureErrors + clashes, importContext = importContext)
+        }
         run {
             val asWritten = PhaseTiming.phase(currentModulePath, "validate-as-written") { TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
                 .validateAsWritten(parsedModule) }
@@ -669,6 +704,7 @@ class TypeChecker(
             )
         }
         } // end withHashResolver
+        } // end TypeNameQualifier.with
     }
 
     /** A module's diagnostics as they are listed: one per place and message, and one per unresolved method call. */
@@ -799,6 +835,7 @@ class TypeChecker(
         loadedModules: Map<ModulePath, TypedModuleResult>,
         buildResult: ContextBuilder.BuildResult,
         importContext: ModuleImportContext?,
+        localTypeNames: Set<String>,
     ): DeclarationRegistry {
         val (cachedEffects, cachedAbilities) = ModuleTypeChecker.cachedEffectsAndAbilities()
         val (transitiveEffects, loadedEffects) = byUniqueName(
@@ -838,14 +875,10 @@ class TypeChecker(
                 qualifiedTypeHashes["${modulePath.fullPath}::${it.name}"] = h
             }
         }
-        // An import still outranks a local type of the same name here. A local one
-        // should (`use a` beside `type Widget` resolves `Widget` to a's), but types
-        // an imported impl's operations write are stamped by bare name in this
-        // module (WellKnownTypeApp's hash resolver), so making the local one win
-        // re-stamps an imported `newtype Key`'s impl onto a local `type Key`.
-        // Open: see the hand-back of 2026-12-05.
+        // A type this module DECLARES is what its bare name means here, whatever
+        // an import brought along under the same name.
         val allTypeDeclarations = buildResult.registry.typeDeclarations +
-            (importContext?.importedTypes ?: emptyMap())
+            (importContext?.importedTypes ?: emptyMap()).filterKeys { it !in localTypeNames }
         // A bare name that means two declarations and that nothing in scope
         // settles: refused where it is written, never picked.
         val ambiguousTypeNames = HashMap<String, Set<String>>(importContext?.ambiguousTypes ?: emptyMap())
