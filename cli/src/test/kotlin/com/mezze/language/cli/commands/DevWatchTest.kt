@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
@@ -76,11 +77,16 @@ class DevWatchTest {
         project = was
     }
 
+    /**
+     * [dir]'s toolchain home, with the runtime jar: copied once, never over a jar a running
+     * runtime has open (three checkers starting at once rewrote it under dev's runtime child).
+     */
+    @Synchronized
     private fun home(dir: Path): Path {
         val jar = File(System.getProperty("mezze.test.runtimeJar") ?: "")
         assumeTrue(jar.isFile, "the runtime jar is built by :interpreter:runtimeShadowJar")
-        val lib = dir.resolve(".home/lib").createDirectories()
-        Files.copy(jar.toPath(), lib.resolve("mezze-runtime.jar"), StandardCopyOption.REPLACE_EXISTING)
+        val target = dir.resolve(".home/lib").createDirectories().resolve("mezze-runtime.jar")
+        if (!Files.exists(target)) Files.copy(jar.toPath(), target)
         return dir.resolve(".home")
     }
 
@@ -148,6 +154,7 @@ class DevWatchTest {
     }
 
     @Test
+    @Timeout(value = 6, unit = TimeUnit.MINUTES)
     fun `a save while a compile runs drops that compile, and what runs is the final sources' program`() {
         program()
         // Every compile waits 3 s after checking: long enough to save again while one runs.
@@ -174,6 +181,7 @@ class DevWatchTest {
     }
 
     @Test
+    @Timeout(value = 10, unit = TimeUnit.MINUTES)  // four JVMs on one machine, beside the rest of the suite
     fun `mez check beside mez dev on one store never fails and leaves the store sound`() {
         program()
         val dev = Dev(mapOf("MEZZE_DEV_BATCH_MS" to "30"))
@@ -182,12 +190,12 @@ class DevWatchTest {
         // Three agents, each checking again and again while dev reloads: four processes on one store.
         val checkers = List(3) {
             Thread {
-                repeat(4) {
+                try { repeat(4) {
                     val p = command(project, emptyMap(), "check").redirectErrorStream(true).start()
                     val out = p.inputStream.bufferedReader().readText()
                     p.waitFor(5, TimeUnit.MINUTES)
                     if (p.exitValue() != 0 || "Check passed" !in out) failures += "exit ${p.exitValue()}:\n$out"
-                }
+                } } catch (e: Exception) { failures += "checker: $e" }
             }.apply { start() }
         }
         for (v in 2..7) {
