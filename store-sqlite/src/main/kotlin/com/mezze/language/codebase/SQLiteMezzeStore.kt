@@ -179,6 +179,9 @@ class SQLiteMezzeStore private constructor(
         const val DB_STDLIB = "stdlib"
         const val DB_DEPS = "deps"
 
+        /** The `metadata` key set while a database's text index lags its `decls`. */
+        private const val TEXT_STALE = "decl_text_stale"
+
         fun resolveSrcFile(projectRoot: File): File =
             com.mezze.language.store.ProjectLayout.srcFile(projectRoot)
 
@@ -396,6 +399,7 @@ class SQLiteMezzeStore private constructor(
                 it.configurePragmas()
                 it.initSchema()
                 it.attachInMemoryAux()
+                it.textIndexAtClose = true
             }
         }
 
@@ -3161,40 +3165,61 @@ class SQLiteMezzeStore private constructor(
             setString(11, metadata)
             executeUpdate()
         }
-        // The text row is written HERE rather than by the caller, so the two cannot
-        // drift: a decl that exists but is unsearchable, or a text hit pointing at a
-        // decl that no longer exists, are both worse than either table alone.
-        // DELETE first because FTS5 has no UPSERT — re-indexing a renamed or
-        // re-documented decl would otherwise accumulate a row per version.
-        // Not for a module this transaction cleared and has not written this decl to since:
-        // there is no row to delete, and FTS5 finds one by these columns only by scanning
-        // the whole table — once a decl, it was most of a cold build's index write.
-        val written = clearedDeclModules[modulePath]
-        if (written == null || !written.add(declKind.dbValue + "\u0000" + declName)) deleteDeclTextStmt.apply {
-            setString(1, modulePath)
-            setString(2, declKind.dbValue)
-            setString(3, declName)
-            executeUpdate()
-        }
-        putDeclTextStmt.apply {
-            setString(1, modulePath)
-            setString(2, declKind.dbValue)
-            setString(3, declName)
-            setString(4, doc ?: "")
-            executeUpdate()
-        }
+        // The text index is not written here: it is made from `decls` when first
+        // searched ([ensureTextIndex]), so it cannot drift from them, and a build that
+        // nobody searches never pays for it — FTS5 rows were most of a cold build's
+        // decl writes. Here it is only marked stale.
+        markTextStale()
     }
 
-    private val putDeclTextStmt: PreparedStatement by lazy {
-        conn.prepareStatement(
-            "INSERT INTO decl_text (module_path, decl_kind, decl_name, doc) VALUES (?, ?, ?, ?)"
-        )
+    /** Whether this transaction (or, outside one, this connection) has marked the text index stale. */
+    private var textMarked = false
+
+    private fun markTextStale() {
+        if (textMarked && !conn.autoCommit) return
+        markTextStaleStmt.executeUpdate()
+        textMarked = true
     }
 
-    private val deleteDeclTextStmt: PreparedStatement by lazy {
-        conn.prepareStatement(
-            "DELETE FROM decl_text WHERE module_path = ? AND decl_kind = ? AND decl_name = ?"
-        )
+    private val markTextStaleStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO metadata (key, value) VALUES ('$TEXT_STALE', '1')")
+    }
+
+    /** Set when a store's text index must be made before it is closed: a file another store attaches. */
+    private var textIndexAtClose = false
+
+    /**
+     * Make the text index of each database whose `decls` changed since it was last
+     * made: all of its rows again, from `decls`. A read-only database is searched as is.
+     */
+    private fun ensureTextIndex(aliases: List<String> = listOf("main", DB_STDLIB, DB_DEPS)) {
+        for (alias in aliases) {
+            val stale = runCatching {
+                conn.createStatement().use { st ->
+                    st.executeQuery("SELECT 1 FROM $alias.metadata WHERE key = '$TEXT_STALE'").use { it.next() }
+                }
+            }.getOrDefault(false)
+            if (!stale || readOnly) continue
+            val outer = conn.autoCommit
+            if (outer) conn.autoCommit = false
+            try {
+                conn.createStatement().use { st ->
+                    st.executeUpdate("DELETE FROM $alias.decl_text")
+                    st.executeUpdate(
+                        "INSERT INTO $alias.decl_text (module_path, decl_kind, decl_name, doc) " +
+                            "SELECT module_path, decl_kind, decl_name, COALESCE(doc, '') FROM $alias.decls"
+                    )
+                    st.executeUpdate("DELETE FROM $alias.metadata WHERE key = '$TEXT_STALE'")
+                }
+                if (outer) conn.commit()
+            } catch (e: Exception) {
+                if (outer) conn.rollback()
+                throw e
+            } finally {
+                if (outer) conn.autoCommit = true
+            }
+            if (alias == "main") textMarked = false
+        }
     }
 
     // Joined back to `decls` on the three identifying columns rather than on a
@@ -3254,6 +3279,7 @@ class SQLiteMezzeStore private constructor(
     @Synchronized
     override fun findDeclsByText(text: String): List<DeclRow> {
         if (text.isEmpty()) return emptyList()
+        ensureTextIndex()
 
         if (text.length < 3) {
             val pattern = "%${escapeLikePattern(text)}%"
@@ -3276,22 +3302,14 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    /**
-     * Modules whose decls this transaction cleared, each with the decls written to it
-     * since: a decl not among them has no text row to delete. Only inside a
-     * transaction (no other writer can come between), and forgotten when it ends.
-     */
-    private val clearedDeclModules = HashMap<String, HashSet<String>>()
 
     @Synchronized
     override fun clearDeclsForModule(modulePath: String) {
-        if (!conn.autoCommit) clearedDeclModules[modulePath] = HashSet() else clearedDeclModules.remove(modulePath)
-        for (sql in listOf("DELETE FROM decls WHERE module_path = ?", "DELETE FROM decl_text WHERE module_path = ?")) {
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setString(1, modulePath)
-                stmt.executeUpdate()
-            }
+        conn.prepareStatement("DELETE FROM decls WHERE module_path = ?").use { stmt ->
+            stmt.setString(1, modulePath)
+            stmt.executeUpdate()
         }
+        markTextStale()
     }
 
     @Synchronized
@@ -4144,11 +4162,11 @@ class SQLiteMezzeStore private constructor(
         return try {
             val result = block()
             conn.commit()
-            synchronized(this) { clearedDeclModules.clear() }
+            textMarked = false
             result
         } catch (e: Exception) {
             conn.rollback()
-            synchronized(this) { clearedDeclModules.clear() }
+            textMarked = false
             // Restore L1 to its pre-transaction state.
             l1Blobs.clear(); l1Blobs.putAll(savedBlobs)
             l1IR.clear(); l1IR.putAll(savedIR)
@@ -4226,6 +4244,9 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun close() {
+        // A file another store attaches is searched through that store, which cannot
+        // write it: its index is made now.
+        if (textIndexAtClose && !readOnly) runCatching { ensureTextIndex(listOf("main")) }
         conn.close()
     }
 

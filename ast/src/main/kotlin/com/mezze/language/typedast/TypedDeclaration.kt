@@ -93,17 +93,73 @@ sealed interface TypedDecl {
     val isPublic: Boolean
 }
 
+/**
+ * A `let`. Its [value] is read when first asked for: one read back from the store
+ * is decoded then ([DeferredExpr]), so reading a module's declarations for their
+ * heads never decodes their bodies.
+ */
 @Serializable
-data class TypedLetDecl(
+class TypedLetDecl private constructor(
     override val hash: Hash,
     @Serializable(with = com.mezze.language.ast.DeclNameSerializer::class)
     val name: String,
     val typeParams: List<TypeParam>,
-    val value: TypedExpr,
+    @kotlinx.serialization.SerialName("value")
+    @Serializable(with = DeferredExprSerializer::class)
+    private val body: DeferredExpr,
     val scheme: TypeScheme,
     override val isPublic: Boolean,
     override val loc: Loc
-) : TypedDecl
+) : TypedDecl {
+    constructor(
+        hash: Hash,
+        name: String,
+        typeParams: List<TypeParam>,
+        value: TypedExpr,
+        scheme: TypeScheme,
+        isPublic: Boolean,
+        loc: Loc,
+    ) : this(hash, name, typeParams, DeferredExpr(value), scheme, isPublic, loc)
+
+    val value: TypedExpr get() = body.get()
+
+    /** Whether [value] is a lambda: known without decoding it. */
+    val isLambda: Boolean get() = body.isLambda
+
+    /** [value]'s parameter names when it is a lambda, else null: known without decoding it. */
+    val lambdaParamNames: List<String>? get() = body.paramNames
+
+    /** Whether [value] is in memory (made so, or decoded): for tests and measurement. */
+    val valueDecoded: Boolean get() = body.decoded
+
+    /** A copy; its value is this one's, not decoded, unless [value] is given. */
+    fun copy(
+        hash: Hash = this.hash,
+        name: String = this.name,
+        typeParams: List<TypeParam> = this.typeParams,
+        value: TypedExpr? = null,
+        scheme: TypeScheme = this.scheme,
+        isPublic: Boolean = this.isPublic,
+        loc: Loc = this.loc,
+    ) = TypedLetDecl(hash, name, typeParams, if (value == null) body else DeferredExpr(value), scheme, isPublic, loc)
+
+    operator fun component1() = hash
+    operator fun component2() = name
+    operator fun component3() = typeParams
+    operator fun component4() = value
+    operator fun component5() = scheme
+    operator fun component6() = isPublic
+    operator fun component7() = loc
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is TypedLetDecl && hash == other.hash && name == other.name && typeParams == other.typeParams &&
+            scheme == other.scheme && isPublic == other.isPublic && loc == other.loc && value == other.value)
+
+    override fun hashCode(): Int = ((hash.hashCode() * 31 + name.hashCode()) * 31 + loc.hashCode()) * 31 + isPublic.hashCode()
+
+    override fun toString(): String =
+        "TypedLetDecl(hash=$hash, name=$name, typeParams=$typeParams, value=$value, scheme=$scheme, isPublic=$isPublic, loc=$loc)"
+}
 
 @Serializable
 data class TypedTypeDecl(

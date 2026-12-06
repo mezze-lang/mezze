@@ -205,6 +205,7 @@ private fun compileModule(
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),
 ): CompileResult {
     val unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
+    DeferredTrace.start()
 
     // Every module the program sees, ONCE and in ONE order — by path, never by whether
     // it was checked in this run or read back: lowering reads them first-wins in
@@ -384,7 +385,7 @@ private fun compileModule(
     val stdlibThunkHashes = PhaseTiming.phase(null, "emit-thunks") { PrecompiledStdlib.stdlibTypedModules.values.asSequence()
         .flatMap { it.decls.asSequence() }
         .filterIsInstance<TypedLetDecl>()
-        .filter { it.value !is TypedLambda }
+        .filter { !it.isLambda }
         .mapTo(HashSet()) { it.hash } }
     fun newCompiler() = TypedASTCompiler(
         abilityImpls = allAbilityImpls,
@@ -476,5 +477,29 @@ private fun compileModule(
         arr.toTypedArray()
     }
 
+    DeferredTrace.stop()
     return CompileResult(result.functions, performerRecords)
+}
+
+/** `MEZZE_DEFERRED_TRACE=1`: which code decodes a deferred `let` value while lowering, by call path. Measurement only. */
+private object DeferredTrace {
+    private val on = System.getenv("MEZZE_DEFERRED_TRACE") != null
+    private val paths = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    fun start() {
+        if (!on) return
+        com.mezze.language.typedast.DeferredExprs.observe {
+            val frames = Throwable().stackTrace.asSequence()
+                .dropWhile { !it.className.endsWith("TypedLetDecl") }.drop(1)
+                .filter { it.className.startsWith("com.mezze") }.take(6)
+                .joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+            paths.computeIfAbsent(frames) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+        }
+    }
+    fun stop() {
+        if (!on) return
+        com.mezze.language.typedast.DeferredExprs.observe(null)
+        System.err.println("[deferred] decoded ${paths.values.sumOf { it.get() }}")
+        for ((k, v) in paths.entries.sortedByDescending { it.value.get() }.take(25)) System.err.println("[deferred] ${v.get()} $k")
+        paths.clear()
+    }
 }

@@ -1287,7 +1287,7 @@ class TypedASTCompiler(
      * stdlib value thunks — needs a sharper signal.
      */
     private fun isLambdaHash(hash: com.mezze.language.typedast.Hash, decl: com.mezze.language.typedast.TypedLetDecl?): Boolean {
-        return decl != null && decl.value is TypedLambda
+        return decl != null && decl.isLambda
     }
 
     /**
@@ -4728,8 +4728,8 @@ class TypedASTCompiler(
         for (mod in modules) {
             for (decl in mod.decls) {
                 if (decl !is TypedLetDecl) continue
-                val lambda = decl.value as? TypedLambda
-                if (lambda == null) {
+                val params = decl.lambdaParamNames
+                if (params == null) {
                     // #389 — a top-level `let X = expr` where expr is not a
                     // lambda is a thunk. Track it so call sites don't
                     // CallDirect on its hash (which would discard partial-args
@@ -4737,7 +4737,7 @@ class TypedASTCompiler(
                     nonLambdaUserLetHashes.add(decl.hash)
                     continue
                 }
-                val regular = lambda.params.map { it.name }
+                val regular = params
                 val dict = (dictMethodsForHash[decl.hash] ?: emptySet())
                     .sorted()
                     .map { com.mezze.language.ast.MagicParams.dictParamName(it) }

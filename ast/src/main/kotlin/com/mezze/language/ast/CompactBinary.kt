@@ -75,6 +75,25 @@ object CompactBinary {
         return value
     }
 
+    /**
+     * A deferred `let` value written in [Writer]: decoded alone, in type-sharing and
+     * string scopes of its own, from [len] bytes of [buf] at [off].
+     */
+    internal fun decodeDeferred(buf: ByteArray, off: Int, len: Int): com.mezze.language.typedast.TypedExpr {
+        val outerPositions = Positions.reading.get()
+        if (outerPositions != null) Positions.reading.set(null)
+        try {
+            return TypeSharing.read {
+                val input = In(buf, off, TypeSharing.reading.get(), false)
+                val value = Reader(input).decodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer())
+                check(input.at == off + len) { "a deferred compact binary value with ${off + len - input.at} bytes left over" }
+                value
+            }
+        } finally {
+            if (outerPositions != null) Positions.reading.set(outerPositions)
+        }
+    }
+
     private class Out(var buf: ByteArray) {
         var n = 0
         val strings = HashMap<String, Int>()
@@ -222,6 +241,21 @@ object CompactBinary {
                     out.varint(zigzag(l.endLine)); out.varint(zigzag(l.endCol))
                 }
                 serializer === HASH -> out.string((value as Hash).hex)
+                serializer === com.mezze.language.typedast.DeferredExprSerializer && !out.positions -> {
+                    // A value of its own: its bytes as read when it has them, else written alone.
+                    val d = value as com.mezze.language.typedast.DeferredExpr
+                    val params = d.paramNames
+                    if (params == null) out.varint(0) else { out.varint(params.size + 1); for (n in params) out.string(n) }
+                    val raw = d.buf
+                    if (raw != null) {
+                        out.varint(d.len); out.room(d.len)
+                        System.arraycopy(raw, d.off, out.buf, out.n, d.len); out.n += d.len
+                    } else {
+                        val alone = deferredBytes(d.get())
+                        out.varint(alone.size); out.room(alone.size)
+                        System.arraycopy(alone, 0, out.buf, out.n, alone.size); out.n += alone.size
+                    }
+                }
                 serializer === MezzeTypeSerializer && out.types != null -> {
                     val table = out.types!!
                     val t = value as MezzeType
@@ -263,6 +297,23 @@ object CompactBinary {
 
     private val HASH: KSerializer<Hash> = Hash.serializer()
 
+    /** [value] written alone, as [decodeDeferred] reads it: no magic, its own string and type scopes. */
+    private fun deferredBytes(value: com.mezze.language.typedast.TypedExpr): ByteArray {
+        val outerTypes = TypeSharing.writing.get()
+        val outerFile = TypeSharing.lastFile.get()
+        TypeSharing.writing.set(TypeSharing.Table())
+        TypeSharing.lastFile.set(arrayOfNulls(1))
+        val out = Out(ByteArray(1024))
+        try {
+            out.types = TypeSharing.writing.get()
+            out.positions = false
+            Writer(out).encodeSerializableValue(com.mezze.language.typedast.TypedExpr.serializer(), value)
+            return out.bytes()
+        } finally {
+            TypeSharing.writing.set(outerTypes); TypeSharing.lastFile.set(outerFile)
+        }
+    }
+
     private class Case(val base: SealedClassSerializer<*>, val serializer: SerializationStrategy<*>, val name: String)
 
     /** Each concrete class's serializer, by the sealed hierarchy it is written through (a class may be a case of several). */
@@ -302,6 +353,13 @@ object CompactBinary {
                 deserializer === LocSerializer && !input.positions ->
                     Loc(input.string(), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint()), unzigzag(input.varint())) as T
                 deserializer === HASH -> Hash(input.string()) as T
+                deserializer === com.mezze.language.typedast.DeferredExprSerializer && !input.positions -> {
+                    val count = input.varint()
+                    val params = if (count == 0) null else List(count - 1) { input.string() }
+                    val len = input.varint()
+                    if (len < 0 || input.at + len > input.buf.size) throw IllegalStateException("a compact binary deferred value runs past the value")
+                    com.mezze.language.typedast.DeferredExpr.ofBytes(input.buf, input.at, len, params).also { input.at += len } as T
+                }
                 deserializer === MezzeTypeSerializer && input.types != null -> {
                     val types = input.types
                     val number = input.varint()

@@ -269,5 +269,61 @@ class TextSearchTest {
         assertEquals(listOf("twice_named"), found("twice_named"))
     }
 
+    /**
+     * The text index is made from `decls` when first searched, not row by row as
+     * decls are written: writing a decl leaves it untouched, and the first search
+     * after sees every write, a cleared module's old names gone.
+     */
+    @Test
+    fun `writing decls does not write the text index, and the next search sees every write`() {
+        val dir = java.nio.file.Files.createTempDirectory("text-lazy").toFile()
+        try {
+            val file = java.io.File(dir, "s.sqlite")
+            val s = SQLiteMezzeStore.forFile(file)
+            fun put(name: String) {
+                val hash = Hash("%064x".format(++counter))
+                s.putBlob(hash, BlobKind.FUNCTION, Visibility.PUBLIC, null, null)
+                s.putDecl("app", name, DeclKind.LET, "srchash", hash, 1, 1, 1, 10, null, null)
+            }
+            s.putModule("app", "app.mz", "srchash")
+            put("alpha_old")
+            fun textRows() = java.sql.DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+                c.createStatement().use { st -> st.executeQuery("SELECT count(*) FROM decl_text").use { it.next(); it.getInt(1) } }
+            }
+            assertEquals(0, textRows(), "a decl write leaves the text index to the first search")
+            assertEquals(listOf("alpha_old"), s.findDeclsByText("alpha").map { it.declName })
+            s.transaction {
+                s.clearDeclsForModule("app")
+                put("beta_new")
+            }
+            assertEquals(emptyList<String>(), s.findDeclsByText("alpha").map { it.declName }, "a cleared decl is not found")
+            assertEquals(listOf("beta_new"), s.findDeclsByText("beta").map { it.declName })
+            s.close()
+        } finally { dir.deleteRecursively() }
+    }
+
+    /**
+     * A store written to be attached by another (the standard library's, a
+     * dependency's) is searched read-only, where its index cannot be made: it is
+     * made when the store that wrote it is closed.
+     */
+    @Test
+    fun `a store written for attaching has its text index made when it is closed`() {
+        val dir = java.nio.file.Files.createTempDirectory("text-close").toFile()
+        try {
+            val file = java.io.File(dir, "dep.sqlite")
+            val w = SQLiteMezzeStore.forFile(file)
+            w.putModule("lib", "lib.mz", "srchash")
+            val hash = Hash("%064x".format(++counter))
+            w.putBlob(hash, BlobKind.FUNCTION, Visibility.PUBLIC, null, null)
+            w.putDecl("lib", "gamma_written", DeclKind.LET, "srchash", hash, 1, 1, 1, 10, "a doc", null)
+            w.close()
+            val r = SQLiteMezzeStore.readOnly(file)
+            try {
+                assertEquals(listOf("gamma_written"), r.findDeclsByText("gamma").map { it.declName })
+            } finally { r.close() }
+        } finally { dir.deleteRecursively() }
+    }
+
     private fun names(rows: List<DeclRow>) = rows.map { it.declName }.sorted()
 }

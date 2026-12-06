@@ -17,7 +17,7 @@ import com.mezze.language.typedast.TypedVar
  */
 object ConstrainedValues {
     fun isConstrainedValue(d: TypedLetDecl): Boolean =
-        d.scheme.abilityConstraints.isNotEmpty() && d.value !is TypedLambda
+        d.scheme.abilityConstraints.isNotEmpty() && !d.isLambda
 
     /** [d]'s type as a reader sees it: a constrained value's with the constraints its scheme keeps, named from [module] and the standard library. */
     fun shown(d: TypedLetDecl, module: TypedModule): String {
