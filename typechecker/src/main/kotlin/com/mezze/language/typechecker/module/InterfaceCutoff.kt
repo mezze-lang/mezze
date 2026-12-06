@@ -161,8 +161,9 @@ internal class Normalizer(private val parts: List<Part>) {
         /** One module's part: its unstable declarations' identities, named. */
         fun part(path: String, table: Map<String, Hash>): Part {
             synchronized(parts) { parts[table]?.takeIf { it.first == path }?.let { return it.second } }
-            val names = HashMap<String, String>()
-            for ((sym, id) in table) if (DeclSymbols.unstable(sym)) names[id.hex] = "$path|$sym"
+            val names = if (table is com.mezze.language.typechecker.RecordDecls) table.unstableNames(path) else HashMap<String, String>().also { m ->
+                for ((sym, id) in table) if (DeclSymbols.unstable(sym)) m[id.hex] = "$path|$sym"
+            }
             val part = Part(names)
             synchronized(parts) {
                 // A new index with the parts kept: what held on to the old one keeps it.

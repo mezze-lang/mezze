@@ -167,8 +167,16 @@ class StampInfo internal constructor(private val surfaceOf: Lazy<ModuleIdentity.
     internal val surface: ModuleIdentity.Surface get() = surfaceOf.value
 }
 
+/**
+ * A module's declaration table as its record keeps it, read when first asked anything — and, for an interface's
+ * normalizer, its unstable declarations' names read without the table ([Normalizer.part]).
+ */
+internal class RecordDecls(private val record: StampRecord) : LazyMap<String, Hash>(lazy { record.decls }) {
+    fun unstableNames(path: String): Map<String, String> = record.unstableNames(path)
+}
+
 /** A map read when first asked anything: what a record holds beside what restoring a module needs ([StampRecord]). */
-internal class LazyMap<K, V>(private val of: Lazy<Map<K, V>>) : Map<K, V> {
+internal open class LazyMap<K, V>(private val of: Lazy<Map<K, V>>) : Map<K, V> {
     override val entries: Set<Map.Entry<K, V>> get() = of.value.entries
     override val keys: Set<K> get() = of.value.keys
     override val size: Int get() = of.value.size
@@ -700,6 +708,9 @@ class ModuleResolver(
             c.trustedDeep = deep
             c.trustedEpoch = c.epoch
         }
+
+        /** Whether [path] is settled in this check of [world]: stamped, restored or found current, and stamped again by nothing. */
+        internal fun isSettled(world: World, path: String): Boolean = path in caches(world).settled
 
         /** Whether [path] is trusted in this check of [world]: see [trustUnchanged]. */
         internal fun isTrusted(world: World, path: String): Boolean {
@@ -1582,7 +1593,7 @@ class ModuleResolver(
                     groupSources = r.groupSources.mapValues { Hash(it.value) },
                     stamp = StampInfo(lazy { r.surface }, r.token),
                     deferred = DeferredTree(tree, closure),
-                    declTable = LazyMap(lazy { r.decls }),
+                    declTable = RecordDecls(r),
                     keyable = r.groupSources.isEmpty() && r.hasLookups,
                 ))
                 memo[m] = true

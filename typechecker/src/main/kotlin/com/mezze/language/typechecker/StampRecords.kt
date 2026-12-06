@@ -85,7 +85,7 @@ internal object StampRecords {
         return b.decoded.getOrPut(modulePath) {
             val rows = b.rows
             val bytes = if (rows != null) rows[modulePath] else b.store.value.getStampRecord(modulePath)
-            java.util.Optional.ofNullable(bytes?.let { StampRecord.decode(it, ModuleResolver.compilerTag) })
+            java.util.Optional.ofNullable(bytes?.let { StampRecord.decode(it, ModuleResolver.compilerTag, modulePath) })
         }.orElse(null)
     }
 

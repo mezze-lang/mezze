@@ -87,7 +87,7 @@ class ModuleTypeChecker(
             val confirming: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
 
             /** Each module's import closure ([closureOf]), with the resolver's [ModuleResolver.stampView] it was worked out in. */
-            val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, List<String>?>>()
+            val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, Set<String>>>()
 
             /** Each checked module's [deepShape], with the check (epoch) and the result it was worked out for. */
             val deepShapes = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, TypedModuleResult, String>>()
@@ -610,16 +610,22 @@ class ModuleTypeChecker(
      * resolved them ([com.mezze.language.typechecker.Module.stampedAgainst]), no
      * tree read. Null when one is not known to the resolver.
      */
-    private fun closureOf(path: String): List<String>? {
-        // Asked for each module three times a check, and by every importer's trace: kept while no module is stamped anew.
-        val view = ModuleResolver.stampView(world)
-        caches(world).closures[path]?.takeIf { it.first == view }?.let { return it.second }
-        return closureNow(path).also { caches(world).closures[path] = view to it }
-    }
+    private fun closureOf(path: String): List<String>? = closureSet(path)?.sorted()
 
-    private fun closureNow(path: String): List<String>? {
+    /**
+     * [closureOf], unsorted. Kept for the rest of the check once every module of it is settled (stamped again by
+     * nothing in this check); otherwise while no module is stamped anew. A module met that has one kept adds it
+     * whole instead of being walked again: worked out for each module of a cold check, walking every closure
+     * from the start was quadratic in the project's depth.
+     */
+    private fun closureSet(path: String): Set<String>? {
+        val c = caches(world)
+        val epoch = ModuleResolver.checkEpoch(world)
+        val view = ModuleResolver.stampView(world)
+        c.closures[path]?.takeIf { it.first == epoch || it.first == view }?.let { return it.second }
         val seen = HashSet<String>()
         val queue = ArrayDeque<String>()
+        var settled = ModuleResolver.isSettled(world, path)
         // What [p] was stamped against, onto the queue — read in place: a filtered copy of each module's map,
         // made for every module of every closure, was most of what working closures out cost.
         fun imports(p: String): Boolean {
@@ -631,9 +637,13 @@ class ModuleTypeChecker(
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
             if (p == path || ModulePathConventions.isStdlib(p) || !seen.add(p)) continue
+            val kept = c.closures[p]?.takeIf { it.first == epoch }?.second
+            if (kept != null) { for (q in kept) if (q != path) seen.add(q); continue }
+            if (!ModuleResolver.isSettled(world, p)) settled = false
             if (!imports(p)) return null
         }
-        return seen.sorted()
+        c.closures[path] = (if (settled) epoch else view) to seen
+        return seen
     }
 
     /**
@@ -693,7 +703,9 @@ class ModuleTypeChecker(
         return lazy {
             try {
                 val r = result()
-                val n = Normalizer(tables.map { (p, t) -> Normalizer.part(p, t) })
+                // Each module's names, read from its record where it was restored: many at once, beside this thread.
+                val n = Normalizer(if (tables.size < 64) tables.map { (p, t) -> Normalizer.part(p, t) }
+                    else tables.parallelStream().map { (p, t) -> Normalizer.part(p, t) }.toList())
                 val ops = r.inherentOps ?: r.typedModule?.let { harvestInherentImplOps(it, r.exports) }
                 val iface = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-iface") { Interfaces.of(r, tree, n, ops) }
                 val cached = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-encode") { CheckedModuleCache.encodeInterface(r, ops) } ?: return@lazy null

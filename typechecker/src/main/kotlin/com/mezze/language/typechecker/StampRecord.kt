@@ -44,6 +44,10 @@ internal class StampRecord private constructor(
     private val tail: Lazy<Tail>,
     /** Whether it keeps its `use` declarations and [lookups]: see there. */
     val hasLookups: Boolean,
+    /** Its declarations, read apart from the rest of the tail: see [decls] and [unstableNames]. */
+    private val declsOf: Lazy<Map<String, Hash>>,
+    /** Its unstable declarations' identities, each named `path|symbol`, read without making a [Hash] of each. */
+    private val unstableOf: Lazy<Map<String, String>>?,
     /** [token] and [treeKey] as the record was written with them: each is a digest of the record, worked out once. */
     private val stored: Pair<String, String>? = null,
 ) {
@@ -53,10 +57,11 @@ internal class StampRecord private constructor(
         uses: ByteArray? = null, lookups: Lookups? = null, decls: Map<String, Hash> = emptyMap(),
     ) : this(
         compiler, filePath, sourceHash, groupSources, against, dependencies, identity,
-        lazyOf(Tail(surface, uses.takeIf { lookups != null }, lookups.takeIf { uses != null }, decls)), uses != null && lookups != null,
+        lazyOf(Tail(surface, uses.takeIf { lookups != null }, lookups.takeIf { uses != null })), uses != null && lookups != null,
+        lazyOf(decls), null,
     )
 
-    private class Tail(val surface: ModuleIdentity.Surface, val uses: ByteArray?, val lookups: Lookups?, val decls: Map<String, Hash>)
+    private class Tail(val surface: ModuleIdentity.Surface, val uses: ByteArray?, val lookups: Lookups?)
 
     val surface: ModuleIdentity.Surface get() = tail.value.surface
 
@@ -71,7 +76,18 @@ internal class StampRecord private constructor(
     val lookups: Lookups? get() = tail.value.lookups
 
     /** Its declarations by symbol, with their identities (see [Module.declTable]). */
-    val decls: Map<String, Hash> get() = tail.value.decls
+    val decls: Map<String, Hash> get() = declsOf.value
+
+    /**
+     * Its unstable declarations' identities ([com.mezze.language.typechecker.module.DeclSymbols.unstable]), each
+     * named `[path]|symbol` — what an interface's normalizer asks of every module of an import closure.
+     */
+    fun unstableNames(path: String): Map<String, String> {
+        unstableOf?.let { return it.value }
+        val out = HashMap<String, String>()
+        for ((sym, id) in decls) if (com.mezze.language.typechecker.module.DeclSymbols.unstable(sym)) out[id.hex] = "$path|$sym"
+        return out
+    }
 
     /** What a module that imports this one is stamped with, as one string. */
     val token: String by lazy { stored?.first ?: token(identity, surface) }
@@ -104,7 +120,12 @@ internal class StampRecord private constructor(
             d.writeUTF(identity.hex)
             d.writeUTF(token)
             d.writeUTF(treeKey)
-            // The tail, read when asked for: everything after this is read only then.
+            // Its declarations, then the tail: each read only when asked for.
+            val declBytes = ByteArrayOutputStream().also { o -> DataOutputStream(o).use { dd ->
+                dd.writeInt(decls.size)
+                for ((sym, id) in decls) { dd.writeUTF(sym); dd.writeUTF(id.hex) }
+            } }.toByteArray()
+            d.writeInt(declBytes.size); d.write(declBytes)
             writeSurface(d, surface)
             d.writeBoolean(hasLookups)
             if (hasLookups) {
@@ -112,15 +133,13 @@ internal class StampRecord private constructor(
                 d.writeInt(u.size); d.write(u)
                 writeLookups(d, lookups!!)
             }
-            d.writeInt(decls.size)
-            for ((sym, id) in decls) { d.writeUTF(sym); d.writeUTF(id.hex) }
         }
         return out.toByteArray()
     }
 
     companion object {
         /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
-        const val FORMAT = 5
+        const val FORMAT = 6
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -129,8 +148,8 @@ internal class StampRecord private constructor(
         /** A module stamped from nothing the resolver tracks (the stdlib): its fingerprint stands for all of it. */
         fun token(identity: Hash): String = identity.hex + ":"
 
-        /** The record in [bytes] when written by this compiler with this hash scheme; null for any other. */
-        fun decode(bytes: ByteArray, compiler: String): StampRecord? = try {
+        /** The record in [bytes] when written by this compiler with this hash scheme; null for any other. [path] is its module's, which names its declarations. */
+        fun decode(bytes: ByteArray, compiler: String, path: String? = null): StampRecord? = try {
             val input = ByteArrayInputStream(bytes)
             DataInputStream(input).use { d ->
                 if (d.readInt() != FORMAT || d.readInt() != HashScheme.VERSION) return null
@@ -144,7 +163,14 @@ internal class StampRecord private constructor(
                 val dependencies = List(d.readInt()) { d.readUTF() }
                 val identity = Hash(d.readUTF())
                 val stored = d.readUTF() to d.readUTF()
-                val at = bytes.size - input.available()
+                val declsLength = d.readInt()
+                val declsAt = bytes.size - input.available()
+                val at = declsAt + declsLength
+                val declsOf = lazy {
+                    DataInputStream(ByteArrayInputStream(bytes, declsAt, declsLength)).use { t ->
+                        LinkedHashMap<String, Hash>().also { m -> repeat(t.readInt()) { m[t.readUTF()] = Hash(t.readUTF()) } }
+                    }
+                }
                 val tail = lazy {
                     // The record was read whole once already: a part that cannot be read now is a broken store.
                     DataInputStream(ByteArrayInputStream(bytes, at, bytes.size - at)).use { t ->
@@ -155,12 +181,24 @@ internal class StampRecord private constructor(
                             uses = ByteArray(t.readInt()).also { t.readFully(it) }
                             lookups = readLookups(t)
                         }
-                        val decls = LinkedHashMap<String, Hash>().also { m -> repeat(t.readInt()) { m[t.readUTF()] = Hash(t.readUTF()) } }
-                        Tail(surface, uses, lookups, decls)
+                        Tail(surface, uses, lookups)
                     }
                 }
+                val unstable = lazy {
+                    val out = HashMap<String, String>()
+                    if (declsOf.isInitialized()) {
+                        for ((sym, id) in declsOf.value) if (com.mezze.language.typechecker.module.DeclSymbols.unstable(sym)) out[id.hex] = "$path|$sym"
+                    } else DataInputStream(ByteArrayInputStream(bytes, declsAt, declsLength)).use { t ->
+                        repeat(t.readInt()) {
+                            val sym = t.readUTF(); val hex = t.readUTF()
+                            if (com.mezze.language.typechecker.module.DeclSymbols.unstable(sym)) out[hex] = "$path|$sym"
+                        }
+                    }
+                    out
+                }
                 // Whether it keeps its lookups: the first byte after the surface, found without reading the surface's names.
-                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, tail, hasLookupsAfterSurface(bytes, at), stored)
+                StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, tail, hasLookupsAfterSurface(bytes, at), declsOf,
+                    unstable.takeIf { path != null }, stored)
             }
         } catch (_: Exception) {
             null
