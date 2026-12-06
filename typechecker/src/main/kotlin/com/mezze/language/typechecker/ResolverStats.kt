@@ -16,6 +16,8 @@ object ResolverStats {
     val stampedDecls = AtomicInteger()
     /** Modules put in the cache from a stamp record, neither parsed nor stamped. */
     val recordHits = ConcurrentLinkedQueue<String>()
+    /** Restored modules whose ability impls were read from the store: a walk for impls reads their names only. */
+    val implsRead = ConcurrentLinkedQueue<String>()
     /** Modules whose tree was then read from the store, because something needed it. */
     val treesRead = ConcurrentLinkedQueue<String>()
 
@@ -41,5 +43,5 @@ object ResolverStats {
     /** Project modules whose trees the resolver let go once checked and kept ([ModuleResolver.release]). */
     val released = ConcurrentLinkedQueue<String>()
 
-    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear(); recordBatches.set(0); interfacesDecoded.clear(); released.clear(); keptRead.clear() }
+    fun reset() { parsed.clear(); stamped.clear(); stampedDecls.set(0); recordHits.clear(); implsRead.clear(); treesRead.clear(); checked.clear(); reusedByInterface.clear(); recordBatches.set(0); interfacesDecoded.clear(); released.clear(); keptRead.clear() }
 }

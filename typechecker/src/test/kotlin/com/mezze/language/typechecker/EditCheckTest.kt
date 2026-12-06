@@ -283,6 +283,65 @@ class EditCheckTest {
         assertStandsAsCold(app, was)
     }
 
+    /**
+     * A walk for impls past a module's imports reads, of each module it passes, which abilities its impls
+     * implement — kept in its record — and the impls themselves only of the modules holding one of an ability
+     * the check asks about. What it answers is what reading every impl answers. MEASURED before: every module
+     * of the closure had its impls read from the store, on every edit, whatever was asked.
+     */
+    @ParameterizedTest(name = "a chain of {0}")
+    @ValueSource(ints = [8, 24])
+    fun `an edit reads the impls only of the modules holding one it asks about`(n: Int) {
+        write("base", """
+            ability Describe for 'a where {
+              describe: { it: 'a } -> Str
+            }
+        """)
+        for (i in 0 until n) write("c$i", (if (i > 0) "use c${i - 1}\n" else "") + """
+            use base::{ Describe }
+            pub type T$i = | T$i { n: Int } |
+            impl Describe for T$i where {
+              describe = { it } -> "t$i"
+            }
+            pub let v$i = { x: Int } -> x + $i
+        """.trimIndent())
+        // Above the chain, declaring no impl: what it checks asks nothing of `Describe`.
+        write("top", """
+            use c${n - 1}
+            pub let tv = { x: Int } -> c${n - 1}::v${n - 1} { x = x } + 1
+        """)
+        write("asker", """
+            use base::{ Describe }
+            use c${n - 1}
+            use c0::{ T0 }
+            pub let said = { x: Int } -> (T0 { n = x }).describe {}
+        """)
+        val app = """
+            use top::{ tv }
+            use asker::{ said }
+            let a = {} -> tv { x = 1 }
+            let b = {} -> said { x = 2 }
+        """
+        val kept = first(app)
+        val was = check(app).first
+
+        // An edit that asks nothing of `Describe`: no module's impls are read.
+        edit("top", "} + 1", "} + 2")
+        val (now, _) = recheck(kept, "top")
+        assertNotNull(now)
+        assertEquals(emptySet<String>(), ResolverStats.implsRead.toSet(), "no impl of the closure is asked about")
+        assertStandsAsCold(app, was)
+
+        // One whose module asks for `Describe`: the impls of it are read, and answer as reading every impl does.
+        val kept2 = first(app)
+        val was2 = check(app).first
+        edit("asker", "(T0 { n = x })", "(T0 { n = x + 1 })")
+        val (now2, _) = recheck(kept2, "asker")
+        assertNotNull(now2)
+        assertTrue(ResolverStats.implsRead.isNotEmpty(), "`Describe`'s impls are asked about")
+        assertStandsAsCold(app, was2)
+    }
+
     @Test
     fun `a private value added checks its module alone`() {
         writeChain()

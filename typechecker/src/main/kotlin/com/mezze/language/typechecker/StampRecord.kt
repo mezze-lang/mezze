@@ -50,15 +50,18 @@ internal class StampRecord private constructor(
     private val unstableOf: Lazy<Map<String, String>>?,
     /** [token] and [treeKey] as the record was written with them: each is a digest of the record, worked out once. */
     private val stored: Pair<String, String>? = null,
+    /** Each ability impl the module declares, by identity, with its ability's name: see [ClosureInfo.implNames]. */
+    val implNames: Map<Hash, String?> = emptyMap(),
 ) {
     constructor(
         compiler: String, filePath: String, sourceHash: String, groupSources: Map<String, String>, against: Map<String, String?>,
         dependencies: List<String>, identity: Hash, surface: ModuleIdentity.Surface,
         uses: ByteArray? = null, lookups: Lookups? = null, decls: Map<String, Hash> = emptyMap(),
+        implNames: Map<Hash, String?> = emptyMap(),
     ) : this(
         compiler, filePath, sourceHash, groupSources, against, dependencies, identity,
         lazyOf(Tail(surface, uses.takeIf { lookups != null }, lookups.takeIf { uses != null })), uses != null && lookups != null,
-        lazyOf(decls), null,
+        lazyOf(decls), null, null, implNames,
     )
 
     private class Tail(val surface: ModuleIdentity.Surface, val uses: ByteArray?, val lookups: Lookups?)
@@ -120,6 +123,8 @@ internal class StampRecord private constructor(
             d.writeUTF(identity.hex)
             d.writeUTF(token)
             d.writeUTF(treeKey)
+            d.writeInt(implNames.size)
+            for ((h, name) in implNames) { d.writeUTF(h.hex); d.writeBoolean(name != null); if (name != null) d.writeUTF(name) }
             // Its declarations, then the tail: each read only when asked for.
             val declBytes = ByteArrayOutputStream().also { o -> DataOutputStream(o).use { dd ->
                 dd.writeInt(decls.size)
@@ -139,7 +144,7 @@ internal class StampRecord private constructor(
 
     companion object {
         /** Bump when the layout of [bytes], or of the tree kept with it ([StampRecords]), changes. */
-        const val FORMAT = 6
+        const val FORMAT = 7
 
         /** What a module that imports [identity]'s module is stamped with. */
         fun token(identity: Hash, surface: ModuleIdentity.Surface): String =
@@ -163,6 +168,9 @@ internal class StampRecord private constructor(
                 val dependencies = List(d.readInt()) { d.readUTF() }
                 val identity = Hash(d.readUTF())
                 val stored = d.readUTF() to d.readUTF()
+                val implNames = LinkedHashMap<Hash, String?>().also { m ->
+                    repeat(d.readInt()) { val h = Hash(d.readUTF()); m[h] = if (d.readBoolean()) d.readUTF() else null }
+                }
                 val declsLength = d.readInt()
                 val declsAt = bytes.size - input.available()
                 val at = declsAt + declsLength
@@ -198,9 +206,11 @@ internal class StampRecord private constructor(
                 }
                 // Whether it keeps its lookups: the first byte after the surface, found without reading the surface's names.
                 StampRecord(compiler, filePath, sourceHash, group, against, dependencies, identity, tail, hasLookupsAfterSurface(bytes, at), declsOf,
-                    unstable.takeIf { path != null }, stored)
+                    unstable.takeIf { path != null }, stored, implNames)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // One this compiler wrote, in this format: a record it cannot read is a fault. The module is stamped instead.
+            InternalFailure.report("decoding the stamp record of ${path ?: "a module"}", e)
             null
         }
 

@@ -233,7 +233,24 @@ private class Unkept<T>(private val read: () -> T) : Lazy<T> {
  * the impls it declares, by identity, and the modules it imports. A module
  * restored from its record answers without its tree being read.
  */
-class ClosureInfo(val impls: Map<Hash, ParsedImplAbilityDecl>, val dependencies: List<com.mezze.language.ast.ModulePath>)
+class ClosureInfo(
+    /**
+     * Each of the module's ability impls, by identity, with the name of the ability it implements (null for
+     * none): what walking a closure for impls asks of every module — known without reading the impls.
+     */
+    val implNames: Map<Hash, String?>,
+    private val implsOf: Lazy<Map<Hash, ParsedImplAbilityDecl>>,
+    val dependencies: List<com.mezze.language.ast.ModulePath>,
+) {
+    constructor(impls: Map<Hash, ParsedImplAbilityDecl>, dependencies: List<com.mezze.language.ast.ModulePath>) :
+        this(impls.mapValues { it.value.abilityName }, lazyOf(impls), dependencies)
+
+    /** The impls themselves: read (for a restored module, from the store) when first asked for. */
+    val impls: Map<Hash, ParsedImplAbilityDecl> get() = implsOf.value
+
+    /** Whether [impls] has been read. */
+    val implsRead: Boolean get() = implsOf.isInitialized()
+}
 
 data class ExportedItem(
     val name: String,
@@ -1264,7 +1281,8 @@ class ModuleResolver(
         if (!recordsOn() || !MezzeExecutors.platformThreadsAvailable) return
         for (p in paths) if (overlayFor(world, p) == null) ModuleParsePool.executor.execute {
             // Whatever goes wrong goes wrong again where the module is asked for, and is reported there.
-            try { StampRecords.load(p)?.let { r -> r.token; StampRecords.implsAhead(p, r.treeKey) } } catch (_: Throwable) { }
+            // (Its impls are not: a walk for impls reads their names from the record, and few of the impls.)
+            try { StampRecords.load(p)?.token } catch (_: Throwable) { }
         }
     }
 
@@ -1593,7 +1611,11 @@ class ModuleResolver(
 
             for ((m, r) in members) {
                 val tree = lazy { StampRecords.loadTree(m, r.treeKey) }
-                val closure = lazy { ClosureInfo(StampRecords.loadImpls(m, r.treeKey), r.dependencies.map { ModulePath.parse(it) }) }
+                // What a walk for impls needs of it is in its record; the impls are read only if one of them is asked for.
+                val closure = lazyOf(ClosureInfo(r.implNames, lazy {
+                    ResolverStats.implsRead.add(m)
+                    StampRecords.loadImpls(m, r.treeKey)
+                }, r.dependencies.map { ModulePath.parse(it) }))
                 putInCache(world, m, Module(
                     path = ModulePath.parse(m),
                     filePath = r.filePath,
@@ -2255,6 +2277,7 @@ class ModuleResolver(
                 },
                 lookups = recorder?.lookups(),
                 decls = built.declTable!!,
+                implNames = module.decls.filterIsInstance<ParsedImplAbilityDecl>().associate { it.identity to it.abilityName },
             ), module)
         }
     }
