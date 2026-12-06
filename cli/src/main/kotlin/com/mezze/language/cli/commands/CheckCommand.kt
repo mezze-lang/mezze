@@ -253,25 +253,6 @@ class CheckCommand {
         }
     }
 
-    /**
-     * What each project module but the program's own warned of, printed as [printWarnings] prints
-     * the program's: by module path, a module with none left out. Each is shown against its own source.
-     */
-    private fun renderModuleWarnings(modules: List<com.mezze.language.typechecker.module.ModuleWarnings>, appFile: File): Map<String, String> {
-        val app = appFile.absoluteFile.normalize()
-        val out = java.util.TreeMap<String, String>()
-        for (m in modules) {
-            if (m.warnings.isEmpty()) continue
-            val file = m.file?.let { File(it).absoluteFile.normalize() }
-            if (file == app) continue
-            val source = file?.let { try { it.readText() } catch (_: java.io.IOException) { null } }
-            out[m.path] = buildString {
-                for (w in m.warnings) append(com.mezze.language.langservice.printing.ErrorFormatter.formatWarning(w, source)).append("\n\n")
-            }
-        }
-        return out
-    }
-
     private fun checkPackage(currentDir: File, appName: String?, quiet: Boolean, jsonMode: Boolean) {
         // When this check began reading the project: what a record of it vouches for is what was settled by then.
         val began = CheckReplay.now()
@@ -397,9 +378,13 @@ class CheckCommand {
         var last: CheckReplay.Last? = null
         if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
-            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan) }
-            last?.takeIf { it.changed.isEmpty() }?.let {
-                printAll(java.util.TreeMap(it.warned).values + it.own)
+            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan) { if (!storeOpening) openStoreAhead() } }
+            last?.takeIf { it.changed.isEmpty() }?.let { was ->
+                // Every module's warnings as their rows say, read from the store: none there as recorded, and the check runs.
+                val warned = if (was.warned.isEmpty()) emptyList() else com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-warnings") {
+                    ModuleWarningsOutput.read(cacheStore.value, was.warned)
+                } ?: return@let
+                printAll(listOf(ModuleWarningsOutput.render(warned), was.own))
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
                 println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
                 return
@@ -410,11 +395,13 @@ class CheckCommand {
         if (hadStore && !storeOpening) openStoreAhead()
         preload()
         /** What a passing check printed, kept for [CheckReplay] where there is a store — with the project's modules, for checking an edit. */
-        fun remember(output: String, entry: com.mezze.language.parsedast.ParsedModule?, warned: Map<String, String>) {
+        fun remember(output: String, entry: com.mezze.language.parsedast.ParsedModule?, warned: Map<String, CheckReplay.Warned>?) {
             // A store still being opened is waited for: the result is printed, and the modules checked are
             // kept in it before the process ends. Checked on many threads, a project was done before its
             // new store was open, and its first check kept nothing to say again or to check an edit from.
             if (!cacheStore.isInitialized() && !storeOpening) return
+            // A module whose warnings are kept nowhere: nothing to say them again from.
+            if (warned == null) return CheckReplay.forget(records, appConfig.name, quiet)
             val read = com.mezze.language.typechecker.ModuleResolver.loadedFiles().map { File(it) }
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
                 val rootAbs = root.absoluteFile
@@ -434,17 +421,24 @@ class CheckCommand {
             val byFile = project.nodes.values.associateBy { it.file }
             val changed = was.changed.map { byFile[it]?.path ?: return@let }.toSet()
             val editStart = System.nanoTime()
+            // The warnings of every module that warned, read from the store beside the edit check: those of a
+            // module it checks again are replaced by what that check gives. Not there as recorded: the program is checked.
+            val keptWarnings = java.util.concurrent.CompletableFuture.supplyAsync {
+                if (was.warned.isEmpty()) emptyList() else ModuleWarningsOutput.read(cacheStore.value, was.warned)
+            }
             val now = com.mezze.language.typechecker.module.EditCheck.recheck(root.toPath(), project, changed, typeChecker) ?: return@let
-            // The modules checked again warn as their check now says; every other module as it did.
-            val warned = java.util.TreeMap(was.warned)
-            warned.keys.removeAll(now.rechecked)
-            warned.putAll(renderModuleWarnings(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(paths = now.rechecked), appFile))
-            printAll(warned.values)
-            print(was.own)
+            val kept = keptWarnings.join() ?: return@let
+            val fresh = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(paths = now.rechecked), appFile)
+            val refs = HashMap(was.warned)
+            refs.keys.removeAll(now.rechecked)
+            val freshRefs = ModuleWarningsOutput.refs(fresh)
+            freshRefs?.let(refs::putAll)
+            printAll(listOf(ModuleWarningsOutput.render(kept.filter { it.path !in now.rechecked } + fresh.map(ModuleWarningsOutput::module)), was.own))
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
-                CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.own, began, now.encode(), was.sources, was.stats, scan?.listing, warned)
+                if (freshRefs == null) CheckReplay.forget(records, appConfig.name, quiet)
+                else CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.own, began, now.encode(), was.sources, was.stats, scan?.listing, refs)
             }
             return
         }
@@ -550,20 +544,17 @@ class CheckCommand {
             }
 
             // Every project module's warnings, before the program's own: each as its check (or its kept entry) has them.
-            val modules = com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf()
+            val modules = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(), appFile)
             if (jsonMode) {
-                val app = appFile.absoluteFile.normalize()
-                val theirs = modules.filter { m -> m.file?.let { File(it).absoluteFile.normalize() } != app }.flatMap { it.warnings }
+                val theirs = modules.flatMap { it.warnings }
                 emitJson(JsonDiagnosticFormatter.ok(null, appConfig.name, typeCheckResult.typedModule, theirs + rawResult.warnings))
             } else if (quiet) {
-                val warned = renderModuleWarnings(modules, appFile)
-                printAll(warned.values)
+                printAll(listOf(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::module))))
                 val shown = printed { printWarnings(rawResult.warnings, source) }
                 println("OK (${String.format("%.1f", totalTime)}ms)")
-                remember(shown, ast, warned)
+                remember(shown, ast, ModuleWarningsOutput.refs(modules))
             } else {
-                val warned = renderModuleWarnings(modules, appFile)
-                printAll(warned.values)
+                printAll(listOf(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::module))))
                 val shown = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { printed {
                     printWarnings(rawResult.warnings, source)
                     val typedModule = typeCheckResult.typedModule
@@ -573,7 +564,7 @@ class CheckCommand {
                     println()
                 } }
                 println("Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
-                remember(shown, ast, warned)
+                remember(shown, ast, ModuleWarningsOutput.refs(modules))
             }
         } catch (e: TypeCheckError) {
             if (jsonMode) {

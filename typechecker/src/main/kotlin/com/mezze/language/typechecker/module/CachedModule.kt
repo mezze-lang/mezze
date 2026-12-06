@@ -95,8 +95,10 @@ data class CachedModule(
             headers: List<com.mezze.language.parsedast.ParsedDecl>,
             body: Lazy<Pair<TypedModule?, ParsedModule?>>,
             cutoff: Lazy<Cutoff?>?,
-            warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>,
+            warnings: CheckedModuleCache.KeptWarnings?,
             reused: Boolean = false,
+            /** Without kept [warnings]: what checking it warned of, as given. */
+            given: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList(),
         ): TypedModuleResult = TypedModuleResult(
             modulePath = modulePath,
             context = TypingContext.empty,
@@ -109,7 +111,8 @@ data class CachedModule(
             reusedByInterface = reused,
             kept = kept,
             keptHeaders = headers,
-            warnings = warnings,
+            keptWarnings = warnings,
+            warnings = given,
         )
 
         /** [result] to keep, or null when it has no typed module to keep. */

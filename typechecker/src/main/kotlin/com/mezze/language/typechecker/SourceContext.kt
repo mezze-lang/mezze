@@ -7,7 +7,8 @@ object SourceContext {
     /** The source last asked about, split once: every diagnostic of a module shows lines of the same text. */
     @Volatile private var split: Pair<String, List<String>>? = null
 
-    private fun linesOf(sourceCode: String): List<String> {
+    /** [sourceCode]'s lines, split once for the text last asked about. */
+    fun linesOf(sourceCode: String): List<String> {
         split?.let { (source, lines) -> if (source === sourceCode) return lines }
         return sourceCode.lines().also { split = sourceCode to it }
     }
@@ -16,8 +17,14 @@ object SourceContext {
         sourceCode: String,
         location: Loc,
         contextLines: Int = 2
+    ): String = formatCodeSnippet(linesOf(sourceCode), location, contextLines)
+
+    /** As above, of a source already split into [lines]: what many diagnostics of one file share. */
+    fun formatCodeSnippet(
+        lines: List<String>,
+        location: Loc,
+        contextLines: Int = 2
     ): String {
-        val lines = linesOf(sourceCode)
         val errorLine = location.startLine
         val errorColumn = location.startCol
 

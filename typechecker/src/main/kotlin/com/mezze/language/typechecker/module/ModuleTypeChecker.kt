@@ -395,12 +395,17 @@ class ModuleTypeChecker(
         fun warningsOf(world: World = World.DEFAULT, paths: Collection<String>? = null): List<ModuleWarnings> {
             val c = caches(world)
             val own = synchronized(c.modulesLock) { c.modules.toMap() }
-            return (paths ?: own.keys).asSequence()
+            val results = (paths ?: own.keys).asSequence()
                 .filter { !ModulePathConventions.isStdlib(it) }
-                .mapNotNull { p -> own[p]?.let { r -> ModuleWarnings(p, r.filePath, r.warnings) } }
-                .filter { m -> m.file == null || "/.deps/" !in m.file.replace('\\', '/') }
-                .sortedBy { it.path }
+                .mapNotNull { p -> own[p] }
+                .filter { r -> r.filePath == null || "/.deps/" !in r.filePath.replace('\\', '/') }
+                .sortedBy { it.modulePath }
                 .toList()
+            // Those read back have their warnings in the store: read together, not one module at a time.
+            CheckedModuleCache.KeptWarnings.load(results.mapNotNull { it.keptWarnings })
+            return results.map { r ->
+                ModuleWarnings(r.modulePath, r.filePath, r.keptWarnings?.key ?: CheckedModuleCache.keyFor(r.sourceHash), r.warnings)
+            }
         }
 
         /** [path]'s deep interface shape in [world] (see [deepShape]); null when a module of its closure is not checked there. */
@@ -450,7 +455,7 @@ class ModuleTypeChecker(
             if (same && !bodiless) return cached.takeIf { importsCheck(module) }
             // Checked in this process under other identities: taken while its trace holds.
             if (!same) cached.cutoff?.value?.let { cutoff ->
-                byInterface(module, cutoff, identityUnchanged = false, lowered = false, cached.warnings) { null }?.let {
+                byInterface(module, cutoff, identityUnchanged = false, lowered = false, cached.keptWarnings, cached.warnings) { null }?.let {
                     putInGlobalCache(world, module.modulePath, it)
                     return it
                 }
@@ -497,8 +502,9 @@ class ModuleTypeChecker(
         cutoff: Cutoff,
         identityUnchanged: Boolean,
         lowered: Boolean,
-        /** What checking it warned of: its source is unchanged, and what it reads of its imports is too. */
-        warnings: List<TypeChecker.TypeCheckWarning>,
+        /** What checking it warned of: its source is unchanged, and what it reads of its imports is too — kept, or [given]. */
+        warnings: CheckedModuleCache.KeptWarnings?,
+        given: List<TypeChecker.TypeCheckWarning> = emptyList(),
         asKept: () -> TypedModuleResult?,
     ): TypedModuleResult? {
         val trace = cutoff.trace ?: return null
@@ -533,7 +539,7 @@ class ModuleTypeChecker(
         }
         return CachedModule.lazyResult(
             path, module.filePath, module.sourceHash, module.identity, interfaceOf, headers, BodyCheckedAgain(path),
-            lazyOf(Cutoff(cutoff.iface, trace2, bytes, headers)), warnings, reused = true,
+            lazyOf(Cutoff(cutoff.iface, trace2, bytes, headers)), warnings, reused = true, given = given,
         )
     }
 
@@ -969,5 +975,8 @@ class ModuleTypeChecker(
 
 }
 
-/** What checking one project module warned of: [file] is its source. */
-class ModuleWarnings(val path: String, val file: String?, val warnings: List<TypeChecker.TypeCheckWarning>)
+/**
+ * What checking one project module warned of: [file] is its source, and [key] what its warnings are kept
+ * under in the store ([CheckedModuleCache.keyFor]), where they are.
+ */
+class ModuleWarnings(val path: String, val file: String?, val key: String?, val warnings: List<TypeChecker.TypeCheckWarning>)

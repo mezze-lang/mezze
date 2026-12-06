@@ -342,6 +342,15 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         checked[modulePath]?.takeIf { it.key == key }?.body
 
+    private val warned = java.util.concurrent.ConcurrentHashMap<String, CheckedWarnings>()
+
+    override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) {
+        if (rows.isEmpty()) warned.remove(modulePath) else warned[modulePath] = CheckedWarnings(key, rows.toList())
+    }
+
+    override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =
+        modulePaths.mapNotNull { p -> warned[p]?.let { p to it } }.toMap()
+
     private class Stamped(val key: String, val record: ByteArray, val tree: ByteArray, val impls: ByteArray)
     private val stamped = java.util.concurrent.ConcurrentHashMap<String, Stamped>()
 
@@ -608,6 +617,7 @@ class InMemoryMezzeStore : MezzeStore {
         typedModules.clear()
         monoSpecializations.clear()
         checked.clear()
+        warned.clear()
         stamped.clear()
         // Preserved: modules, parsedModules, metadata.
     }

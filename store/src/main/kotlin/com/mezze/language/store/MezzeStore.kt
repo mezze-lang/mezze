@@ -365,6 +365,20 @@ interface MezzeStore : AutoCloseable {
     fun getCheckedBody(modulePath: String, key: String): ByteArray?
 
     /**
+     * What checking [modulePath] warned of, as rows: replacing whatever was kept for it before, so a
+     * module that now warns of nothing keeps none. [key] names what it was checked from, as
+     * [putCheckedModule]'s does. Kept apart from the checked module, and written whether or not that is:
+     * `mez check` prints them, rendered against the source only when it does.
+     */
+    fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>)
+
+    /**
+     * The warnings [putCheckedWarnings] kept for each of [modulePaths] that has any, in one read: by
+     * module path, with the key each was kept under, in the order they were put.
+     */
+    fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings>
+
+    /**
      * A module as last STAMPED (its declarations given their identities): the
      * [record] of what it was stamped from and what its importers need of it, the
      * stamped [tree], and the ability [impls] it declares — each read only when
@@ -803,6 +817,23 @@ data class EffectPerformerRow(val hash: Hash, val effectHash: Hash, val performe
  * One written expression node: the declaration it is in ([ownerHash]), its
  * `std::syntax` kind (`BinaryExpr`), what it spells (`==`), and where.
  */
+/**
+ * One warning a module's check gave: its code (a `WarningCode` name, or null), where it is — [file] null
+ * for the module's own file — and its message as written.
+ */
+data class WarningRow(
+    val code: String?,
+    val file: String?,
+    val startLine: Int,
+    val startCol: Int,
+    val endLine: Int,
+    val endCol: Int,
+    val message: String,
+)
+
+/** A module's kept warnings: the [key] they were put under, and the [rows]. */
+class CheckedWarnings(val key: String, val rows: List<WarningRow>)
+
 data class OccurrenceRow(
     val ownerHash: Hash,
     val kind: String,

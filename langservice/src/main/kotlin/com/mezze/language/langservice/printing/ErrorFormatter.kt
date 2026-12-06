@@ -24,13 +24,17 @@ object ErrorFormatter {
      * A warning, in the same shape as an error: `warning[W0501]: …`, where it
      * is, and the line. Without this the CLI only ever counted warnings.
      */
-    fun formatWarning(warning: TypeChecker.TypeCheckWarning, sourceCode: String? = null): String = buildString {
+    fun formatWarning(warning: TypeChecker.TypeCheckWarning, sourceCode: String? = null): String =
+        formatWarningIn(warning, sourceCode?.let(SourceContext::linesOf))
+
+    /** [formatWarning] against a source already split into [lines]: what the warnings of one module share. */
+    fun formatWarningIn(warning: TypeChecker.TypeCheckWarning, lines: List<String>?): String = buildString {
         val code = warning.code?.let { "[${it.display()}]" } ?: ""
         appendLine(warnHead("warning$code: ${warning.message}"))
         val loc = warning.loc
         if (loc != null) {
             appendLine("  --> ${loc.file.ifEmpty { "<input>" }}:${loc.startLine}:${loc.startCol}")
-            if (sourceCode != null) append(SourceContext.formatCodeSnippet(sourceCode, loc))
+            if (lines != null) append(SourceContext.formatCodeSnippet(lines, loc))
         }
     }.trim()
 

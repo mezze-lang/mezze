@@ -267,6 +267,10 @@ class ChainedMezzeStore(
         all.firstNotNullOfOrNull { it.getCheckedInterface(modulePath, key) }
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         all.firstNotNullOfOrNull { it.getCheckedBody(modulePath, key) }
+    override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) =
+        primary.putCheckedWarnings(modulePath, key, rows)
+    override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =
+        primary.getCheckedWarnings(modulePaths)
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
         primary.putStampedModule(modulePath, key, record, tree, impls)
     override fun writesPaused() = primary.writesPaused()

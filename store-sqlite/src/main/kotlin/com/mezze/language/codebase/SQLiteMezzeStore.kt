@@ -152,7 +152,9 @@ class SQLiteMezzeStore private constructor(
         // 26: checked_modules and stamped_modules hold their bytes as written,
         //    not deflated: they are compact already, and deflating them was a
         //    third of what keeping a check cost.
-        const val SCHEMA_VERSION = 26
+        // 27: checked_warnings — what checking each module warned of, as rows
+        //    (code, span, message), rendered against the source only when printed.
+        const val SCHEMA_VERSION = 27
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1297,6 +1299,25 @@ class SQLiteMezzeStore private constructor(
                 )
             """.trimIndent())
 
+            // What checking a module warned of, one row each, in the order given:
+            // replaced whenever the module is checked again. `file` is null for the
+            // module's own file. Compiler-derived, wiped with the rest by a new `mez`.
+            s.executeUpdate("""
+                CREATE TABLE checked_warnings (
+                    module_path TEXT NOT NULL,
+                    seq         INTEGER NOT NULL,
+                    key         TEXT NOT NULL,
+                    code        TEXT,
+                    file        TEXT,
+                    start_line  INTEGER NOT NULL,
+                    start_col   INTEGER NOT NULL,
+                    end_line    INTEGER NOT NULL,
+                    end_col     INTEGER NOT NULL,
+                    message     TEXT NOT NULL,
+                    PRIMARY KEY (module_path, seq)
+                ) WITHOUT ROWID
+            """.trimIndent())
+
             // A module as last stamped: the record of what it was stamped from
             // and what its importers need of it, and the stamped tree, read only
             // when asked for. One row per module. Compiler-derived, wiped with
@@ -2332,6 +2353,80 @@ class SQLiteMezzeStore private constructor(
             getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed
+    }
+
+    private val clearWarningsStmt: PreparedStatement by lazy {
+        conn.prepareStatement("DELETE FROM checked_warnings WHERE module_path = ?")
+    }
+
+    private val putWarningStmt: PreparedStatement by lazy {
+        conn.prepareStatement(
+            "INSERT INTO checked_warnings (module_path, seq, key, code, file, start_line, start_col, end_line, end_col, message) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+    }
+
+    override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) {
+        synchronized(this) {
+            // One commit for the module's rows (or none of its own, inside a caller's transaction).
+            val own = conn.autoCommit
+            if (own) conn.autoCommit = false
+            try {
+                clearWarningsStmt.setString(1, modulePath)
+                clearWarningsStmt.executeUpdate()
+                rows.forEachIndexed { i, r ->
+                    putWarningStmt.setString(1, modulePath)
+                    putWarningStmt.setInt(2, i)
+                    putWarningStmt.setString(3, key)
+                    putWarningStmt.setString(4, r.code)
+                    putWarningStmt.setString(5, r.file)
+                    putWarningStmt.setInt(6, r.startLine)
+                    putWarningStmt.setInt(7, r.startCol)
+                    putWarningStmt.setInt(8, r.endLine)
+                    putWarningStmt.setInt(9, r.endCol)
+                    putWarningStmt.setString(10, r.message)
+                    putWarningStmt.addBatch()
+                }
+                if (rows.isNotEmpty()) putWarningStmt.executeBatch()
+                if (own) conn.commit()
+            } catch (e: Exception) {
+                if (own) conn.rollback()
+                throw e
+            } finally {
+                if (own) conn.autoCommit = true
+            }
+        }
+    }
+
+    private val allWarningsStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT module_path, key, code, file, start_line, start_col, end_line, end_col, message FROM checked_warnings ORDER BY module_path, seq")
+    }
+
+    private val warningsOfStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT module_path, key, code, file, start_line, start_col, end_line, end_col, message FROM checked_warnings WHERE module_path = ? ORDER BY seq")
+    }
+
+    override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> {
+        if (modulePaths.isEmpty()) return emptyMap()
+        val wanted = modulePaths as? Set<String> ?: modulePaths.toHashSet()
+        class Acc(val key: String) { val rows = ArrayList<WarningRow>() }
+        val found = HashMap<String, Acc>()
+        fun read(rs: java.sql.ResultSet) {
+            while (rs.next()) {
+                val path = rs.getString(1)
+                if (path !in wanted) continue
+                val acc = found.getOrPut(path) { Acc(rs.getString(2)) }
+                acc.rows += WarningRow(rs.getString(3), rs.getString(4), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getString(9))
+            }
+        }
+        synchronized(this) {
+            // A few modules are looked up each; many, in one pass over the table.
+            if (wanted.size <= 8) for (p in wanted) {
+                warningsOfStmt.setString(1, p)
+                warningsOfStmt.executeQuery().use(::read)
+            } else allWarningsStmt.executeQuery().use(::read)
+        }
+        return found.mapValues { (_, a) -> CheckedWarnings(a.key, a.rows) }
     }
 
     private val putStampedStmt: PreparedStatement by lazy {
