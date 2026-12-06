@@ -304,6 +304,7 @@ object WireRunner {
                 launchRun(lastCompile, null)
                 prevHashes = lastCompile.hashes
             }
+            collectIdle(timing)
 
             // Set up file watcher. No keyboard shortcuts — stdin belongs
             // to the user program (see std::effects::stdin). Reload via
@@ -430,6 +431,10 @@ object WireRunner {
                             n.files.filterTo(savedSince) { compiled.changedSince(watchedDirs.keys, it) }
                         }
                         if (savedSince.isNotEmpty()) events.add(DevEvent.FilesChanged(savedSince))
+                        // Idle until the next save, and holding only ids: what the compile made is garbage now.
+                        // Collected here, while nothing waits on it, rather than promoted and kept until a
+                        // collection mid-compile — the heap (and the process) otherwise grew with every reload.
+                        else if (events.isEmpty()) collectIdle(timing)
                     }
                 }
             }
@@ -516,6 +521,13 @@ object WireRunner {
      * typed-module. Only invalidates modules under the project root —
      * stdlib never changes during a dev session.
      */
+    /** A full collection while `mez dev` waits for a save: a compile's garbage, gone before the next compile. */
+    private fun collectIdle(timing: Boolean) {
+        val t = System.nanoTime()
+        System.gc()
+        if (timing) System.err.println("[dev] idle collection ${(System.nanoTime() - t) / 1_000_000}ms")
+    }
+
     private fun invalidateChangedModules(changedFiles: Set<String>, projectRoot: File) {
         val rootPath = projectRoot.toPath().toAbsolutePath().normalize()
         val toEvict = mutableSetOf<String>()
