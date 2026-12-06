@@ -44,7 +44,7 @@ import java.io.DataOutputStream
  * packed closure differs (`LoweredUnits.verify`, `NativeBuildPath`).
  */
 object FinalPrograms {
-    private const val SCHEME = "final-program-3"
+    private const val SCHEME = "final-program-4"
 
     /** Set by a build that packs an app: only it keeps and reads final IR. */
     @Volatile
@@ -77,7 +77,7 @@ object FinalPrograms {
     fun open(store: MezzeStore, entry: String): Session {
         awaitKept()
         val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
-        val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.decode(it) }.getOrNull() } }
+        val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.read(store, entry, it) }.getOrNull() } }
         // The closure's elements are needed only at packing: read beside lowering.
         val pack = index?.let { java.util.concurrent.CompletableFuture.supplyAsync { OldPack.read(store, entry) } }
         return Session(store, entry, index, pack).also { last = it }
@@ -131,49 +131,67 @@ object FinalPrograms {
     ) {
         val position: HashMap<Hash, Int> = HashMap<Hash, Int>(user.size * 2).also { m -> for (i in user.indices) m[hashes[user[i]]] = i }
 
-        fun encode(): ByteArray {
-            val out = ByteArrayOutputStream()
-            val d = DataOutputStream(out)
-            fun ints(a: IntArray) { d.writeInt(a.size); for (x in a) d.writeInt(x) }
-            d.writeUTF(SCHEME)
-            d.writeInt(hashes.size); for (h in hashes) HashCodec.write(d, h)
-            d.writeInt(user.size)
-            for (i in user.indices) {
-                d.writeInt(user[i]); d.writeByte(digests[i].size); d.write(digests[i])
-                ints(s0refs[i]); ints(s10refs[i]); ints(mentions[i])
-            }
-            ints(wrappers); ints(refolded); ints(hofs); ints(closureHofs)
-            d.writeInt(shaped.size); for ((h, m) in shaped.entries.sortedBy { it.key }) { d.writeInt(h); ints(m) }
-            d.writeInt(plans.size)
-            for ((h, p) in plans.entries.sortedBy { it.key }) { d.writeInt(h); d.writeUTF(p.paramName); d.writeInt(p.fields.size); for (f in p.fields) d.writeUTF(f) }
-            return out.toByteArray()
-        }
-
         companion object {
-            fun decode(bytes: ByteArray): Index {
-                val d = DataInputStream(bytes.inputStream())
-                fun ints(): IntArray = IntArray(d.readInt()) { d.readInt() }
+            /**
+             * The index as kept: [facts] (the whole-program facts, and how many rows
+             * there are), and a row a user function in the store's `final_index` —
+             * read whole; an edit's build writes only the rows it computed again.
+             */
+            internal fun read(store: MezzeStore, entry: String, facts: ByteArray): Index? {
+                val n = Numbering()
+                val d = DataInputStream(facts.inputStream())
                 check(d.readUTF() == SCHEME)
                 val scratch = ByteArray(254)
-                val hashes = Array(d.readInt()) { HashCodec.read(d, scratch) }
-                val n = d.readInt()
-                val user = IntArray(n); val digests = arrayOfNulls<ByteArray>(n)
-                val s0 = arrayOfNulls<IntArray>(n); val s10 = arrayOfNulls<IntArray>(n); val mentions = arrayOfNulls<IntArray>(n)
-                for (i in 0 until n) {
-                    user[i] = d.readInt(); digests[i] = ByteArray(d.readUnsignedByte()).also { d.readFully(it) }
-                    s0[i] = ints(); s10[i] = ints(); mentions[i] = ints()
-                }
-                val wrappers = ints(); val refolded = ints(); val hofs = ints(); val closureHofs = ints()
-                val shaped = HashMap<Int, IntArray>().also { m -> repeat(d.readInt()) { m[d.readInt()] = ints() } }
+                fun hashes(): IntArray = IntArray(d.readInt()) { n.of(HashCodec.read(d, scratch)) }
+                val count = d.readInt()
+                val wrappers = hashes(); val refolded = hashes(); val hofs = hashes(); val closureHofs = hashes()
+                val shaped = HashMap<Int, IntArray>().also { m -> repeat(d.readInt()) { m[n.of(HashCodec.read(d, scratch))] = hashes() } }
                 val plans = HashMap<Int, ParamScalarizer.Plan>().also { m ->
                     repeat(d.readInt()) {
-                        val h = d.readInt(); val p = d.readUTF(); val fields = List(d.readInt()) { d.readUTF() }
-                        m[h] = ParamScalarizer.Plan(hashes[h], p, fields)
+                        val h = HashCodec.read(d, scratch); val p = d.readUTF(); val fields = List(d.readInt()) { d.readUTF() }
+                        m[n.of(h)] = ParamScalarizer.Plan(h, p, fields)
                     }
                 }
+                val user = IntArray(count); val digests = arrayOfNulls<ByteArray>(count)
+                val s0 = arrayOfNulls<IntArray>(count); val s10 = arrayOfNulls<IntArray>(count); val mentions = arrayOfNulls<IntArray>(count)
+                var i = 0
+                val ok = store.readFinalIndex(entry) { h, row ->
+                    if (i >= count) { i++; return@readFinalIndex }
+                    val r = DataInputStream(row.inputStream())
+                    fun refs(): IntArray = IntArray(r.readInt()) { n.of(HashCodec.read(r, scratch)) }
+                    user[i] = n.of(h); digests[i] = ByteArray(r.readUnsignedByte()).also { r.readFully(it) }
+                    s0[i] = refs(); s10[i] = refs(); mentions[i] = refs()
+                    i++
+                }
+                // Rows and facts are written in one transaction; any other count is not this index.
+                if (!ok && count > 0 || i != count) return null
                 @Suppress("UNCHECKED_CAST")
-                return Index(hashes, user, digests as Array<ByteArray>, s0 as Array<IntArray>, s10 as Array<IntArray>, mentions as Array<IntArray>,
+                return Index(n.hashes.toTypedArray(), user, digests as Array<ByteArray>, s0 as Array<IntArray>, s10 as Array<IntArray>, mentions as Array<IntArray>,
                     wrappers, refolded, hofs, closureHofs, shaped, plans)
+            }
+
+            /** [r] as its `final_index` row. */
+            internal fun row(r: Row): ByteArray {
+                val out = ByteArrayOutputStream(64 + 34 * (r.s0refs.size + r.s10refs.size + r.mentions.size))
+                val d = DataOutputStream(out)
+                fun refs(hs: Collection<Hash>) { d.writeInt(hs.size); for (h in hs) HashCodec.write(d, h) }
+                d.writeByte(r.digest.size); d.write(r.digest)
+                refs(r.s0refs); refs(r.s10refs); refs(r.mentions.sortedBy { it.hex })
+                return out.toByteArray()
+            }
+
+            /** The facts as kept, for an index of [count] rows. */
+            internal fun facts(count: Int, f: Facts, closureHofs: Set<Hash>): ByteArray {
+                val out = ByteArrayOutputStream()
+                val d = DataOutputStream(out)
+                fun hashes(hs: Collection<Hash>) { d.writeInt(hs.size); for (h in hs.sortedBy { it.hex }) HashCodec.write(d, h) }
+                d.writeUTF(SCHEME)
+                d.writeInt(count)
+                hashes(f.wrappers); hashes(f.refolded); hashes(f.hofs); hashes(closureHofs)
+                d.writeInt(f.shaped.size); for ((h, m) in f.shaped.entries.sortedBy { it.key.hex }) { HashCodec.write(d, h); hashes(m) }
+                d.writeInt(f.plans.size)
+                for ((h, p) in f.plans.entries.sortedBy { it.key.hex }) { HashCodec.write(d, h); d.writeUTF(p.paramName); d.writeInt(p.fields.size); for (x in p.fields) d.writeUTF(x) }
+                return out.toByteArray()
             }
         }
     }
@@ -187,7 +205,7 @@ object FinalPrograms {
     }
 
     /** What a build knows of each user function, to keep in the next [Index]. */
-    private class Row(val hash: Hash, val digest: ByteArray, val s0refs: Collection<Hash>, val s10refs: Collection<Hash>, val mentions: Collection<Hash>)
+    internal class Row(val hash: Hash, val digest: ByteArray, val s0refs: Collection<Hash>, val s10refs: Collection<Hash>, val mentions: Collection<Hash>)
 
     private fun refsOf(fn: FunctionIR): Set<Hash> {
         val q = ArrayDeque<Hash>()
@@ -267,7 +285,7 @@ object FinalPrograms {
                 val why = PhaseTiming.phase(null, "final-incremental") { e.run() }
                 if (why == null) {
                     engine = e; fullBecause = null; dirty = e.dirtyHashes()
-                    rows = e.rows(); facts = e.facts()
+                    facts = e.facts()
                     // Through [held], not the engine itself: [release] lets the engine (and every
                     // function it read back) go, whoever still holds the list.
                     val ref = java.util.concurrent.atomic.AtomicReference(e)
@@ -391,17 +409,24 @@ object FinalPrograms {
             val c = reused ?: closureRows ?: return null
             val closure = c.order
             val f = facts ?: return null
-            val n = Numbering()
-            val user = IntArray(rows.size); val digests = ArrayList<ByteArray>(); val s0 = ArrayList<IntArray>(); val s10 = ArrayList<IntArray>(); val m = ArrayList<IntArray>()
-            for ((i, r) in rows.withIndex()) {
-                user[i] = n.of(r.hash); digests.add(r.digest)
-                s0.add(r.s0refs.map { n.of(it) }.toIntArray()); s10.add(r.s10refs.map { n.of(it) }.toIntArray()); m.add(n.all(r.mentions))
+            // The index's rows: an edit's build writes those of the functions it computed and drops
+            // those of functions gone; a full build writes every one, in place of what was kept.
+            val indexRows: List<Pair<Hash, ByteArray>>
+            val gone: Collection<Hash>
+            val count: Int
+            if (e != null) {
+                // `rows`: none written — for a test to show the next build reads the index whole or not at all.
+                val now = if ("rows" in omit) emptyList() else e.dirtyHashes().filter { it in e.userHashes }
+                indexRows = now.toList().parallelStream().map { h -> h to Index.row(e.rowOf(h, f)) }.toList()
+                gone = if ("rows" in omit) emptyList() else e.removedHashes()
+                count = e.userHashes.size
+            } else {
+                indexRows = rows.parallelStream().map { r -> r.hash to Index.row(r) }.toList()
+                gone = emptyList()
+                count = rows.size
             }
-            val facts = arrayOf(n.all(f.wrappers), n.all(f.refolded), n.all(f.hofs), n.all(if (reused != null) e!!.closureHofsNow else closureHofs))
-            val shapedIdx = f.shaped.entries.associate { (h, ms) -> n.of(h) to n.all(ms) }
-            val plansIdx = f.plans.entries.associate { (h, p) -> n.of(h) to p }
-            val bytes = Index(n.hashes.toTypedArray(), user, digests.toTypedArray(), s0.toTypedArray(), s10.toTypedArray(), m.toTypedArray(),
-                facts[0], facts[1], facts[2], facts[3], shapedIdx, plansIdx).encode()
+            val replace = e == null
+            val bytes = Index.facts(count, f, if (reused != null) e!!.closureHofsNow else closureHofs)
             // Each element's digest: kept for one reused as it was, worked out for the rest.
             val elementDigests = java.util.stream.IntStream.range(0, closure.size).parallel()
                 .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList()
@@ -423,10 +448,11 @@ object FinalPrograms {
                     for ((k, h) in closure.withIndex()) {
                         val d = elementDigests[k]
                         if (old[h]?.contentEquals(d) == true) continue
-                        put.add(com.mezze.language.store.FinalElement(h, d, c.element(k)))
+                        put.add(com.mezze.language.store.FinalElement(h, d, c.element(k), c.sizes[k]))
                     }
                     val now = closure.toHashSet()
                     store.updateFinalClosure(entry, put, old.keys.filter { it !in now })
+                    store.updateFinalIndex(entry, indexRows, gone, replace)
                     store.putLoweredUnit(indexId(entry), key(), bytes)
                     JarChunks.keep(store, entry, chunks)
                 }
@@ -460,7 +486,7 @@ object FinalPrograms {
     }
 
     /** The whole-program facts a build keeps ([Index]). */
-    private class Facts(
+    internal class Facts(
         val wrappers: Set<Hash>,
         val refolded: Set<Hash>,
         val hofs: Set<Hash>,
@@ -666,16 +692,14 @@ object FinalPrograms {
             }
         }
 
-        /** Each user function's row for the next index: the kept one unless it was computed now. */
-        fun rows(): List<Row> {
-            val shaped = facts().shaped.keys
-            return deduped.map { f ->
-                val i = old.position[f.hash]
-                if (f.hash !in dirty && i != null) Row(f.hash, old.digests[i], old.s0refs[i].map { old.hashes[it] }, old.s10refs[i].map { old.hashes[it] },
-                    old.mentions[i].map { old.hashes[it] })
-                else Row(f.hash, f.digest, refsOf(f.ir), refsOf(at(10, f.hash)!!), ParamScalarizer.mentions(at(6, f.hash)!!).filter { it in shaped })
-            }
+        /** [h]'s row for the next index, computed now: [h] is dirty. */
+        fun rowOf(h: Hash, f: Facts): Row {
+            val fn = user.getValue(h)
+            return Row(h, fn.digest, refsOf(fn.ir), refsOf(at(10, h)!!), ParamScalarizer.mentions(at(6, h)!!).filter { it in f.shaped })
         }
+
+        /** The functions the last build kept that this program has no more. */
+        fun removedHashes(): Set<Hash> = removed
 
         private var factsMemo: Facts? = null
 

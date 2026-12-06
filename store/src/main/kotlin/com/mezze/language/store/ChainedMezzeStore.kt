@@ -303,6 +303,9 @@ class ChainedMezzeStore(
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = primary.readFinalClosure(entry, withBytes, each)
     override fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) = primary.updateFinalClosure(entry, put, removed)
     override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean = primary.readIrElements(digests, each)
+    override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean = primary.readFinalIndex(entry, each)
+    override fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) =
+        primary.updateFinalIndex(entry, put, removed, replace)
     override fun putFunctionStubs(hashes: Collection<Hash>) = primary.putFunctionStubs(hashes)
     override fun updateAppFunctionHashes(name: String, was: Set<Hash>, now: Collection<Hash>) = primary.updateAppFunctionHashes(name, was, now)
     override fun getDeclsForModule(modulePath: String): List<DeclRow> =

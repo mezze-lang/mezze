@@ -414,6 +414,23 @@ class InMemoryMezzeStore : MezzeStore {
         return true
     }
 
+    private val finalIndexes = HashMap<String, HashMap<Hash, ByteArray>>()
+
+    @Synchronized
+    override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean {
+        val rows = finalIndexes[entry] ?: return false
+        for ((h, r) in rows) each(h, r)
+        return true
+    }
+
+    @Synchronized
+    override fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {
+        val rows = finalIndexes.getOrPut(entry) { HashMap() }
+        if (replace) rows.clear()
+        for (h in removed) rows.remove(h)
+        for ((h, r) in put) rows[h] = r
+    }
+
     @Synchronized
     override fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) {
         val rows = finalClosures.getOrPut(entry) { java.util.TreeMap() }

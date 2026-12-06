@@ -366,6 +366,38 @@ class IncrementalLoweringTest {
     }
 
     /**
+     * The final-IR index is kept a row a function, and an edit's build writes only
+     * the rows of the functions it computed again (and drops those of functions
+     * gone): each build of a sequence of edits reuses what the one before it kept,
+     * and packs what a build from nothing packs. With the rows not written
+     * (`-Dmezze.final.omit=rows`), the next build finds the functions the last one
+     * computed unknown or changed, and computes them again.
+     */
+    @Test
+    fun `an edit's build rewrites the index rows of the functions it computed`() {
+        val sequence = { jvm: List<String> ->
+            program()
+            build(jvm)
+            edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+            val (_, out1) = build(jvm)
+            // Elsewhere: what the first edit computed is unchanged now, and read from its rows.
+            edit("src/side.mz", "n * 3", "n * 4")
+            val (ir, out2) = build(jvm)
+            Triple(ir, out1, out2)
+        }
+        val (kept, first, second) = sequence(verify)
+        assertEquals("true", finalLine(first).groupValues[1], first)
+        assertEquals("true", finalLine(second).groupValues[1], second)
+        assertTrue(kept.contentEquals(fromScratch(verify)), "the build after two edits packed other IR than a build from nothing")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        val (_, _, unwritten) = sequence(listOf("-Dmezze.final.omit=rows"))
+        val computed = { out: String -> finalLine(out).groupValues[2].toIntOrNull() ?: Int.MAX_VALUE }
+        assertTrue(computed(unwritten) > computed(second),
+            "with the rows not written, the next build computed no more than with them: ${finalLine(unwritten).value} vs ${finalLine(second).value}")
+    }
+
+    /**
      * A `mez dev` compile packs no jar, but keeps the jar's chunks under the keys a
      * build reads (JarChunks), off its path: a build after it deflates nothing again
      * and writes what a build from nothing writes. Before, dev kept its final IR but

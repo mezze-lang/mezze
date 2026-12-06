@@ -469,6 +469,18 @@ interface MezzeStore : AutoCloseable {
     fun updateFinalClosure(entry: String, put: List<FinalElement>, removed: Collection<Hash>) {}
 
     /**
+     * [entry]'s final-IR index (`FinalPrograms`): a row a user function, each handed
+     * to [each] with its hash, in no set order. False when the store keeps none.
+     */
+    fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean = false
+
+    /**
+     * [entry]'s final-IR index changed: each of [put] written, each of [removed]
+     * deleted — with [replace], every row it had deleted first.
+     */
+    fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {}
+
+    /**
      * What checking [modulePath] warned of, as rows: replacing whatever was kept for it before, so a
      * module that now warns of nothing keeps none. [key] names what it was checked from, as
      * [putCheckedModule]'s does. Kept apart from the checked module, and written whether or not that is:

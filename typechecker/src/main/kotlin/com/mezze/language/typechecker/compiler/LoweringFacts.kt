@@ -122,6 +122,21 @@ internal object LoweringFacts {
         private val store: MezzeStore,
         private val refs: Map<String, Ref>,
     ) {
+        /**
+         * Every module's kept facts, read in one query and decoded on every core as the
+         * session opens — beside what the build does before it asks for the first.
+         */
+        private val prefetched: java.util.concurrent.CompletableFuture<Map<String, Module>> = java.util.concurrent.CompletableFuture.supplyAsync {
+            val byId = HashMap<Hash, String>(refs.size * 2)
+            for ((path, r) in refs) byId[r.id] = path
+            val rows = com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-read") { store.getLoweredUnits(refs.values.associate { it.id to it.key }) }
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-decode") {
+                rows.entries.toList().parallelStream()
+                    .map { (id, bytes) -> read(bytes, Module.serializer())?.let { byId.getValue(id) to it } }
+                    .filter { it != null }.map { it!! }
+                    .toList().toMap(java.util.concurrent.ConcurrentHashMap())
+            }
+        }
         private val cached = HashMap<String, Module>()
         private val seeds = HashMap<String, List<Seed>>()
         private val units = HashMap<String, List<Unit>>()
@@ -131,9 +146,9 @@ internal object LoweringFacts {
 
         private fun cached(m: TypedModule): Module? {
             val ref = refs[m.path] ?: return null
+            if (refs[m.path] == null) return null
             cached[m.path]?.let { return it }
-            val bytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-read") { store.getLoweredUnit(ref.id, ref.key) } ?: return null
-            val module = com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-decode") { read(bytes, Module.serializer()) } ?: return null
+            val module = prefetched.join()[m.path] ?: return null
             cached[m.path] = module
             return module
         }

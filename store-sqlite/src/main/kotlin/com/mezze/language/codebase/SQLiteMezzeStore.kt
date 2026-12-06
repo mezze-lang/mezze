@@ -162,7 +162,7 @@ class SQLiteMezzeStore private constructor(
         //    (code, span, message), rendered against the source only when printed.
         //    and module_closures — each module's imports and impls' abilities, one
         //    small row beside its stamp record: an edit check walks them in one read.
-        const val SCHEMA_VERSION = 29
+        const val SCHEMA_VERSION = 30
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1351,10 +1351,21 @@ class SQLiteMezzeStore private constructor(
                     entry  TEXT NOT NULL,
                     hash   TEXT NOT NULL,
                     digest BLOB NOT NULL,
+                    size   INTEGER NOT NULL,
                     PRIMARY KEY (entry, hash)
                 ) WITHOUT ROWID
             """.trimIndent())
             s.executeUpdate("CREATE INDEX idx_final_closure_digest ON final_closure(digest)")
+            // A program's final-IR index (FinalPrograms): a row a user function — its lowered
+            // digest and what it names — so an edit's build rewrites only the rows it computed.
+            s.executeUpdate("""
+                CREATE TABLE final_index (
+                    entry TEXT NOT NULL,
+                    hash  TEXT NOT NULL,
+                    row   BLOB NOT NULL,
+                    PRIMARY KEY (entry, hash)
+                ) WITHOUT ROWID
+            """.trimIndent())
 
             // What checking a module warned of, one row each, in the order given:
             // replaced whenever the module is checked again. `file` is null for the
@@ -2624,7 +2635,8 @@ class SQLiteMezzeStore private constructor(
     // time: read beside lowering, a scan of the whole closure held up every other reader.
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (com.mezze.language.store.FinalElement) -> Unit): Boolean {
         val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
-            else "SELECT c.hash, c.digest, length(e.bytes) FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
+            // The element's length kept beside its digest: a scan of the closure's rows, no lookup of each element.
+            else "SELECT hash, digest, size FROM final_closure WHERE entry = ? AND hash >= ? AND hash < ? ORDER BY hash"
         var any = false
         val digits = "0123456789abcdef"
         for (i in digits.indices) {
@@ -2666,8 +2678,12 @@ class SQLiteMezzeStore private constructor(
             }
             st.executeBatch()
         }
-        conn.prepareStatement("INSERT OR REPLACE INTO final_closure (entry, hash, digest) VALUES (?, ?, ?)").use { st ->
-            for (e in put) { st.setString(1, entry); st.setString(2, e.hash.hex); st.setBytes(3, e.digest); st.addBatch() }
+        conn.prepareStatement("INSERT OR REPLACE INTO final_closure (entry, hash, digest, size) VALUES (?, ?, ?, ?)").use { st ->
+            for (e in put) {
+                val size = e.bytes?.size ?: e.size
+                require(size >= 0) { "a packed closure's element is kept with its length" }
+                st.setString(1, entry); st.setString(2, e.hash.hex); st.setBytes(3, e.digest); st.setInt(4, size); st.addBatch()
+            }
             st.executeBatch()
         }
         conn.prepareStatement("DELETE FROM final_closure WHERE entry = ? AND hash = ?").use { st ->
@@ -2675,6 +2691,32 @@ class SQLiteMezzeStore private constructor(
             st.executeBatch()
         }
         deleteUnnamedElements(replaced)
+    }
+
+    override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean {
+        val rows = ArrayList<Pair<Hash, ByteArray>>(10_000)
+        synchronized(this) {
+            conn.prepareStatement("SELECT hash, row FROM final_index WHERE entry = ?").use { st ->
+                st.setString(1, entry)
+                st.executeQuery().use { rs -> while (rs.next()) rows.add(com.mezze.language.typedast.HashIntern.of(rs.getString(1)) to rs.getBytes(2)) }
+            }
+        }
+        for ((h, r) in rows) each(h, r)
+        return rows.isNotEmpty()
+    }
+
+    @Synchronized
+    override fun updateFinalIndex(entry: String, put: List<Pair<Hash, ByteArray>>, removed: Collection<Hash>, replace: Boolean) {
+        if (replace) conn.prepareStatement("DELETE FROM final_index WHERE entry = ?").use { st -> st.setString(1, entry); st.executeUpdate() }
+        else if (removed.isNotEmpty()) conn.prepareStatement("DELETE FROM final_index WHERE entry = ? AND hash = ?").use { st ->
+            for (h in removed) { st.setString(1, entry); st.setString(2, h.hex); st.addBatch() }
+            st.executeBatch()
+        }
+        if (put.isEmpty()) return
+        conn.prepareStatement("INSERT OR REPLACE INTO final_index (entry, hash, row) VALUES (?, ?, ?)").use { st ->
+            for ((h, r) in put) { st.setString(1, entry); st.setString(2, h.hex); st.setBytes(3, r); st.addBatch(); putSinceCheckpoint += r.size }
+            st.executeBatch()
+        }
     }
 
     @Synchronized
