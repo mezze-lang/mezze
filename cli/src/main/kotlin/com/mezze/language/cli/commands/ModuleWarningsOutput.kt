@@ -60,6 +60,19 @@ internal object ModuleWarningsOutput {
         return sorted.parallelStream().map { m -> renderModule(m, head) }.toList()
     }
 
+    /** One module's warnings as [render] prints them. */
+    fun renderOne(m: Kept): ByteArray =
+        if (m.data.isEmpty()) ByteArray(0)
+        else renderModule(m, Head(ErrorFormatter.warningHeadStart.toByteArray(), ErrorFormatter.warningHeadEnd.toByteArray()))
+
+    /** [m]'s warnings as a [CheckReport.Part] of the file they are in. */
+    fun part(m: ModuleWarnings, base: File): CheckReport.Part =
+        CheckReport.Part(CheckReport.key(m.file ?: m.path, base), warningCount = m.warnings.size) { renderOne(kept(m)) }
+
+    /** Kept warnings, [count] of them, as a [CheckReport.Part] of the file they are in. */
+    fun part(k: Kept, count: Int, base: File): CheckReport.Part =
+        CheckReport.Part(CheckReport.key(k.file ?: k.path, base), warningCount = count) { renderOne(k) }
+
     private class Head(val start: ByteArray, val end: ByteArray)
 
     private val CODES: Map<String, ByteArray> =

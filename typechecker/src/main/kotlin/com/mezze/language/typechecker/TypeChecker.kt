@@ -142,6 +142,11 @@ class TypeChecker(
             // Without it, `x.` completion loses ability methods on first open of
             // a file that has an error (no prior successful result to fall back on).
             val importContext: ModuleImportContext? = null,
+            /**
+             * What the module's text shows without its types, found though it failed: unused imports, dead
+             * code. `mez check` prints them beside the errors — an unused `parse` is the clue to an undefined `pars`.
+             */
+            val warnings: List<TypeCheckWarning> = emptyList(),
         ) : TypeCheckResult()
     }
 
@@ -696,11 +701,13 @@ class TypeChecker(
                 if (importFailureErrors.isEmpty()) done else TypeCheckResult.Failure(
                     errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
                     typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
+                    warnings = (done as? TypeCheckResult.Failure)?.warnings ?: (done as? TypeCheckResult.Success)?.warnings ?: emptyList(),
                 )
             }
             is CoreResult.Rejected -> TypeCheckResult.Failure(
                 errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
                 expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
+                warnings = textWarnings(parsedModule, importContext, loadedModules),
             )
         }
         } // end withHashResolver
@@ -734,6 +741,22 @@ class TypeChecker(
                 code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
             )
         }
+
+    /** The warnings [parsedModule]'s text gives, its types aside: dead code, then unused imports. */
+    private fun textWarnings(
+        parsedModule: ParsedModule,
+        importContext: ModuleImportContext?,
+        loadedModules: Map<ModulePath, TypedModuleResult>,
+    ): List<TypeCheckWarning> {
+        val warnings = ArrayList<TypeCheckWarning>()
+        DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        val abilityOps: Map<String, Set<String>> =
+            ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
+                .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
+        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules))
+            .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        return warnings
+    }
 
     /**
      * What follows inference for a module it checked: the lints, validators and
@@ -785,7 +808,10 @@ class TypeChecker(
         val validator = TypeValidator(context, registry, buildResult.implDeclarations, strictTopLevel)
         collectValidationResult(validator.validate(parsedModule, results, substitution, typed), errors, validationWarnings)
         if (errors.isNotEmpty()) {
-            return TypeCheckResult.Failure(errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext)
+            return TypeCheckResult.Failure(
+                errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext,
+                warnings = textWarnings(parsedModule, importContext, loadedModules),
+            )
         }
 
         val warnings = out.unused.mapTo(mutableListOf()) { u ->
@@ -803,12 +829,7 @@ class TypeChecker(
                 loc = d.loc, code = com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER,
             )
         }
-        DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
-        val abilityOps: Map<String, Set<String>> =
-            ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
-                .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
-        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules))
-            .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        warnings += textWarnings(parsedModule, importContext, loadedModules)
         val deprecationWarnings = com.mezze.language.typechecker.validation.DeprecationLinter.lint(
             typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
             effectName = { h ->

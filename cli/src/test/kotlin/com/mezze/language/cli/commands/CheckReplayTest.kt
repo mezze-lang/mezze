@@ -35,8 +35,8 @@ class CheckReplayTest {
         return process.exitValue() to output
     }
 
-    /** The output without its last line, which carries the time taken. */
-    private fun body(output: String) = output.trimEnd().lines().dropLast(1).joinToString("\n")
+    /** The output with the time it took taken out: everything else, the closing summary line included, must agree. */
+    private fun body(output: String) = output.replace(Regex("""\([0-9.]+ms\)"""), "")
 
     @Test
     fun `an unchanged project prints the same, and a change is checked`() {

@@ -91,6 +91,9 @@ class ModuleTypeChecker(
 
             /** Each checked module's [deepShape], with the check (epoch) and the result it was worked out for. */
             val deepShapes = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, TypedModuleResult, String>>()
+
+            /** What each module that failed its last check here warned of, beside its errors ([failedWarningsOf]). */
+            val failedWarnings = java.util.concurrent.ConcurrentHashMap<String, ModuleWarnings>()
         }
 
         /** See [Caches.verdicts]. [failure] is how it failed — null when it checks. */
@@ -143,6 +146,7 @@ class ModuleTypeChecker(
         fun clearCache(world: World = World.DEFAULT) {
             val c = caches(world)
             synchronized(c.modulesLock) { c.modules.clear(); c.effects.clear(); c.abilities.clear(); c.headersStale = false; headerVersion.incrementAndGet() }
+            c.failedWarnings.clear()
             c.verdicts.clear()
             // Each holds the result it was worked out for: a cleared cache keeps none of them alive.
             c.deepShapes.clear()
@@ -418,6 +422,18 @@ class ModuleTypeChecker(
                 ModuleWarnings(r.modulePath, r.filePath, r.keptWarnings?.key ?: CheckedModuleCache.keyFor(r.sourceHash), r.warnings)
             }
         }
+
+        /**
+         * What each project module whose check failed in [world] warned of — the warnings its text gives
+         * ([TypeChecker.TypeCheckResult.Failure.warnings]); not the stdlib's, nor a dependency package's.
+         * Sorted by module path. Kept nowhere: a failed check leaves no record to replay.
+         */
+        @JvmStatic
+        fun failedWarningsOf(world: World = World.DEFAULT): List<ModuleWarnings> =
+            caches(world).failedWarnings.values
+                .filter { !ModulePathConventions.isStdlib(it.path) && (it.file == null || "/.deps/" !in it.file.replace('\\', '/')) }
+                .filter { m -> caches(world).let { c -> synchronized(c.modulesLock) { m.path !in c.modules } } }
+                .sortedBy { it.path }
 
         /** [path]'s deep interface shape in [world] (see [deepShape]); null when a module of its closure is not checked there. */
         internal fun deepShapeOf(world: World, path: String): String? = ModuleTypeChecker(world = world).deepShape(path)
@@ -914,6 +930,7 @@ class ModuleTypeChecker(
                     made = typedModule
 
                     putInGlobalCache(world, module.modulePath, typedModule)
+                    c.failedWarnings.remove(module.modulePath)
                     // Its imports checked, or it would not have.
                     if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
                     if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule)
@@ -935,6 +952,7 @@ class ModuleTypeChecker(
                             diagnostic = if (error.origin == null) error.copy(origin = origin) else error,
                         )
                     }
+                    c.failedWarnings[module.modulePath] = ModuleWarnings(module.modulePath, module.filePath, null, result.warnings)
                     ModuleTypeCheckResult.Failure(errors).also {
                         if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
                     }

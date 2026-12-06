@@ -65,8 +65,8 @@ class CheckCommand {
         out.flush()
     }
 
-    /** Run [block], printing what it prints, and return that too. */
-    private fun printed(block: () -> Unit): String {
+    /** What [block] prints, not printed: any large type in it written out, as printing it would. */
+    private fun captured(block: () -> Unit): String {
         val original = System.out
         val buffer = java.io.ByteArrayOutputStream()
         // Kept to be said again by a later run: any large type in it is written out here, as it is printed.
@@ -76,9 +76,81 @@ class CheckCommand {
         } finally {
             System.setOut(original)
         }
-        val text = buffer.toString(Charsets.UTF_8)
-        print(text)
-        return text
+        return buffer.toString(Charsets.UTF_8)
+    }
+
+    /**
+     * What a passing check printed of the program itself, kept for the replay: how many [modules] it read, the
+     * program's own warnings ([warnings] of them, as [text]), and what follows every file's warnings ([after]:
+     * the program's summary). The other modules' warnings are kept as rows ([CheckReplay.Last.warned]).
+     */
+    private class Own(val modules: Int, val warnings: Int, val text: String, val after: String) {
+        fun encode(): String = "$modules\n$warnings\n${text.length}\n$text$after"
+
+        companion object {
+            fun decode(s: String): Own? {
+                val a = s.indexOf('\n'); if (a < 0) return null
+                val b = s.indexOf('\n', a + 1); if (b < 0) return null
+                val c = s.indexOf('\n', b + 1); if (c < 0) return null
+                val modules = s.substring(0, a).toIntOrNull() ?: return null
+                val warnings = s.substring(a + 1, b).toIntOrNull() ?: return null
+                val length = s.substring(b + 1, c).toIntOrNull() ?: return null
+                if (c + 1 + length > s.length) return null
+                return Own(modules, warnings, s.substring(c + 1, c + 1 + length), s.substring(c + 1 + length))
+            }
+        }
+    }
+
+    /** The project's modules this run read: the program's own and every one it loaded ([CheckReport.moduleCount]). */
+    private fun modulesRead(appFile: File): Int =
+        CheckReport.moduleCount(com.mezze.language.typechecker.ModuleResolver.loadedFiles().map(::File) + appFile)
+
+    /** The program's own warnings as printed: each followed by a blank line. */
+    private fun warningsText(warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>, source: String): String =
+        if (warnings.isEmpty()) "" else captured { printWarnings(warnings, source) }
+
+    /**
+     * Every project module's warnings but [appFile]'s, as parts: those that checked, and those that failed
+     * (their text's warnings, found beside their errors).
+     */
+    private fun otherWarningParts(appFile: File, root: File): List<CheckReport.Part> {
+        val ok = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(), appFile)
+        val failed = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.failedWarningsOf(), appFile)
+        return (ok + failed).map { ModuleWarningsOutput.part(it, root) }
+    }
+
+    /** [errors] as parts, each under its file: the program's own (no origin) under [appKey]. */
+    private fun errorParts(
+        errors: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>, source: String, appKey: String, root: File,
+    ): List<CheckReport.Part> {
+        val files = HashMap<String, String?>()
+        return errors.map { err ->
+            val text = try { ErrorFormatter.formatReported(err, source, files) } catch (_: Exception) { err.message }
+            val key = if (err.origin == null) appKey else err.loc?.file?.let { CheckReport.key(it, root) } ?: appKey
+            CheckReport.Part(key, listOf(text))
+        }
+    }
+
+    /**
+     * A failed check's output, laid out by [CheckReport]: each file with errors, its warnings beside them;
+     * then the closing lines and the summary. Exits with [exitCode].
+     */
+    private fun reportErrors(parts: List<CheckReport.Part>, modules: Int, codes: List<com.mezze.language.parsedast.diagnostics.ErrorCode>, exitCode: Int): Nothing {
+        val counts = CheckReport.counts(parts)
+        val closing = buildString {
+            append("error: aborting due to ").append(counts.errors).append(if (counts.errors == 1) " previous error" else " previous errors").append('\n')
+            codes.firstOrNull { ExplainDocs.hasDoc(it) }?.let { append("\nFor more information about this error, try `mez --explain ").append(it.display()).append("`.\n") }
+            append('\n').append(CheckReport.summary(modules, counts)).append('\n')
+        }
+        printAll(CheckReport.body(parts), closing)
+        kotlin.system.exitProcess(exitCode)
+    }
+
+    /** Every warning of the project's modules and [appWarnings], as `--json` lists them: none left out. */
+    private fun allWarningsJson(appFile: File, appWarnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>): List<DiagnosticJson> {
+        val ok = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(), appFile)
+        val failed = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.failedWarningsOf(), appFile)
+        return ((ok + failed).flatMap { it.warnings } + appWarnings).map { JsonDiagnosticFormatter.fromWarning(it) }
     }
 
     private fun checkFile(file: File, quiet: Boolean, jsonMode: Boolean) {
@@ -132,7 +204,8 @@ class CheckCommand {
                     if (jsonMode) {
                         if (parseResult.errors.isNotEmpty()) {
                             jsonExitWith(absPath, null,
-                                parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) },
+                                parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) } +
+                                    result.warnings.map { JsonDiagnosticFormatter.fromWarning(it) },
                                 exitCode = 3)
                         }
                         emitJson(JsonDiagnosticFormatter.ok(absPath, null, typedModule, result.warnings))
@@ -144,6 +217,10 @@ class CheckCommand {
                         // previous parse errors" footer from
                         // ParseErrorFormatter.formatAll already says it;
                         // exit non-zero so callers see a failure.
+                        // A file with errors shows its warnings beside them.
+                        println()
+                        printWarnings(result.warnings, source)
+                        println(CheckReport.summary(1, CheckReport.Counts(parseResult.errors.size, result.warnings.size, result.warnings.size)))
                         kotlin.system.exitProcess(3)
                     }
                     printWarnings(result.warnings, source)
@@ -154,11 +231,13 @@ class CheckCommand {
                         println()
                         println("Parse: ${String.format("%.1f", parseTime)}ms | Check: ${String.format("%.1f", typeCheckTime)}ms | Total: ${String.format("%.1f", totalTime)}ms")
                     }
+                    println(CheckReport.summary(1, CheckReport.Counts(0, result.warnings.size, result.warnings.size)))
                 }
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> {
                     if (jsonMode) {
                         val diags = parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) } +
-                                    result.errors.map { JsonDiagnosticFormatter.fromTypeCheckError(it) }
+                                    result.errors.map { JsonDiagnosticFormatter.fromTypeCheckError(it) } +
+                                    result.warnings.map { JsonDiagnosticFormatter.fromWarning(it) }
                         jsonExitWith(absPath, null, diags,
                             exitCode = if (parseResult.errors.isNotEmpty()) 3 else 4)
                     }
@@ -178,6 +257,10 @@ class CheckCommand {
                         println("($total errors: ${parts.joinToString(" + ")})")
                     }
                     printExplainHint(result.errors.map { it.code })
+                    // A file with errors shows its warnings beside them.
+                    if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
+                    val errors = parseResult.errors.size + result.errors.size
+                    println(CheckReport.summary(1, CheckReport.Counts(errors, result.warnings.size, result.warnings.size)))
                     kotlin.system.exitProcess(if (parseResult.errors.isNotEmpty()) 3 else 4)
                 }
             }
@@ -391,13 +474,17 @@ class CheckCommand {
             val replayStart = System.nanoTime()
             last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan, recordText = recordText) { if (!storeOpening) openStoreAhead() } }
             last?.takeIf { it.changed.isEmpty() }?.let { was ->
+                val own = Own.decode(was.own) ?: return@let
                 // Every module's warnings as their rows say, read from the store: none there as recorded, and the check runs.
                 val warned = if (was.warned.isEmpty()) emptyList() else com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-warnings") {
                     ModuleWarningsOutput.read(cacheStore.value, was.warned)
                 } ?: return@let
-                printAll(ModuleWarningsOutput.render(warned), was.own)
+                val parts = warned.map { ModuleWarningsOutput.part(it, was.warned.getValue(it.path).count, root) } +
+                    CheckReport.Part(CheckReport.key(appFile.path, root), warningCount = own.warnings) { own.text.toByteArray(Charsets.UTF_8) }
+                printAll(CheckReport.body(parts), own.after)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
                 println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
+                println(CheckReport.summary(own.modules, CheckReport.counts(parts)))
                 return
             }
             // The check reads the sources the replay just read, as it read them.
@@ -437,6 +524,7 @@ class CheckCommand {
             val keptWarnings = java.util.concurrent.CompletableFuture.supplyAsync {
                 if (was.warned.isEmpty()) emptyList() else ModuleWarningsOutput.read(cacheStore.value, was.warned)
             }
+            val ownWas = Own.decode(was.own) ?: return@let
             val now = com.mezze.language.typechecker.module.EditCheck.recheck(root.toPath(), project, changed, typeChecker) ?: return@let
             val kept = keptWarnings.join() ?: return@let
             val fresh = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(paths = now.rechecked), appFile)
@@ -444,12 +532,18 @@ class CheckCommand {
             refs.keys.removeAll(now.rechecked)
             val freshRefs = ModuleWarningsOutput.refs(fresh)
             freshRefs?.let(refs::putAll)
-            printAll(ModuleWarningsOutput.render(kept.filter { it.path !in now.rechecked } + fresh.map(ModuleWarningsOutput::kept)), was.own)
+            // The modules read now: the program and each module of the project as the edit left it.
+            val own = Own(CheckReport.moduleCount(now.nodes.values.map { File(it.file).let { f -> if (f.isAbsolute) f else File(root, it.file) } } + appFile), ownWas.warnings, ownWas.text, ownWas.after)
+            val parts = kept.filter { it.path !in now.rechecked }.map { ModuleWarningsOutput.part(it, was.warned.getValue(it.path).count, root) } +
+                fresh.map { ModuleWarningsOutput.part(it, root) } +
+                CheckReport.Part(CheckReport.key(appFile.path, root), warningCount = own.warnings) { own.text.toByteArray(Charsets.UTF_8) }
+            printAll(CheckReport.body(parts), own.after)
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
+            println(CheckReport.summary(own.modules, CheckReport.counts(parts)))
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
                 if (freshRefs == null) CheckReplay.forget(records, appConfig.name, quiet)
-                else CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, was.own, began, now.encode(), was.sources, was.stats, scan?.listing, refs)
+                else CheckReplay.record(records, root, appConfig.name, quiet, manifestText, was.files.values, own.encode(), began, now.encode(), was.sources, was.stats, scan?.listing, refs)
             }
             return
         }
@@ -463,11 +557,7 @@ class CheckCommand {
             // feed the partial ParsedModule into the typechecker.
             val parseResult = parser.parseWithRecovery(source, file = appFile.name)
             val ast = parseResult.module
-
-            // Text mode prints parse errors first then continues; JSON mode collects all.
-            if (!jsonMode && parseResult.errors.isNotEmpty()) {
-                println(ParseErrorFormatter.formatAll(parseResult.errors))
-            }
+            val appKey = CheckReport.key(appFile.path, root)
 
             // Run via the result-returning lower-level API so we can show
             // ALL collected errors (#218), not just the first one — sibling
@@ -481,48 +571,39 @@ class CheckCommand {
                     .filterKeys { !it.startsWith("std::") }.values
                 System.err.println("[timing] bodies read: ${all.count { it.bodyRead }} of ${all.size}")
             }
+            // The program's own warnings: found beside its errors too, where its text shows them.
+            val ownWarnings = when (rawResult) {
+                is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> rawResult.warnings
+                is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success -> rawResult.warnings
+            }
+            // A parse error is the program's: listed under its file, first.
+            val parseParts = parseResult.errors.map { CheckReport.Part(appKey, listOf(ParseErrorFormatter.format(it))) }
+            fun ownPart() = CheckReport.Part(appKey, warningCount = ownWarnings.size) { warningsText(ownWarnings, source).toByteArray(Charsets.UTF_8) }
 
             when (rawResult) {
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> {
                     if (jsonMode) {
                         val diags = parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) } +
-                                    rawResult.errors.map { JsonDiagnosticFormatter.fromTypeCheckError(it) }
+                                    rawResult.errors.map { JsonDiagnosticFormatter.fromTypeCheckError(it) } +
+                                    allWarningsJson(appFile, ownWarnings)
                         jsonExitWith(null, appConfig.name, diags,
                             exitCode = if (parseResult.errors.isNotEmpty()) 3 else 4)
                     }
-                    if (parseResult.errors.isNotEmpty()) println()
-                    println(TypeCheckRunner.formatErrors(rawResult, source))
-                    if (parseResult.errors.isNotEmpty()) {
-                        // Re-print combined summary that includes parse counts.
-                        // (formatErrors already prints "(N errors: N type)" when N > 1,
-                        // but we need the parse breakdown too.)
-                        val total = parseResult.errors.size + rawResult.errors.size
-                        if (total > 1) {
-                            val parts = buildList {
-                                if (parseResult.errors.isNotEmpty()) add("${parseResult.errors.size} parse")
-                                if (rawResult.errors.isNotEmpty()) add("${rawResult.errors.size} type")
-                            }
-                            println("\n($total errors: ${parts.joinToString(" + ")})")
-                        }
-                    }
-                    kotlin.system.exitProcess(if (parseResult.errors.isNotEmpty()) 3 else 4)
+                    reportErrors(
+                        parseParts + errorParts(rawResult.errors, source, appKey, root) + ownPart() + otherWarningParts(appFile, root),
+                        modulesRead(appFile), rawResult.errors.map { it.code },
+                        exitCode = if (parseResult.errors.isNotEmpty()) 3 else 4,
+                    )
                 }
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success -> {
-                    if (jsonMode) {
-                        if (parseResult.errors.isNotEmpty()) {
+                    if (parseResult.errors.isNotEmpty()) {
+                        // Parse errors, though the typecheck succeeded on what parsed: a failure all the same.
+                        if (jsonMode) {
                             jsonExitWith(null, appConfig.name,
-                                parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) },
+                                parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) } + allWarningsJson(appFile, ownWarnings),
                                 exitCode = 3)
                         }
-                        // Successful — fall through; we still want to populate the
-                        // store + emit ok JSON below. Don't return here; the store
-                        // population happens in the shared tail.
-                    } else if (parseResult.errors.isNotEmpty()) {
-                        // Parse errors but typecheck succeeded on the
-                        // partial AST. The footer from
-                        // ParseErrorFormatter.formatAll already says it;
-                        // exit non-zero so callers see a failure.
-                        kotlin.system.exitProcess(3)
+                        reportErrors(parseParts + ownPart() + otherWarningParts(appFile, root), modulesRead(appFile), emptyList(), exitCode = 3)
                     }
                     /* fall through */
                 }
@@ -548,41 +629,41 @@ class CheckCommand {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-entry-check") { EntryPointCheck.entryDiagnostic(decls, entryName, typeCheckResult.metadataByHash, typeCheckResult.allEffects, typeCheckResult.performerEffects) }?.let { d ->
                 if (jsonMode) {
                     jsonExitWith(null, appConfig.name,
-                        DiagnosticJson(Severity.ERROR, code = d.code.display(), message = d.message), exitCode = 4)
+                        listOf(DiagnosticJson(Severity.ERROR, code = d.code.display(), message = d.message)) + allWarningsJson(appFile, ownWarnings),
+                        exitCode = 4)
                 }
-                println(d.render())
-                kotlin.system.exitProcess(4)
+                reportErrors(listOf(CheckReport.Part(appKey, listOf(d.render().trimEnd()))) + ownPart() + otherWarningParts(appFile, root),
+                    modulesRead(appFile), listOf(d.code), exitCode = 4)
             }
 
-            // Every project module's warnings, before the program's own: each as its check (or its kept entry) has them.
+            // Every project module's warnings, the program's among them, by file.
             val modules = ModuleWarningsOutput.of(com.mezze.language.typechecker.module.ModuleTypeChecker.warningsOf(), appFile)
             if (jsonMode) {
                 val theirs = modules.flatMap { it.warnings }
                 emitJson(JsonDiagnosticFormatter.ok(null, appConfig.name, typeCheckResult.typedModule, theirs + rawResult.warnings))
-            } else if (quiet) {
-                printAll(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::kept)))
-                val shown = printed { printWarnings(rawResult.warnings, source) }
-                println("OK (${String.format("%.1f", totalTime)}ms)")
-                remember(shown, ast, ModuleWarningsOutput.refs(modules))
             } else {
-                printAll(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::kept)))
-                val shown = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { printed {
-                    printWarnings(rawResult.warnings, source)
+                val count = modulesRead(appFile)
+                val text = warningsText(rawResult.warnings, source)
+                val parts = modules.map { ModuleWarningsOutput.part(it, root) } +
+                    CheckReport.Part(appKey, warningCount = rawResult.warnings.size) { text.toByteArray(Charsets.UTF_8) }
+                val after = if (quiet) "" else com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { captured {
                     val typedModule = typeCheckResult.typedModule
                     if (typedModule != null) {
                         printTypedModuleSummary(typedModule)
                     }
                     println()
                 } }
-                println("Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
-                remember(shown, ast, ModuleWarningsOutput.refs(modules))
+                printAll(CheckReport.body(parts), after)
+                println(if (quiet) "OK (${String.format("%.1f", totalTime)}ms)" else "Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
+                println(CheckReport.summary(count, CheckReport.counts(parts)))
+                remember(Own(count, rawResult.warnings.size, text, after).encode(), ast, ModuleWarningsOutput.refs(modules))
             }
         } catch (e: TypeCheckError) {
             if (jsonMode) {
                 jsonExitWith(null, appConfig.name, JsonDiagnosticFormatter.fromTypeCheckError(e), exitCode = 4)
             }
-            println(ErrorFormatter.format(e, source))
-            kotlin.system.exitProcess(4)
+            reportErrors(listOf(CheckReport.Part(CheckReport.key(appFile.path, root), listOf(ErrorFormatter.format(e, source)))) + otherWarningParts(appFile, root),
+                modulesRead(appFile), listOf(e.code), exitCode = 4)
         } catch (e: com.mezze.language.typechecker.module.ModuleError) {
             // A module failed to resolve its imports, which aborted the whole
             // app-entry walk. Rather than stop the project on this one error,
@@ -624,7 +705,10 @@ class CheckCommand {
 
         val parser = MezzeParser()
         val jsonDiags = mutableListOf<DiagnosticJson>()
-        val out = StringBuilder()
+        // Each module's status line, its errors, and its own warnings as printed: those are shown beside its
+        // errors, or — when no module has any — every module's; otherwise they are only counted.
+        class Status(val line: String, val errors: String, val errorCount: Int, val warnings: String, val warningCount: Int)
+        val statuses = ArrayList<Status>()
         var failed = 0
         // Each diagnostic is listed under the module that has it, once: one an
         // import reported only where it points, and only the first time.
@@ -638,47 +722,63 @@ class CheckCommand {
             val src = f.readText()
             val parseResult = parser.parseWithRecovery(src, f.name)
             val errs = StringBuilder()
+            var errCount = 0
+            var warnings: List<TypeChecker.TypeCheckWarning> = emptyList()
             try {
                 val r = TypeChecker(strictTopLevel = true)
                     .checkParsedModule(parseResult.module, root.toPath(), enablePrelude = true)
                 if (parseResult.errors.isNotEmpty()) {
                     errs.append(ParseErrorFormatter.formatAll(parseResult.errors))
+                    errCount += parseResult.errors.size
                     if (jsonMode) jsonDiags += parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) }
                 }
+                warnings = when (r) {
+                    is TypeChecker.TypeCheckResult.Failure -> r.warnings
+                    is TypeChecker.TypeCheckResult.Success -> r.warnings
+                }
+                if (jsonMode) jsonDiags += warnings.map { JsonDiagnosticFormatter.fromWarning(it) }
                 if (r is TypeChecker.TypeCheckResult.Failure) {
                     val mine = r.errors.filter { e -> e.origin.let { it == null || pointsInto(e, f) && listed.add(it) } }
                     if (mine.isNotEmpty()) errs.append(TypeCheckRunner.formatErrors(r.copy(errors = mine), src))
+                    errCount += mine.size
                     if (jsonMode) jsonDiags += mine.map { JsonDiagnosticFormatter.fromTypeCheckError(it) }
                 }
             } catch (e: TypeCheckError) {
-                errs.append(ErrorFormatter.format(e, src))
+                errs.append(ErrorFormatter.format(e, src)); errCount++
                 if (jsonMode) jsonDiags += JsonDiagnosticFormatter.fromTypeCheckError(e)
             } catch (e: com.mezze.language.typechecker.module.ModuleError) {
-                errs.append(ErrorFormatter.formatModuleError(e))
+                errs.append(ErrorFormatter.formatModuleError(e)); errCount++
                 if (jsonMode) jsonDiags += JsonDiagnosticFormatter.fromModuleError(e)
             } catch (e: com.mezze.language.typechecker.ModuleError) {
                 val c = com.mezze.language.typechecker.module.ModuleLoader.toModuleError(e)
-                errs.append(ErrorFormatter.formatModuleError(c))
+                errs.append(ErrorFormatter.formatModuleError(c)); errCount++
                 if (jsonMode) jsonDiags += JsonDiagnosticFormatter.fromModuleError(c)
             } catch (e: com.mezze.language.parser.ParseException) {
-                errs.append(ParseErrorFormatter.format(e))
+                errs.append(ParseErrorFormatter.format(e)); errCount++
                 if (jsonMode) jsonDiags += JsonDiagnosticFormatter.fromParseException(e)
             }
 
-            if (errs.isNotEmpty()) {
-                failed++
-                out.append("✗ ").append(rel).append('\n').append(errs).append('\n')
-            } else {
-                out.append("✓ ").append(rel).append('\n')
-            }
+            if (errs.isNotEmpty()) failed++
+            statuses += Status(if (errs.isNotEmpty()) "✗ $rel" else "✓ $rel", errs.toString(), maxOf(errCount, if (errs.isNotEmpty()) 1 else 0),
+                warningsText(warnings, src), warnings.size)
         }
 
         if (jsonMode) {
             jsonExitWith(null, appName, jsonDiags, exitCode = if (failed > 0) 4 else 0)
         }
+        val out = StringBuilder()
+        for (st in statuses) {
+            out.append(st.line).append('\n')
+            // With errors anywhere, a module's warnings are shown only beside its own errors.
+            if (st.errors.isNotEmpty()) out.append(st.errors).append("\n\n")
+            if (st.errors.isNotEmpty() || failed == 0) out.append(st.warnings)
+        }
         print(out)
         val passed = files.size - failed
         println("\n$passed of ${files.size} modules passed" + if (failed > 0) " · $failed with errors" else "")
+        val warnings = statuses.sumOf { it.warningCount }
+        println(CheckReport.summary(files.size, CheckReport.Counts(statuses.sumOf { it.errorCount }, warnings,
+            if (failed == 0) warnings else statuses.filter { it.errors.isNotEmpty() }.sumOf { it.warningCount })))
         kotlin.system.exitProcess(if (failed > 0) 4 else 0)
     }
 

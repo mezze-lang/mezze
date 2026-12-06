@@ -25,7 +25,7 @@ import java.security.MessageDigest
  */
 internal object CheckReplay {
     private const val KEY = "check-replay:"
-    private const val FORMAT = "check-replay 5"
+    private const val FORMAT = "check-replay 6"
     private const val OUTPUT = "\u0000output"
     private const val PROJECT = "\u0000project"
     private const val WARNED = "\u0000warned"
