@@ -267,6 +267,8 @@ class ChainedMezzeStore(
         all.firstNotNullOfOrNull { it.getCheckedInterface(modulePath, key) }
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
         all.firstNotNullOfOrNull { it.getCheckedBody(modulePath, key) }
+    override fun putModuleClosure(modulePath: String, row: ModuleClosureRow?) = primary.putModuleClosure(modulePath, row)
+    override fun getModuleClosures(): Map<String, ModuleClosureRow> = primary.getModuleClosures()
     override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) =
         primary.putCheckedWarnings(modulePath, key, rows)
     override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =

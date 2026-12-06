@@ -73,3 +73,51 @@ class SQLiteCheckedWarningsTest : CheckedWarningsContract() {
 class InMemoryCheckedWarningsTest : CheckedWarningsContract() {
     override fun open(): MezzeStore = InMemoryMezzeStore()
 }
+
+/**
+ * A module's closure row — what it imports and its impls' abilities, as last stamped — is read for every
+ * module in one call; a newer one replaces it, none removes it, and a new compiler wipes them.
+ */
+abstract class ModuleClosuresContract {
+
+    abstract fun open(): MezzeStore
+
+    private lateinit var store: MezzeStore
+
+    @BeforeEach fun setUp() { store = open() }
+    @AfterEach fun tearDown() { store.close() }
+
+    private fun row(source: String, deps: List<String> = listOf("app::a", "std::str"), impls: List<Pair<String, String?>> = listOf("ab" to "Describe", "cd" to null)) =
+        com.mezze.language.store.ModuleClosureRow("mez 1", "/p/src/lib.mz", source, "tk-$source", deps, impls)
+
+    @Test
+    fun `every row comes back in one read, as put`() {
+        store.putModuleClosure("app::lib", row("s1"))
+        store.putModuleClosure("app::leaf", row("s2", deps = emptyList(), impls = emptyList()))
+        assertEquals(mapOf("app::lib" to row("s1"), "app::leaf" to row("s2", emptyList(), emptyList())), store.getModuleClosures())
+    }
+
+    @Test
+    fun `a newer row replaces the older, and none removes it`() {
+        store.putModuleClosure("app::lib", row("s1"))
+        store.putModuleClosure("app::lib", row("s2"))
+        assertEquals(mapOf("app::lib" to row("s2")), store.getModuleClosures())
+        store.putModuleClosure("app::lib", null)
+        assertEquals(emptyMap<String, Any>(), store.getModuleClosures())
+    }
+
+    @Test
+    fun `a new compiler wipes them`() {
+        store.putModuleClosure("app::lib", row("s1"))
+        store.wipeTypecheckCaches()
+        assertEquals(emptyMap<String, Any>(), store.getModuleClosures())
+    }
+}
+
+class SQLiteModuleClosuresTest : ModuleClosuresContract() {
+    override fun open(): MezzeStore = SQLiteMezzeStore.inMemory()
+}
+
+class InMemoryModuleClosuresTest : ModuleClosuresContract() {
+    override fun open(): MezzeStore = InMemoryMezzeStore()
+}

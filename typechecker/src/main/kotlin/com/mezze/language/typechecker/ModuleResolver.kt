@@ -567,6 +567,14 @@ class ModuleResolver(
             @Volatile var trustedEpoch: Long = -1
             /** Each trusted module's deep interface shape as that check left it, where it is known: see [trustedDeepShape]. */
             @Volatile var trustedDeep: Map<String, String> = emptyMap()
+            /**
+             * Whether trusted modules' closures are read from their rows: only while an edit check runs. The
+             * program's check that may continue it plans what it checks from the modules restored, and a module
+             * never restored is never checked there — nor are its warnings reported.
+             */
+            @Volatile var closuresByRow = false
+            /** Trusted modules' closures, read from their rows rather than restored, in the [trustedEpoch] check. */
+            val trustedClosures = java.util.concurrent.ConcurrentHashMap<String, ClosureInfo>()
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -735,7 +743,16 @@ class ModuleResolver(
             val c = caches(world)
             c.trusted = paths
             c.trustedDeep = deep
+            c.trustedClosures.clear()
             c.trustedEpoch = c.epoch
+        }
+
+        /** While [on], trusted modules' closures are read from their rows ([trustedClosure]): set for the length of an edit check. */
+        internal fun closuresByRow(world: World, on: Boolean) {
+            val c = caches(world)
+            c.closuresByRow = on
+            // What was walked by rows is not what the program's check, continuing this one, walks: it restores.
+            if (!on) synchronized(c) { c.closureEpoch = 0 }
         }
 
         /** Whether [path] is settled in this check of [world]: stamped, restored or found current, and stamped again by nothing. */
@@ -1257,9 +1274,31 @@ class ModuleResolver(
      * null for a module that cannot be loaded. Reads no tree of a restored module.
      */
     fun closureInfo(modulePath: String): ClosureInfo? {
+        if (caches(world).closuresByRow && trusted(modulePath) && peekFromCache(world, modulePath) == null) trustedClosure(modulePath)?.let { return it }
         val m = try { resolveUnread(modulePath) } catch (_: ModuleError) { return null }
         m.deferred?.let { return it.closure.value }
         return ClosureInfo(m.index.abilityImplsByHash, m.dependencies.map { ModulePath.parse(it.modulePath) })
+    }
+
+    /**
+     * A trusted module's ([trustUnchanged]) closure, from its row ([StampRecords.closures]) — read with every
+     * other module's in one query — rather than by restoring it: what it imports and its impls' abilities are
+     * what the last passing check stamped, when the row is of the source it has now. Null where the row cannot
+     * say: the module is restored, as any other.
+     */
+    private fun trustedClosure(modulePath: String): ClosureInfo? {
+        val c = caches(world)
+        c.trustedClosures[modulePath]?.let { return it }
+        if (!recordsOn() || overlayFor(world, modulePath) != null) return null
+        val row = StampRecords.closures(c.epoch)[modulePath] ?: return null
+        if (row.compiler != compilerTag) return null
+        val src = readSource(modulePath) ?: return null
+        if (row.sourceHash != src.hash.hex || row.filePath != src.filePath) return null
+        val info = ClosureInfo(row.impls.associate { (k, n) -> Hash(k) to n }, lazy {
+            ResolverStats.implsRead.add(modulePath)
+            StampRecords.loadImpls(modulePath, row.treeKey)
+        }, row.dependencies.map { ModulePath.parse(it) })
+        return c.trustedClosures.putIfAbsent(modulePath, info) ?: info
     }
 
     /** [modulePath] stamped or restored, and current, its tree unread if it was restored — see [resolveUnread]. */

@@ -161,6 +161,7 @@ object EditCheck {
         if (ModuleResolver.cacheStore == null || ModuleResolver.cacheStoreIsNew) return null
         TypeChecker.beginContinued(world)
         StampRecords.readOneByOne(ModuleResolver.checkEpoch(world))
+        ModuleResolver.closuresByRow(world, true)
         val now = try {
             TypeChecker.asPartOfCheck { PhaseTiming.phase("<edit>", "edit-check") { recheckNow(root, world, project, changed, checker) } }
         } catch (e: ModuleError) {
@@ -179,8 +180,13 @@ object EditCheck {
             null
         } finally {
             StampRecords.readTogether()
+            ModuleResolver.closuresByRow(world, false)
         }
         if (now != null) TypeChecker.endContinued()
+        // The program's check that continues this one plans what it checks from the modules it finds stamped or
+        // restored: it verifies them itself. Trusted, a module this check never restored (its closure read from
+        // its row) was checked by nothing there, and its warnings went unreported.
+        else ModuleResolver.trustUnchanged(world, emptySet())
         return now
     }
 

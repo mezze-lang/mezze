@@ -154,7 +154,9 @@ class SQLiteMezzeStore private constructor(
         //    third of what keeping a check cost.
         // 27: checked_warnings — what checking each module warned of, as rows
         //    (code, span, message), rendered against the source only when printed.
-        const val SCHEMA_VERSION = 27
+        // 28: module_closures — each module's imports and impls' abilities, one
+        //    small row beside its stamp record: an edit check walks them in one read.
+        const val SCHEMA_VERSION = 28
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -1318,6 +1320,20 @@ class SQLiteMezzeStore private constructor(
                 ) WITHOUT ROWID
             """.trimIndent())
 
+            // What walking imports for impls needs of a module as last stamped: one small
+            // row (imports and impls one per line), read for every module at once.
+            s.executeUpdate("""
+                CREATE TABLE module_closures (
+                    module_path TEXT PRIMARY KEY,
+                    compiler    TEXT NOT NULL,
+                    file_path   TEXT NOT NULL,
+                    source_hash TEXT NOT NULL,
+                    tree_key    TEXT NOT NULL,
+                    deps        TEXT NOT NULL,
+                    impls       TEXT NOT NULL
+                ) WITHOUT ROWID
+            """.trimIndent())
+
             // A module as last stamped: the record of what it was stamped from
             // and what its importers need of it, and the stamped tree, read only
             // when asked for. One row per module. Compiler-derived, wiped with
@@ -2353,6 +2369,52 @@ class SQLiteMezzeStore private constructor(
             getCheckedBodyStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
         }
         return packed
+    }
+
+    private val putClosureStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO module_closures (module_path, compiler, file_path, source_hash, tree_key, deps, impls) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    }
+
+    private val dropClosureStmt: PreparedStatement by lazy {
+        conn.prepareStatement("DELETE FROM module_closures WHERE module_path = ?")
+    }
+
+    override fun putModuleClosure(modulePath: String, row: ModuleClosureRow?) {
+        synchronized(this) {
+            if (row == null) {
+                dropClosureStmt.setString(1, modulePath)
+                dropClosureStmt.executeUpdate()
+                return
+            }
+            putClosureStmt.setString(1, modulePath)
+            putClosureStmt.setString(2, row.compiler)
+            putClosureStmt.setString(3, row.filePath)
+            putClosureStmt.setString(4, row.sourceHash)
+            putClosureStmt.setString(5, row.treeKey)
+            putClosureStmt.setString(6, row.dependencies.joinToString("\n"))
+            putClosureStmt.setString(7, row.impls.joinToString("\n") { (k, n) -> if (n == null) k else "$k\t$n" })
+            putClosureStmt.executeUpdate()
+        }
+    }
+
+    private val allClosuresStmt: PreparedStatement by lazy {
+        conn.prepareStatement("SELECT module_path, compiler, file_path, source_hash, tree_key, deps, impls FROM module_closures")
+    }
+
+    override fun getModuleClosures(): Map<String, ModuleClosureRow> {
+        val out = HashMap<String, ModuleClosureRow>()
+        synchronized(this) {
+            allClosuresStmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val deps = rs.getString(6).let { if (it.isEmpty()) emptyList() else it.split('\n') }
+                    val impls = rs.getString(7).let { t ->
+                        if (t.isEmpty()) emptyList() else t.split('\n').map { l -> l.indexOf('\t').let { i -> if (i < 0) l to null else l.substring(0, i) to l.substring(i + 1) } }
+                    }
+                    out[rs.getString(1)] = ModuleClosureRow(rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), deps, impls)
+                }
+            }
+        }
+        return out
     }
 
     private val clearWarningsStmt: PreparedStatement by lazy {

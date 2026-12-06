@@ -343,6 +343,13 @@ class InMemoryMezzeStore : MezzeStore {
         checked[modulePath]?.takeIf { it.key == key }?.body
 
     private val warned = java.util.concurrent.ConcurrentHashMap<String, CheckedWarnings>()
+    private val closures = java.util.concurrent.ConcurrentHashMap<String, ModuleClosureRow>()
+
+    override fun putModuleClosure(modulePath: String, row: ModuleClosureRow?) {
+        if (row == null) closures.remove(modulePath) else closures[modulePath] = row
+    }
+
+    override fun getModuleClosures(): Map<String, ModuleClosureRow> = HashMap(closures)
 
     override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) {
         if (rows.isEmpty()) warned.remove(modulePath) else warned[modulePath] = CheckedWarnings(key, rows.toList())
@@ -618,6 +625,7 @@ class InMemoryMezzeStore : MezzeStore {
         monoSpecializations.clear()
         checked.clear()
         warned.clear()
+        closures.clear()
         stamped.clear()
         // Preserved: modules, parsedModules, metadata.
     }
