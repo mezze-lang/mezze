@@ -37,8 +37,10 @@ object ProjectStore {
      */
     fun open(projectRoot: File, parseCache: Boolean = true): SQLiteMezzeStore {
         val store = SQLiteMezzeStore.openProject(projectRoot, parseCache)
-        store.transaction {
-            StoreHydration.invalidateOnVersionShift(store, binaryIdentity)
+        com.mezze.language.typechecker.PhaseTiming.phase("app", "store-version") {
+            store.transaction {
+                StoreHydration.invalidateOnVersionShift(store, binaryIdentity)
+            }
         }
         return store
     }

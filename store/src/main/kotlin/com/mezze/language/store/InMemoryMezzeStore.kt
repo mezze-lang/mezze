@@ -346,7 +346,7 @@ class InMemoryMezzeStore : MezzeStore {
     override fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) { loweredUnits[unit] = key to ir }
     override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> =
         wanted.mapNotNull { (u, k) -> loweredUnits[u]?.takeIf { it.first == k }?.let { u to it.second } }.toMap()
-    private val warned = java.util.concurrent.ConcurrentHashMap<String, CheckedWarnings>()
+    private val warned = java.util.concurrent.ConcurrentHashMap<String, WarningsBlob>()
     private val closures = java.util.concurrent.ConcurrentHashMap<String, ModuleClosureRow>()
 
     override fun putModuleClosure(modulePath: String, row: ModuleClosureRow?) {
@@ -356,10 +356,10 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getModuleClosures(): Map<String, ModuleClosureRow> = HashMap(closures)
 
     override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) {
-        if (rows.isEmpty()) warned.remove(modulePath) else warned[modulePath] = CheckedWarnings(key, rows.toList())
+        if (rows.isEmpty()) warned.remove(modulePath) else warned[modulePath] = WarningsBlob(key, rows.size, WarningRows.encode(rows))
     }
 
-    override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =
+    override fun getCheckedWarningBlobs(modulePaths: Collection<String>): Map<String, WarningsBlob> =
         modulePaths.mapNotNull { p -> warned[p]?.let { p to it } }.toMap()
 
     private class Stamped(val key: String, val record: ByteArray, val tree: ByteArray, val impls: ByteArray)

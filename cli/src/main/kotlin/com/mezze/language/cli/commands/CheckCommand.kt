@@ -52,12 +52,15 @@ class CheckCommand {
      * and printed a piece at a time through [System.out] they took longer than the check (MEASURED: 400 ms
      * for 6.8 MB at 678 modules).
      */
-    private fun printAll(texts: Collection<String>) {
-        if (texts.isEmpty()) return
+    /** [parts], then [after], written to standard output in one go: what was printed before them first. */
+    private fun printAll(parts: List<ByteArray>, after: String = "") {
+        if (parts.isEmpty() && after.isEmpty()) return
         System.out.flush()
         val out = java.io.FileOutputStream(java.io.FileDescriptor.out)
-        val bytes = java.io.ByteArrayOutputStream(texts.sumOf { it.length } + 16)
-        for (t in texts) bytes.write(t.toByteArray(Charsets.UTF_8))
+        val tail = after.toByteArray(Charsets.UTF_8)
+        val bytes = java.io.ByteArrayOutputStream(parts.sumOf { it.size } + tail.size)
+        for (p in parts) bytes.write(p)
+        bytes.write(tail)
         bytes.writeTo(out)
         out.flush()
     }
@@ -288,6 +291,10 @@ class CheckCommand {
                 .also { it.isDaemon = true; it.start() }
         }
         val hadStore = com.mezze.language.store.ProjectLayout.storeDir(root).exists()
+        // A project checked before has its store opened now, beside everything else: a replay that prints
+        // warnings reads them from it, and anything else checks against it. Opening it (the driver, the first
+        // connection, the time zone it reads) costs more than the rest of a replay.
+        if (hadStore && !jsonMode) openStoreAhead()
         // A check with no store to replay reads the precompiled stdlib (see `preload` below): start
         // reading it now, beside reading the manifest, rather than once that is read. (A project that
         // has one opens it only once the replay below, which does not need it, has not answered.)
@@ -317,6 +324,9 @@ class CheckCommand {
             manifest.app.first()
         }
 
+        // The last passing check's record, read once: where it names modules' warnings, a replay reads them
+        // from the store, so the store is opened now, beside everything else a replay does.
+        val recordText = if (jsonMode || !hadStore) null else CheckReplay.text(records, appConfig.name, quiet)
         val appFile = File(root, appConfig.path)
         if (!appFile.exists()) {
             bail("App file not found: ${appFile.absolutePath}", 1)
@@ -367,7 +377,8 @@ class CheckCommand {
         }
         // Checking needs types, not IR: lowering is for build and dev. (Set before anything checks, the warm-up included.)
         com.mezze.language.typechecker.Lowering.enabled = false
-        val storeWritten = com.mezze.language.codebase.SQLiteMezzeStore.resolveSrcFile(root).lastModified()
+        // Where the store is, without touching the store class: loading it prepares SQLite's native library, which opening the store does beside this thread.
+        val storeWritten = com.mezze.language.store.ProjectLayout.srcFile(root).lastModified()
         // The project's files are looked at once, while the store opens: for this guess, and for the replay.
         val scan = if (jsonMode || storeWritten == 0L) null else CheckReplay.scan(root)
         if (scan == null || scan.touchedSince(storeWritten)) preload()
@@ -378,13 +389,13 @@ class CheckCommand {
         var last: CheckReplay.Last? = null
         if (!jsonMode && hadStore) {
             val replayStart = System.nanoTime()
-            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan) { if (!storeOpening) openStoreAhead() } }
+            last = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-replay") { CheckReplay.last(records, root, appConfig.name, quiet, manifestText, scan = scan, recordText = recordText) { if (!storeOpening) openStoreAhead() } }
             last?.takeIf { it.changed.isEmpty() }?.let { was ->
                 // Every module's warnings as their rows say, read from the store: none there as recorded, and the check runs.
                 val warned = if (was.warned.isEmpty()) emptyList() else com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-warnings") {
                     ModuleWarningsOutput.read(cacheStore.value, was.warned)
                 } ?: return@let
-                printAll(listOf(ModuleWarningsOutput.render(warned), was.own))
+                printAll(ModuleWarningsOutput.render(warned), was.own)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
                 println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
                 return
@@ -433,7 +444,7 @@ class CheckCommand {
             refs.keys.removeAll(now.rechecked)
             val freshRefs = ModuleWarningsOutput.refs(fresh)
             freshRefs?.let(refs::putAll)
-            printAll(listOf(ModuleWarningsOutput.render(kept.filter { it.path !in now.rechecked } + fresh.map(ModuleWarningsOutput::module)), was.own))
+            printAll(ModuleWarningsOutput.render(kept.filter { it.path !in now.rechecked } + fresh.map(ModuleWarningsOutput::kept)), was.own)
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
             println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
@@ -549,12 +560,12 @@ class CheckCommand {
                 val theirs = modules.flatMap { it.warnings }
                 emitJson(JsonDiagnosticFormatter.ok(null, appConfig.name, typeCheckResult.typedModule, theirs + rawResult.warnings))
             } else if (quiet) {
-                printAll(listOf(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::module))))
+                printAll(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::kept)))
                 val shown = printed { printWarnings(rawResult.warnings, source) }
                 println("OK (${String.format("%.1f", totalTime)}ms)")
                 remember(shown, ast, ModuleWarningsOutput.refs(modules))
             } else {
-                printAll(listOf(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::module))))
+                printAll(ModuleWarningsOutput.render(modules.map(ModuleWarningsOutput::kept)))
                 val shown = com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-report") { printed {
                     printWarnings(rawResult.warnings, source)
                     val typedModule = typeCheckResult.typedModule

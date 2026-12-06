@@ -472,7 +472,14 @@ interface MezzeStore : AutoCloseable {
      * The warnings [putCheckedWarnings] kept for each of [modulePaths] that has any, in one read: by
      * module path, with the key each was kept under, in the order they were put.
      */
-    fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings>
+    fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =
+        getCheckedWarningBlobs(modulePaths).mapValues { (_, b) -> CheckedWarnings(b.key, WarningRows.decode(b.data)) }
+
+    /**
+     * [getCheckedWarnings] as kept: each module's warnings one compact value ([WarningRows]), walked
+     * where they are printed without being made into rows.
+     */
+    fun getCheckedWarningBlobs(modulePaths: Collection<String>): Map<String, WarningsBlob>
 
     /**
      * A module as last STAMPED (its declarations given their identities): the

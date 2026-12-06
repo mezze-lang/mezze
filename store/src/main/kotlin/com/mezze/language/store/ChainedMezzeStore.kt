@@ -285,6 +285,8 @@ class ChainedMezzeStore(
         primary.putCheckedWarnings(modulePath, key, rows)
     override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> =
         primary.getCheckedWarnings(modulePaths)
+    override fun getCheckedWarningBlobs(modulePaths: Collection<String>): Map<String, WarningsBlob> =
+        primary.getCheckedWarningBlobs(modulePaths)
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) =
         primary.putStampedModule(modulePath, key, record, tree, impls)
     override fun writesPaused() = primary.writesPaused()

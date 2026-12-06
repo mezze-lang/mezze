@@ -20,6 +20,10 @@ object ErrorFormatter {
     private fun errorHead(s: String): String = if (useColor) "$ESC[1;31m$s$ESC[0m" else s
     private fun warnHead(s: String): String = if (useColor) "$ESC[1;33m$s$ESC[0m" else s
 
+    /** What a warning's headline is put between, as [formatWarningIn] writes it: a colour and its reset, or nothing. */
+    val warningHeadStart: String get() = if (useColor) "$ESC[1;33m" else ""
+    val warningHeadEnd: String get() = if (useColor) "$ESC[0m" else ""
+
     /**
      * A warning, in the same shape as an error: `warning[W0501]: …`, where it
      * is, and the line. Without this the CLI only ever counted warnings.

@@ -1,5 +1,6 @@
 package com.mezze.language.codebase
 
+import com.mezze.language.typechecker.PhaseTiming
 import com.mezze.language.store.*
 
 import com.mezze.language.typedast.Hash
@@ -88,7 +89,7 @@ class SQLiteMezzeStore private constructor(
 
     companion object {
         init {
-            SqliteNativeLibrary.prepare()
+            PhaseTiming.phase("app", "sqlite-library") { SqliteNativeLibrary.prepare() }
         }
 
         /** What [writesPaused] lets build up in the WAL before it checkpoints. */
@@ -162,7 +163,9 @@ class SQLiteMezzeStore private constructor(
         //    (code, span, message), rendered against the source only when printed.
         //    and module_closures — each module's imports and impls' abilities, one
         //    small row beside its stamp record: an edit check walks them in one read.
-        const val SCHEMA_VERSION = 29
+        // 30: module_warnings replaces checked_warnings — a module's warnings one compact
+        //    row, read whole and printed without being made into rows.
+        const val SCHEMA_VERSION = 30
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -269,19 +272,23 @@ class SQLiteMezzeStore private constructor(
             val depsFile = resolveDepsFile(projectRoot)
 
             srcFile.parentFile?.mkdirs()
-            ensureStdlibFile(stdlibFile)
-            ensureDepsFile(depsFile)
+            PhaseTiming.phase("app", "store-files") {
+                ensureStdlibFile(stdlibFile)
+                ensureDepsFile(depsFile)
+            }
 
-            val conn = DriverManager.getConnection("jdbc:sqlite:${srcFile.absolutePath}")
+            val conn = PhaseTiming.phase("app", "store-connect") { DriverManager.getConnection("jdbc:sqlite:${srcFile.absolutePath}") }
             return try {
                 val store = SQLiteMezzeStore(conn, readOnly = false)
-                store.configurePragmas()
-                store.initSchema()
+                PhaseTiming.phase("app", "store-pragmas") { store.configurePragmas() }
+                PhaseTiming.phase("app", "store-schema") { store.initSchema() }
                 // Both attached files were created in advance by ensureStdlib /
                 // ensureDeps, with every table laid down; a file of another schema
                 // (stale or partially written) has them laid down again here.
-                store.attachAuxDb(DB_STDLIB, stdlibFile)
-                store.attachAuxDb(DB_DEPS, depsFile)
+                PhaseTiming.phase("app", "store-attach") {
+                    store.attachAuxDb(DB_STDLIB, stdlibFile)
+                    store.attachAuxDb(DB_DEPS, depsFile)
+                }
 
                 if (parseCache) com.mezze.language.parser.ParsedModuleCacheHolder.set(
                     StoreParsedModuleCache(store)
@@ -1356,22 +1363,15 @@ class SQLiteMezzeStore private constructor(
             """.trimIndent())
             s.executeUpdate("CREATE INDEX idx_final_closure_digest ON final_closure(digest)")
 
-            // What checking a module warned of, one row each, in the order given:
-            // replaced whenever the module is checked again. `file` is null for the
-            // module's own file. Compiler-derived, wiped with the rest by a new `mez`.
+            // What checking a module warned of: one row a module, its warnings in the order given as
+            // one compact value (`WarningRows`), replaced whenever the module is checked again. A
+            // warning's file is null for the module's own. Compiler-derived, wiped with the rest by a new `mez`.
             s.executeUpdate("""
-                CREATE TABLE checked_warnings (
-                    module_path TEXT NOT NULL,
-                    seq         INTEGER NOT NULL,
+                CREATE TABLE module_warnings (
+                    module_path TEXT PRIMARY KEY,
                     key         TEXT NOT NULL,
-                    code        TEXT,
-                    file        TEXT,
-                    start_line  INTEGER NOT NULL,
-                    start_col   INTEGER NOT NULL,
-                    end_line    INTEGER NOT NULL,
-                    end_col     INTEGER NOT NULL,
-                    message     TEXT NOT NULL,
-                    PRIMARY KEY (module_path, seq)
+                    count       INTEGER NOT NULL,
+                    data        BLOB NOT NULL
                 ) WITHOUT ROWID
             """.trimIndent())
 
@@ -2725,79 +2725,47 @@ class SQLiteMezzeStore private constructor(
     }
 
     private val clearWarningsStmt: PreparedStatement by lazy {
-        conn.prepareStatement("DELETE FROM checked_warnings WHERE module_path = ?")
+        conn.prepareStatement("DELETE FROM module_warnings WHERE module_path = ?")
     }
 
-    private val putWarningStmt: PreparedStatement by lazy {
-        conn.prepareStatement(
-            "INSERT INTO checked_warnings (module_path, seq, key, code, file, start_line, start_col, end_line, end_col, message) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        )
+    private val putWarningsStmt: PreparedStatement by lazy {
+        conn.prepareStatement("INSERT OR REPLACE INTO module_warnings (module_path, key, count, data) VALUES (?, ?, ?, ?)")
     }
 
     override fun putCheckedWarnings(modulePath: String, key: String, rows: List<WarningRow>) {
+        // Encoded outside the lock: one row a module, whatever it holds.
+        val data = if (rows.isEmpty()) null else WarningRows.encode(rows)
         synchronized(this) {
-            // One commit for the module's rows (or none of its own, inside a caller's transaction).
-            val own = conn.autoCommit
-            if (own) conn.autoCommit = false
-            try {
+            if (data == null) {
                 clearWarningsStmt.setString(1, modulePath)
                 clearWarningsStmt.executeUpdate()
-                rows.forEachIndexed { i, r ->
-                    putWarningStmt.setString(1, modulePath)
-                    putWarningStmt.setInt(2, i)
-                    putWarningStmt.setString(3, key)
-                    putWarningStmt.setString(4, r.code)
-                    putWarningStmt.setString(5, r.file?.let(::plain))
-                    putWarningStmt.setInt(6, r.startLine)
-                    putWarningStmt.setInt(7, r.startCol)
-                    putWarningStmt.setInt(8, r.endLine)
-                    putWarningStmt.setInt(9, r.endCol)
-                    putWarningStmt.setString(10, plain(r.message))
-                    putWarningStmt.addBatch()
-                }
-                if (rows.isNotEmpty()) putWarningStmt.executeBatch()
-                if (own) conn.commit()
-            } catch (e: Exception) {
-                if (own) conn.rollback()
-                throw e
-            } finally {
-                if (own) conn.autoCommit = true
+            } else {
+                putWarningsStmt.setString(1, modulePath)
+                putWarningsStmt.setString(2, key)
+                putWarningsStmt.setInt(3, rows.size)
+                putWarningsStmt.setBytes(4, data)
+                putWarningsStmt.executeUpdate()
             }
         }
     }
 
-    // Every module's rows as one string, put together in SQLite: read a column at a time,
-    // 15,000 warnings were 40 ms of calls across to the native library.
-    /** [s] without the three separators a bulk read of the rows puts between fields and rows: none is ever printed. */
-    private fun plain(s: String): String =
-        if (s.none { it in '\u001d'..'\u001f' }) s else s.map { if (it in '\u001d'..'\u001f') '\ufffd' else it }.joinToString("")
-
     private val allWarningsStmt: PreparedStatement by lazy {
-        conn.prepareStatement(
-            // Grouped by the key's first column, the rows are visited in key order — by seq — with no sort; a
-            // module's rows are put together, under one key.
-            "SELECT module_path, min(key), group_concat(" +
-                "ifnull(code, char(29)) || char(31) || ifnull(file, char(29)) || char(31) || start_line || char(31) || start_col || char(31) || " +
-                "end_line || char(31) || end_col || char(31) || message, char(30)) FROM checked_warnings GROUP BY module_path"
-        )
+        conn.prepareStatement("SELECT module_path, key, count, data FROM module_warnings")
     }
 
     private val warningsOfStmt: PreparedStatement by lazy {
-        conn.prepareStatement("SELECT module_path, key, code, file, start_line, start_col, end_line, end_col, message FROM checked_warnings WHERE module_path = ? ORDER BY seq")
+        conn.prepareStatement("SELECT module_path, key, count, data FROM module_warnings WHERE module_path = ?")
     }
 
-    override fun getCheckedWarnings(modulePaths: Collection<String>): Map<String, CheckedWarnings> {
+    override fun getCheckedWarningBlobs(modulePaths: Collection<String>): Map<String, WarningsBlob> {
         if (modulePaths.isEmpty()) return emptyMap()
         val wanted = modulePaths as? Set<String> ?: modulePaths.toHashSet()
-        class Acc(val key: String) { val rows = ArrayList<WarningRow>() }
-        val found = HashMap<String, Acc>()
+        val found = HashMap<String, WarningsBlob>(wanted.size * 2)
         fun read(rs: java.sql.ResultSet) {
             while (rs.next()) {
                 val path = rs.getString(1)
                 if (path !in wanted) continue
-                val acc = found.getOrPut(path) { Acc(rs.getString(2)) }
-                acc.rows += WarningRow(rs.getString(3), rs.getString(4), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getString(9))
+                found[path] = WarningsBlob(rs.getString(2), rs.getInt(3), rs.getBytes(4))
             }
         }
         synchronized(this) {
@@ -2805,20 +2773,9 @@ class SQLiteMezzeStore private constructor(
             if (wanted.size <= 8) for (p in wanted) {
                 warningsOfStmt.setString(1, p)
                 warningsOfStmt.executeQuery().use(::read)
-            } else allWarningsStmt.executeQuery().use { rs ->
-                while (rs.next()) {
-                    val path = rs.getString(1)
-                    if (path !in wanted) continue
-                    val acc = found.getOrPut(path) { Acc(rs.getString(2)) }
-                    for (w in rs.getString(3).split('\u001e')) {
-                        val f = w.split('\u001f', limit = 7)
-                        fun text(s: String) = if (s == "\u001d") null else s
-                        acc.rows += WarningRow(text(f[0]), text(f[1]), f[2].toInt(), f[3].toInt(), f[4].toInt(), f[5].toInt(), f[6])
-                    }
-                }
-            }
+            } else allWarningsStmt.executeQuery().use(::read)
         }
-        return found.mapValues { (_, a) -> CheckedWarnings(a.key, a.rows) }
+        return found
     }
 
     private val putStampedStmt: PreparedStatement by lazy {

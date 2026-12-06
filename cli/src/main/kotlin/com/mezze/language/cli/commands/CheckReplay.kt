@@ -181,10 +181,12 @@ internal object CheckReplay {
      */
     fun last(
         records: Records, root: File, app: String, quiet: Boolean, manifest: String, full: Boolean = hashAll, scan: Scan? = null,
+        /** The record's text, where it was read already ([text]). */
+        recordText: String? = null,
         /** Told, before the files are compared, that the record names modules' warnings: the store will be read for them. */
         warns: () -> Unit = {},
     ): Last? {
-        val record = records.get(key(app, quiet)) ?: return null
+        val record = recordText ?: records.get(key(app, quiet)) ?: return null
         val split = record.indexOf("\n$OUTPUT\n")
         if (split < 0) return null
         val warnedAt = record.lastIndexOf("\n$WARNED\n", split)
@@ -240,6 +242,9 @@ internal object CheckReplay {
         val project = if (projectAt < 0) null else record.substring(projectAt + PROJECT.length + 2, warnedAt)
         return Last(record.substring(split + OUTPUT.length + 2), warned, files, changed, sources, stats, project)
     }
+
+    /** [app]'s record as it is kept, unread: null for none. */
+    fun text(records: Records, app: String, quiet: Boolean): String? = records.get(key(app, quiet))
 
     /** What a source file read for a check is kept under in [Last.sources]. */
     fun sourceKey(file: File): String = file.toPath().toAbsolutePath().normalize().toString()
