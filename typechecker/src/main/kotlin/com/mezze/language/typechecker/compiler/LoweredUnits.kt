@@ -51,7 +51,7 @@ import java.security.MessageDigest
  */
 internal object LoweredUnits {
     /** Bumped when what a unit holds, or what its key covers, changes. */
-    private const val SCHEME = "lowered-units-4"
+    private const val SCHEME = "lowered-units-5"
 
     /** The flags lowering reads ([LoweringFlags]). */
     val LOWERING_FLAGS get() = LoweringFlags.NAMES
@@ -142,24 +142,25 @@ internal object LoweredUnits {
         val out = java.io.ByteArrayOutputStream()
         val data = java.io.DataOutputStream(out)
         data.writeInt(published.size)
-        for (h in published) data.writeUTF(h.hex)
+        for (h in published) HashCodec.write(data, h)
         data.writeInt(lookups.size)
-        for ((h, d) in lookups) { data.writeUTF(h.hex); data.writeByte(d.size); data.write(d) }
+        for ((h, d) in lookups) { HashCodec.write(data, h); data.writeByte(d.size); data.write(d) }
         data.writeInt(fns.size)
-        for (f in fns) { data.writeUTF(f.hash.hex); data.writeByte(f.digest.size); data.write(f.digest); data.writeInt(f.element.size) }
+        for (f in fns) { HashCodec.write(data, f.hash); data.writeByte(f.digest.size); data.write(f.digest); data.writeInt(f.element.size) }
         return out.toByteArray()
     }
 
     private fun decode(bytes: ByteArray, body: (List<ByteArray>) -> ByteArray): Kept {
         val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
         fun digest() = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
-        val published = List(input.readInt()) { Hash(input.readUTF()) }
-        val lookups = List(input.readInt()) { Hash(input.readUTF()) to digest() }
+        val scratch = ByteArray(254)
+        val published = List(input.readInt()) { HashCodec.read(input, scratch) }
+        val lookups = List(input.readInt()) { HashCodec.read(input, scratch) to digest() }
         val n = input.readInt()
         val hashes = ArrayList<Hash>(n)
         val digests = ArrayList<ByteArray>(n)
         val sizes = IntArray(n)
-        for (i in 0 until n) { hashes.add(Hash(input.readUTF())); digests.add(digest()); sizes[i] = input.readInt() }
+        for (i in 0 until n) { hashes.add(HashCodec.read(input, scratch)); digests.add(digest()); sizes[i] = input.readInt() }
         val starts = IntArray(n + 1)
         for (i in 0 until n) starts[i + 1] = starts[i] + sizes[i]
         return Kept(hashes, digests, published, lookups, { body(digests) }, starts)
@@ -196,10 +197,12 @@ internal object LoweredUnits {
             private set
 
         /** [unit] as kept, if every function its lowering looked at is, in [current], what it saw then. */
-        fun hit(unit: Hash, current: (Hash) -> Fn?): Kept? {
+        fun hit(unit: Hash, current: (Hash) -> Fn?, prelowered: (Hash) -> Boolean): Kept? {
             val kept = cached[unit] ?: return null
+            // A function lowering looked at in the fixed standard library is asked about, not read: reading one decodes it.
             if ("lookups" !in omit) for ((h, d) in kept.lookups) {
-                if (!fingerprint(current(h)).contentEquals(d)) { stale++; return null }
+                val now = current(h)?.let { fingerprint(it) } ?: if (prelowered(h)) PRE else ABSENT
+                if (!now.contentEquals(d)) { stale++; return null }
             }
             hits++
             return kept
@@ -395,16 +398,31 @@ internal object LoweredUnits {
     private val EMPTY = ByteArray(0)
 
     private class Digest(val md: MessageDigest) {
-        fun str(s: String) { bytes(s.toByteArray()) }
-        fun bytes(b: ByteArray) {
-            md.update((b.size ushr 24).toByte()); md.update((b.size ushr 16).toByte())
-            md.update((b.size ushr 8).toByte()); md.update(b.size.toByte())
-            md.update(b)
+        /** Scratch for a string's bytes: thousands of keys a build, each a few hashes' text. */
+        var scratch = ByteArray(256)
+        fun str(s: String) {
+            // Latin-1 text (every hash, kind and path this keys by, nearly always) is its UTF-8 bytes; anything else is encoded.
+            if (s.any { it.code >= 0x80 }) { bytes(s.toByteArray()); return }
+            if (scratch.size < s.length) scratch = ByteArray(s.length * 2)
+            for (i in s.indices) scratch[i] = s[i].code.toByte()
+            len(s.length); md.update(scratch, 0, s.length)
+        }
+        fun bytes(b: ByteArray) { len(b.size); md.update(b) }
+        private fun len(n: Int) {
+            md.update((n ushr 24).toByte()); md.update((n ushr 16).toByte())
+            md.update((n ushr 8).toByte()); md.update(n.toByte())
         }
     }
 
-    private inline fun digest(body: Digest.() -> Unit): ByteArray =
-        Digest(MessageDigest.getInstance("SHA-512")).apply(body).md.digest()
+    /** One digest object a thread, reset by each [digest]: keying makes one per unit. */
+    private val digests = ThreadLocal.withInitial { Digest(MessageDigest.getInstance("SHA-512")) }
+
+    private inline fun digest(body: Digest.() -> Unit): ByteArray {
+        val d = digests.get()
+        d.md.reset()
+        d.body()
+        return d.md.digest()
+    }
 
     private val DIGITS = "0123456789abcdef".toCharArray()
 

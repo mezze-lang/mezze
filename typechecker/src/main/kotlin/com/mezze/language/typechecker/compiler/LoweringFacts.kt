@@ -132,8 +132,8 @@ internal object LoweringFacts {
         private fun cached(m: TypedModule): Module? {
             val ref = refs[m.path] ?: return null
             cached[m.path]?.let { return it }
-            val bytes = store.getLoweredUnit(ref.id, ref.key) ?: return null
-            val module = read(bytes, Module.serializer()) ?: return null
+            val bytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-read") { store.getLoweredUnit(ref.id, ref.key) } ?: return null
+            val module = com.mezze.language.typechecker.PhaseTiming.phase(null, "facts-decode") { read(bytes, Module.serializer()) } ?: return null
             cached[m.path] = module
             return module
         }

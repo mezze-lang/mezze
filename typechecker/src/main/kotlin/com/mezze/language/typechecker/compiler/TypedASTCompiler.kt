@@ -531,6 +531,7 @@ class TypedASTCompiler(
         val functions = mutableListOf<LoweredUnits.Fn>()
         val compiledHashes = mutableSetOf<Hash>()
 
+        val lcT0 = com.mezze.language.typechecker.PhaseTiming.begin()
         // Compile entry module declarations
         for (decl in module.decls) {
             if (decl is TypedLetDecl && decl.hash !in stdlibHashes) {
@@ -541,6 +542,8 @@ class TypedASTCompiler(
             }
         }
 
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-entry", lcT0)
+        val lcT1 = com.mezze.language.typechecker.PhaseTiming.begin()
         // Compile imported module declarations (non-prelude, non-already-compiled)
         for (importedModule in additionalModules) {
             for (decl in importedModule.decls) {
@@ -553,12 +556,16 @@ class TypedASTCompiler(
             }
         }
 
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-imported", lcT1)
+        val lcT2 = com.mezze.language.typechecker.PhaseTiming.begin()
         // Compile performer declarations from entry module + imports
         val allPerformers = module.performerDecls + additionalPerformers
         for (pd in allPerformers) {
             compilePerformerDecl(pd)
         }
 
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-performers", lcT2)
+        val lcT3 = com.mezze.language.typechecker.PhaseTiming.begin()
         // Compile ability impl operations as standalone functions
         // These are needed for method calls like list.length, result.map, etc.
         val compiledOpHashes = compiledHashes.toMutableSet()
@@ -585,6 +592,8 @@ class TypedASTCompiler(
         // wherever it used to have method calls). The specializedHash is
         // what call sites in already-compiled bodies were rewritten to via
         // [monoCallSiteRewrites], so order doesn't matter for correctness.
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-ops", lcT3)
+        val lcT4 = com.mezze.language.typechecker.PhaseTiming.begin()
         for (spec in monoSpecializations) {
             if (spec.specializedHash in compiledHashes) continue
             currentCaptureNames = emptyMap()
@@ -626,6 +635,8 @@ class TypedASTCompiler(
         // bodies share a hash, so the duplicate rows are semantically the
         // same function, just compiled more than once.
         functions.addAll(extractedFunctions)
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-specs", lcT4)
+        val lcT5 = com.mezze.language.typechecker.PhaseTiming.begin()
 
         DebugLogger.debug(DebugLogger.Category.Compiler) {
             val t = census.total()
@@ -673,6 +684,7 @@ class TypedASTCompiler(
             }
         }
 
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-dedupe", lcT5)
         val finalPrograms = finalPrograms
         val final = if (finalPrograms != null) finalPrograms.passes(deduped, preloweredFunctions)
             else ProgramPasses.run(deduped.map { it.ir }, preloweredFunctions)
@@ -684,6 +696,7 @@ class TypedASTCompiler(
         // callee. Position is the whole difference, and position is what the IR
         // makes explicit. See ComptimeIr.
         // Final IR reused from the store was checked when it was made.
+        val lcT6 = com.mezze.language.typechecker.PhaseTiming.begin()
         for (fn in finalPrograms?.computed(final) ?: final) {
             val valueUse = ComptimeRules.ir.findSites(fn.body).firstOrNull { it.isValueUse }
             if (valueUse != null) {
@@ -695,6 +708,7 @@ class TypedASTCompiler(
                 )
             }
         }
+        com.mezze.language.typechecker.PhaseTiming.end(null, "lc-comptime", lcT6)
         return CompileResult(final, performerRecords.toList())
     }
 
@@ -720,7 +734,7 @@ class TypedASTCompiler(
      * are extracted, and those it published are visible to the units after it.
      */
     private inline fun unit(id: Hash, lower: () -> FunctionIR): LoweredUnits.Fn {
-        units?.hit(id) { h -> loweredFn(h) }?.let { kept ->
+        units?.hit(id, { h -> hashToFunctionIR[h] }, { h -> preloweredFunctions.containsKey(h) })?.let { kept ->
             extractedFunctions.addAll(kept.fns.subList(1, kept.fns.size))
             for (h in kept.published) {
                 val fn = extractedFunctions.lastOrNull { it.hash == h } ?: continue

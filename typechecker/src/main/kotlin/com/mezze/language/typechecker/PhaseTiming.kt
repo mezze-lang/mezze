@@ -30,7 +30,7 @@ object PhaseTiming {
     private val stack = ThreadLocal.withInitial { ArrayList<Frame>() }
 
     fun begin(): Long {
-        stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc(); if (stack.get().size < 3) it.startTotal = totalAlloc() })
+        stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc(); if (stack.get().size < 5) it.startTotal = totalAlloc() })
         return System.nanoTime()
     }
 
@@ -47,7 +47,10 @@ object PhaseTiming {
      * Bytes every thread has allocated (where the VM says; -1 where not): what the
      * collector sees, workers included. Printed as `galloc=` for the outer depths.
      */
-    fun totalAlloc(): Long = try { (threads as? com.sun.management.ThreadMXBean)?.totalThreadAllocatedBytes ?: -1L } catch (_: Throwable) { -1L }
+    fun totalAlloc(): Long = try { (threads as? com.sun.management.ThreadMXBean)?.totalThreadAllocatedBytes?.takeIf { it >= 0 } ?: usedHeap() } catch (_: Throwable) { usedHeap() }
+
+    /** The heap in use: where the VM keeps no total, and no collection runs (a native build), what every thread has allocated. */
+    private fun usedHeap(): Long = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
 
     fun end(module: String?, name: String, start: Long) {
         val dt = System.nanoTime() - start
@@ -62,7 +65,7 @@ object PhaseTiming {
         }
         val label = module ?: "<entry>"
         val own = if (name == "check-module") " own=${ms(dt - f.childModules)}ms" else ""
-        val galloc = if (s.size < 3 && f.startTotal > 0) " galloc=${(totalAlloc() - f.startTotal) / 1_000_000}MB" else ""
+        val galloc = if (s.size < 5 && f.startTotal > 0) " galloc=${(totalAlloc() - f.startTotal) / 1_000_000}MB" else ""
         System.err.println("[timing] $label $name ${ms(dt)}ms self=${ms(dt - f.child)}ms$own cpu=${ms(dc - f.childCpu)}ms alloc=${(alloc() - f.startAlloc) / 1_000_000}MB$galloc d=${s.size} end=${System.currentTimeMillis()} t=${Thread.currentThread().name}")
         f.accNanos?.forEach { (k, v) -> System.err.println("[timing] $label $name/$k self=${ms(v[0])}ms n=${v[1]} t=${Thread.currentThread().name}") }
     }

@@ -44,7 +44,7 @@ import java.io.DataOutputStream
  * packed closure differs (`LoweredUnits.verify`, `NativeBuildPath`).
  */
 object FinalPrograms {
-    private const val SCHEME = "final-program-2"
+    private const val SCHEME = "final-program-3"
 
     /** Set by a build that packs an app: only it keeps and reads final IR. */
     @Volatile
@@ -129,7 +129,7 @@ object FinalPrograms {
             val d = DataOutputStream(out)
             fun ints(a: IntArray) { d.writeInt(a.size); for (x in a) d.writeInt(x) }
             d.writeUTF(SCHEME)
-            d.writeInt(hashes.size); for (h in hashes) d.writeUTF(h.hex)
+            d.writeInt(hashes.size); for (h in hashes) HashCodec.write(d, h)
             d.writeInt(user.size)
             for (i in user.indices) {
                 d.writeInt(user[i]); d.writeByte(digests[i].size); d.write(digests[i])
@@ -147,7 +147,8 @@ object FinalPrograms {
                 val d = DataInputStream(bytes.inputStream())
                 fun ints(): IntArray = IntArray(d.readInt()) { d.readInt() }
                 check(d.readUTF() == SCHEME)
-                val hashes = Array(d.readInt()) { Hash(d.readUTF()) }
+                val scratch = ByteArray(254)
+                val hashes = Array(d.readInt()) { HashCodec.read(d, scratch) }
                 val n = d.readInt()
                 val user = IntArray(n); val digests = arrayOfNulls<ByteArray>(n)
                 val s0 = arrayOfNulls<IntArray>(n); val s10 = arrayOfNulls<IntArray>(n); val mentions = arrayOfNulls<IntArray>(n)
