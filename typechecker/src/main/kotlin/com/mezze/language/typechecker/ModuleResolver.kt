@@ -1252,7 +1252,7 @@ class ModuleResolver(
         if (!recordsOn() || !MezzeExecutors.platformThreadsAvailable) return
         for (p in paths) if (overlayFor(world, p) == null) ModuleParsePool.executor.execute {
             // Whatever goes wrong goes wrong again where the module is asked for, and is reported there.
-            try { StampRecords.load(p)?.token } catch (_: Throwable) { }
+            try { StampRecords.load(p)?.let { r -> r.token; StampRecords.implsAhead(p, r.treeKey) } } catch (_: Throwable) { }
         }
     }
 

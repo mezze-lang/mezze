@@ -191,9 +191,9 @@ object EditCheck {
         val trusted = project.nodes.keys - upward
         ModuleResolver.trustUnchanged(world, trusted, trusted.associateWith { project.nodes.getValue(it).deep })
 
-        // What stamping a module asks for is the record of every module it imports, and of theirs while they
-        // are verified — a trusted one is not, so the walk stops at it: read beside this thread, for each
-        // module about to be stamped, before the first asks.
+        // What stamping and checking a module ask for is the record of every module it imports, transitively —
+        // the walk for impls past its imports reads each one's, and its impls: read beside this thread, for each
+        // module about to be stamped, before the first asks. (Only what restoring needs is decoded.)
         val ahead = HashSet<String>()
         fun recordsAhead(paths: Collection<String>) {
             val wanted = ArrayList<String>()
@@ -202,7 +202,7 @@ object EditCheck {
                 val p = walk.removeFirst()
                 if (!ahead.add(p)) continue
                 wanted += p
-                if (p !in trusted) walk.addAll(project.nodes[p]?.imports.orEmpty())
+                walk.addAll(project.nodes[p]?.imports.orEmpty())
             }
             resolver.recordsAhead(wanted)
         }

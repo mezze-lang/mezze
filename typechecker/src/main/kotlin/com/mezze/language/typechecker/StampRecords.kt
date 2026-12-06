@@ -111,8 +111,19 @@ internal object StampRecords {
         }
     }
 
+    /** Impls read ahead ([implsAhead]), each taken by the one [loadImpls] that asks for it. */
+    private val ahead = java.util.concurrent.ConcurrentHashMap<String, Map<Hash, ParsedImplAbilityDecl>>()
+
+    /** Read [modulePath]'s impls kept under [key] now, beside the thread that will ask: see [loadImpls]. */
+    fun implsAhead(modulePath: String, key: String) {
+        if (ahead.size < 65536) ahead.putIfAbsent("$modulePath\u0000$key", loadImplsNow(modulePath, key))
+    }
+
     /** The ability impls the module declares, kept under [key] — what a module importing it through others needs of it. */
-    fun loadImpls(modulePath: String, key: String): Map<Hash, ParsedImplAbilityDecl> {
+    fun loadImpls(modulePath: String, key: String): Map<Hash, ParsedImplAbilityDecl> =
+        ahead.remove("$modulePath\u0000$key") ?: loadImplsNow(modulePath, key)
+
+    private fun loadImplsNow(modulePath: String, key: String): Map<Hash, ParsedImplAbilityDecl> {
         val store = ModuleResolver.cacheStore?.value
         val bytes = store?.getStampedImpls(modulePath, key)
             ?: error("the stamped impls of $modulePath are missing; delete .mez/store")
