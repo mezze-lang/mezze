@@ -638,6 +638,23 @@ data class ModuleImportContext(
         return Triple(types, origins, ambiguous)
     }
 
+    /**
+     * This map with [other]'s entries over it, as `+` gives it — the same entries in the same order — without a
+     * copy when either side is empty: a module's imports are merged one at a time, and most of what each brings
+     * leaves most of these maps empty, so every import copied every map merged so far.
+     */
+    private fun <K, V> Map<K, V>.and(other: Map<K, V>): Map<K, V> = when {
+        other.isEmpty() -> this
+        isEmpty() -> other
+        else -> this + other
+    }
+
+    private fun <T> Set<T>.and(other: Set<T>): Set<T> = when {
+        other.isEmpty() -> this
+        isEmpty() -> other
+        else -> this + other
+    }
+
     companion object {
         fun empty() = ModuleImportContext(
             importedBindings = emptyMap(),
@@ -658,32 +675,33 @@ data class ModuleImportContext(
     }
 
     fun merge(other: ModuleImportContext): ModuleImportContext {
+        if (other === this) return this
         val (types, origins, ambiguous) = mergedTypes(other)
         return ModuleImportContext(
-            importedBindings = importedBindings + other.importedBindings,
+            importedBindings = importedBindings.and(other.importedBindings),
             importedTypes = types,
-            selectedTypeNames = selectedTypeNames + other.selectedTypeNames,
+            selectedTypeNames = selectedTypeNames.and(other.selectedTypeNames),
             typeOrigins = origins,
             ambiguousTypes = ambiguous,
-            explicitlyImportedTypeNames = explicitlyImportedTypeNames + other.explicitlyImportedTypeNames,
-            importedAbilities = importedAbilities + other.importedAbilities,
-            importedEffects = importedEffects + other.importedEffects,
-            importedImpls = importedImpls + other.importedImpls,
-            importedAbilityImpls = importedAbilityImpls + other.importedAbilityImpls,
+            explicitlyImportedTypeNames = explicitlyImportedTypeNames.and(other.explicitlyImportedTypeNames),
+            importedAbilities = importedAbilities.and(other.importedAbilities),
+            importedEffects = importedEffects.and(other.importedEffects),
+            importedImpls = importedImpls.and(other.importedImpls),
+            importedAbilityImpls = importedAbilityImpls.and(other.importedAbilityImpls),
             closureImpls = closureImpls?.union(other.closureImpls) ?: other.closureImpls,
-            effectsByHash = effectsByHash + other.effectsByHash,
-            abilitiesByHash = abilitiesByHash + other.abilitiesByHash,
-            moduleAbilitiesByHash = moduleAbilitiesByHash + other.moduleAbilitiesByHash,
-            inherentImplOpReturnTypes = inherentImplOpReturnTypes + other.inherentImplOpReturnTypes,
-            inherentImplOpParamTypes = inherentImplOpParamTypes + other.inherentImplOpParamTypes,
-            inherentImplOpEffects = inherentImplOpEffects + other.inherentImplOpEffects,
-            abilityDeclHashByImpl = abilityDeclHashByImpl + other.abilityDeclHashByImpl,
-            inherentTargetHashByImpl = inherentTargetHashByImpl + other.inherentTargetHashByImpl,
-            inherentImplOpConstraints = inherentImplOpConstraints + other.inherentImplOpConstraints,
-            compileTimePerformers = compileTimePerformers + other.compileTimePerformers,
-            comptimeLeavingPerformers = comptimeLeavingPerformers + other.comptimeLeavingPerformers,
-            askingFunctions = askingFunctions + other.askingFunctions,
-            metadataByHash = metadataByHash + other.metadataByHash,
+            effectsByHash = effectsByHash.and(other.effectsByHash),
+            abilitiesByHash = abilitiesByHash.and(other.abilitiesByHash),
+            moduleAbilitiesByHash = moduleAbilitiesByHash.and(other.moduleAbilitiesByHash),
+            inherentImplOpReturnTypes = inherentImplOpReturnTypes.and(other.inherentImplOpReturnTypes),
+            inherentImplOpParamTypes = inherentImplOpParamTypes.and(other.inherentImplOpParamTypes),
+            inherentImplOpEffects = inherentImplOpEffects.and(other.inherentImplOpEffects),
+            abilityDeclHashByImpl = abilityDeclHashByImpl.and(other.abilityDeclHashByImpl),
+            inherentTargetHashByImpl = inherentTargetHashByImpl.and(other.inherentTargetHashByImpl),
+            inherentImplOpConstraints = inherentImplOpConstraints.and(other.inherentImplOpConstraints),
+            compileTimePerformers = compileTimePerformers.and(other.compileTimePerformers),
+            comptimeLeavingPerformers = comptimeLeavingPerformers.and(other.comptimeLeavingPerformers),
+            askingFunctions = askingFunctions.and(other.askingFunctions),
+            metadataByHash = metadataByHash.and(other.metadataByHash),
         )
     }
 

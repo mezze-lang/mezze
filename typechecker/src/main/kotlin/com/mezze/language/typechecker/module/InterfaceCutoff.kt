@@ -91,22 +91,59 @@ internal object DeclSymbols {
 /** Unstable identities -> "module|symbol", over a module and its import closure: one map per module. */
 internal class Normalizer(private val parts: List<Part>) {
     /**
-     * One module's names, with a filter of the identities it holds: over a module's whole import closure,
-     * asking every part's map for every identity named — most of them types, which no part holds — was a
-     * lookup per part per identity, quadratic in the project's depth (MEASURED: a sixth of the writer's time
-     * keeping a 1,601-module project). The filter answers "not here" for nearly all of them.
+     * One module's names. Over a module's whole import closure, asking every part's map for every identity
+     * named — most of them types, which no part holds — was a lookup per part per identity, quadratic in the
+     * project's depth (MEASURED: a sixth of the writer's time keeping a 1,601-module project). The parts are
+     * indexed together instead ([Index]): an identity is looked up once, in the index, and the part that
+     * answers is the first of this normalizer's that holds it, as the walk over them found it.
      */
     class Part internal constructor(internal val names: Map<String, String>) {
-        private val filter = LongArray(FILTER_WORDS).also { f -> for (hex in names.keys) { val b = bit(hex); f[b ushr 6] = f[b ushr 6] or (1L shl b) } }
+        /** The [Index] this part was last entered in. */
+        @Volatile internal var index: Index? = null
+    }
 
-        internal fun lookup(hex: String, bit: Int): String? =
-            if (filter[bit ushr 6] and (1L shl bit) == 0L) null else names[hex]
+    /**
+     * Every part's identities, each with the parts that hold it: shared by every normalizer made while it is
+     * the current one ([current]). A normalizer keeps the index it entered its parts in.
+     */
+    internal class Index {
+        /** Identity -> the one [Part] that holds it, or an array of them. */
+        val holders = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        fun enter(part: Part) {
+            if (part.index === this) return
+            synchronized(this) {
+                if (part.index === this) return
+                for (hex in part.names.keys) {
+                    val held = holders[hex]
+                    holders[hex] = when (held) {
+                        null -> part
+                        is Part -> if (held === part) held else arrayOf(held, part)
+                        else -> @Suppress("UNCHECKED_CAST") (held as Array<Part>).let { if (it.any { p -> p === part }) it else it + part }
+                    }
+                }
+                part.index = this
+            }
+        }
+    }
+
+    private val index: Index = current()
+    /** Each of [parts]' place in the walk; the first place where a part is listed twice. */
+    private val position = java.util.IdentityHashMap<Part, Int>(parts.size * 2).also { m ->
+        parts.forEachIndexed { i, p -> index.enter(p); m.putIfAbsent(p, i) }
     }
 
     fun name(hex: String): String? {
-        val b = bit(hex)
-        for (p in parts) p.lookup(hex, b)?.let { return it }
-        return null
+        when (val held = index.holders[hex] ?: return null) {
+            is Part -> return if (position.containsKey(held)) held.names[hex] else null
+            else -> {
+                var best: Part? = null
+                var at = Int.MAX_VALUE
+                @Suppress("UNCHECKED_CAST")
+                for (p in held as Array<Part>) { val i = position[p] ?: continue; if (i < at) { at = i; best = p } }
+                return best?.names?.get(hex)
+            }
+        }
     }
 
     fun norm(hex: String): String = name(hex) ?: hex
@@ -114,21 +151,23 @@ internal class Normalizer(private val parts: List<Part>) {
     val isEmpty: Boolean get() = parts.all { it.names.isEmpty() }
 
     companion object {
-        private const val FILTER_WORDS = 16
-
-        private fun bit(hex: String): Int = (hex.hashCode() * -0x61c88647 ushr 22) and (FILTER_WORDS * 64 - 1)
-
         /** Each module's part, by its table (the object): the same for every module that imports it. */
         private val parts = java.util.IdentityHashMap<Map<String, Hash>, Pair<String, Part>>()
+
+        @Volatile private var index = Index()
+
+        private fun current(): Index = index
 
         /** One module's part: its unstable declarations' identities, named. */
         fun part(path: String, table: Map<String, Hash>): Part {
             synchronized(parts) { parts[table]?.takeIf { it.first == path }?.let { return it.second } }
-            val names = HashMap<String, String>()
-            for ((sym, id) in table) if (DeclSymbols.unstable(sym)) names[id.hex] = "$path|$sym"
+            val names = if (table is com.mezze.language.typechecker.RecordDecls) table.unstableNames(path) else HashMap<String, String>().also { m ->
+                for ((sym, id) in table) if (DeclSymbols.unstable(sym)) m[id.hex] = "$path|$sym"
+            }
             val part = Part(names)
             synchronized(parts) {
-                if (parts.size > 4096) parts.clear()
+                // A new index with the parts kept: what held on to the old one keeps it.
+                if (parts.size > 4096) { parts.clear(); index = Index() }
                 parts[table] = path to part
             }
             return part
@@ -411,7 +450,7 @@ data class CheckTrace(
 
     companion object {
         /** Bump when what a trace covers, or how an interface is hashed, changes. */
-        const val FORMAT = 3
+        const val FORMAT = 4
     }
 }
 

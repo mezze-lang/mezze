@@ -132,7 +132,9 @@ internal object ModuleIdentity {
      */
     fun scope(module: ParsedModule, loader: Loader, prelude: List<Visible>, group: IdentityGroup?): IdentityScope {
         val unqualified = HashMap<Pair<RefKind, String>, Referent>()
-        val qualified = HashMap<String, Map<Pair<RefKind, String>, Referent>>()
+        // Each qualifier's surface: its own names, and what it brings over them where both have one — looked up in
+        // place, not merged into a map per import of every module scoped.
+        val qualified = HashMap<String, Surface>()
         // Who provides each member, in the order the surfaces were met: worked out for a name when it is asked
         // about. Copying every imported surface's providers into each module's scope was most of what stamping it
         // allocated, and a module asks about few names.
@@ -156,7 +158,7 @@ internal object ModuleIdentity {
                     val s = surface(sub, loader, group)
                     imported.add(s)
                     provideAll(s)
-                    qualified[item.alias ?: item.name] = s.names + s.brought
+                    qualified[item.alias ?: item.name] = s
                 }
                 continue
             }
@@ -164,7 +166,7 @@ internal object ModuleIdentity {
             imported.add(s)
             provideAll(s)
             when (path) {
-                is ParsedUsePath.Module -> qualified[alias ?: path.path.segments.last()] = s.names + s.brought
+                is ParsedUsePath.Module -> qualified[alias ?: path.path.segments.last()] = s
                 // Named items first: an explicit import is what the name means.
                 is ParsedUsePath.Selective -> for (item in path.items) {
                     for ((key, r) in s.names) if (key.second == item.name) {
@@ -187,7 +189,7 @@ internal object ModuleIdentity {
                 // typechecker binds it: `std::int::add` and `int::add` both mean
                 // what `use std::int` names `int`.
                 if (qualifier == null) unqualified[kind to name]
-                else qualified[qualifier.last()]?.get(kind to name)
+                else qualified[qualifier.last()]?.let { q -> (kind to name).let { k -> q.brought[k] ?: q.names[k] } }
 
             override fun providers(name: String): Set<Referent> = synchronized(providers) {
                 providers.getOrPut(name) {

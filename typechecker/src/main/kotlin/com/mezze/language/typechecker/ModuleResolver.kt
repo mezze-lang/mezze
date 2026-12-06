@@ -160,7 +160,35 @@ data class Module(
 }
 
 /** See [Module.stamp]. */
-class StampInfo internal constructor(internal val surface: ModuleIdentity.Surface, val token: String)
+class StampInfo internal constructor(private val surfaceOf: Lazy<ModuleIdentity.Surface>, val token: String) {
+    internal constructor(surface: ModuleIdentity.Surface, token: String) : this(lazyOf(surface), token)
+
+    /** Read when first asked for: a module restored only to be walked past is never asked. */
+    internal val surface: ModuleIdentity.Surface get() = surfaceOf.value
+}
+
+/**
+ * A module's declaration table as its record keeps it, read when first asked anything — and, for an interface's
+ * normalizer, its unstable declarations' names read without the table ([Normalizer.part]).
+ */
+internal class RecordDecls(private val record: StampRecord) : LazyMap<String, Hash>(lazy { record.decls }) {
+    fun unstableNames(path: String): Map<String, String> = record.unstableNames(path)
+}
+
+/** A map read when first asked anything: what a record holds beside what restoring a module needs ([StampRecord]). */
+internal open class LazyMap<K, V>(private val of: Lazy<Map<K, V>>) : Map<K, V> {
+    override val entries: Set<Map.Entry<K, V>> get() = of.value.entries
+    override val keys: Set<K> get() = of.value.keys
+    override val size: Int get() = of.value.size
+    override val values: Collection<V> get() = of.value.values
+    override fun containsKey(key: K): Boolean = of.value.containsKey(key)
+    override fun containsValue(value: V): Boolean = of.value.containsValue(value)
+    override fun get(key: K): V? = of.value[key]
+    override fun isEmpty(): Boolean = of.value.isEmpty()
+    override fun equals(other: Any?): Boolean = of.value == other
+    override fun hashCode(): Int = of.value.hashCode()
+    override fun toString(): String = of.value.toString()
+}
 
 /** See [Module.deferred]. */
 class DeferredTree internal constructor(internal val tree: Lazy<ParsedModule>, internal val closure: Lazy<ClosureInfo>)
@@ -438,6 +466,26 @@ class ModuleResolver(
     private val frontends by lazy { com.mezze.language.typechecker.macro.Frontends.of(projectRoot) }
 
     companion object {
+        /** See [stdlibResourceFile]: each stdlib resource path's file, or none, for the life of the process. */
+        private val stdlibResourceFiles = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Path>>()
+
+        /**
+         * Every `stdlib/std/…` resource the class path has, as its manifest lists them; null where it has no
+         * manifest (and each path is probed). A miss probed the class path once for every project module.
+         */
+        private val stdlibResourceNames: Set<String>? by lazy {
+            try {
+                ModuleResolver::class.java.classLoader.getResourceAsStream("stdlib/MANIFEST.txt")?.bufferedReader()?.use { r ->
+                    r.readLines().mapNotNullTo(HashSet()) { line ->
+                        val at = line.indexOf("std/")
+                        if (at < 0 || line.isBlank()) null else "stdlib/" + line.substring(at).trim()
+                    }
+                }?.takeIf { it.isNotEmpty() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         /**
          * One world's caches — the `(world, module)` key that replaced a bare path.
          *
@@ -500,6 +548,8 @@ class ModuleResolver(
              */
             @Volatile var trusted: Set<String> = emptySet()
             @Volatile var trustedEpoch: Long = -1
+            /** Each trusted module's deep interface shape as that check left it, where it is known: see [trustedDeepShape]. */
+            @Volatile var trustedDeep: Map<String, String> = emptyMap()
 
             /**
              * Module source this world should read INSTEAD of the file on disk.
@@ -669,10 +719,31 @@ class ModuleResolver(
          * that check left it, and found current by its own source alone: the modules it was stamped against
          * are among them, unchanged, so verifying them again would only read the whole import closure.
          */
-        internal fun trustUnchanged(world: World, paths: Set<String>) {
+        internal fun trustUnchanged(world: World, paths: Set<String>, deep: Map<String, String> = emptyMap()) {
             val c = caches(world)
             c.trusted = paths
+            c.trustedDeep = deep
             c.trustedEpoch = c.epoch
+        }
+
+        /** Whether [path] is settled in this check of [world]: stamped, restored or found current, and stamped again by nothing. */
+        internal fun isSettled(world: World, path: String): Boolean = path in caches(world).settled
+
+        /** Whether [path] is trusted in this check of [world]: see [trustUnchanged]. */
+        internal fun isTrusted(world: World, path: String): Boolean {
+            val c = caches(world)
+            return c.trustedEpoch == c.epoch && path in c.trusted
+        }
+
+        /**
+         * The deep interface shape of the trusted module [path] — its interface shape and those of everything
+         * it imports, transitively, as one digest — as the last passing check found it; null when it is not
+         * trusted or that is not known. Nothing it covers has changed since, so it is what working it out would
+         * give, without the interface of every module of its import closure.
+         */
+        internal fun trustedDeepShape(world: World, path: String): String? {
+            val c = caches(world)
+            return if (c.trustedEpoch == c.epoch && path in c.trusted) c.trustedDeep[path] else null
         }
 
         /**
@@ -1213,7 +1284,7 @@ class ModuleResolver(
         if (!recordsOn() || !MezzeExecutors.platformThreadsAvailable) return
         for (p in paths) if (overlayFor(world, p) == null) ModuleParsePool.executor.execute {
             // Whatever goes wrong goes wrong again where the module is asked for, and is reported there.
-            try { StampRecords.load(p)?.token } catch (_: Throwable) { }
+            try { StampRecords.load(p)?.let { r -> r.token; StampRecords.implsAhead(p, r.treeKey) } } catch (_: Throwable) { }
         }
     }
 
@@ -1550,12 +1621,12 @@ class ModuleResolver(
                     dependencies = emptyList(),
                     sourceHash = Hash(r.sourceHash),
                     identity = r.identity,
-                    stampedAgainst = answered[m] ?: r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } },
+                    stampedAgainst = answered[m] ?: LazyMap(lazy { r.against.mapValues { (_, t) -> t?.substringBefore(':')?.let { Hash(it) } } }),
                     groupSources = r.groupSources.mapValues { Hash(it.value) },
-                    stamp = StampInfo(r.surface, r.token),
+                    stamp = StampInfo(lazy { r.surface }, r.token),
                     deferred = DeferredTree(tree, closure),
-                    declTable = r.decls,
-                    keyable = r.groupSources.isEmpty() && r.lookups != null,
+                    declTable = RecordDecls(r),
+                    keyable = r.groupSources.isEmpty() && r.hasLookups,
                 ))
                 memo[m] = true
                 c.settled.add(m)
@@ -2304,6 +2375,18 @@ class ModuleResolver(
         )
     }
     
+    /**
+     * The stdlib resource [relativeFilePath] as a file ([materializeStdlibTempFile]), or null when the
+     * class path has none. Asked once per path per process: the resources cannot change while it runs,
+     * and every single-segment project module asked for its source probed the class path for a stdlib
+     * module of that name, and every stdlib module asked read its temporary file back to compare it.
+     */
+    private fun stdlibResourceFile(relativeFilePath: String): Path? =
+        if (stdlibResourceNames?.let { relativeFilePath !in it } == true) null
+        else stdlibResourceFiles.getOrPut(relativeFilePath) {
+            java.util.Optional.ofNullable(loadStdlibFromResource(relativeFilePath)?.let { materializeStdlibTempFile(relativeFilePath, it) })
+        }.orElse(null)
+
         private fun loadStdlibFromResource(relativeFilePath: String): String? {
         return try {
             val resourceStream = javaClass.classLoader.getResourceAsStream(relativeFilePath)
@@ -2378,10 +2461,7 @@ class ModuleResolver(
             val stdSegments = segments.drop(1)
             val relativeFilePath = "stdlib/std/" + stdSegments.joinToString("/") + ".mz"
 
-            val resourceContent = loadStdlibFromResource(relativeFilePath)
-            if (resourceContent != null) {
-                return materializeStdlibTempFile(relativeFilePath, resourceContent)
-            }
+            stdlibResourceFile(relativeFilePath)?.let { return it }
 
             // The build's own root first when it is known (`mezze.project.root`, as
             // PrecompiledStdlib reads it): the roots after it are guesses from the
@@ -2429,8 +2509,8 @@ class ModuleResolver(
 
         if (segments.size == 1) {
             val relativeFilePath = "stdlib/std/${segments[0]}.mz"
-            val resourceContent = loadStdlibFromResource(relativeFilePath)
-            if (resourceContent != null) offer(materializeStdlibTempFile(relativeFilePath, resourceContent), "stdlib $relativeFilePath")
+            val resourceFile = stdlibResourceFile(relativeFilePath)
+            if (resourceFile != null) offer(resourceFile, "stdlib $relativeFilePath")
             else offer(projectRoot.resolve(relativeFilePath), "stdlib $relativeFilePath")
         }
 

@@ -87,7 +87,7 @@ class ModuleTypeChecker(
             val confirming: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
 
             /** Each module's import closure ([closureOf]), with the resolver's [ModuleResolver.stampView] it was worked out in. */
-            val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, List<String>?>>()
+            val closures = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, Set<String>>>()
 
             /** Each checked module's [deepShape], with the check (epoch) and the result it was worked out for. */
             val deepShapes = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, TypedModuleResult, String>>()
@@ -397,6 +397,9 @@ class ModuleTypeChecker(
             return r.cutoff?.value?.iface
         }
 
+        /** [path]'s deep interface shape in [world] (see [deepShape]); null when a module of its closure is not checked there. */
+        internal fun deepShapeOf(world: World, path: String): String? = ModuleTypeChecker(world = world).deepShape(path)
+
         fun create() = ModuleTypeChecker()
         fun withContext(context: TypingContext) = ModuleTypeChecker(context)
         @JvmOverloads
@@ -495,8 +498,12 @@ class ModuleTypeChecker(
         if (lowering && !identityUnchanged) return null
         if (com.mezze.language.typechecker.Lowering.isForced() && !lowered) return null
         if (!traceHolds(trace, module, importsChecked = false)) return null
-        if (!importsCheck(module)) return null
-        if (!traceHolds(trace, module, importsChecked = true)) return null
+        // A module the edit cannot reach checks, with everything it imports, as the last passing check found:
+        // its trace held then, and nothing it covers has changed since.
+        if (!ModuleResolver.isTrusted(world, module.modulePath)) {
+            if (!importsCheck(module)) return null
+            if (!traceHolds(trace, module, importsChecked = true)) return null
+        }
         val moved = repointing(trace) ?: return null
         if (moved.isEmpty() && identityUnchanged) asKept()?.let { return it }
         if (lowering) return null
@@ -567,6 +574,7 @@ class ModuleTypeChecker(
      * worked out once. Null when a module of the closure is not checked here, or has no interface.
      */
     private fun deepShape(path: String, visiting: HashSet<String> = HashSet()): String? {
+        ModuleResolver.trustedDeepShape(world, path)?.let { return it }
         val r = getFromGlobalCacheIfChecked(path) ?: return null
         val c = caches(world)
         // Kept for this check only: a module's identity can stay what it was while a module it imports
@@ -579,7 +587,8 @@ class ModuleTypeChecker(
         val text = StringBuilder(shape)
         for (d in imports) text.append('\n').append(d).append(' ').append(deepShape(d, visiting) ?: return null)
         visiting.remove(path)
-        val digest = Canon.sha256(text.toString())
+        // 128 bits: every importer's trace, and the project an edit check keeps, holds one per module it imports.
+        val digest = Canon.sha256(text.toString()).substring(0, 32)
         c.deepShapes[path] = Triple(epoch, r, digest)
         return digest
     }
@@ -595,7 +604,10 @@ class ModuleTypeChecker(
     private fun repointing(trace: CheckTrace): Map<String, String>? {
         val moved = HashMap<String, String>()
         for (r in trace.repoint) {
-            val now = ModuleResolver.peekFromCache(world, r.module)?.declTable?.get(r.symbol) ?: return null
+            // A trusted module is restored when first asked for: nothing else may have asked for it.
+            val held = ModuleResolver.peekFromCache(world, r.module)
+                ?: if (ModuleResolver.isTrusted(world, r.module)) moduleResolver?.let { res -> try { res.resolveStamped(r.module) } catch (_: ModuleError) { null } } else null
+            val now = held?.declTable?.get(r.symbol) ?: return null
             if (now.hex != r.hex) {
                 if (now.hex.length != r.hex.length) return null
                 moved[r.hex] = now.hex
@@ -609,16 +621,22 @@ class ModuleTypeChecker(
      * resolved them ([com.mezze.language.typechecker.Module.stampedAgainst]), no
      * tree read. Null when one is not known to the resolver.
      */
-    private fun closureOf(path: String): List<String>? {
-        // Asked for each module three times a check, and by every importer's trace: kept while no module is stamped anew.
-        val view = ModuleResolver.stampView(world)
-        caches(world).closures[path]?.takeIf { it.first == view }?.let { return it.second }
-        return closureNow(path).also { caches(world).closures[path] = view to it }
-    }
+    private fun closureOf(path: String): List<String>? = closureSet(path)?.sorted()
 
-    private fun closureNow(path: String): List<String>? {
+    /**
+     * [closureOf], unsorted. Kept for the rest of the check once every module of it is settled (stamped again by
+     * nothing in this check); otherwise while no module is stamped anew. A module met that has one kept adds it
+     * whole instead of being walked again: worked out for each module of a cold check, walking every closure
+     * from the start was quadratic in the project's depth.
+     */
+    private fun closureSet(path: String): Set<String>? {
+        val c = caches(world)
+        val epoch = ModuleResolver.checkEpoch(world)
+        val view = ModuleResolver.stampView(world)
+        c.closures[path]?.takeIf { it.first == epoch || it.first == view }?.let { return it.second }
         val seen = HashSet<String>()
         val queue = ArrayDeque<String>()
+        var settled = ModuleResolver.isSettled(world, path)
         // What [p] was stamped against, onto the queue — read in place: a filtered copy of each module's map,
         // made for every module of every closure, was most of what working closures out cost.
         fun imports(p: String): Boolean {
@@ -630,9 +648,13 @@ class ModuleTypeChecker(
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
             if (p == path || ModulePathConventions.isStdlib(p) || !seen.add(p)) continue
+            val kept = c.closures[p]?.takeIf { it.first == epoch }?.second
+            if (kept != null) { for (q in kept) if (q != path) seen.add(q); continue }
+            if (!ModuleResolver.isSettled(world, p)) settled = false
             if (!imports(p)) return null
         }
-        return seen.sorted()
+        c.closures[path] = (if (settled) epoch else view) to seen
+        return seen
     }
 
     /**
@@ -692,7 +714,9 @@ class ModuleTypeChecker(
         return lazy {
             try {
                 val r = result()
-                val n = Normalizer(tables.map { (p, t) -> Normalizer.part(p, t) })
+                // Each module's names, read from its record where it was restored: many at once, beside this thread.
+                val n = Normalizer(if (tables.size < 64) tables.map { (p, t) -> Normalizer.part(p, t) }
+                    else tables.parallelStream().map { (p, t) -> Normalizer.part(p, t) }.toList())
                 val ops = r.inherentOps ?: r.typedModule?.let { harvestInherentImplOps(it, r.exports) }
                 val iface = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-iface") { Interfaces.of(r, tree, n, ops) }
                 val cached = com.mezze.language.typechecker.PhaseTiming.phase(path, "cutoff-encode") { CheckedModuleCache.encodeInterface(r, ops) } ?: return@lazy null
@@ -726,6 +750,8 @@ class ModuleTypeChecker(
         val path = module.modulePath
         // The stdlib imports nothing of a project's, and never changes.
         if (ModulePathConventions.isStdlib(path)) return true
+        // Nor does a module the edit cannot reach, nor anything it imports: they check as they did.
+        if (ModuleResolver.isTrusted(world, path)) return true
         val c = caches(world)
         val epoch = ModuleResolver.checkEpoch(world)
         c.verdicts[path]?.takeIf { it.epoch == epoch && it.identity == module.identity }?.let { return it.failure == null }

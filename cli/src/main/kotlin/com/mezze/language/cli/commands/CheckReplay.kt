@@ -252,6 +252,8 @@ internal object CheckReplay {
         records: Records, root: File, app: String, quiet: Boolean, manifest: String, files: Collection<File>, output: String,
         since: Long, project: String? = null, sources: Map<String, com.mezze.language.typechecker.KnownSource>? = null,
         stats: Map<String, Stat>? = null,
+        /** The project's [listing] as a [Scan] took it before the check read anything: not walked again. */
+        listed: String? = null,
     ) {
         // A file found other than it was known to be during this check: no record, and none left from before to vouch for it.
         if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty()) return forget(records, app, quiet)
@@ -260,7 +262,7 @@ internal object CheckReplay {
             appendLine(ProjectStore.binaryIdentity)
             appendLine(sha256(manifest))
             appendLine(since)
-            appendLine(listing(root))
+            appendLine(listed ?: listing(root))
             // Hashed at once, as a replay compares them.
             val sorted = files.map { it.absoluteFile }.distinct().sortedBy { it.path }
             val entries = sorted.parallelStream().map { f ->

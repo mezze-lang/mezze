@@ -50,40 +50,53 @@ object EditCheck {
     class Node(
         val path: String, val file: String, val token: String, val iface: String, val against: String,
         val imports: List<String>, val absent: List<String>,
+        /** Its deep interface shape: its own and, transitively, those of what it imports, as one digest ([ModuleTypeChecker]'s). */
+        val deep: String,
     ) {
-        internal fun with(token: String) = Node(path, file, token, iface, against, imports, absent)
+        internal fun with(token: String, iface: String = this.iface) = Node(path, file, token, iface, against, imports, absent, deep)
     }
 
-    /** The project modules a passing check reached, and the stdlib modules they were stamped against. */
-    class Project(val stdlib: List<String>, val nodes: Map<String, Node>) {
+    /**
+     * The project modules a passing check reached, and the stdlib modules they were stamped against.
+     * [entry] are the project modules the program itself names, where that is known: a module whose
+     * interface an edit changes is read by the program's check only if it is one of them.
+     */
+    class Project(val stdlib: List<String>, val nodes: Map<String, Node>, val entry: List<String>? = null) {
         /** As lines of text; [decode] reads them back. */
         fun encode(): String = buildString {
             append(FORMAT).append('\n')
             append(stdlib.joinToString(" ")).append('\n')
+            append(entry?.let { "+" + it.joinToString(" ") } ?: "-").append('\n')
             for (n in nodes.values) {
                 append(n.path).append('\t').append(n.file).append('\t').append(n.token).append('\t').append(n.iface).append('\t')
-                    .append(n.against).append('\t').append(n.imports.joinToString(" ")).append('\t').append(n.absent.joinToString(" ")).append('\n')
+                    .append(n.against).append('\t').append(n.imports.joinToString(" ")).append('\t').append(n.absent.joinToString(" "))
+                    .append('\t').append(n.deep).append('\n')
             }
         }
 
         companion object {
-            private const val FORMAT = "edit-check 2"
+            private const val FORMAT = "edit-check 3"
 
             /** The project [text] holds, or null for text that is not one this build wrote. */
             fun decode(text: String): Project? {
                 val lines = text.split('\n')
-                if (lines.size < 2 || lines[0] != FORMAT) return null
+                if (lines.size < 3 || lines[0] != FORMAT) return null
+                fun names(s: String) = if (s.isEmpty()) emptyList() else s.split(' ')
+                val entry = when {
+                    lines[2] == "-" -> null
+                    lines[2].startsWith("+") -> names(lines[2].substring(1))
+                    else -> return null
+                }
                 val nodes = LinkedHashMap<String, Node>()
-                for (i in 2 until lines.size) {
+                for (i in 3 until lines.size) {
                     val line = lines[i]
                     if (line.isEmpty()) continue
                     val f = line.split('\t')
-                    if (f.size != 7) return null
-                    fun names(s: String) = if (s.isEmpty()) emptyList() else s.split(' ')
-                    nodes[f[0]] = Node(f[0], f[1], f[2], f[3], f[4], names(f[5]), names(f[6]))
+                    if (f.size != 8) return null
+                    nodes[f[0]] = Node(f[0], f[1], f[2], f[3], f[4], names(f[5]), names(f[6]), f[7])
                 }
                 if (nodes.values.any { n -> n.imports.any { it !in nodes } }) return null
-                return Project(if (lines[1].isEmpty()) emptyList() else lines[1].split(' '), nodes)
+                return Project(if (lines[1].isEmpty()) emptyList() else lines[1].split(' '), nodes, entry)
             }
         }
     }
@@ -95,7 +108,7 @@ object EditCheck {
      * not follow: a module stamped with others, one a macro or a frontend
      * produced, a dependency package's, or one with no checked interface.
      */
-    fun capture(world: World = World.DEFAULT, fileName: (String) -> String?): Project? {
+    fun capture(world: World = World.DEFAULT, entry: com.mezze.language.parsedast.ParsedModule? = null, fileName: (String) -> String?): Project? {
         val modules = ModuleResolver.snapshotUnread(world).filterKeys { !ModulePathConventions.isStdlib(it) }
         if (modules.isEmpty()) return null
         val stdlib = sortedSetOf<String>()
@@ -119,9 +132,11 @@ object EditCheck {
         }
         // Each interface is worked out for keeping the module, beside this thread: asked for many at a time.
         val ifaces = stamped.parallelStream().map { ModuleTypeChecker.interfaceOf(world, it.path)?.let(::ifaceDigest) }.toList()
+        val deeps = stamped.parallelStream().map { ModuleTypeChecker.deepShapeOf(world, it.path) }.toList()
         val nodes = LinkedHashMap<String, Node>()
-        stamped.forEachIndexed { i, s -> nodes[s.path] = Node(s.path, s.file, s.token, ifaces[i] ?: return null, s.against, s.imports, s.absent) }
-        return Project(stdlib.toList(), nodes)
+        stamped.forEachIndexed { i, s -> nodes[s.path] = Node(s.path, s.file, s.token, ifaces[i] ?: return null, s.against, s.imports, s.absent, deeps[i] ?: return null) }
+        val named = entry?.let { e -> ModuleIdentity.dependencies(e).map { it.joinToString("::") }.filter { it in nodes }.distinct().sorted() }
+        return Project(stdlib.toList(), nodes, named)
     }
 
     /**
@@ -168,8 +183,17 @@ object EditCheck {
             if (named.any { !ModulePathConventions.isStdlib(it) && it !in node.imports && it !in node.absent && resolver.hasSource(it) }) return null
         }
 
-        // What stamping a module asks for is the record of every module it imports, transitively: read
-        // beside this thread, for each module about to be stamped, before the first asks.
+        // Every module the edit cannot reach — neither changed nor importing, transitively, one that did — is
+        // as the last check left it, and so is everything it imports: restored from its record, not verified again.
+        val upward = HashSet(changed)
+        val climb = ArrayDeque(changed)
+        while (climb.isNotEmpty()) for (i in importers[climb.removeFirst()].orEmpty()) if (upward.add(i)) climb.addLast(i)
+        val trusted = project.nodes.keys - upward
+        ModuleResolver.trustUnchanged(world, trusted, trusted.associateWith { project.nodes.getValue(it).deep })
+
+        // What stamping and checking a module ask for is the record of every module it imports, transitively —
+        // the walk for impls past its imports reads each one's, and its impls: read beside this thread, for each
+        // module about to be stamped, before the first asks. (Only what restoring needs is decoded.)
         val ahead = HashSet<String>()
         fun recordsAhead(paths: Collection<String>) {
             val wanted = ArrayList<String>()
@@ -183,13 +207,6 @@ object EditCheck {
             resolver.recordsAhead(wanted)
         }
         recordsAhead(changed.flatMap { listOf(it) + importers[it].orEmpty() })
-
-        // Every module the edit cannot reach — neither changed nor importing, transitively, one that did — is
-        // as the last check left it, and so is everything it imports: restored from its record, not verified again.
-        val upward = HashSet(changed)
-        val climb = ArrayDeque(changed)
-        while (climb.isNotEmpty()) for (i in importers[climb.removeFirst()].orEmpty()) if (upward.add(i)) climb.addLast(i)
-        ModuleResolver.trustUnchanged(world, project.nodes.keys - upward)
 
         // Stamped: each changed module, and upwards for as long as what importers are stamped with changes.
         val tokens = HashMap<String, String>()
@@ -214,17 +231,39 @@ object EditCheck {
                 }
             }
         }
-        val passed = PhaseTiming.phase("<edit>", "edit-modules") {
-            ParallelModuleChecker.checkThese(reached, world, loader) {
-                ModuleTypeChecker.withContextAndResolver(checker.parentContext, resolver, world)
+        // Checked: each module so reached. One whose exported values' types moved — and nothing else of its
+        // interface — is read differently only by the modules that import it themselves (a trace takes the
+        // types of the values a module names from what it imports, and the shapes of all it reaches): those
+        // are checked in turn, each read back where its trace still holds, and so on up while types move.
+        val ifaces = HashMap<String, String>()
+        val checked = HashSet<String>()
+        var wave: Set<String> = reached
+        while (wave.isNotEmpty()) {
+            checked += wave
+            val these = wave
+            val passed = PhaseTiming.phase("<edit>", "edit-modules") {
+                ParallelModuleChecker.checkThese(these, world, loader) {
+                    ModuleTypeChecker.withContextAndResolver(checker.parentContext, resolver, world)
+                }
             }
+            if (!passed) return null
+            val next = LinkedHashSet<String>()
+            for (path in these) {
+                val node = project.nodes.getValue(path)
+                val iface = ifaceDigest(ModuleTypeChecker.interfaceOf(world, path) ?: return null)
+                if (iface == node.iface) continue
+                // Its shape moved, or the program reads it (it is not followed): the program is checked.
+                if (ModuleTypeChecker.deepShapeOf(world, path) != node.deep) return null
+                val entry = project.entry ?: return null
+                if (path in entry) return null
+                ifaces[path] = iface
+                for (i in importers[path].orEmpty()) if (i !in checked) next += i
+            }
+            wave = next
         }
-        if (!passed) return null
-        for (path in reached) {
-            val iface = ModuleTypeChecker.interfaceOf(world, path) ?: return null
-            if (ifaceDigest(iface) != project.nodes.getValue(path).iface) return null
-        }
-        return Project(project.stdlib, project.nodes.mapValues { (path, n) -> tokens[path]?.let(n::with) ?: n })
+        return Project(project.stdlib, project.nodes.mapValues { (path, n) ->
+            if (path in tokens || path in ifaces) n.with(tokens[path] ?: n.token, ifaces[path] ?: n.iface) else n
+        }, project.entry)
     }
 
     /** A module [recheck] follows: stamped alone, from its source and what its imports answer, and nothing else. */
