@@ -44,9 +44,10 @@ internal object ModuleWarningsOutput {
     fun render(modules: Collection<Module>): String {
         val sorted = modules.filter { it.warnings.isNotEmpty() }.sortedBy { it.path }
         val texts = sorted.parallelStream().map { m ->
+            // Its bytes, a line made only where a warning shows it.
             val lines = m.file?.let { f ->
                 try {
-                    File(f).readText().lines()
+                    com.mezze.language.typechecker.SourceContext.Lines.of(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(f)))
                 } catch (_: java.io.IOException) {
                     null
                 }

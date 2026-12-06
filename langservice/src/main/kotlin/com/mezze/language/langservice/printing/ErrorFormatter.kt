@@ -28,7 +28,11 @@ object ErrorFormatter {
         formatWarningIn(warning, sourceCode?.let(SourceContext::linesOf))
 
     /** [formatWarning] against a source already split into [lines]: what the warnings of one module share. */
-    fun formatWarningIn(warning: TypeChecker.TypeCheckWarning, lines: List<String>?): String = buildString {
+    fun formatWarningIn(warning: TypeChecker.TypeCheckWarning, lines: List<String>?): String =
+        formatWarningIn(warning, lines?.let { SourceContext.Lines.of(it) })
+
+    /** [formatWarning] against a source's [lines], each made when asked for. */
+    fun formatWarningIn(warning: TypeChecker.TypeCheckWarning, lines: SourceContext.Lines?): String = buildString {
         val code = warning.code?.let { "[${it.display()}]" } ?: ""
         appendLine(warnHead("warning$code: ${warning.message}"))
         val loc = warning.loc

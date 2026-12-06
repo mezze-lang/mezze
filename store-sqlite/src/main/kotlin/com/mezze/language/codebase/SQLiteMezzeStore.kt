@@ -2441,12 +2441,12 @@ class SQLiteMezzeStore private constructor(
                     putWarningStmt.setInt(2, i)
                     putWarningStmt.setString(3, key)
                     putWarningStmt.setString(4, r.code)
-                    putWarningStmt.setString(5, r.file)
+                    putWarningStmt.setString(5, r.file?.let(::plain))
                     putWarningStmt.setInt(6, r.startLine)
                     putWarningStmt.setInt(7, r.startCol)
                     putWarningStmt.setInt(8, r.endLine)
                     putWarningStmt.setInt(9, r.endCol)
-                    putWarningStmt.setString(10, r.message)
+                    putWarningStmt.setString(10, plain(r.message))
                     putWarningStmt.addBatch()
                 }
                 if (rows.isNotEmpty()) putWarningStmt.executeBatch()
@@ -2460,8 +2460,18 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
+    // Every module's rows as one string, put together in SQLite: read a column at a time,
+    // 15,000 warnings were 40 ms of calls across to the native library.
+    /** [s] without the three separators a bulk read of the rows puts between fields and rows: none is ever printed. */
+    private fun plain(s: String): String =
+        if (s.none { it in '\u001d'..'\u001f' }) s else s.map { if (it in '\u001d'..'\u001f') '\ufffd' else it }.joinToString("")
+
     private val allWarningsStmt: PreparedStatement by lazy {
-        conn.prepareStatement("SELECT module_path, key, code, file, start_line, start_col, end_line, end_col, message FROM checked_warnings ORDER BY module_path, seq")
+        conn.prepareStatement(
+            "SELECT module_path, key, group_concat(" +
+                "ifnull(code, char(29)) || char(31) || ifnull(file, char(29)) || char(31) || start_line || char(31) || start_col || char(31) || " +
+                "end_line || char(31) || end_col || char(31) || message, char(30) ORDER BY seq) FROM checked_warnings GROUP BY module_path, key"
+        )
     }
 
     private val warningsOfStmt: PreparedStatement by lazy {
@@ -2486,7 +2496,18 @@ class SQLiteMezzeStore private constructor(
             if (wanted.size <= 8) for (p in wanted) {
                 warningsOfStmt.setString(1, p)
                 warningsOfStmt.executeQuery().use(::read)
-            } else allWarningsStmt.executeQuery().use(::read)
+            } else allWarningsStmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val path = rs.getString(1)
+                    if (path !in wanted) continue
+                    val acc = found.getOrPut(path) { Acc(rs.getString(2)) }
+                    for (w in rs.getString(3).split('\u001e')) {
+                        val f = w.split('\u001f', limit = 7)
+                        fun text(s: String) = if (s == "\u001d") null else s
+                        acc.rows += WarningRow(text(f[0]), text(f[1]), f[2].toInt(), f[3].toInt(), f[4].toInt(), f[5].toInt(), f[6])
+                    }
+                }
+            }
         }
         return found.mapValues { (_, a) -> CheckedWarnings(a.key, a.rows) }
     }
