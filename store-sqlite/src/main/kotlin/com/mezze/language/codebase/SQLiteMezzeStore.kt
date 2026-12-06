@@ -1044,7 +1044,7 @@ class SQLiteMezzeStore private constructor(
                 ) WITHOUT ROWID
             """.trimIndent())
             s.executeUpdate("CREATE INDEX idx_decls_name ON decls(decl_name)")
-            s.executeUpdate("CREATE INDEX idx_decls_source_hash ON decls(source_hash)")
+            // No index on source_hash: nothing looks a declaration up by its text.
             s.executeUpdate("CREATE INDEX idx_decls_hash ON decls(hash)")
             s.executeUpdate("CREATE INDEX idx_decls_kind_name ON decls(decl_kind, decl_name)")
 

@@ -86,10 +86,31 @@ object DeclFacts {
     }
 
     /** [type] in the checker's compact binary form: shared parts once, so a doubling type is as small as its graph. */
-    fun encodeType(type: MezzeType): ByteArray = TypeSharing.write { CompactBinary.encode(MezzeTypeSerializer, type, rawHashes = true) }
+    fun encodeType(type: MezzeType): ByteArray = TypeSharing.write { CompactBinary.encode(MezzeTypeSerializer, type, rawHashes = true, preset = CASES) }
 
     /** What [encodeType] wrote. */
-    fun decodeType(bytes: ByteArray): MezzeType = TypeSharing.read { CompactBinary.decode(MezzeTypeSerializer, bytes) }
+    fun decodeType(bytes: ByteArray): MezzeType = TypeSharing.read { CompactBinary.decode(MezzeTypeSerializer, bytes, preset = CASES) }
+
+    /**
+     * Every case name a type's encoding can hold, known to both sides so none is written: one type a row,
+     * each spelled out in full was most of its bytes. Fixed by the compiler's classes (the store is
+     * wiped when another compiler opens it).
+     */
+    private val CASES: List<String> by lazy {
+        val out = LinkedHashSet<String>()
+        val seen = HashSet<String>()
+        fun walk(d: kotlinx.serialization.descriptors.SerialDescriptor) {
+            if (!seen.add(d.serialName)) return
+            if (d.kind is kotlinx.serialization.descriptors.PolymorphicKind) {
+                // A sealed descriptor: its second element lists the cases.
+                if (d.elementsCount > 1) d.getElementDescriptor(1).let { cs -> for (i in 0 until cs.elementsCount) cs.getElementDescriptor(i).let { c -> out += c.serialName; walk(c) } }
+                return
+            }
+            for (i in 0 until d.elementsCount) walk(d.getElementDescriptor(i))
+        }
+        walk(MezzeTypeSerializer.descriptor)
+        out.toList()
+    }
 
     /** Every declaration identity [bodies] name: values by hash, impls a call uses, effects and performers. */
     private fun dependsOf(bodies: Collection<TypedExpr>): Set<Hash> {

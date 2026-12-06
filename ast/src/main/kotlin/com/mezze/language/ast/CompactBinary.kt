@@ -66,7 +66,7 @@ object CompactBinary {
      * everywhere else; read back as one object. A third of the size of its text, and re-pointed by
      * rewriting the table ([repoint]).
      */
-    fun <T> encode(serializer: SerializationStrategy<T>, value: T, rawHashes: Boolean = false): ByteArray {
+    fun <T> encode(serializer: SerializationStrategy<T>, value: T, rawHashes: Boolean = false, preset: List<String> = emptyList()): ByteArray {
         // This thread's spare buffer when it is free (an encoding may encode another inside it): growing
         // a fresh one from small, a copy per doubling, was a sixth of what keeping checked modules allocated.
         val spare = SPARE.get()
@@ -75,6 +75,8 @@ object CompactBinary {
         try {
             out.byte(MAGIC_0.toInt()); out.byte(MAGIC_1.toInt()); out.byte((if (rawHashes) VERSION_TABLES else VERSION).toInt())
             out.rawHashes = rawHashes
+            // Strings both sides know already (a small value's case names): numbered, never written.
+            for (p in preset) out.strings.putIfAbsent(p, out.strings.size)
             out.types = TypeSharing.writing.get()
             out.positions = Positions.writing.get() != null
             Writer(out).encodeSerializableValue(serializer, value)
@@ -159,13 +161,14 @@ object CompactBinary {
     private val SPARE = ThreadLocal<ByteArray?>()
     private const val MAX_SPARE = 2 shl 20
 
-    fun <T> decode(deserializer: DeserializationStrategy<T>, bytes: ByteArray): T {
+    fun <T> decode(deserializer: DeserializationStrategy<T>, bytes: ByteArray, preset: List<String> = emptyList()): T {
         require(bytes.size >= 3 && bytes[0] == MAGIC_0 && bytes[1] == MAGIC_1) { "not a compact binary value (${bytes.size} bytes)" }
         require(bytes[2] == VERSION || bytes[2] == VERSION_RAW_HASHES || bytes[2] == VERSION_TABLES) {
             "a compact binary value in version ${bytes[2]}; this build reads $VERSION, $VERSION_RAW_HASHES and $VERSION_TABLES"
         }
         val input = In(bytes, 3, bytes.size, TypeSharing.reading.get(), Positions.reading.get() != null)
         input.rawHashes = bytes[2] != VERSION
+        input.strings.addAll(preset.distinct())
         if (bytes[2] == VERSION_TABLES) input.useTable()
         val value = Reader(input).decodeSerializableValue(deserializer)
         check(input.at == input.end) { "a compact binary value with ${input.end - input.at} bytes left over" }
