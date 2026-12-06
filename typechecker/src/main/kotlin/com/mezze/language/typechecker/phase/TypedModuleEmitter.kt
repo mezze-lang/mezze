@@ -206,6 +206,8 @@ private fun compileModule(
 ): CompileResult {
     val unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
     DeferredTrace.start()
+    // One table of hashes for this lowering and what packs it: each hash its kept rows name is made once.
+    com.mezze.language.typedast.HashIntern.open()
 
     // Every module the program sees, ONCE and in ONE order — by path, never by whether
     // it was checked in this run or read back: lowering reads them first-wins in

@@ -68,8 +68,15 @@ internal object LoweredUnits {
     /** Whether a build that reused units is checked against lowering from scratch. */
     val verifying: Boolean get() = com.mezze.language.store.StoreVerification.enabled && omit.isEmpty()
 
-    /** Where a unit is kept ([id]) and the key it must have been kept under. */
-    data class Ref(val id: Hash, val key: Hash, val file: String? = null)
+    /**
+     * Where a unit is kept ([id]) and the key it must have been kept under, raw
+     * ([keyRaw]): the rows hold both raw, and a build keys thousands of units, so
+     * neither is spelled as hex unless a store call asks for a [Hash].
+     */
+    class Ref(val id: Hash, val keyRaw: ByteArray, val file: String? = null) {
+        val key: Hash get() = Hash(hex(keyRaw))
+        val idRaw: ByteArray by lazy(LazyThreadSafetyMode.PUBLICATION) { raw(id) }
+    }
 
     /**
      * Units are kept a FILE at a time: one row ([bundleId]) per file their keys name,
@@ -271,13 +278,13 @@ internal object LoweredUnits {
             val byFile = LinkedHashMap<String?, MutableMap<java.nio.ByteBuffer, Triple<ByteArray, ByteArray, Pair<ByteArray, IntArray>>>>()
             for ((u, header) in encoded) { val r = keys.getValue(u); byFile.getOrPut(r.file) { LinkedHashMap() } }
             val wanted = HashMap<java.nio.ByteBuffer, ByteArray>()
-            for (r in keys.values) if (r.file in byFile) { val id = raw(r.id); wanted[java.nio.ByteBuffer.wrap(id)] = raw(r.key) }
+            for (r in keys.values) if (r.file in byFile) wanted[java.nio.ByteBuffer.wrap(r.idRaw)] = r.keyRaw
             for ((file, m) in byFile) for (e in bundles[file].orEmpty().values) {
                 val id = java.nio.ByteBuffer.wrap(e.id)
                 if (wanted[id]?.contentEquals(e.key) == true) m[id] = Triple(e.id, e.key, e.bytes to intArrayOf(e.from, e.length))
             }
-            for ((u, header) in encoded) { val r = keys.getValue(u); val id = raw(r.id)
-                byFile.getValue(r.file)[java.nio.ByteBuffer.wrap(id)] = Triple(id, raw(r.key), header to intArrayOf(0, header.size)) }
+            for ((u, header) in encoded) { val r = keys.getValue(u)
+                byFile.getValue(r.file)[java.nio.ByteBuffer.wrap(r.idRaw)] = Triple(r.idRaw, r.keyRaw, header to intArrayOf(0, header.size)) }
             val rows = byFile.map { (file, m) -> bundleId(file) to writeBundle(m.values.toList()) }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 store.transaction {
@@ -319,8 +326,8 @@ internal object LoweredUnits {
         val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-decode") {
             keys.entries.toList().parallelStream()
                 .map { (u, r) ->
-                    val e = bundles[r.file]?.get(java.nio.ByteBuffer.wrap(raw(r.id)))
-                    if (e == null || !e.key.contentEquals(raw(r.key))) null
+                    val e = bundles[r.file]?.get(java.nio.ByteBuffer.wrap(r.idRaw))
+                    if (e == null || !e.key.contentEquals(r.keyRaw)) null
                     else u to decode(e.bytes, e.from, e.length) { digests ->
                         // Written with the header, in one transaction.
                         store.getLoweredUnitElements(r.id, r.key, digests) ?: error("lowered unit ${r.id.hex.take(12)}: its body is not in the store")
@@ -410,10 +417,10 @@ internal object LoweredUnits {
         return com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-digest") {
             todo.values.toList().parallelStream().map { t ->
                 val id = if ("identity" in omit) Hash(hex(digest { str(t.kind); str(t.name()) })) else t.unit
-                t.unit to Ref(id, file = t.file, key = Hash(hex(digest {
+                t.unit to Ref(id, file = t.file, keyRaw = (digest {
                     str(SCHEME); bytes(world); str(t.kind); str(id.hex); bytes(t.ownSource)
                     bytes(t.file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
-                })))
+                }))
             }.toList().toMap(HashMap())
         }
     }

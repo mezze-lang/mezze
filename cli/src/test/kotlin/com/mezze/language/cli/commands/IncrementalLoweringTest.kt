@@ -339,6 +339,33 @@ class IncrementalLoweringTest {
     }
 
     /**
+     * The jar's IR entry is deflated in chunks of the closure, each kept and reused
+     * by the digest of its functions' elements (JarChunks). After an edit only the
+     * chunks it changed are deflated again, and the entry is what a build from
+     * nothing writes. Reusing a kept chunk by its place alone
+     * (`-Dmezze.jar.omit=digest`) packs the edited function as it was.
+     */
+    @Test
+    fun `a kept jar chunk is reused only while its functions' elements are the same`() {
+        program()
+        build(verify)
+        edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+        val (incremental, out) = build(verify)
+        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
+        val (chunks, fresh) = m.groupValues[1].toInt() to m.groupValues[2].toInt()
+        assertTrue(fresh in 1 until chunks, "an edit deflated $fresh of $chunks chunks again:\n$out")
+        assertTrue(incremental.contentEquals(fromScratch(verify)), "the jar written from kept chunks holds other IR than a build from nothing")
+
+        project.toFile().listFiles()!!.forEach { it.deleteRecursively() }
+        program()
+        val omit = listOf("-Dmezze.jar.omit=digest")
+        build(omit)
+        edit("src/leaf.mz", "n + 1\n", "n + 7\n")
+        val (unchecked, _) = build(omit)
+        assertFalse(unchecked.contentEquals(fromScratch(omit)), "with kept chunks reused by place alone, the edited function was still packed fresh")
+    }
+
+    /**
      * A build with nothing to compile — its jar gone, its sources as the last build
      * left them — packs what that build packed. Moving the wrapper the entry inlines
      * keeps the entry's identity and changes its final IR: IR kept per identity

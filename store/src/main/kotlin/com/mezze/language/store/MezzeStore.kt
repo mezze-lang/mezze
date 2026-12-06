@@ -453,6 +453,13 @@ interface MezzeStore : AutoCloseable {
     fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = false
 
     /**
+     * The elements kept under [digests] (`ir_elements`), in that order, joined;
+     * null when one is missing, or the store keeps none. What a packing reads of
+     * the functions it did not compute — only for the parts of a jar it writes again.
+     */
+    fun readIrElements(digests: List<ByteArray>): ByteArray? = null
+
+    /**
      * [entry]'s packed closure changed: each of [put] names its function's element
      * now (its bytes given when the element may not be stored yet: written if
      * absent), each of [removed] is in it no more. An element no closure names any
@@ -1025,4 +1032,4 @@ data class MonoSpecializationRow(
 }
 
 /** One function of a packed closure: its [hash], the [digest] of its element's bytes, and the [bytes] when read or to be written. */
-class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?)
+class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?, /** The element's length in bytes, when read (-1: not asked). */ val size: Int = -1)

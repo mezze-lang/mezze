@@ -2620,7 +2620,7 @@ class SQLiteMezzeStore private constructor(
     // time: read beside lowering, a scan of the whole closure held up every other reader.
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (com.mezze.language.store.FinalElement) -> Unit): Boolean {
         val sql = if (withBytes) "SELECT c.hash, c.digest, e.bytes FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
-            else "SELECT c.hash, c.digest FROM final_closure c WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
+            else "SELECT c.hash, c.digest, length(e.bytes) FROM final_closure c LEFT JOIN ir_elements e ON e.digest = c.digest WHERE c.entry = ? AND c.hash >= ? AND c.hash < ? ORDER BY c.hash"
         var any = false
         val digits = "0123456789abcdef"
         for (i in digits.indices) {
@@ -2631,7 +2631,8 @@ class SQLiteMezzeStore private constructor(
                     st.executeQuery().use { rs ->
                         while (rs.next()) {
                             val bytes = if (withBytes) rs.getBytes(3) ?: return false else null
-                            rows.add(com.mezze.language.store.FinalElement(Hash(rs.getString(1)), rs.getBytes(2), bytes))
+                            val size = bytes?.size ?: rs.getInt(3).also { if (rs.wasNull()) return false }
+                            rows.add(com.mezze.language.store.FinalElement(com.mezze.language.typedast.HashIntern.of(rs.getString(1)), rs.getBytes(2), bytes, size))
                         }
                     }
                 }
@@ -2709,6 +2710,8 @@ class SQLiteMezzeStore private constructor(
     }
 
     @Synchronized
+    override fun readIrElements(digests: List<ByteArray>): ByteArray? = synchronized(this) { getLoweredUnitElements(Hash.ZERO, Hash.ZERO, digests) }
+
     override fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? {
         val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
         for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {

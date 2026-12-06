@@ -403,8 +403,17 @@ class InMemoryMezzeStore : MezzeStore {
     override fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean {
         val rows = finalClosures[entry] ?: return false
         if (rows.values.any { hexOf(it.digest) !in irElements }) return false
-        for ((h, k) in rows) each(FinalElement(Hash(h), k.digest, if (withBytes) irElements.getValue(hexOf(k.digest)) else null))
+        for ((h, k) in rows) irElements.getValue(hexOf(k.digest)).let { b -> each(FinalElement(Hash(h), k.digest, if (withBytes) b else null, b.size)) }
         return true
+    }
+
+    @Synchronized
+    override fun readIrElements(digests: List<ByteArray>): ByteArray? {
+        val parts = digests.map { irElements[hexOf(it)] ?: return null }
+        val out = ByteArray(parts.sumOf { it.size })
+        var at = 0
+        for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
+        return out
     }
 
     @Synchronized

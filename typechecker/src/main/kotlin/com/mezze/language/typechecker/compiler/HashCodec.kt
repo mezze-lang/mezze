@@ -12,7 +12,6 @@ import java.io.DataOutputStream
  */
 internal object HashCodec {
     private const val TEXT = 0xFF
-    private val DIGITS = "0123456789abcdef".toByteArray()
 
     fun write(d: DataOutputStream, h: Hash) {
         val s = h.hex
@@ -26,12 +25,8 @@ internal object HashCodec {
         val n = d.readUnsignedByte()
         if (n == TEXT) return Hash(d.readUTF())
         d.readFully(scratch, 0, n)
-        val out = ByteArray(n * 2)
-        for (i in 0 until n) {
-            val v = scratch[i].toInt() and 0xff
-            out[2 * i] = DIGITS[v ushr 4]; out[2 * i + 1] = DIGITS[v and 0x0f]
-        }
-        return Hash(String(out, Charsets.ISO_8859_1))
+        // The build's own hash when it has read this one before (an index, a unit header, a closure all name the same ones).
+        return com.mezze.language.typedast.HashIntern.of(scratch, 0, n)
     }
 
     private fun nibble(c: Char): Int = if (c <= '9') c - '0' else c - 'a' + 10
