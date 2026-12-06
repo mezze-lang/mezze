@@ -179,23 +179,26 @@ class DevWatchTest {
         val dev = Dev(mapOf("MEZZE_DEV_BATCH_MS" to "30"))
         dev.awaitLine("V 1 1 1", seconds = 180)
         val failures = Collections.synchronizedList(ArrayList<String>())
-        val checker = Thread {
-            repeat(6) {
-                val p = command(project, emptyMap(), "check").redirectErrorStream(true).start()
-                val out = p.inputStream.bufferedReader().readText()
-                p.waitFor(5, TimeUnit.MINUTES)
-                if (p.exitValue() != 0 || "Check passed" !in out) failures += "exit ${p.exitValue()}:\n$out"
-            }
+        // Three agents, each checking again and again while dev reloads: four processes on one store.
+        val checkers = List(3) {
+            Thread {
+                repeat(4) {
+                    val p = command(project, emptyMap(), "check").redirectErrorStream(true).start()
+                    val out = p.inputStream.bufferedReader().readText()
+                    p.waitFor(5, TimeUnit.MINUTES)
+                    if (p.exitValue() != 0 || "Check passed" !in out) failures += "exit ${p.exitValue()}:\n$out"
+                }
+            }.apply { start() }
         }
-        checker.start()
         for (v in 2..7) {
             module("a", v); module("b", v * 10)
             dev.awaitLine("V $v ${v * 10} 1", seconds = 180)
         }
-        checker.join(TimeUnit.MINUTES.toMillis(10))
+        checkers.forEach { it.join(TimeUnit.MINUTES.toMillis(10)) }
         dev.settle()
         assertEquals(emptyList<String>(), failures.toList())
-        assertFalse(dev.errs.any { "store was not updated" in it || "SQLITE" in it.uppercase() }, dev.errs.joinToString("\n"))
+        val storeTrouble = Regex("store was not updated|SQLITE_BUSY|SQLITE_LOCKED|database is locked|SQLException|corrupt", RegexOption.IGNORE_CASE)
+        assertEquals(emptyList<String>(), dev.errs.filter { storeTrouble.containsMatchIn(it) })
         assertEquals("V 7 70 1", dev.lines.last())
         dev.process.destroy()
         dev.process.waitFor(30, TimeUnit.SECONDS)
