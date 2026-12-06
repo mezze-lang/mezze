@@ -320,7 +320,9 @@ internal object LoweredUnits {
         val files = keys.values.mapTo(LinkedHashSet()) { it.file }
         val bundles = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read") {
             val m = HashMap<String?, Map<java.nio.ByteBuffer, Entry>>()
-            for (f in files) store.getLoweredUnit(bundleId(f), BUNDLE_KEY)?.let { b -> m[f] = readBundle(b).associateBy { java.nio.ByteBuffer.wrap(it.id) } }
+            // One query for every file's row.
+            val ids = files.associateBy { bundleId(it) }
+            for ((id, b) in store.getLoweredUnits(ids.keys.associateWith { BUNDLE_KEY })) m[ids.getValue(id)] = readBundle(b).associateBy { java.nio.ByteBuffer.wrap(it.id) }
             m
         }
         val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-decode") {

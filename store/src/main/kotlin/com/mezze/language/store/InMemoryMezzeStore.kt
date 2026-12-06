@@ -408,12 +408,10 @@ class InMemoryMezzeStore : MezzeStore {
     }
 
     @Synchronized
-    override fun readIrElements(digests: List<ByteArray>): ByteArray? {
-        val parts = digests.map { irElements[hexOf(it)] ?: return null }
-        val out = ByteArray(parts.sumOf { it.size })
-        var at = 0
-        for (p in parts) { System.arraycopy(p, 0, out, at, p.size); at += p.size }
-        return out
+    override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean {
+        val parts = digests.map { irElements[hexOf(it)] ?: return false }
+        for (p in parts) each(p)
+        return true
     }
 
     @Synchronized

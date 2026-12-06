@@ -453,11 +453,12 @@ interface MezzeStore : AutoCloseable {
     fun readFinalClosure(entry: String, withBytes: Boolean, each: (FinalElement) -> Unit): Boolean = false
 
     /**
-     * The elements kept under [digests] (`ir_elements`), in that order, joined;
-     * null when one is missing, or the store keeps none. What a packing reads of
-     * the functions it did not compute — only for the parts of a jar it writes again.
+     * The elements kept under [digests] (`ir_elements`), each handed to [each] in
+     * that order, never joined; false — and nothing handed on — when one is missing,
+     * or the store keeps none. What a packing reads of the functions it did not
+     * compute — only for the parts of a jar it writes again.
      */
-    fun readIrElements(digests: List<ByteArray>): ByteArray? = null
+    fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean = false
 
     /**
      * [entry]'s packed closure changed: each of [put] names its function's element

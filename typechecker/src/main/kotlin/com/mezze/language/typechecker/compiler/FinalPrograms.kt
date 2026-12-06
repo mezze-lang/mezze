@@ -101,9 +101,10 @@ object FinalPrograms {
         }
     }
 
-    /** The elements of [digests], joined, as the store keeps them; failing loudly: the closure named them. */
-    private fun readElements(store: MezzeStore, digests: List<ByteArray>): ByteArray =
-        if (digests.isEmpty()) ByteArray(0) else store.readIrElements(digests) ?: error("the packed closure names an element the store does not hold; delete .mez/store")
+    /** The elements of [digests], each handed to [each] in order as the store keeps them; failing loudly: the closure named them. */
+    private fun readElements(store: MezzeStore, digests: List<ByteArray>, each: (ByteArray) -> Unit) {
+        if (digests.isNotEmpty() && !store.readIrElements(digests, each)) error("the packed closure names an element the store does not hold; delete .mez/store")
+    }
 
     // ── the index ───────────────────────────────────────────────────────────
 
@@ -208,17 +209,17 @@ object FinalPrograms {
         val order: List<Hash>,
         val sizes: IntArray,
         private val digestAt: (Int) -> ByteArray,
-        /** Elements [from] until [to], joined. */
-        private val bytesOf: (Int, Int) -> ByteArray,
+        /** Elements [from] until [to], each handed on in order. */
+        private val emit: (Int, Int, (ByteArray) -> Unit) -> Unit,
         private val kept: Array<JarChunks.Kept?>,
         private val session: Session,
     ) {
         /** The list as one array — for a reader that needs it whole (a check, a delta); packing never does. */
         val bytes: ByteArray by lazy {
-            val inner = bytesOf(0, order.size)
-            val out = ByteArray(inner.size + 2)
+            val out = ByteArray(sizes.sum() + 2)
             out[0] = 0x9F.toByte(); out[out.size - 1] = 0xFF.toByte()
-            System.arraycopy(inner, 0, out, 1, inner.size)
+            var at = 1
+            emit(0, order.size) { b -> System.arraycopy(b, 0, out, at, b.size); at += b.size }
             out
         }
 
@@ -226,10 +227,10 @@ object FinalPrograms {
         fun digest(k: Int): ByteArray = digestAt(k)
 
         /** Elements [from] until [to], joined: fresh encodings, or read from the store. */
-        fun elements(from: Int, to: Int): ByteArray = bytesOf(from, to)
+        fun elements(from: Int, to: Int): ByteArray = joined(from, to, { sizes[it] }, emit)
 
         /** The list as the jar carries it, deflated chunk by chunk, the chunks the last build kept reused; null to deflate [bytes]. */
-        fun jar(): JarChunks.Entry? = PhaseTiming.phase(null, "jar-chunks") { JarChunks.pack(order.size, { order[it] }, digestAt, bytesOf, kept) }
+        fun jar(): JarChunks.Entry? = PhaseTiming.phase(null, "jar-chunks") { JarChunks.pack(order.size, { order[it] }, digestAt, emit, kept) }
             ?.also { session.jarEntry = it }
     }
 
@@ -333,9 +334,7 @@ object FinalPrograms {
             val digests = fullDigests ?: elements.parallelStream().map { digestOf(it) }.toList().also { fullDigests = it }
             val kept = pack?.join()?.chunks ?: arrayOfNulls(JarChunks.COUNT)
             return PhaseTiming.phase(null, "jar-chunks") {
-                JarChunks.pack(closure.size, { closure[it].hash }, { digests[it] }, { a, b ->
-                    val out = java.io.ByteArrayOutputStream(); for (i in a until b) out.write(elements[i]); out.toByteArray()
-                }, kept)
+                JarChunks.pack(closure.size, { closure[it].hash }, { digests[it] }, { a, b, each -> for (i in a until b) each(elements[i]) }, kept)
             }?.also { jarEntry = it }
         }
 
@@ -346,7 +345,7 @@ object FinalPrograms {
         fun packedFully(closure: List<FunctionIR>, elements: List<ByteArray>, hadComptime: Boolean) {
             if (hadComptime) { closureRows = null; return }
             val digests = elements.parallelStream().map { digestOf(it) }.toList().also { fullDigests = it }
-            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }) { digests[it] }
+            closureRows = Closure(closure.map { it.hash }, elements.map { it.size }.toIntArray(), { elements[it] }, { a, b, each -> for (i in a until b) each(elements[i]) }) { digests[it] }
             // The classifier the closure's canonicalization built: over the closure before it.
             val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions
             val e = engine
@@ -407,7 +406,13 @@ object FinalPrograms {
             val elementDigests = java.util.stream.IntStream.range(0, closure.size).parallel()
                 .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList()
             val was = oldPack
-            val chunks = jarEntry?.fresh.orEmpty()
+            // The jar's chunks: the ones this build's jar deflated, or — a compile that packs no
+            // jar (`mez dev`) — those the next build's jar would deflate, made here, off its path,
+            // under the keys the build reads ([JarChunks]): a build after a dev session reuses them.
+            val chunks = (jarEntry ?: PhaseTiming.phase(null, "jar-chunks-keep") {
+                val kept = (was ?: pack?.join())?.chunks ?: arrayOfNulls(JarChunks.COUNT)
+                JarChunks.pack(closure.size, { closure[it] }, { elementDigests[it] }, c.emit, kept)
+            })?.fresh.orEmpty()
             return {
                 store.transaction {
                     // What the store's closure names now, as read for packing or (a full build) asked here.
@@ -434,7 +439,25 @@ object FinalPrograms {
      * bytes, and for an element reused as the last build kept it, its digest (null:
      * work it out).
      */
-    private class Closure(val order: List<Hash>, val sizes: IntArray, val element: (Int) -> ByteArray, val keptDigest: (Int) -> ByteArray?)
+    private class Closure(
+        val order: List<Hash>,
+        val sizes: IntArray,
+        val element: (Int) -> ByteArray,
+        /** Elements from until to, each handed on in order (a run the store holds read together). */
+        val emit: (Int, Int, (ByteArray) -> Unit) -> Unit,
+        val keptDigest: (Int) -> ByteArray?,
+    )
+
+    /** Elements [from] until [to] of [emit], joined into one array of their [sizes]' length. */
+    private fun joined(from: Int, to: Int, sizes: (Int) -> Int, emit: (Int, Int, (ByteArray) -> Unit) -> Unit): ByteArray {
+        var n = 0
+        for (k in from until to) n += sizes(k)
+        val out = ByteArray(n)
+        var at = 0
+        emit(from, to) { b -> System.arraycopy(b, 0, out, at, b.size); at += b.size }
+        check(at == n) { "the elements read are not the sizes kept" }
+        return out
+    }
 
     /** The whole-program facts a build keeps ([Index]). */
     private class Facts(
@@ -734,20 +757,18 @@ object FinalPrograms {
             // Each element is its fresh encoding, or the store's bytes, read only for a run something asks for.
             val digests = arrayOfNulls<ByteArray>(order.size)
             fun digestAt(k: Int): ByteArray = digests[k] ?: (encoded[order[k]]?.let { digestOf(it) } ?: old.digests[oldAt.getValue(order[k])]).also { digests[k] = it }
-            fun bytesOf(from: Int, to: Int): ByteArray {
-                val out = java.io.ByteArrayOutputStream((from until to).sumOf { sizes[it] })
+            fun emit(from: Int, to: Int, each: (ByteArray) -> Unit) {
                 var k = from
                 while (k < to) {
-                    encoded[order[k]]?.let { out.write(it); k++; continue }
+                    encoded[order[k]]?.let { each(it); k++; continue }
                     // A run of elements the store holds: read together.
                     val run = ArrayList<ByteArray>()
                     while (k < to && order[k] !in encoded) { run.add(old.digests[oldAt.getValue(order[k])]); k++ }
-                    out.write(readElements(store, run))
+                    readElements(store, run, each)
                 }
-                return out.toByteArray()
             }
-            packedClosure = Closure(order, sizes, { k -> encoded[order[k]] ?: bytesOf(k, k + 1) }) { k -> if (order[k] in encoded) null else old.digests[oldAt.getValue(order[k])] }
-            return Packed(order.size, ownRecords + records, order, sizes, ::digestAt, ::bytesOf, old.chunks, session)
+            packedClosure = Closure(order, sizes, { k -> encoded[order[k]] ?: joined(k, k + 1, { sizes[it] }, ::emit) }, ::emit) { k -> if (order[k] in encoded) null else old.digests[oldAt.getValue(order[k])] }
+            return Packed(order.size, ownRecords + records, order, sizes, ::digestAt, ::emit, old.chunks, session)
         }
     }
 }

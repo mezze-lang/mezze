@@ -366,6 +366,24 @@ class IncrementalLoweringTest {
     }
 
     /**
+     * A `mez dev` compile packs no jar, but keeps the jar's chunks under the keys a
+     * build reads (JarChunks), off its path: a build after it deflates nothing again
+     * and writes what a build from nothing writes. Before, dev kept its final IR but
+     * no chunks, and the build after it deflated the whole closure.
+     */
+    @Test
+    fun `a build after a dev compile reuses the jar chunks the dev compile kept`() {
+        program()
+        // Compiles as `mez dev` does; the runtime is a stand-in, so running it fails — the compile is what is under test.
+        val (_, dev) = mez("dev", "--no-watch")
+        assertTrue("[final]" in dev, "the dev compile did not keep final IR:\n$dev")
+        val (packed, out) = build(verify)
+        val m = Regex("""\[jar] chunks=(\d+) fresh=(\d+)""").find(out) ?: error("no [jar] line:\n$out")
+        assertEquals("0", m.groupValues[2], "the build after a dev compile deflated chunks again:\n$out")
+        assertTrue(packed.contentEquals(fromScratch(verify)), "the jar written from the chunks dev kept holds other IR than a build from nothing")
+    }
+
+    /**
      * A build with nothing to compile — its jar gone, its sources as the last build
      * left them — packs what that build packed. Moving the wrapper the entry inlines
      * keeps the entry's identity and changes its final IR: IR kept per identity

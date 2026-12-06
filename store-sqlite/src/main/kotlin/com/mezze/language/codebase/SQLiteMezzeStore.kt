@@ -2541,17 +2541,21 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    // One scan, not one query per unit: a build asks for nearly every row.
+    // One query, not one a unit: by the primary key, 500 to a statement.
     override fun getLoweredUnits(wanted: Map<Hash, Hash>): Map<Hash, ByteArray> {
         if (wanted.isEmpty()) return emptyMap()
-        val byHex = wanted.entries.associate { (u, k) -> u.hex to (u to k.hex) }
-        val out = HashMap<Hash, ByteArray>()
+        val byHex = HashMap<String, Pair<Hash, String>>(wanted.size * 2)
+        for ((u, k) in wanted) byHex[u.hex] = u to k.hex
+        val out = HashMap<Hash, ByteArray>(wanted.size * 2)
         synchronized(this) {
-            conn.createStatement().use { st ->
-                st.executeQuery("SELECT unit, key, ir FROM lowered_units").use { rs ->
-                    while (rs.next()) {
-                        val (unit, key) = byHex[rs.getString(1)] ?: continue
-                        if (rs.getString(2) == key) out[unit] = rs.getBytes(3)
+            for (chunk in byHex.keys.chunked(500)) {
+                conn.prepareStatement("SELECT unit, key, ir FROM lowered_units WHERE unit IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                    chunk.forEachIndexed { i, u -> st.setString(i + 1, u) }
+                    st.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val (unit, key) = byHex[rs.getString(1)] ?: continue
+                            if (rs.getString(2) == key) out[unit] = rs.getBytes(3)
+                        }
                     }
                 }
             }
@@ -2709,8 +2713,21 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
-    @Synchronized
-    override fun readIrElements(digests: List<ByteArray>): ByteArray? = synchronized(this) { getLoweredUnitElements(Hash.ZERO, Hash.ZERO, digests) }
+    override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean {
+        // Each element's bytes as the driver gives them, handed on in order: never joined here.
+        val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
+        synchronized(this) {
+            for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {
+                conn.prepareStatement("SELECT digest, bytes FROM ir_elements WHERE digest IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                    chunk.forEachIndexed { i, d -> st.setBytes(i + 1, d) }
+                    st.executeQuery().use { rs -> while (rs.next()) found[java.nio.ByteBuffer.wrap(rs.getBytes(1))] = rs.getBytes(2) }
+                }
+            }
+        }
+        for (d in digests) if (java.nio.ByteBuffer.wrap(d) !in found) return false
+        for (d in digests) each(found.getValue(java.nio.ByteBuffer.wrap(d)))
+        return true
+    }
 
     override fun getLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>): ByteArray? {
         val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)

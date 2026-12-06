@@ -56,11 +56,14 @@ object JarChunks {
         return if (a < 0 || b < 0 || x[0].isUpperCase() || x[1].isUpperCase()) -1 else (a shl 4) or b
     }
 
-    /** The chunks the last build of [entry] kept, by place. */
+    /** The chunks the last build of [entry] kept, by place: one query. */
     fun read(store: MezzeStore, entry: String): Array<Kept?> {
         val out = arrayOfNulls<Kept>(COUNT)
-        for (k in 0 until COUNT) {
-            val b = store.getLoweredUnit(id(entry, k), KEY) ?: continue
+        val ids = HashMap<Hash, Int>(COUNT * 2)
+        for (k in 0 until COUNT) ids[id(entry, k)] = k
+        val rows = store.getLoweredUnits(ids.keys.associateWith { KEY })
+        for ((h, b) in rows) {
+            val k = ids[h] ?: continue
             runCatching {
                 val d = java.io.DataInputStream(b.inputStream())
                 val digest = ByteArray(32).also { d.readFully(it) }
@@ -83,11 +86,12 @@ object JarChunks {
 
     /**
      * The entry for a closure of [n] functions in hash order: [hashes] and element
-     * [digests] by position, and [bytes] of a run of positions (joined), asked only
-     * for a chunk [kept] does not hold as it is now. Null when the closure is not in
-     * hash order (it always is; nothing is reused or kept then).
+     * [digests] by position, and the [elements] of a run of positions (from, until,
+     * each handed to the sink in order), asked only for a chunk [kept] does not hold
+     * as it is now — deflated as they come, never joined. Null when the closure is not
+     * in hash order (it always is; nothing is reused or kept then).
      */
-    fun pack(n: Int, hashes: (Int) -> Hash, digests: (Int) -> ByteArray, bytes: (Int, Int) -> ByteArray, kept: Array<Kept?>): Entry? {
+    fun pack(n: Int, hashes: (Int) -> Hash, digests: (Int) -> ByteArray, elements: (Int, Int, (ByteArray) -> Unit) -> Unit, kept: Array<Kept?>): Entry? {
         // The runs, by place.
         val runs = ArrayList<IntArray>()
         var at = 0
@@ -107,8 +111,13 @@ object JarChunks {
             val was = kept[k]
             if (was != null && ("digest" in omit || was.digest.contentEquals(digest))) Chunk(k, first, end, digest, was.crc, was.size, was.deflated, fresh = false)
             else {
-                val b = bytes(first, end)
-                Chunk(k, first, end, digest, CRC32().apply { update(b) }.value, b.size.toLong(), deflate(b, last = false), fresh = true)
+                val z = Stream()
+                try {
+                    elements(first, end, z::add)
+                    Chunk(k, first, end, digest, z.crc.value, z.size, z.flush(), fresh = true)
+                } finally {
+                    z.end()
+                }
             }
         }.toList()
         val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
@@ -121,6 +130,37 @@ object JarChunks {
         for (c in chunks) parts.add(c.deflated)
         parts.add(deflate(close, last = true))
         return Entry(parts, crc, size, chunks)
+    }
+
+    /**
+     * A chunk deflated as its elements come, as [deflate] (not last) deflates them
+     * joined: zlib's output does not depend on how its input is split between calls
+     * that do not flush (JarChunksTest holds this), so the bytes are the same.
+     */
+    private class Stream {
+        private val d = Deflater(Deflater.BEST_SPEED, true)
+        private val out = java.io.ByteArrayOutputStream(16 * 1024)
+        private val buf = ByteArray(64 * 1024)
+        val crc = CRC32()
+        var size = 0L
+
+        fun add(b: ByteArray) {
+            if (b.isEmpty()) return
+            crc.update(b); size += b.size
+            d.setInput(b)
+            while (!d.needsInput()) out.write(buf, 0, d.deflate(buf, 0, buf.size, Deflater.NO_FLUSH))
+        }
+
+        fun flush(): ByteArray {
+            while (true) {
+                val m = d.deflate(buf, 0, buf.size, Deflater.FULL_FLUSH)
+                out.write(buf, 0, m)
+                if (m < buf.size && d.needsInput()) break
+            }
+            return out.toByteArray()
+        }
+
+        fun end() = d.end()
     }
 
     /** [input] deflated raw at the fastest level: ending the stream when [last], else in a full flush (byte-aligned, no reference back across it). */
