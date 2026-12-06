@@ -636,6 +636,11 @@ interface MezzeStore : AutoCloseable {
      */
     fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>)
 
+    /** [replaceCheckedDecls] for many modules, in one write: a commit a module was most of what writing them cost. */
+    fun replaceCheckedDecls(modules: Map<String, List<CheckedDecl>>) {
+        for ((path, decls) in modules) replaceCheckedDecls(path, decls)
+    }
+
     /**
      * [modulePath]'s checked declaration rows and their DEPENDS edges re-pointed, for a module whose check
      * is taken by its interface: each row to the identity stamping gives it now — [identities], by symbol

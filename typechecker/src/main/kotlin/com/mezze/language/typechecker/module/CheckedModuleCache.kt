@@ -174,12 +174,14 @@ object CheckedModuleCache {
             }
             // Its declarations as rows (DeclFacts): checking is their one writer.
             val decls = PhaseTiming.phase(module.modulePath, "save-decls") { DeclFacts.of(path, typed, text, tree) }
+            declRows.add(path to decls)
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 val store = cacheStore.value
                 // The rows first: a module kept is one whose warnings are.
                 PhaseTiming.phase(path, "save-put") {
                     store.putCheckedWarnings(path, key, warned)
-                    store.replaceCheckedDecls(path, decls)
+                    // Every module's rows queued by now, in one write (a commit a module cost more than the rows).
+                    PhaseTiming.phase(path, "save-decl-rows") { writeQueuedDeclRows(store) }
                     store.putCheckedModule(path, key, iface, body)
                 }
                 if (release && result.bodyReleased) result.releaseBody({ readBackTyped(path) { store.getCheckedBody(path, key) } })
@@ -281,6 +283,15 @@ object CheckedModuleCache {
             PhaseTiming.phase(modulePath, "repoint-decls") { store.repointCheckedDecls(modulePath, identities.orEmpty(), moved) }
             store
         })
+    }
+
+    /** Declaration rows waiting for the putter: [save] queues them, and whichever put comes first writes all there are. */
+    private val declRows = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, List<com.mezze.language.store.CheckedDecl>>>()
+
+    private fun writeQueuedDeclRows(store: MezzeStore) {
+        val batch = LinkedHashMap<String, List<com.mezze.language.store.CheckedDecl>>()
+        while (true) { val (p, d) = declRows.poll() ?: break; batch[p] = d }
+        store.replaceCheckedDecls(batch)
     }
 
     /** The key a module of source [sourceHash] is kept under: what its warnings' rows are put under too. */

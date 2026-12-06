@@ -3657,7 +3657,30 @@ class SQLiteMezzeStore private constructor(
     @Synchronized
     override fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>) {
         // In the caller's transaction when there is one: a nested one would commit it early.
-        if (!conn.autoCommit) writeCheckedDecls(modulePath, decls) else transaction { writeCheckedDecls(modulePath, decls) }
+        // Its own: these rows touch no L1 cache, so no snapshot of them is taken (transaction does).
+        if (!conn.autoCommit) writeCheckedDecls(modulePath, decls) else rowsTransaction { writeCheckedDecls(modulePath, decls) }
+    }
+
+    @Synchronized
+    override fun replaceCheckedDecls(modules: Map<String, List<CheckedDecl>>) {
+        if (modules.isEmpty()) return
+        val body = { for ((path, decls) in modules) writeCheckedDecls(path, decls) }
+        if (!conn.autoCommit) body() else rowsTransaction(body)
+    }
+
+    /** A transaction of row writes alone: rolled back on failure, nothing else to restore. */
+    private fun rowsTransaction(body: () -> Unit) {
+        conn.autoCommit = false
+        try {
+            body()
+            conn.commit()
+        } catch (e: Exception) {
+            conn.rollback()
+            throw e
+        } finally {
+            textMarked = false
+            conn.autoCommit = true
+        }
     }
 
     private fun writeCheckedDecls(modulePath: String, decls: List<CheckedDecl>) {
@@ -3729,7 +3752,7 @@ class SQLiteMezzeStore private constructor(
                 st.executeBatch()
             }
         }
-        if (!conn.autoCommit) body() else transaction { body() }
+        if (!conn.autoCommit) body() else rowsTransaction { body() }
     }
 
     /** Every DEPENDS edge into an identity of [moved] (old hex -> new), from any module, re-targeted. */
