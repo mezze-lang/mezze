@@ -51,7 +51,7 @@ import java.security.MessageDigest
  */
 internal object LoweredUnits {
     /** Bumped when what a unit holds, or what its key covers, changes. */
-    private const val SCHEME = "lowered-units-5"
+    private const val SCHEME = "lowered-units-6"
 
     /** The flags lowering reads ([LoweringFlags]). */
     val LOWERING_FLAGS get() = LoweringFlags.NAMES
@@ -69,7 +69,47 @@ internal object LoweredUnits {
     val verifying: Boolean get() = com.mezze.language.store.StoreVerification.enabled && omit.isEmpty()
 
     /** Where a unit is kept ([id]) and the key it must have been kept under. */
-    data class Ref(val id: Hash, val key: Hash)
+    data class Ref(val id: Hash, val key: Hash, val file: String? = null)
+
+    /**
+     * Units are kept a FILE at a time: one row ([bundleId]) per file their keys name,
+     * holding each unit's id, key and header. A build reads a row per file — a
+     * hundred point reads, not a scan of ten thousand rows each read as text — and a
+     * unit is still reused or not on its own key: a row is a container, never a key.
+     */
+    private fun bundleId(file: String?): Hash = Hash(hex(digest { str(SCHEME); str("bundle"); str(file ?: "") }))
+    private val BUNDLE_KEY: Hash by lazy { Hash(hex(digest { str(SCHEME); str("bundle") })) }
+
+    /** A unit's place in its file's row as read: [bytes] from [from], its header [length] long, and its id and key raw. */
+    internal class Entry(val bytes: ByteArray, val from: Int, val length: Int, val id: ByteArray, val key: ByteArray)
+
+    private fun raw(h: Hash): ByteArray { val x = h.hex; return ByteArray(x.length / 2) { i -> ((Character.digit(x[2 * i], 16) shl 4) or Character.digit(x[2 * i + 1], 16)).toByte() } }
+
+    private fun readBundle(bytes: ByteArray): List<Entry> {
+        val d = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
+        val out = ArrayList<Entry>()
+        var at = 0
+        fun raw(): ByteArray = ByteArray(d.readUnsignedByte()).also { d.readFully(it) }
+        val n = d.readInt(); at += 4
+        repeat(n) {
+            val id = raw(); val key = raw(); val len = d.readInt()
+            at += 2 + id.size + key.size + 4
+            out.add(Entry(bytes, at, len, id, key))
+            d.skipNBytes(len.toLong()); at += len
+        }
+        return out
+    }
+
+    private fun writeBundle(entries: List<Triple<ByteArray, ByteArray, Pair<ByteArray, IntArray>>>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val d = java.io.DataOutputStream(out)
+        d.writeInt(entries.size)
+        for ((id, key, h) in entries) {
+            d.writeByte(id.size); d.write(id); d.writeByte(key.size); d.write(key)
+            d.writeInt(h.second[1]); d.write(h.first, h.second[0], h.second[1])
+        }
+        return out.toByteArray()
+    }
 
     /**
      * A function of the program being lowered: its IR as lowered now, or as kept in
@@ -150,8 +190,8 @@ internal object LoweredUnits {
         return out.toByteArray()
     }
 
-    private fun decode(bytes: ByteArray, body: (List<ByteArray>) -> ByteArray): Kept {
-        val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes))
+    private fun decode(bytes: ByteArray, from: Int, length: Int, body: (List<ByteArray>) -> ByteArray): Kept {
+        val input = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes, from, length))
         fun digest() = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
         val scratch = ByteArray(254)
         val published = List(input.readInt()) { HashCodec.read(input, scratch) }
@@ -174,6 +214,8 @@ internal object LoweredUnits {
         private val store: MezzeStore,
         val keys: Map<Hash, Ref>,
         private val cached: Map<Hash, Kept>,
+        /** Each file's row as read: the entries of units this build did not lower are written back as they were. */
+        private val bundles: Map<String?, Map<java.nio.ByteBuffer, Entry>> = emptyMap(),
     ) {
         /** What this build lowered of the units it has keys for, in the order lowered. */
         private val lowered = LinkedHashMap<Hash, Lowered>()
@@ -225,11 +267,23 @@ internal object LoweredUnits {
                 todo.parallelStream().forEach { (_, u) -> for (f in u.fns) f.digest }
                 todo.map { (u, l) -> u to encode(l.published, l.lookups.map { (h, fn) -> h to fingerprint(fn) }, l.fns) }
             }
+            // Each file a unit was lowered in: its row again, the units lowered now and every other unit it held that this build still keys.
+            val byFile = LinkedHashMap<String?, MutableMap<java.nio.ByteBuffer, Triple<ByteArray, ByteArray, Pair<ByteArray, IntArray>>>>()
+            for ((u, header) in encoded) { val r = keys.getValue(u); byFile.getOrPut(r.file) { LinkedHashMap() } }
+            val wanted = HashMap<java.nio.ByteBuffer, ByteArray>()
+            for (r in keys.values) if (r.file in byFile) { val id = raw(r.id); wanted[java.nio.ByteBuffer.wrap(id)] = raw(r.key) }
+            for ((file, m) in byFile) for (e in bundles[file].orEmpty().values) {
+                val id = java.nio.ByteBuffer.wrap(e.id)
+                if (wanted[id]?.contentEquals(e.key) == true) m[id] = Triple(e.id, e.key, e.bytes to intArrayOf(e.from, e.length))
+            }
+            for ((u, header) in encoded) { val r = keys.getValue(u); val id = raw(r.id)
+                byFile.getValue(r.file)[java.nio.ByteBuffer.wrap(id)] = Triple(id, raw(r.key), header to intArrayOf(0, header.size)) }
+            val rows = byFile.map { (file, m) -> bundleId(file) to writeBundle(m.values.toList()) }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
                 store.transaction {
-                    for ((u, header) in encoded) keys.getValue(u).let {
+                    for ((id, row) in rows) store.putLoweredUnit(id, BUNDLE_KEY, row)
+                    for ((u, _) in encoded) keys.getValue(u).let {
                         val fns = lowered.getValue(u).fns
-                        store.putLoweredUnit(it.id, it.key, header)
                         // Its functions' encodings by digest: one a packed closure names too is kept once.
                         store.putLoweredUnitElements(it.id, it.key, fns.map { f -> f.digest }, fns.map { f -> f.element })
                     }
@@ -256,22 +310,26 @@ internal object LoweredUnits {
         prelowered: Map<Hash, FunctionIR>,
     ): Session? {
         if (store == null) return null
-        val unitOf = keys.entries.associate { (u, r) -> r.id to u }
-        val bytes = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read") {
-            store.getLoweredUnits(keys.values.associate { it.id to it.key })
+        val files = keys.values.mapTo(LinkedHashSet()) { it.file }
+        val bundles = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read") {
+            val m = HashMap<String?, Map<java.nio.ByteBuffer, Entry>>()
+            for (f in files) store.getLoweredUnit(bundleId(f), BUNDLE_KEY)?.let { b -> m[f] = readBundle(b).associateBy { java.nio.ByteBuffer.wrap(it.id) } }
+            m
         }
         val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-decode") {
-            bytes.entries.parallelStream()
-                .map { (id, b) ->
-                    val key = keys.getValue(unitOf.getValue(id)).key
-                    unitOf.getValue(id) to decode(b) { digests ->
+            keys.entries.toList().parallelStream()
+                .map { (u, r) ->
+                    val e = bundles[r.file]?.get(java.nio.ByteBuffer.wrap(raw(r.id)))
+                    if (e == null || !e.key.contentEquals(raw(r.key))) null
+                    else u to decode(e.bytes, e.from, e.length) { digests ->
                         // Written with the header, in one transaction.
-                        store.getLoweredUnitElements(id, key, digests) ?: error("lowered unit ${id.hex.take(12)}: its body is not in the store")
+                        store.getLoweredUnitElements(r.id, r.key, digests) ?: error("lowered unit ${r.id.hex.take(12)}: its body is not in the store")
                     }
                 }
+                .filter { it != null }.map { it!! }
                 .toList().toMap()
         }
-        return Session(store, keys, cached)
+        return Session(store, keys, cached, bundles)
     }
 
     /** What a build's lowering reads beyond each unit's own declaration. */
@@ -352,7 +410,7 @@ internal object LoweredUnits {
         return com.mezze.language.typechecker.PhaseTiming.phase(null, "keys-digest") {
             todo.values.toList().parallelStream().map { t ->
                 val id = if ("identity" in omit) Hash(hex(digest { str(t.kind); str(t.name()) })) else t.unit
-                t.unit to Ref(id, Hash(hex(digest {
+                t.unit to Ref(id, file = t.file, key = Hash(hex(digest {
                     str(SCHEME); bytes(world); str(t.kind); str(id.hex); bytes(t.ownSource)
                     bytes(t.file?.takeIf { "sites" !in omit }?.let { siteDigest[it] } ?: EMPTY)
                 })))
