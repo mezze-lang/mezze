@@ -80,7 +80,41 @@ class CompactBinaryTest {
         val text = String(raw, Charsets.ISO_8859_1)
         assertTrue(Regex(a.hex).findAll(text).none() && Regex(b.hex).findAll(text).none(), "the hashes are bytes")
         assertTrue("ABC#12" in text, "one that is not 64 lowercase hex digits keeps its text")
-        assertTrue(raw.size + 2 * 32 - 8 <= plain.size, "${raw.size} vs ${plain.size}")
+        assertTrue(raw.size + 2 * 32 - 16 <= plain.size, "${raw.size} vs ${plain.size}")
+    }
+
+    @Serializable
+    data class Mixed(val own: com.mezze.language.typedast.Hash, val asText: List<String>, val name: String)
+
+    @Test
+    fun `with tables, an identity held as text is its 32 bytes once too, shared with the same Hash`() {
+        val a = "0123456789abcdef".repeat(4)
+        val b = "fedcba9876543210".repeat(4)
+        val v = listOf(Mixed(com.mezze.language.typedast.Hash(a), listOf(a, b, "not-an-identity", a.uppercase(), b), "n"))
+        val ser = ListSerializer(Mixed.serializer())
+        val raw = CompactBinary.encode(ser, v, rawHashes = true)
+        val plain = CompactBinary.encode(ser, v)
+        assertEquals(v, CompactBinary.decode(ser, raw))
+        val text = String(raw, Charsets.ISO_8859_1)
+        assertTrue(a !in text && b !in text, "identities held as text are bytes")
+        assertTrue(a.uppercase() in text, "a string that is not 64 lowercase hex digits keeps its text")
+        assertEquals(listOf(a, b), CompactBinary.hashTable(raw)!!.map { it.second }, "each identity once, as a Hash or as text")
+        assertTrue(raw.size + 32 <= plain.size, "${raw.size} vs ${plain.size}")
+    }
+
+    @Test
+    fun `re-pointing rewrites the table, and with it every use`() {
+        val a = "0123456789abcdef".repeat(4)
+        val b = "fedcba9876543210".repeat(4)
+        val c = "00112233445566778899aabbccddeeff".repeat(2)
+        val v = listOf(Mixed(com.mezze.language.typedast.Hash(a), listOf(a, b, a), "n"), Mixed(com.mezze.language.typedast.Hash(b), emptyList(), a))
+        val ser = ListSerializer(Mixed.serializer())
+        val raw = CompactBinary.encode(ser, v, rawHashes = true)
+        val moved = CompactBinary.repoint(raw, mapOf(a to c))!!
+        assertEquals(raw.size, moved.size)
+        assertEquals(listOf(Mixed(com.mezze.language.typedast.Hash(c), listOf(c, b, c), "n"), Mixed(com.mezze.language.typedast.Hash(b), emptyList(), c)), CompactBinary.decode(ser, moved))
+        assertEquals(v, CompactBinary.decode(ser, raw), "the original is left as it was")
+        assertEquals(null, CompactBinary.repoint(CompactBinary.encode(ser, v), mapOf(a to c)), "a value without a table has none to rewrite")
     }
 
     @Test

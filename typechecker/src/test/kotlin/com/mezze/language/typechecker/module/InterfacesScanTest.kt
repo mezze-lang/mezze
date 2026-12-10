@@ -1,7 +1,6 @@
 package com.mezze.language.typechecker.module
 
 import com.mezze.language.typedast.Hash
-import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -25,50 +24,39 @@ class InterfacesScanTest {
         for (t in texts) assertEquals(identifier.findAll(t).mapTo(HashSet()) { it.value }, Interfaces.words(t), t.take(40))
     }
 
-    /** The scan as it was: every window of every run of 32+ hex digits, over the bytes read as Latin-1. */
-    private fun reference(bytes: ByteArray, map: Map<String, String>): ByteArray {
-        val text = String(bytes, Charsets.ISO_8859_1)
-        val lengths = map.keys.map { it.length }.toSet().sortedDescending()
-        val sb = StringBuilder(text)
-        for (m in Regex("[0-9a-f]{32,}").findAll(text)) {
-            var i = m.range.first
-            val end = m.range.last + 1
-            while (i < end) {
-                val hit = lengths.firstOrNull { l -> i + l <= end && text.substring(i, i + l) in map }
-                if (hit != null) { sb.replace(i, i + hit, map.getValue(text.substring(i, i + hit))); i += hit } else i++
-            }
-        }
-        return sb.toString().toByteArray(Charsets.ISO_8859_1)
-    }
+    @kotlinx.serialization.Serializable
+    data class Held(val own: Hash, val texts: List<String>, val refs: List<Hash>)
 
+    private val ser = kotlinx.serialization.builtins.ListSerializer(Held.serializer())
+
+    private fun encode(v: List<Held>) = com.mezze.language.ast.TypeSharing.write { com.mezze.language.ast.CompactBinary.encode(ser, v, rawHashes = true) }
+
+    // What the byte scan guarded, held by its replacement (the identities' table): every identity an
+    // interface holds — as a Hash or as text — is re-pointed wherever it is, and nothing else changes.
     @Test
-    fun `identities are replaced wherever the scan they replaced found them`() {
+    fun `identities are replaced wherever the value holds them`() {
         val length = com.mezze.language.ast.hashing.MezzeHashBuilder().buildHash().hex.length
         val known = (1..6).map { hex(length) }
-        val map = known.associateWith { hex(length) } + (hex(40) to hex(40))
+        val map = known.associateWith { hex(length) }
         repeat(200) {
-            val parts = ArrayList<ByteArray>()
-            repeat(random.nextInt(1, 30)) {
-                parts += when (random.nextInt(6)) {
-                    0 -> known.random(random).toByteArray()
-                    1 -> map.keys.random(random).toByteArray()
-                    2 -> hex(random.nextInt(1, 200)).toByteArray()
-                    3 -> byteArrayOf(random.nextInt(256).toByte())
-                    4 -> "0a".toByteArray()
-                    else -> random.nextBytes(random.nextInt(0, 8))
-                }
+            val v = List(random.nextInt(1, 8)) {
+                Held(Hash(known.random(random)),
+                    List(random.nextInt(0, 6)) { if (random.nextBoolean()) known.random(random) else hex(random.nextInt(1, 200)) },
+                    List(random.nextInt(0, 6)) { Hash(if (random.nextBoolean()) known.random(random) else hex(length)) })
             }
-            val bytes = parts.fold(ByteArray(0)) { a, b -> a + b }
-            assertArrayEquals(reference(bytes, map), Interfaces.replace(bytes, map))
+            fun m(s: String) = map[s] ?: s
+            val expected = v.map { h -> Held(Hash(m(h.own.hex)), h.texts.map(::m), h.refs.map { Hash(m(it.hex)) }) }
+            val back = com.mezze.language.ast.TypeSharing.read { com.mezze.language.ast.CompactBinary.decode(ser, Interfaces.replace(encode(v), map)) }
+            assertEquals(expected, back)
         }
     }
 
     @Test
-    fun `repoints name each known identity the bytes hold, once`() {
+    fun `repoints name each known identity the value holds, once`() {
         val length = com.mezze.language.ast.hashing.MezzeHashBuilder().buildHash().hex.length
         val a = hex(length); val b = hex(length); val c = hex(length)
         val n = Normalizer(listOf(Normalizer.part("lib", linkedMapOf("let:f" to Hash(a), "let:g" to Hash(b), "type:T" to Hash(c)))))
-        val bytes = ("x" + a + "1" + c + b + a + "z").toByteArray()
+        val bytes = encode(listOf(Held(Hash(a), listOf("x", c, b), listOf(Hash(a), Hash(hex(length))))))
         assertEquals(listOf(CheckTrace.Repoint(a, "lib", "let:f"), CheckTrace.Repoint(b, "lib", "let:g")), Interfaces.repoints(bytes, n))
     }
 }

@@ -167,7 +167,9 @@ class SQLiteMezzeStore private constructor(
         //    row, read whole and printed without being made into rows.
         // 31: final_index — a program's final-IR index a row a user function (its
         //    lowered digest and what it names), so an edit's build rewrites only its own rows.
-        const val SCHEMA_VERSION = 31
+        // 32: decls as checking leaves them (replaceCheckedDecls): raw identity, offsets,
+        //    printed type, compact binary type, exported; DEPENDS edges, no FK on edges.
+        const val SCHEMA_VERSION = 32
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -627,9 +629,17 @@ class SQLiteMezzeStore private constructor(
                     end_col INTEGER NOT NULL,
                     doc TEXT,
                     metadata TEXT,
+                    id BLOB,
+                    start_off INTEGER NOT NULL DEFAULT -1,
+                    end_off INTEGER NOT NULL DEFAULT -1,
+                    type TEXT,
+                    type_large INTEGER NOT NULL DEFAULT 0,
+                    type_bin BLOB,
+                    exported INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (module_path, decl_kind, decl_name)
                 ) WITHOUT ROWID
             """.trimIndent())
+            s.executeUpdate("CREATE INDEX IF NOT EXISTS $alias.idx_decls_name ON decls(decl_name)")
             // usages / apps / app_* completed the template: these four tables existed
             // in the primary schema and NOT here, so any query unioning one across
             // the three databases died with `no such table: deps.usages`. The point
@@ -1004,8 +1014,10 @@ class SQLiteMezzeStore private constructor(
                 -- joins read naturally as `decls JOIN blobs USING (hash)`.
                 -- hash not FK'd; the decl row may be registered before the
                 -- blob is fully written (typed first, then IR).
+                -- module_path is not FK'd to modules: checking writes a module's decls and
+                -- no `modules` row (indexing writes that, with INSERT OR REPLACE).
                 CREATE TABLE decls (
-                    module_path TEXT NOT NULL REFERENCES modules(path) ON DELETE CASCADE,
+                    module_path TEXT NOT NULL,
                     decl_name   TEXT NOT NULL,
                     decl_kind   TEXT NOT NULL CHECK (decl_kind IN ('let','type','ability','effect','performer','impl')),
                     source_hash TEXT NOT NULL,
@@ -1016,10 +1028,23 @@ class SQLiteMezzeStore private constructor(
                     end_col     INTEGER NOT NULL,
                     doc         TEXT,
                     metadata    TEXT,
+                    -- What checking adds (replaceCheckedDecls, its one writer): the identity as its
+                    -- 32 raw bytes; where it is as character offsets; its type as printed (NULL when
+                    -- written out it would be huge: type_large = 1, read type_bin); its type in the
+                    -- checker's compact binary form, never parsed back from `type`; whether it is pub.
+                    -- `hash` stays as text beside `id`: every other table joins on text identities.
+                    id          BLOB,
+                    start_off   INTEGER NOT NULL DEFAULT -1,
+                    end_off     INTEGER NOT NULL DEFAULT -1,
+                    type        TEXT,
+                    type_large  INTEGER NOT NULL DEFAULT 0,
+                    type_bin    BLOB,
+                    exported    INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (module_path, decl_kind, decl_name)
                 ) WITHOUT ROWID
             """.trimIndent())
-            s.executeUpdate("CREATE INDEX idx_decls_source_hash ON decls(source_hash)")
+            s.executeUpdate("CREATE INDEX idx_decls_name ON decls(decl_name)")
+            // No index on source_hash: nothing looks a declaration up by its text.
             s.executeUpdate("CREATE INDEX idx_decls_hash ON decls(hash)")
             s.executeUpdate("CREATE INDEX idx_decls_kind_name ON decls(decl_kind, decl_name)")
 
@@ -1227,10 +1252,14 @@ class SQLiteMezzeStore private constructor(
                 -- a stdlib function before stdlib is fully scattered, or two files
                 -- compile in parallel). Dangling to_hash values are tolerated and
                 -- "snap" into validity when the target eventually appears.
+                --
+                -- No FK on from_hash either: a DEPENDS edge is written by checking, from a
+                -- declaration that has no blob (check writes none). A lowered edge goes with
+                -- its blob in replaceBlobOwnership; a DEPENDS edge with its decl row.
                 CREATE TABLE edges (
-                    from_hash TEXT NOT NULL REFERENCES blobs(hash) ON DELETE CASCADE,
+                    from_hash TEXT NOT NULL,
                     to_hash   TEXT NOT NULL,
-                    kind      TEXT NOT NULL CHECK (kind IN ('CALLS','REFERENCES','IMPLEMENTS')),
+                    kind      TEXT NOT NULL CHECK (kind IN ('CALLS','REFERENCES','IMPLEMENTS','DEPENDS')),
                     PRIMARY KEY (from_hash, to_hash, kind)
                 ) WITHOUT ROWID
             """.trimIndent())
@@ -3324,7 +3353,11 @@ class SQLiteMezzeStore private constructor(
      * been dropped.
      */
     private val DECL_COLUMNS = "module_path, decl_name, decl_kind, source_hash, hash, " +
-        "start_line, start_col, end_line, end_col, doc, metadata"
+        "start_line, start_col, end_line, end_col, doc, metadata, start_off, end_off, type, type_large, exported"
+
+    /** What [putDecl] writes: [DECL_COLUMNS]' first eleven, and the raw identity. */
+    private val PUT_DECL_COLUMNS = "module_path, decl_name, decl_kind, source_hash, hash, " +
+        "start_line, start_col, end_line, end_col, doc, metadata, id"
 
     /** The same list qualified for the queries that join `decls d` to a signature table. */
     private val DECL_QUALIFIED_COLUMNS =
@@ -3333,8 +3366,8 @@ class SQLiteMezzeStore private constructor(
     private val putDeclStmt: PreparedStatement by lazy {
         conn.prepareStatement("""
             INSERT OR REPLACE INTO decls
-                ($DECL_COLUMNS)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ($PUT_DECL_COLUMNS)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """.trimIndent())
     }
 
@@ -3364,6 +3397,7 @@ class SQLiteMezzeStore private constructor(
             setInt(9, endCol)
             setString(10, doc)
             setString(11, metadata)
+            setBytes(12, rawIdentity(hash))
             executeUpdate()
         }
         // The text index is not written here: it is made from `decls` when first
@@ -3563,6 +3597,13 @@ class SQLiteMezzeStore private constructor(
             "def_node_constraints" to "owner_hash",
             "blobs" to "hash",
         )
+        // A lowered blob's edges go with it; a checked declaration's DEPENDS edges with its decl row.
+        com.mezze.language.typechecker.PhaseTiming.phase(null, "own-garbage") { for (chunk in garbage.chunked(500)) {
+            conn.prepareStatement("DELETE FROM edges WHERE kind <> 'DEPENDS' AND from_hash IN (${chunk.joinToString(",") { "?" }})").use { st ->
+                chunk.forEachIndexed { i, h -> st.setString(i + 1, h) }
+                st.executeUpdate()
+            }
+        } }
         com.mezze.language.typechecker.PhaseTiming.phase(null, "own-garbage") { for (chunk in garbage.chunked(500)) {
             val marks = chunk.joinToString(",") { "?" }
             for ((table, column) in keyed) conn.prepareStatement("DELETE FROM $table WHERE $column IN ($marks)").use { st ->
@@ -3584,8 +3625,164 @@ class SQLiteMezzeStore private constructor(
         endLine = getInt("end_line"),
         endCol = getInt("end_col"),
         doc = getString("doc"),
-        metadata = getString("metadata")
+        metadata = getString("metadata"),
+        startOffset = getInt("start_off"),
+        endOffset = getInt("end_off"),
+        type = getString("type"),
+        typeTooLarge = getInt("type_large") != 0,
+        exported = getInt("exported") != 0,
     )
+
+    /** [hash] as its raw bytes (32 or 64); null for an identity that is not hex of an even length. */
+    private fun rawIdentity(hash: Hash): ByteArray? {
+        val hex = hash.hex
+        if (hex.length % 2 != 0) return null
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(hex[2 * i], 16); val lo = Character.digit(hex[2 * i + 1], 16)
+            if (hi < 0 || lo < 0) return null
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
+    private val putCheckedDeclStmt: PreparedStatement by lazy {
+        conn.prepareStatement("""
+            INSERT OR REPLACE INTO decls
+                ($PUT_DECL_COLUMNS, start_off, end_off, type, type_large, type_bin, exported)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """.trimIndent())
+    }
+
+    @Synchronized
+    override fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>) {
+        // In the caller's transaction when there is one: a nested one would commit it early.
+        // Its own: these rows touch no L1 cache, so no snapshot of them is taken (transaction does).
+        if (!conn.autoCommit) writeCheckedDecls(modulePath, decls) else rowsTransaction { writeCheckedDecls(modulePath, decls) }
+    }
+
+    @Synchronized
+    override fun replaceCheckedDecls(modules: Map<String, List<CheckedDecl>>) {
+        if (modules.isEmpty()) return
+        val body = { for ((path, decls) in modules) writeCheckedDecls(path, decls) }
+        if (!conn.autoCommit) body() else rowsTransaction(body)
+    }
+
+    /** A transaction of row writes alone: rolled back on failure, nothing else to restore. */
+    private fun rowsTransaction(body: () -> Unit) {
+        conn.autoCommit = false
+        try {
+            body()
+            conn.commit()
+        } catch (e: Exception) {
+            conn.rollback()
+            throw e
+        } finally {
+            textMarked = false
+            conn.autoCommit = true
+        }
+    }
+
+    private fun writeCheckedDecls(modulePath: String, decls: List<CheckedDecl>) {
+        run {
+            // What its declarations were, by (kind, name): an edge into one that moved follows it.
+            val before = conn.prepareStatement("SELECT decl_kind, decl_name, hash FROM decls WHERE module_path = ?").use { st ->
+                st.setString(1, modulePath)
+                st.executeQuery().use { rs -> buildMap { while (rs.next()) put(rs.getString(1) + ":" + rs.getString(2), rs.getString(3)) } }
+            }
+            val followed = HashMap<String, String>()
+            for (d in decls) {
+                val old = before[d.row.declKind.dbValue + ":" + d.row.declName] ?: continue
+                if (old != d.row.hash.hex) followed[old] = d.row.hash.hex
+            }
+            retarget(followed)
+            // Its DEPENDS edges first: they are found through the rows being replaced.
+            conn.prepareStatement(
+                "DELETE FROM edges WHERE kind = 'DEPENDS' AND from_hash IN (SELECT hash FROM decls WHERE module_path = ?)"
+            ).use { it.setString(1, modulePath); it.executeUpdate() }
+            conn.prepareStatement("DELETE FROM decls WHERE module_path = ?").use { it.setString(1, modulePath); it.executeUpdate() }
+            val edges = ArrayList<EdgeRow>()
+            putCheckedDeclStmt.apply {
+                for (d in decls) {
+                    val r = d.row
+                    setString(1, modulePath); setString(2, r.declName); setString(3, r.declKind.dbValue)
+                    setString(4, r.sourceHash); setString(5, r.hash.hex)
+                    setInt(6, r.startLine); setInt(7, r.startCol); setInt(8, r.endLine); setInt(9, r.endCol)
+                    setString(10, r.doc); setString(11, r.metadata); setBytes(12, rawIdentity(r.hash))
+                    setInt(13, r.startOffset); setInt(14, r.endOffset)
+                    setString(15, r.type); setInt(16, if (r.typeTooLarge) 1 else 0)
+                    setBytes(17, d.typeBin); setInt(18, if (r.exported) 1 else 0)
+                    addBatch()
+                    for (to in d.depends) edges += EdgeRow(r.hash, to, EdgeKind.DEPENDS)
+                }
+                executeBatch()
+            }
+            addEdges(edges)
+            markTextStale()
+        }
+    }
+
+    @Synchronized
+    override fun repointCheckedDecls(modulePath: String, identities: Map<String, Hash>, moved: Map<String, String>) {
+        // Its rows' identities as they are: one read, then only what moved is written.
+        val rows = conn.prepareStatement("SELECT $DECL_COLUMNS FROM decls WHERE module_path = ?").use { st ->
+            st.setString(1, modulePath)
+            st.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toDeclRow()) } }
+        }
+        val map = repointMap(rows, identities, moved)
+        val all = HashMap<String, String>(moved)
+        for ((a, b) in map) all[a.hex] = b.hex
+        if (all.isEmpty()) return
+        val body = {
+            // Its edges first: they are found through its rows' identities as they were. Any edge into an
+            // identity that moved follows it, whichever module it is from.
+            retarget(all)
+            conn.prepareStatement(
+                "UPDATE OR REPLACE edges SET from_hash = ? WHERE kind = 'DEPENDS' AND from_hash = ? " +
+                    "AND from_hash IN (SELECT hash FROM decls WHERE module_path = ?)"
+            ).use { st ->
+                for ((a, b) in map) { st.setString(1, b.hex); st.setString(2, a.hex); st.setString(3, modulePath); st.addBatch() }
+                st.executeBatch()
+            }
+            conn.prepareStatement("UPDATE decls SET hash = ?, id = ?, decl_name = CASE WHEN decl_kind = 'impl' THEN ? ELSE decl_name END WHERE module_path = ? AND hash = ?").use { st ->
+                for ((a, b) in map) {
+                    st.setString(1, b.hex); st.setBytes(2, rawIdentity(b)); st.setString(3, "impl_${b.hex.take(12)}")
+                    st.setString(4, modulePath); st.setString(5, a.hex); st.addBatch()
+                }
+                st.executeBatch()
+            }
+        }
+        if (!conn.autoCommit) body() else rowsTransaction { body() }
+    }
+
+    /** Every DEPENDS edge into an identity of [moved] (old hex -> new), from any module, re-targeted. */
+    private fun retarget(moved: Map<String, String>) {
+        if (moved.isEmpty()) return
+        conn.prepareStatement("UPDATE OR REPLACE edges SET to_hash = ? WHERE kind = 'DEPENDS' AND to_hash = ?").use { st ->
+            for ((a, b) in moved) { st.setString(1, b); st.setString(2, a); st.addBatch() }
+            st.executeBatch()
+        }
+    }
+
+    private val getDeclTypeBinStmt: PreparedStatement by lazy {
+        conn.prepareStatement(unionAll("SELECT type_bin FROM <DB>.decls WHERE hash = ? AND type_bin IS NOT NULL") + " LIMIT 1")
+    }
+
+    @Synchronized
+    override fun getDeclTypeBin(hash: Hash): ByteArray? {
+        for (i in 0..2) getDeclTypeBinStmt.setString(i + 1, hash.hex)
+        return getDeclTypeBinStmt.executeQuery().use { rs -> if (rs.next()) rs.getBytes(1) else null }
+    }
+
+    private val findDeclsNamedStmt: PreparedStatement by lazy {
+        conn.prepareStatement(unionAll("SELECT $DECL_COLUMNS FROM <DB>.decls WHERE decl_name = ?"))
+    }
+
+    @Synchronized
+    override fun findDeclsNamed(name: String): List<DeclRow> {
+        for (i in 0..2) findDeclsNamedStmt.setString(i + 1, name)
+        return findDeclsNamedStmt.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toDeclRow()) } }
+    }
 
     private val getDeclsForModuleStmt: PreparedStatement by lazy {
         conn.prepareStatement(unionAll("""

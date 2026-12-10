@@ -629,6 +629,44 @@ interface MezzeStore : AutoCloseable {
     )
     fun clearDeclsForModule(modulePath: String)
 
+    /**
+     * [modulePath]'s declarations as checking left them, replacing every row it had: its
+     * `decls` rows and their [EdgeKind.DEPENDS] edges, in one write. Checking is their one
+     * writer; a module whose check is read back unchanged keeps the rows it has.
+     */
+    fun replaceCheckedDecls(modulePath: String, decls: List<CheckedDecl>)
+
+    /** [replaceCheckedDecls] for many modules, in one write: a commit a module was most of what writing them cost. */
+    fun replaceCheckedDecls(modules: Map<String, List<CheckedDecl>>) {
+        for ((path, decls) in modules) replaceCheckedDecls(path, decls)
+    }
+
+    /**
+     * [modulePath]'s checked declaration rows and their DEPENDS edges re-pointed, for a module whose check
+     * is taken by its interface: each row to the identity stamping gives it now — [identities], by symbol
+     * (`let:name`, `type:name`, … its kind's `dbValue`, a colon, its name), else [moved] (old hex -> new,
+     * an impl's way) — and each edge's target by the same, or by [moved] for another module's declaration.
+     */
+    fun repointCheckedDecls(modulePath: String, identities: Map<String, Hash>, moved: Map<String, String>) {
+        val rows = getDeclsForModule(modulePath).filter { it.modulePath == modulePath }
+        val map = repointMap(rows, identities, moved)
+        if (map.isEmpty() && moved.isEmpty()) return
+        // Its rows' edges into another module's moved identities follow them (its own: replaceCheckedDecls).
+        val bins = rows.associate { it.hash to getDeclTypeBin(it.hash) }
+        val deps = rows.associate { r -> r.hash to getEdgesFrom(r.hash).filter { it.kind == EdgeKind.DEPENDS }.map { it.toHash } }
+        replaceCheckedDecls(modulePath, rows.map { r ->
+            val to = map[r.hash] ?: r.hash
+            val row = if (r.declKind == DeclKind.IMPL) r.copy(hash = to, declName = "impl_${to.hex.take(12)}") else r.copy(hash = to)
+            CheckedDecl(row, bins[r.hash], deps[r.hash].orEmpty().map { d -> map[d] ?: moved[d.hex]?.let(::Hash) ?: d })
+        })
+    }
+
+    /** The compact binary type [replaceCheckedDecls] kept for the declaration [hash]; null if none. */
+    fun getDeclTypeBin(hash: Hash): ByteArray?
+
+    /** Every declaration named exactly [name], in every database (the "is exported from" hint, `mez search`). */
+    fun findDeclsNamed(name: String): List<DeclRow>
+
     /** Forget every name [modulePath] declares; re-indexing registers the current ones. */
     fun clearNamesForModule(modulePath: String)
 
@@ -901,7 +939,13 @@ enum class Visibility {
 enum class StoreTier { PROJECT, DEPENDENCY, STDLIB }
 
 enum class EdgeKind {
-    CALLS, REFERENCES, IMPLEMENTS
+    CALLS, REFERENCES, IMPLEMENTS,
+    /**
+     * What a declaration's CHECKED body and type name: written by checking (with its
+     * [CheckedDecl] row), not by lowering, so the graph is there after `mez check`
+     * alone and an inlined helper keeps its inbound edge.
+     */
+    DEPENDS,
 }
 
 enum class DeclKind(val dbValue: String) {
@@ -1027,7 +1071,37 @@ data class DeclRow(
     val endCol: Int,
     val doc: String? = null,
     val metadata: String? = null,
+    /** Where it is in its file, as character offsets [startOffset, endOffset); -1 when not known. */
+    val startOffset: Int = -1,
+    val endOffset: Int = -1,
+    /**
+     * Its type as printed (a `let`'s scheme), for anything that only shows it; null for none, or
+     * for a type too large to print out ([typeTooLarge]): read its [MezzeStore.getDeclTypeBin] instead.
+     */
+    val type: String? = null,
+    /** Whether its printed type was left out because written out it would be huge (a doubling type). */
+    val typeTooLarge: Boolean = false,
+    /** Whether an importer can name it (`pub`). */
+    val exported: Boolean = false,
 )
+
+/**
+ * A declaration as checking left it ([MezzeStore.replaceCheckedDecls]): its [row]; its type in
+ * the checker's compact binary form ([typeBin], never parsed back from the printed text); and
+ * the identities its body and type name ([depends], written as [EdgeKind.DEPENDS] edges).
+ */
+class CheckedDecl(val row: DeclRow, val typeBin: ByteArray?, val depends: Collection<Hash>)
+
+/** Each of [rows]' identity that re-pointing moves: by symbol in [identities], else (an impl) by [moved]. */
+fun repointMap(rows: List<DeclRow>, identities: Map<String, Hash>, moved: Map<String, String>): Map<Hash, Hash> {
+    val out = HashMap<Hash, Hash>()
+    for (r in rows) {
+        val to = (if (r.declKind == DeclKind.IMPL) null else identities["${r.declKind.dbValue}:${r.declName}"])
+            ?: moved[r.hash.hex]?.let(::Hash) ?: continue
+        if (to != r.hash) out[r.hash] = to
+    }
+    return out
+}
 
 data class ImportRow(
     val modulePath: String,
