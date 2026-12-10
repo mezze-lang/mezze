@@ -15,16 +15,16 @@ import java.util.zip.Deflater
  * signatures), then the app's IR and descriptor, then a manifest naming the app's
  * main class.
  *
- * The runtime's part is the same for every build of every app on one toolchain,
- * so it is written ONCE, as a template (`.mez/build/jar-template/`), and each
- * build copies the template's entries — one kernel copy of ~30 MB — appends its
- * own three entries, and writes the central directory: the template's records
- * as they are, its own after them. Re-copying the runtime's ~12,000 entries one
- * by one through a zip writer was most of the jar's time on every build.
+ * The runtime's entries are copied straight out of the runtime jar — local
+ * headers, data and all, a run of neighbours in one kernel copy — and its central
+ * directory records with each entry's new offset; the app's three entries follow,
+ * then the directory. Re-copying the runtime's ~12,000 entries one by one through
+ * a zip writer was most of the jar's time on every build; a copy of the runtime
+ * kept per project (a "template") cost a project's first build making it, and
+ * was a second copy of the toolchain kept for nothing.
  *
- * The result is the jar the entry-by-entry writer produced: the same entries, in
- * the same order, with the same data. A template that is not a plain zip (zip64,
- * or one this reader does not follow) is not used; the caller writes the jar the
+ * A runtime jar that is not a plain zip (zip64, a trailing comment, one this
+ * reader does not follow) is not copied this way; the caller writes the jar the
  * old way.
  */
 internal object AppJar {
@@ -79,24 +79,23 @@ internal object AppJar {
     fun write(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, ByteArray>>): Boolean =
         writeData(outputJar, runtimeJar, templateDir, entries.map { (n, b) -> n to Data.of(b) })
 
-    /** Where the end-of-central-directory record says the directory is. */
-    private class Directory(val offset: Long, val size: Long, val entries: Int)
-
     /**
-     * Write [outputJar] from the template for [runtimeJar] (made if missing, in
-     * [templateDir]) and [entries] (name → bytes: stored as they are when
-     * [Data.stored], else deflated at the fastest level).
-     * False when the template cannot be used: the caller writes the jar itself.
+     * Write [outputJar]: [runtimeJar]'s entries copied as they are ([runtimePart]), then
+     * [entries] (name → bytes: stored as they are when [Data.stored], else deflated at
+     * the fastest level). [templateDir] is where an earlier mez kept a copy of the
+     * runtime: removed. False when the runtime jar cannot be copied so: the caller
+     * writes the jar itself.
      */
     fun writeData(outputJar: File, runtimeJar: File, templateDir: File, entries: List<Pair<String, Data>>): Boolean {
-        val template = template(runtimeJar, templateDir) ?: return false
-        val dir = directory(template) ?: return false
+        // A template an earlier mez kept here is not used any more: the runtime jar is copied as it is.
+        templateDir.listFiles()?.forEach { if (it.name.startsWith("runtime-")) it.delete() }
+        val rt = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-runtime-plan") { runtimePart(runtimeJar) } ?: return false
         val tmp = File(outputJar.parentFile, outputJar.name + ".tmp")
         try {
             FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use { out ->
-                FileChannel.open(template.toPath(), StandardOpenOption.READ).use { tin ->
-                    copy(tin, 0, dir.offset, out)
-                    var at = dir.offset
+                FileChannel.open(runtimeJar.toPath(), StandardOpenOption.READ).use { tin ->
+                    com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-runtime-copy") { for (r in rt.runs) copy(tin, r[0], r[1], out) }
+                    var at = rt.size
                     val central = java.io.ByteArrayOutputStream()
                     val (time, date) = entryTime()
                     for ((name, data) in entries) {
@@ -115,7 +114,7 @@ internal object AppJar {
                         writeFully(out, local.flip())
                         if (packedParts != null) for (part in packedParts) writeFully(out, ByteBuffer.wrap(part))
                         else {
-                            crc = writeStored(out, data)
+                            crc = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-stored-entry") { writeStored(out, data) }
                             val patch = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(crc.toInt()).flip()
                             while (patch.hasRemaining()) out.write(patch, at + 14 + (4 - patch.remaining()))
                         }
@@ -129,11 +128,11 @@ internal object AppJar {
                         at += 30 + nameBytes.size + packedSize
                     }
                     val cdOffset = at
-                    copy(tin, dir.offset, dir.size, out)
+                    writeFully(out, ByteBuffer.wrap(rt.central))
                     val ours = central.toByteArray()
                     writeFully(out, ByteBuffer.wrap(ours))
-                    val total = dir.entries + entries.size
-                    val cdSize = dir.size + ours.size
+                    val total = rt.entries + entries.size
+                    val cdSize = rt.central.size.toLong() + ours.size
                     if (total >= 0xFFFF || cdOffset + cdSize >= 0xFFFFFFFFL) return false
                     val end = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
                     end.putInt(END).putShort(0).putShort(0).putShort(total.toShort()).putShort(total.toShort())
@@ -141,7 +140,7 @@ internal object AppJar {
                     writeFully(out, end.flip())
                 }
             }
-            Files.move(tmp.toPath(), outputJar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-move") { Files.move(tmp.toPath(), outputJar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
             return true
         } catch (_: Exception) {
             return false
@@ -151,47 +150,81 @@ internal object AppJar {
     }
 
     /**
-     * The runtime's entries an app jar carries, as one zip, for [runtimeJar] as
-     * it is now (keyed by its path, size and modification time). Written through
-     * the same raw copy the jar writer used, once; an older template is removed.
+     * What an app jar takes of [runtimeJar]: the byte ranges of the entries it carries (each entry's
+     * local header, data and descriptor, as they are — runs of neighbours copied in one go), their
+     * total, and their central directory records with each local offset moved to where the entry
+     * lands. The runtime's manifest and signatures are left out, and a name seen before; order kept.
+     * Null when the jar is not a plain zip this reads (zip64, a trailing comment, anything odd): the
+     * caller writes the jar the old way. Worked out from the directory alone (~1 MB), every build —
+     * no copy of the runtime is kept anywhere.
      */
-    private fun template(runtimeJar: File, templateDir: File): File? = try {
-        val key = BuildInputs.sha256("${runtimeJar.absolutePath}\t${runtimeJar.length()}\t${runtimeJar.lastModified()}".toByteArray()).take(24)
-        val f = File(templateDir, "runtime-$key.zip")
-        if (!f.isFile) {
-            templateDir.mkdirs()
-            templateDir.listFiles()?.filter { it.name.startsWith("runtime-") }?.forEach { it.delete() }
-            val tmp = File(templateDir, f.name + ".tmp")
-            val seen = HashSet<String>()
-            org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(java.io.FileOutputStream(tmp).buffered(64 * 1024)).use { out ->
-                @Suppress("DEPRECATION")
-                val src = org.apache.commons.compress.archivers.zip.ZipFile(runtimeJar)
-                try {
-                    src.copyRawEntries(out) { e -> !skipsRuntimeEntry(e.name) && seen.add(e.name) }
-                } finally {
-                    src.close()
-                }
-            }
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }
-        f
-    } catch (_: Exception) {
+    private class RuntimePart(val runs: List<LongArray>, val size: Long, val central: ByteArray, val entries: Int)
+
+    private fun runtimePart(runtimeJar: File): RuntimePart? = try {
+        FileChannel.open(runtimeJar.toPath(), StandardOpenOption.READ).use { ch -> runtimePart(ch) }
+    } catch (_: java.io.IOException) {
         null
     }
 
-    /** The template's central directory, from its end record; null for zip64 or a trailing comment. */
-    private fun directory(zip: File): Directory? = FileChannel.open(zip.toPath(), StandardOpenOption.READ).use { ch ->
+    private fun runtimePart(ch: FileChannel): RuntimePart? {
         val len = ch.size()
         if (len < 22) return null
         val end = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
-        ch.read(end, len - 22)
-        end.flip()
+        while (end.hasRemaining()) if (ch.read(end, len - 22 + end.position()) < 0) return null
         if (end.getInt(0) != END || end.getShort(20).toInt() != 0) return null
-        val entries = end.getShort(10).toInt() and 0xFFFF
-        val size = end.getInt(12).toLong() and 0xFFFFFFFFL
-        val offset = end.getInt(16).toLong() and 0xFFFFFFFFL
-        if (entries == 0xFFFF || size == 0xFFFFFFFFL || offset == 0xFFFFFFFFL || offset + size != len - 22) return null
-        Directory(offset, size, entries)
+        val count = end.getShort(10).toInt() and 0xFFFF
+        val cdSize = end.getInt(12).toLong() and 0xFFFFFFFFL
+        val cdOffset = end.getInt(16).toLong() and 0xFFFFFFFFL
+        if (count == 0xFFFF || cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL || cdOffset + cdSize != len - 22) return null
+        val cd = ByteBuffer.allocate(Math.toIntExact(cdSize)).order(ByteOrder.LITTLE_ENDIAN)
+        while (cd.hasRemaining()) if (ch.read(cd, cdOffset + cd.position()) < 0) return null
+        val bytes = cd.array()
+        // Each record: where it is in the directory, how long, its entry's local offset, whether the jar keeps it.
+        val at = IntArray(count); val size = IntArray(count); val local = LongArray(count); val keep = BooleanArray(count)
+        val seen = HashSet<String>(count * 2)
+        var p = 0
+        for (i in 0 until count) {
+            if (p + 46 > bytes.size || cd.getInt(p) != CENTRAL) return null
+            val n = cd.getShort(p + 28).toInt() and 0xFFFF
+            val x = cd.getShort(p + 30).toInt() and 0xFFFF
+            val c = cd.getShort(p + 32).toInt() and 0xFFFF
+            if ((cd.getInt(p + 20).toLong() and 0xFFFFFFFFL) == 0xFFFFFFFFL || (cd.getInt(p + 24).toLong() and 0xFFFFFFFFL) == 0xFFFFFFFFL) return null
+            local[i] = cd.getInt(p + 42).toLong() and 0xFFFFFFFFL
+            if (local[i] == 0xFFFFFFFFL || local[i] >= cdOffset || p + 46 + n > bytes.size) return null
+            val name = String(bytes, p + 46, n, Charsets.UTF_8)
+            at[i] = p; size[i] = 46 + n + x + c
+            keep[i] = !skipsRuntimeEntry(name) && seen.add(name)
+            p += size[i]
+        }
+        if (p != bytes.size) return null
+        // An entry's bytes run from its local header to the next entry's (the last one's, to the directory).
+        // Several records may name one entry (a jar merged from many, each with its own LICENSE): the
+        // entry's bytes are copied once, when a record of it is kept.
+        val offsets = local.distinct().sorted()
+        val keptAt = HashSet<Long>()
+        for (i in 0 until count) if (keep[i]) keptAt.add(local[i])
+        val movedTo = HashMap<Long, Long>(keptAt.size * 2)
+        val runs = ArrayList<LongArray>()
+        var out = 0L
+        for ((k, from) in offsets.withIndex()) {
+            val to = if (k + 1 < offsets.size) offsets[k + 1] else cdOffset
+            if (from !in keptAt) continue
+            movedTo[from] = out
+            val last = runs.lastOrNull()
+            if (last != null && last[0] + last[1] == from) last[1] += to - from else runs.add(longArrayOf(from, to - from))
+            out += to - from
+        }
+        val moved = LongArray(count) { i -> movedTo[local[i]] ?: 0L }
+        val central = java.io.ByteArrayOutputStream(bytes.size)
+        var kept = 0
+        for (i in 0 until count) {
+            if (!keep[i]) continue
+            val rec = bytes.copyOfRange(at[i], at[i] + size[i])
+            ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN).putInt(42, moved[i].toInt())
+            central.write(rec)
+            kept++
+        }
+        return RuntimePart(runs, out, central.toByteArray(), kept)
     }
 
     /**

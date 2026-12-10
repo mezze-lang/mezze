@@ -368,6 +368,9 @@ internal object CheckReplay {
         return sha256(names)
     }
 
+    /** The project's `.mz` files. */
+    internal fun sources(root: File): List<File> = walk(root).filter { it.name.endsWith(".mz") }.toList()
+
     /** The project's `.mz` files and manifest. */
     private fun walk(root: File): Sequence<File> {
         return root.walkTopDown()

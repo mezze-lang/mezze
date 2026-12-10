@@ -183,6 +183,14 @@ class BuildCommand {
         // stale-IR-at-runtime guard). Shared with check / exec / dev — see
         // ProjectStore.
         val store = com.mezze.language.typechecker.PhaseTiming.phase(null, "pre-store") { ProjectStore.open(currentDir) }
+        // A build writes much and reads little of what it writes: the WAL is checkpointed when the
+        // writes pause and at close, not every 4 MB (each checkpoint syncs the file) — as `mez check` does.
+        store.deferCheckpoints()
+        store.checkpointsInBackground = true
+        // Project modules that do not import each other are checked at once, level by level through
+        // the import graph, as `mez check` and `mez dev` check them. MEZZE_CHECK_THREADS=1: one at a time.
+        com.mezze.language.typechecker.module.ParallelModuleChecker.threads =
+            System.getenv("MEZZE_CHECK_THREADS")?.toIntOrNull() ?: Runtime.getRuntime().availableProcessors()
         com.mezze.language.typechecker.PrecompiledStdlib.setStore(store)
         com.mezze.language.typechecker.ModuleResolver.setStore(store)
         // Incremental typecheck reuse: a project module unchanged since the last
@@ -242,6 +250,13 @@ class BuildCommand {
             } else {
                 // A jar build keeps its final IR and reuses the last build's (FinalPrograms).
                 com.mezze.language.typechecker.compiler.FinalPrograms.wanted = !nativeBuild
+                com.mezze.language.typechecker.compiler.FinalPrograms.prefetchElements = !nativeBuild
+                // What the last build kept of this app's final IR, read beside checking: lowering asks for it
+                // by the entry's source name (its module's path), which the build knows now.
+                if (!nativeBuild) com.mezze.language.typechecker.compiler.FinalPrograms.readAhead(
+                    store, com.mezze.language.parsedast.SourcePaths.name(appFile.toPath(), currentDir.toPath())) {
+                    CheckReplay.sources(currentDir).map { com.mezze.language.parsedast.SourcePaths.name(it.toPath(), currentDir.toPath()) }
+                }
                 com.mezze.language.typechecker.compiler.FinalPrograms.last = null
                 val compiled = compileFromSource(
                     store = store,
@@ -337,6 +352,14 @@ class BuildCommand {
             // read) and recorded once the IR is in the store (BuildInputs).
             val readSources = if (cached != null) emptyList() else
                 com.mezze.language.typechecker.ModuleResolver.loadedSources().map { (f, h) -> File(f) to h } + (appFile to sourceHash)
+            // The record of them worked out beside packing (a digest of every function's hash, a stat of
+            // every source), and written only once the IR it names is in the store (below).
+            val inputsPrepared = if (cached != null) null else java.util.concurrent.CompletableFuture.supplyAsync({
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "inputs-prepare") {
+                    BuildInputs.prepare(currentDir, manifestText, began, readSources,
+                        BuildInputs.irDigest(loweredFunctions.functionHashes().map { it.hex }, performerRecords))
+                }
+            }) { r -> Thread(r, "mez-build-inputs").apply { isDaemon = true }.start() }
 
             // 4. Resolve output directory + create it.
             //    Layout:
@@ -400,7 +423,10 @@ class BuildCommand {
             // after it — one writer on the connection, so neither's transaction takes in the other's rows.
             finalSession?.let { s ->
                 val prepared = java.util.concurrent.CompletableFuture.supplyAsync({ com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep-prepare") { s.prepareKeep() } }) { r -> Thread(r, "mez-final-keep").start() }
-                persisting = (persisting ?: Persist.start {}).then { com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep") { prepared.join()?.invoke() } }
+                persisting = (persisting ?: Persist.start {}).then {
+                    com.mezze.language.typechecker.PhaseTiming.phase(null, "final-keep") { prepared.join()?.invoke() }
+                    store.checkpointSoon()
+                }
             }
 
             val runtimeJar = findRuntimeJar() ?: run {
@@ -526,10 +552,9 @@ class BuildCommand {
             persisting?.join()
             // Recorded only now: the entry passed (a cache hit skips that check),
             // and the IR the record names is in the store.
-            val inputsDigest: String? = if (cached != null) inputsNow?.inputs else com.mezze.language.typechecker.PhaseTiming.phase(null, "inputs-record") { BuildInputs.record(
-                currentDir, appConfig.name, manifestText, began, readSources,
-                BuildInputs.irDigest(loweredFunctions.functionHashes().map { it.hex }, performerRecords),
-            ) }
+            val inputsDigest: String? = if (cached != null) inputsNow?.inputs else com.mezze.language.typechecker.PhaseTiming.phase(null, "inputs-record") {
+                BuildInputs.commit(currentDir, appConfig.name, inputsPrepared!!.join())
+            }
 
             // What the summary names: the JVM launcher always (sized by the jar it
             // runs), the native binary when built.
@@ -561,6 +586,8 @@ class BuildCommand {
             if (com.mezze.language.cli.CliContext.verbose) e.printStackTrace()
             kotlin.system.exitProcess(1)
         } finally {
+            // Read ahead and not taken (a build that failed before lowering): not for any later run.
+            com.mezze.language.typechecker.compiler.FinalPrograms.dropReadAhead()
             // A build that failed while the store was being written still lets
             // the write finish before the store closes.
             persisting?.await()
@@ -688,6 +715,8 @@ class BuildCommand {
                 }
             }
             if (timing) System.err.println("[${ms()}ms] store populated")
+            // What it wrote is copied from the log into the file beside the rest of the build, not all at close.
+            store.checkpointSoon()
         }
 
         return CompiledApp(
