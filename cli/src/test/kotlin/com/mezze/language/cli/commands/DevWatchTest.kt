@@ -104,11 +104,13 @@ class DevWatchTest {
     /** A running `mez dev`: its `V …` lines and its compiles (each prints `[…ms] parsed`), as they come. */
     private inner class Dev(env: Map<String, String>) {
         val lines: MutableList<String> = Collections.synchronizedList(ArrayList())
+        /** Everything else dev printed on stdout (diagnostics of a compile shown instead of a run): for a failure's message. */
+        val other: MutableList<String> = Collections.synchronizedList(ArrayList())
         val errs: MutableList<String> = Collections.synchronizedList(ArrayList())
         val process: Process = command(project, env, "dev").start().also { started += it }
 
         init {
-            Thread { process.inputStream.bufferedReader().forEachLine { if (it.startsWith("V ")) lines += it } }.apply { isDaemon = true }.start()
+            Thread { process.inputStream.bufferedReader().forEachLine { if (it.startsWith("V ")) lines += it else other += it } }.apply { isDaemon = true }.start()
             Thread { process.errorStream.bufferedReader().forEachLine { errs += it } }.apply { isDaemon = true }.start()
         }
 
@@ -121,7 +123,7 @@ class DevWatchTest {
                 check(process.isAlive) { "mez dev ended:\n${errs.joinToString("\n")}" }
                 Thread.sleep(20)
             }
-            error("mez dev never printed `$want`; printed ${lines.toList()}\n" +
+            error("mez dev never printed `$want`; printed ${lines.toList()}\nstdout besides:\n${synchronized(other) { other.takeLast(60).joinToString("\n") }}\nstderr:\n" +
                 synchronized(errs) { errs.filter { !it.startsWith("[timing]") && !it.contains("PipelineRunner") }.takeLast(400) }.joinToString("\n"))
         }
 
