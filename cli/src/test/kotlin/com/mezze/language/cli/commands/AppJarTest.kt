@@ -1,6 +1,7 @@
 package com.mezze.language.cli.commands
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -87,49 +88,74 @@ class AppJarTest {
         assertEquals(listOf("com/example/C.class") + app.map { it.first }, contents(out).map { it.first })
     }
 
-    @Test
-    fun `an entry deflated in parallel chunks reads back whole, the same at any thread count`() {
-        // 3.5 chunks of compressible but not trivial bytes: every chunk boundary, and a short last chunk.
-        val rnd = java.util.Random(7)
-        val data = ByteArray(AppJar.CHUNK * 7 / 2) { i -> if (i % 97 < 60) (i % 251).toByte() else rnd.nextInt().toByte() }
-        val packed = AppJar.deflate(data)
-        val one = java.util.concurrent.ForkJoinPool(1).let { p -> try { p.submit<ByteArray> { AppJar.deflate(data) }.get() } finally { p.shutdown() } }
-        assertTrue(packed.contentEquals(one), "the deflated bytes do not depend on the thread count")
-        val inf = java.util.zip.Inflater(true).apply { setInput(packed) }
-        val back = ByteArray(data.size)
-        var n = 0
-        while (n < back.size && !inf.finished()) n += inf.inflate(back, n, back.size - n)
-        assertEquals(data.size, n)
-        assertTrue(inf.finished(), "one stream, ended once")
-        assertTrue(data.contentEquals(back))
-        val rt = runtimeJar()
-        val out = File(dir, "big.jar")
-        assertTrue(AppJar.write(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to data)))
-        ZipFile(out).use { z -> assertTrue(data.contentEquals(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes())) }
+    /** [name] in [jar] read through ZipInputStream, which checks a stored entry's CRC as it reads: its method and bytes. */
+    private fun local(jar: File, name: String): Pair<Int, ByteArray> =
+        java.util.zip.ZipInputStream(jar.inputStream().buffered()).use { zin ->
+            val e = generateSequence { zin.nextEntry }.firstOrNull { it.name == name } ?: error("no $name")
+            e.method to zin.readBytes()
+        }
+
+    private fun assertStored(jar: File, name: String, data: ByteArray) {
+        ZipFile(jar).use { z ->
+            val e = z.getEntry(name)
+            assertEquals(ZipEntry.STORED, e.method, "$name is stored")
+            assertEquals(data.size.toLong(), e.size); assertEquals(data.size.toLong(), e.compressedSize)
+            assertEquals(java.util.zip.CRC32().apply { update(data) }.value, e.crc, "the central directory's CRC")
+            assertTrue(data.contentEquals(z.getInputStream(e).readBytes()))
+        }
+        val (method, bytes) = local(jar, name)
+        assertEquals(ZipEntry.STORED, method)
+        assertTrue(data.contentEquals(bytes), "the local header's CRC and size read back the bytes")
+    }
+
+    private fun bigData(seed: Long): ByteArray {
+        val rnd = java.util.Random(seed)
+        return ByteArray(3_500_000) { i -> if (i % 97 < 60) (i % 251).toByte() else rnd.nextInt().toByte() }
     }
 
     /**
-     * The app's IR is packed as the slices it is spliced from (kept elements in the
-     * store's buckets, fresh ones on their own), never joined: deflated across slice
-     * and chunk boundaries alike, it is the stream the whole array deflates to.
+     * The app's IR is STORED, written from the slices it is spliced from (kept
+     * elements, fresh ones), never joined; its CRC worked out as it is written and
+     * put in both headers. Slices of every size, some past the writer's buffer.
      */
     @Test
-    fun `an entry written from slices is the entry written whole`() {
+    fun `a stored entry written from slices is its bytes, with their CRC`() {
         val rnd = java.util.Random(11)
-        val data = ByteArray(AppJar.CHUNK * 5 / 2 + 123) { i -> if (i % 89 < 50) (i % 241).toByte() else rnd.nextInt().toByte() }
-        // Slices of every size, some crossing a chunk boundary, some tiny.
+        val data = bigData(11)
         val parts = ArrayList<AppJar.Data.Part>()
         var at = 0
         while (at < data.size) {
-            val len = minOf(data.size - at, 1 + rnd.nextInt(if (rnd.nextBoolean()) 40 else 400_000))
+            val len = minOf(data.size - at, 1 + rnd.nextInt(if (rnd.nextBoolean()) 40 else 900_000))
             parts.add(AppJar.Data.Part(data, at, len)); at += len
         }
-        val sliced = AppJar.Data(parts)
-        val joined = AppJar.deflateParts(sliced).let { ps -> ByteArray(ps.sumOf { it.size }).also { o -> var x = 0; for (p in ps) { System.arraycopy(p, 0, o, x, p.size); x += p.size } } }
-        assertTrue(joined.contentEquals(AppJar.deflate(data)), "slices deflate to the stream the whole array does")
         val rt = runtimeJar()
         val out = File(dir, "sliced.jar")
-        assertTrue(AppJar.writeData(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to sliced)))
-        ZipFile(out).use { z -> assertTrue(data.contentEquals(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.cbor")).readBytes())) }
+        assertTrue(AppJar.writeData(out, rt, File(dir, "tpl"), listOf(
+            "META-INF/mezze/embedded-app.cbor" to AppJar.Data(parts, stored = true),
+            "META-INF/mezze/embedded-app.meta" to AppJar.Data.of("meta".toByteArray()),
+        )))
+        assertStored(out, "META-INF/mezze/embedded-app.cbor", data)
+        // The entry after it is where the stored one's sizes say: read back through the local headers too.
+        assertEquals("meta", String(local(out, "META-INF/mezze/embedded-app.meta").second))
+        JarFile(out).use { j -> assertTrue(j.getEntry("com/example/A.class") != null) }
+    }
+
+    /** A stored entry streamed from a source as it is read (the store's elements): the same entry; a source short of its size is no jar. */
+    @Test
+    fun `a stored entry streamed as it is read is its bytes, and a wrong size is refused`() {
+        val data = bigData(5)
+        val rt = runtimeJar()
+        val streamed = AppJar.Data.stored(data.size.toLong()) { sink ->
+            var at = 0
+            while (at < data.size) { val n = minOf(data.size - at, 70_001); sink(data.copyOfRange(at, at + n)); at += n }
+        }
+        val out = File(dir, "streamed.jar")
+        assertTrue(AppJar.writeData(out, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to streamed)))
+        assertStored(out, "META-INF/mezze/embedded-app.cbor", data)
+
+        val short = AppJar.Data.stored(data.size.toLong() + 1) { sink -> sink(data) }
+        val bad = File(dir, "bad.jar")
+        assertFalse(AppJar.writeData(bad, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to short)), "a stored entry short of its size was written")
+        assertFalse(bad.exists())
     }
 }

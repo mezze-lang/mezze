@@ -482,12 +482,32 @@ class ModuleResolver(
      */
     internal val world: World = World.DEFAULT,
 ) {
-    private val projectRoot: Path = findProjectRoot(currentPath)
+    private val projectRoot: Path = findProjectRoot(currentPath).also { com.mezze.language.parsedast.SourcePaths.register(it) }
+
+    /** [file]'s name in what a build keeps ([sourceName]). */
+    private fun nameOf(file: String): String = sourceName(file)
 
     /** This project's file frontends (`[frontends]` in its `Mezze.toml`). */
     private val frontends by lazy { com.mezze.language.typechecker.macro.Frontends.of(projectRoot) }
 
     companion object {
+        /** Each directory's project root (the nearest `Mezze.toml` above it, outside `.deps`), or none. */
+        private val rootOfDir = java.util.concurrent.ConcurrentHashMap<Path, java.util.Optional<Path>>()
+
+        /**
+         * The name the file at [filePath] goes by in everything a build keeps
+         * ([com.mezze.language.parsedast.SourcePaths]): relative to its project, a
+         * dependency's as `package@version/…`; as given outside any project. A
+         * [Module]'s `filePath` is where it is on disk; this is what its Locs say.
+         */
+        fun sourceName(filePath: String): String {
+            if (filePath.isEmpty() || filePath.startsWith("<") || filePath == "built-in") return filePath
+            val path = try { Paths.get(filePath).toAbsolutePath().normalize() } catch (_: Exception) { return filePath }
+            val dir = path.parent ?: return filePath
+            val root = rootOfDir.computeIfAbsent(dir) { java.util.Optional.ofNullable(com.mezze.language.parsedast.SourcePaths.projectRootOf(path)) }
+            return com.mezze.language.parsedast.SourcePaths.name(path, root.orElse(null))
+        }
+
         /** See [stdlibResourceFile]: each stdlib resource path's file, or none, for the life of the process. */
         private val stdlibResourceFiles = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Path>>()
 
@@ -1493,7 +1513,7 @@ class ModuleResolver(
     private fun parse(src: Source): ParsedModule = try {
         if (!ModulePathConventions.isStdlib(src.modulePath)) ResolverStats.parsed.add(src.modulePath)
         // A file a frontend reads is one call to it; the expander does the rest.
-        frontends.forFile(src.filePath)?.let { com.mezze.language.typechecker.macro.Frontends.module(src.filePath, src.text, it) }
+        frontends.forFile(src.filePath)?.let { com.mezze.language.typechecker.macro.Frontends.module(nameOf(src.filePath), src.text, it) }
             // Never the stdlib: what the store holds for it is the type checker's
             // RESOLVED module (impls of imported abilities already converted), and
             // stamping that gives a different identity from stamping the source —
@@ -1504,11 +1524,11 @@ class ModuleResolver(
             ?: (if (ModulePathConventions.isStdlib(src.modulePath)) null else ParsedModuleCacheHolder.get(src.filePath, src.hash.hex))
             // A large file is split at its declarations and the pieces parsed at once;
             // the result, and every error, is the sequential parse's.
-            ?: MezzeParser().parseParsedModuleParallel(src.text, file = src.filePath, executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
+            ?: MezzeParser().parseParsedModuleParallel(src.text, file = nameOf(src.filePath), executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
     } catch (e: ParseException) {
         throw ModuleError.ParseError(
             src.modulePath, e.message ?: "Unknown parse error",
-            loc = Loc(src.filePath, e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 },
+            loc = Loc(nameOf(src.filePath), e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 },
             detail = e.errorMessage, parseCode = e.code, parseHints = e.hints,
         )
     } catch (e: Exception) {

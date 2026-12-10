@@ -169,7 +169,10 @@ class SQLiteMezzeStore private constructor(
         //    lowered digest and what it names), so an edit's build rewrites only its own rows.
         // 32: decls as checking leaves them (replaceCheckedDecls): raw identity, offsets,
         //    printed type, compact binary type, exported; DEPENDS edges, no FK on edges.
-        const val SCHEMA_VERSION = 32
+        // 33: source files named relative to the project (SourcePaths) in every Loc and
+        //    function kept; a store from before names them where the project was on disk.
+        //    (33 = 32's decl rows together with the relative paths: both sides' tables.)
+        const val SCHEMA_VERSION = 33
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096

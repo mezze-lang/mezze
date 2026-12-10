@@ -337,8 +337,9 @@ private fun compileModule(
     val sourceOfFile: (String) -> Pair<Hash, Collection<String>>? = run {
         val known = com.mezze.language.typechecker.ModuleResolver.snapshotUnread(com.mezze.language.typechecker.World.DEFAULT)
             .filterKeys { !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }
-        val byFile = known.values.associateBy { it.filePath }
-        val fileOfPath = known.mapValues { it.value.filePath };
+        // By the name a module's Locs give its file (ModuleResolver.sourceName), not where it is on disk.
+        val byFile = known.values.associateBy { com.mezze.language.typechecker.ModuleResolver.sourceName(it.filePath) }
+        val fileOfPath = known.mapValues { com.mezze.language.typechecker.ModuleResolver.sourceName(it.value.filePath) };
         { file: String ->
             byFile[file]?.let { m ->
                 val src = m.sourceHash ?: return@let null

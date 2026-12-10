@@ -75,6 +75,8 @@ object PipelineRunner {
         // for the entry root now live in a small SourceHelper. Actual compilation
         // is BDSL-only (via language.compileEntryFn / compileOne).
         val sourceHelper = com.mezze.interpreter.runtime.SourceHelper()
+        // Functions name their files relative to the project: read them from under it.
+        com.mezze.interpreter.runtime.SourceHelper.setRoot(projectRoot)
         for ((file, content) in sourceOverrides) sourceHelper.registerSourceContent(file, content)
         mark("SourceHelper constructed")
         // StdlibRuntimeData self-loads via its init block on first class

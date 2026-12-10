@@ -838,7 +838,8 @@ object WireRunner {
         val source = com.mezze.language.typechecker.ModuleResolver.preRead
             ?.get(appFile.toPath().toAbsolutePath().normalize().toString())?.text ?: appFile.readText()
         val parser = MezzeParser()
-        val parseResult = parser.parseWithRecovery(source, file = appFile.name)
+        // Named relative to the project (SourcePaths), as the modules it imports are.
+        val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(appFile.toPath(), currentDir.toPath()))
         if (parseResult.errors.isNotEmpty()) {
             diag(ParseErrorFormatter.formatAll(parseResult.errors))
             return null

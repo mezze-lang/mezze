@@ -63,6 +63,31 @@ public final class SourceHelper {
     /** path -> caller-supplied text, for a buffer that is not on disk yet. */
     private static final Map<String, String> CONTENT_OVERRIDES = new ConcurrentHashMap<>();
 
+    /**
+     * The project the running program was built from: a function names its file
+     * relative to it ({@link com.mezze.language.parsedast.SourcePaths}), so this is
+     * where that name is read from. Null: the working directory (a built app run
+     * in its project).
+     */
+    private static volatile java.nio.file.Path root;
+
+    /** Read project-relative file names from under {@code projectRoot}. */
+    public static void setRoot(java.nio.file.Path projectRoot) {
+        java.nio.file.Path r = projectRoot == null ? null : projectRoot.toAbsolutePath().normalize();
+        if (!java.util.Objects.equals(r, root)) { root = r; SOURCES.clear(); }
+    }
+
+    /** The file a function's {@code sourceFile} names: as it is when absolute, else under the project. */
+    static File fileOf(String name) {
+        File f = new File(name);
+        if (f.isAbsolute()) return f;
+        try {
+            return com.mezze.language.parsedast.SourcePaths.INSTANCE.resolve(name, root != null ? root : java.nio.file.Paths.get("")).toFile();
+        } catch (Exception e) {
+            return f;
+        }
+    }
+
     /** Provide the real source text for {@code file} (overrides disk-reading). */
     public void registerSourceContent(String file, String content) {
         register(file, content);
@@ -98,7 +123,8 @@ public final class SourceHelper {
     public static Source sourceFor(String file) {
         if (file == null || file.isEmpty()) return null;
         String content = CONTENT_OVERRIDES.get(file);
-        File f = new File(file);
+        // The Source keeps the NAME (project-relative: what an error shows); the text is the file it names.
+        File f = fileOf(file);
         final long mtime = content != null ? -1L : f.lastModified();
         final long size = content != null ? -1L : f.length();
 

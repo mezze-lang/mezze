@@ -1019,7 +1019,9 @@ class MezzeTextDocumentService(
      */
     /** Whether [file], as a diagnostic names it, is the document at [path]. */
     private fun isThisFile(file: String, path: java.nio.file.Path?): Boolean = path != null && try {
-        Paths.get(file).toAbsolutePath().normalize() == path.toAbsolutePath().normalize()
+        // A diagnostic names its file relative to the project (SourcePaths): resolved against this document's project.
+        val named = com.mezze.language.parsedast.SourcePaths.resolve(file, com.mezze.language.parsedast.SourcePaths.projectRootOf(path))
+        named.toAbsolutePath().normalize() == path.toAbsolutePath().normalize()
     } catch (_: Exception) {
         false
     }
@@ -2201,7 +2203,9 @@ class MezzeTextDocumentService(
         // if its buffer is unsaved (so the file may not exist on disk yet). This
         // covers local decls in the file being edited — without it, a link to a
         // same-file effect/ability decl would be dropped to plain text.
-        val asUri = if (file.startsWith("file:")) file else File(file).toURI().toString()
+        // A project-relative name (SourcePaths) stands for the file under the project it was built in.
+        val onDisk = if (file.startsWith("file:")) null else com.mezze.language.parsedast.SourcePaths.resolve(file, null).toFile()
+        val asUri = if (onDisk == null) file else onDisk.toURI().toString()
         if (documents.containsKey(asUri)) return asUri
         // Already a file: URI — keep only if the target exists.
         if (file.startsWith("file:")) {
@@ -2210,7 +2214,7 @@ class MezzeTextDocumentService(
             } catch (_: Exception) { null }
         }
         // A plain path — keep only if it exists on disk.
-        File(file).takeIf { it.isFile }?.let { return it.toURI().toString() }
+        onDisk?.takeIf { it.isFile }?.let { return it.toURI().toString() }
         // Recover a stable stdlib path: pull the `std/…/foo.mz` tail and map it
         // back to a `std::…` module path the resolver understands.
         val normalized = file.replace('\\', '/')
@@ -2991,7 +2995,7 @@ class MezzeTextDocumentService(
                 val callerFile = callerItem.uri
                 val callerFilePath = java.net.URI(callerFile).path
                 val ranges = store.getUsages(targetHash)
-                    .filter { it.filePath == callerFilePath }
+                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
                     .map { Range(
                         Position(it.startLine - 1, it.startCol - 1),
                         Position(it.endLine - 1, it.endCol)
@@ -3022,7 +3026,7 @@ class MezzeTextDocumentService(
                 if (edge.kind != com.mezze.language.store.EdgeKind.CALLS) continue
                 val calleeItem = makeCallHierarchyItem(edge.toHash) ?: continue
                 val ranges = store.getUsages(edge.toHash)
-                    .filter { it.filePath == callerFilePath }
+                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
                     .map { Range(
                         Position(it.startLine - 1, it.startCol - 1),
                         Position(it.endLine - 1, it.endCol)
