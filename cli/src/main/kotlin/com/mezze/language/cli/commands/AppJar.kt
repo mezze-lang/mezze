@@ -273,16 +273,25 @@ internal object AppJar {
     }
 
     /**
-     * [tmp] in place of [jar], in one rename, as ever — with the jar it replaces given a second
-     * name first, so the rename frees nothing: the old jar's blocks (~50 MB, ~40 ms to free on
-     * a full disk) are freed on another thread, beside the rest of the build. One a killed run
-     * left behind is deleted by the next.
+     * [tmp] in place of [jar]. The jar it replaces is renamed aside first, so [tmp] is renamed to a
+     * name nothing has: a rename OVER a file makes ext4 write the new file's ~50 MB out before it
+     * returns (its "auto_da_alloc" guard) — 50 to 120 ms of a bench edit's build, MEASURED, most of
+     * it waiting — and freed the old jar's blocks besides. The old one is deleted on another
+     * thread, beside the rest of the build; one a killed run left behind, by the next. Between the
+     * two renames the jar's name is absent for a moment; a program already running from it keeps
+     * its open file.
      */
     private fun replace(tmp: File, jar: File) {
         val dir = jar.parentFile
         val prefix = jar.name + ".old-"
-        if (jar.isFile) runCatching { Files.createLink(File(dir, prefix + System.nanoTime()).toPath(), jar.toPath()) }
-        Files.move(tmp.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        val aside = File(dir, prefix + System.nanoTime())
+        val moved = jar.isFile && runCatching { Files.move(jar.toPath(), aside.toPath(), StandardCopyOption.ATOMIC_MOVE) }.isSuccess
+        try {
+            Files.move(tmp.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: Exception) {
+            if (moved) runCatching { Files.move(aside.toPath(), jar.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+            throw e
+        }
         val stale = dir.listFiles()?.filter { it.name.startsWith(prefix) }.orEmpty()
         if (stale.isEmpty()) return
         // Not a daemon: the process ends once it is done (the rest of the build — launchers, the store's
