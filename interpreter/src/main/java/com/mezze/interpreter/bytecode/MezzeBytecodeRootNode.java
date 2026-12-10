@@ -7394,9 +7394,21 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         private static synchronized void resolveLocalMutTarget() {
             if (localMutTargetResolved) return;
             try {
-                var pre = com.mezze.language.stdlib.StdlibRuntimeData.INSTANCE
-                    .getPreloweredFunctions();
+                var program = com.mezze.interpreter.runtime.ClosedProgram.current();
                 Hash candidateHash = null;
+                if (program != null) {
+                    // A built app: the same rule over its own functions named `mutate`.
+                    for (var fn : program.functionsNamed("mutate")) {
+                        if (fn.getSourceFile() != null && fn.getSourceFile().endsWith("mutation.mz")
+                                && !(fn.getBody() instanceof com.mezze.language.truffleir.CallNativeIR)) {
+                            candidateHash = fn.getHash();
+                            break;
+                        }
+                    }
+                }
+                var pre = program != null
+                    ? java.util.Collections.<Hash, com.mezze.language.truffleir.FunctionIR>emptyMap()
+                    : com.mezze.language.stdlib.StdlibRuntimeData.INSTANCE.getPreloweredFunctions();
                 for (var e : pre.entrySet()) {
                     var fn = e.getValue();
                     if ("mutate".equals(fn.getName())

@@ -4207,6 +4207,10 @@ public final class BytecodeCompiler {
         static InlineOp lookup(Hash targetHash) {
             var map = hashToOp;
             if (map == null) {
+                // A built app: classify the one function asked about, not every stdlib
+                // function (which decoded the whole stdlib snapshot on the first call).
+                var program = com.mezze.interpreter.runtime.ClosedProgram.current();
+                if (program != null) return classify(targetHash, program);
                 map = build();
                 hashToOp = map;
             }
@@ -4224,6 +4228,20 @@ public final class BytecodeCompiler {
                 if (op != null) m.put(e.getKey(), op);
             }
             return m;
+        }
+
+        private static final java.util.concurrent.ConcurrentHashMap<Hash, java.util.Optional<InlineOp>> classified =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** [build]'s rule for one function of a built app's program. */
+        private static InlineOp classify(Hash targetHash, com.mezze.interpreter.runtime.ClosedProgram program) {
+            return classified.computeIfAbsent(targetHash, h -> {
+                var fn = program.function(h);
+                if (fn == null) return java.util.Optional.empty();
+                var op = KEY_TO_OP.get(fn.getName() + "@" + basename(fn.getSourceFile()));
+                if (op == null) op = bodyOp(fn.getBody());
+                return java.util.Optional.ofNullable(op);
+            }).orElse(null);
         }
 
         /** The op a function's whole body is, when its body is exactly one native call. */
@@ -4275,6 +4293,12 @@ public final class BytecodeCompiler {
 
         static MutOp lookup(Hash targetHash) {
             var map = hashToOp;
+            if (map == null && com.mezze.interpreter.runtime.ClosedProgram.current() != null) {
+                // A built app: lookupOrResolve classifies each function as it is asked
+                // about (by the same name rule), so the stdlib-wide table is not built.
+                var op = dynamicOps.get(targetHash);
+                return op != null && op != NEGATIVE ? op : null;
+            }
             if (map == null) {
                 map = build();
                 hashToOp = map;

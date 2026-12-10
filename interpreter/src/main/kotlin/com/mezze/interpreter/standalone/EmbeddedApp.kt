@@ -25,6 +25,18 @@ object EmbeddedApp {
     @JvmStatic
     var functions: List<FunctionIR> = emptyList()
 
+    /**
+     * A jar's program, decoded a function at a time ([EmbeddedAppLoader] on a
+     * JVM). Null where the functions are [functions], decoded whole (a native
+     * image's heap, a tail or sidecar CBOR).
+     */
+    @JvmStatic
+    var program: com.mezze.interpreter.runtime.ClosedProgram? = null
+
+    /** How many functions the app holds, whichever form they are in. */
+    @JvmStatic
+    val functionCount: Int get() = program?.size ?: functions.size
+
     @JvmStatic
     var performerRecords: List<Array<String>> = emptyList()
 

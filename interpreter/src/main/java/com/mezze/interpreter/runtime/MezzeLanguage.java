@@ -667,6 +667,28 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
                     if (ir != null) return ir;
                     return lookupFunctionIR(h);
                 };
+        eagerCompileReachable(roots, lookup);
+    }
+
+    /**
+     * {@link #eagerCompileReachable(java.util.Set, java.util.List)} for a built
+     * app's program: the context finds its functions (decoding each as it is
+     * reached), so only what the roots reach is decoded and compiled.
+     */
+    public void eagerCompileReachable(java.util.Set<Hash> roots, ClosedProgram program) {
+        if ("0".equals(System.getenv("MEZZE_EAGER"))) return;
+        if (roots.isEmpty()) return;
+        // The function as written first, as the list form's lookup does (an alias
+        // compiles as itself here; the context's lookup resolves it to its target).
+        eagerCompileReachable(roots, (kotlin.jvm.functions.Function1<Hash, com.mezze.language.truffleir.FunctionIR>) h -> {
+            var ir = program.function(h);
+            return ir != null ? ir : lookupFunctionIR(h);
+        });
+    }
+
+    private void eagerCompileReachable(
+            java.util.Set<Hash> roots,
+            kotlin.jvm.functions.Function1<Hash, com.mezze.language.truffleir.FunctionIR> lookup) {
         java.util.Set<Hash> missing = new java.util.LinkedHashSet<>();
         com.mezze.interpreter.runtime.ReachabilityWalker.MissingHashLogger missLogger =
                 missing::add;
@@ -774,6 +796,10 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         if (ctx != null) {
             var ir = ctx.getUserFunctionIR(hash);
             if (ir != null) return ir;
+            // A built app's program holds every function it calls: what it lacks is
+            // not a function (an effect's hash), and the stdlib snapshot — which a
+            // native image does not carry at all — is not opened to say so.
+            if (ctx.getProgram() != null) return null;
         }
         var stdlibIr = com.mezze.language.stdlib.StdlibRuntimeData.INSTANCE
                 .getPreloweredFunctions().get(hash);
@@ -836,6 +862,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         MezzeContext ctx;
         try { ctx = getCurrentContext(); } catch (Exception e) { ctx = null; }
         if (ctx != null && ctx.getUserFunctionIR(hash) != null) return true;
+        if (ctx != null && ctx.getProgram() != null) return false;  // see lookupFunctionIR
         if (com.mezze.language.stdlib.StdlibRuntimeData.INSTANCE
                 .getPreloweredFunctions().containsKey(hash)) return true;
         var store = runtimeStore;
@@ -861,6 +888,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         try { ctx = getCurrentContext(); } catch (Exception e) { ctx = null; }
         com.mezze.language.truffleir.FunctionIR ir = null;
         if (ctx != null) ir = ctx.getUserFunctionIR(hash);
+        if (ir == null && ctx != null && ctx.getProgram() != null) return null;  // see lookupFunctionIR
         if (ir == null) {
             ir = com.mezze.language.stdlib.StdlibRuntimeData.INSTANCE
                 .getPreloweredFunctions().get(hash);
@@ -930,6 +958,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
                 ctx.cacheUserCallTarget(hash, ct);
                 return ct;
             }
+            if (ctx.getProgram() != null) return null;  // see lookupFunctionIR
         }
 
         // 3. Compile from stdlib FunctionIR on demand (in-memory map)
@@ -1092,6 +1121,8 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
     // Entry-point identity: the entry function's content-hash hex. Selection
     // at runtime keys on this hash, NEVER on a name. (D1/D2.)
     private static final ThreadLocal<String> directExecutionEntryHash = new ThreadLocal<>();
+    // A built app's program (closed, folded, decoded a function at a time) — see setProgramForDirectExecution.
+    private static final ThreadLocal<ClosedProgram> directExecutionProgram = new ThreadLocal<>();
 
     @Override
     protected MezzeContext createContext(Env env) {
@@ -1343,6 +1374,25 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
             if (bc != null) bc.invalidateStubs();
         }
 
+        // A built app: its program is final — closed, comptime folded — and is
+        // decoded a function at a time as it is called (PipelineRunner.compileProgram).
+        ClosedProgram directProgram = directExecutionProgram.get();
+        if (directProgram != null) {
+            directExecutionProgram.remove();
+            List<String[]> performers = directExecutionPerformers.get();
+            directExecutionPerformers.remove();
+            Path projectRoot = directExecutionRoot.get();
+            directExecutionRoot.remove();
+            String entryHashHex = directExecutionEntryHash.get();
+            directExecutionEntryHash.remove();
+            if (projectRoot == null) projectRoot = Paths.get(".");
+            return com.mezze.interpreter.compiler.PipelineRunner.compileProgram(
+                this, directProgram,
+                performers != null ? performers : Collections.<String[]>emptyList(),
+                projectRoot,
+                entryHashHex != null ? new com.mezze.language.typedast.Hash(entryHashHex) : null);
+        }
+
         // Check for direct TruffleIR execution (from tests or CLI)
         List<FunctionIR> directFunctions = directExecutionFunctions.get();
         if (directFunctions != null) {
@@ -1559,6 +1609,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
      * already included in the FunctionIR list via monomorphization.
      */
     public static void setFunctionsForDirectExecution(List<FunctionIR> functions, Path projectRoot) {
+        directExecutionProgram.remove();
         directExecutionFunctions.set(functions);
         directExecutionPerformers.set(null);
         directExecutionRoot.set(projectRoot);
@@ -1568,6 +1619,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
      * Set pre-lowered TruffleIR functions AND performer records for direct execution.
      */
     public static void setFunctionsForDirectExecution(List<FunctionIR> functions, List<String[]> performers, Path projectRoot) {
+        directExecutionProgram.remove();
         directExecutionFunctions.set(functions);
         directExecutionPerformers.set(performers);
         directExecutionRoot.set(projectRoot);
@@ -1583,7 +1635,22 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
      *                  FunctionIR.hash), or null to fall back to __entry__.
      */
     public static void setFunctionsForDirectExecution(List<FunctionIR> functions, List<String[]> performers, Path projectRoot, String entryHash) {
+        directExecutionProgram.remove();
         directExecutionFunctions.set(functions);
+        directExecutionPerformers.set(performers);
+        directExecutionRoot.set(projectRoot);
+        directExecutionEntryHash.set(entryHash);
+    }
+
+    /**
+     * Run a built app's program: what `mez build` wrote, already closed over
+     * everything it calls and with its `comptime` folded, so none of that is
+     * done again here, and the stdlib snapshot is not read (a native image
+     * carries none). Its functions are decoded as they are first called.
+     */
+    public static void setProgramForDirectExecution(ClosedProgram program, List<String[]> performers, Path projectRoot, String entryHash) {
+        directExecutionFunctions.remove();
+        directExecutionProgram.set(program);
         directExecutionPerformers.set(performers);
         directExecutionRoot.set(projectRoot);
         directExecutionEntryHash.set(entryHash);

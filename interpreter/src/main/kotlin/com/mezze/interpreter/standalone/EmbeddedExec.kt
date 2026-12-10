@@ -43,11 +43,13 @@ object EmbeddedExec {
         //
         // Log a diagnostic when missing (helps debug unexpected misses)
         // but don't abort — the closure covers everything needed.
-        if (!com.mezze.language.stdlib.StdlibRuntimeData.present) {
+        // Asked only under MEZZE_DEBUG: the question reads the snapshot, and a
+        // built app's program never needs it.
+        if (System.getenv("MEZZE_DEBUG") != null && !com.mezze.language.stdlib.StdlibRuntimeData.present) {
             val nonStrict = System.getenv("MEZZE_STDLIB_NONSTRICT")?.let {
                 it == "1" || it.equals("true", ignoreCase = true)
             } ?: false
-            if (!nonStrict && System.getenv("MEZZE_DEBUG") != null) {
+            if (!nonStrict) {
                 System.err.println(
                     "[mezze] stdlib snapshot not present — using embedded closure only. " +
                     "This is expected for native binaries."
@@ -56,7 +58,7 @@ object EmbeddedExec {
         }
 
         executeWithTruffle(
-            functions = embedded.functions,
+            program = embedded.program ?: com.mezze.interpreter.runtime.ClosedProgram.of(embedded.functions),
             performers = embedded.performerRecords,
             entryHash = embedded.entryHash,
             args = args,
@@ -100,7 +102,7 @@ object EmbeddedExec {
     }
 
     private fun executeWithTruffle(
-        functions: List<FunctionIR>,
+        program: com.mezze.interpreter.runtime.ClosedProgram,
         performers: List<Array<String>> = emptyList(),
         // Entry-point identity: entry function content-hash hex (never a name).
         entryHash: String? = null,
@@ -553,12 +555,8 @@ object EmbeddedExec {
             com.mezze.interpreter.nodes.builtin.effects.EnvironmentNatives
                 .setWireArgv(userArgv)
 
-            if (entryHash != null) {
-                MezzeLanguage.setFunctionsForDirectExecution(functions, performers, projectRoot, entryHash)
-            } else {
-                MezzeLanguage.setFunctionsForDirectExecution(functions, performers, projectRoot)
-            }
-            mark("functions registered with MezzeLanguage")
+            MezzeLanguage.setProgramForDirectExecution(program, performers, projectRoot, entryHash)
+            mark("program handed to MezzeLanguage")
 
             val source = Source.newBuilder(
                 MezzeLanguage.ID,

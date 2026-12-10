@@ -399,6 +399,135 @@ object PipelineRunner {
         return target
     }
 
+    /**
+     * A built app's entry: its [program] is what `mez build` wrote — closed over
+     * everything it calls (stdlib and its performers included), `comptime`
+     * folded, chains canonicalized — so this does none of [compileFromIR]'s
+     * program-wide work again. It does not walk the program for reachability,
+     * read the stdlib snapshot, or register every function: the context finds
+     * each function in the program when it is first looked up, and only those
+     * the entry reaches are decoded and compiled.
+     *
+     * The registration rules are [compileFromIR]'s, applied per function: an
+     * alias resolves to its target ([ClosedProgram.registered]), and performer
+     * factories and ops start as lazy stubs.
+     */
+    @JvmStatic
+    fun compileProgram(
+        language: MezzeLanguage,
+        program: com.mezze.interpreter.runtime.ClosedProgram,
+        performerRecords: List<Array<String>>,
+        projectRoot: Path,
+        entryHash: Hash?,
+    ): CallTarget {
+        val timing = System.getenv("MEZZE_TIMING") != null
+        val tStart = System.nanoTime()
+        fun mark(label: String) {
+            if (timing) System.err.println("[${(System.nanoTime() - tStart) / 1_000_000}ms] PipelineRunner: $label")
+        }
+        mark("compileProgram enter (${program.size} fns)")
+        if (program.size == 0) {
+            val body: MezzeNode = UnitLiteralNode()
+            return MezzeRootNode(language, FrameDescriptor.newBuilder().build(), MezzeLanguage.createResultCapturingNode(body)).callTarget
+        }
+        val sourceHelper = com.mezze.interpreter.runtime.SourceHelper()
+        com.mezze.interpreter.runtime.SourceHelper.setRoot(projectRoot)
+        program.resolveAliases = "0" == System.getenv("MEZZE_EAGER")
+        language.currentContext.setProgram(program)
+
+        // Performer factories and ops: lazy stubs, as compileFromIR makes them.
+        val compiledFunctions = LinkedHashMap<Hash, CallTarget>()
+        val performerFactoryHashes = HashSet<Hash>()
+        val performerOpHashes = LinkedHashSet<Hash>()
+        for (pr in performerRecords) {
+            if (pr.isNotEmpty()) performerFactoryHashes.add(Hash(pr[0]))
+            var i = 2
+            while (pr.size >= 4 && i + 1 < pr.size) { performerOpHashes.add(Hash(pr[i])); i += 2 }
+        }
+        // In the program's order, as compileFromIR walks its list.
+        for (h in program.hashes) {
+            val factory = h in performerFactoryHashes
+            val op = h in performerOpHashes
+            if (!factory && !op) continue
+            val fn = program.function(h) ?: continue
+            if ((factory && fn.paramSlots.isNotEmpty()) || op) {
+                val stub = com.mezze.interpreter.bytecode.LazyStubRootNode(language, fn.hash, fn.name)
+                stub.maySuspend = fn.maySuspend   // C4 (BUG 71)
+                compiledFunctions[fn.hash] = stub.callTarget
+                language.getCachedStdlibCallTargetCache()[fn.hash] = stub.callTarget
+            }
+        }
+        mark("performer stubs (${compiledFunctions.size})")
+
+        val namedEntry = entryHash?.takeIf { it in program }
+        val wrapperHash = program.hashes.firstOrNull { program.nameOf(it) == ENTRY_FN }
+        if (!"0".equals(System.getenv("MEZZE_EAGER"))) {
+            val roots = LinkedHashSet<Hash>()
+            for (i in 0 until program.size) {
+                val name = program.nameAt(i)
+                if (name == MAIN_FN || name.startsWith(TOPLEVEL_PREFIX)) roots.add(program.hashes[i])
+            }
+            if (namedEntry != null) roots.add(namedEntry)
+            if (roots.isEmpty()) roots.add(program.hashes.last())
+            if (MezzeLanguage.isBdslDebugInstrumentation()) roots.addAll(program.hashes)
+            language.eagerCompileReachable(roots, program)
+            mark("eager BDSL emitted into SlotTable (slotTable.size=${language.getSlotTable().size()}, decoded=${program.decodedCount()})")
+        }
+
+        val mainFn = program.function(
+            if (namedEntry != null) wrapperHash ?: namedEntry else wrapperHash ?: program.hashes.last()
+        )!!
+        val source = sourceHelper.getOrCreateSource(mainFn.sourceFile)
+        val entryTarget = language.compileEntryFn(mainFn) ?: throw IllegalStateException(
+            "Cannot compile entry-body for '${mainFn.name}' (hash=${mainFn.hash}, file=${mainFn.sourceFile}): " +
+                "the bytecode compiler is disabled. Unset MEZZE_BDSL (or set it to 1) — " +
+                "there is no other compiler to fall back to."
+        )
+        val entryBody = EntryCall(entryTarget)
+        val bodyNode: MezzeNode = if (namedEntry != null) {
+            com.mezze.interpreter.nodes.control.BlockNode(arrayOf(
+                entryBody,
+                com.mezze.interpreter.nodes.function.InvokeNode.create(
+                    com.mezze.interpreter.nodes.ReadGlobalFnByHashNode(namedEntry), arrayOf(EmptyRecord())
+                ),
+            ))
+        } else entryBody
+
+        // Names for what is registered by name: the stubs above.
+        val hashToName = HashMap<Hash, String>()
+        for (h in compiledFunctions.keys) {
+            val name = program.nameOf(h) ?: continue
+            if (name != LAMBDA_FN && name != ENTRY_FN && !name.startsWith(TOPLEVEL_PREFIX)) hashToName[h] = name
+        }
+        val withFunctions = HashModuleLoaderNode(bodyNode, compiledFunctions, hashToName, performerRecords.toTypedArray())
+        val wrapped = MezzeLanguage.createResultCapturingNode(withFunctions)
+        val fdBuilder = FrameDescriptor.newBuilder()
+        for (i in mainFn.paramSlots.indices) fdBuilder.addSlot(FrameSlotKind.Illegal, mainFn.paramNames.getOrElse(i) { "p$i" }, null)
+        for (i in mainFn.localSlots.indices) fdBuilder.addSlot(FrameSlotKind.Illegal, mainFn.localNames.getOrElse(i) { "l$i" }, null)
+        val rootNode = MezzeRootNode(language, fdBuilder.build(), wrapped, mainFn.name, mainFn.paramSlots.size, 0, IntArray(0))
+        sourceHelper.createSourceSection(source, mainFn.body.src)?.let { rootNode.setSourceSection(it) }
+        val target = rootNode.callTarget
+        mark("entry CallTarget built (decoded=${program.decodedCount()}) — compileProgram returning")
+        return target
+    }
+
+    /** Runs the entry body once: a call to its compiled target with the empty record (see bodyOf in [compileFromIR]). */
+    private class EntryCall(target: CallTarget) : MezzeNode() {
+        @Child private var callNode: com.oracle.truffle.api.nodes.DirectCallNode =
+            com.oracle.truffle.api.nodes.DirectCallNode.create(target)
+        // Boundary: called once per program start; keeps Kotlin's null-check intrinsics out of PE (#402).
+        @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        override fun execute(frame: com.oracle.truffle.api.frame.VirtualFrame): Any =
+            callNode.call(com.mezze.interpreter.values.MezzeRecord.empty())
+    }
+
+    /** The empty record an entry is invoked with. */
+    private class EmptyRecord : MezzeNode() {
+        @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        override fun execute(frame: com.oracle.truffle.api.frame.VirtualFrame): Any =
+            com.mezze.interpreter.values.MezzeRecord.empty()
+    }
+
     private fun slotKindToFrameKind(kind: SlotKind): FrameSlotKind = when (kind) {
         SlotKind.LONG -> FrameSlotKind.Long
         SlotKind.DOUBLE -> FrameSlotKind.Double
