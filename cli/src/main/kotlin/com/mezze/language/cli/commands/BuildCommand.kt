@@ -403,7 +403,8 @@ class BuildCommand {
             val jarFile = File(targetDir, "$outputJarName.jar")
             // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
-                val meta = NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords)
+                fun meta(sizes: List<Int>) =
+                    NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords, irElementSizes = sizes)
                 // The CBOR list as its slices — the list's two framing bytes around its elements — never
                 // joined, and STORED in the jar: no deflate at build, no inflate at the app's start.
                 val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
@@ -411,11 +412,11 @@ class BuildCommand {
                 if (reusedPack != null) {
                     // Fresh encodings and the store's elements, handed to the jar as they are read.
                     val size = 2L + reusedPack.sizes.sumOf { it.toLong() }
-                    AppJar.Data.stored(size) { sink -> sink(open); reusedPack.emit(0, reusedPack.size, sink); sink(close) } to meta
+                    AppJar.Data.stored(size) { sink -> sink(open); reusedPack.emit(0, reusedPack.size, sink); sink(close) } to meta(reusedPack.sizes.toList())
                 } else {
                     val elements = closure.parallelStream().map { com.mezze.language.store.StoreSerialization.serializeFunctionIRElement(it) }.toList()
                     finalSession?.packedFully(closure, elements, embedded.hadComptime)
-                    AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close), stored = true) to meta
+                    AppJar.Data(listOf(part(open)) + elements.map { part(it) } + part(close), stored = true) to meta(elements.map { it.size })
                 }
             }
             // Kept for the next build, beside the rest of the store write.

@@ -340,7 +340,25 @@ public final class MezzeContext {
 
     @TruffleBoundary
     public com.mezze.language.truffleir.FunctionIR getUserFunctionIR(Hash hash) {
-        return userFunctionIRRegistry.get(hash);
+        var ir = userFunctionIRRegistry.get(hash);
+        if (ir != null) return ir;
+        var p = program;
+        return p == null ? null : p.registered(hash);
+    }
+
+    /**
+     * A built app's whole program, behind the registry: a function is decoded the
+     * first time it is looked up, not all of them at the start. What the registry
+     * holds (registered one by one) is found first.
+     */
+    private volatile ClosedProgram program;
+
+    public void setProgram(ClosedProgram program) {
+        this.program = program;
+    }
+
+    public ClosedProgram getProgram() {
+        return program;
     }
 
     @TruffleBoundary
@@ -363,6 +381,7 @@ public final class MezzeContext {
         userFunctionIRRegistry.clear();
         userCallTargetCache.clear();
         testInspectionVars.clear();
+        program = null;
     }
 
     // ========================

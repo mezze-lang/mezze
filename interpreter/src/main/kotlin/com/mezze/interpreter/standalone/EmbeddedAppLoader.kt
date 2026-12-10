@@ -16,7 +16,8 @@ import com.mezze.language.store.StoreSerialization
  *
  * In a JVM app jar (`mez build`) the init runs at the app's start, on
  * [MezzeAppMain]'s [touch]: the IR entry is STORED (no deflate), so it is
- * read straight into one array of its size ([readEntry]) — no inflate.
+ * read straight into one array of its size ([readEntry]) — no inflate — and
+ * only indexed: each function is decoded when it is first called.
  */
 object EmbeddedAppLoader {
     init {
@@ -31,7 +32,18 @@ object EmbeddedAppLoader {
             val descBytes = readEntry(cl, "META-INF/mezze/embedded-app.meta")
                 ?: return  // resource present but descriptor missing — abort
 
-            EmbeddedApp.functions = StoreSerialization.deserializeFunctionIRList(fnBytes)
+            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes)
+            if (System.getProperty("org.graalvm.nativeimage.imagecode") == "buildtime") {
+                // A native image keeps what is decoded here, in its heap: decode it all.
+                EmbeddedApp.functions = StoreSerialization.deserializeFunctionIRList(fnBytes)
+            } else {
+                // A JVM decodes a function when it is first called (ClosedProgram), finding it
+                // by the element sizes the build wrote (else by reading through the list); a
+                // list not laid out as `mez build` writes it is decoded whole, as before.
+                EmbeddedApp.program = com.mezze.interpreter.runtime.ClosedProgram.fromEncodedList(fnBytes, desc.irElementSizes) {
+                    StoreSerialization.deserializeFunctionIRElement(it)
+                } ?: com.mezze.interpreter.runtime.ClosedProgram.of(StoreSerialization.deserializeFunctionIRList(fnBytes))
+            }
 
             // Descriptor format (CBOR map): {
             //   "appName": String,
@@ -39,7 +51,6 @@ object EmbeddedAppLoader {
             //   "entryName": String?,  // display-only
             //   "performers": List<List<String>>
             // }
-            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes)
             EmbeddedApp.appName = desc.appName
             EmbeddedApp.entryHash = desc.entryHash
             EmbeddedApp.entryName = desc.entryName

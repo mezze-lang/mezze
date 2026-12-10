@@ -186,25 +186,25 @@ public final class TypedNativeHandlers {
         boolean invoke(boolean a, boolean b);
     }
 
-    private static final HashMap<String, OL> ol = new HashMap<>();
-    private static final HashMap<String, OB> ob = new HashMap<>();
-    private static final HashMap<String, OD> od = new HashMap<>();
-    private static final HashMap<String, OO> oo = new HashMap<>();
-    private static final HashMap<String, OLO> olo = new HashMap<>();
-    private static final HashMap<String, ODO> odo = new HashMap<>();
-    private static final HashMap<String, OBO> obo = new HashMap<>();
-    private static final HashMap<String, OOB> oob = new HashMap<>();
-    private static final HashMap<String, LLL> lll = new HashMap<>();
-    private static final HashMap<String, LL> ll = new HashMap<>();
-    private static final HashMap<String, LLB> llb = new HashMap<>();
-    private static final HashMap<String, DDD> ddd = new HashMap<>();
-    private static final HashMap<String, DD> dd = new HashMap<>();
-    private static final HashMap<String, DDB> ddb = new HashMap<>();
-    private static final HashMap<String, DB> db = new HashMap<>();
-    private static final HashMap<String, LD> ld = new HashMap<>();
-    private static final HashMap<String, DL> dl = new HashMap<>();
-    private static final HashMap<String, BB> bb = new HashMap<>();
-    private static final HashMap<String, BBB> bbb = new HashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OL> ol = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OB> ob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OD> od = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OO> oo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLO> olo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, ODO> odo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OBO> obo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOB> oob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LLL> lll = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LL> ll = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LLB> llb = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DDD> ddd = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DD> dd = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DDB> ddb = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DB> db = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LD> ld = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DL> dl = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, BB> bb = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, BBB> bbb = new java.util.concurrent.ConcurrentHashMap<>();
 
     public static void registerOL(String name, OL fn) { ol.put(name, fn); }
     public static void registerOB(String name, OB fn) { ob.put(name, fn); }
@@ -226,23 +226,23 @@ public final class TypedNativeHandlers {
     public static void registerBB(String name, BB fn) { bb.put(name, fn); }
     public static void registerBBB(String name, BBB fn) { bbb.put(name, fn); }
 
-    public static OL lookupOL(String name) { return ol.get(name); }
-    public static OB lookupOB(String name) { return ob.get(name); }
-    public static OD lookupOD(String name) { return od.get(name); }
-    public static OO lookupOO(String name) { return oo.get(name); }
-    public static OLO lookupOLO(String name) { return olo.get(name); }
-    public static ODO lookupODO(String name) { return odo.get(name); }
-    public static OBO lookupOBO(String name) { return obo.get(name); }
-    public static OOB lookupOOB(String name) { return oob.get(name); }
-    public static LLL lookupLLL(String name) { return lll.get(name); }
-    public static LL lookupLL(String name) { return ll.get(name); }
-    public static LLB lookupLLB(String name) { return llb.get(name); }
-    public static DDD lookupDDD(String name) { return ddd.get(name); }
-    public static DD lookupDD(String name) { return dd.get(name); }
-    public static DDB lookupDDB(String name) { return ddb.get(name); }
-    public static DB lookupDB(String name) { return db.get(name); }
-    public static LD lookupLD(String name) { return ld.get(name); }
-    public static DL lookupDL(String name) { return dl.get(name); }
-    public static BB lookupBB(String name) { return bb.get(name); }
-    public static BBB lookupBBB(String name) { return bbb.get(name); }
+    public static OL lookupOL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ol.get(name); }
+    public static OB lookupOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ob.get(name); }
+    public static OD lookupOD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return od.get(name); }
+    public static OO lookupOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oo.get(name); }
+    public static OLO lookupOLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return olo.get(name); }
+    public static ODO lookupODO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return odo.get(name); }
+    public static OBO lookupOBO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return obo.get(name); }
+    public static OOB lookupOOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oob.get(name); }
+    public static LLL lookupLLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lll.get(name); }
+    public static LL lookupLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ll.get(name); }
+    public static LLB lookupLLB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return llb.get(name); }
+    public static DDD lookupDDD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ddd.get(name); }
+    public static DD lookupDD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dd.get(name); }
+    public static DDB lookupDDB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ddb.get(name); }
+    public static DB lookupDB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return db.get(name); }
+    public static LD lookupLD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ld.get(name); }
+    public static DL lookupDL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dl.get(name); }
+    public static BB lookupBB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return bb.get(name); }
+    public static BBB lookupBBB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return bbb.get(name); }
 }
