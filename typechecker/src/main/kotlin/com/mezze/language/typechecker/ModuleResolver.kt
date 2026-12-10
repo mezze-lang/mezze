@@ -981,6 +981,18 @@ class ModuleResolver(
             return synchronized(c.lock) { c.modules.toMap() }
         }
 
+        /**
+         * Each project module [world] has loaded, by module path: its file, and the
+         * modules it was stamped against (what it imports) — no tree read. What a
+         * watcher asks (which module a saved file is, what imports it), answered
+         * without bringing every module's tree into the heap as [snapshot] does.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun projectModuleFiles(world: World = World.DEFAULT): Map<String, Pair<String, Set<String>>> =
+            snapshotUnread(world).filterKeys { !ModulePathConventions.isStdlib(it) }
+                .mapValues { (_, m) -> m.filePath to m.stampedAgainst.keys.filterTo(HashSet()) { !ModulePathConventions.isStdlib(it) } }
+
         /** The files of every project module [world] has loaded — read from the record or not. */
         @JvmStatic
         @JvmOverloads

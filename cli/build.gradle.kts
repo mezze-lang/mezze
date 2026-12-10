@@ -439,6 +439,9 @@ tasks.named("processResources") {
 // copy its output into the test classpath at runtime.
 tasks.named<Test>("test") {
     dependsOn("compileStdlib")
+    // `mez dev` end-to-end tests (DevWatchTest) run programs: they need the runtime the dev child loads.
+    dependsOn(":interpreter:runtimeShadowJar")
+    systemProperty("mezze.test.runtimeJar", project(":interpreter").layout.buildDirectory.file("libs/mezze-runtime.jar").get().asFile.absolutePath)
     val snapshotFile = layout.buildDirectory.file("generated/resources/META-INF/mezze/stdlib-snapshot.cbor")
     val fingerprintFile = layout.buildDirectory.file("generated/resources/META-INF/mezze/stdlib-snapshot.fp")
     val classesOut = layout.buildDirectory.dir("resources/main/META-INF/mezze")
