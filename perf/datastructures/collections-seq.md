@@ -4,7 +4,7 @@
 
 # seq
 
-`std::collections::seq` · 124 operations · 36 with a bench row · 20 with a number
+`std::collections::seq` · 124 operations · 36 with a bench row · 20 with a number · walk floor `seq::fold` = 212 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -12,11 +12,11 @@
 | `all` | — | | | | called in seq_fusion, no number |
 | `any` | — | | | | called in ds_matrix, seq_fusion, no number |
 | `average` | **UNMEASURED** | | | | |
-| `binary_search` | 121 162 | 100 | 1 211 | — | seqsurface:18 |
+| `binary_search` | 121 162 | 100 | 1 211 | 5.7x walk | seqsurface:18 |
 | `binary_search_by` | **UNMEASURED** | | | | |
 | `binary_search_insert_point` | **UNMEASURED** | | | | |
 | `cartesian_product` | **UNMEASURED** | | | | |
-| `chunk` | 106 712 | 100 | 1 067 | — | seqsurface:6 |
+| `chunk` | 106 712 | 100 | 1 067 | 5.0x walk | seqsurface:6 |
 | `chunks_exact` | **UNMEASURED** | | | | |
 | `combinations` | **UNMEASURED** | | | | |
 | `compare` | **UNMEASURED** | | | | |
@@ -24,7 +24,7 @@
 | `contains` | **UNMEASURED** | | | | |
 | `count` | — | | | | called in ds_matrix, fusegaps, no number |
 | `count_element` | **UNMEASURED** | | | | |
-| `dedup` | 2 049 522 | 100 | 20 495 | — | seqsurface:2 |
+| `dedup` | 2 049 522 | 100 | 20 495 | 96.7x walk | seqsurface:2 |
 | `dedup_by` | **UNMEASURED** | | | | |
 | `distinct` | **UNMEASURED** | | | | |
 | `drop` | **UNMEASURED** | | | | |
@@ -40,9 +40,9 @@
 | `find` | — | | | | called in codec-decode, seq_fusion, no number |
 | `find_index` | **UNMEASURED** | | | | |
 | `first` | **UNMEASURED** | | | | |
-| `flat_map` | 1 693 122 | 100 | 16 931 | — | seqsurface:19 |
+| `flat_map` | 1 693 122 | 100 | 16 931 | 79.9x walk | seqsurface:19 |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold` | 42 400 000 | 200000 | 212 | — | collfold:2 |
+| `fold` | 42 400 000 | 200000 | 212 | 1.0x walk | collfold:2 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -51,29 +51,29 @@
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
 | `get` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, list_fold_compare, list_ops_compare, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, qsort_mut, qsort_native, qsort_pure, recfields, recordcost, seq_fold_compare, seqsurface, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
-| `group_by` | 2 119 120 | 100 | 21 191 | — | seqsurface:7 |
+| `group_by` | 2 119 120 | 100 | 21 191 | 100.0x walk | seqsurface:7 |
 | `group_consecutive` | **UNMEASURED** | | | | |
 | `group_consecutive_by` | **UNMEASURED** | | | | |
 | `head` | **UNMEASURED** | | | | |
 | `index_of` | **UNMEASURED** | | | | |
 | `init` | **UNMEASURED** | | | | |
-| `insert_at` | 284 888 | 100 | 2 848 | — | seqsurface:10 |
-| `intersperse` | 390 398 | 100 | 3 903 | — | seqsurface:4 |
+| `insert_at` | 284 888 | 100 | 2 848 | 13.4x walk | seqsurface:10 |
+| `intersperse` | 390 398 | 100 | 3 903 | 18.4x walk | seqsurface:4 |
 | `is_empty` | — | | | | called in allocsurface, no number |
-| `is_sorted` | 944 678 | 100 | 9 446 | — | seqsurface:16 |
-| `is_sorted_by` | 1 532 995 | 100 | 15 329 | — | seqsurface:17 |
+| `is_sorted` | 944 678 | 100 | 9 446 | 44.6x walk | seqsurface:16 |
+| `is_sorted_by` | 1 532 995 | 100 | 15 329 | 72.3x walk | seqsurface:17 |
 | `is_sorted_descending` | **UNMEASURED** | | | | |
-| `join` | 937 582 | 100 | 9 375 | — | seqsurface:3 |
+| `join` | 937 582 | 100 | 9 375 | 44.2x walk | seqsurface:3 |
 | `last` | **UNMEASURED** | | | | |
 | `last_index_of` | **UNMEASURED** | | | | |
 | `lower_bound` | **UNMEASURED** | | | | |
 | `map` | — | | | | called in bytesurface, capthresh, codec-decode, codec-encode-walker, codec-vs-handwritten, collfold, concurrent_map_compare, contloop, contsurface, ds_matrix, fuseall, fusegaps, http-work-route, iter_perf_compare, iterremit, list_ops_compare, listwalk, polyglot_seq_crossing, seq_fold_compare, seq_fusion, no number |
 | `max` | **UNMEASURED** | | | | |
-| `max_by` | 229 406 | 100 | 2 294 | — | seqsurface:15 |
+| `max_by` | 229 406 | 100 | 2 294 | 10.8x walk | seqsurface:15 |
 | `max_float` | **UNMEASURED** | | | | |
 | `median` | **UNMEASURED** | | | | |
 | `min` | **UNMEASURED** | | | | |
-| `min_by` | 226 149 | 100 | 2 261 | — | seqsurface:14 |
+| `min_by` | 226 149 | 100 | 2 261 | 10.7x walk | seqsurface:14 |
 | `min_float` | **UNMEASURED** | | | | |
 | `none` | **UNMEASURED** | | | | |
 | `nth` | **UNMEASURED** | | | | |
@@ -100,16 +100,16 @@
 | `size` | — | | | | called in allocsurface, asyncsurface, buffersurface, bytesurface, datetimesurface, ds_matrix, dsmore, fusegaps, iter_perf_compare, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, mutvsimmut, polyglot_array_read, qsort_pure, range_alloc_probe, seq_fold_compare, seq_fusion, seqsurface, surface, no number |
 | `slice` | — | | | | called in qsort_mut, qsort_native, qsort_pure, no number |
 | `sliding` | **UNMEASURED** | | | | |
-| `sort` | 1 272 217 | 1000 | 1 272 | — | seqsurface:20 |
-| `sort_by` | 1 274 164 | 100 | 12 741 | — | seqsurface:8 |
-| `sort_by_key` | 1 987 264 | 100 | 19 872 | — | seqsurface:13 |
+| `sort` | 1 272 217 | 1000 | 1 272 | 6.0x walk | seqsurface:20 |
+| `sort_by` | 1 274 164 | 100 | 12 741 | 60.1x walk | seqsurface:8 |
+| `sort_by_key` | 1 987 264 | 100 | 19 872 | 93.7x walk | seqsurface:13 |
 | `span` | **UNMEASURED** | | | | |
 | `split` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
 | `starts_with` | **UNMEASURED** | | | | |
 | `stddev` | **UNMEASURED** | | | | |
 | `subsequences` | **UNMEASURED** | | | | |
-| `sum` | 49 580 | 100 | 495 | — | seqsurface:11 |
+| `sum` | 49 580 | 100 | 495 | 2.3x walk | seqsurface:11 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `swap` | **UNMEASURED** | | | | |
 | `tail` | **UNMEASURED** | | | | |
@@ -121,13 +121,13 @@
 | `to_set` | — | | | | called in seqsurface, no number |
 | `to_sorted_map` | **UNMEASURED** | | | | |
 | `to_sorted_set` | **UNMEASURED** | | | | |
-| `unique` | 921 495 | 100 | 9 214 | — | seqsurface:1 |
+| `unique` | 921 495 | 100 | 9 214 | 43.5x walk | seqsurface:1 |
 | `unzip` | **UNMEASURED** | | | | |
 | `update` | **UNMEASURED** | | | | |
 | `upper_bound` | **UNMEASURED** | | | | |
 | `variance` | **UNMEASURED** | | | | |
-| `windows` | 364 353 | 100 | 3 643 | — | seqsurface:5 |
-| `zip` | 1 619 792 | 100 | 16 197 | — | seqsurface:9 |
+| `windows` | 364 353 | 100 | 3 643 | 17.2x walk | seqsurface:5 |
+| `zip` | 1 619 792 | 100 | 16 197 | 76.4x walk | seqsurface:9 |
 | `zip3` | **UNMEASURED** | | | | |
 | `zip4` | **UNMEASURED** | | | | |
 | `zip_with` | **UNMEASURED** | | | | |

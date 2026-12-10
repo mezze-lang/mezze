@@ -4,7 +4,7 @@
 
 # str
 
-`std::str` · 32 operations · 10 with a bench row · 5 with a number · floor `str::size` = 1 126 ps
+`std::str` · 32 operations · 10 with a bench row · 5 with a number · point floor `str::size` = 1 126 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|

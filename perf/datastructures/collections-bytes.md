@@ -4,34 +4,34 @@
 
 # bytes
 
-`std::collections::bytes` · 25 operations · 16 with a bench row · 13 with a number · floor `bytes::size` = 1 018 ps
+`std::collections::bytes` · 25 operations · 16 with a bench row · 13 with a number · point floor `bytes::size` = 416 ps · walk floor `bytes::concat` = 40 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `concat` | 83 335 | 2048 | 40 | 0.0x | bytesurface:7 |
+| `concat` | 83 335 | 2048 | 40 | 1.0x walk | bytesurface:7 |
 | `concat_all` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `drop` | — | | | | called in fuseall, no number |
 | `empty` | **UNMEASURED** | | | | |
 | `ends_with` | **UNMEASURED** | | | | |
-| `fold` | 155 503 | 1024 | 151 | 0.1x | bytesurface:8 |
+| `fold` | 155 503 | 1024 | 151 | 3.8x walk | bytesurface:8 |
 | `from_base64` | **UNMEASURED** | | | | |
 | `from_hex` | **UNMEASURED** | | | | |
 | `from_seq` | — | | | | called in allocsurface, buffersurface, bytesurface, fuseall, mutabi, no number |
 | `from_str` | — | | | | called in http-work-route, no number |
-| `get` | 9 638 |  |  | 9.5x | bytesurface:3 |
-| `index_of` | 217 562 | 1024 | 212 | 0.2x | bytesurface:5 |
-| `is_empty` | 350 |  |  | 0.3x | bytesurface:2 |
-| `map` | 1 495 501 | 1024 | 1 460 | 1.4x | bytesurface:9 |
+| `get` | 9 638 |  |  | 23.2x | bytesurface:3 |
+| `index_of` | 217 562 | 1024 | 212 | 5.3x walk | bytesurface:5 |
+| `is_empty` | 311 |  |  | 0.7x | bytesurface:2 |
+| `map` | 1 495 501 | 1024 | 1 460 | 36.5x walk | bytesurface:9 |
 | `repeat` | **UNMEASURED** | | | | |
-| `reverse` | 313 201 | 1024 | 305 | 0.3x | bytesurface:13 |
-| `size` | 1 018 |  |  | 1.0x | bytesurface:1 |
-| `slice` | 28 877 | 512 | 56 | 0.1x | bytesurface:6 |
-| `starts_with` | 6 142 | 1024 | 5 | 0.0x | bytesurface:4 |
+| `reverse` | 313 201 | 1024 | 305 | 7.6x walk | bytesurface:13 |
+| `size` | 416 |  |  | 1.0x | bytesurface:1 |
+| `slice` | 28 877 | 512 | 56 | 1.4x walk | bytesurface:6 |
+| `starts_with` | 6 142 | 4 | 1 535 | 38.4x walk | bytesurface:4 |
 | `take` | **UNMEASURED** | | | | |
-| `to_base64` | 230 390 | 1024 | 224 | 0.2x | bytesurface:11 |
-| `to_hex` | 941 533 | 1024 | 919 | 0.9x | bytesurface:10 |
-| `to_seq` | 389 643 | 1024 | 380 | 0.4x | bytesurface:12 |
+| `to_base64` | 230 390 | 1024 | 224 | 5.6x walk | bytesurface:11 |
+| `to_hex` | 941 533 | 1024 | 919 | 23.0x walk | bytesurface:10 |
+| `to_seq` | 389 643 | 1024 | 380 | 9.5x walk | bytesurface:12 |
 | `to_str` | **UNMEASURED** | | | | |
 
 ## Unmeasured (9 of 25)

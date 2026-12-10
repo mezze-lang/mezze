@@ -4,7 +4,7 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 7 with a bench row · 3 with a number
+`std::collections::sorted_set` · 46 operations · 7 with a bench row · 3 with a number · walk floor `sorted_set::fold` = 471 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 | `filter` | **UNMEASURED** | | | | |
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
-| `fold` | 94 200 000 | 200000 | 471 | — | collfold:6 |
+| `fold` | 94 200 000 | 200000 | 471 | 1.0x walk | collfold:6 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |

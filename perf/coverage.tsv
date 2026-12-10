@@ -582,3 +582,107 @@ set	to_seq	4445091	1e6	1000	mapsurface:32	2026-12-10
 # map::get costs 10017 ps on a hit and 5976 on a miss, i.e. a miss is CHEAPER
 # because it stops at the empty bucket. 0d should make perf-status.py print
 # rows that bind to nothing rather than dropping them.
+#
+# ─── THE OWED RE-RUNS, 2026-12-10, EVERY ROW'S n SIZED BY ITS OWN COST ───────
+# Each row's n was picked so one pass takes roughly the same wall time (~0.2 s
+# for point rows, ~3 s for whole-collection ones) instead of one n per case.
+# NOT ONE ROW IN THIS BATCH CARRIES A WARMUP FLAG, where the single-n harvest
+# flagged twelve and lost fifteen, and the controls sat at 205-215 ps throughout.
+# That is the whole argument for per-row sizing, measured.
+#
+# ── THE TWO PAGE FLOORS: NO REGRESSION, AND NEITHER EARLIER NUMBER WAS RIGHT.
+# At n=5e8, two passes, the four rows come out as two values reproduced to 1%:
+#   bytes::size      417 / 416        map::size       416 / 415
+#   bytes::is_empty  314 / 311        map::is_empty   311 / 310
+# So `size` is ~416 ps and `is_empty` ~311 on BOTH modules — an O(1) field read
+# priced identically in two independent containers, which is the agreement that
+# makes these trustworthy. The 1.6x "movement" I recorded hours ago was my own
+# under-warmed n=1e6 against November's under-warmed n=1e6/4e6; the earlier
+# 657/1018 and 427/680 were all short of steady state. These supersede them, and
+# the page floors move with them.
+bytes	size	416	5e8	1	bytesurface:1	2026-12-10
+bytes	is_empty	311	5e8	1	bytesurface:2	2026-12-10
+map	size	415	5e8	1	mapsurface:5	2026-12-10
+map	is_empty	310	5e8	1	mapsurface:14	2026-12-10
+#
+# ── bytes::starts_with's `per` WAS WRONG BY 256x, mine and November's alike.
+# The kernel is labelled "starts_with a 4-byte prefix — a SHORT scan", so the op
+# touches FOUR bytes and the row said 1024. At 5 ps/elem that bogus figure had
+# captured the whole bytes page's per-element floor, making every walk on the
+# page look 8x to 292x worse than it is. Same number, corrected divisor.
+bytes	starts_with	6142	1e6	4	bytesurface:4	2026-12-10
+#
+# ── The seven mapsurface whole-collection rows that never finished inside the
+#    150 s timeout at n=1e6, now sized per row. These are their FIRST numbers
+#    from this batch, and six of the seven confirm November to within 7%.
+map	to_seq	15565022	1.8e5	1000	mapsurface:20	2026-12-10
+map	filter	22408047	1.4e5	1000	mapsurface:22	2026-12-10
+set	filter	15915961	2e5	1000	mapsurface:26	2026-12-10
+set	map	25756590	1.2e5	1000	mapsurface:27	2026-12-10
+set	intersection	11654503	2.7e5	1000	mapsurface:29	2026-12-10
+set	difference	11694266	2.7e5	1000	mapsurface:30	2026-12-10
+set	from_seq	14597875	2.1e5	1000	mapsurface:33	2026-12-10
+#
+# AND A CORRECTION TO WHAT I SAID ABOUT THOSE ROWS THIS MORNING. The note above
+# this batch claims the nine whole-collection rows recorded at n=1e6 "SUPERSEDE
+# the 2026-11-12/13 numbers rather than merely confirming them". That is true of
+# three of them and not of the other six: map_values (59.4M/32.2M at 2e3 -> 9.8M
+# at 1e6), count (18.3M -> 10.6M) and merge (80.6M/39.8M -> 11.1M) really were
+# measuring their own warmup, while keys (+6%), values (+3%), contains_value
+# (-3%), set::union, set::symmetric_difference and set::to_seq (+4%) all agree
+# with the small-n numbers. The seven rows here agree too. So the rule is not
+# "small n inflates every walk" — it is that a row inflates when its own pass is
+# too short, which is exactly the per-row quantity the harness does not know.
+#
+# ── buffersurface, all eight rows, which the single-n harvest threw away.
+#    `write`/`write_str`/`to_bytes` move 1024 bytes a call; sel 3 CLEARS and
+#    then writes one byte, so its row carries a clear (November's does too).
+buffer	size	7035	2.3e7	1	buffersurface:1	2026-12-10
+buffer	is_empty	6267	2.4e7	1	buffersurface:2	2026-12-10
+buffer	write_byte	28612	6.7e6	1	buffersurface:3	2026-12-10
+buffer	write	37296	5.2e6	1024	buffersurface:4	2026-12-10
+buffer	write_str	72040	2.4e6	1024	buffersurface:5	2026-12-10
+buffer	clear	16175	1.1e7	1	buffersurface:6	2026-12-10
+buffer	to_bytes	51097	2.6e6	1024	buffersurface:7	2026-12-10
+#
+# BUFFER'S O(1) ACCESSORS COST 17x AND 20x THE SAME READS ON bytes AND map, and
+# the cause is already named in the tree. buffer::size is 7035 ps against
+# bytes::size's 416 and map::size's 415; buffer::is_empty 6267 against 311 and
+# 310. All five return a field. The difference is that __native_map_size and
+# __native_bytes_size are in BytecodeCompiler's INLINE_SIZE_NATIVES set and
+# reach an inline bytecode operation, while __native_buffer_size is an
+# @TruffleBoundary static in IONatives taking a MezzeRecord — so every call
+# builds an argument record and crosses a boundary, which
+# project_native_boundary_is_the_per_op_floor prices at 4196 ps on its own.
+# THE FIX IS PRECEDENTED, not speculative: that same set already absorbed
+# sorted_map, sorted_set and deque off a measured 20.8x, and seq, list and bytes
+# off 8522 -> 4107 ps, and the class comment calls the shape of the old code a
+# HOLE that a type-keyed set cannot have. buffer is the hole that is left.
+#
+# AND THE EIGHTH ROW PRICES A BOUNDARY PER BYTE. Sel 8 builds a whole 1024-byte
+# buffer one write_byte at a time: 12265239 ps, i.e. 11978 ps PER BYTE. Against
+# sel 4, which writes the same 1024 bytes in ONE call for 37296 ps total (36
+# ps/byte), that is 330x for the same bytes landing in the same buffer. The
+# numbers are additive, which is what says the reading is right: clear (16175)
+# + one write_byte (~11978) = 28153 against sel 3's measured 28612, 1.6% out.
+# So a write_byte call costs ~12 ns of boundary and argument record, 29x the
+# ~416 ps an inline op costs, and it is the same defect as buffer::size with a
+# thousand times the leverage. No row is recorded from sel 8: it is a composite,
+# not an op.
+#
+# ── THE RECORD FIELD-COUNT CLIFF DOES NOT EXIST; 7321 WAS NOISE. The harvest
+# read record allocation at 1->3994, 2->4356, 3->7321, 4->4284 ps, and a
+# three-field record costing 1.7x a four-field one is not a thing a layout does.
+# Re-run at n=4e5, two passes: 3940/3743, 4063/4516, 4155/4501, 4669/4629. The
+# curve is monotonic and nearly flat — allocation is ~3.9 ns and each extra
+# field adds ~230 ps — so there is no cliff, and nothing was recorded from the
+# bad sample. (Pass 2's three-field control drifted to 405 ps from 238, so its
+# RATIO is junk by rule 4 while its absolute ps still agrees with pass 1.)
+#
+# What that leaves is the shape worth chasing: a record built in a callee and
+# consumed immediately costs 159 ps net (variantcost 2 against its control),
+# and the same record carried in a loop parameter costs ~3.7 ns (surface 15).
+# Non-escaping is free and PEA is doing it; LOOP-CARRIED materialises. Both
+# numbers are measured, in two different cases, and the variant pays exactly
+# what the record pays either way — which is the real conclusion of cancelling
+# the variant work, now with the escaping half priced too.

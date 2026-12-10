@@ -4,7 +4,7 @@
 
 # iter
 
-`std::abilities::iter` · 0 operations · 0 with a bench row · 0 with a number · floor `iter::fold` = 65 ps
+`std::abilities::iter` · 0 operations · 0 with a bench row · 0 with a number · point floor `iter::fold` = 65 ps
 
 No `pub let` operations: this module declares abilities or
 types, so its costs live in the impls that satisfy them.

@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · floor `nonemptylist::size` = 11 827 ps
+`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · point floor `nonemptylist::size` = 11 827 ps · walk floor `nonemptylist::size` = 118 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `cons` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 0.1x | fuseall:3 |
+| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 10.3x walk | fuseall:3 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `from_head_tail` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -29,9 +29,9 @@
 | `reduce` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | 11 827 | 100 | 118 | 0.0x | nelsort |
-| `sort` | 875 225 | 400 | 2 188 | 0.2x | nelsort |
-| `sort_by` | 4 254 247 | 400 | 10 635 | 0.9x | nelsort |
+| `size` | 11 827 | 100 | 118 | 1.0x walk | nelsort |
+| `sort` | 875 225 | 400 | 2 188 | 18.5x walk | nelsort |
+| `sort_by` | 4 254 247 | 400 | 10 635 | 90.1x walk | nelsort |
 | `sum` | **UNMEASURED** | | | | |
 | `tail` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |

@@ -4,7 +4,7 @@
 
 # iter
 
-`std::collections::iter` · 31 operations · 16 with a bench row · 14 with a number · floor `iter::fold` = 65 ps
+`std::collections::iter` · 31 operations · 16 with a bench row · 14 with a number · point floor `iter::fold` = 65 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|

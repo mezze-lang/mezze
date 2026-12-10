@@ -4,7 +4,7 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 12 with a bench row · 5 with a number · floor `sorted_map::size` = 419 ps
+`std::collections::sorted_map` · 38 operations · 12 with a bench row · 5 with a number · point floor `sorted_map::size` = 419 ps · walk floor `sorted_map::insert` = 282 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -18,13 +18,13 @@
 | `filter_keys` | **UNMEASURED** | | | | |
 | `filter_values` | **UNMEASURED** | | | | |
 | `floor_key` | — | | | | called in dsmore, no number |
-| `fold` | 91 400 000 | 200000 | 457 | 1.1x | collfold:8 |
+| `fold` | 91 400 000 | 200000 | 457 | 1.6x walk | collfold:8 |
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_list` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |
 | `head_map` | — | | | | called in dsmore, no number |
-| `insert` | 282 443 | 1000 | 282 | 0.7x | dsmore:3 |
+| `insert` | 282 443 | 1000 | 282 | 1.0x walk | dsmore:3 |
 | `invert` | **UNMEASURED** | | | | |
 | `is_empty` | **UNMEASURED** | | | | |
 | `keys` | **UNMEASURED** | | | | |

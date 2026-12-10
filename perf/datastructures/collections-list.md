@@ -4,13 +4,13 @@
 
 # list
 
-`std::collections::list` · 104 operations · 16 with a bench row · 15 with a number
+`std::collections::list` · 104 operations · 16 with a bench row · 15 with a number · walk floor `list::repeat` = 12 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | — | | | | called in list_fusion, list_perf, no number |
 | `any` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, no number |
-| `append` | 13 154 | 400 | 32 | — | listsurface |
+| `append` | 13 154 | 400 | 32 | 2.7x walk | listsurface |
 | `average` | **UNMEASURED** | | | | |
 | `binary_search` | **UNMEASURED** | | | | |
 | `binary_search_by` | **UNMEASURED** | | | | |
@@ -28,7 +28,7 @@
 | `drop` | **UNMEASURED** | | | | |
 | `drop_while` | **UNMEASURED** | | | | |
 | `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, no number |
-| `enumerate` | 19 386 | 400 | 48 | — | listsurface |
+| `enumerate` | 19 386 | 400 | 48 | 4.0x walk | listsurface |
 | `equal_range` | **UNMEASURED** | | | | |
 | `equals` | **UNMEASURED** | | | | |
 | `fill` | **UNMEASURED** | | | | |
@@ -36,9 +36,9 @@
 | `filter` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, no number |
 | `find` | — | | | | called in list_fusion, list_perf, no number |
 | `find_index` | **UNMEASURED** | | | | |
-| `flat_map` | 36 484 | 400 | 91 | — | listsurface |
+| `flat_map` | 36 484 | 400 | 91 | 7.6x walk | listsurface |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold_left` | 240 400 000 | 200000 | 1 202 | — | collfold:3 |
+| `fold_left` | 240 400 000 | 200000 | 1 202 | 100.2x walk | collfold:3 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
@@ -53,11 +53,11 @@
 | `group_consecutive_by` | **UNMEASURED** | | | | |
 | `head` | **UNMEASURED** | | | | |
 | `index_of` | **UNMEASURED** | | | | |
-| `init` | 6 491 | 400 | 16 | — | listsurface |
-| `intersperse` | 8 795 | 400 | 21 | — | listsurface |
+| `init` | 6 491 | 400 | 16 | 1.3x walk | listsurface |
+| `intersperse` | 8 795 | 400 | 21 | 1.8x walk | listsurface |
 | `is_empty` | **UNMEASURED** | | | | |
 | `is_sorted` | **UNMEASURED** | | | | |
-| `is_sorted_by` | 263 636 | 400 | 659 | — | listsurface |
+| `is_sorted_by` | 263 636 | 400 | 659 | 54.9x walk | listsurface |
 | `is_sorted_descending` | **UNMEASURED** | | | | |
 | `last` | **UNMEASURED** | | | | |
 | `last_index_of` | **UNMEASURED** | | | | |
@@ -78,8 +78,8 @@
 | `push` | **UNMEASURED** | | | | |
 | `range` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
-| `repeat` | 5 006 | 400 | 12 | — | listsurface |
-| `reverse` | 6 417 | 400 | 16 | — | listsurface |
+| `repeat` | 5 006 | 400 | 12 | 1.0x walk | listsurface |
+| `reverse` | 6 417 | 400 | 16 | 1.3x walk | listsurface |
 | `rotate_left` | **UNMEASURED** | | | | |
 | `rotate_right` | **UNMEASURED** | | | | |
 | `scan` | **UNMEASURED** | | | | |
@@ -87,8 +87,8 @@
 | `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, mapsurface, seq_reconstruct, no number |
 | `slice` | **UNMEASURED** | | | | |
 | `sliding` | **UNMEASURED** | | | | |
-| `sort` | 730 000 | 100 | 7 300 | — | lsprobe |
-| `sort_by` | 1 530 512 | 100 | 15 305 | — | lsprobe |
+| `sort` | 730 000 | 100 | 7 300 | 608.3x walk | lsprobe |
+| `sort_by` | 1 530 512 | 100 | 15 305 | 1275.4x walk | lsprobe |
 | `sort_by_key` | **UNMEASURED** | | | | |
 | `span` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
@@ -106,11 +106,11 @@
 | `to_sorted_set` | **UNMEASURED** | | | | |
 | `uncons` | — | | | | called in list_fold_compare, no number |
 | `unique` | **UNMEASURED** | | | | |
-| `unzip` | 14 994 | 400 | 37 | — | listsurface |
+| `unzip` | 14 994 | 400 | 37 | 3.1x walk | listsurface |
 | `upper_bound` | **UNMEASURED** | | | | |
 | `variance` | **UNMEASURED** | | | | |
 | `windows` | **UNMEASURED** | | | | |
-| `zip` | 21 164 | 400 | 52 | — | listsurface |
+| `zip` | 21 164 | 400 | 52 | 4.3x walk | listsurface |
 | `zip_with_index` | **UNMEASURED** | | | | |
 
 ## Unmeasured (88 of 104)

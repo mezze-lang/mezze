@@ -4,41 +4,41 @@
 
 # map
 
-`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · floor `map::size` = 680 ps
+`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · point floor `map::size` = 415 ps · walk floor `map::fold` = 3 034 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | **UNMEASURED** | | | | |
 | `any` | **UNMEASURED** | | | | |
-| `contains_key` | 10 130 |  |  | 14.9x | mapsurface:12 |
-| `contains_value` | 5 681 488 | 1000 | 5 681 | 8.4x | mapsurface:25 |
-| `count` | 10 615 236 | 1000 | 10 615 | 15.6x | mapsurface:23 |
+| `contains_key` | 10 130 |  |  | 24.4x | mapsurface:12 |
+| `contains_value` | 5 681 488 | 1000 | 5 681 | 1.9x walk | mapsurface:25 |
+| `count` | 10 615 236 | 1000 | 10 615 | 3.5x walk | mapsurface:23 |
 | `diff_maps` | **UNMEASURED** | | | | |
 | `empty` | — | | | | called in allocsurface, http-work-route, mapsurface, mutvsimmut, no number |
 | `equals` | **UNMEASURED** | | | | |
-| `filter` | 21 875 381 | 1000 | 21 875 | 32.2x | mapsurface:22 |
+| `filter` | 22 408 047 | 1000 | 22 408 | 7.4x walk | mapsurface:22 |
 | `filter_keys` | **UNMEASURED** | | | | |
 | `filter_values` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 606 800 000 | 200000 | 3 034 | 4.5x | collfold:7 |
+| `fold` | 606 800 000 | 200000 | 3 034 | 1.0x walk | collfold:7 |
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_keys` | **UNMEASURED** | | | | |
 | `from_list` | — | | | | called in fuseall, no number |
-| `get` | 11 653 |  |  | 17.1x | mapsurface:11 |
-| `get_or` | 7 544 |  |  | 11.1x | mapsurface:16 |
+| `get` | 11 653 |  |  | 28.1x | mapsurface:11 |
+| `get_or` | 7 544 |  |  | 18.2x | mapsurface:16 |
 | `group_by_value` | **UNMEASURED** | | | | |
-| `insert` | 47 363 |  |  | 69.7x | mapsurface:13 |
+| `insert` | 47 363 |  |  | 114.1x | mapsurface:13 |
 | `intersect_maps` | **UNMEASURED** | | | | |
 | `invert` | **UNMEASURED** | | | | |
-| `is_empty` | 689 |  |  | 1.0x | mapsurface:14 |
-| `keys` | 7 239 998 | 1000 | 7 239 | 10.6x | mapsurface:18 |
+| `is_empty` | 310 |  |  | 0.7x | mapsurface:14 |
+| `keys` | 7 239 998 | 1000 | 7 239 | 2.4x walk | mapsurface:18 |
 | `keys_seq` | **UNMEASURED** | | | | |
 | `map_keys` | **UNMEASURED** | | | | |
-| `map_values` | 9 824 931 | 1000 | 9 824 | 14.4x | mapsurface:21 |
+| `map_values` | 9 824 931 | 1000 | 9 824 | 3.2x walk | mapsurface:21 |
 | `max_key` | **UNMEASURED** | | | | |
 | `max_value` | **UNMEASURED** | | | | |
-| `merge` | 11 121 464 | 1000 | 11 121 | 16.4x | mapsurface:24 |
+| `merge` | 11 121 464 | 1000 | 11 121 | 3.7x walk | mapsurface:24 |
 | `merge_with` | **UNMEASURED** | | | | |
 | `min_key` | **UNMEASURED** | | | | |
 | `min_value` | **UNMEASURED** | | | | |
@@ -47,21 +47,31 @@
 | `partition` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
 | `reject_keys` | **UNMEASURED** | | | | |
-| `remove` | 63 996 |  |  | 94.1x | mapsurface:15 |
+| `remove` | 63 996 |  |  | 154.2x | mapsurface:15 |
 | `remove_all` | **UNMEASURED** | | | | |
 | `select_keys` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | 680 |  |  | 1.0x | mapsurface:5 |
+| `size` | 415 |  |  | 1.0x | mapsurface:5 |
 | `sum_values` | **UNMEASURED** | | | | |
 | `symmetric_diff_maps` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 17 786 669 | 1000 | 17 786 | 26.2x | mapsurface:20 |
+| `to_seq` | 15 565 022 | 1000 | 15 565 | 5.1x walk | mapsurface:20 |
 | `to_sorted_map` | **UNMEASURED** | | | | |
-| `update` | 59 481 |  |  | 87.5x | mapsurface:17 |
-| `values` | 6 163 506 | 1000 | 6 163 | 9.1x | mapsurface:19 |
+| `update` | 59 481 |  |  | 143.3x | mapsurface:17 |
+| `values` | 6 163 506 | 1000 | 6 163 | 2.0x walk | mapsurface:19 |
 | `values_seq` | **UNMEASURED** | | | | |
 | `zip_maps` | **UNMEASURED** | | | | |
 
 ## Unmeasured (33 of 53)
 
 `all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `keys_seq`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `values_seq`, `zip_maps`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `map::get_miss` | 5 976 | mapsurface:2 |

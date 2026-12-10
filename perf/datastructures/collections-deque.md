@@ -4,7 +4,7 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 11 with a bench row · 9 with a number · floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 11 with a bench row · 9 with a number · point floor `deque::size` = 430 ps · walk floor `deque::fold` = 598 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -26,7 +26,7 @@
 | `find_index` | **UNMEASURED** | | | | |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 119 600 000 | 200000 | 598 | 1.4x | collfold:4 |
+| `fold` | 119 600 000 | 200000 | 598 | 1.0x walk | collfold:4 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -59,7 +59,7 @@
 | `push_front` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
-| `rotate_left` | 51 884 | 8 | 6 485 | 15.1x | dequeabi:5 |
+| `rotate_left` | 51 884 | 8 | 6 485 | 10.8x walk | dequeabi:5 |
 | `rotate_right` | **UNMEASURED** | | | | |
 | `scan` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
@@ -68,7 +68,7 @@
 | `sort` | **UNMEASURED** | | | | |
 | `span` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
-| `sum` | 1 425 000 000 | 1000000 | 1 425 | 3.3x | fuseall:10 |
+| `sum` | 1 425 000 000 | 1000000 | 1 425 | 2.4x walk | fuseall:10 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `take` | **UNMEASURED** | | | | |
 | `take_while` | **UNMEASURED** | | | | |
