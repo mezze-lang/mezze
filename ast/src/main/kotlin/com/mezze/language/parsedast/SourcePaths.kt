@@ -16,7 +16,9 @@ import java.nio.file.Paths
  *  - a project file: its path from the project root, `src/util/parse.mz`;
  *  - a dependency's file: `<package>@<version>/` and its path in the package,
  *    `json@0.5.1/src/parse.mz` — never the `.deps` directory it is unpacked in;
- *  - anything else (no project around it, the standard library's own files): as given.
+ *  - a standard library file: `std/` and its path in the library, `std/collections/list.mz` —
+ *    never the directory it was unpacked into ([stdlibDir]);
+ *  - anything else (no project around it): as given.
  *
  * Whoever needs the FILE (a snippet, a debugger's source, a watch) resolves the
  * name against the project root at run time ([resolve]).
@@ -33,10 +35,18 @@ object SourcePaths {
         roots.add(root.toAbsolutePath().normalize())
     }
 
+    /**
+     * Where the standard library's sources are unpacked for this process, a file per module at its
+     * resource path (`<this>/std/int.mz`). Asked each time, never kept: a native image would keep
+     * the temporary directory of the machine that built it.
+     */
+    fun stdlibDir(): Path = Paths.get(System.getProperty("java.io.tmpdir"), "mezze-stdlib-cache", "stdlib").toAbsolutePath().normalize()
+
     /** The name of [file] in the project rooted at [root] (see the class comment); null [root]: outside any project. */
     fun name(file: Path, root: Path?): String {
         val abs = file.toAbsolutePath().normalize()
         dependencyName(abs)?.let { return it }
+        stdlibName(abs)?.let { return it }
         val r = root?.toAbsolutePath()?.normalize() ?: return abs.toString()
         return if (abs.startsWith(r) && abs != r) r.relativize(abs).joinToString("/") else abs.toString()
     }
@@ -58,6 +68,16 @@ object SourcePaths {
         return dir.substring(0, dash) + "@" + dir.substring(dash + 1) + "/" + parts.drop(at + 3).joinToString("/")
     }
 
+    /** `std/rest` for a file under [stdlibDir]; null otherwise. */
+    private fun stdlibName(abs: Path): String? {
+        val dir = stdlibDir()
+        if (!abs.startsWith(dir) || abs == dir) return null
+        val rel = dir.relativize(abs).joinToString("/")
+        return if (rel.startsWith(STD)) rel else null
+    }
+
+    private const val STD = "std/"
+
     private val DEP_NAME = Regex("""^([^/@]+)@([^/]+)/(.+)$""")
 
     /**
@@ -69,6 +89,7 @@ object SourcePaths {
     fun resolve(name: String, root: Path?): Path {
         val p = try { Paths.get(name) } catch (_: Exception) { return Paths.get(name.replace('\u0000', '_')) }
         if (p.isAbsolute) return p
+        if (name.startsWith(STD)) stdlibDir().resolve(p).normalize().takeIf { Files.isRegularFile(it) }?.let { return it }
         if (root != null) return under(name, p, root.toAbsolutePath().normalize())
         for (r in roots) under(name, p, r).takeIf { Files.isRegularFile(it) }?.let { return it }
         return p.toAbsolutePath()

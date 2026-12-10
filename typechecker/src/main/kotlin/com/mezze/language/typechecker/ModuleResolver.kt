@@ -2484,9 +2484,10 @@ class ModuleResolver(
      * JVM, every host. Idempotent: skip write if file already exists with matching bytes.
      */
     private fun materializeStdlibTempFile(relativeFilePath: String, content: String): Path {
-        val normalized = relativeFilePath.replace('\\', '/')
-        val cacheDir = Paths.get(System.getProperty("java.io.tmpdir"), "mezze-stdlib-cache")
-        val target = cacheDir.resolve(normalized).normalize()
+        val normalized = relativeFilePath.replace('\\', '/').removePrefix("stdlib/")
+        // Under the directory whose files go by `std/…` ([com.mezze.language.parsedast.SourcePaths]):
+        // where the library was unpacked is no part of what a build keeps.
+        val target = com.mezze.language.parsedast.SourcePaths.stdlibDir().resolve(normalized).normalize()
         Files.createDirectories(target.parent)
         // Only write if missing or stale. Avoids racing concurrent JVMs
         // and keeps the file mtime stable across runs.

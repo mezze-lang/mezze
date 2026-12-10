@@ -133,6 +133,31 @@ class RelativeSourcePathsTest {
         for ((k, v) in rowsA) assertFalse(a.toString() in String(v, Charsets.ISO_8859_1), "store row $k names where the project is on disk")
     }
 
+    /**
+     * The standard library's functions in an app are named `std/…`, as a project's are named from
+     * the project: never the temporary directory the library was unpacked into on the machine that
+     * built the compiler (`/tmp/mezze-stdlib-cache/stdlib/std/int.mz`).
+     */
+    @Test
+    fun `a standard library function in an app is named from the library`() {
+        runtimeJar()
+        val d = tmp.resolve("std").also { Files.createDirectories(it) }
+        Files.writeString(d.resolve("Mezze.toml"), manifest("rel" to "src/app.mz"))
+        write(d, mapOf("src/app.mz" to """
+            use std::effects::log::{ Console, println }
+
+            pub let main = {} -> perform Console in println { msg = [3, 1, 2].to_dbg {} }
+        """))
+        mezBuild(d)
+        val jar = d.resolve(".build/rel.jar").toFile()
+        val files = StoreSerialization.deserializeFunctionIRList(ir(jar)).map { it.sourceFile }.toSet()
+        val std = files.filter { it.endsWith(".mz") && it != "src/app.mz" }
+        assertTrue(std.isNotEmpty(), "the app holds no standard library function: $files")
+        val wrong = std.filter { !it.startsWith("std/") }
+        assertTrue(wrong.isEmpty(), "standard library functions not named std/…: ${wrong.take(5)}")
+        assertFalse("mezze-stdlib-cache" in String(ir(jar), Charsets.ISO_8859_1), "the app's IR names where the library was unpacked")
+    }
+
     @Test
     fun `a module two apps of one project share is the same bytes in both`() {
         runtimeJar()
