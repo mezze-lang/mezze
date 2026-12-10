@@ -161,8 +161,10 @@ class NativeOpWithNode(
  * handler always yields null, by design.
  */
 object NativeHandlers {
-    private val handlers = HashMap<String, NativeHandler>()
-    private val needsNodeFlags = HashSet<String>()
+    // Concurrent: the declarations load a file at a time (NativeBootstrap) while
+    // compiles on other threads read.
+    private val handlers = java.util.concurrent.ConcurrentHashMap<String, NativeHandler>()
+    private val needsNodeFlags: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @CompilerDirectives.TruffleBoundary
     internal fun register(name: String, handler: NativeHandler, needsNode: Boolean) {
@@ -175,13 +177,14 @@ object NativeHandlers {
             )
         }
         if (needsNode) needsNodeFlags.add(name)
+        NativeBootstrap.registered(name)
     }
 
     /** Returns the registered handler, or null when not registered. */
-    fun handlerOf(name: String): NativeHandler? = handlers[name]
+    fun handlerOf(name: String): NativeHandler? { NativeBootstrap.ensureLoadedFor(name); return handlers[name] }
 
     /** True when the registered handler requires `PositionalArgs.callerNode`. */
-    fun needsNode(name: String): Boolean = name in needsNodeFlags
+    fun needsNode(name: String): Boolean { NativeBootstrap.ensureLoadedFor(name); return name in needsNodeFlags }
 
     fun size(): Int = handlers.size
 }

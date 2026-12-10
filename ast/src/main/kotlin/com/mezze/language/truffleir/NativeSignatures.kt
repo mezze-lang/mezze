@@ -57,7 +57,19 @@ data class NativeSignature(
  * racing a write).
  */
 object NativeSignatures {
-    private val signatures = HashMap<String, NativeSignature>()
+    // Concurrent: a runtime loads the declarations a file at a time while compiles read.
+    private val signatures = java.util.concurrent.ConcurrentHashMap<String, NativeSignature>()
+
+    /**
+     * Optional per-name hook: makes the declaration of [name] (and the others
+     * declared with it) available without loading them all. The interpreter sets
+     * it (NativeBootstrap); [signatureOf] uses it, the whole-table queries do not.
+     */
+    @Volatile private var nameBootstrap: java.util.function.Consumer<String>? = null
+
+    fun setNameBootstrap(hook: java.util.function.Consumer<String>) {
+        nameBootstrap = hook
+    }
 
     /**
      * Optional bootstrap hook. The interpreter sets this so the typechecker
@@ -114,7 +126,8 @@ object NativeSignatures {
 
     /** Returns the signature, or null when the op uses the legacy record path. */
     fun signatureOf(name: String): NativeSignature? {
-        ensureBootstrapped()
+        val byName = nameBootstrap
+        if (byName != null && !bootstrapped) byName.accept(name) else ensureBootstrapped()
         return signatures[name]
     }
 

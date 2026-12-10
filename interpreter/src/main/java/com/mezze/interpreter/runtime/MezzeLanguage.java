@@ -63,13 +63,12 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
     public static final String ID = "mezze";
     public static final String MIME_TYPE = "application/x-mezze";
 
-    // Populate the NativeOp DSL registry on first class load. Tests and
-    // embedded callers that bypass the CLI entrypoint still trigger this
-    // because they touch MezzeLanguage to register the Truffle language.
-    // Idempotent — NativeBootstrap guards itself with an AtomicBoolean.
-    // See docs/perf/scalar-native-abi-2026-06.md.
+    // Install the NativeOp DSL registry's loader on first class load (tests and
+    // embedded callers that bypass the CLI entrypoint touch MezzeLanguage too).
+    // The declarations themselves load a file at a time as natives are first
+    // looked up — see NativeBootstrap. See docs/perf/scalar-native-abi-2026-06.md.
     static {
-        com.mezze.interpreter.nodes.builtin.dsl.NativeBootstrap.INSTANCE.ensureLoaded();
+        com.mezze.interpreter.nodes.builtin.dsl.NativeBootstrap.INSTANCE.install();
         // Publish the compile-time evaluator. Having :interpreter on the class
         // path is what makes `comptime` evaluable — the compiler holds only the
         // `:ast` interface and never names this module. Tools that type-check
