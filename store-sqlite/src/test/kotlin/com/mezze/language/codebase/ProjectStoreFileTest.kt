@@ -246,6 +246,44 @@ class ProjectStoreFileTest {
         dir.listFiles()!!.associate { f ->
             f.name to (f.lastModified() to MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) })
         }
+
+    @Test
+    fun `a build's bulk reads see what is committed, and do not wait for a write transaction another thread holds`() {
+        fun h(n: Int) = com.mezze.language.typedast.Hash("%064x".format(n))
+        val a = byteArrayOf(1, 2, 3); val b = byteArrayOf(4, 5)
+        val da = MessageDigest.getInstance("SHA-256").digest(a); val db = MessageDigest.getInstance("SHA-256").digest(b)
+        open().use { s ->
+            s.putLoweredUnitElements(h(1), h(2), listOf(da), listOf(a))
+            val inside = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val writer = Thread {
+                s.transaction {
+                    s.putLoweredUnitElements(h(3), h(2), listOf(db), listOf(b))
+                    inside.countDown()
+                    release.await(30, TimeUnit.SECONDS)
+                }
+            }.apply { start() }
+            try {
+                assertTrue(inside.await(10, TimeUnit.SECONDS))
+                // Read on another thread while the writer holds the store: it must not wait for the commit.
+                val read = java.util.concurrent.CompletableFuture.supplyAsync {
+                    val got = ArrayList<ByteArray>()
+                    val ok = s.readIrElements(listOf(da)) { got.add(it) }
+                    val uncommitted = s.readIrElements(listOf(db)) { }
+                    Triple(ok, got, uncommitted)
+                }
+                val (ok, got, uncommitted) = read.get(5, TimeUnit.SECONDS)
+                assertTrue(ok)
+                assertArrayEquals(a, got.single())
+                // What the open transaction wrote is not there for the reader until it commits.
+                assertTrue(!uncommitted, "a read saw an element of a transaction not yet committed")
+            } finally {
+                release.countDown()
+                writer.join()
+            }
+            assertTrue(s.readIrElements(listOf(db)) { }, "a committed element is read")
+        }
+    }
 }
 
 /** Keeps a row per loop until killed: the child of the partial-write test. */

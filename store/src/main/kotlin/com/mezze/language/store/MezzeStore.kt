@@ -437,6 +437,14 @@ interface MezzeStore : AutoCloseable {
      * [digests] in order, [elements] their bytes, written if absent. Replaces what
      * the unit named before; an element nothing names any more is deleted.
      */
+    /**
+     * [putLoweredUnitElements] for each of [units] (unit, key, digests, elements), in order: what a
+     * build keeps of every unit it lowered — thousands on a first build — in one call.
+     */
+    fun putLoweredUnitElementsAll(units: List<UnitElements>) {
+        for (u in units) putLoweredUnitElements(u.unit, u.key, u.digests, u.elements)
+    }
+
     fun putLoweredUnitElements(unit: Hash, key: Hash, digests: List<ByteArray>, elements: List<ByteArray>) {
         val out = java.io.ByteArrayOutputStream(elements.sumOf { it.size })
         for (e in elements) out.write(e)
@@ -1133,3 +1141,6 @@ class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?,
 
 /** How many checked states of one module [MezzeStore.putCheckedModule] keeps: the newest. */
 const val CHECKED_STATES = 4
+
+/** One unit's functions' encodings for [MezzeStore.putLoweredUnitElementsAll]: [digests] in order, [elements] their bytes. */
+class UnitElements(val unit: Hash, val key: Hash, val digests: List<ByteArray>, val elements: List<ByteArray>)

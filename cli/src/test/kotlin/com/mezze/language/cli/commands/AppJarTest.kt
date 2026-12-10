@@ -55,7 +55,7 @@ class AppJarTest {
         val rt = runtimeJar()
         val out = File(dir, "app.jar")
         val templates = File(dir, "templates")
-        assertTrue(AppJar.write(out, rt, templates, app), "a plain runtime jar is used as a template")
+        assertTrue(AppJar.write(out, rt, templates, app), "a plain runtime jar is copied as it is")
 
         val names = contents(out).map { it.first }
         assertEquals(
@@ -69,18 +69,21 @@ class AppJarTest {
         }
         JarFile(out).use { j -> assertEquals("Main", j.manifest.mainAttributes.getValue("Main-Class")) }
 
-        // Again from the same template: the same entries and data.
+        // Again: the same entries and data, and the same bytes. No copy of the runtime is kept.
         val again = File(dir, "again.jar")
         assertTrue(AppJar.write(again, rt, templates, app))
         assertEquals(contents(out), contents(again))
-        assertEquals(1, templates.listFiles()!!.count { it.name.startsWith("runtime-") })
+        assertTrue(out.readBytes().contentEquals(again.readBytes()))
+        assertEquals(0, templates.listFiles().orEmpty().count { it.name.startsWith("runtime-") })
     }
 
     @Test
-    fun `a changed runtime jar gets a new template`() {
+    fun `a changed runtime jar is what the next jar holds, and a template an older mez kept is removed`() {
         val rt = runtimeJar()
         val templates = File(dir, "templates")
+        templates.mkdirs(); File(templates, "runtime-0123.zip").writeText("an older mez's copy")
         assertTrue(AppJar.write(File(dir, "a.jar"), rt, templates, app))
+        assertEquals(0, templates.listFiles()!!.count { it.name.startsWith("runtime-") })
         ZipOutputStream(rt.outputStream()).use { z -> z.putNextEntry(ZipEntry("com/example/C.class")); z.write("c".toByteArray()); z.closeEntry() }
         rt.setLastModified(rt.lastModified() + 5_000)
         val out = File(dir, "b.jar")
@@ -175,5 +178,59 @@ class AppJarTest {
                 assertEquals(java.time.LocalDateTime.of(2000, 1, 1, 0, 0), z.getEntry(n).timeLocal, "$n carries the build's clock")
         }
         assertTrue(a.readBytes().contentEquals(b.readBytes()), "two builds of the same entries differ")
+    }
+
+    /**
+     * [jar] with its central directory record for [name] given twice, both naming the one entry —
+     * what a jar merged from many (each with its own `META-INF/LICENSE.txt`) can hold.
+     */
+    private fun withSharedRecord(jar: File, name: String) {
+        val b = jar.readBytes()
+        val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val end = b.size - 22
+        val count = bb.getShort(end + 10).toInt() and 0xFFFF
+        val cdSize = bb.getInt(end + 12); val cdOffset = bb.getInt(end + 16)
+        var p = cdOffset; var rec: ByteArray? = null
+        repeat(count) {
+            val n = bb.getShort(p + 28).toInt() and 0xFFFF; val x = bb.getShort(p + 30).toInt() and 0xFFFF; val c = bb.getShort(p + 32).toInt() and 0xFFFF
+            if (String(b, p + 46, n) == name) rec = b.copyOfRange(p, p + 46 + n + x + c)
+            p += 46 + n + x + c
+        }
+        val dup = rec ?: error("no $name")
+        val out = java.io.ByteArrayOutputStream()
+        out.write(b, 0, cdOffset + cdSize); out.write(dup)
+        val eocd = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        eocd.putInt(0x06054b50).putShort(0).putShort(0).putShort((count + 1).toShort()).putShort((count + 1).toShort())
+            .putInt(cdSize + dup.size).putInt(cdOffset).putShort(0)
+        out.write(eocd.array())
+        jar.writeBytes(out.toByteArray())
+    }
+
+    @Test
+    fun `a runtime jar whose records share an entry is copied, the entry once`() {
+        val rt = runtimeJar()
+        withSharedRecord(rt, "META-INF/services/x")
+        val out = File(dir, "app.jar")
+        assertTrue(AppJar.write(out, rt, File(dir, "templates"), app), "copied as it is, not refused")
+        assertEquals(
+            listOf("com/example/A.class", "com/example/B.class", "META-INF/services/x") + app.map { it.first },
+            contents(out).map { it.first },
+        )
+        ZipFile(out).use { z -> assertEquals("svc", String(z.getInputStream(z.getEntry("META-INF/services/x")).readBytes())) }
+    }
+
+    @Test
+    fun `a jar written over the last one replaces it, and leaves nothing beside it`() {
+        val rt = runtimeJar()
+        val out = File(dir, "out/app.jar").apply { parentFile.mkdirs() }
+        val templates = File(dir, "templates")
+        assertTrue(AppJar.write(out, rt, templates, app))
+        File(out.parentFile, "app.jar.old-1").writeText("left by a run that was killed")
+        val other = app.map { (n, b) -> n to if (n.endsWith(".meta")) "other".toByteArray() else b }
+        assertTrue(AppJar.write(out, rt, templates, other))
+        ZipFile(out).use { z -> assertEquals("other", String(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.meta")).readBytes())) }
+        val end = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < end && out.parentFile.list()!!.size > 1) Thread.sleep(10)
+        assertEquals(listOf("app.jar"), out.parentFile.list()!!.toList(), "the jar it replaced, and one left behind, are deleted")
     }
 }

@@ -34,6 +34,39 @@ class SQLiteMezzeStore private constructor(
     /** Whether opening laid a new schema down (a new store, or one of another schema). */
     private var schemaRebuilt = false
 
+    /**
+     * The project file a second, read-only connection opens ([reading]); null for a store
+     * that is not one file of its own (in memory, a test's), whose reads share [conn].
+     */
+    private var readerFile: File? = null
+    private val readerLock = Any()
+    private var reader: Connection? = null
+    private var readerClosed = false
+
+    /**
+     * [block] on the read-only connection, under its own lock and not the store's: a build's
+     * bulk reads of what earlier runs COMMITTED — the packed closure's elements as the jar is
+     * written, the final-IR index, kept units — no longer wait behind this run's own writes,
+     * which hold the store's lock for whole transactions on other threads. WAL keeps the reader
+     * on the last commit: it never sees a write half done. Without a file, on [conn].
+     */
+    private inline fun <T> reading(block: (Connection) -> T): T {
+        val f = readerFile
+        // Never the store's lock while holding the reader's: [close] takes them the other way round.
+        if (f != null) synchronized(readerLock) {
+            if (!readerClosed) {
+                val c = reader ?: DriverManager.getConnection("jdbc:sqlite:file:${f.absolutePath}?mode=ro").also { c ->
+                    // A small page cache: what it reads (a closure's elements, an index) is read once a run,
+                    // and a large one only held those pages in memory beside the arrays they were read into.
+                    c.createStatement().use { st -> st.execute("PRAGMA busy_timeout=5000"); st.execute("PRAGMA cache_size=-2048") }
+                    reader = c
+                }
+                return block(c)
+            }
+        }
+        return synchronized(this) { block(conn) }
+    }
+
     // ====================================================================
     // L1 IN-MEMORY CACHES — sit in front of every SQLite read.
     // Populated on first access; writes go to both L1 and SQLite.
@@ -283,21 +316,24 @@ class SQLiteMezzeStore private constructor(
 
             srcFile.parentFile?.mkdirs()
             PhaseTiming.phase("app", "store-files") {
-                ensureStdlibFile(stdlibFile)
-                ensureDepsFile(depsFile)
+                // One that is there is checked as it is attached, on the store's own connection
+                // (store-attach) — not by a connection opened for each file on every run.
+                if (!stdlibFile.exists()) ensureStdlibFile(stdlibFile)
+                if (!depsFile.exists()) ensureDepsFile(depsFile)
             }
 
             val conn = PhaseTiming.phase("app", "store-connect") { DriverManager.getConnection("jdbc:sqlite:${srcFile.absolutePath}") }
             return try {
                 val store = SQLiteMezzeStore(conn, readOnly = false)
+                store.readerFile = srcFile
                 PhaseTiming.phase("app", "store-pragmas") { store.configurePragmas() }
                 PhaseTiming.phase("app", "store-schema") { store.initSchema() }
                 // Both attached files were created in advance by ensureStdlib /
                 // ensureDeps, with every table laid down; a file of another schema
                 // (stale or partially written) has them laid down again here.
                 PhaseTiming.phase("app", "store-attach") {
-                    store.attachAuxDb(DB_STDLIB, stdlibFile)
-                    store.attachAuxDb(DB_DEPS, depsFile)
+                    store.attachCurrent(DB_STDLIB, stdlibFile) { ensureStdlibFile(stdlibFile) }
+                    store.attachCurrent(DB_DEPS, depsFile) { ensureDepsFile(depsFile) }
                 }
 
                 if (parseCache) com.mezze.language.parser.ParsedModuleCacheHolder.set(
@@ -496,8 +532,20 @@ class SQLiteMezzeStore private constructor(
 
     private fun configurePragmas() {
         conn.createStatement().use { s ->
+            // (The log's checkpoint interval is set below by bytes, whatever the page size.)
+            // A new file's pages are 16 KB, not 4: a build writes tens of MB of IR elements a few KB
+            // each, and with 4 KB pages each spilled onto overflow pages — writing them, and copying
+            // them from the WAL into the file at checkpoint, took about twice as long (MEASURED,
+            // 29 MB of a bench build's elements: insert 104 -> 52 ms, checkpoint 194 -> 82 ms).
+            // Only a file with no tables yet takes it (and only before WAL is on): an existing one
+            // keeps its size. MEZZE_SQLITE_PAGE_SIZE says otherwise, for measuring.
+            val pageSize = System.getenv("MEZZE_SQLITE_PAGE_SIZE")?.toIntOrNull() ?: 16384
+            s.execute("PRAGMA page_size=$pageSize")
             s.executeUpdate("PRAGMA journal_mode=WAL")
             s.executeUpdate("PRAGMA synchronous=NORMAL")
+            // Checkpoint every 4 MB of log, as SQLite's default of 1000 pages does at 4 KB pages.
+            walPageBytes = s.executeQuery("PRAGMA page_size").use { rs -> if (rs.next()) rs.getInt(1) else 4096 }.coerceAtLeast(512)
+            s.execute("PRAGMA wal_autocheckpoint=${(4 shl 20) / walPageBytes}")
             s.executeUpdate("PRAGMA temp_store=MEMORY")
             // Page cache 64 MB and no memory map, unless MEZZE_SQLITE_CACHE_KB /
             // MEZZE_SQLITE_MMAP_BYTES say otherwise (for measuring what each costs and buys).
@@ -518,6 +566,26 @@ class SQLiteMezzeStore private constructor(
         }
     }
 
+    /**
+     * [block]'s statements as one transaction, when none is open: laying a schema down is dozens of
+     * CREATEs, and each committed on its own was a write of the log apiece (a new project's first
+     * build laid three files' schemas down).
+     */
+    private inline fun <T> ddl(block: () -> T): T {
+        if (!conn.autoCommit) return block()
+        conn.autoCommit = false
+        try {
+            val r = block()
+            conn.commit()
+            return r
+        } catch (e: Throwable) {
+            runCatching { conn.rollback() }
+            throw e
+        } finally {
+            conn.autoCommit = true
+        }
+    }
+
     private fun initSchema() {
         // The metadata table holds schema_version; we have to ensure it
         // exists before we can read the current version. (CREATE TABLE
@@ -534,18 +602,38 @@ class SQLiteMezzeStore private constructor(
         val currentVersion = readSchemaVersion()
         schemaRebuilt = currentVersion != SCHEMA_VERSION
         when {
-            currentVersion == 0 -> applyBaselineSchema()
+            currentVersion == 0 -> ddl { applyBaselineSchema() }
             currentVersion != SCHEMA_VERSION -> {
                 // Any mismatch — older OR newer — is a wipe-and-rebuild.
                 // Caches are downstream of source; the next mez dev
                 // re-typechecks. No migration ladder.
+                // (The drop outside a transaction: it turns foreign keys off, which a transaction ignores.)
                 dropAllTables()
-                applyBaselineSchema()
+                ddl { applyBaselineSchema() }
             }
             // currentVersion == SCHEMA_VERSION: schema is current.
         }
         // Only when it changed: an open of a current store writes nothing.
         if (schemaRebuilt) writeSchemaVersion(SCHEMA_VERSION)
+    }
+
+    /**
+     * Attach [file] as [alias] when it is of this schema; when it is not (another mez wrote it, or
+     * it is no store at all) detach it, let [replace] lay it down again, and attach that.
+     */
+    private fun attachCurrent(alias: String, file: File, replace: () -> Unit) {
+        val current = try {
+            val safePath = file.absolutePath.replace("'", "''")
+            conn.createStatement().use { s -> s.executeUpdate("ATTACH DATABASE '$safePath' AS $alias") }
+            if (schemaVersionOf(alias) == SCHEMA_VERSION) true
+            else { conn.createStatement().use { s -> s.executeUpdate("DETACH DATABASE $alias") }; false }
+        } catch (_: java.sql.SQLException) {
+            runCatching { conn.createStatement().use { s -> s.executeUpdate("DETACH DATABASE $alias") } }
+            false
+        }
+        if (current) return
+        replace()
+        attachAuxDb(alias, file)
     }
 
     /**
@@ -593,7 +681,9 @@ class SQLiteMezzeStore private constructor(
      * primary `main`). Mirrors [applyBaselineSchema] but writes every
      * table with the `<alias>.` prefix.
      */
-    private fun applyBaselineSchemaTo(alias: String) {
+    private fun applyBaselineSchemaTo(alias: String) = ddl { applyBaselineSchemaTo0(alias) }
+
+    private fun applyBaselineSchemaTo0(alias: String) {
         conn.createStatement().use { s ->
             s.executeUpdate("""
                 CREATE TABLE IF NOT EXISTS $alias.metadata (
@@ -2529,11 +2619,15 @@ class SQLiteMezzeStore private constructor(
      */
     @Synchronized
     fun deferCheckpoints() {
-        conn.createStatement().use { it.execute("PRAGMA wal_autocheckpoint=32768") }
+        // Every 128 MB of log, whatever the page size.
+        conn.createStatement().use { it.execute("PRAGMA wal_autocheckpoint=${(128 shl 20) / walPageBytes}") }
         checkpointsDeferred = true
     }
 
     private var checkpointsDeferred = false
+
+    /** The file's page size, as [configurePragmas] found it: checkpoint intervals are set in pages. */
+    private var walPageBytes = 4096
 
     /** Bytes of rows put since the last checkpoint this store asked for — held under its lock. */
     private var putSinceCheckpoint = 0L
@@ -2541,8 +2635,72 @@ class SQLiteMezzeStore private constructor(
     @Synchronized
     override fun writesPaused() {
         if (!checkpointsDeferred || putSinceCheckpoint < PAUSE_CHECKPOINT_BYTES) return
+        if (checkpointsInBackground) { checkpointSoon(); return }
         conn.createStatement().use { it.execute("PRAGMA wal_checkpoint(PASSIVE)") }
         putSinceCheckpoint = 0
+    }
+
+    /**
+     * Whether [writesPaused] checkpoints on its own connection and thread ([checkpointSoon]) rather
+     * than on the writer's, holding the store: for a build, whose next write (its store write after
+     * the units it kept) would otherwise wait for the copy. Set by the run that wants it.
+     */
+    @Volatile var checkpointsInBackground = false
+
+    /**
+     * Copy what is committed from the log into the file now, beside whatever runs next — for a
+     * run that has written what it will (a build's store write ends beside its jar): the close
+     * that ends the run then finds little left to copy.
+     */
+    @Synchronized
+    fun checkpointSoon() {
+        putSinceCheckpoint = 0
+        // On a connection of its own, on a thread of its own: copying the log into the file does not
+        // hold this store (and whoever writes it next) meanwhile. PASSIVE: it takes what is committed
+        // and never waits for a writer or a reader.
+        val f = readerFile
+        if (f == null) { conn.createStatement().use { it.execute("PRAGMA wal_checkpoint(PASSIVE)") }; return }
+        synchronized(readerLock) {
+            if (readerClosed) return
+            (checkpointer ?: Checkpointer(f).also { checkpointer = it }).poke()
+        }
+    }
+
+    /** The background checkpoint of [writesPaused] (a file store's), stopped before the store closes. */
+    private var checkpointer: Checkpointer? = null
+
+    private class Checkpointer(private val file: File) {
+        private val wake = java.util.concurrent.Semaphore(0)
+        @Volatile private var stopping = false
+        private val thread = Thread({ run() }, "mez-store-checkpoint").apply { isDaemon = true; start() }
+
+        fun poke() { if (wake.availablePermits() == 0) wake.release() }
+
+        private fun run() {
+            var c: Connection? = null
+            try {
+                while (true) {
+                    wake.acquire()
+                    if (stopping) break
+                    val conn = c ?: DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").also { n ->
+                        n.createStatement().use { it.execute("PRAGMA busy_timeout=5000"); it.execute("PRAGMA cache_size=-1024") }
+                        c = n
+                    }
+                    PhaseTiming.phase(null, "store-checkpoint") { conn.createStatement().use { it.execute("PRAGMA wal_checkpoint(PASSIVE)") } }
+                }
+            } catch (_: Throwable) {
+                // A checkpoint is an optimisation: the last close makes one whatever happened here.
+            } finally {
+                runCatching { c?.close() }
+            }
+        }
+
+        /** Let the checkpoint under way finish, and close its connection. */
+        fun stop() {
+            stopping = true
+            wake.release()
+            thread.join()
+        }
     }
 
     private val putCheckedStmt: PreparedStatement by lazy {
@@ -2622,7 +2780,7 @@ class SQLiteMezzeStore private constructor(
         val byHex = HashMap<String, Pair<Hash, String>>(wanted.size * 2)
         for ((u, k) in wanted) byHex[u.hex] = u to k.hex
         val out = HashMap<Hash, ByteArray>(wanted.size * 2)
-        synchronized(this) {
+        reading { conn ->
             for (chunk in byHex.keys.chunked(500)) {
                 conn.prepareStatement("SELECT unit, key, ir FROM lowered_units WHERE unit IN (${chunk.joinToString(",") { "?" }})").use { st ->
                     chunk.forEachIndexed { i, u -> st.setString(i + 1, u) }
@@ -2705,7 +2863,7 @@ class SQLiteMezzeStore private constructor(
         val digits = "0123456789abcdef"
         for (i in digits.indices) {
             val rows = ArrayList<com.mezze.language.store.FinalElement>()
-            synchronized(this) {
+            reading { conn ->
                 conn.prepareStatement(sql).use { st ->
                     st.setString(1, entry); st.setString(2, digits[i].toString()); st.setString(3, if (i == 15) "g" else digits[i + 1].toString())
                     st.executeQuery().use { rs ->
@@ -2759,7 +2917,7 @@ class SQLiteMezzeStore private constructor(
 
     override fun readFinalIndex(entry: String, each: (Hash, ByteArray) -> Unit): Boolean {
         val rows = ArrayList<Pair<Hash, ByteArray>>(10_000)
-        synchronized(this) {
+        reading { conn ->
             conn.prepareStatement("SELECT hash, row FROM final_index WHERE entry = ?").use { st ->
                 st.setString(1, entry)
                 st.executeQuery().use { rs -> while (rs.next()) rows.add(com.mezze.language.typedast.HashIntern.of(rs.getString(1)) to rs.getBytes(2)) }
@@ -2810,6 +2968,38 @@ class SQLiteMezzeStore private constructor(
         deleteUnnamedElements(before.filter { java.nio.ByteBuffer.wrap(it) !in now })
     }
 
+    /**
+     * Every unit's elements with one statement of each kind, prepared once: a first build keeps
+     * thousands of units, and preparing four statements for each was most of writing them.
+     * A unit that named no elements before (every unit of a first build) is asked nothing more.
+     */
+    @Synchronized
+    override fun putLoweredUnitElementsAll(units: List<com.mezze.language.store.UnitElements>) {
+        if (units.isEmpty()) return
+        val gone = ArrayList<ByteArray>()
+        conn.prepareStatement("SELECT digest FROM unit_elements WHERE unit = ?").use { select ->
+        conn.prepareStatement("DELETE FROM unit_elements WHERE unit = ?").use { delete ->
+        conn.prepareStatement("INSERT OR IGNORE INTO unit_elements (unit, digest) VALUES (?, ?)").use { named ->
+        conn.prepareStatement("INSERT OR IGNORE INTO ir_elements (digest, bytes) VALUES (?, ?)").use { element ->
+            for (u in units) {
+                val hex = u.unit.hex
+                select.setString(1, hex)
+                val before = select.executeQuery().use { rs -> ArrayList<ByteArray>().also { while (rs.next()) it.add(rs.getBytes(1)) } }
+                if (before.isNotEmpty()) {
+                    delete.setString(1, hex); delete.executeUpdate()
+                    val now = u.digests.mapTo(HashSet()) { java.nio.ByteBuffer.wrap(it) }
+                    for (d in before) if (java.nio.ByteBuffer.wrap(d) !in now) gone.add(d)
+                }
+                for (d in u.digests) { named.setString(1, hex); named.setBytes(2, d); named.addBatch() }
+                for (i in u.digests.indices) { element.setBytes(1, u.digests[i]); element.setBytes(2, u.elements[i]); element.addBatch(); putSinceCheckpoint += u.elements[i].size }
+            }
+            named.executeBatch()
+            element.executeBatch()
+        } } } }
+        // Once every unit names what it names now: an element one unit dropped and another took is kept.
+        deleteUnnamedElements(gone)
+    }
+
     /** Each of [digests] that neither a unit nor a packed closure names any more, deleted. */
     private fun deleteUnnamedElements(digests: Collection<ByteArray>) {
         if (digests.isEmpty()) return
@@ -2822,14 +3012,14 @@ class SQLiteMezzeStore private constructor(
     override fun readIrElements(digests: List<ByteArray>, each: (ByteArray) -> Unit): Boolean {
         // Each element's bytes as the driver gives them, handed on in order: never joined here.
         val found = HashMap<java.nio.ByteBuffer, ByteArray>(digests.size * 2)
-        synchronized(this) {
+        PhaseTiming.acc("ir-query") { reading { conn ->
             for (chunk in digests.distinctBy { java.nio.ByteBuffer.wrap(it) }.chunked(500)) {
                 conn.prepareStatement("SELECT digest, bytes FROM ir_elements WHERE digest IN (${chunk.joinToString(",") { "?" }})").use { st ->
                     chunk.forEachIndexed { i, d -> st.setBytes(i + 1, d) }
                     st.executeQuery().use { rs -> while (rs.next()) found[java.nio.ByteBuffer.wrap(rs.getBytes(1))] = rs.getBytes(2) }
                 }
             }
-        }
+        } }
         for (d in digests) if (java.nio.ByteBuffer.wrap(d) !in found) return false
         for (d in digests) each(found.getValue(java.nio.ByteBuffer.wrap(d)))
         return true
@@ -4724,6 +4914,12 @@ class SQLiteMezzeStore private constructor(
         // A file another store attaches is searched through that store, which cannot
         // write it: its index is made now.
         if (textIndexAtClose && !readOnly) runCatching { ensureTextIndex(listOf("main")) }
+        // The reader first: the last connection to close checkpoints the WAL.
+        synchronized(readerLock) {
+            readerClosed = true
+            checkpointer?.stop(); checkpointer = null
+            runCatching { reader?.close() }; reader = null
+        }
         conn.close()
     }
 

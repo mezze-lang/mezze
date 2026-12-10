@@ -17,8 +17,12 @@ internal object HashCodec {
         val s = h.hex
         val n = s.length
         if (n % 2 != 0 || n / 2 >= TEXT || !s.all { it in '0'..'9' || it in 'a'..'f' }) { d.writeByte(TEXT); d.writeUTF(s); return }
-        d.writeByte(n / 2)
-        for (i in 0 until n step 2) d.writeByte((nibble(s[i]) shl 4) or nibble(s[i + 1]))
+        // One write of the length and raw bytes: a byte at a time was a synchronized call into the
+        // stream per byte, and an index or unit header writes a hundred thousand hashes.
+        val raw = ByteArray(1 + n / 2)
+        raw[0] = (n / 2).toByte()
+        for (i in 0 until n step 2) raw[1 + i / 2] = ((nibble(s[i]) shl 4) or nibble(s[i + 1])).toByte()
+        d.write(raw)
     }
 
     fun read(d: DataInputStream, scratch: ByteArray = ByteArray(254)): Hash {

@@ -268,6 +268,8 @@ internal object LoweredUnits {
         /** Keep what this build lowered, encoded on every core and put in the background. */
         fun keep() {
             if (lowered.isEmpty()) return
+            // Rows read ahead before this write are not the store's any more.
+            early = null
             val todo = lowered.entries.toList()
             val encoded = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-encode") {
                 // Every function's encoding and digest first, on every core: a lookup's fingerprint is one of them.
@@ -287,20 +289,53 @@ internal object LoweredUnits {
                 byFile.getValue(r.file)[java.nio.ByteBuffer.wrap(r.idRaw)] = Triple(r.idRaw, r.keyRaw, header to intArrayOf(0, header.size)) }
             val rows = byFile.map { (file, m) -> bundleId(file) to writeBundle(m.values.toList()) }
             pending.add(com.mezze.language.typechecker.StorePuts.submit {
-                store.transaction {
+                com.mezze.language.typechecker.PhaseTiming.phase(null, "units-write") { store.transaction {
                     for ((id, row) in rows) store.putLoweredUnit(id, BUNDLE_KEY, row)
-                    for ((u, _) in encoded) keys.getValue(u).let {
+                    // Its functions' encodings by digest: one a packed closure names too is kept once.
+                    store.putLoweredUnitElementsAll(encoded.map { (u, _) -> keys.getValue(u).let {
                         val fns = lowered.getValue(u).fns
-                        // Its functions' encodings by digest: one a packed closure names too is kept once.
-                        store.putLoweredUnitElements(it.id, it.key, fns.map { f -> f.digest }, fns.map { f -> f.element })
-                    }
-                }
+                        com.mezze.language.store.UnitElements(it.id, it.key, fns.map { f -> f.digest }, fns.map { f -> f.element })
+                    } })
+                } }
                 store
             })
         }
     }
 
     private val pending = java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.Future<*>>()
+
+    /** Each of [files]' rows the store holds, read (one query for all) and parsed. */
+    private fun readBundles(store: MezzeStore, files: Collection<String?>): Map<String?, Map<java.nio.ByteBuffer, Entry>> {
+        if (files.isEmpty()) return emptyMap()
+        val m = HashMap<String?, Map<java.nio.ByteBuffer, Entry>>()
+        val ids = files.associateBy { bundleId(it) }
+        for ((id, b) in store.getLoweredUnits(ids.keys.associateWith { BUNDLE_KEY })) m[ids.getValue(id)] = readBundle(b).associateBy { java.nio.ByteBuffer.wrap(it.id) }
+        return m
+    }
+
+    /** What [readAhead] read: the files it was asked for, and each one's row the store held. */
+    private class Early(val store: MezzeStore, val rows: java.util.concurrent.CompletableFuture<Pair<Set<String?>, Map<String?, Map<java.nio.ByteBuffer, Entry>>>>)
+
+    @Volatile private var early: Early? = null
+
+    /**
+     * Read the rows of [files] — the project's sources, by the names their positions give them —
+     * now, beside checking, for the build's [open] to take: a build knows its files before it
+     * checks anything. A unit is still reused only on its own key; a file [open] needs that is
+     * not among these is read then. Nothing writes a row until this build keeps its units.
+     */
+    fun dropReadAhead() { early = null }
+
+    fun readAhead(store: MezzeStore, files: () -> Collection<String>) {
+        val rows = java.util.concurrent.CompletableFuture<Pair<Set<String?>, Map<String?, Map<java.nio.ByteBuffer, Entry>>>>()
+        Thread({
+            try {
+                val set: Set<String?> = files().toHashSet()
+                rows.complete(set to com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read-ahead") { readBundles(store, set) })
+            } catch (t: Throwable) { rows.completeExceptionally(t) }
+        }, "mez-units-ahead").apply { isDaemon = true }.start()
+        early = Early(store, rows)
+    }
 
     /** Wait until every unit kept so far is in the store. */
     fun flush() {
@@ -319,10 +354,13 @@ internal object LoweredUnits {
         if (store == null) return null
         val files = keys.values.mapTo(LinkedHashSet()) { it.file }
         val bundles = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read") {
+            // What [readAhead] read already (for this store), and the rows of any other file now.
+            val ahead = early?.takeIf { it.store === store }
+            early = null
+            val read = ahead?.let { a -> com.mezze.language.typechecker.PhaseTiming.phase(null, "units-read-wait") { runCatching { a.rows.join() }.getOrNull() } }
             val m = HashMap<String?, Map<java.nio.ByteBuffer, Entry>>()
-            // One query for every file's row.
-            val ids = files.associateBy { bundleId(it) }
-            for ((id, b) in store.getLoweredUnits(ids.keys.associateWith { BUNDLE_KEY })) m[ids.getValue(id)] = readBundle(b).associateBy { java.nio.ByteBuffer.wrap(it.id) }
+            if (read != null) for (f in files) read.second[f]?.let { m[f] = it }
+            m.putAll(readBundles(store, if (read == null) files else files.filter { it !in read.first }))
             m
         }
         val cached = com.mezze.language.typechecker.PhaseTiming.phase(null, "units-decode") {

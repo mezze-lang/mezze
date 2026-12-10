@@ -79,13 +79,26 @@ internal object BuildInputs {
         root: File, app: String, manifest: String, began: Long,
         sources: Collection<Pair<File, String?>>, irDigest: String,
         env: (String) -> String? = System::getenv,
-    ): String? {
-        val f = file(root, app)
-        try {
-            if (sources.any { it.second == null }) { f.delete(); return null }
+    ): String? = commit(root, app, prepare(root, manifest, began, sources, irDigest, env))
+
+    /** A record worked out ([prepare]) and not yet written ([commit]): its [text] and the digest [record] returns. */
+    class Prepared(val text: String, val digest: String)
+
+    /**
+     * [record]'s record worked out without writing it: a build does this beside packing, and
+     * writes it ([commit]) once the IR it names is in the store. Null where [record] would
+     * write nothing (a source with no hash, a failure).
+     */
+    fun prepare(
+        root: File, manifest: String, began: Long,
+        sources: Collection<Pair<File, String?>>, irDigest: String,
+        env: (String) -> String? = System::getenv,
+    ): Prepared? = try {
+        if (sources.any { it.second == null }) null else {
             val unique = sources.associate { (file, hash) -> CheckReplay.sourceKey(file) to (file to hash!!) }
+            val head = header(root, manifest, env)
             val text = buildString {
-                header(root, manifest, env).forEach { appendLine(it) }
+                head.forEach { appendLine(it) }
                 appendLine(began)
                 appendLine(irDigest)
                 for ((_, fh) in unique.toSortedMap()) {
@@ -93,8 +106,19 @@ internal object BuildInputs {
                     appendLine("$hash\t${Stat.of(file.toPath())?.encode() ?: "-"}\t${CheckReplay.name(root, file)}")
                 }
             }
-            write(f, text)
-            return inputsDigest(text.lines(), header(root, manifest, env).size)
+            Prepared(text, inputsDigest(text.lines(), head.size))
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Write [prepared] as [app]'s record, or forget the record when there is none: the digest written, or null. */
+    fun commit(root: File, app: String, prepared: Prepared?): String? {
+        val f = file(root, app)
+        try {
+            if (prepared == null) { f.delete(); return null }
+            write(f, prepared.text)
+            return prepared.digest
         } catch (_: Exception) {
             // No record means the next build compiles: the safe direction.
             f.delete()
