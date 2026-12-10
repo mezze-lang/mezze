@@ -56,7 +56,9 @@ class SQLiteMezzeStore private constructor(
         if (f != null) synchronized(readerLock) {
             if (!readerClosed) {
                 val c = reader ?: DriverManager.getConnection("jdbc:sqlite:file:${f.absolutePath}?mode=ro").also { c ->
-                    c.createStatement().use { st -> st.execute("PRAGMA busy_timeout=5000") }
+                    // A small page cache: what it reads (a closure's elements, an index) is read once a run,
+                    // and a large one only held those pages in memory beside the arrays they were read into.
+                    c.createStatement().use { st -> st.execute("PRAGMA busy_timeout=5000"); st.execute("PRAGMA cache_size=-2048") }
                     reader = c
                 }
                 return block(c)
@@ -2681,7 +2683,7 @@ class SQLiteMezzeStore private constructor(
                     wake.acquire()
                     if (stopping) break
                     val conn = c ?: DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").also { n ->
-                        n.createStatement().use { it.execute("PRAGMA busy_timeout=5000") }
+                        n.createStatement().use { it.execute("PRAGMA busy_timeout=5000"); it.execute("PRAGMA cache_size=-1024") }
                         c = n
                     }
                     PhaseTiming.phase(null, "store-checkpoint") { conn.createStatement().use { it.execute("PRAGMA wal_checkpoint(PASSIVE)") } }
