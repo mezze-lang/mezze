@@ -286,9 +286,10 @@ object WireRunner {
             val t = Thread({
                 try {
                     lastRunOutcome.set(s.runOnce(c, evict = evict))
-                } catch (_: Throwable) {
-                    // The session was killed under us (reload/quit) or the child
-                    // died — expected on this thread; the loop handles the rest.
+                } catch (e: Throwable) {
+                    // The session killed under us (a reload, a quit) is expected, and said nothing.
+                    // Anything else is why this compile's program never ran: it is said.
+                    if (!s.killed) System.err.println("${Glyphs.CROSS} the program was not run: ${e.message ?: e.javaClass.name} — save a file to try again")
                 }
             }, "mez-dev-run")
             t.isDaemon = true
@@ -807,7 +808,15 @@ object WireRunner {
         compileNow(currentDir, appFile, entryName, appName, timing, t0, diag, cancelled)
     } finally {
         // Between compiles the modules' bodies are the store's, not this process's: the next compile reads them back.
-        com.mezze.language.typechecker.module.CheckedModuleCache.releaseKept()
+        // Waiting for them to be kept rethrows a put the store refused. That loses what was kept, not the
+        // program compiled: said, and the compile stands. (Thrown from here it replaced the compile's result,
+        // and a program that had compiled was shown as a failed compile and never run.)
+        try {
+            com.mezze.language.typechecker.module.CheckedModuleCache.releaseKept()
+        } catch (e: Exception) {
+            val why = (if (e is java.util.concurrent.ExecutionException) e.cause else e) ?: e
+            System.err.println("warning: the project store was not updated: ${why.message ?: why.javaClass.name}")
+        }
         com.mezze.language.typechecker.module.ModuleTypeChecker.forgetBodies()
     }
 
@@ -1516,6 +1525,9 @@ internal class WireSession private constructor(
         try { process.waitFor() } catch (_: Exception) {}
         try { Runtime.getRuntime().removeShutdownHook(shutdownHook) } catch (_: IllegalStateException) {}
     }
+
+    /** Whether [kill] was called: an end of a run it caused is expected. */
+    val killed: Boolean get() = killing
 
     /**
      * Force-terminate the child now, skipping the graceful QUIT/BYE handshake.

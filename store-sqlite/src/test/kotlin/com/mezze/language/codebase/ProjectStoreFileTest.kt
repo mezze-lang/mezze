@@ -200,6 +200,48 @@ class ProjectStoreFileTest {
         }
     }
 
+    /**
+     * `mez dev` keeps a compile's final IR in one transaction that reads what the store's
+     * closure names and then writes over it, while agents' `mez check`s write the same
+     * store. Begun deferred, it held no lock until its first write; a check that committed
+     * in between made SQLite refuse that write at once, with no busy wait ("SQLITE_BUSY:
+     * the database file is locked"), and dev's keep was lost. A transaction holds the
+     * write lock from its start: the other writer waits for it, and both are kept.
+     */
+    @Test
+    fun `a transaction that reads and then writes is not lost to another process writing between`() {
+        open().use { it.setMetadata("closure", "named") }
+        val dev = open()
+        val check = open()
+        val checkStarted = java.util.concurrent.CountDownLatch(1)
+        val checkDone = java.util.concurrent.CountDownLatch(1)
+        var checkFailed: Throwable? = null
+        try {
+            dev.transaction {
+                // What the store holds now: the read the write below is decided by.
+                assertEquals("named", dev.getMetadata("closure"))
+                Thread {
+                    checkStarted.countDown()
+                    try { check.putCheckedModule("app::checked", "kc", body, iface) } catch (e: Throwable) { checkFailed = e }
+                    checkDone.countDown()
+                }.start()
+                checkStarted.await()
+                // The other process writes now, or waits: given the time to do either.
+                checkDone.await(1500, TimeUnit.MILLISECONDS)
+                dev.putCheckedModule("app::kept", "kd", iface, body)
+            }
+            assertTrue(checkDone.await(10, TimeUnit.SECONDS), "the other writer finished")
+            assertEquals(null, checkFailed, "the other writer waited for the transaction, and then wrote")
+        } finally {
+            dev.close()
+            check.close()
+        }
+        open().use {
+            assertArrayEquals(iface, it.getCheckedInterface("app::kept", "kd"), "the transaction's write is kept")
+            assertArrayEquals(body, it.getCheckedInterface("app::checked", "kc"), "the other process's write is kept")
+        }
+    }
+
     private fun snapshot(dir: File): Map<String, Pair<Long, String>> =
         dir.listFiles()!!.associate { f ->
             f.name to (f.lastModified() to MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) })

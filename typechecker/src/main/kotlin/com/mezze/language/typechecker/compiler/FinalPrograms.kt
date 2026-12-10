@@ -369,9 +369,16 @@ object FinalPrograms {
 
         private var keeping: Thread? = null
 
-        /** [keep] on a thread of its own; [awaitKept] waits for it (the next compile, the process's end). */
+        /**
+         * [keep] on a thread of its own; [awaitKept] waits for it (the next compile, the process's end).
+         * One that fails is said: the next build then passes more of the program than it had to, and
+         * a store that refuses its writes is something to see, not to find out from that.
+         */
         fun keepLater() {
-            keeping = Thread({ runCatching { keep() }; release() }, "final-keep").apply { isDaemon = false; start() }
+            keeping = Thread({
+                runCatching { keep() }.onFailure { System.err.println("warning: the program's final IR was not kept in the store: ${it.message ?: it.javaClass.name}") }
+                release()
+            }, "final-keep").apply { isDaemon = false; start() }
             pendingKeep = keeping
         }
 
