@@ -62,6 +62,7 @@ object EmbeddedExec {
         // While the engine builds: decode what the start decodes first (the entry,
         // its wrapper, the performers), which also readies the decoder itself.
         program.prefetch(embedded.entryHash, embedded.performerRecords)
+        if (engineAhead != null && !engineAhead.isDone) linkAhead()
         executeWithTruffle(
             program = program,
             performers = embedded.performerRecords,
@@ -120,6 +121,30 @@ object EmbeddedExec {
         Thread(f, "mezze-engine").apply { isDaemon = true; start() }
         return f
     }
+
+    /**
+     * Load and link (verify) the runtime's largest classes while the engine is
+     * still building — every program's first call needs them, and verifying
+     * ~1.3 MB of bytecode was on the start's critical path after the engine.
+     * Linking runs no static initialiser. A class not found (renamed) is skipped.
+     */
+    private fun linkAhead() {
+        val cl = EmbeddedExec::class.java.classLoader
+        for (name in AHEAD) {
+            try { Class.forName(name, false, cl).declaredConstructors } catch (_: Throwable) {}
+        }
+    }
+
+    private val AHEAD = listOf(
+        "com.mezze.interpreter.bytecode.MezzeBytecodeRootNodeGen",
+        "com.mezze.interpreter.bytecode.MezzeBytecodeRootNodeGen\$CachedBytecodeNode",
+        "com.mezze.interpreter.bytecode.MezzeBytecodeRootNodeGen\$UncachedBytecodeNode",
+        "com.mezze.interpreter.bytecode.MezzeBytecodeRootNodeGen\$Builder",
+        "com.mezze.interpreter.bytecode.BytecodeCompiler",
+        "com.mezze.interpreter.nodes.builtin.NativeDispatch",
+        "com.mezze.interpreter.runtime.MezzeContext",
+        "com.mezze.interpreter.compiler.PipelineRunner",
+    )
 
     private fun joinEngine(f: java.util.concurrent.Future<Engine>): Engine = try {
         f.get()

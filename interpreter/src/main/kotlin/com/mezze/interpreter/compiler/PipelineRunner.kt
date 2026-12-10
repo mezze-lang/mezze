@@ -428,7 +428,7 @@ object PipelineRunner {
         mark("compileProgram enter (${program.size} fns)")
         if (program.size == 0) {
             val body: MezzeNode = UnitLiteralNode()
-            return MezzeRootNode(language, FrameDescriptor.newBuilder().build(), MezzeLanguage.createResultCapturingNode(body)).callTarget
+            return MezzeRootNode(language, FrameDescriptor.newBuilder().build(), MezzeLanguage.createResultCapturingNodeForHost(body)).callTarget
         }
         val sourceHelper = com.mezze.interpreter.runtime.SourceHelper()
         com.mezze.interpreter.runtime.SourceHelper.setRoot(projectRoot)
@@ -500,7 +500,7 @@ object PipelineRunner {
             if (name != LAMBDA_FN && name != ENTRY_FN && !name.startsWith(TOPLEVEL_PREFIX)) hashToName[h] = name
         }
         val withFunctions = HashModuleLoaderNode(bodyNode, compiledFunctions, hashToName, performerRecords.toTypedArray())
-        val wrapped = MezzeLanguage.createResultCapturingNode(withFunctions)
+        val wrapped = MezzeLanguage.createResultCapturingNodeForHost(withFunctions)
         val fdBuilder = FrameDescriptor.newBuilder()
         for (i in mainFn.paramSlots.indices) fdBuilder.addSlot(FrameSlotKind.Illegal, mainFn.paramNames.getOrElse(i) { "p$i" }, null)
         for (i in mainFn.localSlots.indices) fdBuilder.addSlot(FrameSlotKind.Illegal, mainFn.localNames.getOrElse(i) { "l$i" }, null)

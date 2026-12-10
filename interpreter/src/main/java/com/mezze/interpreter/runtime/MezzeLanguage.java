@@ -1529,7 +1529,18 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
      * Used by PipelineRunner.
      */
     public static MezzeNode createResultCapturingNode(MezzeNode bodyNode) {
-        return new ResultCapturingNode(bodyNode);
+        return new ResultCapturingNode(bodyNode, false);
+    }
+
+    /**
+     * As {@link #createResultCapturingNode(MezzeNode)}, for a host that ignores
+     * what eval returns (a built app): the root answers {@code true}, a value the
+     * polyglot layer passes back as it is. Handing back the empty record made it
+     * build the interop dispatch for a guest object — ~250 classes, ~40 ms, after
+     * the program had finished.
+     */
+    public static MezzeNode createResultCapturingNodeForHost(MezzeNode bodyNode) {
+        return new ResultCapturingNode(bodyNode, true);
     }
 
     /**
@@ -1537,9 +1548,11 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
      */
     private static final class ResultCapturingNode extends MezzeNode {
         @Child private MezzeNode bodyNode;
+        private final boolean primitiveResult;
 
-        ResultCapturingNode(MezzeNode bodyNode) {
+        ResultCapturingNode(MezzeNode bodyNode, boolean primitiveResult) {
             this.bodyNode = bodyNode;
+            this.primitiveResult = primitiveResult;
         }
 
         @Child private com.oracle.truffle.api.nodes.IndirectCallNode forceCallNode;
@@ -1554,6 +1567,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
             }
             lastResultStore.set(result);
             captureGlobalContext();
+            if (primitiveResult) return Boolean.TRUE;
             return MezzeRecord.empty();
         }
 
