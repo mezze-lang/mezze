@@ -114,6 +114,23 @@ object StorePopulator {
         val functions = T.phase(null, "pop-functions") { loweredHashes.indices.filter { loweredHashes[it] !in stored }.map { result.loweredFunctions[it] } }
         val irWork = if (result.loweredFunctions.isNotEmpty()) T.phase(null, "pop-ir-start") { IrWork.start(store, functions, keepIR) } else null
 
+        // Each import's parsed tree, read now — never inside the transaction below. A caller's map may
+        // read a tree back from this very store (a module restored from its record loads its tree
+        // through a synchronized `lazy` that takes the store's lock): asked while the transaction held
+        // that lock, it waited on a lazy that another thread held while waiting on the store — a
+        // deadlock `mez dev` could hit between its write and a check beside it.
+        // (Asked by key alone: a caller's map may read every module to answer `isEmpty` or `entries`.)
+        val parsedImports: Map<String, com.mezze.language.parsedast.ParsedModule> =
+            T.phase(null, "pop-parsed-imports") {
+                val out = HashMap<String, com.mezze.language.parsedast.ParsedModule>()
+                for (p in result.loadedModules.keys) {
+                    val path = p.fullPath
+                    if (path == modulePath || path.startsWith(com.mezze.language.parsedast.STDLIB_NAMESPACE_PREFIX)) continue
+                    loadedParsedModules[path]?.let { out[path] = it }
+                }
+                out
+            }
+
         T.phase(null, "pop-transaction") { store.transaction {
             // Register the module — always update (file may have new sourceHash).
             store.putModule(modulePath, filePath, sourceHash)
@@ -196,7 +213,7 @@ object StorePopulator {
                 // OTHER modules), and are cheap: written regardless.
                 val stamp = "${src.filePath}|$sha256|${loadedTyped.hash.hex}"
                 if (indexed[INDEXED + loadedPath] == stamp) {
-                    loadedParsedModules[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
+                    parsedImports[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
                     continue
                 }
                 store.putModule(loadedPath, src.filePath, sha256)
@@ -211,7 +228,7 @@ object StorePopulator {
 
                 // Cache the dep's ParsedModule too, if the caller provided it.
                 // Same (path, sourceHash) keying as typed_modules.
-                val depParsed = loadedParsedModules[loadedPath]
+                val depParsed = parsedImports[loadedPath]
                 if (depParsed != null) com.mezze.language.typechecker.PhaseTiming.acc("dep-parsed") {
                     val parsedBlob = StoreSerialization.serializeParsedModule(depParsed)
                     store.putParsedModule(loadedPath, sha256, parsedBlob)

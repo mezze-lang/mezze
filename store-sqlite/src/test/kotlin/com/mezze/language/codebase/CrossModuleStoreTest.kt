@@ -112,6 +112,41 @@ abstract class CrossModuleStoreContract {
         assertEquals(null, store.getParsedModule("a", sha256Hex(now)), "the checked text's tree was kept under the new text's hash")
     }
 
+    /**
+     * A caller's parsed trees are read before the write's transaction, never inside it: `mez dev`
+     * hands a map that reads a restored module's tree back from the store through a synchronized
+     * lazy, and asked under the store's lock it deadlocked against a thread holding that lazy and
+     * waiting on the store.
+     */
+    @Test
+    fun `an import's parsed tree is read before the store's lock is taken`() {
+        val lib = "pub let v = {} -> 1"
+        write("a", lib)
+        ModuleResolver.clearCache(); TypeChecker.clearCache(); ModuleTypeChecker.clearCache(); ModuleTypeChecker.clearTypeCheckingStack()
+        val main = "use a\n\nlet main = {} -> a::v {}"
+        write("main", main)
+        val file = root.resolve("src/main.mz")
+        val parsed = MezzeParser().parseParsedModule(main, file.toString())
+        val checked = TypeChecker().typeCheck(parsed, root.resolve("src"), true, null)
+        val aParsed = MezzeParser().parseParsedModule(lib, root.resolve("src/a.mz").toString())
+        val askedUnderLock = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val asked = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val trees = object : AbstractMap<String, com.mezze.language.parsedast.ParsedModule>() {
+            override val entries get() = error("populate asked for every tree")
+            override fun get(key: String): com.mezze.language.parsedast.ParsedModule? {
+                asked.add(key)
+                if (Thread.holdsLock(store)) askedUnderLock.add(key)
+                return if (key == "a") aParsed else null
+            }
+            override fun containsKey(key: String) = get(key) != null
+        }
+        StorePopulator.populate(store, checked, "main", file.toString(), "srchash",
+            entrySource = main, parsedModule = parsed, loadedParsedModules = trees)
+        assertEquals(listOf("a"), asked.distinct(), "populate asked for the import's tree")
+        assertEquals(emptyList<String>(), askedUnderLock.toList(), "a tree was read while the store's lock was held")
+        assertNotNull(store.getParsedModule("a", sha256Hex(lib)), "the import's tree was written")
+    }
+
     @Test
     fun `a caller's code hash is made of the code it imports`() {
         fun lib(step: String) = "pub let count = { n: Int, acc: Int } -> if n <= 0 then acc else count { n = n - 1, acc = acc + $step }"
