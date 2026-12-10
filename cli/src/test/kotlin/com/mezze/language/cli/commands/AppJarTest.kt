@@ -37,6 +37,8 @@ class AppJarTest {
             put("com/example/A.class", "class A ".repeat(500))
             put("com/example/B.class", "class B", stored = true)
             put("META-INF/services/x", "svc")
+            put("META-INF/mezze/stdlib-snapshot.cbor", "snapshot ".repeat(1000))
+            put("META-INF/mezze/stdlib-snapshot.fp", "fingerprint")
         }
     }
 
@@ -61,7 +63,7 @@ class AppJarTest {
         assertEquals(
             listOf("com/example/A.class", "com/example/B.class", "META-INF/services/x") + app.map { it.first },
             names,
-            "manifest and signatures dropped, order kept, the app's last",
+            "manifest, signatures and the stdlib snapshot dropped, order kept, the app's last",
         )
         ZipFile(out).use { z ->
             for ((name, bytes) in app) assertTrue(bytes.contentEquals(z.getInputStream(z.getEntry(name)).readBytes()), name)

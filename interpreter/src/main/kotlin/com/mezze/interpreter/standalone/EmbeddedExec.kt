@@ -53,7 +53,7 @@ object EmbeddedExec {
             if (!nonStrict) {
                 System.err.println(
                     "[mezze] stdlib snapshot not present — using embedded closure only. " +
-                    "This is expected for native binaries."
+                    "This is expected: a built app (jar or native) carries its closure, not the snapshot."
                 )
             }
         }

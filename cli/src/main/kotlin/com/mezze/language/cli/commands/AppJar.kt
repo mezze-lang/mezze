@@ -32,10 +32,24 @@ internal object AppJar {
     private const val CENTRAL = 0x02014b50
     private const val END = 0x06054b50
 
-    /** The runtime's entries an app jar does not carry: its manifest (the app writes its own) and signatures. */
+    /**
+     * The runtime's entries an app jar does not carry: its manifest (the app writes its own),
+     * signatures, and the standard library's snapshot. A built app runs its own closure — every
+     * stdlib function it reaches is in its IR, decoded a function at a time — and never reads the
+     * snapshot (a native build strips it too): 54 MB raw, 7 MB compressed in every app jar.
+     * `mez dev`'s runtime, which is handed programs one compile at a time, runs off the runtime
+     * jar itself and keeps it.
+     */
     fun skipsRuntimeEntry(name: String): Boolean =
         name == "META-INF/MANIFEST.MF" ||
+            name in STDLIB_SNAPSHOT ||
             (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC")))
+
+    private val STDLIB_SNAPSHOT = setOf(
+        "META-INF/mezze/stdlib-snapshot.cbor",
+        "META-INF/mezze/stdlib-snapshot.fp",
+        "META-INF/mezze/stdlib-runtime.cbor",
+    )
 
     /**
      * An entry's bytes as the slices they are made of, in order — never joined
