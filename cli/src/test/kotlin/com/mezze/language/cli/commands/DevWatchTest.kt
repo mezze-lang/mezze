@@ -121,7 +121,8 @@ class DevWatchTest {
                 check(process.isAlive) { "mez dev ended:\n${errs.joinToString("\n")}" }
                 Thread.sleep(20)
             }
-            error("mez dev never printed `$want`; printed ${lines.toList()}\n${errs.takeLast(40).joinToString("\n")}")
+            error("mez dev never printed `$want`; printed ${lines.toList()}\n" +
+                synchronized(errs) { errs.filter { !it.startsWith("[timing]") && !it.contains("PipelineRunner") }.takeLast(400) }.joinToString("\n"))
         }
 
         /** Nothing more for [ms]: no compile starts and no line is printed. */
