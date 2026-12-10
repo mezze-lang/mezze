@@ -179,6 +179,12 @@ object StorePopulator {
                 val file = File(src.filePath).takeIf { it.exists() } ?: continue
                 val depSource = file.readText()
                 val sha256 = sha256Hex(depSource)
+                // The file as it is now must be the text this result was checked from: a save
+                // since (`mez dev`, an agent editing while it compiles) would put this result's
+                // parsed tree, rows and module under the NEW text's hash — and the next compile,
+                // reading the new text, would take the old tree as its own and run stale code.
+                // Left to the compile of the new text, which writes it.
+                if (sha256 != src.sourceHash.hex) continue
                 // Indexed already, from this very text and this very typed tree:
                 // every row below is a function of those two (and the file, which
                 // the module row names), so writing them again changes nothing.

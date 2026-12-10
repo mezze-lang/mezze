@@ -87,6 +87,31 @@ abstract class CrossModuleStoreContract {
         assertNotNull(store.getIRForCode(code("b", "add")))
     }
 
+    /**
+     * An import saved again between its check and the write (`mez dev` while an agent
+     * edits): nothing of the checked text is written under the new text's hash — the
+     * next compile, reading the new text, would take the old tree as its own and run
+     * the old code.
+     */
+    @Test
+    fun `an import saved again since its check is not indexed under its new text`() {
+        val was = "pub let v = {} -> 1"
+        write("a", was)
+        ModuleResolver.clearCache(); TypeChecker.clearCache(); ModuleTypeChecker.clearCache(); ModuleTypeChecker.clearTypeCheckingStack()
+        val main = "use a\n\nlet main = {} -> a::v {}"
+        write("main", main)
+        val file = root.resolve("src/main.mz")
+        val parsed = MezzeParser().parseParsedModule(main, file.toString())
+        val checked = TypeChecker().typeCheck(parsed, root.resolve("src"), true, null)
+        val aParsed = MezzeParser().parseParsedModule(was, root.resolve("src/a.mz").toString())
+        // Saved again before the write.
+        val now = "pub let v = {} -> 2"
+        write("a", now)
+        StorePopulator.populate(store, checked, "main", file.toString(), "srchash",
+            entrySource = main, parsedModule = parsed, loadedParsedModules = mapOf("a" to aParsed))
+        assertEquals(null, store.getParsedModule("a", sha256Hex(now)), "the checked text's tree was kept under the new text's hash")
+    }
+
     @Test
     fun `a caller's code hash is made of the code it imports`() {
         fun lib(step: String) = "pub let count = { n: Int, acc: Int } -> if n <= 0 then acc else count { n = n - 1, acc = acc + $step }"
