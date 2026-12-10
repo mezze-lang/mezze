@@ -158,4 +158,22 @@ class AppJarTest {
         assertFalse(AppJar.writeData(bad, rt, File(dir, "tpl"), listOf("META-INF/mezze/embedded-app.cbor" to short)), "a stored entry short of its size was written")
         assertFalse(bad.exists())
     }
+
+    /**
+     * The app's own entries carry a fixed time, not the build's clock: the same
+     * project builds the same jar byte for byte, wherever and whenever it is built.
+     */
+    @Test
+    fun `the app's entries carry a fixed time, so a jar built again is the same bytes`() {
+        val rt = runtimeJar()
+        val entries = listOf("META-INF/mezze/embedded-app.cbor" to AppJar.Data.of(bigData(5), stored = true), "META-INF/mezze/embedded-app.meta" to AppJar.Data.of("meta".toByteArray()))
+        val a = File(dir, "a.jar"); val b = File(dir, "b.jar")
+        assertTrue(AppJar.writeData(a, rt, File(dir, "tpl"), entries))
+        assertTrue(AppJar.writeData(b, rt, File(dir, "tpl"), entries))
+        ZipFile(a).use { z ->
+            for (n in listOf("META-INF/mezze/embedded-app.cbor", "META-INF/mezze/embedded-app.meta"))
+                assertEquals(java.time.LocalDateTime.of(2000, 1, 1, 0, 0), z.getEntry(n).timeLocal, "$n carries the build's clock")
+        }
+        assertTrue(a.readBytes().contentEquals(b.readBytes()), "two builds of the same entries differ")
+    }
 }

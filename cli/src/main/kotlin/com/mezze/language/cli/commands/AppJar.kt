@@ -98,7 +98,7 @@ internal object AppJar {
                     copy(tin, 0, dir.offset, out)
                     var at = dir.offset
                     val central = java.io.ByteArrayOutputStream()
-                    val (time, date) = dosNow()
+                    val (time, date) = entryTime()
                     for ((name, data) in entries) {
                         val nameBytes = name.toByteArray(Charsets.UTF_8)
                         val method = if (data.stored) 0 else 8
@@ -252,11 +252,15 @@ internal object AppJar {
         while (b.hasRemaining()) ch.write(b)
     }
 
-    /** Now, as a zip entry's MS-DOS time and date. */
-    private fun dosNow(): Pair<Short, Short> {
-        val t = java.time.LocalDateTime.now()
-        val time = (t.hour shl 11) or (t.minute shl 5) or (t.second / 2)
-        val date = ((t.year - 1980).coerceAtLeast(0) shl 9) or (t.monthValue shl 5) or t.dayOfMonth
+    /**
+     * The modification time the app's own entries carry: fixed, never the build's clock,
+     * so the same project builds the same jar, byte for byte, wherever and whenever it is
+     * built (the runtime's entries keep the runtime jar's times). 2000-01-01 00:00, as
+     * an MS-DOS time and date.
+     */
+    private fun entryTime(): Pair<Short, Short> {
+        val time = 0
+        val date = ((2000 - 1980) shl 9) or (1 shl 5) or 1
         return time.toShort() to date.toShort()
     }
 }

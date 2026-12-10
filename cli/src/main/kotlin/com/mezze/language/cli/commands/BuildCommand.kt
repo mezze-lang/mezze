@@ -905,14 +905,19 @@ class BuildCommand {
 
             // Append the user's app — CBOR resources at the paths
             // EmbeddedAppLoader reads.
+            // The app's entries at a fixed time (2000-01-01 00:00), as the template path writes
+            // them; a zip keeps local time, so the instant whose local time is that one.
+            fun localEpoch(): Long = java.time.LocalDateTime.of(2000, 1, 1, 0, 0)
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
             fun put(path: String, bytes: ByteArray) {
-                out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry(path))
+                out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry(path).apply { time = localEpoch() })
                 out.write(bytes)
                 out.closeArchiveEntry()
             }
             // The IR STORED, as the template path writes it: its size and CRC go in the header.
             val ir = fnBytes.joined()
             out.putArchiveEntry(org.apache.commons.compress.archivers.zip.ZipArchiveEntry("META-INF/mezze/embedded-app.cbor").apply {
+                time = localEpoch()
                 method = java.util.zip.ZipEntry.STORED; size = ir.size.toLong(); compressedSize = ir.size.toLong()
                 crc = java.util.zip.CRC32().apply { update(ir) }.value
             })
