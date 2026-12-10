@@ -51,6 +51,13 @@ object FinalPrograms {
     var wanted: Boolean = false
         get() = field && "all" !in omit
 
+    /**
+     * Set by a build that writes the whole closure (a jar): the last closure's elements are read
+     * beside lowering ([OldPack.prefetch]). `mez dev` ships only what its runtime lacks, and reads only that.
+     */
+    @Volatile
+    var prefetchElements: Boolean = false
+
     /** The session of the last lowering in this process, for the build that asked ([wanted]). */
     @Volatile
     var last: Session? = null
@@ -76,11 +83,50 @@ object FinalPrograms {
     /** The session for lowering [entry]: the index the last build of it kept, if any. */
     fun open(store: MezzeStore, entry: String): Session {
         awaitKept()
-        val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
-        val index = bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.read(store, entry, it) }.getOrNull() } }
-        // The closure the last build kept is needed only at packing: read beside lowering.
-        val pack = index?.let { java.util.concurrent.CompletableFuture.supplyAsync { OldPack.read(store, entry) } }
+        // What [readAhead] began, when it was for this store and entry; else read now.
+        val ahead = early?.takeIf { it.store === store && it.entry == entry }
+        early = null
+        val (index, pack) = ahead?.let { a -> PhaseTiming.phase(null, "final-index-wait") { a.index.join() } to a.pack } ?: run {
+            val index = readIndex(store, entry)
+            index to index?.let { packAhead(store, entry) }
+        }
         return Session(store, entry, index, pack).also { last = it }
+    }
+
+    private fun readIndex(store: MezzeStore, entry: String): Index? {
+        val bytes = PhaseTiming.phase(null, "final-index-read") { store.getLoweredUnit(indexId(entry), key()) }
+        return bytes?.let { PhaseTiming.phase(null, "final-index-decode") { runCatching { Index.read(store, entry, it) }.getOrNull() } }
+    }
+
+    // The closure the last build kept is needed only at packing: read beside lowering, on a thread
+    // of its own (not the common pool lowering's parallel streams use) — its elements' bytes too, so
+    // the jar is written from memory, not from queries made as it is written.
+    private fun packAhead(store: MezzeStore, entry: String): java.util.concurrent.CompletableFuture<OldPack?> =
+        java.util.concurrent.CompletableFuture.supplyAsync({ OldPack.read(store, entry)?.also { p -> if (prefetchElements) p.prefetch(store) } }) { r ->
+            Thread(r, "mez-final-closure").apply { isDaemon = true }.start()
+        }
+
+    private class Early(val store: MezzeStore, val entry: String, val index: java.util.concurrent.CompletableFuture<Index?>,
+                        val pack: java.util.concurrent.CompletableFuture<OldPack?>)
+
+    @Volatile private var early: Early? = null
+
+    /** Forget what [readAhead] read and no lowering took: it is the store as it was, not as it is after this run. */
+    fun dropReadAhead() { early = null; LoweredUnits.dropReadAhead() }
+
+    /**
+     * Read what the last build of [entry] kept — its index, and the closure it packed — beginning
+     * now, beside checking: for a build, which knows its entry before it checks anything and
+     * lowers once ([open] takes it). Nothing writes either until this build keeps its own.
+     */
+    fun readAhead(store: MezzeStore, entry: String, sources: () -> Collection<String> = { emptyList() }) {
+        awaitKept()
+        // The lowered units' rows of the project's files too (LoweredUnits.readAhead).
+        LoweredUnits.readAhead(store, sources)
+        val index = java.util.concurrent.CompletableFuture.supplyAsync({ readIndex(store, entry) }) { r ->
+            Thread(r, "mez-final-index").apply { isDaemon = true }.start()
+        }
+        early = Early(store, entry, index, packAhead(store, entry))
     }
 
     /**
@@ -90,6 +136,22 @@ object FinalPrograms {
      */
     internal class OldPack(val order: Array<Hash>, val digests: Array<ByteArray>, val sizes: IntArray) {
         val at: HashMap<Hash, Int> = HashMap<Hash, Int>(order.size * 2).also { m -> for (i in order.indices) m[order[i]] = i }
+
+        /**
+         * Each element's bytes, in [order], read from the store beside lowering ([prefetch]); null
+         * when they were not (packing then reads them a run at a time). An edit's build packs nearly
+         * all of them again, so reading them all, early, is the same bytes read off the jar's path.
+         */
+        @Volatile var bytes: Array<ByteArray>? = null
+            private set
+
+        fun prefetch(store: MezzeStore) = PhaseTiming.phase(null, "final-closure-bytes") {
+            val out = arrayOfNulls<ByteArray>(order.size)
+            var i = 0
+            val ok = runCatching { store.readIrElements(digests.asList()) { b -> out[i++] = b } }.getOrDefault(false)
+            @Suppress("UNCHECKED_CAST")
+            if (ok && i == order.size) bytes = out as Array<ByteArray>
+        }
 
         companion object {
             fun read(store: MezzeStore, entry: String): OldPack? = PhaseTiming.phase(null, "final-closure-read") {
@@ -163,19 +225,20 @@ object FinalPrograms {
                     // Read in place: thousands of rows, each a few dozen hashes.
                     var at = 0
                     fun int(): Int { val v = ((row[at].toInt() and 0xff) shl 24) or ((row[at + 1].toInt() and 0xff) shl 16) or ((row[at + 2].toInt() and 0xff) shl 8) or (row[at + 3].toInt() and 0xff); at += 4; return v }
-                    fun hash(): Hash {
+                    // A hash's number, from its raw bytes in place: a [Hash] is made only for one not seen before.
+                    fun number(): Int {
                         val len = row[at].toInt() and 0xff
                         if (len == 0xFF) {
                             val r = DataInputStream(java.io.ByteArrayInputStream(row, at, row.size - at))
                             val x = HashCodec.read(r, scratch)
                             at = row.size - r.available()
-                            return x
+                            return n.of(x)
                         }
-                        val x = com.mezze.language.typedast.HashIntern.of(row, at + 1, len)
+                        val x = n.of(row, at + 1, len)
                         at += 1 + len
                         return x
                     }
-                    fun refs(): IntArray = IntArray(int()) { n.of(hash()) }
+                    fun refs(): IntArray = IntArray(int()) { number() }
                     user[i] = n.of(h)
                     val dl = row[0].toInt() and 0xff
                     digests[i] = row.copyOfRange(1, 1 + dl); at = 1 + dl
@@ -221,6 +284,55 @@ object FinalPrograms {
         private val of = HashMap<Hash, Int>()
         fun of(h: Hash): Int = of.getOrPut(h) { hashes.add(h); hashes.size - 1 }
         fun all(hs: Collection<Hash>): IntArray = hs.map { of(it) }.sorted().toIntArray()
+
+        // Raw bytes → number, in front of [of]: an index names each hash many times (a hundred
+        // thousand references, ten thousand hashes), and making a [Hash] of each — its hex, its
+        // interning, its map lookup — was most of reading one. Entry e's bytes are pool[at[e], +len[e]].
+        private var table = IntArray(1 shl 15)
+        private var pool = ByteArray(1 shl 18)
+        private var poolUsed = 0
+        private var at = IntArray(1 shl 14)
+        private var len = IntArray(1 shl 14)
+        private var num = IntArray(1 shl 14)
+        private var entries = 0
+
+        private fun slot(raw: ByteArray, off: Int, n: Int): Int {
+            var x = n
+            for (i in 0 until minOf(n, 4)) x = (x shl 8) or (raw[off + i].toInt() and 0xff)
+            return (x * -0x61c88647) ushr 1
+        }
+
+        /** The number of the hash whose raw bytes are [raw]'s [n] from [off]. */
+        fun of(raw: ByteArray, off: Int, n: Int): Int {
+            val mask = table.size - 1
+            var i = slot(raw, off, n) and mask
+            while (true) {
+                val e = table[i] - 1
+                if (e < 0) break
+                if (len[e] == n && java.util.Arrays.equals(pool, at[e], at[e] + n, raw, off, off + n)) return num[e]
+                i = (i + 1) and mask
+            }
+            val number = of(com.mezze.language.typedast.HashIntern.of(raw, off, n))
+            if (entries == at.size) { at = at.copyOf(entries * 2); len = len.copyOf(entries * 2); num = num.copyOf(entries * 2) }
+            if (poolUsed + n > pool.size) pool = pool.copyOf(maxOf(pool.size * 2, poolUsed + n))
+            System.arraycopy(raw, off, pool, poolUsed, n)
+            at[entries] = poolUsed; len[entries] = n; num[entries] = number
+            poolUsed += n
+            table[i] = ++entries
+            if (entries * 2 > table.size) rehash()
+            return number
+        }
+
+        private fun rehash() {
+            val t = IntArray(table.size * 2)
+            val mask = t.size - 1
+            for (e in 0 until entries) {
+                var i = slot(pool, at[e], len[e]) and mask
+                while (t[i] != 0) i = (i + 1) and mask
+                t[i] = e + 1
+            }
+            table = t
+        }
     }
 
     /** What a build knows of each user function, to keep in the next [Index]. */
@@ -398,6 +510,8 @@ object FinalPrograms {
          * other writes. Null when there is nothing to keep.
          */
         fun prepareKeep(): (() -> Unit)? {
+            // An index read ahead before this keep is not the store's any more.
+            early = null
             val e = engine
             val reused = e?.packedClosure
             val c = reused ?: closureRows ?: return null
@@ -411,7 +525,7 @@ object FinalPrograms {
             if (e != null) {
                 // `rows`: none written — for a test to show the next build reads the index whole or not at all.
                 val now = if ("rows" in omit) emptyList() else e.dirtyHashes().filter { it in e.userHashes }
-                indexRows = now.toList().parallelStream().map { h -> h to Index.row(e.rowOf(h, f)) }.toList()
+                indexRows = PhaseTiming.phase(null, "keep-rows") { now.toList().parallelStream().map { h -> h to Index.row(e.rowOf(h, f)) }.toList() }
                 gone = if ("rows" in omit) emptyList() else e.removedHashes()
                 count = e.userHashes.size
             } else {
@@ -420,10 +534,10 @@ object FinalPrograms {
                 count = rows.size
             }
             val replace = e == null
-            val bytes = Index.facts(count, f, if (reused != null) e!!.closureHofsNow else closureHofs)
+            val bytes = PhaseTiming.phase(null, "keep-facts") { Index.facts(count, f, if (reused != null) e!!.closureHofsNow else closureHofs) }
             // Each element's digest: kept for one reused as it was, worked out for the rest.
-            val elementDigests = java.util.stream.IntStream.range(0, closure.size).parallel()
-                .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList()
+            val elementDigests = PhaseTiming.phase(null, "keep-digests") { java.util.stream.IntStream.range(0, closure.size).parallel()
+                .mapToObj { k -> c.keptDigest(k) ?: digestOf(c.element(k)) }.toList() }
             val was = oldPack
             return {
                 store.transaction {
@@ -764,10 +878,12 @@ object FinalPrograms {
             // Each element is its fresh encoding, or the store's bytes, read only for a run something asks for.
             val digests = arrayOfNulls<ByteArray>(order.size)
             fun digestAt(k: Int): ByteArray = digests[k] ?: (encoded[order[k]]?.let { digestOf(it) } ?: old.digests[oldAt.getValue(order[k])]).also { digests[k] = it }
+            val prefetched = old.bytes
             fun emit(from: Int, to: Int, each: (ByteArray) -> Unit) {
                 var k = from
                 while (k < to) {
                     encoded[order[k]]?.let { each(it); k++; continue }
+                    if (prefetched != null) { each(prefetched[oldAt.getValue(order[k])]); k++; continue }
                     // A run of elements the store holds: read together, a query's worth at a time, so no
                     // more than that is held between the store and the jar.
                     val run = ArrayList<ByteArray>(RUN)
