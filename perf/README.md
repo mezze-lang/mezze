@@ -12,6 +12,20 @@ The area pages under `perf/areas/` are prose. PERF-LOG.md is the
 narrative: what was tried, what the cause turned out to be, and what
 was reverted.
 
+## The two ledgers
+
+`coverage.tsv` + the generated module pages are the STDLIB half: 1 508
+operations, keyed on each module's own `pub let` declarations.
+
+`mechanisms.tsv` + `mechanisms.md` are the CORE half: 143 operations, keyed on
+the interpreter's `@Operation` classes. Most of what a program pays is not in a
+module — how a call is made, how an effect is dispatched, whether an allocation
+escapes — and that half used to live only as prose in `areas/`, where it went
+stale three times in one afternoon.
+
+Both denominators are read out of the source, so neither page can drift from
+the code.
+
 ## Data structures
 
 | module | ops | benched | numbered | cover |

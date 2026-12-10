@@ -169,20 +169,46 @@ whose uppercase LEAVES Latin1), `U+0130` (length-changing in the LOWER
 direction), `aßz`, a caseless script and a 100-character string added for the
 hazards the original eighteen did not reach.
 
-### 3. The ~8 ns every allocating str call pays — kind A, across the module
+### 3. ~~The ~8 ns every allocating str call pays~~ — CLOSED, it is the boundary and it cannot go
 
-`str::concat`'s fixed cost is 8186 ps before a single character is copied, and
-every allocating str op pays it. `str::split` is that cost thirteen times over:
-161929 ps for 13 pieces is 12456 per piece, so split is NOT a scan problem. For
-scale, `project_native_boundary_is_the_per_op_floor` prices a boundaried native
-call at 4196 ps against 658 ps for an ordinary call, so roughly half of the 8 ns
-is the crossing and the rest is the allocation and the encode.
+This entry was written with a wrong premise and a settled answer, both found the
+same afternoon it was ranked. Kept struck through rather than deleted, because
+the reason it is closed is the useful part.
 
-This is the systemic version of item 1 and it is worth doing AFTER it, because
-item 1 establishes on a small surface whether moving a native to an inline
-operation really recovers the full 4196 ps or leaves the callee's own boundary
-behind — which is exactly what the narrow-ABI attempt on `deque::peek_front`
-found when it returned only 1.14x.
+THE PREMISE WAS WRONG. It said "roughly half of the 8 ns is the crossing", citing
+the boundary floor. But `str::concat` is NOT a boundaried native reached through
+the record ABI — the emitter turns it into `DirectAdd`, an inline operation,
+already. So there was no outer route to remove.
+
+THE ANSWER WAS ALREADY MEASURED, one level down, in this same file: a probe that
+took the boundary off the inner string helper moved `concat` 8 662 -> 4 323 ps at
+15 chars and 12 159 -> 6 536 at 131, with `str::size` flat as a control. Exactly
+2.00x, and ~4.2 ns of the fixed cost confirmed as the boundary.
+
+AND IT CANNOT BE TAKEN. Without that boundary `mez build --native` fails
+analysis at 57s, where it succeeds in 1m28s with it:
+
+```
+  Blocklisted method java.util.concurrent.ConcurrentHashMap.get(Object)
+  trace:  … jdk.internal.util.Preconditions.outOfBoundsMessage
+          … Preconditions$4.apply … List.of … Collection.toArray
+```
+
+`getChars` bounds-checks and its FAILURE path builds the message through
+blocklisted machinery, so removing the boundary makes that path
+runtime-compilable. **Every bounds-checked String accessor has that shape**, and
+the PE-safe formulations all allocate more than the 4.2 ns they save. Verified in
+both directions, with the numbers, before this list existed.
+
+SO THE 2x ON EVERY STRING CONCATENATION AND INTERPOLATION IS REAL AND IS NOT
+AVAILABLE. What remains under it — the allocation and the encode — is ~4 ns and
+has no ceiling measured against it.
+
+THE LESSON, which is why this is item 3 and not a footnote: I ranked a gap from
+two fresh bench rows without searching this file for the work already done on
+it, for the second time in one afternoon (`to_upper` was the first). Both were
+findable with one grep. A ranked item now has to say what was already tried
+before it gets a number.
 
 ### 4. Integer division costs 1203 ps per element — cause unknown, which is why it ranks here
 

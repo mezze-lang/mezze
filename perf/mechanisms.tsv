@@ -1,0 +1,90 @@
+# MEASURED COSTS OF THE LANGUAGE'S OWN OPERATIONS — the core half of the
+# ledger, the peer of coverage.tsv. Hand-edited; perf/mechanisms.md is generated
+# from it by scripts/mech-status.py.
+#
+# WHY THIS FILE EXISTS. coverage.tsv is keyed on `module op` and counts STDLIB
+# operations, so it can only ever account for costs that belong to a module. But
+# most of what a program pays is not in a module: how a call is made, how an
+# effect is dispatched, how a record or a variant is built, whether an
+# allocation escapes. Those were tracked only as PROSE in perf/areas/, with no
+# cell-by-cell accounting and nothing to stop them going stale — and they did go
+# stale, three times in one afternoon (2026-12-10): perf/areas/strings.md said
+# "case conversion is vectorisation" and an optimisation got built against it;
+# PERF-LOG said of the buffer rows "the boundary is not what these rows pay" and
+# 94% of one of them was the boundary; and a ranked OPEN item written that same
+# afternoon claimed a boundary for str::concat that is not reached that way.
+#
+# THE INVENTORY IS MECHANICAL, which is the whole point and the thing the prose
+# could not do. coverage.tsv's denominator is the stdlib's own `pub let`
+# declarations, so it cannot drift from the code. This file's denominator is the
+# `@Operation` classes of the Bytecode DSL — 143 of them, every core operation
+# the compiler can emit — read out of the interpreter source the same way. An
+# operation added to the language appears here as UNMEASURED without anyone
+# remembering to add it.
+#
+# `regime` is what makes the row mean something: an operation's cost is not one
+# number. A record that does not escape costs 159 ps and the same record carried
+# through a loop phi costs 3 769, and both are MakeSingleFieldRecord. So the
+# regime says which, and two rows for one operation are the normal case rather
+# than a contradiction.
+#
+# ps_per_op is what the harness printed, min across its passes, INCLUDING the
+# case's control unless the regime says `net`. `per` is elements touched, 1 for
+# a point operation. Add a line when a row is measured; never delete one — a
+# number that moved is a second line with a later date.
+#
+# operation	regime	ps_per_op	n	per	bench	date
+#
+# ── THE NATIVE-CALL ROUTE, which is the single most load-bearing number here:
+#    it is what EVERY native not given an inline operation pays, and 2026-12-10
+#    priced it on a field read by removing it. buffer::size went 7062 -> 422 ps
+#    for an `elements.length`-class read, so the route is ~6.6 ns of
+#    @TruffleBoundary + a per-call MezzeRecord + a string-keyed HANDLERS lookup.
+#    project_native_boundary_is_the_per_op_floor prices the boundary alone at
+#    4196 ps against 658 for an ordinary call.
+CallNativeRecord	field read via HANDLERS	7062	2.3e7	1	buffersurface:1	2026-12-10
+CallNativeRecord	bool read via HANDLERS	6374	2.4e7	1	buffersurface:2	2026-12-10
+CallNativeRecord	field write via HANDLERS	6197	5e8	1	buffersurface:6	2026-12-10
+CallNativeRecord	one byte appended	20544	1e8	1	buffersurface:3	2026-12-10
+#
+# ── AND THE SAME WORK AS AN INLINE OPERATION, which is the comparand above and
+#    the reason those four rows are worth having. Five containers, two values.
+InlineMapSize	map, O(1) field	415	5e8	1	mapsurface:5	2026-12-10
+InlineMapSize	bytes, O(1) field	416	5e8	1	bytesurface:1	2026-12-10
+InlineMapSize	buffer, O(1) field	422	2.3e7	1	buffersurface:1	2026-12-10
+InlineContainerIsEmpty	map	310	5e8	1	mapsurface:14	2026-12-10
+InlineContainerIsEmpty	bytes	311	5e8	1	bytesurface:2	2026-12-10
+InlineContainerIsEmpty	buffer	326	2.4e7	1	buffersurface:2	2026-12-10
+InlineBufferClear	position reset	308	5e8	1	buffersurface:6	2026-12-10
+InlineBufferWriteByte	one byte, with a clear	1682	1e8	1	buffersurface:3	2026-12-10
+InlineBufferWriteByte	per byte, building 1KB	1082	1.5e5	1024	buffersurface:8	2026-12-10
+#
+# ── ALLOCATION, AND WHETHER IT ESCAPES — the largest open core gap. A record
+#    built in a callee and consumed in the caller is scalarised by partial
+#    escape analysis and costs essentially nothing; the same record carried into
+#    the next iteration flows through a loop phi, materialises, and costs 23x.
+#    The variant pays exactly what the record pays in both regimes, which is why
+#    the planned variant optimisation was cancelled.
+MakeSingleFieldRecord	non-escaping, via a callee	432	2e5	1	variantcost:2	2026-12-10
+MakeSingleFieldRecord	loop-carried	3994	2e5	1	surface:15	2026-12-10
+MakeVariantSingleFieldPayload	non-escaping, via a callee	429	2e5	1	variantcost:3	2026-12-10
+MakeVariantSingleFieldPayload	non-escaping, built in place	1	2e5	1	variantcost:4	2026-12-10
+MakeVariantSingleFieldPayload	Some/None merging at a match	635	2e5	1	variantcost:5	2026-12-10
+MakeRecord2	loop-carried	4063	4e5	1	surface:18	2026-12-10
+MakeRecord3	loop-carried	4155	4e5	1	surface:23	2026-12-10
+MakeRecord4	loop-carried	4669	4e5	1	surface:24	2026-12-10
+#
+# variantcost:4 is recorded as 1 ps deliberately rather than left out: the
+# kernel builds a Some in place and matches it immediately, and the compiler
+# folds the whole loop, so the harness reports a number indistinguishable from
+# zero. That is a real result about the operation (it can be elided entirely)
+# and not a measurement of it, which is what the regime says.
+#
+# ── THE STRING OPERATIONS, whose fixed cost is a boundary one level down from
+#    the inline operation. DirectAdd is NOT in the @Operation inventory because
+#    it is emitted for arithmetic too; concat's row lives on the str page of
+#    coverage.tsv. InlineStringUnary is here because its cost is the JDK's, not
+#    Mezze's: to_upper is 4115 ps fixed + 783 ps/char, and TWO attempts at an
+#    ASCII fast path were reverted — see PERF-LOG OPEN item 2.
+InlineStringUnary	to_upper, 64 chars	54934	2e5	1	surface:4	2026-12-10
+InlineStringSize	O(1) length	1126	2e5	1	surface:1	2026-12-10
