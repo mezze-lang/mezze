@@ -218,4 +218,19 @@ class AppJarTest {
         )
         ZipFile(out).use { z -> assertEquals("svc", String(z.getInputStream(z.getEntry("META-INF/services/x")).readBytes())) }
     }
+
+    @Test
+    fun `a jar written over the last one replaces it, and leaves nothing beside it`() {
+        val rt = runtimeJar()
+        val out = File(dir, "out/app.jar").apply { parentFile.mkdirs() }
+        val templates = File(dir, "templates")
+        assertTrue(AppJar.write(out, rt, templates, app))
+        File(out.parentFile, "app.jar.old-1").writeText("left by a run that was killed")
+        val other = app.map { (n, b) -> n to if (n.endsWith(".meta")) "other".toByteArray() else b }
+        assertTrue(AppJar.write(out, rt, templates, other))
+        ZipFile(out).use { z -> assertEquals("other", String(z.getInputStream(z.getEntry("META-INF/mezze/embedded-app.meta")).readBytes())) }
+        val end = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < end && out.parentFile.list()!!.size > 1) Thread.sleep(10)
+        assertEquals(listOf("app.jar"), out.parentFile.list()!!.toList(), "the jar it replaced, and one left behind, are deleted")
+    }
 }

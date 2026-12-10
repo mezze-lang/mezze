@@ -140,7 +140,7 @@ internal object AppJar {
                     writeFully(out, end.flip())
                 }
             }
-            com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-move") { Files.move(tmp.toPath(), outputJar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
+            com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-move") { replace(tmp, outputJar) }
             return true
         } catch (_: Exception) {
             return false
@@ -270,6 +270,24 @@ internal object AppJar {
         } finally {
             d.end()
         }
+    }
+
+    /**
+     * [tmp] in place of [jar], in one rename, as ever — with the jar it replaces given a second
+     * name first, so the rename frees nothing: the old jar's blocks (~50 MB, ~40 ms to free on
+     * a full disk) are freed on another thread, beside the rest of the build. One a killed run
+     * left behind is deleted by the next.
+     */
+    private fun replace(tmp: File, jar: File) {
+        val dir = jar.parentFile
+        val prefix = jar.name + ".old-"
+        if (jar.isFile) runCatching { Files.createLink(File(dir, prefix + System.nanoTime()).toPath(), jar.toPath()) }
+        Files.move(tmp.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        val stale = dir.listFiles()?.filter { it.name.startsWith(prefix) }.orEmpty()
+        if (stale.isEmpty()) return
+        // Not a daemon: the process ends once it is done (the rest of the build — launchers, the store's
+        // close — runs meanwhile), and leaves no second jar behind.
+        Thread({ for (f in stale) f.delete() }, "mez-jar-old").apply { isDaemon = false; start() }
     }
 
     private fun copy(from: FileChannel, start: Long, count: Long, to: FileChannel) {
