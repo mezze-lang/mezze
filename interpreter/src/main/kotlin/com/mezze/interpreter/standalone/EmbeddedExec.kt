@@ -65,6 +65,8 @@ object EmbeddedExec {
         if (engineAhead != null && !engineAhead.isDone) {
             linkAhead()
             lookAheadNatives(program, embedded.performerRecords)
+            // What the eager compile walks to, decoded while there is still time.
+            if (!"0".equals(System.getenv("MEZZE_EAGER")) && !engineAhead.isDone) program.prefetchReachable(embedded.entryHash)
         }
         executeWithTruffle(
             program = program,

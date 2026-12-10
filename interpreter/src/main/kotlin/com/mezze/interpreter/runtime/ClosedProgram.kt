@@ -93,6 +93,22 @@ class ClosedProgram private constructor(
         }
     }
 
+    /**
+     * Decode everything the start's eager compile will walk to: what the roots it
+     * seeds (main, top-level expressions, the entry) reach. Pure IR walking, no
+     * runtime — so it can run before the engine exists.
+     */
+    fun prefetchReachable(entryHash: String?) {
+        val roots = LinkedHashSet<Hash>()
+        for (i in hashes.indices) {
+            val n = names[i]
+            if (n == com.mezze.language.ast.MagicParams.MAIN_FN || n.startsWith(com.mezze.language.ast.MagicParams.TOPLEVEL_EXPR_PREFIX)) roots.add(hashes[i])
+        }
+        entryHash?.let { Hash(it) }?.takeIf { it in this }?.let { roots.add(it) }
+        if (roots.isEmpty() && hashes.isNotEmpty()) roots.add(hashes.last())
+        ReachabilityWalker.walk(roots, { function(it) })
+    }
+
     /** How many functions have been decoded so far: the start-up guard's counter. */
     fun decodedCount(): Int = decodedCount.get()
 
