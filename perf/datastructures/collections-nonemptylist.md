@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · point floor `nonemptylist::size` = 11 827 ps · walk floor `nonemptylist::size` = 118 ps/elem
+`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · walk floor `nonemptylist::size` = 118 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|

@@ -128,7 +128,14 @@ def page(mod, ben, mea):
     floor = None
     fop = FLOOR_OP.get(m)
     if fop and mea.get((m, fop)):
-        floor = mea[(m, fop)][-1]["ps"]
+        # ONLY FROM A per=1 ROW. The point floor is what a single operation
+        # costs, so a FLOOR_OP row that walks n elements is not one — and
+        # taking it anyway printed `nonemptylist`'s page a "point floor" of
+        # 11 827 ps, which is its `size` over A HUNDRED elements, next to a
+        # walk floor of 118 ps/elem computed from the very same row.
+        fr = mea[(m, fop)][-1]
+        if max(1, int(fr["per"])) == 1:
+            floor = fr["ps"]
 
     # A PER-ELEMENT COST NEEDS A PER-ELEMENT FLOOR. `floor` above is a point
     # operation (`size`, an O(1) field read), so dividing a walk by its `per`
