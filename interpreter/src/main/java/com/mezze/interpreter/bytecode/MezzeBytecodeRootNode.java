@@ -1,5 +1,6 @@
 package com.mezze.interpreter.bytecode;
 
+import com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives;
 import com.mezze.interpreter.nodes.builtin.dsl.NativeHandler;
 import com.mezze.interpreter.nodes.builtin.dsl.NativeHandlers;
 import com.mezze.interpreter.nodes.builtin.dsl.PositionalArgs;
@@ -766,8 +767,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 // Turkish locale: "i".toUpperCase() is U+0130 "İ" there and
                 // U+0049 "I" everywhere else, so the same program produced
                 // different output depending on the machine it ran on.
-                case TO_UPPER   -> s.toUpperCase(java.util.Locale.ROOT);
-                case TO_LOWER   -> s.toLowerCase(java.util.Locale.ROOT);
+                // Both DELEGATE, because this operation and NativeDispatch's
+                // handler are two routes to the same primitive and the
+                // Locale.ROOT rule above is BUG 37's invariant: it must not be
+                // possible to fix it on one route and not the other. It is also
+                // where any future fast path goes, for the same reason — one on
+                // this route only would appear and disappear with how the call
+                // happened to be compiled. See PrimitiveNatives for the two
+                // attempts at such a path and why both were reverted.
+                case TO_UPPER   -> PrimitiveNatives.stringToUpperCase(s);
+                case TO_LOWER   -> PrimitiveNatives.stringToLowerCase(s);
                 case REVERSE    -> new StringBuilder(s).reverse().toString();
                 case TRIM_START -> s.stripLeading();
                 case TRIM_END   -> s.stripTrailing();

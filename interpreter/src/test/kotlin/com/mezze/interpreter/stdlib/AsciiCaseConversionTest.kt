@@ -73,6 +73,28 @@ class AsciiCaseConversionTest {
         "ÅÄÖ åäö",                // non-ascii both cases
         "~",                      // 0x7e, the top printable ASCII character
         "zéa",                 // non-ascii in the MIDDLE
+        // ── ADDED 2026-12-10, the hazards the first eighteen did not reach.
+        "µ",                      // U+00B5 MICRO SIGN upper cases to U+039C GREEK
+                                  // CAPITAL MU: a Latin1 character whose
+                                  // uppercase LEAVES Latin1, so a fast path
+                                  // keyed on "fits in a byte" is wrong here
+                                  // where one keyed on "below 0x80" is not.
+        "ÿ",                      // U+00FF -> U+0178, the other one.
+        "İ",                      // U+0130 lower cases to "i" + U+0307 under
+                                  // Locale.ROOT — the LENGTH-CHANGING case in
+                                  // the LOWER direction, where straße is the
+                                  // upper one.
+        "aßz",                    // ASCII either side of the length-changing
+                                  // character: letters that WOULD convert with
+                                  // +-32 surrounding one that must not, so a
+                                  // per-character bail returns the wrong
+                                  // string where a per-STRING one defers.
+        "世界",                     // a script with no case at all
+        // 100 characters, so any vectorised loop runs whole vectors AND a tail,
+        // with the boundary between them inside a-z. The longest case above is
+        // nineteen, which fits in a single vector on every width.
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" +
+            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx",
     )
 
     /**

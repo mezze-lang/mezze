@@ -686,3 +686,51 @@ buffer	to_bytes	51097	2.6e6	1024	buffersurface:7	2026-12-10
 # numbers are measured, in two different cases, and the variant pays exactly
 # what the record pays either way — which is the real conclusion of cancelling
 # the variant work, now with the escaping half priced too.
+#
+# ─── CORRECTION TO THE to_upper CEILING RECORDED EARLIER TODAY ───────────────
+# The note above this one says: "if to_upper copied at concat's rate a 131-char
+# to_upper would be 8186 + 3445 = 11.6 ns against 106.7 measured, 9.2x, and the
+# 64-char row 9.9 ns against 53.8, 5.4x. That is the largest gap in this harvest
+# and the cheapest to justify." THE MEASUREMENTS STAND AND THE CEILING IS WRONG.
+#
+# concat's 26 ps/char is a bulk arraycopy the JIT vectorises — PERF-LOG's own
+# words, "no per-character operation at all" — while a case conversion must
+# read, compare, blend and write. A transform cannot reach a pure copy's rate,
+# so 783/26 is not a ratio any implementation can close and I should not have
+# quoted it as a ceiling. What is actually measured: the copy of those bytes
+# costs 26-34 ps/char, the transform costs 783, and how much of the difference a
+# VECTORISED transform recovers is UNMEASURED.
+#
+# AND IT WAS ALREADY TRIED HERE. PERF-LOG has "An ASCII fast path for case
+# conversion: tried, measured, REVERTED", and perf/areas/strings.md carries the
+# verdict. to_upper 15 chars 16417 -> 19196 (0.86x, a REGRESSION), 131 chars
+# 108122 -> 79558 (1.36x), 64 chars 54674 -> 42456 (1.29x), per character
+# 790 -> 520 (1.52x). It won the per-character term and lost on short strings
+# because toCharArray/new String inflate Latin1 to UTF-16 and compress back,
+# taking the FIXED cost from 4567 to 11396 ps. "Nothing to find here" is not the
+# lesson; that entry names the blocker as the loop's data-dependent bail on the
+# first non-ASCII character, which is what the attempt now in the tree removes.
+# Ranked, with the prediction stated both ways, as OPEN item 2 in PERF-LOG.
+#
+# THE LESSON FOR THIS LEDGER, which is the part worth keeping: I ranked a gap
+# from two rows of a fresh bench without searching the log for the attempt that
+# had already been made against it. feedback_measure_the_ceiling_before_building
+# _the_optimisation stops work on an optimisation with no measured ceiling; it
+# does not stop quoting the wrong quantity AS the ceiling, and a ratio between
+# two operations that do different amounts of work is the wrong quantity.
+#
+# ATTEMPT TWO AT THE ASCII CASE PATH: REVERTED, 2026-12-10. The note above
+# predicted this both ways, so here is which. A/B on ONE binary and two
+# environments (MEZZE_ASCII_CASE read at class init), one process per row per
+# arm, two passes, min, controls flat within 3%:
+#   to_upper  15 chars   16578 -> 19068   0.87x   A REGRESSION AGAIN
+#   to_upper  64 chars   55034 -> 49157   1.12x
+#   to_upper 131 chars  108412 -> 98915   1.10x
+#   per character          792 ->   688   1.15x     fixed 4698 -> 8748
+# THE DATA-DEPENDENT BAIL WAS NOT THE BLOCKER, which is what the experiment was
+# for. A branch-free loop over a char[] is still scalar at 688 ps a character —
+# two cycles each — and slower per character than attempt one's branching loop,
+# because the reductions it carries are a dependency chain of their own. Two
+# loop shapes, both scalar, both sunk by toCharArray/new String inflating Latin1
+# to UTF-16 and back. No ledger rows change: to_upper stays at 54934/16994/107860
+# from surface:4/19/20, which the OFF arm reproduces to within 3%.

@@ -23,6 +23,200 @@ baseline.
 
 ---
 
+## OPEN — ranked by payoff, 2026-12-10
+
+What to do next, in order, with the measurement that justifies each line and the
+CEILING that says how much is actually there. A row without a ceiling is not
+ranked, it is a guess — `perf/coverage.tsv` is the evidence for every number
+here, and the rule this list is built on is that the ceiling gets measured
+BEFORE the optimisation gets built. Two items below are already closed by that
+rule having been applied, at the bottom, and they cost nothing but the probe.
+
+The gaps are of three kinds, and it is worth naming them because the same three
+account for nearly everything open:
+
+  A. AN OPERATION CROSSES A BOUNDARY IT DOES NOT NEED TO. ~4196 ps per call
+     (`project_native_boundary_is_the_per_op_floor`), plus an argument record,
+     against ~416 ps for the same work as an inline bytecode operation.
+  B. A PER-ELEMENT LOOP RUNS AT SCALAR RATE where the language already copies
+     bytes at 26-40 ps/element. 20x to 30x per element, and it compounds with n.
+  C. AN ALLOCATION ESCAPES and therefore materialises. 159 ps when it does not,
+     ~3.7 ns when it does.
+
+### 1. buffer's whole surface pays kind A — 17x, 20x, 29x, and the fix is precedented
+
+`buffer::size` 7035 ps and `buffer::is_empty` 6267 against the SAME READS at 416
+and 311 on both `bytes` and `map` (`buffersurface:1,2` vs `bytesurface:1,2` and
+`mapsurface:5,14`, all 2026-12-10). All five return a field. The difference is
+that `__native_map_size` and `__native_bytes_size` are in `BytecodeCompiler`'s
+`INLINE_SIZE_NATIVES` and reach an inline bytecode operation, while
+`__native_buffer_size` is an `@TruffleBoundary` static in `IONatives` taking a
+`MezzeRecord`.
+
+`buffer::write_byte` is the same defect with a thousand times the leverage:
+~11978 ps PER BYTE (`buffersurface:8`, 12265239 ps to fill 1024 bytes one call
+at a time) against 36 ps/byte when the same bytes go in one `buffer::write`
+(`buffersurface:4`). The per-call figure is corroborated additively — clear
+16175 + write_byte ~11978 = 28153 against `buffersurface:3`'s measured 28612.
+
+CEILING: measured, twice, in sibling rows of the same bench family. PRECEDENT:
+that set already absorbed `sorted_map`/`sorted_set`/`deque` off a measured 20.8x
+and `seq`/`list`/`bytes` off 8522 -> 4107 ps, and its class comment calls the
+old shape a HOLE. This is the cheapest large win on the list.
+
+### 2. str::to_upper — TWO attempts have now failed, and the second one cleared the first's suspect
+
+NOT AVAILABLE THE WAY IT HAS BEEN TRIED, and this is the ranked entry for what
+is left rather than a thing to go and do.
+
+First, a correction to what I wrote earlier today: I claimed 9.2x was available
+off a ceiling "measured in the same process". The measurement was right, the
+ceiling was wrong. `concat`'s 26 ps/char is a bulk `arraycopy` the JIT
+vectorises — **no per-character operation at all** — while a case conversion
+reads, compares, blends and writes. A transform cannot reach a pure copy's rate,
+so 783/26 is not a ratio anything can close. It bounds the COPY COMPONENT, which
+is a different and much smaller claim.
+
+ATTEMPT ONE won the per-character term (790 -> 520 ps) and lost on short
+strings, 0.86x, because `toCharArray`/`new String(char[])` inflate Latin1 to
+UTF-16 and back — fixed cost 4 567 -> 11 396 ps. Its verdict named the blocker:
+"neither is vectorised, and neither CAN be while the loop carries a
+data-dependent bail for the first non-ASCII character."
+
+ATTEMPT TWO removed exactly that bail — accumulate every code unit, test once
+after the loop, so no data-dependent exit and the per-character work is a
+compare and a blend. A/B on ONE binary and two environments (`MEZZE_ASCII_CASE`
+read at class init, so the arms differ in one static final and nothing else),
+one process per row per arm, two passes, min:
+
+```
+  row                       OFF        ON     ratio
+  to_upper  15 chars     16 578    19 068    0.87x   <- a REGRESSION again
+  to_upper  64 chars     55 034    49 157    1.12x
+  to_upper 131 chars    108 412    98 915    1.10x
+  str::size    (ctl)      1 004     1 023     flat
+  str::concat  (ctl)      9 788    10 077     flat
+  str::contains(ctl)      5 508     5 643     flat
+
+  per character              792       688    1.15x
+  fixed cost               4 698     8 748
+```
+
+**So the bail was not the blocker.** A branch-free loop over a `char[]` does not
+vectorise here either: 688 ps a character is still about two cycles EACH, and it
+is SLOWER per character than attempt one's branching loop, because the two
+reductions it carries are themselves a dependency chain. Two loop shapes, one
+with the bail and one without, both scalar, both sunk by the same inflate and
+compress. Reverted, and the suspect is eliminated rather than still open — which
+is the whole return on the experiment.
+
+WHAT IS LEFT, and it is the only thing left: stop hoping the host compiler
+vectorises this and write the vectors. The Vector API is already loaded in this
+build for `SeqSumLongSIMDNode`. The shape wants to run over LATIN1 BYTES rather
+than inflated chars, which also deletes the inflate/compress fixed cost that
+sank both attempts — and that is the harder part, because detecting a non-Latin1
+string through the public API without a pass of its own is the problem neither
+attempt solved. Ranked BELOW item 1 for that reason: item 1 is 17x with a
+precedent in the same file, and this is an unknown fraction of 30x with two
+failures behind it.
+
+Kept from attempt two: both routes to the primitive now delegate to one
+implementation, so the `Locale.ROOT` rule lives in one place; and
+`AsciiCaseConversionTest` is at 24 inputs, each checked against the JDK's own
+`Locale.ROOT` answer, with `U+00B5` and `U+00FF` (the two Latin1 characters
+whose uppercase LEAVES Latin1), `U+0130` (length-changing in the LOWER
+direction), `aßz`, a caseless script and a 100-character string added for the
+hazards the original eighteen did not reach.
+
+### 3. The ~8 ns every allocating str call pays — kind A, across the module
+
+`str::concat`'s fixed cost is 8186 ps before a single character is copied, and
+every allocating str op pays it. `str::split` is that cost thirteen times over:
+161929 ps for 13 pieces is 12456 per piece, so split is NOT a scan problem. For
+scale, `project_native_boundary_is_the_per_op_floor` prices a boundaried native
+call at 4196 ps against 658 ps for an ordinary call, so roughly half of the 8 ns
+is the crossing and the rest is the allocation and the encode.
+
+This is the systemic version of item 1 and it is worth doing AFTER it, because
+item 1 establishes on a small surface whether moving a native to an inline
+operation really recovers the full 4196 ps or leaves the callee's own boundary
+behind — which is exactly what the narrow-ABI attempt on `deque::peek_front`
+found when it returned only 1.14x.
+
+### 4. Integer division costs 1203 ps per element — cause unknown, which is why it ranks here
+
+`bytesurface:9` and `bytesurface:15` differ in ONE character — the callback is
+`x / 2` in one and `x * 2` in the other — and cost 1495501 against 263435 ps per
+1024 bytes. So the divide is 1203 ps per element and 83% of `bytes::map`.
+Dividing by a power of two is the one divide every compiler strength-reduces to
+a shift, so 1.2 ns says this one is not reduced and probably is not an intrinsic
+either. No ceiling yet and no cause: the next step is a probe in the numbers
+phase, not a fix. `project_boxing_elimination_blocked` is SUPERSEDED and boxing
+elimination is ON for `{long,double,boolean}`, so that is not the answer.
+
+### 5. Folding a hash map costs 6.6x folding a sorted one — kind B
+
+`map::fold` 3034 ps/elem and `set::fold` 2202 against `sorted_map::fold` 457 and
+`sorted_set::fold` 471 (`collfold`, 2026-11-21). The array-backed containers
+walk contiguous memory; the hash ones walk buckets. CEILING: the sorted number,
+in the same bench. This is the largest per-element gap among the collections and
+it sits under every whole-collection operation on the map page, where `keys`,
+`values`, `to_seq`, `map_values`, `filter`, `count` and `merge` all run at 6 to
+25 ns PER ELEMENT.
+
+### 6. A loop-carried allocation materialises — 23x, kind C
+
+A record built in a callee and consumed immediately costs 159 ps net
+(`variantcost:2`); the same record carried in a loop parameter costs ~3.7 ns
+(`surface:15`). PEA scalarises the first and cannot the second, because the
+value flows through a loop phi. `project_record_fields_always_boxed` is the
+other half: a one-field record of an `Int` is two allocations, not one. CEILING
+measured in two independent cases. This is the real content of what the variant
+work turned out to be — see CANCELLED below.
+
+### 7. D1 — the dispatch specialisation miss, diagnostic first
+
+105 of 110 sites miss. Nothing here is a fix yet: the number is a count, not a
+cost, and no row prices what a miss costs against a hit. A diagnostic that
+prices one miss comes before any work, or the ranking has no place to put it.
+
+### The instrument, what is still wrong with it
+
+  - THE HARNESS SHOULD SIZE EACH ROW FROM ITS OWN FIRST WARMUP PASS. Five
+    surface cases hand ONE n to every row, and the rows' costs span 680 ps to
+    25 us — 36000x. At one n, twelve rows came back warmup-flagged and fifteen
+    were lost to a timeout; with each row's n picked by hand from its own cost,
+    NOT ONE row carried a flag. Doing that by hand does not scale and does not
+    survive the next person.
+  - `bench/cases/fuseall` HAS NO BARE-LOOP CONTROL, so its rows cannot be read
+    against a floor at all, and its header prose claims 18.4/9.6 ns where it now
+    measures 2.0/1.4.
+  - `deque::push_back` IS A GROWTH-BOUND ROW READ AS A POINT COST: 9102 ps at
+    n=1e7, 25100 at 4e7, 47194 at 2e7. It needs a fixed-size kernel.
+  - EVERY NUMBER IN THE LEDGER IS TRUFFLE-ON-HOTSPOT, not a native image —
+    `.build/<case>` is a jar on `java` with the Graal JIT through JVMCI, Serial
+    GC, -Xmx4g. Consistent, so fine for ranking, which is what the ledger is
+    for; but no row should be quoted as a native-image cost, and the shipped
+    configuration is therefore unmeasured.
+
+### CANCELLED by measuring the ceiling first
+
+  - THE VARIANT TAX. Phase 1a was going to attack "the ~3.6 ns a variant costs,
+    paid on every Option and Result in the language". `variantcost` prices a
+    non-escaping Option at 429 ps against the same shape as a record at 432, two
+    picoseconds apart over a 1e8-iteration window with flat collection counts,
+    and a real alternating Some/None merge at 635 against 747 for the two-branch
+    record that would replace it — the variant is CHEAPER, because `None`
+    carries no payload and `{ val = 0 }` is still an allocation. PERF-LOG's
+    "build+match 8480 = alloc 3601 + match 2294" does not reproduce in this
+    regime. What is left of it is item 6, which is about escaping, not variants.
+  - THE THREE-FIELD RECORD CLIFF. 1->3994, 2->4356, 3->7321, 4->4284 ps looked
+    like a layout cliff at three fields. Re-run at n=4e5, two passes: 3940/3743,
+    4063/4516, 4155/4501, 4669/4629. Monotonic and nearly flat. There was
+    nothing to fix; 7321 was one noisy sample.
+
+---
+
 ## THE LEDGER — every cell, four states, no blanks
 
 The ranking instrument. Everything below this section is narrative and evidence;

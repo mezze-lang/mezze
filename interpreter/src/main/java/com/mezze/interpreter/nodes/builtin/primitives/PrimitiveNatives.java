@@ -353,6 +353,53 @@ public final class PrimitiveNatives {
         return s.length();
     }
 
+    /**
+     * AN ASCII FAST PATH HERE HAS NOW FAILED TWICE, for two different reasons,
+     * and the second attempt is what eliminated the first one's suspect. Do not
+     * try a third without reading both.
+     *
+     * <p>ATTEMPT ONE (PERF-LOG, "An ASCII fast path for case conversion: tried,
+     * measured, REVERTED") won the per-character term, 790 -> 520 ps, and lost
+     * anyway: {@code toCharArray} inflates a Latin1 string to UTF-16 and
+     * {@code new String(char[])} compresses it back, which took the FIXED cost
+     * from 4567 to 11396 ps and made 15-character strings 0.86x. Its verdict
+     * named the blocker as the loop's data-dependent bail on the first
+     * non-ASCII character: "neither is vectorised, and neither CAN be while the
+     * loop carries" it.
+     *
+     * <p>ATTEMPT TWO (2026-12-10) removed exactly that. It accumulated every
+     * code unit into an {@code int} and tested it ONCE after the loop, so there
+     * was no data-dependent exit and the per-character work was a compare and a
+     * blend. A/B on ONE binary, two environments, controls flat:
+     *
+     * <pre>
+     *   to_upper  15 chars   16 578 -> 19 068   0.87x   a REGRESSION again
+     *   to_upper  64 chars   55 034 -> 49 157   1.12x
+     *   to_upper 131 chars  108 412 -> 98 915   1.10x
+     *   per character           792 ->    688   1.15x
+     * </pre>
+     *
+     * <p>SO THE BAIL WAS NOT THE BLOCKER. A branch-free loop over a char[] does
+     * not vectorise here either — 688 ps a character is still about two cycles
+     * EACH — and it is slower per character than attempt one's branching loop
+     * was, because the reductions it carries are themselves a dependency. Two
+     * loop shapes, one with the bail and one without, both scalar.
+     *
+     * <p>WHAT IS LEFT TO TRY, and the only thing left: stop hoping the host
+     * compiler vectorises this and write the vectors. The Vector API is already
+     * loaded in this build for {@code SeqSumLongSIMDNode}, and the shape wants
+     * to run over LATIN1 BYTES rather than inflated chars, which also deletes
+     * the inflate/compress fixed cost that sank both attempts. Note that the
+     * ceiling is NOT {@code str::concat}'s 26 ps/char: that is a bulk
+     * arraycopy with no per-character operation at all, so it bounds the copy
+     * component and nothing more.
+     *
+     * <p>Both routes to this primitive — {@link
+     * com.mezze.interpreter.bytecode.MezzeBytecodeRootNode.InlineStringUnary}
+     * and NativeDispatch's handler — delegate here, which is the one thing
+     * attempt two left behind: the {@code Locale.ROOT} rule is BUG 37's
+     * invariant and belongs in ONE place.
+     */
     @TruffleBoundary
     public static String stringToLowerCase(String s) {
         // Locale.ROOT: a language primitive must not vary by host locale.
@@ -363,7 +410,7 @@ public final class PrimitiveNatives {
 
     @TruffleBoundary
     public static String stringToUpperCase(String s) {
-        // Locale.ROOT — same reason as strToLower above.
+        // Locale.ROOT — same reason as stringToLowerCase above.
         return s.toUpperCase(java.util.Locale.ROOT);
     }
 

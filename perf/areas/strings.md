@@ -18,9 +18,51 @@ An ASCII fast path for case conversion: **tried, measured, reverted.** The gap
 is vectorisation, not the branch. `str::create` is 7.9 ns + 33.7 ps/char and
 `to_upper`'s 23x is the vectorised copy.
 
+**A second attempt, 2026-12-10: also reverted, and it cleared the first one's
+suspect.** The first verdict blamed the loop's data-dependent bail on the first
+non-ASCII character for the failure to vectorise, so this one removed it —
+accumulate every code unit, test once after the loop, no data-dependent exit.
+A/B on one binary and two environments, controls flat:
+
+| row | OFF | ON | |
+|---|---|---|---|
+| `to_upper` 15 chars | 16 578 | 19 068 | **0.87x** |
+| `to_upper` 64 chars | 55 034 | 49 157 | 1.12x |
+| `to_upper` 131 chars | 108 412 | 98 915 | 1.10x |
+| per character | 792 | 688 | 1.15x |
+
+**The bail was not the blocker.** A branch-free loop over a `char[]` is still
+scalar at 688 ps a character — two cycles each — and slower per character than
+the branching one, because its reductions are a dependency chain of their own.
+What is left is to write the vectors explicitly, over Latin1 BYTES rather than
+inflated chars, with the Vector API this build already loads. And the 9.2x
+quoted for this on the morning of 2026-12-10 was wrong: it compared a transform
+against a bulk `arraycopy`, which is not a rate a transform can reach.
+
 ## Open
 
-`bench/cases/str_bench` prints ONE row with no argument (`str_size`), the same
-all-rows gap `asyncsurface`, `collfold` and `recordcost` have. The string
-surface therefore has almost no coverage: nothing measures `concat`, `slice`,
-`index_of`, `replace`, `trim`, `pad`, or the codec paths.
+**Coverage arrived 2026-12-10.** `bench/cases/surface` had been measuring the
+string surface since November and none of it had reached `perf/coverage.tsv`,
+which is why this section used to say there was almost none. The `str` page now
+carries `size` (1126 ps, and the page's floor), `concat`, `contains`,
+`to_upper` and `split`, plus `int::to_str` — and the shape they make is
+**a fixed cost plus a copy**:
+
+| | fixed | per char |
+|---|---|---|
+| `concat` | 8 186 ps | 26 ps — vectorised |
+| `to_upper` | 4 115 ps | 783 ps — scalar |
+
+Fitted from two lengths each, and the `to_upper` line predicts the independent
+64-char row to 0.8%. The model is additive across operations too:
+`int::to_str+concat` measures 16 186 where `to_str` 6 801 + `concat`(65) 9 241
+= 16 042, 0.9% out. `str::split` is the fixed cost thirteen times over — 161 929
+ps for 13 pieces is 12 456 each — so split is not a scan problem, it is
+thirteen allocations. `contains` (80 ps/char) and string equality (84) are
+already at copy rate.
+
+Still unmeasured: `slice`, `replace`, `trim`, `pad`, `index_of`, `substring`,
+`chars`, `lines`, `words`, `glob_match`, the case-style conversions, and the
+codec paths. `bench/cases/str_bench` still prints ONE row with no argument
+(`str_size`), the same all-rows gap `asyncsurface`, `collfold` and `recordcost`
+have.
