@@ -572,6 +572,8 @@ object NativeBuildPath {
         entryName: String?,
         performerRecords: List<Array<String>>,
         resultPrintType: com.mezze.language.truffleir.PrintType? = null,
+        /** Each IR element's byte length, for a jar: the app finds a function without reading through the list. */
+        irElementSizes: List<Int>? = null,
     ): ByteArray = StoreSerialization.serializeEmbeddedAppMeta(
         StoreSerialization.EmbeddedAppMeta(
             appName = appName,
@@ -579,6 +581,7 @@ object NativeBuildPath {
             entryName = entryName,
             performerRecords = performerRecords.map { it.toList() },
             resultPrintType = resultPrintType,
+            irElementSizes = irElementSizes,
         )
     )
 

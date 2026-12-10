@@ -32,13 +32,15 @@ object EmbeddedAppLoader {
             val descBytes = readEntry(cl, "META-INF/mezze/embedded-app.meta")
                 ?: return  // resource present but descriptor missing — abort
 
+            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes)
             if (System.getProperty("org.graalvm.nativeimage.imagecode") == "buildtime") {
                 // A native image keeps what is decoded here, in its heap: decode it all.
                 EmbeddedApp.functions = StoreSerialization.deserializeFunctionIRList(fnBytes)
             } else {
-                // A JVM decodes a function when it is first called (ClosedProgram); a list
-                // not laid out as `mez build` writes it is decoded whole, as before.
-                EmbeddedApp.program = com.mezze.interpreter.runtime.ClosedProgram.fromEncodedList(fnBytes) {
+                // A JVM decodes a function when it is first called (ClosedProgram), finding it
+                // by the element sizes the build wrote (else by reading through the list); a
+                // list not laid out as `mez build` writes it is decoded whole, as before.
+                EmbeddedApp.program = com.mezze.interpreter.runtime.ClosedProgram.fromEncodedList(fnBytes, desc.irElementSizes) {
                     StoreSerialization.deserializeFunctionIRElement(it)
                 } ?: com.mezze.interpreter.runtime.ClosedProgram.of(StoreSerialization.deserializeFunctionIRList(fnBytes))
             }
@@ -49,7 +51,6 @@ object EmbeddedAppLoader {
             //   "entryName": String?,  // display-only
             //   "performers": List<List<String>>
             // }
-            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes)
             EmbeddedApp.appName = desc.appName
             EmbeddedApp.entryHash = desc.entryHash
             EmbeddedApp.entryName = desc.entryName

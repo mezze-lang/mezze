@@ -103,8 +103,11 @@ class ClosedProgram private constructor(
          * Null when [bytes] is not laid out that way — the caller decodes it whole.
          */
         @JvmStatic
-        fun fromEncodedList(bytes: ByteArray, decodeElement: (ByteArray) -> FunctionIR): ClosedProgram? {
-            val index = CborListIndex.read(bytes) ?: return null
+        @JvmOverloads
+        fun fromEncodedList(bytes: ByteArray, sizes: IntArray? = null, decodeElement: (ByteArray) -> FunctionIR): ClosedProgram? {
+            // The build's element sizes, when it wrote them, save reading through the list.
+            val index = (if (sizes != null) CborListIndex.fromSizes(bytes, sizes) else null)
+                ?: CborListIndex.read(bytes) ?: return null
             return ClosedProgram(index.hashes.map { Hash(it) }, index.names) { i ->
                 decodeElement(bytes.copyOfRange(index.starts[i], index.ends[i]))
             }
@@ -126,6 +129,28 @@ internal class CborListIndex(
 ) {
     companion object {
         fun read(b: ByteArray): CborListIndex? = try { Reader(b).list() } catch (_: RuntimeException) { null }
+
+        /** The index from each element's length; null when they do not tile the list exactly. */
+        fun fromSizes(b: ByteArray, sizes: IntArray): CborListIndex? = try {
+            val r = Reader(b)
+            val n = sizes.size
+            val starts = IntArray(n); val ends = IntArray(n)
+            val hashes = arrayOfNulls<String>(n); val names = arrayOfNulls<String>(n)
+            var at = 1
+            var ok = b.isNotEmpty() && (b[0].toInt() and 0xff) == 0x9F
+            var i = 0
+            while (ok && i < n) {
+                starts[i] = at; ends[i] = at + sizes[i]
+                r.p = at
+                val head = r.headAt()
+                if (head == null || ends[i] > b.size - 1) ok = false
+                else { hashes[i] = head.first; names[i] = head.second; at = ends[i] }
+                i++
+            }
+            @Suppress("UNCHECKED_CAST")
+            if (!ok || at != b.size - 1 || (b[at].toInt() and 0xff) != 0xFF) null
+            else CborListIndex(starts, ends, hashes as Array<String>, names as Array<String>)
+        } catch (_: RuntimeException) { null }
     }
 
     private class Reader(val b: ByteArray) {
@@ -154,6 +179,8 @@ internal class CborListIndex(
             @Suppress("UNCHECKED_CAST")
             return CborListIndex(starts.copyOf(n), ends.copyOf(n), hashes.copyOf(n) as Array<String>, names.copyOf(n) as Array<String>)
         }
+
+        fun headAt(): Pair<String, String>? = head()
 
         /** An element's `hash` and `name`, its first two entries; null if it does not start that way. */
         private fun head(): Pair<String, String>? {

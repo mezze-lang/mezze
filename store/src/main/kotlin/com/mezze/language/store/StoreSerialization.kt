@@ -218,6 +218,13 @@ object StoreSerialization {
          * compiler refactor a protocol break.
          */
         val resultPrintType: com.mezze.language.truffleir.PrintType? = null,
+        /**
+         * The byte length of each element of the app's IR list, in order — what
+         * lets a built app find each function without reading through the list
+         * (it decodes a function when first called). Null where nobody needs it
+         * (native images decode the whole list at build time; eval closures).
+         */
+        val irElementSizes: List<Int>? = null,
     )
 
     fun serializeEmbeddedAppMeta(meta: EmbeddedAppMeta): ByteArray =
@@ -237,6 +244,7 @@ object StoreSerialization {
             entryName = raw.entryName,
             performerRecords = raw.performerRecords.map { it.toTypedArray() },
             resultPrintType = raw.resultPrintType,
+            irElementSizes = raw.irElementSizes?.toIntArray(),
         )
     }
 
@@ -249,6 +257,8 @@ object StoreSerialization {
         val performerRecords: List<Array<String>>,
         /** See [EmbeddedAppMeta.resultPrintType]. Null for an ordinary app. */
         val resultPrintType: com.mezze.language.truffleir.PrintType? = null,
+        /** See [EmbeddedAppMeta.irElementSizes]. */
+        val irElementSizes: IntArray? = null,
     )
 
     fun serializeTypedLetDecl(decl: com.mezze.language.typedast.TypedLetDecl): ByteArray =
