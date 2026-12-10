@@ -39,12 +39,19 @@ abstract class StampedModulesContract {
     }
 
     @Test
-    fun `keeping a newer one replaces the older`() {
+    fun `a newer state gives the module its record, and the last few trees stay under their keys`() {
         store.putStampedModule("app::lib", "k1", record, tree, impls)
         store.putStampedModule("app::lib", "k2", tree, record, impls)
-        assertNull(store.getStampedTree("app::lib", "k1"))
+        // Another process stamped k2: one still reading k1's tree finds it.
+        assertArrayEquals(tree, store.getStampedTree("app::lib", "k1"))
         assertArrayEquals(tree, store.getStampRecord("app::lib"))
         assertArrayEquals(record, store.getStampedTree("app::lib", "k2"))
+        val n = com.mezze.language.store.CHECKED_STATES
+        for (i in 3..n + 2) store.putStampedModule("app::lib", "k$i", byteArrayOf(i.toByte()), tree, impls)
+        assertNull(store.getStampedTree("app::lib", "k1"), "only the newest states are kept")
+        assertNull(store.getStampedImpls("app::lib", "k2"))
+        assertArrayEquals(byteArrayOf((n + 2).toByte()), store.getStampRecord("app::lib"))
+        assertArrayEquals(byteArrayOf((n + 2).toByte()), store.getStampRecords().getValue("app::lib"))
     }
 
     @Test

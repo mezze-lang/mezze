@@ -172,6 +172,9 @@ class SQLiteMezzeStore private constructor(
         // 33: source files named relative to the project (SourcePaths) in every Loc and
         //    function kept; a store from before names them where the project was on disk.
         //    (33 = 32's decl rows together with the relative paths: both sides' tables.)
+        //    checked_modules keeps a module's last few states (module_path, key), not one:
+        //    a process keeping one state no longer takes away the body another still reads.
+        //    stamped_modules likewise (module_path, key); a module's record is its newest row's.
         const val SCHEMA_VERSION = 33
 
         /** Metadata values at least this long are stored deflated. */
@@ -1342,15 +1345,19 @@ class SQLiteMezzeStore private constructor(
             """.trimIndent())
             s.executeUpdate("CREATE INDEX idx_occurrences_module ON syntax_occurrences(module_path)")
 
-            // A module as last checked: its interface, and its body, read only
-            // when asked for. One row per module; `key` is what it was checked
-            // from. Compiler-derived, so a new `mez` wipes it with the rest.
+            // A module as recently checked: its interface, and its body, read only
+            // when asked for. A row per module and `key` (what it was checked from),
+            // the last CHECKED_STATES of a module kept: several processes share the
+            // store (`mez dev` beside agents' `mez check`s), and one keeping another
+            // state of a module must not take away the body a second one still reads
+            // under its own key. Compiler-derived, so a new `mez` wipes it with the rest.
             s.executeUpdate("""
                 CREATE TABLE checked_modules (
-                    module_path TEXT PRIMARY KEY,
+                    module_path TEXT NOT NULL,
                     key         TEXT NOT NULL,
                     interface   BLOB NOT NULL,
-                    body        BLOB NOT NULL
+                    body        BLOB NOT NULL,
+                    PRIMARY KEY (module_path, key)
                 )
             """.trimIndent())
 
@@ -1434,17 +1441,19 @@ class SQLiteMezzeStore private constructor(
                 ) WITHOUT ROWID
             """.trimIndent())
 
-            // A module as last stamped: the record of what it was stamped from
+            // A module as recently stamped: the record of what it was stamped from
             // and what its importers need of it, and the stamped tree, read only
-            // when asked for. One row per module. Compiler-derived, wiped with
-            // the rest by a new `mez`.
+            // when asked for. A row per module and key, the last CHECKED_STATES kept
+            // (as checked_modules): the newest row's record is the module's. Compiler-
+            // derived, wiped with the rest by a new `mez`.
             s.executeUpdate("""
                 CREATE TABLE stamped_modules (
-                    module_path TEXT PRIMARY KEY,
+                    module_path TEXT NOT NULL,
                     key         TEXT NOT NULL,
                     record      BLOB NOT NULL,
                     tree        BLOB NOT NULL,
-                    impls       BLOB NOT NULL
+                    impls       BLOB NOT NULL,
+                    PRIMARY KEY (module_path, key)
                 )
             """.trimIndent())
 
@@ -2531,6 +2540,13 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("INSERT OR REPLACE INTO checked_modules (module_path, key, interface, body) VALUES (?, ?, ?, ?)")
     }
 
+    private val pruneCheckedStmt: PreparedStatement by lazy {
+        conn.prepareStatement(
+            "DELETE FROM checked_modules WHERE module_path = ? AND rowid NOT IN " +
+                "(SELECT rowid FROM checked_modules WHERE module_path = ? ORDER BY rowid DESC LIMIT ?)"
+        )
+    }
+
     // Kept as written, not deflated (schema 26): what is put here is compact
     // already (CompactBinary), and deflating it cost more than encoding it.
     override fun putCheckedModule(modulePath: String, key: String, interfaceBytes: ByteArray, body: ByteArray) {
@@ -2542,6 +2558,11 @@ class SQLiteMezzeStore private constructor(
             putCheckedStmt.setBytes(3, packedInterface)
             putCheckedStmt.setBytes(4, packedBody)
             putCheckedStmt.executeUpdate()
+            // The newest states stay (a replaced row is re-inserted, so newest by rowid); older ones go.
+            pruneCheckedStmt.setString(1, modulePath)
+            pruneCheckedStmt.setString(2, modulePath)
+            pruneCheckedStmt.setInt(3, com.mezze.language.store.CHECKED_STATES)
+            pruneCheckedStmt.executeUpdate()
             putSinceCheckpoint += packedInterface.size + packedBody.size
         }
     }
@@ -2878,6 +2899,13 @@ class SQLiteMezzeStore private constructor(
         conn.prepareStatement("INSERT OR REPLACE INTO stamped_modules (module_path, key, record, tree, impls) VALUES (?, ?, ?, ?, ?)")
     }
 
+    private val pruneStampedStmt: PreparedStatement by lazy {
+        conn.prepareStatement(
+            "DELETE FROM stamped_modules WHERE module_path = ? AND rowid NOT IN " +
+                "(SELECT rowid FROM stamped_modules WHERE module_path = ? ORDER BY rowid DESC LIMIT ?)"
+        )
+    }
+
     // Kept as written, as putCheckedModule keeps its bytes.
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) {
         val packedRecord = record
@@ -2890,12 +2918,16 @@ class SQLiteMezzeStore private constructor(
             putStampedStmt.setBytes(4, packedTree)
             putStampedStmt.setBytes(5, packedImpls)
             putStampedStmt.executeUpdate()
+            pruneStampedStmt.setString(1, modulePath)
+            pruneStampedStmt.setString(2, modulePath)
+            pruneStampedStmt.setInt(3, com.mezze.language.store.CHECKED_STATES)
+            pruneStampedStmt.executeUpdate()
             putSinceCheckpoint += packedRecord.size + packedTree.size + packedImpls.size
         }
     }
 
     private val getStampRecordStmt: PreparedStatement by lazy {
-        conn.prepareStatement("SELECT record FROM stamped_modules WHERE module_path = ?")
+        conn.prepareStatement("SELECT record FROM stamped_modules WHERE module_path = ? ORDER BY rowid DESC LIMIT 1")
     }
 
     override fun getStampRecord(modulePath: String): ByteArray? {
@@ -2907,7 +2939,7 @@ class SQLiteMezzeStore private constructor(
     }
 
     private val getStampRecordsStmt: PreparedStatement by lazy {
-        conn.prepareStatement("SELECT module_path, record FROM stamped_modules")
+        conn.prepareStatement("SELECT module_path, record FROM stamped_modules ORDER BY rowid")
     }
 
     override fun getStampRecords(): Map<String, ByteArray> {

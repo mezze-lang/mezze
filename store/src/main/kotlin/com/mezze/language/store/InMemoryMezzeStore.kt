@@ -355,23 +355,26 @@ class InMemoryMezzeStore : MezzeStore {
     override fun getExpansion(macro: Hash, inputHash: String): ByteArray? = expansions[macro to inputHash]
 
     private class Checked(val key: String, val interfaceBytes: ByteArray, val body: ByteArray)
-    private val checked = java.util.concurrent.ConcurrentHashMap<String, Checked>()
+    /** Each module's newest checked states, oldest first: the last [CHECKED_STATES] kept, as the SQLite store does. */
+    private val checked = java.util.concurrent.ConcurrentHashMap<String, List<Checked>>()
 
     override fun putCheckedModule(modulePath: String, key: String, interfaceBytes: ByteArray, body: ByteArray) {
-        checked[modulePath] = Checked(key, interfaceBytes, body)
+        checked.compute(modulePath) { _, was ->
+            (was.orEmpty().filter { it.key != key } + Checked(key, interfaceBytes, body)).takeLast(CHECKED_STATES)
+        }
     }
 
-    /** The bytes kept of checked modules — interfaces and bodies — for measuring what keeping a project costs. */
-    fun checkedBytes(): Long = checked.values.sumOf { it.interfaceBytes.size.toLong() + it.body.size }
+    /** The bytes kept of checked modules — interfaces and bodies, each module's newest state — for measuring what keeping a project costs. */
+    fun checkedBytes(): Long = checked.values.sumOf { it.last().let { c -> c.interfaceBytes.size.toLong() + c.body.size } }
 
-    /** The bytes kept of checked modules' interfaces alone. */
-    fun checkedInterfaceBytes(): Long = checked.values.sumOf { it.interfaceBytes.size.toLong() }
+    /** The bytes kept of checked modules' interfaces alone (each module's newest state). */
+    fun checkedInterfaceBytes(): Long = checked.values.sumOf { it.last().interfaceBytes.size.toLong() }
 
     override fun getCheckedInterface(modulePath: String, key: String): ByteArray? =
-        checked[modulePath]?.takeIf { it.key == key }?.interfaceBytes
+        checked[modulePath]?.lastOrNull { it.key == key }?.interfaceBytes
 
     override fun getCheckedBody(modulePath: String, key: String): ByteArray? =
-        checked[modulePath]?.takeIf { it.key == key }?.body
+        checked[modulePath]?.lastOrNull { it.key == key }?.body
 
     private val loweredUnits = java.util.concurrent.ConcurrentHashMap<Hash, Pair<Hash, ByteArray>>()
     override fun putLoweredUnit(unit: Hash, key: Hash, ir: ByteArray) { loweredUnits[unit] = key to ir }
@@ -394,21 +397,24 @@ class InMemoryMezzeStore : MezzeStore {
         modulePaths.mapNotNull { p -> warned[p]?.let { p to it } }.toMap()
 
     private class Stamped(val key: String, val record: ByteArray, val tree: ByteArray, val impls: ByteArray)
-    private val stamped = java.util.concurrent.ConcurrentHashMap<String, Stamped>()
+    /** Each module's newest stamped states, oldest first (the last [CHECKED_STATES]). */
+    private val stamped = java.util.concurrent.ConcurrentHashMap<String, List<Stamped>>()
 
     override fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray) {
-        stamped[modulePath] = Stamped(key, record, tree, impls)
+        stamped.compute(modulePath) { _, was ->
+            (was.orEmpty().filter { it.key != key } + Stamped(key, record, tree, impls)).takeLast(CHECKED_STATES)
+        }
     }
 
     override fun getStampedImpls(modulePath: String, key: String): ByteArray? =
-        stamped[modulePath]?.takeIf { it.key == key }?.impls
+        stamped[modulePath]?.lastOrNull { it.key == key }?.impls
 
-    override fun getStampRecord(modulePath: String): ByteArray? = stamped[modulePath]?.record
+    override fun getStampRecord(modulePath: String): ByteArray? = stamped[modulePath]?.lastOrNull()?.record
 
-    override fun getStampRecords(): Map<String, ByteArray> = stamped.mapValues { it.value.record }
+    override fun getStampRecords(): Map<String, ByteArray> = stamped.mapValues { it.value.last().record }
 
     override fun getStampedTree(modulePath: String, key: String): ByteArray? =
-        stamped[modulePath]?.takeIf { it.key == key }?.tree
+        stamped[modulePath]?.lastOrNull { it.key == key }?.tree
 
     override fun findOccurrences(kind: String, symbol: String?): List<OccurrenceRow> =
         occurrences.values.flatten().filter { it.kind == kind && (symbol == null || it.symbol == symbol) }

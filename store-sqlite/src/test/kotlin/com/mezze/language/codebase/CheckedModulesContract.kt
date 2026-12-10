@@ -34,11 +34,28 @@ abstract class CheckedModulesContract {
     }
 
     @Test
-    fun `keeping a newer one replaces the older`() {
+    fun `a newer state is read under its key, beside the last few older ones`() {
         store.putCheckedModule("app::lib", "k1", iface, body)
         store.putCheckedModule("app::lib", "k2", body, iface)
-        assertNull(store.getCheckedInterface("app::lib", "k1"))
+        // Another process kept k2; one that read k1's interface still reads k1's body.
+        assertArrayEquals(body, store.getCheckedBody("app::lib", "k1"))
         assertArrayEquals(body, store.getCheckedInterface("app::lib", "k2"))
+        assertArrayEquals(iface, store.getCheckedBody("app::lib", "k2"))
+    }
+
+    @Test
+    fun `only the newest states of a module are kept`() {
+        val n = com.mezze.language.store.CHECKED_STATES
+        for (i in 0..n) store.putCheckedModule("app::lib", "k$i", iface, byteArrayOf(i.toByte()))
+        assertNull(store.getCheckedInterface("app::lib", "k0"), "the oldest state went")
+        assertNull(store.getCheckedBody("app::lib", "k0"))
+        for (i in 1..n) assertArrayEquals(byteArrayOf(i.toByte()), store.getCheckedBody("app::lib", "k$i"))
+        // Keeping an older key again makes it the newest: the next one drops k2, not it.
+        store.putCheckedModule("app::lib", "k1", iface, byteArrayOf(9))
+        store.putCheckedModule("app::lib", "k$n" + "x", iface, byteArrayOf(8))
+        assertArrayEquals(byteArrayOf(9), store.getCheckedBody("app::lib", "k1"))
+        assertNull(store.getCheckedBody("app::lib", "k2"))
+        assertNull(store.getCheckedBody("app::other", "k1"))
     }
 
     @Test

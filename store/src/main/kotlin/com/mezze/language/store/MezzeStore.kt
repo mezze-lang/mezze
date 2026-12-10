@@ -391,8 +391,10 @@ interface MezzeStore : AutoCloseable {
      * of checked again. [key] names what it was checked from (its source and
      * identity); a read under any other key finds nothing. Kept as two parts:
      * its INTERFACE (what importing it needs) and its BODY (its typed and parsed
-     * modules), read only when something asks for it. One per module: keeping a
-     * newer one replaces the older.
+     * modules), read only when something asks for it. The newest [CHECKED_STATES]
+     * states of a module are kept, each under its key: several processes share a
+     * store, and one keeping a module again must not take away the state another
+     * still reads its body from. Older states go.
      */
     fun putCheckedModule(modulePath: String, key: String, interfaceBytes: ByteArray, body: ByteArray)
 
@@ -505,9 +507,10 @@ interface MezzeStore : AutoCloseable {
      * A module as last STAMPED (its declarations given their identities): the
      * [record] of what it was stamped from and what its importers need of it, the
      * stamped [tree], and the ability [impls] it declares — each read only when
-     * something asks for it. [key] names the tree and the impls; one per module —
-     * keeping a newer one replaces the older. Compiler derived: a new compiler
-     * wipes it.
+     * something asks for it. [key] names the tree and the impls; the newest
+     * [CHECKED_STATES] states of a module are kept (as [putCheckedModule] keeps
+     * them), and the newest one's record is the module's. Compiler derived: a new
+     * compiler wipes it.
      */
     fun putStampedModule(modulePath: String, key: String, record: ByteArray, tree: ByteArray, impls: ByteArray)
 
@@ -517,7 +520,7 @@ interface MezzeStore : AutoCloseable {
      */
     fun writesPaused() {}
 
-    /** The record [putStampedModule] last kept for [modulePath], whatever its key; null if none. */
+    /** The record [putStampedModule] last kept for [modulePath] (its newest state), whatever its key; null if none. */
     fun getStampRecord(modulePath: String): ByteArray?
 
     /**
@@ -1127,3 +1130,6 @@ data class MonoSpecializationRow(
 
 /** One function of a packed closure: its [hash], the [digest] of its element's bytes, and the [bytes] when read or to be written. */
 class FinalElement(val hash: Hash, val digest: ByteArray, val bytes: ByteArray?, /** The element's length in bytes, when read (-1: not asked). */ val size: Int = -1)
+
+/** How many checked states of one module [MezzeStore.putCheckedModule] keeps: the newest. */
+const val CHECKED_STATES = 4
