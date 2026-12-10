@@ -4,34 +4,34 @@
 
 # bytes
 
-`std::collections::bytes` · 25 operations · 16 with a bench row · 12 with a number · floor `bytes::size` = 657 ps
+`std::collections::bytes` · 25 operations · 16 with a bench row · 13 with a number · floor `bytes::size` = 1 018 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `concat` | 78 611 | 2048 | 38 | 0.1x | bytesurface:7 |
+| `concat` | 83 335 | 2048 | 40 | 0.0x | bytesurface:7 |
 | `concat_all` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `drop` | — | | | | called in fuseall, no number |
 | `empty` | **UNMEASURED** | | | | |
 | `ends_with` | **UNMEASURED** | | | | |
-| `fold` | 397 000 000 | 1000000 | 397 | 0.6x | fuseall:4 |
+| `fold` | 155 503 | 1024 | 151 | 0.1x | bytesurface:8 |
 | `from_base64` | **UNMEASURED** | | | | |
 | `from_hex` | **UNMEASURED** | | | | |
 | `from_seq` | — | | | | called in allocsurface, buffersurface, bytesurface, fuseall, mutabi, no number |
 | `from_str` | — | | | | called in http-work-route, no number |
-| `get` | 7 674 |  |  | 11.7x | bytesurface:3 |
-| `index_of` | 221 767 | 1024 | 216 | 0.3x | bytesurface:5 |
-| `is_empty` | 354 |  |  | 0.5x | bytesurface:2 |
-| `map` | 1 479 640 | 1024 | 1 444 | 2.2x | bytesurface:9 |
+| `get` | 9 638 |  |  | 9.5x | bytesurface:3 |
+| `index_of` | 217 562 | 1024 | 212 | 0.2x | bytesurface:5 |
+| `is_empty` | 350 |  |  | 0.3x | bytesurface:2 |
+| `map` | 1 495 501 | 1024 | 1 460 | 1.4x | bytesurface:9 |
 | `repeat` | **UNMEASURED** | | | | |
-| `reverse` | — | | | | called in bytesurface, no number |
-| `size` | 657 |  |  | 1.0x | bytesurface:1 |
-| `slice` | 28 766 | 512 | 56 | 0.1x | bytesurface:6 |
-| `starts_with` | 5 411 | 1024 | 5 | 0.0x | bytesurface:4 |
+| `reverse` | 313 201 | 1024 | 305 | 0.3x | bytesurface:13 |
+| `size` | 1 018 |  |  | 1.0x | bytesurface:1 |
+| `slice` | 28 877 | 512 | 56 | 0.1x | bytesurface:6 |
+| `starts_with` | 6 142 | 1024 | 5 | 0.0x | bytesurface:4 |
 | `take` | **UNMEASURED** | | | | |
-| `to_base64` | 247 996 | 1024 | 242 | 0.4x | bytesurface:11 |
-| `to_hex` | 923 145 | 1024 | 901 | 1.4x | bytesurface:10 |
-| `to_seq` | 376 639 | 1024 | 367 | 0.6x | bytesurface:12 |
+| `to_base64` | 230 390 | 1024 | 224 | 0.2x | bytesurface:11 |
+| `to_hex` | 941 533 | 1024 | 919 | 0.9x | bytesurface:10 |
+| `to_seq` | 389 643 | 1024 | 380 | 0.4x | bytesurface:12 |
 | `to_str` | **UNMEASURED** | | | | |
 
 ## Unmeasured (9 of 25)

@@ -12,7 +12,7 @@
 | `any` | **UNMEASURED** | | | | |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
-| `contains` | 6 811 |  |  | — | mapsurface:6 |
+| `contains` | 6 299 |  |  | — | mapsurface:6 |
 | `contains_with_evidence` | **UNMEASURED** | | | | |
 | `count` | **UNMEASURED** | | | | |
 | `difference` | 11 565 233 | 1000 | 11 565 | — | mapsurface:30 |
@@ -30,7 +30,7 @@
 | `from_seq_with_evidence` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
 | `group_by` | **UNMEASURED** | | | | |
-| `insert` | 12 764 |  |  | — | mapsurface:7 |
+| `insert` | 12 681 |  |  | — | mapsurface:9 |
 | `insert_all` | **UNMEASURED** | | | | |
 | `insert_with_evidence` | **UNMEASURED** | | | | |
 | `intersection` | 11 377 833 | 1000 | 11 377 | — | mapsurface:29 |
@@ -55,11 +55,11 @@
 | `size` | — | | | | called in mapsurface, seq_reconstruct, no number |
 | `sum` | 1 986 000 000 | 1000000 | 1 986 | — | fuseall:11 |
 | `sum_float` | **UNMEASURED** | | | | |
-| `symmetric_difference` | 10 506 913 | 1000 | 10 506 | — | mapsurface:31 |
+| `symmetric_difference` | 10 712 623 | 1000 | 10 712 | — | mapsurface:31 |
 | `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 4 288 408 | 1000 | 4 288 | — | mapsurface:32 |
+| `to_seq` | 4 445 091 | 1000 | 4 445 | — | mapsurface:32 |
 | `to_sorted_set` | **UNMEASURED** | | | | |
-| `union` | 8 810 684 | 1000 | 8 810 | — | mapsurface:28 |
+| `union` | 8 660 089 | 1000 | 8 660 | — | mapsurface:28 |
 
 ## Unmeasured (38 of 52)
 

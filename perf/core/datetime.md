@@ -9,7 +9,7 @@
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `abs_duration` | **UNMEASURED** | | | | |
-| `add` | 20 826 |  |  | — | datetimesurface:3 |
+| `add` | 23 085 |  |  | — | datetimesurface:3 |
 | `add_days` | **UNMEASURED** | | | | |
 | `add_duration` | **UNMEASURED** | | | | |
 | `add_hours` | **UNMEASURED** | | | | |
@@ -21,8 +21,8 @@
 | `compose` | **UNMEASURED** | | | | |
 | `day` | **UNMEASURED** | | | | |
 | `days_in_month` | **UNMEASURED** | | | | |
-| `decompose` | 57 813 |  |  | — | datetimesurface:5 |
-| `diff` | 22 606 |  |  | — | datetimesurface:4 |
+| `decompose` | 60 824 |  |  | — | datetimesurface:5 |
+| `diff` | 22 395 |  |  | — | datetimesurface:4 |
 | `diff_millis` | **UNMEASURED** | | | | |
 | `diff_nanos` | **UNMEASURED** | | | | |
 | `diff_seconds` | **UNMEASURED** | | | | |
@@ -39,26 +39,26 @@
 | `duration_to_seconds` | — | | | | called in datetimesurface, no number |
 | `duration_zero` | **UNMEASURED** | | | | |
 | `epoch` | **UNMEASURED** | | | | |
-| `format` | 115 062 |  |  | — | datetimesurface:7 |
+| `format` | 115 566 |  |  | — | datetimesurface:7 |
 | `format_date` | **UNMEASURED** | | | | |
 | `format_datetime` | **UNMEASURED** | | | | |
-| `format_iso8601` | 109 326 |  |  | — | datetimesurface:9 |
+| `format_iso8601` | 111 248 |  |  | — | datetimesurface:9 |
 | `format_time` | **UNMEASURED** | | | | |
-| `hour` | 27 091 |  |  | — | datetimesurface:12 |
+| `hour` | 26 388 |  |  | — | datetimesurface:12 |
 | `instant_decode` | **UNMEASURED** | | | | |
 | `instant_encode` | **UNMEASURED** | | | | |
-| `instant_from_millis` | 19 318 |  |  | — | datetimesurface:1 |
+| `instant_from_millis` | 20 246 |  |  | — | datetimesurface:1 |
 | `instant_from_seconds` | **UNMEASURED** | | | | |
 | `instant_nano_of_second` | **UNMEASURED** | | | | |
-| `instant_to_millis` | 9 415 |  |  | — | datetimesurface:2 |
+| `instant_to_millis` | 8 057 |  |  | — | datetimesurface:2 |
 | `instant_to_seconds` | **UNMEASURED** | | | | |
-| `is_leap_year` | 656 |  |  | — | datetimesurface:10 |
+| `is_leap_year` | 791 |  |  | — | datetimesurface:10 |
 | `is_negative_duration` | **UNMEASURED** | | | | |
 | `minute` | **UNMEASURED** | | | | |
 | `month` | **UNMEASURED** | | | | |
-| `nanos` | 12 444 |  |  | — | datetimesurface:13 |
+| `nanos` | 12 810 |  |  | — | datetimesurface:13 |
 | `negate_duration` | **UNMEASURED** | | | | |
-| `parse` | 305 791 |  |  | — | datetimesurface:8 |
+| `parse` | 311 965 |  |  | — | datetimesurface:8 |
 | `second` | **UNMEASURED** | | | | |
 | `sub_duration` | **UNMEASURED** | | | | |
 | `sub_duration_from_instant` | **UNMEASURED** | | | | |
@@ -68,12 +68,12 @@
 | `test_clock_now` | **UNMEASURED** | | | | |
 | `test_clock_set` | **UNMEASURED** | | | | |
 | `utc` | — | | | | called in datetimesurface, no number |
-| `year` | 33 757 |  |  | — | datetimesurface:6 |
+| `year` | 34 014 |  |  | — | datetimesurface:6 |
 | `zone_decode` | **UNMEASURED** | | | | |
 | `zone_encode` | **UNMEASURED** | | | | |
 | `zone_id` | **UNMEASURED** | | | | |
 | `zone_of` | — | | | | called in datetimesurface, no number |
-| `zone_offset_at` | 32 575 |  |  | — | datetimesurface:11 |
+| `zone_offset_at` | 32 496 |  |  | — | datetimesurface:11 |
 
 ## Unmeasured (48 of 66)
 

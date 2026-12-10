@@ -369,3 +369,216 @@ sorted_map	fold	91400000	2e5	200000	collfold:8	2026-11-21
 # record as yielding 1.14x, because removing the outer boundary leaves the
 # callee's own. No rows are recorded from this case: its kernels measure loop
 # shapes, not stdlib ops.
+#
+# ─── SURFACE-FAMILY HARVEST, 2026-12-10 ──────────────────────────────────────
+# Five cases re-run one PROCESS PER ROW: buffersurface(8) datetimesurface(13)
+# bytesurface(15) surface(24) mapsurface(34). Controls held 202-256 ps across
+# all 94 processes, so ab.sh rule 4 is satisfied and the table means something.
+#
+# WHAT THE WHOLE LEDGER IS MEASURED ON, recorded once here because nothing said
+# it before: `.build/<case>` is a JVM LAUNCHER, not a native image — a jar on
+# `java` with the Graal JIT through JVMCI, Serial GC, -Xmx4g, NewRatio=1. Every
+# number in this file, from 2026-11-12 onward, is Truffle-on-HotSpot. That is a
+# consistent regime and therefore fine for RANKING, which is what the file is
+# for, but it is not the shipped configuration and no row here should be quoted
+# as a native-image cost.
+#
+# STR AND INT HAD ZERO ROWS. `surface` has measured both since 2026-11, and none
+# of it ever reached this file, while perf-status.py's FLOOR_OP has had
+# "str": "size" waiting for a denominator the whole time — so every ratio on the
+# str page was blank, not wrong. str::size 1126 against a 242 ps control gives
+# that page its floor, and the 9 str rows below are the first string coverage in
+# the ledger. The surface case notes it is "FIRST MEASUREMENT of two UNKNOWN
+# rows: strings and pattern matching"; this is the half of that which is a
+# stdlib op. See the note after the rows for the half that is not.
+#
+# THE RE-MEASUREMENT AGREES WITH 2026-11-12/13 and that is the first regression
+# check this ledger has produced. Like-for-like, same n, a month apart:
+#   bytes::fold    151819 -> 155503    datetime::parse   305791 -> 311965
+#   bytes::concat   78611 ->  83335    datetime::format  115062 -> 115566
+#   bytes::to_seq  376639 -> 389643    datetime::year     33757 ->  34014
+#   bytes::map    1479640 ->1495501    map::get             9529 ->  10017
+#   bytes::slice    28766 ->  28877    map::remove         61912 ->  63996
+# Nothing moved more than 6%, in either direction, on a box whose load went from
+# 3 to 14 during the run. Rows are appended rather than replaced, per this
+# file's own rule, so the pairs stay checkable.
+#
+# TWO O(1) `size` ROWS BOTH READ 1.6x THEIR NOVEMBER VALUE, and they are both
+# FLOOR_OPs, so this is not a detail: bytes::size 657 -> 1018 and map::size
+# 427 -> 680, both flagged WARMUP-DOMINATED by the case's own harness, while
+# bytes::is_empty (354 -> 350) and map::is_empty (699 -> 689) did not budge.
+# Two O(1) reads moving together while their is_empty siblings hold still is a
+# pattern, and if a page's floor moved 1.6x then every ratio on that page moved
+# with it. UNRESOLVED, and the floor rows below are therefore the suspect ones
+# in this batch rather than the solid ones.
+#
+# ── str, from surface at n=2e5. `per` is the characters the op touches; the
+#    15/131-char pairs exist to separate fixed cost from per-char cost.
+str	size	1126	2e5	1	surface:1	2026-12-10
+str	contains	5388	2e5	1	surface:3	2026-12-10
+str	split	162159	2e5	1	surface:5	2026-12-10
+str	concat	9724	2e5	1	surface:21	2026-12-10
+str	concat	12797	2e5	1	surface:22	2026-12-10
+str	concat	10349	2e5	1	surface:2	2026-12-10
+str	to_upper	16994	2e5	1	surface:19	2026-12-10
+str	to_upper	107860	2e5	1	surface:20	2026-12-10
+str	to_upper	54934	2e5	1	surface:4	2026-12-10
+int	to_str	7044	2e5	1	surface:7	2026-12-10
+#
+# STR IS A FIXED COST PLUS A COPY, AND to_upper's COPY IS 30x THE OTHERS. Two
+# lengths per op, each minus its own control and minus the str::size read that
+# both kernels wrap the result in, fit a line in three places:
+#   to_upper  15 ->  15866 ps, 131 -> 106738 ps  =>  4115 ps + 783 ps/char
+#   concat    16 ->   8607 ps, 132 ->  11662 ps  =>  8186 ps +  26 ps/char
+# The to_upper line predicts the independent 64-char row at 54227 against 53819
+# measured, 0.8% out, so the slope is real and not two noisy points. And the
+# model is additive across ops: int::to_str+concat measures 16186 where
+# to_str 6801 + concat(65) 9241 = 16042, 0.9% out.
+#
+# So a 26 ps/char copy is ~11 chars per cycle and IS vectorised, confirming
+# project_string_costs_are_fixed_plus_vectorised_copy for concat. The same
+# memory's "case conversion is vectorisation" does NOT hold: 783 ps/char is
+# about three cycles PER CHARACTER, a branchy per-char loop, 30x the rate at
+# which the language already copies bytes in the next row of the same process.
+#
+# THE CEILING IS MEASURED, by a sibling row in the same process, which is the
+# rare case where no probe needs building: if to_upper copied at concat's rate a
+# 131-char to_upper would be 8186 + 3445 = 11.6 ns against 106.7 measured, 9.2x,
+# and the 64-char row 9.9 ns against 53.8, 5.4x. That is the largest gap in this
+# harvest and the cheapest to justify.
+#
+# UNDER it sits the ~8 ns fixed cost every allocating str call pays, which is
+# the boundary floor again (project_native_boundary_is_the_per_op_floor prices a
+# boundaried native call at 4196 ps) plus the allocation. str::split is that
+# cost 13 times over: 161929 ps for 13 pieces is 12456 ps per piece, so split is
+# not a scan problem, it is 13 allocations. str::contains (80 ps/char) and
+# string equality (84 ps/char) are both already at copy rate and need nothing.
+#
+# ── bytes, from bytesurface at n=1e6. Two NEW rows first: reverse had no row,
+#    and s15 is s9 with `*` for `/` and nothing else changed.
+bytes	reverse	313201	1e6	1024	bytesurface:13	2026-12-10
+bytes	map	263435	1e6	1024	bytesurface:15	2026-12-10
+#
+# INTEGER DIVISION IS 83% OF bytes::map. The two map rows differ only in the
+# callback's operator: `x / 2` costs 1495501 ps per 1024 bytes and `x * 2`
+# costs 263435, so the divide is (1495501-263435)/1024 = 1203 ps PER ELEMENT.
+# Both operands are constants-folded candidates — `x / 2` by a power of two is
+# the one divide every compiler strength-reduces to a shift — so 1.2 ns says
+# this one is not being reduced at all and is probably not even an intrinsic.
+# A probe belongs in the numbers phase, not here, but the number is the reason
+# to build it: bytes::reverse moves the same 1024 bytes for 313201 ps, which
+# bounds what map could be if its callback cost nothing.
+bytes	size	1018	1e6	1	bytesurface:1	2026-12-10
+bytes	is_empty	350	1e6	1	bytesurface:2	2026-12-10
+bytes	get	9638	1e6	1	bytesurface:3	2026-12-10
+bytes	starts_with	6142	1e6	1024	bytesurface:4	2026-12-10
+bytes	index_of	217562	1e6	1024	bytesurface:5	2026-12-10
+bytes	slice	28877	1e6	512	bytesurface:6	2026-12-10
+bytes	concat	83335	1e6	2048	bytesurface:7	2026-12-10
+bytes	fold	155503	1e6	1024	bytesurface:8	2026-12-10
+bytes	map	1495501	1e6	1024	bytesurface:9	2026-12-10
+bytes	to_hex	941533	1e6	1024	bytesurface:10	2026-12-10
+bytes	to_base64	230390	1e6	1024	bytesurface:11	2026-12-10
+bytes	to_seq	389643	1e6	1024	bytesurface:12	2026-12-10
+#
+# ── datetime, from datetimesurface at n=2e5, per=1 throughout.
+datetime	instant_from_millis	20246	2e5	1	datetimesurface:1	2026-12-10
+datetime	instant_to_millis	8057	2e5	1	datetimesurface:2	2026-12-10
+datetime	add	23085	2e5	1	datetimesurface:3	2026-12-10
+datetime	diff	22395	2e5	1	datetimesurface:4	2026-12-10
+datetime	decompose	60824	2e5	1	datetimesurface:5	2026-12-10
+datetime	year	34014	2e5	1	datetimesurface:6	2026-12-10
+datetime	format	115566	2e5	1	datetimesurface:7	2026-12-10
+datetime	parse	311965	2e5	1	datetimesurface:8	2026-12-10
+datetime	format_iso8601	111248	2e5	1	datetimesurface:9	2026-12-10
+datetime	is_leap_year	791	2e5	1	datetimesurface:10	2026-12-10
+datetime	zone_offset_at	32496	2e5	1	datetimesurface:11	2026-12-10
+datetime	hour	26388	2e5	1	datetimesurface:12	2026-12-10
+datetime	nanos	12810	2e5	1	datetimesurface:13	2026-12-10
+#
+# ── map and set point ops, from mapsurface at n=1e6 over a 1000-key structure.
+map	get	10017	1e6	1	mapsurface:1	2026-12-10
+map	get_miss	5976	1e6	1	mapsurface:2	2026-12-10
+map	contains_key	7470	1e6	1	mapsurface:3	2026-12-10
+map	insert	50385	1e6	1	mapsurface:4	2026-12-10
+map	size	680	1e6	1	mapsurface:5	2026-12-10
+map	is_empty	689	1e6	1	mapsurface:14	2026-12-10
+map	remove	63996	1e6	1	mapsurface:15	2026-12-10
+map	get_or	7544	1e6	1	mapsurface:16	2026-12-10
+map	update	59481	1e6	1	mapsurface:17	2026-12-10
+set	contains	6299	1e6	1	mapsurface:6	2026-12-10
+set	insert	14464	1e6	1	mapsurface:7	2026-12-10
+#
+# ── mapsurface sels 8-13 and 34 are REGIMES of ops already above, and had no
+#    rows at all before. 8/9/13 re-insert into the result of the last insert (a
+#    CHAIN) instead of always into the same base map; 11/12/13 use STRING keys
+#    where 1/3/4 use Int; 34 merges a map with ITSELF, which short-circuits.
+#    Read them against their own sel, never against each other's.
+map	insert	48356	1e6	1	mapsurface:8	2026-12-10
+map	get	11653	1e6	1	mapsurface:11	2026-12-10
+map	contains_key	10130	1e6	1	mapsurface:12	2026-12-10
+map	insert	47363	1e6	1	mapsurface:13	2026-12-10
+map	merge	6758	1e6	1	mapsurface:34	2026-12-10
+set	insert	12681	1e6	1	mapsurface:9	2026-12-10
+#
+# A CHAINED INSERT IS NOT DEARER THAN A REPEATED ONE: 48356 against 50385, and
+# set 12681 against 14464, both the cheaper direction. Persistent insert does
+# not degrade as the structure it returns is re-inserted into. STRING KEYS COST
+# 16% ON get (11653 vs 10017) and 36% on contains_key (10130 vs 7470), against
+# a 2188 ps control for merely fetching the string key out of a seq, so most of
+# the string-key penalty is hashing, not fetching.
+#
+# ── Whole-collection rows, from mapsurface at n=1e6, per=1000. THESE SUPERSEDE
+#    the 2026-11-12/13 numbers for the same sels rather than merely confirming
+#    them, because those were taken at n=2e3-5e4 and were still warming:
+#      map::map_values  2e3: 59438249 / 32231186   2e4: 12084297   1e6: 9824931
+#      map::merge       2e3: 80625560 / 39819894   2e4: 39097148   1e6:11121464
+#    A row whose number falls by 8x as n grows was never a cost, it was a
+#    warmup. The small-n numbers stay in the file as the history of that.
+map	keys	7239998	1e6	1000	mapsurface:18	2026-12-10
+map	values	6163506	1e6	1000	mapsurface:19	2026-12-10
+map	map_values	9824931	1e6	1000	mapsurface:21	2026-12-10
+map	count	10615236	1e6	1000	mapsurface:23	2026-12-10
+map	merge	11121464	1e6	1000	mapsurface:24	2026-12-10
+map	contains_value	5681488	1e6	1000	mapsurface:25	2026-12-10
+set	union	8660089	1e6	1000	mapsurface:28	2026-12-10
+set	symmetric_difference	10712623	1e6	1000	mapsurface:31	2026-12-10
+set	to_seq	4445091	1e6	1000	mapsurface:32	2026-12-10
+#
+# ONE n FOR 34 ROWS IS THE WRONG INSTRUMENT, and this run is the proof. These
+# cases take a single n and hand it to every row, whose own costs here span 680
+# ps to 11 µs — a 16000x spread. At n=1e6 the cheap rows are WARMUP-DOMINATED
+# (and two of them are page floors, see above) while seven of the expensive ones
+# never finished inside a 150 s timeout and have NO row from this run:
+# mapsurface 20 map::to_seq, 22 map::filter, 26 set::filter, 27 set::map,
+# 29 set::intersection, 30 set::difference, 33 set::from_seq. The same single-n
+# defect under-warmed every buffersurface row (n=1e5 against the 4e6/2e6/2e5
+# that its November rows were sized at), so NOTHING from buffersurface is
+# recorded here — eight measurements thrown away for want of a per-row n.
+# feedback_size_each_bench_row_by_its_own_cost said this before the run; the fix
+# belongs in the harness, which should calibrate each row from its own first
+# warmup pass rather than trust an n chosen for the whole case.
+#
+# TWO THINGS ABOUT HOW THESE ROWS RENDER, both of them the instrument and not
+# the numbers, both owed to task 0d.
+#
+# THE "vs floor" COLUMN IS WRONG FOR EVERY per>1 ROW, and this batch makes it
+# impossible to keep ignoring. perf-status.py divides a row by its `per` and
+# compares the result against the module's FLOOR_OP, which is `size` — an O(1)
+# field read with per=1. So bytes::fold at 155503 ps over 1024 bytes renders as
+# 152 ps/elem against a 1018 ps floor and prints 0.1x: a fold reads as SEVEN
+# TIMES CHEAPER than reading a length. Nothing is wrong with either number; the
+# denominators are different quantities. A per-element cost needs a per-element
+# floor (the ledger already has one, `iter::fold` at 65 ps/elem) and a per-op
+# cost needs a point floor. That is why the str rows above are all per=1: the
+# surface case states "Rows are per-OPERATION, not per element", so per=1 is
+# what it actually measured, and the per-char structure lives in the slope model
+# in the note instead of in a column that would divide it by the wrong floor.
+#
+# AND ONE ROW BINDS TO NO DECLARED OP, so it is measured and invisible: there is
+# no `pub let get_miss` in map.mz — the op is `get` and the miss is the regime.
+# The November rows spell it the same way, so the spelling stays for continuity
+# rather than silently retiring them, but the number belongs in prose too:
+# map::get costs 10017 ps on a hit and 5976 on a miss, i.e. a miss is CHEAPER
+# because it stops at the empty bucket. 0d should make perf-status.py print
+# rows that bind to nothing rather than dropping them.
