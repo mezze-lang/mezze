@@ -94,6 +94,18 @@ class Abilities(
     private val unnamed: Map<Hash, ParsedAbilityDecl> = emptyMap(),
 ) {
     private val byDecl = java.util.IdentityHashMap<ParsedAbilityDecl, AbilityDef>()
+    /**
+     * One ability, one [AbilityDef]: two trees of a module can hold two copies of one
+     * declaration (the registry's and the one an operator's import resolves to), and a
+     * `with Ord 'a` written on a function must be the Ord its body's `>` needs — the
+     * same identity, so the same def. Keyed by identity; [byDecl] for a declaration
+     * not yet stamped.
+     */
+    private val byIdentity = HashMap<Hash, AbilityDef>()
+
+    private fun defOf(decl: ParsedAbilityDecl): AbilityDef =
+        decl.contentHash?.let { h -> byIdentity.getOrPut(h) { build(decl) } }
+            ?: byDecl.getOrPut(decl) { build(decl) }
     private val implsOf = java.util.IdentityHashMap<AbilityDef, List<ImplDef>>()
 
     /** Every obligation not yet resolved or made part of a scheme. */
@@ -129,7 +141,7 @@ class Abilities(
     /** The ability a hash identifies; by name only where no hash was given. */
     fun named(name: String, hash: Hash? = null): AbilityDef? {
         val decl = registry.lookupAbility(name, hash)?.takeIf { hash == null || it.contentHash == hash } ?: hash?.let { unnamed[it] } ?: return null
-        return byDecl.getOrPut(decl) { build(decl) }
+        return defOf(decl)
     }
 
     /** Whether every operation of [a] takes a value of its [i]th parameter's type among its arguments. */
@@ -146,7 +158,7 @@ class Abilities(
         return a.ops.values.any { mentions(it.returnType) && !mentions(it.paramType) }
     }
 
-    fun of(decl: ParsedAbilityDecl): AbilityDef = byDecl.getOrPut(decl) { build(decl) }
+    fun of(decl: ParsedAbilityDecl): AbilityDef = defOf(decl)
 
     private fun key(n: String) = n.removePrefix("'")
 
