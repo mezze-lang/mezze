@@ -124,7 +124,19 @@ class DevWatchTest {
                 Thread.sleep(20)
             }
             error("mez dev never printed `$want`; printed ${lines.toList()}\nstdout besides:\n${synchronized(other) { other.takeLast(60).joinToString("\n") }}\nstderr:\n" +
-                synchronized(errs) { errs.filter { !it.startsWith("[timing]") && !it.contains("PipelineRunner") }.takeLast(400) }.joinToString("\n"))
+                synchronized(errs) { errs.filter { !it.startsWith("[timing]") && !it.contains("PipelineRunner") }.takeLast(400) }.joinToString("\n") +
+                "\nits threads:\n" + threads())
+        }
+
+        /** What mez dev's own threads are doing now: for a failure's message, when it waits on something. */
+        private fun threads(): String = try {
+            val jcmd = Path.of(System.getProperty("java.home"), "bin", "jcmd").toString()
+            val p = ProcessBuilder(jcmd, process.pid().toString(), "Thread.print").redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor(30, TimeUnit.SECONDS)
+            out.split("\n\n").filter { t -> listOf("\"main\"", "\"mez-", "\"final-keep", "\"store-putter").any { it in t } }.joinToString("\n\n")
+        } catch (e: Exception) {
+            "(none: $e)"
         }
 
         /** Nothing more for [ms]: no compile starts and no line is printed. */

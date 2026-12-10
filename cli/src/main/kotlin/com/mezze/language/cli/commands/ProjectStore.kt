@@ -38,7 +38,9 @@ object ProjectStore {
     fun open(projectRoot: File, parseCache: Boolean = true): SQLiteMezzeStore {
         val store = SQLiteMezzeStore.openProject(projectRoot, parseCache)
         com.mezze.language.typechecker.PhaseTiming.phase("app", "store-version") {
-            store.transaction {
+            // A transaction writes (it holds the store's write lock from its start): taken only when
+            // there is something to write, so an open beside a writing `mez dev` never waits for it.
+            if (store.getMetadata("mez_version") != binaryIdentity) store.transaction {
                 StoreHydration.invalidateOnVersionShift(store, binaryIdentity)
             }
         }

@@ -3480,7 +3480,7 @@ class SQLiteMezzeStore private constructor(
             }.getOrDefault(false)
             if (!stale || readOnly) continue
             val outer = conn.autoCommit
-            if (outer) conn.autoCommit = false
+            if (outer) beginWrite()
             try {
                 conn.createStatement().use { st ->
                     st.executeUpdate("DELETE FROM $alias.decl_text")
@@ -3714,7 +3714,7 @@ class SQLiteMezzeStore private constructor(
 
     /** A transaction of row writes alone: rolled back on failure, nothing else to restore. */
     private fun rowsTransaction(body: () -> Unit) {
-        conn.autoCommit = false
+        beginWrite()
         try {
             body()
             conn.commit()
@@ -4587,10 +4587,45 @@ class SQLiteMezzeStore private constructor(
     // LIFECYCLE
     // ====================================================================
 
+    /**
+     * Begin a transaction that writes: BEGIN IMMEDIATE, holding the store's write
+     * lock from its first statement, not from its first write.
+     *
+     * Several processes write one store (`mez dev` beside agents' `mez check`s). A
+     * deferred transaction takes the write lock only at its first write — after it has
+     * read, which every writer here does first (what a closure named, what a module's
+     * rows were). If another process wrote in between, SQLite refuses that upgrade AT
+     * ONCE, without the busy timeout: SQLITE_BUSY ("the database file is locked") or
+     * SQLITE_BUSY_SNAPSHOT, and the transaction is lost — `mez dev` kept no final IR,
+     * `mez check` none of its rows. Taken first, the lock is waited for (busy_timeout),
+     * and the transaction reads what it then writes over.
+     *
+     * Only the BEGIN is immediate: the driver opens its next transaction after a
+     * commit or rollback with the connection's mode, and that one — ended by setting
+     * auto-commit back — must not take the lock again. A read-only store has no lock
+     * to take.
+     */
+    private fun beginWrite() {
+        val config = if (readOnly) null else runCatching { conn.unwrap(org.sqlite.SQLiteConnection::class.java).connectionConfig }.getOrNull()
+        if (config == null) { conn.autoCommit = false; return }
+        val was = config.transactionMode
+        config.transactionMode = org.sqlite.SQLiteConfig.TransactionMode.IMMEDIATE
+        try {
+            conn.autoCommit = false
+        } catch (e: java.sql.SQLException) {
+            // Not begun (the lock was not had within the busy timeout): the driver marked the connection
+            // as in a transaction before it asked, and every later statement would run in one never begun.
+            config.isAutoCommit = true
+            throw e
+        } finally {
+            config.transactionMode = was
+        }
+    }
+
     @Synchronized
     override fun <T> transaction(block: () -> T): T {
         val wasAutoCommit = conn.autoCommit
-        conn.autoCommit = false
+        if (wasAutoCommit) beginWrite()
         // Snapshot the L1 maps so we can restore them on rollback. Without
         // this, a failed transaction leaves L1 holding writes that SQLite
         // never committed — subsequent reads see ghost data. Cheap because
