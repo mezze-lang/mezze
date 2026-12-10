@@ -776,3 +776,40 @@ buffer	write	28047	5.2e6	1024	buffersurface:4	2026-12-10
 # question and not a thing to assume. Nor does counting the operation class's
 # references in the jar detect it: the class ships in the bundled interpreter
 # either way, 39 times in both arms of the broken A/B.
+#
+# ─── buffer's MUTATING PAIR JOINS THEM, 2026-12-10 ───────────────────────────
+# buffer::clear and buffer::write_byte reach InlineBufferClear and
+# InlineBufferWriteByte. Same defect as size/is_empty, same fix, bigger numbers.
+# Two binaries per ab.sh rule 7 — the BEFORE is the 18:31 jar, built AFTER
+# size/is_empty moved and BEFORE this, so the pair isolates the mutating ops
+# instead of re-measuring the read-only ones. Each row at an n sized for its
+# NEW cost, two passes, no warmup flags, passes agreeing within 1%:
+#
+#   buffer::clear        n=5e8     6197 -> 308 ps      20.1x
+#   clear+write_byte     n=1e8    20544 -> 1682        12.2x
+#   build a 1KB buffer   n=1.5e5  12457963 -> 1108487  11.2x   (1082 ps/byte)
+#
+# THE CONTROLS ARE THE STRONGEST PART OF THIS TABLE. buffer::size reads 420-425
+# in BOTH arms — a row that moved 16.7x in the previous change and sits still in
+# this one while being on the same code path — and buffer::to_bytes is flat
+# within 3%. Counted-loop controls 207-220 across all 20 processes of the first
+# run, and every checksum identical in every arm.
+buffer	clear	308	5e8	1	buffersurface:6	2026-12-10
+buffer	write_byte	1682	1e8	1	buffersurface:3	2026-12-10
+#
+# clear AT 308 ps IS THE ROUTE FLOOR, beside bytes::is_empty 311 and
+# map::is_empty 310. So essentially all of its 6.2 ns was the cost of being
+# REACHED, for a function whose whole body is setPosition(0). This log already
+# records deleting an Arrays.fill of the entire capacity from it for 15.2x; what
+# remained after that was not work either.
+#
+# AND THE SERIALIZER PATH IS THE ONE THAT MATTERS: write_byte went from ~12166
+# ps per byte to ~1082. It is still 41x the bulk buffer::write's 27 ps/byte, and
+# that part is inherent — one call against one arraycopy — but it was 330x this
+# morning, and a builder is the type you call once per byte.
+#
+# GROWTH STAYED BEHIND A BOUNDARY on purpose: ensureCapacity is an
+# Arrays.copyOf, and this log records a string change that had to keep its
+# boundary because the partially-evaluated form pulled a bounds-check FAILURE
+# path into the image and failed native analysis at 57s. hasRoom/
+# writeByteUnchecked split the fast path from it, and :cli:installNative passes.

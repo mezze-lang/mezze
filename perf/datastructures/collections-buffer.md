@@ -8,14 +8,14 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `clear` | 16 175 |  |  | 38.3x | buffersurface:6 |
+| `clear` | 308 |  |  | 0.7x | buffersurface:6 |
 | `empty` | **UNMEASURED** | | | | |
 | `is_empty` | 326 |  |  | 0.8x | buffersurface:2 |
 | `new` | — | | | | called in buffersurface, no number |
 | `size` | 422 |  |  | 1.0x | buffersurface:1 |
 | `to_bytes` | 51 097 | 1024 | 49 | 1.8x walk | buffersurface:7 |
 | `write` | 28 047 | 1024 | 27 | 1.0x walk | buffersurface:4 |
-| `write_byte` | 20 615 |  |  | 48.9x | buffersurface:3 |
+| `write_byte` | 1 682 |  |  | 4.0x | buffersurface:3 |
 | `write_str` | 72 040 | 1024 | 70 | 2.6x walk | buffersurface:5 |
 
 ## Unmeasured (1 of 9)

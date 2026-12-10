@@ -64,13 +64,33 @@ kernels call `buffer::size` themselves, so `clear+write_byte` fell
 28 612 -> 20 785: a 7 827 ps gain against 6 619 for one eliminated `size` call.
 Any buffer operation that reads its own length got cheaper with it.
 
-WHAT IS STILL OPEN HERE is the row underneath: `buffer::write_byte` costs
-~11 978 ps PER BYTE (`buffersurface:8`, filling 1024 bytes one call at a time)
-where `buffer::write` moves the same bytes at 36 ps/byte. That is 330x for the
-same bytes landing in the same buffer, it is the same boundary-per-call defect,
-and it is not fixed by this change — a write MUTATES, so it cannot simply become
-a field read. It is the next buffer item and it is larger than the one just
-closed.
+AND THE MUTATING PAIR FOLLOWED IT, which was the larger half:
+
+```
+  buffer::clear        n=5e8     6 197 -> 308 ps        20.1x
+  clear+write_byte     n=1e8    20 544 -> 1 682         12.2x
+  build a 1KB buffer   n=1.5e5  12 457 963 -> 1 108 487 11.2x
+  buffer::size (ctl)             420-423 -> 423-425     flat
+  buffer::to_bytes (ctl)        49 910 -> 50 112        flat
+```
+
+`clear` at 308 ps is the route floor beside `bytes::is_empty` 311 and
+`map::is_empty` 310 — so essentially all of its 6.2 ns was the cost of being
+REACHED, for a function whose whole body is `setPosition(0)`. This log records
+deleting an `Arrays.fill` of the entire capacity from that same function for
+15.2x; what remained after it was not work either. And `write_byte` went from
+~12 166 ps a byte to ~1 082, which is the serializer path — still 41x the bulk
+`write`'s 27 ps/byte, inherently so, but it was 330x.
+
+The best control in either change is `buffer::size`: it moved 16.7x in the
+first and sits at 420-425 in BOTH arms of the second, on the same code path.
+
+GROWTH STAYED BEHIND A BOUNDARY, deliberately: `ensureCapacity` is an
+`Arrays.copyOf`, and the string concat entry below is what happens when a
+bounds-check failure path gets partially evaluated — blocklisted
+`ConcurrentHashMap.get` through `Preconditions.outOfBoundsMessage`, native
+analysis failing at 57s. `hasRoom`/`writeByteUnchecked` split the fast path from
+it and `:cli:installNative` passes.
 
 THE METHOD COST MORE THAN THE FIX, and is now ab.sh rule 7. The kill switch
 gates the emitter correctly — with `MEZZE_INLINE_BUFFER=0` the route assertions
@@ -15258,8 +15278,21 @@ body is `ensureCapacity(position + 1)` and one array store — and
 `@TruffleBoundary`, and that is the point"). So the bench predicted `write_byte`
 would dominate and that `size`, an O(1) field read, would land near it.
 
-Measured: `write_byte` ~12 ns, `size` 6.9 ns. The boundary is not what these
-rows pay. What dominated was `clear` at **237 643 ps**:
+Measured: `write_byte` ~12 ns, `size` 6.9 ns. ~~The boundary is not what these
+rows pay.~~ What dominated was `clear` at **237 643 ps**:
+
+> **CORRECTED 2026-12-10, and it was the boundary after all.** That sentence
+> inferred the boundary's share from the RATIO between two rows — a field read
+> at 6.9 ns next to a real write at 12 — rather than measuring it, and the
+> inference was wrong. Putting `__native_buffer_size` and
+> `__native_buffer_is_empty` into `BytecodeCompiler`'s inline-operation sets
+> took `buffer::size` from 7 062 ps to **422** and `is_empty` from 6 374 to
+> **326**: 16.7x and 19.6x, two binaries interleaved, controls flat, both
+> landing on what the same read costs on `bytes` (416) and `map` (415). So 94%
+> of what `size` paid WAS the route — the `@TruffleBoundary`, the per-call
+> `MezzeRecord`, and the string-keyed `HANDLERS` lookup in front of them. The
+> row that looked like evidence against the boundary was evidence that
+> `write_byte` pays it TOO, on top of its own work.
 
 ```java
 public static MezzeBuffer bufferClear(MezzeRecord args) {

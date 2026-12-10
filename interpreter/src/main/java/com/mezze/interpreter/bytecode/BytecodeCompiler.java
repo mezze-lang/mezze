@@ -3539,6 +3539,38 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // buffer::clear { buf } and buffer::write_byte { buf, b } —
+                    // the MUTATING buffer operations, off the same measurement
+                    // that moved size and is_empty by 16.7x and 19.6x.
+                    if (mr.getFields().size() == 1
+                            && "__native_buffer_clear".equals(recName)
+                            && inlineAllowed(recName)) {
+                        NodeIR bufNode = mr.getFields().get(0).getValue();
+                        if (bufNode != null) {
+                            recordFusedEmit("inline-buffer-clear:" + recName);
+                            b.beginInlineBufferClear();
+                            emitNode(bufNode, b, argCount, localMap);
+                            b.endInlineBufferClear();
+                            return;
+                        }
+                    }
+                    if (mr.getFields().size() == 2
+                            && "__native_buffer_write_byte".equals(recName)
+                            && inlineAllowed(recName)) {
+                        NodeIR wBuf = null, wByte = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("buf".equals(fld.getName())) wBuf = fld.getValue();
+                            else if ("b".equals(fld.getName())) wByte = fld.getValue();
+                        }
+                        if (wBuf != null && wByte != null) {
+                            recordFusedEmit("inline-buffer-write-byte:" + recName);
+                            b.beginInlineBufferWriteByte();
+                            emitNode(wBuf, b, argCount, localMap);
+                            emitNode(wByte, b, argCount, localMap);
+                            b.endInlineBufferWriteByte();
+                            return;
+                        }
+                    }
                     // sorted_map key_at / value_at { m, i } — the probes of the
                     // guest-side ordered binary search, which makes ~log2(n) of
                     // them per lookup.
@@ -3708,6 +3740,13 @@ public final class BytecodeCompiler {
                     b.endInlineMapSize();
                     return;
                 }
+                if ("__native_buffer_clear".equals(name) && inlineAllowed(name)) {
+                    recordFusedEmit("inline-buffer-clear:" + name);
+                    b.beginInlineBufferClear();
+                    emitNode(arg0, b, argCount, localMap);
+                    b.endInlineBufferClear();
+                    return;
+                }
                 if (INLINE_IS_EMPTY_NATIVES.contains(name) && inlineAllowed(name)) {
                     recordFusedEmit("inline-is-empty:" + name);
                     b.beginInlineContainerIsEmpty();
@@ -3747,6 +3786,15 @@ public final class BytecodeCompiler {
                     return;
                 }
             } else if (arity == 2) {
+                // buffer::write_byte, the two-argument peer of the clear above.
+                if ("__native_buffer_write_byte".equals(name) && inlineAllowed(name)) {
+                    recordFusedEmit("inline-buffer-write-byte:" + name);
+                    b.beginInlineBufferWriteByte();
+                    emitNode(cn.getArgs().get(0), b, argCount, localMap);
+                    emitNode(cn.getArgs().get(1), b, argCount, localMap);
+                    b.endInlineBufferWriteByte();
+                    return;
+                }
                 // str::concat → DirectAdd
                 if ("__native_string_concat".equals(name)) {
                     b.beginDirectAdd();

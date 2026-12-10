@@ -62,6 +62,24 @@ public final class IONatives {
             data[position++] = (byte) b;
         }
 
+        /**
+         * Room for {@code n} more bytes without growing — the guard that lets
+         * {@link com.mezze.interpreter.bytecode.MezzeBytecodeRootNode.InlineBufferWriteByte}
+         * partially evaluate the common path and leave GROWTH behind a
+         * boundary. Splitting it this way is not caution for its own sake:
+         * growth is an `Arrays.copyOf`, and PERF-LOG records a string change
+         * that had to keep its boundary because the PE'd formulation dragged a
+         * bounds-check failure path into the image and failed the analysis.
+         */
+        public boolean hasRoom(int n) {
+            return position + n <= data.length;
+        }
+
+        /** A store with the capacity already established by {@link #hasRoom}. */
+        public void writeByteUnchecked(int b) {
+            data[position++] = (byte) b;
+        }
+
         public int readByte() {
             if (position >= data.length) return -1;
             return data[position++] & 0xFF;

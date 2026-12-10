@@ -6577,6 +6577,74 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     }
 
     /**
+     * {@code buffer::clear} and {@code buffer::write_byte}, the MUTATING half
+     * of the buffer work, off the same measurement that moved `size` and
+     * `is_empty`: 16.7x and 19.6x came from leaving the record-ABI route, and
+     * these two are still on it.
+     *
+     * <p>PERF-LOG used to say of these rows "the boundary is not what these
+     * rows pay", inferring it from a field read at 6.9 ns sitting next to a
+     * real write at 12. The A/B says otherwise — 94% of what `size` paid was
+     * the route — so what that row showed is that `write_byte` pays the route
+     * TOO, on top of its own work, which is one `ensureCapacity` and one array
+     * store.
+     *
+     * <p>GROWTH STAYS BEHIND A BOUNDARY, which is the whole shape of
+     * {@link #doWrite}: `ensureCapacity` is an `Arrays.copyOf`, and PERF-LOG
+     * records a string change that had to keep its boundary because the PE'd
+     * formulation pulled a bounds-check FAILURE path into the image and failed
+     * the analysis at 57s. The common path here is a compare, a store and an
+     * increment with the capacity already established, and the uncommon one is
+     * a call out.
+     */
+    @Operation
+    public static final class InlineBufferClear {
+        @Specialization
+        public static Object doBuffer(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b) {
+            // `clear` is setPosition(0) and nothing else. It used to be an
+            // Arrays.fill of the WHOLE capacity, which this log records at
+            // 237 643 ps and 15.2x for deleting; what is left is a field write
+            // that was still paying ~12 ns to be reached.
+            b.setPosition(0);
+            return b;
+        }
+    }
+
+    /** {@code buffer::write_byte}. See {@link InlineBufferClear}. */
+    @Operation
+    public static final class InlineBufferWriteByte {
+        @Specialization
+        public static Object doWrite(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b,
+                long value) {
+            if (b.hasRoom(1)) {
+                b.writeByteUnchecked((int) value);
+                return b;
+            }
+            return grow(b, value);
+        }
+
+        @Specialization
+        public static Object doWriteBoxed(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b,
+                Object value) {
+            // The operand arrives boxed when the guest's byte came from
+            // somewhere the compiler could not keep as a long. Same shape as
+            // InlineSortedKeyAt.doBoxed, and for the same reason.
+            return doWrite(b, (long) (Long) value);
+        }
+
+        @TruffleBoundary
+        private static Object grow(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b,
+                long value) {
+            b.writeByte((int) value);
+            return b;
+        }
+    }
+
+    /**
      * A deque's indexed read and its front read, returning the ELEMENT or null
      * for the same fused `match … is Some/None` pattern as
      * {@link InlineMapGetRaw} — and the reason they are here is that the
