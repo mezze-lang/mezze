@@ -76,7 +76,7 @@ public final class NativeDispatch extends MezzeNode {
      * registered and its nature is known, is what stops that being luck.
      */
     private static void putPolyglotValueOp(String name, NativeHandler handler) {
-        HANDLERS.put(name, (r, c) -> PolyglotNatives.inInnerContext(r, c, () -> handler.handle(r, c)));
+        reg(name, (r, c) -> PolyglotNatives.inInnerContext(r, c, () -> handler.handle(r, c)));
     }
 
     /**
@@ -84,7 +84,7 @@ public final class NativeDispatch extends MezzeNode {
      * context itself. It must NOT be pre-entered; see [putPolyglotValueOp].
      */
     private static void putPolyglotContextOp(String name, NativeHandler handler) {
-        HANDLERS.put(name, handler);
+        reg(name, handler);
     }
 
     /**
@@ -96,6 +96,7 @@ public final class NativeDispatch extends MezzeNode {
      * Call before evaluating user code; handlers are cached per node once hit.
      */
     public static NativeHandler overrideHandler(String name, NativeHandler handler) {
+        loadAll();
         NativeHandler previous = HANDLERS.get(name);
         HANDLERS.put(name, handler);
         return previous;
@@ -103,11 +104,159 @@ public final class NativeDispatch extends MezzeNode {
 
     /** Every registered native name — lets a build enumerate what to override. */
     public static java.util.Set<String> registeredNativeNames() {
+        loadAll();
         return java.util.Collections.unmodifiableSet(HANDLERS.keySet());
     }
 
-    // Static dispatch table - initialized once
-    private static final Map<String, NativeHandler> HANDLERS = new HashMap<>();
+    /**
+     * The dispatch table, filled a GROUP at a time ({@link #GROUPS}) as natives
+     * are first looked up ({@link #handlerOf}).
+     *
+     * Registering a native makes its handler — a lambda, and a lambda is a class
+     * the JVM spins the first time its line runs. Filling the whole table at
+     * class init spun ~1,340 of them before a program's first line of output
+     * (about 150 ms of every start, measured on a hello world), for a program that
+     * calls a handful. The group a name belongs to is read from
+     * {@code META-INF/mezze/native-groups.txt}, which a test keeps equal to what
+     * each group registers; a name it does not know (or a stale file) loads every
+     * group, so a lookup is never wrong, only slower.
+     */
+    private static final Map<String, NativeHandler> HANDLERS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Where {@link #reg} puts a handler: the table, or a test's scratch map ({@link #namesRegisteredBy}). */
+    private static Map<String, NativeHandler> target = HANDLERS;
+
+    private static void reg(String name, NativeHandler handler) {
+        target.put(name, handler);
+    }
+
+    /** The groups, in the order the table was once filled whole. */
+    static final String[] GROUPS = {
+        "int", "float_basic", "string_basic", "bool", "seq", "iter", "list", "set", "sorted_set", "map",
+        "sorted_map", "deque", "non_empty_list", "nat", "char", "frac", "bytes", "date_time", "string_case",
+        "float", "log", "inspect", "random", "filesystem", "memory_filesystem", "environment", "stdin",
+        "async", "concurrency", "io", "crash", "mutation", "polyglot", "codebase",
+    };
+
+    private static void runGroup(int g) {
+        switch (g) {
+            case 0: registerIntHandlers(); break;
+            case 1: registerFloatBasicHandlers(); break;
+            case 2: registerStringBasicHandlers(); break;
+            case 3: registerBoolHandlers(); break;
+            case 4: registerSeqHandlers(); break;
+            case 5: registerIterHandlers(); break;
+            case 6: registerListHandlers(); break;
+            case 7: registerSetHandlers(); break;
+            case 8: registerSortedSetHandlers(); break;
+            case 9: registerMapHandlers(); break;
+            case 10: registerSortedMapHandlers(); break;
+            case 11: registerDequeHandlers(); break;
+            case 12: registerNonEmptyListHandlers(); break;
+            case 13: registerNatHandlers(); break;
+            case 14: registerCharHandlers(); break;
+            case 15: registerFracHandlers(); break;
+            case 16: registerBytesHandlers(); break;
+            case 17: registerDateTimeHandlers(); break;
+            case 18: registerStringCaseHandlers(); break;
+            case 19: registerFloatHandlers(); break;
+            case 20: registerLogHandlers(); break;
+            case 21: registerInspectHandlers(); break;
+            case 22: registerRandomHandlers(); break;
+            case 23: registerFilesystemHandlers(); break;
+            case 24: registerMemoryFilesystemHandlers(); break;
+            case 25: registerEnvironmentHandlers(); break;
+            case 26: registerStdinHandlers(); break;
+            case 27: registerAsyncHandlers(); break;
+            case 28: registerConcurrencyHandlers(); break;
+            case 29: registerIOHandlers(); break;
+            case 30: registerCrashHandler(); break;
+            case 31: registerMutationHandlers(); break;
+            case 32: registerPolyglotHandlers(); break;
+            case 33: com.mezze.interpreter.comptime.CodebaseNatives.INSTANCE.register(NativeDispatch::reg); break;
+            default: throw new IllegalArgumentException("no native group " + g);
+        }
+    }
+
+    private static final boolean[] LOADED = new boolean[GROUPS.length];
+    private static volatile boolean allLoaded = false;
+    /** name → group, from the resource; null until first needed. */
+    private static volatile Map<String, Integer> groupIndex;
+    private static int groupsLoaded = 0;
+
+    private static synchronized void loadGroup(int g) {
+        if (LOADED[g]) return;
+        LOADED[g] = true;
+        groupsLoaded++;
+        runGroup(g);
+    }
+
+    private static synchronized void loadAll() {
+        if (allLoaded) return;
+        for (int g = 0; g < GROUPS.length; g++) loadGroup(g);
+        allLoaded = true;
+    }
+
+    private static Map<String, Integer> groupIndex() {
+        var idx = groupIndex;
+        if (idx != null) return idx;
+        synchronized (NativeDispatch.class) {
+            if (groupIndex == null) groupIndex = readGroupIndex();
+            return groupIndex;
+        }
+    }
+
+    private static Map<String, Integer> readGroupIndex() {
+        var idx = new HashMap<String, Integer>(2048);
+        try (var in = NativeDispatch.class.getClassLoader().getResourceAsStream(GROUP_INDEX)) {
+            if (in == null) return idx;
+            var groupIds = new HashMap<String, Integer>();
+            for (int g = 0; g < GROUPS.length; g++) groupIds.put(GROUPS[g], g);
+            for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                String[] parts = line.trim().split(" ");
+                if (parts.length < 2) continue;
+                Integer g = groupIds.get(parts[0]);
+                if (g == null) continue;
+                for (int i = 1; i < parts.length; i++) idx.put(parts[i], g);
+            }
+        } catch (java.io.IOException e) {
+            // No index: every lookup that misses loads every group.
+        }
+        return idx;
+    }
+
+    static final String GROUP_INDEX = "META-INF/mezze/native-groups.txt";
+
+    /** The handler registered under [name], loading its group if it is not loaded yet; null for no such native. */
+    private static NativeHandler handlerOf(String name) {
+        NativeHandler h = HANDLERS.get(name);
+        if (h != null || allLoaded) return h;
+        Integer g = groupIndex().get(name);
+        if (g != null) {
+            loadGroup(g);
+            h = HANDLERS.get(name);
+            if (h != null) return h;
+        }
+        loadAll();
+        return HANDLERS.get(name);
+    }
+
+    /** What group [g] registers, in a scratch map — the table is not touched. For the test that keeps the index. */
+    static synchronized java.util.Set<String> namesRegisteredBy(int g) {
+        var scratch = new java.util.LinkedHashMap<String, NativeHandler>();
+        target = scratch;
+        try {
+            runGroup(g);
+        } finally {
+            target = HANDLERS;
+        }
+        return scratch.keySet();
+    }
+
+    /** How many groups are loaded: the start-up guard's counter. */
+    public static synchronized int loadedGroupCount() {
+        return groupsLoaded;
+    }
 
     static {
         initHandlers();
@@ -118,7 +267,7 @@ public final class NativeDispatch extends MezzeNode {
         this.argumentNode = argumentNode;
         this.callNode = IndirectCallNode.create();
         // Pre-cache the handler at construction time
-        this.cachedHandler = HANDLERS.get(functionName);
+        this.cachedHandler = handlerOf(functionName);
     }
 
     @Override
@@ -153,7 +302,7 @@ public final class NativeDispatch extends MezzeNode {
      * All native functions use the __native_ prefix.
      */
     public static boolean isNativeFunction(String name) {
-        return HANDLERS.containsKey(name);
+        return handlerOf(name) != null;
     }
 
     /**
@@ -163,16 +312,20 @@ public final class NativeDispatch extends MezzeNode {
      * HashMap lookup, no string in the hot path.
      */
     public static NativeHandler recordHandlerOf(String name) {
-        return HANDLERS.get(name);
+        return handlerOf(name);
     }
 
     // ==================== Handler Registration ====================
 
     private static void initHandlers() {
-        registerAllHandlers();
         // What contract mode routes every native call through; never reached when it is off.
         HANDLERS.put("__native_contract", (r, c) -> com.mezze.interpreter.runtime.NativeContract.check(r));
         HANDLERS.put("__native_contract_fused", (r, c) -> com.mezze.interpreter.runtime.NativeContract.checkFused(r));
+        // Contract mode wraps every handler, and a plugin overrides built-ins: both need
+        // the whole table first, so either fills it now, as it always was.
+        boolean plugins = java.util.ServiceLoader.load(com.mezze.interpreter.spi.NativePlugin.class).iterator().hasNext();
+        if (!com.mezze.interpreter.runtime.NativeContract.ENABLED && !plugins) return;
+        loadAll();
         // Contract mode also records each handler as it runs, whichever route reached it.
         if (com.mezze.interpreter.runtime.NativeContract.ENABLED) {
             for (Map.Entry<String, NativeHandler> e : HANDLERS.entrySet()) {
@@ -181,16 +334,9 @@ public final class NativeDispatch extends MezzeNode {
                 if (!name.startsWith("__native_contract")) e.setValue((r, c) -> { com.mezze.interpreter.runtime.NativeContract.ran(name); return h.handle(r, c); });
             }
         }
-        loadPluginsViaServiceLoader();
+        if (plugins) loadPluginsViaServiceLoader();
     }
 
-    /**
-     * Discover third-party native-handler packs via
-     * {@link java.util.ServiceLoader}. Each {@code NativePlugin} registers
-     * its handlers by calling {@link #overrideHandler}. Runs once, after all
-     * built-in handlers are in place. Failures are logged and swallowed so a
-     * broken plugin cannot brick the interpreter.
-     */
     private static void loadPluginsViaServiceLoader() {
         var iter = java.util.ServiceLoader.load(com.mezze.interpreter.spi.NativePlugin.class);
         for (var plugin : iter) {
@@ -214,79 +360,10 @@ public final class NativeDispatch extends MezzeNode {
         }
     }
 
-    private static void registerAllHandlers() {
-        // Core primitive operations (Int, Float, String, Bool, Console)
-        registerIntHandlers();
-        registerFloatBasicHandlers();
-        registerStringBasicHandlers();
-        registerBoolHandlers();
-        // Seq operations (new, MezzeSeq-backed)
-        registerSeqHandlers();
-        // Iter operations (new, lazy MezzeIter-backed)
-        registerIterHandlers();
-        // List operations
-        registerListHandlers();
-        // Set operations
-        registerSetHandlers();
-        // SortedSet operations
-        registerSortedSetHandlers();
-        // Map operations
-        registerMapHandlers();
-        // SortedMap operations
-        registerSortedMapHandlers();
-        // Deque operations
-        registerDequeHandlers();
-        // NonEmptyList operations
-        registerNonEmptyListHandlers();
-        // Nat operations
-        registerNatHandlers();
-        // Char operations
-        registerCharHandlers();
-        // Frac operations
-        registerFracHandlers();
-        // Bytes operations
-        registerBytesHandlers();
-        // DateTime + Time operations (#72)
-        registerDateTimeHandlers();
-        // String case conversion operations
-        registerStringCaseHandlers();
-        // Float additional operations
-        registerFloatHandlers();
-        // Log operations
-        registerLogHandlers();
-        // Inspect operations
-        registerInspectHandlers();
-        // Random operations
-        registerRandomHandlers();
-        // Filesystem operations
-        registerFilesystemHandlers();
-        // Memory filesystem operations
-        registerMemoryFilesystemHandlers();
-        // Environment operations
-        registerEnvironmentHandlers();
-        // Stdin operations
-        registerStdinHandlers();
-        // Async operations (Loom, OS threads, Coop)
-        registerAsyncHandlers();
-        // Concurrency primitives (TVar, Atom, Mutex, etc.)
-        registerConcurrencyHandlers();
-        // Buffer, JSON, HTTP Mock
-        registerIOHandlers();
-        // Crash function - terminates program with error message
-        registerCrashHandler();
-        // Mutation primitives (safe local mutation)
-        registerMutationHandlers();
-        // Polyglot interop (Foreign, JVM host lookup, Context lifecycle)
-        registerPolyglotHandlers();
-        // std::codebase — answered only during compile-time evaluation
-        com.mezze.interpreter.comptime.CodebaseNatives.INSTANCE.register(HANDLERS::put);
-        // Note: Comptime is handled at conversion time, no runtime handler needed
-    }
-
     // ==================== Crash ====================
 
     private static void registerCrashHandler() {
-        HANDLERS.put("crash", (r, c) -> {
+        reg("crash", (r, c) -> {
             String msg = getString(r, "msg");
             // Deliberate guest-level panic primitive (std `crash`/unhandled
             // exception, "impossible" branches). Guest-visible fatal —
@@ -303,63 +380,63 @@ public final class NativeDispatch extends MezzeNode {
     // Uses PrimitiveNatives which leverages optimized Truffle nodes for overflow handling
 
     private static void registerIntHandlers() {
-        HANDLERS.put("__native_int_add", (r, c) ->
+        reg("__native_int_add", (r, c) ->
             PrimitiveNatives.intAdd(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_subtract", (r, c) ->
+        reg("__native_int_subtract", (r, c) ->
             PrimitiveNatives.intSubtract(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_multiply", (r, c) ->
+        reg("__native_int_multiply", (r, c) ->
             PrimitiveNatives.intMultiply(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_divide", (r, c) ->
+        reg("__native_int_divide", (r, c) ->
             PrimitiveNatives.intDivide(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_modulo", (r, c) ->
+        reg("__native_int_modulo", (r, c) ->
             PrimitiveNatives.intModulo(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_structural_hash", (r, c) ->
+        reg("__native_structural_hash", (r, c) ->
             PrimitiveNatives.structuralHash(getField(r, "it")));
-        HANDLERS.put("__native_int_to_str", (r, c) ->
+        reg("__native_int_to_str", (r, c) ->
             PrimitiveNatives.intToString(getLong(r, "n")));
-        HANDLERS.put("__native_int_abs", (r, c) ->
+        reg("__native_int_abs", (r, c) ->
             PrimitiveNatives.intAbs(getLong(r, "n")));
-        HANDLERS.put("__native_int_min", (r, c) ->
+        reg("__native_int_min", (r, c) ->
             PrimitiveNatives.intMin(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_max", (r, c) ->
+        reg("__native_int_max", (r, c) ->
             PrimitiveNatives.intMax(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_clamp", (r, c) ->
+        reg("__native_int_clamp", (r, c) ->
             PrimitiveNatives.intClamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
-        HANDLERS.put("__native_int_sign", (r, c) ->
+        reg("__native_int_sign", (r, c) ->
             PrimitiveNatives.intSign(getLong(r, "n")));
-        HANDLERS.put("__native_int_neg", (r, c) ->
+        reg("__native_int_neg", (r, c) ->
             PrimitiveNatives.intNegate(getLong(r, "n")));
-        HANDLERS.put("__native_int_eq", (r, c) ->
+        reg("__native_int_eq", (r, c) ->
             PrimitiveNatives.intEq(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_neq", (r, c) ->
+        reg("__native_int_neq", (r, c) ->
             PrimitiveNatives.intNeq(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_lt", (r, c) ->
+        reg("__native_int_lt", (r, c) ->
             PrimitiveNatives.intLt(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_le", (r, c) ->
+        reg("__native_int_le", (r, c) ->
             PrimitiveNatives.intLte(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_gt", (r, c) ->
+        reg("__native_int_gt", (r, c) ->
             PrimitiveNatives.intGt(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_ge", (r, c) ->
+        reg("__native_int_ge", (r, c) ->
             PrimitiveNatives.intGte(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_from_string", (r, c) ->
+        reg("__native_int_from_string", (r, c) ->
             intFromString(getString(r, "s")));
-        HANDLERS.put("__native_int_from_nat", (r, c) ->
+        reg("__native_int_from_nat", (r, c) ->
             getLong(r, "n"));
-        HANDLERS.put("__native_int_to_float", (r, c) ->
+        reg("__native_int_to_float", (r, c) ->
             PrimitiveNatives.intToFloat(getLong(r, "n")));
-        HANDLERS.put("__native_int_to_nat", (r, c) -> {
+        reg("__native_int_to_nat", (r, c) -> {
             long n = getLong(r, "n");
             return n >= 0 ? MezzeVariant.some(n) : MezzeVariant.none();
         });
-        HANDLERS.put("__native_int_pow", (r, c) ->
+        reg("__native_int_pow", (r, c) ->
             PrimitiveNatives.intPow(getLong(r, "base"), getLong(r, "exp")));
-        HANDLERS.put("__native_int_gcd", (r, c) ->
+        reg("__native_int_gcd", (r, c) ->
             intGcd(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_lcm", (r, c) ->
+        reg("__native_int_lcm", (r, c) ->
             intLcm(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_int_is_even", (r, c) ->
+        reg("__native_int_is_even", (r, c) ->
             getLong(r, "n") % 2 == 0);
-        HANDLERS.put("__native_int_is_odd", (r, c) ->
+        reg("__native_int_is_odd", (r, c) ->
             getLong(r, "n") % 2 != 0);
     }
 
@@ -392,58 +469,58 @@ public final class NativeDispatch extends MezzeNode {
     // ==================== Float Basic Operations ====================
 
     private static void registerFloatBasicHandlers() {
-        HANDLERS.put("__native_float_to_str", (r, c) ->
+        reg("__native_float_to_str", (r, c) ->
             Double.toString(getDouble(r, "n")));
-        HANDLERS.put("__native_float_from_int", (r, c) ->
+        reg("__native_float_from_int", (r, c) ->
             (double) getLong(r, "n"));
-        HANDLERS.put("__native_float_abs", (r, c) ->
+        reg("__native_float_abs", (r, c) ->
             PrimitiveNatives.floatAbs(getDouble(r, "n")));
-        HANDLERS.put("__native_float_min", (r, c) ->
+        reg("__native_float_min", (r, c) ->
             PrimitiveNatives.floatMin(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_max", (r, c) ->
+        reg("__native_float_max", (r, c) ->
             PrimitiveNatives.floatMax(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_floor", (r, c) ->
+        reg("__native_float_floor", (r, c) ->
             PrimitiveNatives.floatFloor(getDouble(r, "n")));
-        HANDLERS.put("__native_float_ceil", (r, c) ->
+        reg("__native_float_ceil", (r, c) ->
             PrimitiveNatives.floatCeil(getDouble(r, "n")));
-        HANDLERS.put("__native_float_round", (r, c) ->
+        reg("__native_float_round", (r, c) ->
             (double) PrimitiveNatives.floatRound(getDouble(r, "n")));
-        HANDLERS.put("__native_float_sqrt", (r, c) ->
+        reg("__native_float_sqrt", (r, c) ->
             PrimitiveNatives.floatSqrt(getDouble(r, "n")));
-        HANDLERS.put("__native_float_pow", (r, c) ->
+        reg("__native_float_pow", (r, c) ->
             PrimitiveNatives.floatPow(getDouble(r, "base"), getDouble(r, "exp")));
         // Trig operations - use PrimitiveNatives for consistency
-        HANDLERS.put("__native_float_sin", (r, c) ->
+        reg("__native_float_sin", (r, c) ->
             PrimitiveNatives.floatSin(getDouble(r, "n")));
-        HANDLERS.put("__native_float_cos", (r, c) ->
+        reg("__native_float_cos", (r, c) ->
             PrimitiveNatives.floatCos(getDouble(r, "n")));
-        HANDLERS.put("__native_float_tan", (r, c) ->
+        reg("__native_float_tan", (r, c) ->
             PrimitiveNatives.floatTan(getDouble(r, "n")));
         // Float arithmetic
-        HANDLERS.put("__native_float_add", (r, c) ->
+        reg("__native_float_add", (r, c) ->
             PrimitiveNatives.floatAdd(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_subtract", (r, c) ->
+        reg("__native_float_subtract", (r, c) ->
             PrimitiveNatives.floatSubtract(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_multiply", (r, c) ->
+        reg("__native_float_multiply", (r, c) ->
             PrimitiveNatives.floatMultiply(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_divide", (r, c) ->
+        reg("__native_float_divide", (r, c) ->
             PrimitiveNatives.floatDivide(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_mod", (r, c) ->
+        reg("__native_float_mod", (r, c) ->
             getDouble(r, "l") % getDouble(r, "r"));
-        HANDLERS.put("__native_float_neg", (r, c) ->
+        reg("__native_float_neg", (r, c) ->
             PrimitiveNatives.floatNegate(getDouble(r, "n")));
         // Float comparisons
-        HANDLERS.put("__native_float_eq", (r, c) ->
+        reg("__native_float_eq", (r, c) ->
             PrimitiveNatives.floatEq(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_neq", (r, c) ->
+        reg("__native_float_neq", (r, c) ->
             PrimitiveNatives.floatNeq(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_lt", (r, c) ->
+        reg("__native_float_lt", (r, c) ->
             PrimitiveNatives.floatLt(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_le", (r, c) ->
+        reg("__native_float_le", (r, c) ->
             PrimitiveNatives.floatLte(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_gt", (r, c) ->
+        reg("__native_float_gt", (r, c) ->
             PrimitiveNatives.floatGt(getDouble(r, "l"), getDouble(r, "r")));
-        HANDLERS.put("__native_float_ge", (r, c) ->
+        reg("__native_float_ge", (r, c) ->
             PrimitiveNatives.floatGte(getDouble(r, "l"), getDouble(r, "r")));
     }
 
@@ -461,67 +538,67 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerStringBasicHandlers() {
         // String operations using PrimitiveNatives
-        HANDLERS.put("__native_string_concat", (r, c) ->
+        reg("__native_string_concat", (r, c) ->
             PrimitiveNatives.stringConcat(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_size", (r, c) ->
+        reg("__native_string_size", (r, c) ->
             (long) PrimitiveNatives.stringLength(getString(r, "s")));
-        HANDLERS.put("__native_string_to_upper", (r, c) ->
+        reg("__native_string_to_upper", (r, c) ->
             PrimitiveNatives.stringToUpperCase(getString(r, "s")));
-        HANDLERS.put("__native_string_to_lower", (r, c) ->
+        reg("__native_string_to_lower", (r, c) ->
             PrimitiveNatives.stringToLowerCase(getString(r, "s")));
-        HANDLERS.put("__native_string_trim", (r, c) ->
+        reg("__native_string_trim", (r, c) ->
             PrimitiveNatives.stringTrim(getString(r, "s")));
-        HANDLERS.put("__native_string_substring", (r, c) ->
+        reg("__native_string_substring", (r, c) ->
             stringSubstring(getString(r, "s"), getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_string_char_at", (r, c) ->
+        reg("__native_string_char_at", (r, c) ->
             stringCharAt(getString(r, "s"), getLong(r, "i")));
-        HANDLERS.put("__native_string_index_of", (r, c) ->
+        reg("__native_string_index_of", (r, c) ->
             stringIndexOf(getString(r, "s"), getString(r, "sub")));
-        HANDLERS.put("__native_string_contains", (r, c) ->
+        reg("__native_string_contains", (r, c) ->
             getString(r, "s").contains(getString(r, "substring")));
-        HANDLERS.put("__native_string_starts_with", (r, c) ->
+        reg("__native_string_starts_with", (r, c) ->
             getString(r, "s").startsWith(getString(r, "prefix")));
-        HANDLERS.put("__native_string_ends_with", (r, c) ->
+        reg("__native_string_ends_with", (r, c) ->
             getString(r, "s").endsWith(getString(r, "suffix")));
-        HANDLERS.put("__native_string_replace", (r, c) ->
+        reg("__native_string_replace", (r, c) ->
             PrimitiveNatives.stringReplaceFirst(getString(r, "s"), getString(r, "old"), getString(r, "new")));
-        HANDLERS.put("__native_string_replace_all", (r, c) ->
+        reg("__native_string_replace_all", (r, c) ->
             PrimitiveNatives.stringReplace(getString(r, "s"), getString(r, "old"), getString(r, "new")));
-        HANDLERS.put("__native_string_split", (r, c) ->
+        reg("__native_string_split", (r, c) ->
             stringSplit(getString(r, "s"), getString(r, "delimiter")));
-        HANDLERS.put("__native_string_join", (r, c) ->
+        reg("__native_string_join", (r, c) ->
             stringJoin(getSeq(r, "strings"), getString(r, "separator")));
-        HANDLERS.put("__native_string_reverse", (r, c) ->
+        reg("__native_string_reverse", (r, c) ->
             new StringBuilder(getString(r, "s")).reverse().toString());
         // Through PrimitiveNatives so the count is CHECKED: `String.repeat`
         // throws on a negative, and `str::repeat` has always answered "" for
         // n <= 0 (it was `if n <= 0 then ""` while it was written in Mezze).
-        HANDLERS.put("__native_string_repeat", (r, c) ->
+        reg("__native_string_repeat", (r, c) ->
             PrimitiveNatives.stringRepeat(getString(r, "s"), getLong(r, "n")));
-        HANDLERS.put("__native_string_trim_start", (r, c) ->
+        reg("__native_string_trim_start", (r, c) ->
             getString(r, "s").stripLeading());
-        HANDLERS.put("__native_string_trim_end", (r, c) ->
+        reg("__native_string_trim_end", (r, c) ->
             getString(r, "s").stripTrailing());
         // Percent-encode a single URL component (path segment, query value, etc).
         // Matches JS encodeURIComponent / RFC 3986 unreserved characters.
-        HANDLERS.put("__native_url_encode_component", (r, c) ->
+        reg("__native_url_encode_component", (r, c) ->
             urlEncodeComponent(getString(r, "s")));
-        HANDLERS.put("__native_url_decode_component", (r, c) ->
+        reg("__native_url_decode_component", (r, c) ->
             urlDecodeComponent(getString(r, "s")));
-        HANDLERS.put("__native_url_parse", (r, c) -> UrlNatives.urlParse(r));
-        HANDLERS.put("__native_url_render", (r, c) -> UrlNatives.urlRender(r));
+        reg("__native_url_parse", (r, c) -> UrlNatives.urlParse(r));
+        reg("__native_url_render", (r, c) -> UrlNatives.urlRender(r));
         // String comparisons
-        HANDLERS.put("__native_string_eq", (r, c) ->
+        reg("__native_string_eq", (r, c) ->
             PrimitiveNatives.strEq(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_neq", (r, c) ->
+        reg("__native_string_neq", (r, c) ->
             PrimitiveNatives.strNeq(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_lt", (r, c) ->
+        reg("__native_string_lt", (r, c) ->
             PrimitiveNatives.strLt(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_le", (r, c) ->
+        reg("__native_string_le", (r, c) ->
             PrimitiveNatives.strLte(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_gt", (r, c) ->
+        reg("__native_string_gt", (r, c) ->
             PrimitiveNatives.strGt(getString(r, "l"), getString(r, "r")));
-        HANDLERS.put("__native_string_ge", (r, c) ->
+        reg("__native_string_ge", (r, c) ->
             PrimitiveNatives.strGte(getString(r, "l"), getString(r, "r")));
     }
 
@@ -655,101 +732,101 @@ public final class NativeDispatch extends MezzeNode {
     // Uses PrimitiveNatives with optimized Truffle nodes
 
     private static void registerBoolHandlers() {
-        HANDLERS.put("__native_bool_to_str", (r, c) ->
+        reg("__native_bool_to_str", (r, c) ->
             getBool(r, "b") ? "True" : "False");
-        HANDLERS.put("__native_bool_and", (r, c) ->
+        reg("__native_bool_and", (r, c) ->
             PrimitiveNatives.boolAnd(getBool(r, "l"), getBool(r, "r")));
-        HANDLERS.put("__native_bool_or", (r, c) ->
+        reg("__native_bool_or", (r, c) ->
             PrimitiveNatives.boolOr(getBool(r, "l"), getBool(r, "r")));
-        HANDLERS.put("__native_bool_not", (r, c) ->
+        reg("__native_bool_not", (r, c) ->
             PrimitiveNatives.boolNot(getBool(r, "b")));
-        HANDLERS.put("__native_bool_xor", (r, c) ->
+        reg("__native_bool_xor", (r, c) ->
             PrimitiveNatives.boolXor(getBool(r, "l"), getBool(r, "r")));
         // Bool comparisons
-        HANDLERS.put("__native_bool_eq", (r, c) ->
+        reg("__native_bool_eq", (r, c) ->
             PrimitiveNatives.boolEq(getBool(r, "l"), getBool(r, "r")));
-        HANDLERS.put("__native_bool_neq", (r, c) ->
+        reg("__native_bool_neq", (r, c) ->
             PrimitiveNatives.boolNeq(getBool(r, "l"), getBool(r, "r")));
     }
 
     // ==================== Seq (new, MezzeSeq-backed) ====================
 
     private static void registerSeqHandlers() {
-        HANDLERS.put("__native_seq_empty", (r, c) -> SeqNatives.empty());
-        HANDLERS.put("__native_seq_size", (r, c) ->
+        reg("__native_seq_empty", (r, c) -> SeqNatives.empty());
+        reg("__native_seq_size", (r, c) ->
             SeqNatives.length(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_is_empty", (r, c) ->
+        reg("__native_seq_is_empty", (r, c) ->
             SeqNatives.isEmpty(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_get", (r, c) ->
+        reg("__native_seq_get", (r, c) ->
             SeqNatives.get(getSeq(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_seq_get_unchecked", (r, c) ->
+        reg("__native_seq_get_unchecked", (r, c) ->
             SeqNatives.getUnchecked(getSeq(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_seq_set", (r, c) ->
+        reg("__native_seq_set", (r, c) ->
             SeqNatives.set(getSeq(r, "xs"), getLong(r, "i"), getField(r, "x")));
-        HANDLERS.put("__native_seq_add", (r, c) ->
+        reg("__native_seq_add", (r, c) ->
             SeqNatives.add(getSeq(r, "xs"), getField(r, "x")));
-        HANDLERS.put("__native_seq_push", (r, c) ->
+        reg("__native_seq_push", (r, c) ->
             SeqNatives.push(getSeq(r, "xs"), getField(r, "x")));
-        HANDLERS.put("__native_seq_push_front", (r, c) ->
+        reg("__native_seq_push_front", (r, c) ->
             SeqNatives.pushFront(getSeq(r, "xs"), getField(r, "x")));
-        HANDLERS.put("__native_seq_remove", (r, c) ->
+        reg("__native_seq_remove", (r, c) ->
             SeqNatives.remove(getSeq(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_seq_concat", (r, c) ->
+        reg("__native_seq_concat", (r, c) ->
             SeqNatives.concat(getSeq(r, "xs"), getSeq(r, "ys")));
-        HANDLERS.put("__native_seq_reverse", (r, c) ->
+        reg("__native_seq_reverse", (r, c) ->
             SeqNatives.reverse(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_slice", (r, c) ->
+        reg("__native_seq_slice", (r, c) ->
             SeqNatives.slice(getSeq(r, "xs"), getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_seq_take", (r, c) ->
+        reg("__native_seq_take", (r, c) ->
             SeqNatives.take(getSeq(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_seq_drop", (r, c) ->
+        reg("__native_seq_drop", (r, c) ->
             SeqNatives.drop(getSeq(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_seq_head", (r, c) ->
+        reg("__native_seq_head", (r, c) ->
             SeqNatives.head(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_first", (r, c) ->
+        reg("__native_seq_first", (r, c) ->
             SeqNatives.first(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_last", (r, c) ->
+        reg("__native_seq_last", (r, c) ->
             SeqNatives.last(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_tail", (r, c) ->
+        reg("__native_seq_tail", (r, c) ->
             SeqNatives.tail(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_init", (r, c) ->
+        reg("__native_seq_init", (r, c) ->
             SeqNatives.init(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_contains", (r, c) ->
+        reg("__native_seq_contains", (r, c) ->
             SeqNatives.contains(getSeq(r, "xs"), getField(r, "x")));
-        HANDLERS.put("__native_seq_index_of", (r, c) ->
+        reg("__native_seq_index_of", (r, c) ->
             SeqNatives.indexOf(getSeq(r, "xs"), getField(r, "x")));
         // `seq::sort` with no comparator. LIVE as of this change: the native was
         // registered here and in `SeqOps.kt` and called from nowhere, while
         // `seq::sort` routed through `sort_by` and paid a guest lambda per
         // comparison. The compiler picks between the two forms from the
         // element's `OrdKind` — see `TypedASTCompiler.ordNativeCall`.
-        HANDLERS.put("__native_seq_sort", (r, c) ->
+        reg("__native_seq_sort", (r, c) ->
             SeqNatives.sort(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_sort_by_ord", (r, c) ->
+        reg("__native_seq_sort_by_ord", (r, c) ->
             SeqNatives.sortByOrd(getSeq(r, "xs"), getFunction(r, "le"), c));
         // `seq::unique` in O(n). The quadratic it replaces is gone, not
         // deprecated: `__native_seq_unique` had exactly one caller, the
         // `unique_with_eq` helper, which is deleted with it.
-        HANDLERS.put("__native_seq_unique_hashed", (r, c) ->
+        reg("__native_seq_unique_hashed", (r, c) ->
             SeqNatives.uniqueHashed(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_unique_hashed_with_evidence", (r, c) ->
+        reg("__native_seq_unique_hashed_with_evidence", (r, c) ->
             SeqNatives.uniqueHashedWithEvidence(getSeq(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_seq_flatten", (r, c) ->
+        reg("__native_seq_flatten", (r, c) ->
             SeqNatives.flatten(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_equals", (r, c) ->
+        reg("__native_seq_equals", (r, c) ->
             SeqNatives.equals(getSeq(r, "l"), getSeq(r, "r"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_intersperse", (r, c) ->
+        reg("__native_seq_intersperse", (r, c) ->
             SeqNatives.intersperse(getSeq(r, "xs"), getField(r, "sep")));
-        HANDLERS.put("__native_seq_chunk", (r, c) ->
+        reg("__native_seq_chunk", (r, c) ->
             SeqNatives.chunk(getSeq(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_seq_sliding", (r, c) ->
+        reg("__native_seq_sliding", (r, c) ->
             SeqNatives.sliding(getSeq(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_seq_range", (r, c) ->
+        reg("__native_seq_range", (r, c) ->
             SeqNatives.range(getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_seq_range_step", (r, c) ->
+        reg("__native_seq_range_step", (r, c) ->
             SeqNatives.rangeStep(getLong(r, "start"), getLong(r, "end"), getLong(r, "step")));
-        HANDLERS.put("__native_seq_zip_with_index", (r, c) ->
+        reg("__native_seq_zip_with_index", (r, c) ->
             SeqNatives.zipWithIndex(getSeq(r, "xs")));
 
         // HOF operations — dispatched through HANDLERS (behind
@@ -757,247 +834,247 @@ public final class NativeDispatch extends MezzeNode {
         // blocklist violations in native-image builds with
         // --macro:truffle-svm. FLP fusion bypasses handler dispatch
         // for the hot HOF chains, so this has no JVM perf impact.
-        HANDLERS.put("__native_seq_map", (r, c) ->
+        reg("__native_seq_map", (r, c) ->
             SeqNatives.map(getSeq(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_seq_filter", (r, c) ->
+        reg("__native_seq_filter", (r, c) ->
             SeqNatives.filter(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_flat_map", (r, c) ->
+        reg("__native_seq_flat_map", (r, c) ->
             SeqNatives.flatMap(getSeq(r, "xs"), getFunction(r, "f"), c));
         // Result-short-circuiting map: `[T], T -> Result U E → Result [U] E`.
         // Emitted by CodecGenerator for `[T]` decode (each element decode is
         // fallible; a single failure fails the whole list).
-        HANDLERS.put("__native_seq_try_map", (r, c) ->
+        reg("__native_seq_try_map", (r, c) ->
             SeqNatives.tryMap(getSeq(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_seq_fold", (r, c) ->
+        reg("__native_seq_fold", (r, c) ->
             SeqNatives.fold(getSeq(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_seq_reduce", (r, c) ->
+        reg("__native_seq_reduce", (r, c) ->
             SeqNatives.reduce(getSeq(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_seq_find", (r, c) ->
+        reg("__native_seq_find", (r, c) ->
             SeqNatives.find(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_find_index", (r, c) ->
+        reg("__native_seq_find_index", (r, c) ->
             SeqNatives.findIndex(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_any", (r, c) ->
+        reg("__native_seq_any", (r, c) ->
             SeqNatives.any(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_all", (r, c) ->
+        reg("__native_seq_all", (r, c) ->
             SeqNatives.all(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_none", (r, c) ->
+        reg("__native_seq_none", (r, c) ->
             SeqNatives.none(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_count", (r, c) ->
+        reg("__native_seq_count", (r, c) ->
             SeqNatives.count(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_partition", (r, c) ->
+        reg("__native_seq_partition", (r, c) ->
             SeqNatives.partition(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_sort_by", (r, c) ->
+        reg("__native_seq_sort_by", (r, c) ->
             SeqNatives.sortBy(getSeq(r, "xs"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_take_while", (r, c) ->
+        reg("__native_seq_take_while", (r, c) ->
             SeqNatives.takeWhile(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_drop_while", (r, c) ->
+        reg("__native_seq_drop_while", (r, c) ->
             SeqNatives.dropWhile(getSeq(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_seq_zip", (r, c) ->
+        reg("__native_seq_zip", (r, c) ->
             SeqNatives.zip(getSeq(r, "xs"), getSeq(r, "ys")));
-        HANDLERS.put("__native_seq_unzip", (r, c) ->
+        reg("__native_seq_unzip", (r, c) ->
             SeqNatives.unzip(getSeq(r, "xs")));
 
         // Min/Max/Sum/Product
-        HANDLERS.put("__native_seq_min_by", (r, c) ->
+        reg("__native_seq_min_by", (r, c) ->
             SeqNatives.minBy(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_max_by", (r, c) ->
+        reg("__native_seq_max_by", (r, c) ->
             SeqNatives.maxBy(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_sum", (r, c) ->
+        reg("__native_seq_sum", (r, c) ->
             SeqNatives.sum(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_sum_float", (r, c) ->
+        reg("__native_seq_sum_float", (r, c) ->
             SeqNatives.sumFloat(getSeq(r, "xs")));
 
         // #417: SIMD-accelerated fold with primitive op.  Emitted by the
         // fold-fusion classifier in BytecodeCompiler when it proves the
         // folder collapses to a supported InlineOp on a materialized Seq.
-        HANDLERS.put("__native_seq_fold_reduce_long", (r, c) ->
+        reg("__native_seq_fold_reduce_long", (r, c) ->
             SeqNatives.foldReduceLong(getSeq(r, "xs"), (int) getLong(r, "op"), getLong(r, "init")));
-        HANDLERS.put("__native_seq_fold_reduce_double", (r, c) ->
+        reg("__native_seq_fold_reduce_double", (r, c) ->
             SeqNatives.foldReduceDouble(getSeq(r, "xs"), (int) getLong(r, "op"), getDouble(r, "init")));
-        HANDLERS.put("__native_seq_product", (r, c) ->
+        reg("__native_seq_product", (r, c) ->
             SeqNatives.product(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_product_float", (r, c) ->
+        reg("__native_seq_product_float", (r, c) ->
             SeqNatives.productFloat(getSeq(r, "xs")));
 
         // Group By — HOF, PE-visible
-        HANDLERS.put("__native_seq_group_by", (r, c) ->
+        reg("__native_seq_group_by", (r, c) ->
             SeqNatives.groupBy(getSeq(r, "xs"), getFunction(r, "f"), c));
         // BUG 50 (old series): the key's hand-written Eq/Hash, routed by the
         // compiler's evidence table. The list and set forms sit beside theirs.
-        HANDLERS.put("__native_seq_group_by_with_evidence", (r, c) ->
+        reg("__native_seq_group_by_with_evidence", (r, c) ->
             SeqNatives.groupByWithEvidence(getSeq(r, "xs"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
 
         // Enumerate/ForEach/Scan
-        HANDLERS.put("__native_seq_enumerate", (r, c) ->
+        reg("__native_seq_enumerate", (r, c) ->
             SeqNatives.enumerate(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_for_each", (r, c) ->
+        reg("__native_seq_for_each", (r, c) ->
             SeqNatives.forEach(getSeq(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_seq_scan", (r, c) ->
+        reg("__native_seq_scan", (r, c) ->
             SeqNatives.scan(getSeq(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
 
         // Split Operations
-        HANDLERS.put("__native_seq_split_at", (r, c) ->
+        reg("__native_seq_split_at", (r, c) ->
             SeqNatives.splitAt(getSeq(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_seq_span", (r, c) ->
+        reg("__native_seq_span", (r, c) ->
             SeqNatives.span(getSeq(r, "xs"), getFunction(r, "p"), c));
 
         // Dedup
-        HANDLERS.put("__native_seq_dedup", (r, c) ->
+        reg("__native_seq_dedup", (r, c) ->
             SeqNatives.dedup(getSeq(r, "xs"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_dedup_by", (r, c) ->
+        reg("__native_seq_dedup_by", (r, c) ->
             SeqNatives.dedupBy(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "eq"), c));
 
         // Singleton/Nth/Fill
-        HANDLERS.put("__native_seq_singleton", (r, c) ->
+        reg("__native_seq_singleton", (r, c) ->
             SeqNatives.singleton(getField(r, "x")));
-        HANDLERS.put("__native_seq_nth", (r, c) ->
+        reg("__native_seq_nth", (r, c) ->
             SeqNatives.nth(getSeq(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_seq_fill", (r, c) ->
+        reg("__native_seq_fill", (r, c) ->
             SeqNatives.fill(getLong(r, "n"), getField(r, "x")));
-        HANDLERS.put("__native_seq_fill_with", (r, c) ->
+        reg("__native_seq_fill_with", (r, c) ->
             SeqNatives.fillWith(getLong(r, "n"), getFunction(r, "f"), c));
 
         // Group Consecutive
-        HANDLERS.put("__native_seq_group_consecutive", (r, c) ->
+        reg("__native_seq_group_consecutive", (r, c) ->
             SeqNatives.groupConsecutive(getSeq(r, "xs"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_group_consecutive_by", (r, c) ->
+        reg("__native_seq_group_consecutive_by", (r, c) ->
             SeqNatives.groupConsecutiveBy(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "eq"), c));
 
         // Windows/Chunks/Rotate
-        HANDLERS.put("__native_seq_windows", (r, c) ->
+        reg("__native_seq_windows", (r, c) ->
             SeqNatives.windows(getSeq(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_seq_chunks_exact", (r, c) ->
+        reg("__native_seq_chunks_exact", (r, c) ->
             SeqNatives.chunksExact(getSeq(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_seq_rotate_left", (r, c) ->
+        reg("__native_seq_rotate_left", (r, c) ->
             SeqNatives.rotateLeft(getSeq(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_seq_rotate_right", (r, c) ->
+        reg("__native_seq_rotate_right", (r, c) ->
             SeqNatives.rotateRight(getSeq(r, "xs"), getLong(r, "n")));
 
         // Binary Search
-        HANDLERS.put("__native_seq_binary_search_by", (r, c) ->
+        reg("__native_seq_binary_search_by", (r, c) ->
             SeqNatives.binarySearchBy(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "cmp"), c));
 
         // Sort By Key
-        HANDLERS.put("__native_seq_sort_by_key", (r, c) ->
+        reg("__native_seq_sort_by_key", (r, c) ->
             SeqNatives.sortByKey(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
 
         // Additional Search/Replace Operations
-        HANDLERS.put("__native_seq_last_index_of", (r, c) ->
+        reg("__native_seq_last_index_of", (r, c) ->
             SeqNatives.lastIndexOf(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_replace", (r, c) ->
+        reg("__native_seq_replace", (r, c) ->
             SeqNatives.replace(getSeq(r, "xs"), getField(r, "old"), getField(r, "new_val"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_replace_all", (r, c) ->
+        reg("__native_seq_replace_all", (r, c) ->
             SeqNatives.replaceAll(getSeq(r, "xs"), getField(r, "old"), getField(r, "new_val"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_insert_at", (r, c) ->
+        reg("__native_seq_insert_at", (r, c) ->
             SeqNatives.insertAt(getSeq(r, "xs"), getLong(r, "i"), getField(r, "x")));
-        HANDLERS.put("__native_seq_swap", (r, c) ->
+        reg("__native_seq_swap", (r, c) ->
             SeqNatives.swap(getSeq(r, "xs"), getLong(r, "i"), getLong(r, "j")));
-        HANDLERS.put("__native_seq_starts_with", (r, c) ->
+        reg("__native_seq_starts_with", (r, c) ->
             SeqNatives.startsWith(getSeq(r, "xs"), getSeq(r, "prefix"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_ends_with", (r, c) ->
+        reg("__native_seq_ends_with", (r, c) ->
             SeqNatives.endsWith(getSeq(r, "xs"), getSeq(r, "suffix"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_seq_join", (r, c) ->
+        reg("__native_seq_join", (r, c) ->
             SeqNatives.join(getSeq(r, "xs"), getString(r, "sep")));
 
         // Advanced Zip Operations
-        HANDLERS.put("__native_seq_zip_with", (r, c) ->
+        reg("__native_seq_zip_with", (r, c) ->
             SeqNatives.zipWith(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "f")));
-        HANDLERS.put("__native_seq_zip3", (r, c) ->
+        reg("__native_seq_zip3", (r, c) ->
             SeqNatives.zip3(getSeq(r, "xs"), getSeq(r, "ys"), getSeq(r, "zs")));
-        HANDLERS.put("__native_seq_zip4", (r, c) ->
+        reg("__native_seq_zip4", (r, c) ->
             SeqNatives.zip4(getSeq(r, "xs"), getSeq(r, "ys"), getSeq(r, "zs"), getSeq(r, "ws")));
-        HANDLERS.put("__native_seq_cartesian_product", (r, c) ->
+        reg("__native_seq_cartesian_product", (r, c) ->
             SeqNatives.cartesianProduct(getSeq(r, "xs"), getSeq(r, "ys")));
 
         // Combinatorics
-        HANDLERS.put("__native_seq_permutations", (r, c) ->
+        reg("__native_seq_permutations", (r, c) ->
             SeqNatives.permutations(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_combinations", (r, c) ->
+        reg("__native_seq_combinations", (r, c) ->
             SeqNatives.combinations(getSeq(r, "xs"), getLong(r, "k")));
-        HANDLERS.put("__native_seq_subsequences", (r, c) ->
+        reg("__native_seq_subsequences", (r, c) ->
             SeqNatives.subsequences(getSeq(r, "xs")));
 
         // Statistical Operations
-        HANDLERS.put("__native_seq_average", (r, c) ->
+        reg("__native_seq_average", (r, c) ->
             SeqNatives.average(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_variance", (r, c) ->
+        reg("__native_seq_variance", (r, c) ->
             SeqNatives.variance(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_stddev", (r, c) ->
+        reg("__native_seq_stddev", (r, c) ->
             SeqNatives.stddev(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_median", (r, c) ->
+        reg("__native_seq_median", (r, c) ->
             SeqNatives.median(getSeq(r, "xs")));
 
         // Sorting Checks
-        HANDLERS.put("__native_seq_is_sorted", (r, c) ->
+        reg("__native_seq_is_sorted", (r, c) ->
             SeqNatives.isSorted(getSeq(r, "xs"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_is_sorted_by", (r, c) ->
+        reg("__native_seq_is_sorted_by", (r, c) ->
             SeqNatives.isSortedBy(getSeq(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_is_sorted_descending", (r, c) ->
+        reg("__native_seq_is_sorted_descending", (r, c) ->
             SeqNatives.isSortedDescending(getSeq(r, "xs"), getFunction(r, "cmp"), c));
 
         // Counting
 
         // Update Operations
-        HANDLERS.put("__native_seq_update", (r, c) ->
+        reg("__native_seq_update", (r, c) ->
             SeqNatives.updateAt(getSeq(r, "xs"), getLong(r, "i"), getFunction(r, "f")));
-        HANDLERS.put("__native_seq_remove_at", (r, c) ->
+        reg("__native_seq_remove_at", (r, c) ->
             SeqNatives.removeAt(getSeq(r, "xs"), getLong(r, "i")));
 
         // Split Operations
-        HANDLERS.put("__native_seq_split", (r, c) ->
+        reg("__native_seq_split", (r, c) ->
             SeqNatives.split(getSeq(r, "xs"), getField(r, "sep"), getFunction(r, "eq"), c));
 
         // Float-specific Operations
-        HANDLERS.put("__native_seq_min_float", (r, c) ->
+        reg("__native_seq_min_float", (r, c) ->
             SeqNatives.minFloat(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_max_float", (r, c) ->
+        reg("__native_seq_max_float", (r, c) ->
             SeqNatives.maxFloat(getSeq(r, "xs")));
 
         // Cross-Collection Conversions
-        HANDLERS.put("__native_seq_to_list", (r, c) ->
+        reg("__native_seq_to_list", (r, c) ->
             SeqNatives.toList(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_to_set", (r, c) ->
+        reg("__native_seq_to_set", (r, c) ->
             SeqNatives.toSet(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_to_deque", (r, c) ->
+        reg("__native_seq_to_deque", (r, c) ->
             SeqNatives.toDeque(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_to_sorted_set", (r, c) ->
+        reg("__native_seq_to_sorted_set", (r, c) ->
             SeqNatives.toSortedSet(getSeq(r, "xs"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_seq_to_map", (r, c) ->
+        reg("__native_seq_to_map", (r, c) ->
             SeqNatives.toMap(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_to_sorted_map", (r, c) ->
+        reg("__native_seq_to_sorted_map", (r, c) ->
             SeqNatives.toSortedMap(getSeq(r, "xs"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_seq_from_list", (r, c) ->
+        reg("__native_seq_from_list", (r, c) ->
             SeqNatives.fromList(getList(r, "xs")));
-        HANDLERS.put("__native_seq_from_set", (r, c) ->
+        reg("__native_seq_from_set", (r, c) ->
             SeqNatives.fromSet(getSet(r, "s")));
-        HANDLERS.put("__native_seq_from_deque", (r, c) ->
+        reg("__native_seq_from_deque", (r, c) ->
             SeqNatives.fromDeque(getDeque(r, "d")));
-        HANDLERS.put("__native_seq_from_sorted_set", (r, c) ->
+        reg("__native_seq_from_sorted_set", (r, c) ->
             SeqNatives.fromSortedSet(getSortedSet(r, "s")));
-        HANDLERS.put("__native_seq_from_map", (r, c) ->
+        reg("__native_seq_from_map", (r, c) ->
             SeqNatives.fromMap(getMap(r, "m")));
-        HANDLERS.put("__native_seq_from_sorted_map", (r, c) ->
+        reg("__native_seq_from_sorted_map", (r, c) ->
             SeqNatives.fromSortedMap(getSortedMap(r, "m")));
 
         // Binary search operations
-        HANDLERS.put("__native_seq_binary_search_insert_point", (r, c) ->
+        reg("__native_seq_binary_search_insert_point", (r, c) ->
             SeqNatives.binarySearchInsertPoint(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_lower_bound", (r, c) ->
+        reg("__native_seq_lower_bound", (r, c) ->
             SeqNatives.lowerBound(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_upper_bound", (r, c) ->
+        reg("__native_seq_upper_bound", (r, c) ->
             SeqNatives.upperBound(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_seq_equal_range", (r, c) ->
+        reg("__native_seq_equal_range", (r, c) ->
             SeqNatives.equalRange(getSeq(r, "xs"), getField(r, "x"), getFunction(r, "cmp"), c));
 
         // Lexicographic comparison (returns -1, 0, 1)
-        HANDLERS.put("__native_seq_compare", (r, c) ->
+        reg("__native_seq_compare", (r, c) ->
             SeqNatives.compareSeqs(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "cmp"), c));
 
         // Additional combinatorics
-        HANDLERS.put("__native_seq_subsequences_non_empty", (r, c) ->
+        reg("__native_seq_subsequences_non_empty", (r, c) ->
             SeqNatives.subsequencesNonEmpty(getSeq(r, "xs")));
-        HANDLERS.put("__native_seq_contiguous_subsequences", (r, c) ->
+        reg("__native_seq_contiguous_subsequences", (r, c) ->
             SeqNatives.contiguousSubsequences(getSeq(r, "xs")));
     }
 
@@ -1011,126 +1088,126 @@ public final class NativeDispatch extends MezzeNode {
     }
 
     private static void registerIterHandlers() {
-        HANDLERS.put("__native_iter_range", (r, c) ->
+        reg("__native_iter_range", (r, c) ->
             IterNatives.range(getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_iter_range_step", (r, c) ->
+        reg("__native_iter_range_step", (r, c) ->
             IterNatives.rangeStep(getLong(r, "start"), getLong(r, "end"), getLong(r, "step")));
-        HANDLERS.put("__native_iter_from_seq", (r, c) ->
+        reg("__native_iter_from_seq", (r, c) ->
             IterNatives.fromSeq(getSeq(r, "xs")));
-        HANDLERS.put("__native_iter_map", (r, c) ->
+        reg("__native_iter_map", (r, c) ->
             IterNatives.map(getIter(r, "it"), getFunction(r, "f")));
-        HANDLERS.put("__native_iter_filter", (r, c) ->
+        reg("__native_iter_filter", (r, c) ->
             IterNatives.filter(getIter(r, "it"), getFunction(r, "p")));
-        HANDLERS.put("__native_iter_fold", (r, c) ->
+        reg("__native_iter_fold", (r, c) ->
             IterNatives.fold(getIter(r, "it"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_iter_take", (r, c) ->
+        reg("__native_iter_take", (r, c) ->
             IterNatives.take(getIter(r, "it"), getLong(r, "n")));
-        HANDLERS.put("__native_iter_drop", (r, c) ->
+        reg("__native_iter_drop", (r, c) ->
             IterNatives.drop(getIter(r, "it"), getLong(r, "n")));
-        HANDLERS.put("__native_iter_sum", (r, c) ->
+        reg("__native_iter_sum", (r, c) ->
             IterNatives.sum(getIter(r, "it")));
-        HANDLERS.put("__native_iter_for_each", (r, c) ->
+        reg("__native_iter_for_each", (r, c) ->
             IterNatives.forEach(getIter(r, "it"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_iter_count", (r, c) ->
+        reg("__native_iter_count", (r, c) ->
             IterNatives.count(getIter(r, "it"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_iter_any", (r, c) ->
+        reg("__native_iter_any", (r, c) ->
             IterNatives.any(getIter(r, "it"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_iter_all", (r, c) ->
+        reg("__native_iter_all", (r, c) ->
             IterNatives.all(getIter(r, "it"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_iter_find", (r, c) ->
+        reg("__native_iter_find", (r, c) ->
             IterNatives.find(getIter(r, "it"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_iter_reduce", (r, c) ->
+        reg("__native_iter_reduce", (r, c) ->
             IterNatives.reduce(getIter(r, "it"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_iter_to_seq", (r, c) ->
+        reg("__native_iter_to_seq", (r, c) ->
             IterNatives.toSeq(getIter(r, "it"), c));
-        HANDLERS.put("__native_iter_to_list", (r, c) ->
+        reg("__native_iter_to_list", (r, c) ->
             IterNatives.toList(getIter(r, "it"), c));
 
         // New constructors
-        HANDLERS.put("__native_iter_from_list", (r, c) ->
+        reg("__native_iter_from_list", (r, c) ->
             IterNatives.fromList(getList(r, "xs")));
-        HANDLERS.put("__native_iter_unfold", (r, c) ->
+        reg("__native_iter_unfold", (r, c) ->
             IterNatives.unfold(getField(r, "state"), getFunction(r, "step")));
-        HANDLERS.put("__native_iter_cursor", (r, c) ->
+        reg("__native_iter_cursor", (r, c) ->
             IterNatives.cursor(getIter(r, "it"), c));
-        HANDLERS.put("__native_iter_cursor_next", (r, c) ->
+        reg("__native_iter_cursor_next", (r, c) ->
             IterNatives.cursorNext(getField(r, "cursor")));
-        HANDLERS.put("__native_iter_once", (r, c) ->
+        reg("__native_iter_once", (r, c) ->
             IterNatives.once(getField(r, "val")));
-        HANDLERS.put("__native_iter_empty", (r, c) ->
+        reg("__native_iter_empty", (r, c) ->
             IterNatives.empty());
 
         // New stages
-        HANDLERS.put("__native_iter_take_while", (r, c) ->
+        reg("__native_iter_take_while", (r, c) ->
             IterNatives.takeWhile(getIter(r, "it"), getFunction(r, "p")));
-        HANDLERS.put("__native_iter_drop_while", (r, c) ->
+        reg("__native_iter_drop_while", (r, c) ->
             IterNatives.dropWhile(getIter(r, "it"), getFunction(r, "p")));
-        HANDLERS.put("__native_iter_enumerate", (r, c) ->
+        reg("__native_iter_enumerate", (r, c) ->
             IterNatives.enumerate(getIter(r, "it")));
-        HANDLERS.put("__native_iter_chain", (r, c) ->
+        reg("__native_iter_chain", (r, c) ->
             IterNatives.chain(getIter(r, "a"), getIter(r, "b")));
-        HANDLERS.put("__native_iter_zip", (r, c) ->
+        reg("__native_iter_zip", (r, c) ->
             IterNatives.zip(getIter(r, "a"), getIter(r, "b")));
-        HANDLERS.put("__native_iter_flat_map", (r, c) ->
+        reg("__native_iter_flat_map", (r, c) ->
             IterNatives.flatMap(getIter(r, "it"), getFunction(r, "f")));
 
         // New sinks
-        HANDLERS.put("__native_iter_count_all", (r, c) ->
+        reg("__native_iter_count_all", (r, c) ->
             IterNatives.countAll(getIter(r, "it"), c));
-        HANDLERS.put("__native_iter_first", (r, c) ->
+        reg("__native_iter_first", (r, c) ->
             IterNatives.first(getIter(r, "it"), c));
-        HANDLERS.put("__native_iter_last", (r, c) ->
+        reg("__native_iter_last", (r, c) ->
             IterNatives.last(getIter(r, "it"), c));
     }
 
     // ==================== List ====================
 
     private static void registerListHandlers() {
-        HANDLERS.put("__native_list_empty", (r, c) -> ListNatives.empty());
-        HANDLERS.put("__native_list_size", (r, c) ->
+        reg("__native_list_empty", (r, c) -> ListNatives.empty());
+        reg("__native_list_size", (r, c) ->
             ListNatives.length(getList(r, "xs")));
-        HANDLERS.put("__native_list_is_empty", (r, c) ->
+        reg("__native_list_is_empty", (r, c) ->
             ListNatives.isEmpty(getList(r, "xs")));
-        HANDLERS.put("__native_list_head", (r, c) ->
+        reg("__native_list_head", (r, c) ->
             ListNatives.head(getList(r, "xs")));
-        HANDLERS.put("__native_list_tail", (r, c) ->
+        reg("__native_list_tail", (r, c) ->
             ListNatives.tail(getList(r, "xs")));
-        HANDLERS.put("__native_list_last", (r, c) ->
+        reg("__native_list_last", (r, c) ->
             ListNatives.last(getList(r, "xs")));
-        HANDLERS.put("__native_list_init", (r, c) ->
+        reg("__native_list_init", (r, c) ->
             ListNatives.init(getList(r, "xs")));
-        HANDLERS.put("__native_list_cons", (r, c) ->
+        reg("__native_list_cons", (r, c) ->
             ListNatives.cons(getField(r, "head"), getList(r, "tail")));
-        HANDLERS.put("__native_list_append", (r, c) ->
+        reg("__native_list_append", (r, c) ->
             ListNatives.concat2(getList(r, "xs"), getList(r, "ys")));
-        HANDLERS.put("__native_list_uncons", (r, c) ->
+        reg("__native_list_uncons", (r, c) ->
             ListNatives.uncons(getList(r, "xs")));
-        HANDLERS.put("__native_list_get", (r, c) ->
+        reg("__native_list_get", (r, c) ->
             ListNatives.get(getList(r, "xs"), getLong(r, "index")));
-        HANDLERS.put("__native_list_concat", (r, c) ->
+        reg("__native_list_concat", (r, c) ->
             ListNatives.concat(getList(r, "xss")));
-        HANDLERS.put("__native_list_take", (r, c) ->
+        reg("__native_list_take", (r, c) ->
             ListNatives.take(getList(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_list_drop", (r, c) ->
+        reg("__native_list_drop", (r, c) ->
             ListNatives.drop(getList(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_list_reverse", (r, c) ->
+        reg("__native_list_reverse", (r, c) ->
             ListNatives.reverse(getList(r, "xs")));
         // `list::sort` with no comparator, and its general form. LIVE as of
         // this change: `__native_list_sort` was registered here and in
         // `ListOps.kt` and called from nowhere, exactly as the seq one was.
-        HANDLERS.put("__native_list_sort_by_ord", (r, c) ->
+        reg("__native_list_sort_by_ord", (r, c) ->
             ListNatives.sortByOrd(getList(r, "xs"), getFunction(r, "le"), c));
-        HANDLERS.put("__native_list_sort", (r, c) ->
+        reg("__native_list_sort", (r, c) ->
             ListNatives.sort(getList(r, "xs")));
-        HANDLERS.put("__native_list_range", (r, c) ->
+        reg("__native_list_range", (r, c) ->
             ListNatives.range(getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_list_repeat", (r, c) ->
+        reg("__native_list_repeat", (r, c) ->
             ListNatives.repeat(getField(r, "x"), getLong(r, "n")));
-        HANDLERS.put("__native_list_intersperse", (r, c) ->
+        reg("__native_list_intersperse", (r, c) ->
             ListNatives.intersperse(getList(r, "xs"), getField(r, "sep")));
-        HANDLERS.put("__native_list_zip", (r, c) ->
+        reg("__native_list_zip", (r, c) ->
             ListNatives.zip(getList(r, "xs"), getList(r, "ys")));
-        HANDLERS.put("__native_list_unzip", (r, c) ->
+        reg("__native_list_unzip", (r, c) ->
             ListNatives.unzip(getList(r, "xs")));
 
         // HOF operations — dispatched through HANDLERS (behind
@@ -1138,1178 +1215,1178 @@ public final class NativeDispatch extends MezzeNode {
         // blocklist violations in native-image builds with
         // --macro:truffle-svm. FLP fusion bypasses handler dispatch
         // for the hot HOF chains, so this has no JVM perf impact.
-        HANDLERS.put("__native_list_map", (r, c) ->
+        reg("__native_list_map", (r, c) ->
             ListNatives.map(getList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_filter", (r, c) ->
+        reg("__native_list_filter", (r, c) ->
             ListNatives.filter(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_fold_left", (r, c) ->
+        reg("__native_list_fold_left", (r, c) ->
             ListNatives.foldLeft(getList(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_fold_right", (r, c) ->
+        reg("__native_list_fold_right", (r, c) ->
             ListNatives.foldRight(getList(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_reduce", (r, c) ->
+        reg("__native_list_reduce", (r, c) ->
             ListNatives.reduce(getList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_find", (r, c) ->
+        reg("__native_list_find", (r, c) ->
             ListNatives.find(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_find_index", (r, c) ->
+        reg("__native_list_find_index", (r, c) ->
             ListNatives.findIndex(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_any", (r, c) ->
+        reg("__native_list_any", (r, c) ->
             ListNatives.any(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_all", (r, c) ->
+        reg("__native_list_all", (r, c) ->
             ListNatives.all(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_partition", (r, c) ->
+        reg("__native_list_partition", (r, c) ->
             ListNatives.partition(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_sort_by", (r, c) ->
+        reg("__native_list_sort_by", (r, c) ->
             ListNatives.sortBy(getList(r, "xs"), getFunction(r, "cmp"), c));
 
         // Min/Max/Sum/Product
-        HANDLERS.put("__native_list_min_by", (r, c) ->
+        reg("__native_list_min_by", (r, c) ->
             ListNatives.minBy(getList(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_max_by", (r, c) ->
+        reg("__native_list_max_by", (r, c) ->
             ListNatives.maxBy(getList(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_sum", (r, c) ->
+        reg("__native_list_sum", (r, c) ->
             ListNatives.sum(getList(r, "xs")));
-        HANDLERS.put("__native_list_product", (r, c) ->
+        reg("__native_list_product", (r, c) ->
             ListNatives.product(getList(r, "xs")));
 
         // Group By
-        HANDLERS.put("__native_list_group_by", (r, c) ->
+        reg("__native_list_group_by", (r, c) ->
             ListNatives.groupBy(getList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_group_by_with_evidence", (r, c) ->
+        reg("__native_list_group_by_with_evidence", (r, c) ->
             ListNatives.groupByWithEvidence(getList(r, "xs"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
 
         // Enumerate/ForEach/Scan/ZipWithIndex
-        HANDLERS.put("__native_list_enumerate", (r, c) ->
+        reg("__native_list_enumerate", (r, c) ->
             ListNatives.enumerate(getList(r, "xs")));
-        HANDLERS.put("__native_list_zip_with_index", (r, c) ->
+        reg("__native_list_zip_with_index", (r, c) ->
             ListNatives.zipWithIndex(getList(r, "xs")));
-        HANDLERS.put("__native_list_for_each", (r, c) ->
+        reg("__native_list_for_each", (r, c) ->
             ListNatives.forEach(getList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_scan", (r, c) ->
+        reg("__native_list_scan", (r, c) ->
             ListNatives.scan(getList(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
 
         // Split Operations
-        HANDLERS.put("__native_list_split_at", (r, c) ->
+        reg("__native_list_split_at", (r, c) ->
             ListNatives.splitAt(getList(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_list_span", (r, c) ->
+        reg("__native_list_span", (r, c) ->
             ListNatives.span(getList(r, "xs"), getFunction(r, "p"), c));
 
         // Dedup
-        HANDLERS.put("__native_list_dedup", (r, c) ->
+        reg("__native_list_dedup", (r, c) ->
             ListNatives.dedup(getList(r, "xs"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_list_dedup_by", (r, c) ->
+        reg("__native_list_dedup_by", (r, c) ->
             ListNatives.dedupBy(getList(r, "xs"), getFunction(r, "f"), getFunction(r, "eq"), c));
 
         // Singleton/Nth/Fill
-        HANDLERS.put("__native_list_singleton", (r, c) ->
+        reg("__native_list_singleton", (r, c) ->
             ListNatives.singleton(getField(r, "x")));
-        HANDLERS.put("__native_list_nth", (r, c) ->
+        reg("__native_list_nth", (r, c) ->
             ListNatives.nth(getList(r, "xs"), getLong(r, "i")));
-        HANDLERS.put("__native_list_fill", (r, c) ->
+        reg("__native_list_fill", (r, c) ->
             ListNatives.fill(getLong(r, "n"), getField(r, "x")));
-        HANDLERS.put("__native_list_fill_with", (r, c) ->
+        reg("__native_list_fill_with", (r, c) ->
             ListNatives.fillWith(getLong(r, "n"), getFunction(r, "f"), c));
 
         // Group Consecutive
-        HANDLERS.put("__native_list_group_consecutive", (r, c) ->
+        reg("__native_list_group_consecutive", (r, c) ->
             ListNatives.groupConsecutive(getList(r, "xs"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_list_group_consecutive_by", (r, c) ->
+        reg("__native_list_group_consecutive_by", (r, c) ->
             ListNatives.groupConsecutiveBy(getList(r, "xs"), getFunction(r, "f"), getFunction(r, "eq"), c));
 
         // FlatMap/TakeWhile/DropWhile
-        HANDLERS.put("__native_list_flat_map", (r, c) ->
+        reg("__native_list_flat_map", (r, c) ->
             ListNatives.flatMap(getList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_list_take_while", (r, c) ->
+        reg("__native_list_take_while", (r, c) ->
             ListNatives.takeWhile(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_drop_while", (r, c) ->
+        reg("__native_list_drop_while", (r, c) ->
             ListNatives.dropWhile(getList(r, "xs"), getFunction(r, "p"), c));
 
         // None/Count
-        HANDLERS.put("__native_list_none", (r, c) ->
+        reg("__native_list_none", (r, c) ->
             ListNatives.none(getList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_list_count", (r, c) ->
+        reg("__native_list_count", (r, c) ->
             ListNatives.count(getList(r, "xs"), getFunction(r, "p"), c));
 
         // Unique/Distinct/Flatten
         // `list::distinct` is an ALIAS and now shares this native, the way
         // `seq::distinct` does; `__native_list_distinct` only delegated.
-        HANDLERS.put("__native_list_unique_with_evidence", (r, c) ->
+        reg("__native_list_unique_with_evidence", (r, c) ->
             ListNatives.uniqueWithEvidence(getList(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_list_unique", (r, c) ->
+        reg("__native_list_unique", (r, c) ->
             ListNatives.unique(getList(r, "xs")));
-        HANDLERS.put("__native_list_flatten", (r, c) ->
+        reg("__native_list_flatten", (r, c) ->
             ListNatives.flatten(getList(r, "xss")));
 
         // Task #17: Additional operations
-        HANDLERS.put("__native_list_equals", (r, c) ->
+        reg("__native_list_equals", (r, c) ->
             ListNatives.equals(getList(r, "xs"), getList(r, "ys"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_list_last_index_of", (r, c) ->
+        reg("__native_list_last_index_of", (r, c) ->
             ListNatives.lastIndexOf(getList(r, "xs"), getField(r, "x"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_list_slice", (r, c) ->
+        reg("__native_list_slice", (r, c) ->
             ListNatives.slice(getList(r, "xs"), getLong(r, "start"), getLong(r, "end")));
 
         // Task #18: Windowing operations
-        HANDLERS.put("__native_list_chunk", (r, c) ->
+        reg("__native_list_chunk", (r, c) ->
             ListNatives.chunk(getList(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_list_windows", (r, c) ->
+        reg("__native_list_windows", (r, c) ->
             ListNatives.windows(getList(r, "xs"), getLong(r, "size")));
-        HANDLERS.put("__native_list_sliding", (r, c) ->
+        reg("__native_list_sliding", (r, c) ->
             ListNatives.sliding(getList(r, "xs"), getLong(r, "size"), getLong(r, "step")));
-        HANDLERS.put("__native_list_chunks_exact", (r, c) ->
+        reg("__native_list_chunks_exact", (r, c) ->
             ListNatives.chunksExact(getList(r, "xs"), getLong(r, "size")));
 
         // Task #19: Transformation operations
-        HANDLERS.put("__native_list_sort_by_key", (r, c) ->
+        reg("__native_list_sort_by_key", (r, c) ->
             ListNatives.sortByKey(getList(r, "xs"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_rotate_left", (r, c) ->
+        reg("__native_list_rotate_left", (r, c) ->
             ListNatives.rotateLeft(getList(r, "xs"), getLong(r, "n")));
-        HANDLERS.put("__native_list_rotate_right", (r, c) ->
+        reg("__native_list_rotate_right", (r, c) ->
             ListNatives.rotateRight(getList(r, "xs"), getLong(r, "n")));
 
         // Task #27: Cross-collection conversions (List to other types)
-        HANDLERS.put("__native_list_to_seq", (r, c) ->
+        reg("__native_list_to_seq", (r, c) ->
             ListNatives.toSeq(getList(r, "xs")));
-        HANDLERS.put("__native_list_to_set", (r, c) ->
+        reg("__native_list_to_set", (r, c) ->
             ListNatives.toSet(getList(r, "xs")));
-        HANDLERS.put("__native_list_to_deque", (r, c) ->
+        reg("__native_list_to_deque", (r, c) ->
             ListNatives.toDeque(getList(r, "xs")));
-        HANDLERS.put("__native_list_to_sorted_set", (r, c) ->
+        reg("__native_list_to_sorted_set", (r, c) ->
             ListNatives.toSortedSet(getList(r, "xs"), getFunction(r, "cmp")));
-        HANDLERS.put("__native_list_to_map", (r, c) ->
+        reg("__native_list_to_map", (r, c) ->
             ListNatives.toMap(getList(r, "xs")));
-        HANDLERS.put("__native_list_to_sorted_map", (r, c) ->
+        reg("__native_list_to_sorted_map", (r, c) ->
             ListNatives.toSortedMap(getList(r, "xs"), getFunction(r, "cmp")));
-        HANDLERS.put("__native_list_from_seq", (r, c) ->
+        reg("__native_list_from_seq", (r, c) ->
             ListNatives.fromSeq(getSeq(r, "xs")));
-        HANDLERS.put("__native_list_from_set", (r, c) ->
+        reg("__native_list_from_set", (r, c) ->
             ListNatives.fromSet(getSet(r, "xs")));
-        HANDLERS.put("__native_list_from_deque", (r, c) ->
+        reg("__native_list_from_deque", (r, c) ->
             ListNatives.fromDeque(getDeque(r, "xs")));
-        HANDLERS.put("__native_list_from_sorted_set", (r, c) ->
+        reg("__native_list_from_sorted_set", (r, c) ->
             ListNatives.fromSortedSet(getSortedSet(r, "xs")));
-        HANDLERS.put("__native_list_from_map", (r, c) ->
+        reg("__native_list_from_map", (r, c) ->
             ListNatives.fromMap(getMap(r, "m")));
-        HANDLERS.put("__native_list_from_sorted_map", (r, c) ->
+        reg("__native_list_from_sorted_map", (r, c) ->
             ListNatives.fromSortedMap(getSortedMap(r, "m")));
 
         // Task #32: Numeric operations
-        HANDLERS.put("__native_list_average", (r, c) ->
+        reg("__native_list_average", (r, c) ->
             ListNatives.average(getList(r, "xs")));
-        HANDLERS.put("__native_list_variance", (r, c) ->
+        reg("__native_list_variance", (r, c) ->
             ListNatives.variance(getList(r, "xs")));
-        HANDLERS.put("__native_list_stddev", (r, c) ->
+        reg("__native_list_stddev", (r, c) ->
             ListNatives.stddev(getList(r, "xs")));
-        HANDLERS.put("__native_list_median", (r, c) ->
+        reg("__native_list_median", (r, c) ->
             ListNatives.median(getList(r, "xs")));
-        HANDLERS.put("__native_list_sum_float", (r, c) ->
+        reg("__native_list_sum_float", (r, c) ->
             ListNatives.sumFloat(getList(r, "xs")));
-        HANDLERS.put("__native_list_product_float", (r, c) ->
+        reg("__native_list_product_float", (r, c) ->
             ListNatives.productFloat(getList(r, "xs")));
 
         // Task #36: Comparison operations
-        HANDLERS.put("__native_list_lexicographic_compare", (r, c) ->
+        reg("__native_list_lexicographic_compare", (r, c) ->
             ListNatives.lexicographicCompare(getList(r, "xs"), getList(r, "ys"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_is_sorted_by", (r, c) ->
+        reg("__native_list_is_sorted_by", (r, c) ->
             ListNatives.isSortedBy(getList(r, "xs"), getFunction(r, "cmp"), c));
 
         // Task #33: Binary search operations
-        HANDLERS.put("__native_list_binary_search", (r, c) ->
+        reg("__native_list_binary_search", (r, c) ->
             ListNatives.binarySearch(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_binary_search_insert_point", (r, c) ->
+        reg("__native_list_binary_search_insert_point", (r, c) ->
             ListNatives.binarySearchInsertPoint(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_lower_bound", (r, c) ->
+        reg("__native_list_lower_bound", (r, c) ->
             ListNatives.lowerBound(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_upper_bound", (r, c) ->
+        reg("__native_list_upper_bound", (r, c) ->
             ListNatives.upperBound(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_equal_range", (r, c) ->
+        reg("__native_list_equal_range", (r, c) ->
             ListNatives.equalRange(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_list_binary_search_by", (r, c) ->
+        reg("__native_list_binary_search_by", (r, c) ->
             ListNatives.binarySearchBy(getList(r, "xs"), getField(r, "target"), getFunction(r, "cmp"), c));
     }
 
     // ==================== Set ====================
 
     private static void registerSetHandlers() {
-        HANDLERS.put("__native_set_empty", (r, c) -> SetNatives.empty());
-        HANDLERS.put("__native_set_size", (r, c) ->
+        reg("__native_set_empty", (r, c) -> SetNatives.empty());
+        reg("__native_set_size", (r, c) ->
             SetNatives.size(getSet(r, "s")));
-        HANDLERS.put("__native_set_is_empty", (r, c) ->
+        reg("__native_set_is_empty", (r, c) ->
             SetNatives.isEmpty(getSet(r, "s")));
-        HANDLERS.put("__native_set_contains", (r, c) ->
+        reg("__native_set_contains", (r, c) ->
             SetNatives.contains(getSet(r, "s"), getField(r, "x")));
-        HANDLERS.put("__native_set_insert", (r, c) ->
+        reg("__native_set_insert", (r, c) ->
             SetNatives.insert(getSet(r, "s"), getField(r, "x")));
-        HANDLERS.put("__native_set_remove", (r, c) ->
+        reg("__native_set_remove", (r, c) ->
             SetNatives.remove(getSet(r, "s"), getField(r, "x")));
         // Evidence-carrying forms: the element's own `hash`/`eq` install themselves
         // on the set, so bucketing asks the element's instance instead of its
         // runtime representation. The compiler emits these only for an element type
         // that HAS a hand-written instance; everything else stays on the structural
         // entry points above.
-        HANDLERS.put("__native_set_insert_with_evidence", (r, c) ->
+        reg("__native_set_insert_with_evidence", (r, c) ->
             SetNatives.insertWithEvidence(getSet(r, "s"), getField(r, "x"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_set_contains_with_evidence", (r, c) ->
+        reg("__native_set_contains_with_evidence", (r, c) ->
             SetNatives.containsWithEvidence(getSet(r, "s"), getField(r, "x"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_set_remove_with_evidence", (r, c) ->
+        reg("__native_set_remove_with_evidence", (r, c) ->
             SetNatives.removeWithEvidence(getSet(r, "s"), getField(r, "x"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
         // THE CONVERSIONS INTO A HASH CONTAINER. Each collects its source to
         // an array and hands it to the builder that already installs an
         // element instance — see SetNatives.toSetWithEvidence.
-        HANDLERS.put("__native_seq_to_set_with_evidence", (r, c) ->
+        reg("__native_seq_to_set_with_evidence", (r, c) ->
             SetNatives.toSetWithEvidence(getSeq(r, "xs").toArray(),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_list_to_set_with_evidence", (r, c) ->
+        reg("__native_list_to_set_with_evidence", (r, c) ->
             SetNatives.toSetWithEvidence(getList(r, "xs").toArray(),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_deque_to_set_with_evidence", (r, c) ->
+        reg("__native_deque_to_set_with_evidence", (r, c) ->
             SetNatives.toSetWithEvidence(getDeque(r, "d").toArray(),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_sorted_set_to_set_with_evidence", (r, c) ->
+        reg("__native_sorted_set_to_set_with_evidence", (r, c) ->
             SetNatives.toSetWithEvidence(getSortedSet(r, "s").toArray(),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_seq_to_map_with_evidence", (r, c) ->
+        reg("__native_seq_to_map_with_evidence", (r, c) ->
             MapNatives.fromSeqWithEvidence(getSeq(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_list_to_map_with_evidence", (r, c) ->
+        reg("__native_list_to_map_with_evidence", (r, c) ->
             MapNatives.fromSeqWithEvidence(
                 com.mezze.datastructures.seq.MezzeSeq.fromArray(getList(r, "xs").toArray()),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_deque_to_map_with_evidence", (r, c) ->
+        reg("__native_deque_to_map_with_evidence", (r, c) ->
             MapNatives.fromSeqWithEvidence(
                 com.mezze.datastructures.seq.MezzeSeq.fromArray(getDeque(r, "d").toArray()),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_set_filter_map_with_evidence", (r, c) ->
+        reg("__native_set_filter_map_with_evidence", (r, c) ->
             SetNatives.filterMapWithEvidence(getSet(r, "set"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_set_map_with_evidence", (r, c) ->
+        reg("__native_set_map_with_evidence", (r, c) ->
             SetNatives.mapWithEvidence(getSet(r, "s"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_set_from_seq_with_evidence", (r, c) ->
+        reg("__native_set_from_seq_with_evidence", (r, c) ->
             SetNatives.fromArrayWithEvidence(getArray(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_set_insert_all", (r, c) ->
+        reg("__native_set_insert_all", (r, c) ->
             SetNatives.insertAll(getSet(r, "s"), getArray(r, "xs")));
-        HANDLERS.put("__native_set_remove_all", (r, c) ->
+        reg("__native_set_remove_all", (r, c) ->
             SetNatives.removeAll(getSet(r, "s"), getArray(r, "xs")));
-        HANDLERS.put("__native_set_union", (r, c) ->
+        reg("__native_set_union", (r, c) ->
             SetNatives.union(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_intersection", (r, c) ->
+        reg("__native_set_intersection", (r, c) ->
             SetNatives.intersection(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_difference", (r, c) ->
+        reg("__native_set_difference", (r, c) ->
             SetNatives.difference(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_is_subset", (r, c) ->
+        reg("__native_set_is_subset", (r, c) ->
             SetNatives.isSubset(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_is_superset", (r, c) ->
+        reg("__native_set_is_superset", (r, c) ->
             SetNatives.isSuperset(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_is_disjoint", (r, c) ->
+        reg("__native_set_is_disjoint", (r, c) ->
             SetNatives.isDisjoint(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_equals", (r, c) ->
+        reg("__native_set_equals", (r, c) ->
             SetNatives.equals(getSet(r, "s1"), getSet(r, "s2")));
-        HANDLERS.put("__native_set_for_each", (r, c) ->
+        reg("__native_set_for_each", (r, c) ->
             SetNatives.forEach(getSet(r, "s"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_to_list", (r, c) ->
+        reg("__native_set_to_list", (r, c) ->
             SetNatives.toList(getSet(r, "s")));
-        HANDLERS.put("__native_set_from_seq", (r, c) ->
+        reg("__native_set_from_seq", (r, c) ->
             SetNatives.fromArray(getArray(r, "xs")));
-        HANDLERS.put("__native_set_from_list", (r, c) ->
+        reg("__native_set_from_list", (r, c) ->
             SetNatives.fromList(getList(r, "xs")));
 
         // HOF operations
-        HANDLERS.put("__native_set_filter", (r, c) ->
+        reg("__native_set_filter", (r, c) ->
             SetNatives.filter(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_map", (r, c) ->
+        reg("__native_set_map", (r, c) ->
             SetNatives.map(getSet(r, "s"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_fold", (r, c) ->
+        reg("__native_set_fold", (r, c) ->
             SetNatives.fold(getSet(r, "s"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_any", (r, c) ->
+        reg("__native_set_any", (r, c) ->
             SetNatives.any(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_all", (r, c) ->
+        reg("__native_set_all", (r, c) ->
             SetNatives.all(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_none", (r, c) ->
+        reg("__native_set_none", (r, c) ->
             SetNatives.none(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_find", (r, c) ->
+        reg("__native_set_find", (r, c) ->
             SetNatives.find(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_count", (r, c) ->
+        reg("__native_set_count", (r, c) ->
             SetNatives.count(getSet(r, "s"), getFunction(r, "p"), c));
 
         // Min/Max/Sum/Product
-        HANDLERS.put("__native_set_sum", (r, c) ->
+        reg("__native_set_sum", (r, c) ->
             SetNatives.sum(getSet(r, "s")));
-        HANDLERS.put("__native_set_product", (r, c) ->
+        reg("__native_set_product", (r, c) ->
             SetNatives.product(getSet(r, "s")));
 
         // Conversion/Factory
-        HANDLERS.put("__native_set_to_seq", (r, c) ->
+        reg("__native_set_to_seq", (r, c) ->
             SetNatives.toSeq(getSet(r, "s")));
-        HANDLERS.put("__native_set_singleton", (r, c) ->
+        reg("__native_set_singleton", (r, c) ->
             SetNatives.singleton(getField(r, "x")));
 
         // Additional operations
-        HANDLERS.put("__native_set_reduce", (r, c) ->
+        reg("__native_set_reduce", (r, c) ->
             SetNatives.reduce(getSet(r, "s"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_min_by", (r, c) ->
+        reg("__native_set_min_by", (r, c) ->
             SetNatives.minBy(getSet(r, "s"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_set_max_by", (r, c) ->
+        reg("__native_set_max_by", (r, c) ->
             SetNatives.maxBy(getSet(r, "s"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_set_partition", (r, c) ->
+        reg("__native_set_partition", (r, c) ->
             SetNatives.partition(getSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_set_sum_float", (r, c) ->
+        reg("__native_set_sum_float", (r, c) ->
             SetNatives.sumFloat(getSet(r, "s")));
-        HANDLERS.put("__native_set_product_float", (r, c) ->
+        reg("__native_set_product_float", (r, c) ->
             SetNatives.productFloat(getSet(r, "s")));
 
         // Task #20: Additional operations
-        HANDLERS.put("__native_set_flat_map", (r, c) ->
+        reg("__native_set_flat_map", (r, c) ->
             SetNatives.flatMap(getSet(r, "s"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_group_by", (r, c) ->
+        reg("__native_set_group_by", (r, c) ->
             SetNatives.groupBy(getSet(r, "s"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_group_by_with_evidence", (r, c) ->
+        reg("__native_set_group_by_with_evidence", (r, c) ->
             SetNatives.groupByWithEvidence(getSet(r, "s"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_set_symmetric_difference", (r, c) ->
+        reg("__native_set_symmetric_difference", (r, c) ->
             SetNatives.symmetricDifference(getSet(r, "s1"), getSet(r, "s2")));
 
         // Task #30: Collect operations
-        HANDLERS.put("__native_set_filter_map", (r, c) ->
+        reg("__native_set_filter_map", (r, c) ->
             SetNatives.filterMap(getSet(r, "set"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_collect_seq", (r, c) ->
+        reg("__native_set_collect_seq", (r, c) ->
             SetNatives.collectArray(getSet(r, "set"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_set_collect_list", (r, c) ->
+        reg("__native_set_collect_list", (r, c) ->
             SetNatives.collectList(getSet(r, "set"), getFunction(r, "f"), c));
 
         // SortedSet conversions
-        HANDLERS.put("__native_set_to_sorted_set", (r, c) ->
+        reg("__native_set_to_sorted_set", (r, c) ->
             SetNatives.toSortedSet(getSet(r, "s"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_set_from_sorted_set", (r, c) ->
+        reg("__native_set_from_sorted_set", (r, c) ->
             SetNatives.fromSortedSet(getSortedSet(r, "s")));
     }
 
     // ==================== SortedSet ====================
 
     private static void registerSortedSetHandlers() {
-        HANDLERS.put("__native_sorted_set_empty", (r, c) -> SortedSetNatives.empty());
-        HANDLERS.put("__native_sorted_set_singleton", (r, c) ->
+        reg("__native_sorted_set_empty", (r, c) -> SortedSetNatives.empty());
+        reg("__native_sorted_set_singleton", (r, c) ->
             SortedSetNatives.singleton(getField(r, "x"), getFunction(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_size", (r, c) ->
+        reg("__native_sorted_set_size", (r, c) ->
             SortedSetNatives.size(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_element_at", (r, c) ->
+        reg("__native_sorted_set_element_at", (r, c) ->
             SortedSetNatives.elementAt(getSortedSet(r, "s"), getField(r, "i")));
-        HANDLERS.put("__native_sorted_set_is_empty", (r, c) ->
+        reg("__native_sorted_set_is_empty", (r, c) ->
             SortedSetNatives.isEmpty(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_add_at", (r, c) ->
+        reg("__native_sorted_set_add_at", (r, c) ->
             SortedSetNatives.addAt(getSortedSet(r, "s"), getField(r, "i"), getField(r, "x")));
-        HANDLERS.put("__native_sorted_set_remove_at", (r, c) ->
+        reg("__native_sorted_set_remove_at", (r, c) ->
             SortedSetNatives.removeAt(getSortedSet(r, "s"), getField(r, "i")));
-        HANDLERS.put("__native_sorted_set_slice", (r, c) ->
+        reg("__native_sorted_set_slice", (r, c) ->
             SortedSetNatives.slice(getSortedSet(r, "s"), getField(r, "from"), getField(r, "to")));
-        HANDLERS.put("__native_sorted_set_min", (r, c) ->
+        reg("__native_sorted_set_min", (r, c) ->
             SortedSetNatives.min(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_max", (r, c) ->
+        reg("__native_sorted_set_max", (r, c) ->
             SortedSetNatives.max(getSortedSet(r, "s")));
         // The ORDER comes from the caller: a set built by `empty {}` + `add`
         // holds its elements in the author's order while its comparator says
         // natural. `cmp` is absent when the compiler proved the element
         // directly comparable. See known-bugs.md BUG 44.
-        HANDLERS.put("__native_sorted_set_union", (r, c) ->
+        reg("__native_sorted_set_union", (r, c) ->
             SortedSetNatives.union(getSortedSet(r, "s1"), getSortedSet(r, "s2"),
                 getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_intersect", (r, c) ->
+        reg("__native_sorted_set_intersect", (r, c) ->
             SortedSetNatives.intersect(getSortedSet(r, "s1"), getSortedSet(r, "s2"),
                 getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_difference", (r, c) ->
+        reg("__native_sorted_set_difference", (r, c) ->
             SortedSetNatives.difference(getSortedSet(r, "s1"), getSortedSet(r, "s2"),
                 getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_equals", (r, c) ->
+        reg("__native_sorted_set_equals", (r, c) ->
             SortedSetNatives.equals(getSortedSet(r, "s1"), getSortedSet(r, "s2"),
                 getFunction(r, "eq"), c));
-        HANDLERS.put("__native_sorted_set_compare", (r, c) ->
+        reg("__native_sorted_set_compare", (r, c) ->
             SortedSetNatives.compare(getSortedSet(r, "s1"), getSortedSet(r, "s2")));
-        HANDLERS.put("__native_sorted_set_to_list", (r, c) ->
+        reg("__native_sorted_set_to_list", (r, c) ->
             SortedSetNatives.toList(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_to_set", (r, c) ->
+        reg("__native_sorted_set_to_set", (r, c) ->
             SortedSetNatives.toSet(getSortedSet(r, "s")));
         // `getFunctionOrNull`, NOT `getFunction`: every native listed in
         // `ordNativeFastForm` has its order operand DROPPED when the element is
         // directly comparable, so demanding the field throws `Missing field
         // 'cmp'` for every Int set. That is how this one announced itself.
-        HANDLERS.put("__native_sorted_set_from_list", (r, c) ->
+        reg("__native_sorted_set_from_list", (r, c) ->
             SortedSetNatives.fromList(getList(r, "xs"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_from_set", (r, c) ->
+        reg("__native_sorted_set_from_set", (r, c) ->
             SortedSetNatives.fromSet(getSet(r, "s"), getFunctionOrNull(r, "cmp")));
 
         // HOF operations
-        HANDLERS.put("__native_sorted_set_filter", (r, c) ->
+        reg("__native_sorted_set_filter", (r, c) ->
             SortedSetNatives.filter(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_fold", (r, c) ->
+        reg("__native_sorted_set_fold", (r, c) ->
             SortedSetNatives.fold(getSortedSet(r, "s"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_set_map", (r, c) ->
+        reg("__native_sorted_set_map", (r, c) ->
             SortedSetNatives.map(getSortedSet(r, "s"), getFunction(r, "f"),
                 getFunctionOrNull(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_set_any", (r, c) ->
+        reg("__native_sorted_set_any", (r, c) ->
             SortedSetNatives.any(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_all", (r, c) ->
+        reg("__native_sorted_set_all", (r, c) ->
             SortedSetNatives.all(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_none", (r, c) ->
+        reg("__native_sorted_set_none", (r, c) ->
             SortedSetNatives.none(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_find", (r, c) ->
+        reg("__native_sorted_set_find", (r, c) ->
             SortedSetNatives.find(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_count", (r, c) ->
+        reg("__native_sorted_set_count", (r, c) ->
             SortedSetNatives.count(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_reduce", (r, c) ->
+        reg("__native_sorted_set_reduce", (r, c) ->
             SortedSetNatives.reduce(getSortedSet(r, "s"), getFunction(r, "f"), c));
 
         // Aggregation
-        HANDLERS.put("__native_sorted_set_sum", (r, c) ->
+        reg("__native_sorted_set_sum", (r, c) ->
             SortedSetNatives.sum(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_sum_float", (r, c) ->
+        reg("__native_sorted_set_sum_float", (r, c) ->
             SortedSetNatives.sumFloat(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_product", (r, c) ->
+        reg("__native_sorted_set_product", (r, c) ->
             SortedSetNatives.product(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_product_float", (r, c) ->
+        reg("__native_sorted_set_product_float", (r, c) ->
             SortedSetNatives.productFloat(getSortedSet(r, "s")));
 
         // Conversion
-        HANDLERS.put("__native_sorted_set_to_seq", (r, c) ->
+        reg("__native_sorted_set_to_seq", (r, c) ->
             SortedSetNatives.toSeq(getSortedSet(r, "s")));
-        HANDLERS.put("__native_sorted_set_from_seq", (r, c) ->
+        reg("__native_sorted_set_from_seq", (r, c) ->
             SortedSetNatives.fromArray(getArray(r, "xs"), getFunctionOrNull(r, "cmp")));
 
         // ForEach
-        HANDLERS.put("__native_sorted_set_for_each", (r, c) ->
+        reg("__native_sorted_set_for_each", (r, c) ->
             SortedSetNatives.forEach(getSortedSet(r, "s"), getFunction(r, "f"), c));
 
         // Task #13: Additional operations
-        HANDLERS.put("__native_sorted_set_partition", (r, c) ->
+        reg("__native_sorted_set_partition", (r, c) ->
             SortedSetNatives.partition(getSortedSet(r, "s"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_set_min_by", (r, c) ->
+        reg("__native_sorted_set_min_by", (r, c) ->
             SortedSetNatives.minBy(getSortedSet(r, "s"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_set_max_by", (r, c) ->
+        reg("__native_sorted_set_max_by", (r, c) ->
             SortedSetNatives.maxBy(getSortedSet(r, "s"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_set_range", (r, c) ->
+        reg("__native_sorted_set_range", (r, c) ->
             SortedSetNatives.range(getSortedSet(r, "s"), getField(r, "lo"), getField(r, "hi")));
 
         // Task #14: Advanced operations
-        HANDLERS.put("__native_sorted_set_symmetric_difference", (r, c) ->
+        reg("__native_sorted_set_symmetric_difference", (r, c) ->
             SortedSetNatives.symmetricDifference(getSortedSet(r, "s1"), getSortedSet(r, "s2"),
                 getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_sorted_set_head_set", (r, c) ->
+        reg("__native_sorted_set_head_set", (r, c) ->
             SortedSetNatives.headSet(getSortedSet(r, "s"), getField(r, "to")));
-        HANDLERS.put("__native_sorted_set_tail_set", (r, c) ->
+        reg("__native_sorted_set_tail_set", (r, c) ->
             SortedSetNatives.tailSet(getSortedSet(r, "s"), getField(r, "from")));
 
         // Task #30: Collect operations
-        HANDLERS.put("__native_sorted_set_filter_map", (r, c) ->
+        reg("__native_sorted_set_filter_map", (r, c) ->
             SortedSetNatives.filterMap(getSortedSet(r, "set"), getFunction(r, "f"),
                 getFunctionOrNull(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_set_collect_seq", (r, c) ->
+        reg("__native_sorted_set_collect_seq", (r, c) ->
             SortedSetNatives.collectArray(getSortedSet(r, "set"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_set_collect_list", (r, c) ->
+        reg("__native_sorted_set_collect_list", (r, c) ->
             SortedSetNatives.collectList(getSortedSet(r, "set"), getFunction(r, "f"), c));
     }
 
     // ==================== Map ====================
 
     private static void registerMapHandlers() {
-        HANDLERS.put("__native_map_empty", (r, c) -> MapNatives.empty());
-        HANDLERS.put("__native_map_size", (r, c) ->
+        reg("__native_map_empty", (r, c) -> MapNatives.empty());
+        reg("__native_map_size", (r, c) ->
             MapNatives.size(getMap(r, "m")));
-        HANDLERS.put("__native_map_is_empty", (r, c) ->
+        reg("__native_map_is_empty", (r, c) ->
             MapNatives.isEmpty(getMap(r, "m")));
         // Evidence-carrying forms: the KEY's own `hash`/`eq` install themselves on
         // the map, so bucketing asks the key's instance instead of its runtime
         // representation. The compiler emits these only for a key type that HAS a
         // hand-written instance.
-        HANDLERS.put("__native_map_insert_with_evidence", (r, c) ->
+        reg("__native_map_insert_with_evidence", (r, c) ->
             MapNatives.insertWithEvidence(getMap(r, "m"), getField(r, "k"), getField(r, "v"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_get_with_evidence", (r, c) ->
+        reg("__native_map_get_with_evidence", (r, c) ->
             MapNatives.getWithEvidence(getMap(r, "m"), getField(r, "k"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_contains_key_with_evidence", (r, c) ->
+        reg("__native_map_contains_key_with_evidence", (r, c) ->
             MapNatives.containsKeyWithEvidence(getMap(r, "m"), getField(r, "k"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_remove_with_evidence", (r, c) ->
+        reg("__native_map_remove_with_evidence", (r, c) ->
             MapNatives.removeWithEvidence(getMap(r, "m"), getField(r, "k"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_contains_key", (r, c) ->
+        reg("__native_map_contains_key", (r, c) ->
             MapNatives.containsKey(getMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_map_get", (r, c) ->
+        reg("__native_map_get", (r, c) ->
             MapNatives.get(getMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_map_insert", (r, c) ->
+        reg("__native_map_insert", (r, c) ->
             MapNatives.insert(getMap(r, "m"), getField(r, "k"), getField(r, "v")));
-        HANDLERS.put("__native_map_remove", (r, c) ->
+        reg("__native_map_remove", (r, c) ->
             MapNatives.remove(getMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_map_remove_all", (r, c) ->
+        reg("__native_map_remove_all", (r, c) ->
             MapNatives.removeAll(getMap(r, "m"), listToObjectArray(getList(r, "ks"))));
-        HANDLERS.put("__native_map_keys", (r, c) ->
+        reg("__native_map_keys", (r, c) ->
             MapNatives.keys(getMap(r, "m")));
-        HANDLERS.put("__native_map_values", (r, c) ->
+        reg("__native_map_values", (r, c) ->
             MapNatives.values(getMap(r, "m")));
-        HANDLERS.put("__native_map_entries", (r, c) ->
+        reg("__native_map_entries", (r, c) ->
             MapNatives.entries(getMap(r, "m")));
-        HANDLERS.put("__native_map_merge", (r, c) ->
+        reg("__native_map_merge", (r, c) ->
             MapNatives.merge(getMap(r, "m1"), getMap(r, "m2")));
-        HANDLERS.put("__native_map_equals", (r, c) ->
+        reg("__native_map_equals", (r, c) ->
             MapNatives.equals(getMap(r, "m1"), getMap(r, "m2"), getFunction(r, "eq"), c));
 
         // HOF operations
-        HANDLERS.put("__native_map_filter", (r, c) ->
+        reg("__native_map_filter", (r, c) ->
             MapNatives.filter(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_map_values", (r, c) ->
+        reg("__native_map_map_values", (r, c) ->
             MapNatives.mapValues(getMap(r, "m"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_sum_values", (r, c) ->
+        reg("__native_map_sum_values", (r, c) ->
             MapNatives.sumValues(getMap(r, "m")));
-        HANDLERS.put("__native_map_fold", (r, c) ->
+        reg("__native_map_fold", (r, c) ->
             MapNatives.fold(getMap(r, "m"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_merge_with", (r, c) ->
+        reg("__native_map_merge_with", (r, c) ->
             MapNatives.mergeWith(getMap(r, "m1"), getMap(r, "m2"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_from_keys", (r, c) ->
+        reg("__native_map_from_keys", (r, c) ->
             MapNatives.fromKeys(listToObjectArray(getList(r, "ks")), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_any", (r, c) ->
+        reg("__native_map_any", (r, c) ->
             MapNatives.any(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_all", (r, c) ->
+        reg("__native_map_all", (r, c) ->
             MapNatives.all(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_none", (r, c) ->
+        reg("__native_map_none", (r, c) ->
             MapNatives.none(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_find", (r, c) ->
+        reg("__native_map_find", (r, c) ->
             MapNatives.find(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_count", (r, c) ->
+        reg("__native_map_count", (r, c) ->
             MapNatives.count(getMap(r, "m"), getFunction(r, "p"), c));
 
         // Additional operations
-        HANDLERS.put("__native_map_contains_value", (r, c) ->
+        reg("__native_map_contains_value", (r, c) ->
             MapNatives.containsValue(getMap(r, "m"), getField(r, "v"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_map_update", (r, c) ->
+        reg("__native_map_update", (r, c) ->
             MapNatives.update(getMap(r, "m"), getField(r, "k"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_get_or_default", (r, c) ->
+        reg("__native_map_get_or_default", (r, c) ->
             MapNatives.getOrDefault(getMap(r, "m"), getField(r, "k"), getField(r, "default")));
-        HANDLERS.put("__native_map_to_seq", (r, c) ->
+        reg("__native_map_to_seq", (r, c) ->
             MapNatives.toSeq(getMap(r, "m")));
         // The inverse of to_seq. The codec walker decodes a map's entries and
         // then had nothing to rebuild the Map with, so decoding INTO a Map gave
         // back a value whose runtime shape was not its declared type.
-        HANDLERS.put("__native_map_from_seq", (r, c) ->
+        reg("__native_map_from_seq", (r, c) ->
             MapNatives.fromSeq(getSeq(r, "xs")));
-        HANDLERS.put("__native_map_map_keys_with_evidence", (r, c) ->
+        reg("__native_map_map_keys_with_evidence", (r, c) ->
             MapNatives.mapKeysWithEvidence(getMap(r, "m"), getFunction(r, "f"),
                 getFunction(r, "hash"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_map_from_seq_with_evidence", (r, c) ->
+        reg("__native_map_from_seq_with_evidence", (r, c) ->
             MapNatives.fromSeqWithEvidence(getSeq(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_keys_seq", (r, c) ->
+        reg("__native_map_keys_seq", (r, c) ->
             MapNatives.keysSeq(getMap(r, "m")));
-        HANDLERS.put("__native_map_values_seq", (r, c) ->
+        reg("__native_map_values_seq", (r, c) ->
             MapNatives.valuesSeq(getMap(r, "m")));
-        HANDLERS.put("__native_map_singleton", (r, c) ->
+        reg("__native_map_singleton", (r, c) ->
             MapNatives.singleton(getField(r, "k"), getField(r, "v")));
-        HANDLERS.put("__native_map_partition", (r, c) ->
+        reg("__native_map_partition", (r, c) ->
             MapNatives.partition(getMap(r, "m"), getFunction(r, "p"), c));
 
         // Task #21: Min/Max operations
-        HANDLERS.put("__native_map_min_key", (r, c) ->
+        reg("__native_map_min_key", (r, c) ->
             MapNatives.minKey(getMap(r, "m"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_map_max_key", (r, c) ->
+        reg("__native_map_max_key", (r, c) ->
             MapNatives.maxKey(getMap(r, "m"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_map_min_value", (r, c) ->
+        reg("__native_map_min_value", (r, c) ->
             MapNatives.minValue(getMap(r, "m"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_map_max_value", (r, c) ->
+        reg("__native_map_max_value", (r, c) ->
             MapNatives.maxValue(getMap(r, "m"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_map_invert_with_evidence", (r, c) ->
+        reg("__native_map_invert_with_evidence", (r, c) ->
             MapNatives.invertWithEvidence(getMap(r, "m"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_map_invert", (r, c) ->
+        reg("__native_map_invert", (r, c) ->
             MapNatives.invert(getMap(r, "m")));
 
         // Task #22: Key/Value operations
-        HANDLERS.put("__native_map_select_keys", (r, c) ->
+        reg("__native_map_select_keys", (r, c) ->
             MapNatives.selectKeys(getMap(r, "m"), getArray(r, "ks")));
-        HANDLERS.put("__native_map_reject_keys", (r, c) ->
+        reg("__native_map_reject_keys", (r, c) ->
             MapNatives.rejectKeys(getMap(r, "m"), getArray(r, "ks")));
-        HANDLERS.put("__native_map_reduce", (r, c) ->
+        reg("__native_map_reduce", (r, c) ->
             MapNatives.reduce(getMap(r, "m"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_group_by_value", (r, c) ->
+        reg("__native_map_group_by_value", (r, c) ->
             MapNatives.groupByValue(getMap(r, "m")));
-        HANDLERS.put("__native_map_group_by_value_with_evidence", (r, c) ->
+        reg("__native_map_group_by_value_with_evidence", (r, c) ->
             MapNatives.groupByValueWithEvidence(getMap(r, "m"), getFunction(r, "hash"), getFunction(r, "eq")));
 
         // Task #29: Key operations
-        HANDLERS.put("__native_map_map_keys", (r, c) ->
+        reg("__native_map_map_keys", (r, c) ->
             MapNatives.mapKeys(getMap(r, "m"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_filter_keys", (r, c) ->
+        reg("__native_map_filter_keys", (r, c) ->
             MapNatives.filterKeys(getMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_map_filter_values", (r, c) ->
+        reg("__native_map_filter_values", (r, c) ->
             MapNatives.filterValues(getMap(r, "m"), getFunction(r, "p"), c));
 
         // Task #37: Multi-map operations
-        HANDLERS.put("__native_map_zip_maps", (r, c) ->
+        reg("__native_map_zip_maps", (r, c) ->
             MapNatives.zipMaps(getMap(r, "m1"), getMap(r, "m2")));
-        HANDLERS.put("__native_map_diff_maps", (r, c) ->
+        reg("__native_map_diff_maps", (r, c) ->
             MapNatives.diffMaps(getMap(r, "m1"), getMap(r, "m2")));
-        HANDLERS.put("__native_map_intersect_maps", (r, c) ->
+        reg("__native_map_intersect_maps", (r, c) ->
             MapNatives.intersectMaps(getMap(r, "m1"), getMap(r, "m2")));
-        HANDLERS.put("__native_map_symmetric_diff_maps", (r, c) ->
+        reg("__native_map_symmetric_diff_maps", (r, c) ->
             MapNatives.symmetricDiffMaps(getMap(r, "m1"), getMap(r, "m2")));
 
         // List and SortedMap conversions
-        HANDLERS.put("__native_map_to_list", (r, c) ->
+        reg("__native_map_to_list", (r, c) ->
             MapNatives.toList(getMap(r, "m")));
-        HANDLERS.put("__native_map_from_list", (r, c) ->
+        reg("__native_map_from_list", (r, c) ->
             MapNatives.fromList(getList(r, "xs")));
-        HANDLERS.put("__native_map_flat_map", (r, c) ->
+        reg("__native_map_flat_map", (r, c) ->
             MapNatives.flatMap(getMap(r, "m"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_map_to_sorted_map", (r, c) ->
+        reg("__native_map_to_sorted_map", (r, c) ->
             MapNatives.toSortedMap(getMap(r, "m"), getFunction(r, "cmp")));
     }
 
     // ==================== SortedMap ====================
 
     private static void registerSortedMapHandlers() {
-        HANDLERS.put("__native_sorted_map_empty", (r, c) -> SortedMapNatives.empty());
-        HANDLERS.put("__native_sorted_map_size", (r, c) ->
+        reg("__native_sorted_map_empty", (r, c) -> SortedMapNatives.empty());
+        reg("__native_sorted_map_size", (r, c) ->
             SortedMapNatives.size(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_key_at", (r, c) ->
+        reg("__native_sorted_map_key_at", (r, c) ->
             SortedMapNatives.keyAt(getSortedMap(r, "m"), getField(r, "i")));
-        HANDLERS.put("__native_sorted_map_value_at", (r, c) ->
+        reg("__native_sorted_map_value_at", (r, c) ->
             SortedMapNatives.valueAt(getSortedMap(r, "m"), getField(r, "i")));
-        HANDLERS.put("__native_sorted_map_set_at", (r, c) ->
+        reg("__native_sorted_map_set_at", (r, c) ->
             SortedMapNatives.setAt(getSortedMap(r, "m"), getField(r, "i"), getField(r, "v")));
-        HANDLERS.put("__native_sorted_map_insert_at", (r, c) ->
+        reg("__native_sorted_map_insert_at", (r, c) ->
             SortedMapNatives.insertAt(getSortedMap(r, "m"), getField(r, "i"),
                 getField(r, "k"), getField(r, "v")));
-        HANDLERS.put("__native_sorted_map_remove_at", (r, c) ->
+        reg("__native_sorted_map_remove_at", (r, c) ->
             SortedMapNatives.removeAt(getSortedMap(r, "m"), getField(r, "i")));
-        HANDLERS.put("__native_sorted_map_slice", (r, c) ->
+        reg("__native_sorted_map_slice", (r, c) ->
             SortedMapNatives.slice(getSortedMap(r, "m"), getField(r, "from"), getField(r, "to")));
-        HANDLERS.put("__native_sorted_map_is_empty", (r, c) ->
+        reg("__native_sorted_map_is_empty", (r, c) ->
             SortedMapNatives.isEmpty(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_keys", (r, c) ->
+        reg("__native_sorted_map_keys", (r, c) ->
             SortedMapNatives.keys(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_values", (r, c) ->
+        reg("__native_sorted_map_values", (r, c) ->
             SortedMapNatives.values(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_entries", (r, c) ->
+        reg("__native_sorted_map_entries", (r, c) ->
             SortedMapNatives.entries(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_equals", (r, c) ->
+        reg("__native_sorted_map_equals", (r, c) ->
             SortedMapNatives.equals(getSortedMap(r, "m1"), getSortedMap(r, "m2"),
                 getFunction(r, "eq"), c));
-        HANDLERS.put("__native_sorted_map_compare", (r, c) ->
+        reg("__native_sorted_map_compare", (r, c) ->
             SortedMapNatives.compareMaps(getSortedMap(r, "m1"), getSortedMap(r, "m2"),
                 getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_map_min_entry", (r, c) ->
+        reg("__native_sorted_map_min_entry", (r, c) ->
             SortedMapNatives.minEntry(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_max_entry", (r, c) ->
+        reg("__native_sorted_map_max_entry", (r, c) ->
             SortedMapNatives.maxEntry(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_to_map_with_evidence", (r, c) ->
+        reg("__native_sorted_map_to_map_with_evidence", (r, c) ->
             SortedMapNatives.toMapWithEvidence(getSortedMap(r, "m"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_sorted_map_to_map", (r, c) ->
+        reg("__native_sorted_map_to_map", (r, c) ->
             SortedMapNatives.toMap(getSortedMap(r, "m")));
 
         // HOF operations
-        HANDLERS.put("__native_sorted_map_filter", (r, c) ->
+        reg("__native_sorted_map_filter", (r, c) ->
             SortedMapNatives.filter(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_sum_values", (r, c) ->
+        reg("__native_sorted_map_sum_values", (r, c) ->
             SortedMapNatives.sumValues(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_fold", (r, c) ->
+        reg("__native_sorted_map_fold", (r, c) ->
             SortedMapNatives.fold(getSortedMap(r, "m"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_map_map_values", (r, c) ->
+        reg("__native_sorted_map_map_values", (r, c) ->
             SortedMapNatives.mapValues(getSortedMap(r, "m"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_map_any", (r, c) ->
+        reg("__native_sorted_map_any", (r, c) ->
             SortedMapNatives.any(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_all", (r, c) ->
+        reg("__native_sorted_map_all", (r, c) ->
             SortedMapNatives.all(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_none", (r, c) ->
+        reg("__native_sorted_map_none", (r, c) ->
             SortedMapNatives.none(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_find", (r, c) ->
+        reg("__native_sorted_map_find", (r, c) ->
             SortedMapNatives.find(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_count", (r, c) ->
+        reg("__native_sorted_map_count", (r, c) ->
             SortedMapNatives.count(getSortedMap(r, "m"), getFunction(r, "p"), c));
 
         // Additional operations
-        HANDLERS.put("__native_sorted_map_get_or_default", (r, c) ->
+        reg("__native_sorted_map_get_or_default", (r, c) ->
             SortedMapNatives.getOrDefault(getSortedMap(r, "m"), getField(r, "k"), getField(r, "default")));
-        HANDLERS.put("__native_sorted_map_update", (r, c) ->
+        reg("__native_sorted_map_update", (r, c) ->
             SortedMapNatives.update(getSortedMap(r, "m"), getField(r, "k"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_map_merge", (r, c) ->
+        reg("__native_sorted_map_merge", (r, c) ->
             SortedMapNatives.merge(getSortedMap(r, "m1"), getSortedMap(r, "m2")));
-        HANDLERS.put("__native_sorted_map_merge_with", (r, c) ->
+        reg("__native_sorted_map_merge_with", (r, c) ->
             SortedMapNatives.mergeWith(getSortedMap(r, "m1"), getSortedMap(r, "m2"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_sorted_map_singleton", (r, c) ->
+        reg("__native_sorted_map_singleton", (r, c) ->
             SortedMapNatives.singleton(getField(r, "k"), getField(r, "v"), getFunction(r, "cmp")));
 
         // Conversion
-        HANDLERS.put("__native_sorted_map_to_seq", (r, c) ->
+        reg("__native_sorted_map_to_seq", (r, c) ->
             SortedMapNatives.toSeq(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_keys_seq", (r, c) ->
+        reg("__native_sorted_map_keys_seq", (r, c) ->
             SortedMapNatives.keysSeq(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_values_seq", (r, c) ->
+        reg("__native_sorted_map_values_seq", (r, c) ->
             SortedMapNatives.valuesSeq(getSortedMap(r, "m")));
 
         // Task #15: Additional operations
-        HANDLERS.put("__native_sorted_map_partition", (r, c) ->
+        reg("__native_sorted_map_partition", (r, c) ->
             SortedMapNatives.partition(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_range", (r, c) ->
+        reg("__native_sorted_map_range", (r, c) ->
             SortedMapNatives.range(getSortedMap(r, "m"), getField(r, "lo"), getField(r, "hi")));
-        HANDLERS.put("__native_sorted_map_floor_key", (r, c) ->
+        reg("__native_sorted_map_floor_key", (r, c) ->
             SortedMapNatives.floorKey(getSortedMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_sorted_map_ceiling_key", (r, c) ->
+        reg("__native_sorted_map_ceiling_key", (r, c) ->
             SortedMapNatives.ceilingKey(getSortedMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_sorted_map_floor_entry", (r, c) ->
+        reg("__native_sorted_map_floor_entry", (r, c) ->
             SortedMapNatives.floorEntry(getSortedMap(r, "m"), getField(r, "k")));
-        HANDLERS.put("__native_sorted_map_ceiling_entry", (r, c) ->
+        reg("__native_sorted_map_ceiling_entry", (r, c) ->
             SortedMapNatives.ceilingEntry(getSortedMap(r, "m"), getField(r, "k")));
 
         // Task #16: Advanced operations
-        HANDLERS.put("__native_sorted_map_head_map", (r, c) ->
+        reg("__native_sorted_map_head_map", (r, c) ->
             SortedMapNatives.headMap(getSortedMap(r, "m"), getField(r, "to")));
-        HANDLERS.put("__native_sorted_map_tail_map", (r, c) ->
+        reg("__native_sorted_map_tail_map", (r, c) ->
             SortedMapNatives.tailMap(getSortedMap(r, "m"), getField(r, "from")));
-        HANDLERS.put("__native_sorted_map_sub_map", (r, c) ->
+        reg("__native_sorted_map_sub_map", (r, c) ->
             SortedMapNatives.subMap(getSortedMap(r, "m"), getField(r, "lo"), getField(r, "hi")));
 
         // Additional higher-order functions
-        HANDLERS.put("__native_sorted_map_map_keys", (r, c) ->
+        reg("__native_sorted_map_map_keys", (r, c) ->
             SortedMapNatives.mapKeys(getSortedMap(r, "m"), getFunction(r, "f"),
                 getFunctionOrNull(r, "cmp"), c));
-        HANDLERS.put("__native_sorted_map_filter_keys", (r, c) ->
+        reg("__native_sorted_map_filter_keys", (r, c) ->
             SortedMapNatives.filterKeys(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_filter_values", (r, c) ->
+        reg("__native_sorted_map_filter_values", (r, c) ->
             SortedMapNatives.filterValues(getSortedMap(r, "m"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_sorted_map_invert", (r, c) ->
+        reg("__native_sorted_map_invert", (r, c) ->
             SortedMapNatives.invert(getSortedMap(r, "m"), getFunctionOrNull(r, "cmp")));
 
         // List conversion
-        HANDLERS.put("__native_sorted_map_to_list", (r, c) ->
+        reg("__native_sorted_map_to_list", (r, c) ->
             SortedMapNatives.toList(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_from_list", (r, c) ->
+        reg("__native_sorted_map_from_list", (r, c) ->
             SortedMapNatives.fromList(getList(r, "xs"), getFunction(r, "cmp")));
     }
 
     // ==================== Deque ====================
 
     private static void registerDequeHandlers() {
-        HANDLERS.put("__native_deque_empty", (r, c) -> DequeNatives.empty());
-        HANDLERS.put("__native_deque_singleton", (r, c) ->
+        reg("__native_deque_empty", (r, c) -> DequeNatives.empty());
+        reg("__native_deque_singleton", (r, c) ->
             DequeNatives.singleton(getField(r, "x")));
-        HANDLERS.put("__native_deque_size", (r, c) ->
+        reg("__native_deque_size", (r, c) ->
             DequeNatives.length(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_is_empty", (r, c) ->
+        reg("__native_deque_is_empty", (r, c) ->
             DequeNatives.isEmpty(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_push_front", (r, c) ->
+        reg("__native_deque_push_front", (r, c) ->
             DequeNatives.pushFront(getDeque(r, "d"), getField(r, "x")));
-        HANDLERS.put("__native_deque_push_back", (r, c) ->
+        reg("__native_deque_push_back", (r, c) ->
             DequeNatives.pushBack(getDeque(r, "d"), getField(r, "x")));
-        HANDLERS.put("__native_deque_pop_front", (r, c) ->
+        reg("__native_deque_pop_front", (r, c) ->
             DequeNatives.popFront(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_pop_back", (r, c) ->
+        reg("__native_deque_pop_back", (r, c) ->
             DequeNatives.popBack(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_peek_front", (r, c) ->
+        reg("__native_deque_peek_front", (r, c) ->
             DequeNatives.peekFront(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_peek_back", (r, c) ->
+        reg("__native_deque_peek_back", (r, c) ->
             DequeNatives.peekBack(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_reverse", (r, c) ->
+        reg("__native_deque_reverse", (r, c) ->
             DequeNatives.reverse(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_concat", (r, c) ->
+        reg("__native_deque_concat", (r, c) ->
             DequeNatives.concat(getDeque(r, "d1"), getDeque(r, "d2")));
-        HANDLERS.put("__native_deque_equals", (r, c) ->
+        reg("__native_deque_equals", (r, c) ->
             DequeNatives.equals(getDeque(r, "d1"), getDeque(r, "d2"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_deque_compare", (r, c) ->
+        reg("__native_deque_compare", (r, c) ->
             DequeNatives.compare(getDeque(r, "d1"), getDeque(r, "d2"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_deque_to_list", (r, c) ->
+        reg("__native_deque_to_list", (r, c) ->
             DequeNatives.toList(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_from_list", (r, c) ->
+        reg("__native_deque_from_list", (r, c) ->
             DequeNatives.fromList(getList(r, "xs")));
 
         // HOF operations
-        HANDLERS.put("__native_deque_map", (r, c) ->
+        reg("__native_deque_map", (r, c) ->
             DequeNatives.map(getDeque(r, "d"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_filter", (r, c) ->
+        reg("__native_deque_filter", (r, c) ->
             DequeNatives.filter(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_fold", (r, c) ->
+        reg("__native_deque_fold", (r, c) ->
             DequeNatives.fold(getDeque(r, "d"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_any", (r, c) ->
+        reg("__native_deque_any", (r, c) ->
             DequeNatives.any(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_all", (r, c) ->
+        reg("__native_deque_all", (r, c) ->
             DequeNatives.all(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_none", (r, c) ->
+        reg("__native_deque_none", (r, c) ->
             DequeNatives.none(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_find", (r, c) ->
+        reg("__native_deque_find", (r, c) ->
             DequeNatives.find(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_count", (r, c) ->
+        reg("__native_deque_count", (r, c) ->
             DequeNatives.count(getDeque(r, "d"), getFunction(r, "p"), c));
 
         // Min/Max/Sum/Product
-        HANDLERS.put("__native_deque_sum", (r, c) ->
+        reg("__native_deque_sum", (r, c) ->
             DequeNatives.sum(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_product", (r, c) ->
+        reg("__native_deque_product", (r, c) ->
             DequeNatives.product(getDeque(r, "d")));
 
         // Contains
 
         // Conversion
-        HANDLERS.put("__native_deque_to_seq", (r, c) ->
+        reg("__native_deque_to_seq", (r, c) ->
             DequeNatives.toSeq(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_from_seq", (r, c) ->
+        reg("__native_deque_from_seq", (r, c) ->
             DequeNatives.fromSeq(getSeq(r, "xs")));
 
         // Additional operations
-        HANDLERS.put("__native_deque_reduce", (r, c) ->
+        reg("__native_deque_reduce", (r, c) ->
             DequeNatives.reduce(getDeque(r, "d"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_flat_map", (r, c) ->
+        reg("__native_deque_flat_map", (r, c) ->
             DequeNatives.flatMap(getDeque(r, "d"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_partition", (r, c) ->
+        reg("__native_deque_partition", (r, c) ->
             DequeNatives.partition(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_take", (r, c) ->
+        reg("__native_deque_take", (r, c) ->
             DequeNatives.take(getDeque(r, "d"), getLong(r, "n")));
-        HANDLERS.put("__native_deque_drop", (r, c) ->
+        reg("__native_deque_drop", (r, c) ->
             DequeNatives.drop(getDeque(r, "d"), getLong(r, "n")));
-        HANDLERS.put("__native_deque_unique_with_evidence", (r, c) ->
+        reg("__native_deque_unique_with_evidence", (r, c) ->
             DequeNatives.uniqueWithEvidence(getDeque(r, "d"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
-        HANDLERS.put("__native_deque_unique", (r, c) ->
+        reg("__native_deque_unique", (r, c) ->
             DequeNatives.unique(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_sort", (r, c) ->
+        reg("__native_deque_sort", (r, c) ->
             DequeNatives.sort(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_sum_float", (r, c) ->
+        reg("__native_deque_sum_float", (r, c) ->
             DequeNatives.sumFloat(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_product_float", (r, c) ->
+        reg("__native_deque_product_float", (r, c) ->
             DequeNatives.productFloat(getDeque(r, "d")));
 
         // Task #9: Basic operations
-        HANDLERS.put("__native_deque_min_by", (r, c) ->
+        reg("__native_deque_min_by", (r, c) ->
             DequeNatives.minBy(getDeque(r, "d"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_deque_max_by", (r, c) ->
+        reg("__native_deque_max_by", (r, c) ->
             DequeNatives.maxBy(getDeque(r, "d"), getFunction(r, "f"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_deque_get", (r, c) ->
+        reg("__native_deque_get", (r, c) ->
             DequeNatives.get(getDeque(r, "d"), getLong(r, "i")));
-        HANDLERS.put("__native_deque_slice", (r, c) ->
+        reg("__native_deque_slice", (r, c) ->
             DequeNatives.slice(getDeque(r, "d"), getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_deque_find_index", (r, c) ->
+        reg("__native_deque_find_index", (r, c) ->
             DequeNatives.findIndex(getDeque(r, "d"), getFunction(r, "p"), c));
 
         // Task #10: Slicing operations
-        HANDLERS.put("__native_deque_take_while", (r, c) ->
+        reg("__native_deque_take_while", (r, c) ->
             DequeNatives.takeWhile(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_drop_while", (r, c) ->
+        reg("__native_deque_drop_while", (r, c) ->
             DequeNatives.dropWhile(getDeque(r, "d"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_deque_split_at", (r, c) ->
+        reg("__native_deque_split_at", (r, c) ->
             DequeNatives.splitAt(getDeque(r, "d"), getLong(r, "i")));
-        HANDLERS.put("__native_deque_span", (r, c) ->
+        reg("__native_deque_span", (r, c) ->
             DequeNatives.span(getDeque(r, "d"), getFunction(r, "p"), c));
 
         // Task #11: Transformation operations
-        HANDLERS.put("__native_deque_scan", (r, c) ->
+        reg("__native_deque_scan", (r, c) ->
             DequeNatives.scan(getDeque(r, "d"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_dedup", (r, c) ->
+        reg("__native_deque_dedup", (r, c) ->
             DequeNatives.dedup(getDeque(r, "d"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_deque_dedup_by", (r, c) ->
+        reg("__native_deque_dedup_by", (r, c) ->
             DequeNatives.dedupBy(getDeque(r, "d"), getFunction(r, "f"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_deque_intersperse", (r, c) ->
+        reg("__native_deque_intersperse", (r, c) ->
             DequeNatives.intersperse(getDeque(r, "d"), getField(r, "sep")));
 
         // Task #12: Combining operations
-        HANDLERS.put("__native_deque_zip", (r, c) ->
+        reg("__native_deque_zip", (r, c) ->
             DequeNatives.zip(getDeque(r, "d1"), getDeque(r, "d2")));
-        HANDLERS.put("__native_deque_zip_with_index", (r, c) ->
+        reg("__native_deque_zip_with_index", (r, c) ->
             DequeNatives.zipWithIndex(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_rotate_left", (r, c) ->
+        reg("__native_deque_rotate_left", (r, c) ->
             DequeNatives.rotateLeft(getDeque(r, "d"), getLong(r, "n")));
-        HANDLERS.put("__native_deque_rotate_right", (r, c) ->
+        reg("__native_deque_rotate_right", (r, c) ->
             DequeNatives.rotateRight(getDeque(r, "d"), getLong(r, "n")));
 
         // Task #28: Cross-collection conversions (Deque to other types)
-        HANDLERS.put("__native_deque_to_set", (r, c) ->
+        reg("__native_deque_to_set", (r, c) ->
             DequeNatives.toSet(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_to_sorted_set", (r, c) ->
+        reg("__native_deque_to_sorted_set", (r, c) ->
             DequeNatives.toSortedSet(getDeque(r, "d"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_deque_to_map", (r, c) ->
+        reg("__native_deque_to_map", (r, c) ->
             DequeNatives.toMap(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_to_sorted_map", (r, c) ->
+        reg("__native_deque_to_sorted_map", (r, c) ->
             DequeNatives.toSortedMap(getDeque(r, "d"), getFunctionOrNull(r, "cmp")));
-        HANDLERS.put("__native_deque_from_set", (r, c) ->
+        reg("__native_deque_from_set", (r, c) ->
             DequeNatives.fromSet(getSet(r, "s")));
-        HANDLERS.put("__native_deque_from_sorted_set", (r, c) ->
+        reg("__native_deque_from_sorted_set", (r, c) ->
             DequeNatives.fromSortedSet(getSortedSet(r, "s")));
-        HANDLERS.put("__native_deque_from_map", (r, c) ->
+        reg("__native_deque_from_map", (r, c) ->
             DequeNatives.fromMap(getMap(r, "m")));
-        HANDLERS.put("__native_deque_from_sorted_map", (r, c) ->
+        reg("__native_deque_from_sorted_map", (r, c) ->
             DequeNatives.fromSortedMap(getSortedMap(r, "m")));
 
         // forEach / first / last
-        HANDLERS.put("__native_deque_for_each", (r, c) ->
+        reg("__native_deque_for_each", (r, c) ->
             DequeNatives.forEach(getDeque(r, "d"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_deque_first", (r, c) ->
+        reg("__native_deque_first", (r, c) ->
             DequeNatives.first(getDeque(r, "d")));
-        HANDLERS.put("__native_deque_last", (r, c) ->
+        reg("__native_deque_last", (r, c) ->
             DequeNatives.last(getDeque(r, "d")));
     }
 
     // ==================== NonEmptyList ====================
 
     private static void registerNonEmptyListHandlers() {
-        HANDLERS.put("__native_nel_singleton", (r, c) ->
+        reg("__native_nel_singleton", (r, c) ->
             NonEmptyListNatives.singleton(getField(r, "x")));
-        HANDLERS.put("__native_nel_from_head_tail", (r, c) ->
+        reg("__native_nel_from_head_tail", (r, c) ->
             NonEmptyListNatives.fromHeadTail(getField(r, "head"), getList(r, "tail")));
-        HANDLERS.put("__native_nel_from_list", (r, c) ->
+        reg("__native_nel_from_list", (r, c) ->
             NonEmptyListNatives.fromList(getList(r, "xs")));
-        HANDLERS.put("__native_nel_from_seq", (r, c) ->
+        reg("__native_nel_from_seq", (r, c) ->
             NonEmptyListNatives.fromArray(getArray(r, "xs")));
-        HANDLERS.put("__native_nel_size", (r, c) ->
+        reg("__native_nel_size", (r, c) ->
             NonEmptyListNatives.length(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_sum", (r, c) ->
+        reg("__native_nel_sum", (r, c) ->
             NonEmptyListNatives.sum(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_head", (r, c) ->
+        reg("__native_nel_head", (r, c) ->
             NonEmptyListNatives.head(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_tail", (r, c) ->
+        reg("__native_nel_tail", (r, c) ->
             NonEmptyListNatives.tail(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_last", (r, c) ->
+        reg("__native_nel_last", (r, c) ->
             NonEmptyListNatives.last(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_get", (r, c) ->
+        reg("__native_nel_get", (r, c) ->
             NonEmptyListNatives.get(getNonEmptyList(r, "xs"), getLong(r, "index")));
-        HANDLERS.put("__native_nel_cons", (r, c) ->
+        reg("__native_nel_cons", (r, c) ->
             NonEmptyListNatives.cons(getField(r, "x"), getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_append", (r, c) ->
+        reg("__native_nel_append", (r, c) ->
             NonEmptyListNatives.append(getNonEmptyList(r, "xs"), getNonEmptyList(r, "ys")));
-        HANDLERS.put("__native_nel_append_list", (r, c) ->
+        reg("__native_nel_append_list", (r, c) ->
             NonEmptyListNatives.appendList(getNonEmptyList(r, "xs"), getList(r, "ys")));
-        HANDLERS.put("__native_nel_prepend_list", (r, c) ->
+        reg("__native_nel_prepend_list", (r, c) ->
             NonEmptyListNatives.prependList(getList(r, "xs"), getField(r, "y")));
-        HANDLERS.put("__native_nel_reverse", (r, c) ->
+        reg("__native_nel_reverse", (r, c) ->
             NonEmptyListNatives.reverse(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_intersperse", (r, c) ->
+        reg("__native_nel_intersperse", (r, c) ->
             NonEmptyListNatives.intersperse(getNonEmptyList(r, "xs"), getField(r, "sep")));
-        HANDLERS.put("__native_nel_sort", (r, c) ->
+        reg("__native_nel_sort", (r, c) ->
             NonEmptyListNatives.sort(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_to_list", (r, c) ->
+        reg("__native_nel_to_list", (r, c) ->
             NonEmptyListNatives.toList(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_to_seq", (r, c) ->
+        reg("__native_nel_to_seq", (r, c) ->
             NonEmptyListNatives.toArray(getNonEmptyList(r, "xs")));
-        HANDLERS.put("__native_nel_zip", (r, c) ->
+        reg("__native_nel_zip", (r, c) ->
             NonEmptyListNatives.zip(getNonEmptyList(r, "xs"), getNonEmptyList(r, "ys")));
 
         // HOF operations
-        HANDLERS.put("__native_nel_map", (r, c) ->
+        reg("__native_nel_map", (r, c) ->
             NonEmptyListNatives.map(getNonEmptyList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_nel_flat_map", (r, c) ->
+        reg("__native_nel_flat_map", (r, c) ->
             NonEmptyListNatives.flatMap(getNonEmptyList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_nel_fold_left", (r, c) ->
+        reg("__native_nel_fold_left", (r, c) ->
             NonEmptyListNatives.foldLeft(getNonEmptyList(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_nel_fold_right", (r, c) ->
+        reg("__native_nel_fold_right", (r, c) ->
             NonEmptyListNatives.foldRight(getNonEmptyList(r, "xs"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_nel_reduce", (r, c) ->
+        reg("__native_nel_reduce", (r, c) ->
             NonEmptyListNatives.reduce(getNonEmptyList(r, "xs"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_nel_any", (r, c) ->
+        reg("__native_nel_any", (r, c) ->
             NonEmptyListNatives.any(getNonEmptyList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_nel_all", (r, c) ->
+        reg("__native_nel_all", (r, c) ->
             NonEmptyListNatives.all(getNonEmptyList(r, "xs"), getFunction(r, "p"), c));
-        HANDLERS.put("__native_nel_sort_by", (r, c) ->
+        reg("__native_nel_sort_by", (r, c) ->
             NonEmptyListNatives.sortBy(getNonEmptyList(r, "xs"), getFunction(r, "cmp"), c));
-        HANDLERS.put("__native_nel_sort_by_ord", (r, c) ->
+        reg("__native_nel_sort_by_ord", (r, c) ->
             NonEmptyListNatives.sortByOrd(getNonEmptyList(r, "xs"), getFunction(r, "le"), c));
-        HANDLERS.put("__native_nel_equals", (r, c) ->
+        reg("__native_nel_equals", (r, c) ->
             NonEmptyListNatives.equals(getNonEmptyList(r, "xs"), getNonEmptyList(r, "ys"), getFunction(r, "eq"), c));
-        HANDLERS.put("__native_nel_compare", (r, c) ->
+        reg("__native_nel_compare", (r, c) ->
             NonEmptyListNatives.compare(getNonEmptyList(r, "xs"), getNonEmptyList(r, "ys"), getFunction(r, "cmp"), c));
     }
 
     // ==================== Nat ====================
 
     private static void registerNatHandlers() {
-        HANDLERS.put("__native_nat_from_int", (r, c) ->
+        reg("__native_nat_from_int", (r, c) ->
             NatNatives.fromInt(getLong(r, "n")));
-        HANDLERS.put("__native_nat_from_string", (r, c) ->
+        reg("__native_nat_from_string", (r, c) ->
             NatNatives.fromString(getString(r, "s")));
-        HANDLERS.put("__native_nat_from_float", (r, c) ->
+        reg("__native_nat_from_float", (r, c) ->
             NatNatives.fromFloat(getDouble(r, "n")));
-        HANDLERS.put("__native_nat_to_int", (r, c) ->
+        reg("__native_nat_to_int", (r, c) ->
             NatNatives.toInt(getLong(r, "n")));
-        HANDLERS.put("__native_nat_to_str", (r, c) ->
+        reg("__native_nat_to_str", (r, c) ->
             NatNatives.toString(getLong(r, "n")));
-        HANDLERS.put("__native_nat_subtract_to_int", (r, c) ->
+        reg("__native_nat_subtract_to_int", (r, c) ->
             NatNatives.subtractToInt(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_pow", (r, c) ->
+        reg("__native_nat_pow", (r, c) ->
             NatNatives.pow(getLong(r, "base"), getLong(r, "exp")));
-        HANDLERS.put("__native_nat_min", (r, c) ->
+        reg("__native_nat_min", (r, c) ->
             NatNatives.min(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_max", (r, c) ->
+        reg("__native_nat_max", (r, c) ->
             NatNatives.max(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_clamp", (r, c) ->
+        reg("__native_nat_clamp", (r, c) ->
             NatNatives.clamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
         // Nat arithmetic
-        HANDLERS.put("__native_nat_add", (r, c) ->
+        reg("__native_nat_add", (r, c) ->
             PrimitiveNatives.natAdd(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_multiply", (r, c) ->
+        reg("__native_nat_multiply", (r, c) ->
             PrimitiveNatives.natMultiply(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_divide", (r, c) ->
+        reg("__native_nat_divide", (r, c) ->
             PrimitiveNatives.natDivide(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_modulo", (r, c) ->
+        reg("__native_nat_modulo", (r, c) ->
             PrimitiveNatives.natModulo(getLong(r, "l"), getLong(r, "r")));
         // Nat comparisons
-        HANDLERS.put("__native_nat_eq", (r, c) ->
+        reg("__native_nat_eq", (r, c) ->
             PrimitiveNatives.natEq(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_neq", (r, c) ->
+        reg("__native_nat_neq", (r, c) ->
             PrimitiveNatives.natNeq(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_lt", (r, c) ->
+        reg("__native_nat_lt", (r, c) ->
             PrimitiveNatives.natLt(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_le", (r, c) ->
+        reg("__native_nat_le", (r, c) ->
             PrimitiveNatives.natLte(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_gt", (r, c) ->
+        reg("__native_nat_gt", (r, c) ->
             PrimitiveNatives.natGt(getLong(r, "l"), getLong(r, "r")));
-        HANDLERS.put("__native_nat_ge", (r, c) ->
+        reg("__native_nat_ge", (r, c) ->
             PrimitiveNatives.natGte(getLong(r, "l"), getLong(r, "r")));
     }
 
     // ==================== Char ====================
 
     private static void registerCharHandlers() {
-        HANDLERS.put("__native_char_from_string", (r, c) ->
+        reg("__native_char_from_string", (r, c) ->
             CharNatives.fromString(getString(r, "s")));
-        HANDLERS.put("__native_char_from_int", (r, c) ->
+        reg("__native_char_from_int", (r, c) ->
             CharNatives.fromInt(getLong(r, "code")));
-        HANDLERS.put("__native_char_to_int", (r, c) ->
+        reg("__native_char_to_int", (r, c) ->
             CharNatives.toInt(getString(r, "c")));
-        HANDLERS.put("__native_char_to_str", (r, c) ->
+        reg("__native_char_to_str", (r, c) ->
             getString(r, "c"));
-        HANDLERS.put("__native_char_is_letter", (r, c) ->
+        reg("__native_char_is_letter", (r, c) ->
             CharNatives.isLetter(getString(r, "c")));
-        HANDLERS.put("__native_char_is_digit", (r, c) ->
+        reg("__native_char_is_digit", (r, c) ->
             CharNatives.isDigit(getString(r, "c")));
-        HANDLERS.put("__native_char_is_alpha_numeric", (r, c) ->
+        reg("__native_char_is_alpha_numeric", (r, c) ->
             CharNatives.isAlphaNumeric(getString(r, "c")));
-        HANDLERS.put("__native_char_is_whitespace", (r, c) ->
+        reg("__native_char_is_whitespace", (r, c) ->
             CharNatives.isWhitespace(getString(r, "c")));
-        HANDLERS.put("__native_char_is_upper", (r, c) ->
+        reg("__native_char_is_upper", (r, c) ->
             CharNatives.isUpper(getString(r, "c")));
-        HANDLERS.put("__native_char_is_lower", (r, c) ->
+        reg("__native_char_is_lower", (r, c) ->
             CharNatives.isLower(getString(r, "c")));
-        HANDLERS.put("__native_char_to_upper", (r, c) ->
+        reg("__native_char_to_upper", (r, c) ->
             CharNatives.toUpper(getString(r, "c")));
-        HANDLERS.put("__native_char_to_lower", (r, c) ->
+        reg("__native_char_to_lower", (r, c) ->
             CharNatives.toLower(getString(r, "c")));
-        HANDLERS.put("__native_char_digit_to_int", (r, c) ->
+        reg("__native_char_digit_to_int", (r, c) ->
             CharNatives.digitToInt(getString(r, "c"), getLong(r, "radix")));
-        HANDLERS.put("__native_char_eq", (r, c) ->
+        reg("__native_char_eq", (r, c) ->
             CharNatives.eq(getString(r, "a"), getString(r, "b")));
-        HANDLERS.put("__native_char_compare_int", (r, c) ->
+        reg("__native_char_compare_int", (r, c) ->
             CharNatives.compareInt(getString(r, "a"), getString(r, "b")));
     }
 
     // ==================== Frac ====================
 
     private static void registerFracHandlers() {
-        HANDLERS.put("__native_make_frac", (r, c) ->
+        reg("__native_make_frac", (r, c) ->
             FracNatives.make(getLong(r, "numerator"), getLong(r, "denominator")));
-        HANDLERS.put("__native_int_to_frac", (r, c) ->
+        reg("__native_int_to_frac", (r, c) ->
             FracNatives.fromInt(getLong(r, "n")));
-        HANDLERS.put("__native_nat_to_frac", (r, c) ->
+        reg("__native_nat_to_frac", (r, c) ->
             FracNatives.fromNat(getLong(r, "n")));
-        HANDLERS.put("__native_frac_numerator", (r, c) ->
+        reg("__native_frac_numerator", (r, c) ->
             FracNatives.numerator(getRecord(r, "n")));
-        HANDLERS.put("__native_frac_denominator", (r, c) ->
+        reg("__native_frac_denominator", (r, c) ->
             FracNatives.denominator(getRecord(r, "n")));
-        HANDLERS.put("__native_frac_add", (r, c) ->
+        reg("__native_frac_add", (r, c) ->
             FracNatives.add(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_subtract", (r, c) ->
+        reg("__native_frac_subtract", (r, c) ->
             FracNatives.subtract(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_multiply", (r, c) ->
+        reg("__native_frac_multiply", (r, c) ->
             FracNatives.multiply(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_divide", (r, c) ->
+        reg("__native_frac_divide", (r, c) ->
             FracNatives.divide(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_negate_frac", (r, c) ->
+        reg("__native_negate_frac", (r, c) ->
             FracNatives.negate(getRecord(r, "n")));
-        HANDLERS.put("__native_abs_frac", (r, c) ->
+        reg("__native_abs_frac", (r, c) ->
             FracNatives.abs(getRecord(r, "n")));
-        HANDLERS.put("__native_reduce_frac", (r, c) ->
+        reg("__native_reduce_frac", (r, c) ->
             FracNatives.reduce(getRecord(r, "n")));
-        HANDLERS.put("__native_frac_equals", (r, c) ->
+        reg("__native_frac_equals", (r, c) ->
             FracNatives.equals(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_less_than", (r, c) ->
+        reg("__native_frac_less_than", (r, c) ->
             FracNatives.lessThan(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_greater_than", (r, c) ->
+        reg("__native_frac_greater_than", (r, c) ->
             FracNatives.greaterThan(getRecord(r, "l"), getRecord(r, "r")));
-        HANDLERS.put("__native_frac_to_float", (r, c) ->
+        reg("__native_frac_to_float", (r, c) ->
             FracNatives.toFloat(getRecord(r, "n")));
-        HANDLERS.put("__native_float_to_frac", (r, c) ->
+        reg("__native_float_to_frac", (r, c) ->
             FracNatives.fromFloat(getDouble(r, "f")));
-        HANDLERS.put("__native_frac_to_str", (r, c) ->
+        reg("__native_frac_to_str", (r, c) ->
             FracNatives.fracToString(getRecord(r, "n")));
     }
 
     // ==================== Bytes ====================
 
     private static void registerBytesHandlers() {
-        HANDLERS.put("__native_bytes_empty", (r, c) -> BytesNatives.empty());
-        HANDLERS.put("__native_bytes_from_string", (r, c) ->
+        reg("__native_bytes_empty", (r, c) -> BytesNatives.empty());
+        reg("__native_bytes_from_string", (r, c) ->
             BytesNatives.fromString(getString(r, "s")));
-        HANDLERS.put("__native_bytes_from_seq", (r, c) ->
+        reg("__native_bytes_from_seq", (r, c) ->
             BytesNatives.fromArray(getArray(r, "arr")));
-        HANDLERS.put("__native_bytes_from_hex", (r, c) ->
+        reg("__native_bytes_from_hex", (r, c) ->
             BytesNatives.fromHex(getString(r, "s")));
-        HANDLERS.put("__native_bytes_from_base64", (r, c) ->
+        reg("__native_bytes_from_base64", (r, c) ->
             BytesNatives.fromBase64(getString(r, "s")));
-        HANDLERS.put("__native_bytes_size", (r, c) ->
+        reg("__native_bytes_size", (r, c) ->
             BytesNatives.length(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_is_empty", (r, c) ->
+        reg("__native_bytes_is_empty", (r, c) ->
             BytesNatives.isEmpty(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_get", (r, c) ->
+        reg("__native_bytes_get", (r, c) ->
             BytesNatives.get(getBytes(r, "b"), getLong(r, "i")));
-        HANDLERS.put("__native_bytes_slice", (r, c) ->
+        reg("__native_bytes_slice", (r, c) ->
             BytesNatives.slice(getBytes(r, "b"), getLong(r, "start"), getLong(r, "end")));
-        HANDLERS.put("__native_bytes_take", (r, c) ->
+        reg("__native_bytes_take", (r, c) ->
             BytesNatives.take(getBytes(r, "b"), getLong(r, "n")));
-        HANDLERS.put("__native_bytes_drop", (r, c) ->
+        reg("__native_bytes_drop", (r, c) ->
             BytesNatives.drop(getBytes(r, "b"), getLong(r, "n")));
-        HANDLERS.put("__native_bytes_concat", (r, c) ->
+        reg("__native_bytes_concat", (r, c) ->
             BytesNatives.concat(getBytes(r, "b1"), getBytes(r, "b2")));
-        HANDLERS.put("__native_bytes_concat_all", (r, c) ->
+        reg("__native_bytes_concat_all", (r, c) ->
             BytesNatives.concatAll(getArray(r, "bs")));
-        HANDLERS.put("__native_bytes_contains", (r, c) ->
+        reg("__native_bytes_contains", (r, c) ->
             BytesNatives.contains(getBytes(r, "b"), getBytes(r, "pattern")));
-        HANDLERS.put("__native_bytes_index_of", (r, c) ->
+        reg("__native_bytes_index_of", (r, c) ->
             BytesNatives.indexOf(getBytes(r, "b"), getBytes(r, "pattern")));
-        HANDLERS.put("__native_bytes_starts_with", (r, c) ->
+        reg("__native_bytes_starts_with", (r, c) ->
             BytesNatives.startsWith(getBytes(r, "b"), getBytes(r, "prefix")));
-        HANDLERS.put("__native_bytes_ends_with", (r, c) ->
+        reg("__native_bytes_ends_with", (r, c) ->
             BytesNatives.endsWith(getBytes(r, "b"), getBytes(r, "suffix")));
-        HANDLERS.put("__native_bytes_reverse", (r, c) ->
+        reg("__native_bytes_reverse", (r, c) ->
             BytesNatives.reverse(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_repeat", (r, c) ->
+        reg("__native_bytes_repeat", (r, c) ->
             BytesNatives.repeat(getBytes(r, "b"), getLong(r, "n")));
-        HANDLERS.put("__native_bytes_to_str", (r, c) ->
+        reg("__native_bytes_to_str", (r, c) ->
             BytesNatives.bytesToString(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_to_hex", (r, c) ->
+        reg("__native_bytes_to_hex", (r, c) ->
             BytesNatives.toHex(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_to_base64", (r, c) ->
+        reg("__native_bytes_to_base64", (r, c) ->
             BytesNatives.toBase64(getBytes(r, "b")));
-        HANDLERS.put("__native_bytes_to_seq", (r, c) ->
+        reg("__native_bytes_to_seq", (r, c) ->
             BytesNatives.toSeq(getBytes(r, "b")));
 
         // HOF operations
-        HANDLERS.put("__native_bytes_map", (r, c) ->
+        reg("__native_bytes_map", (r, c) ->
             BytesNatives.map(getBytes(r, "b"), getFunction(r, "f"), c));
         // The mapper RECOGNISED instead of called — see BytesNatives.mapAdd for
         // the measurements. One name per operation, so the handler lookup is
         // the only dispatch and nothing re-reads a tag per call.
         // `BytesMapArithRewriter` emits these; no stdlib surface declares them.
-        HANDLERS.put("__native_bytes_map_add", (r, c) ->
+        reg("__native_bytes_map_add", (r, c) ->
             BytesNatives.mapAdd(getBytes(r, "b"), getLong(r, "k")));
-        HANDLERS.put("__native_bytes_map_sub", (r, c) ->
+        reg("__native_bytes_map_sub", (r, c) ->
             BytesNatives.mapSub(getBytes(r, "b"), getLong(r, "k")));
-        HANDLERS.put("__native_bytes_map_mul", (r, c) ->
+        reg("__native_bytes_map_mul", (r, c) ->
             BytesNatives.mapMul(getBytes(r, "b"), getLong(r, "k")));
-        HANDLERS.put("__native_bytes_map_div", (r, c) ->
+        reg("__native_bytes_map_div", (r, c) ->
             BytesNatives.mapDiv(getBytes(r, "b"), getLong(r, "k")));
-        HANDLERS.put("__native_bytes_map_mod", (r, c) ->
+        reg("__native_bytes_map_mod", (r, c) ->
             BytesNatives.mapMod(getBytes(r, "b"), getLong(r, "k")));
-        HANDLERS.put("__native_bytes_fold", (r, c) ->
+        reg("__native_bytes_fold", (r, c) ->
             BytesNatives.fold(getBytes(r, "b"), getField(r, "init"), getFunction(r, "f"), c));
-        HANDLERS.put("__native_bytes_equals", (r, c) ->
+        reg("__native_bytes_equals", (r, c) ->
             BytesNatives.equals(getBytes(r, "b1"), getBytes(r, "b2")));
-        HANDLERS.put("__native_bytes_compare", (r, c) ->
+        reg("__native_bytes_compare", (r, c) ->
             BytesNatives.compare(getBytes(r, "b1"), getBytes(r, "b2")));
     }
 
@@ -2327,132 +2404,132 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerDateTimeHandlers() {
         // ---- Instant ----
-        HANDLERS.put("__native_instant_now", (r, c) -> DateTimeNatives.instantNow());
-        HANDLERS.put("__native_instant_from_millis", (r, c) ->
+        reg("__native_instant_now", (r, c) -> DateTimeNatives.instantNow());
+        reg("__native_instant_from_millis", (r, c) ->
             DateTimeNatives.instantFromMillis(getLong(r, "millis")));
-        HANDLERS.put("__native_instant_from_seconds_nanos", (r, c) ->
+        reg("__native_instant_from_seconds_nanos", (r, c) ->
             DateTimeNatives.instantFromSecondsNanos(getLong(r, "seconds"), getLong(r, "nanos")));
-        HANDLERS.put("__native_instant_to_millis", (r, c) ->
+        reg("__native_instant_to_millis", (r, c) ->
             DateTimeNatives.instantToMillis(asInstant(r, "i")));
-        HANDLERS.put("__native_instant_to_seconds", (r, c) ->
+        reg("__native_instant_to_seconds", (r, c) ->
             DateTimeNatives.instantToSeconds(asInstant(r, "i")));
-        HANDLERS.put("__native_instant_nano_of_second", (r, c) ->
+        reg("__native_instant_nano_of_second", (r, c) ->
             DateTimeNatives.instantNanoOfSecond(asInstant(r, "i")));
-        HANDLERS.put("__native_instant_add", (r, c) ->
+        reg("__native_instant_add", (r, c) ->
             DateTimeNatives.instantAdd(asInstant(r, "i"), asDuration(r, "d")));
-        HANDLERS.put("__native_instant_sub_duration", (r, c) ->
+        reg("__native_instant_sub_duration", (r, c) ->
             DateTimeNatives.instantSubDuration(asInstant(r, "i"), asDuration(r, "d")));
-        HANDLERS.put("__native_instant_diff", (r, c) ->
+        reg("__native_instant_diff", (r, c) ->
             DateTimeNatives.instantDiff(asInstant(r, "end"), asInstant(r, "start")));
-        HANDLERS.put("__native_instant_before", (r, c) ->
+        reg("__native_instant_before", (r, c) ->
             DateTimeNatives.instantBefore(asInstant(r, "a"), asInstant(r, "b")));
-        HANDLERS.put("__native_instant_after", (r, c) ->
+        reg("__native_instant_after", (r, c) ->
             DateTimeNatives.instantAfter(asInstant(r, "a"), asInstant(r, "b")));
-        HANDLERS.put("__native_instant_compare", (r, c) ->
+        reg("__native_instant_compare", (r, c) ->
             DateTimeNatives.instantCompare(asInstant(r, "a"), asInstant(r, "b")));
-        HANDLERS.put("__native_instant_equals", (r, c) ->
+        reg("__native_instant_equals", (r, c) ->
             DateTimeNatives.instantEquals(asInstant(r, "a"), asInstant(r, "b")));
 
         // ---- Duration ----
-        HANDLERS.put("__native_duration_monotonic", (r, c) -> DateTimeNatives.durationMonotonic());
-        HANDLERS.put("__native_duration_from_nanos", (r, c) ->
+        reg("__native_duration_monotonic", (r, c) -> DateTimeNatives.durationMonotonic());
+        reg("__native_duration_from_nanos", (r, c) ->
             DateTimeNatives.durationFromNanos(getLong(r, "n")));
-        HANDLERS.put("__native_duration_from_millis", (r, c) ->
+        reg("__native_duration_from_millis", (r, c) ->
             DateTimeNatives.durationFromMillis(getLong(r, "n")));
-        HANDLERS.put("__native_duration_from_seconds", (r, c) ->
+        reg("__native_duration_from_seconds", (r, c) ->
             DateTimeNatives.durationFromSeconds(getLong(r, "n")));
-        HANDLERS.put("__native_duration_from_minutes", (r, c) ->
+        reg("__native_duration_from_minutes", (r, c) ->
             DateTimeNatives.durationFromMinutes(getLong(r, "n")));
-        HANDLERS.put("__native_duration_from_hours", (r, c) ->
+        reg("__native_duration_from_hours", (r, c) ->
             DateTimeNatives.durationFromHours(getLong(r, "n")));
-        HANDLERS.put("__native_duration_from_days", (r, c) ->
+        reg("__native_duration_from_days", (r, c) ->
             DateTimeNatives.durationFromDays(getLong(r, "n")));
-        HANDLERS.put("__native_duration_to_nanos", (r, c) ->
+        reg("__native_duration_to_nanos", (r, c) ->
             DateTimeNatives.durationToNanos(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_to_millis", (r, c) ->
+        reg("__native_duration_to_millis", (r, c) ->
             DateTimeNatives.durationToMillis(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_to_seconds", (r, c) ->
+        reg("__native_duration_to_seconds", (r, c) ->
             DateTimeNatives.durationToSeconds(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_add", (r, c) ->
+        reg("__native_duration_add", (r, c) ->
             DateTimeNatives.durationAdd(asDuration(r, "a"), asDuration(r, "b")));
-        HANDLERS.put("__native_duration_sub", (r, c) ->
+        reg("__native_duration_sub", (r, c) ->
             DateTimeNatives.durationSub(asDuration(r, "a"), asDuration(r, "b")));
-        HANDLERS.put("__native_duration_negate", (r, c) ->
+        reg("__native_duration_negate", (r, c) ->
             DateTimeNatives.durationNegate(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_abs", (r, c) ->
+        reg("__native_duration_abs", (r, c) ->
             DateTimeNatives.durationAbs(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_is_negative", (r, c) ->
+        reg("__native_duration_is_negative", (r, c) ->
             DateTimeNatives.durationIsNegative(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_compare", (r, c) ->
+        reg("__native_duration_compare", (r, c) ->
             DateTimeNatives.durationCompare(asDuration(r, "a"), asDuration(r, "b")));
-        HANDLERS.put("__native_duration_equals", (r, c) ->
+        reg("__native_duration_equals", (r, c) ->
             DateTimeNatives.durationEquals(asDuration(r, "a"), asDuration(r, "b")));
 
         // ---- Zone ----
-        HANDLERS.put("__native_zone_utc", (r, c) -> DateTimeNatives.zoneUtc());
-        HANDLERS.put("__native_zone_system", (r, c) -> DateTimeNatives.zoneSystem());
-        HANDLERS.put("__native_zone_of", (r, c) -> DateTimeNatives.zoneOf(getString(r, "id")));
-        HANDLERS.put("__native_zone_id", (r, c) -> DateTimeNatives.zoneId(asZone(r, "z")));
-        HANDLERS.put("__native_zone_offset_at", (r, c) ->
+        reg("__native_zone_utc", (r, c) -> DateTimeNatives.zoneUtc());
+        reg("__native_zone_system", (r, c) -> DateTimeNatives.zoneSystem());
+        reg("__native_zone_of", (r, c) -> DateTimeNatives.zoneOf(getString(r, "id")));
+        reg("__native_zone_id", (r, c) -> DateTimeNatives.zoneId(asZone(r, "z")));
+        reg("__native_zone_offset_at", (r, c) ->
             DateTimeNatives.zoneOffsetAt(asZone(r, "z"), asInstant(r, "at")));
 
         // ---- Decompose / format / parse ----
-        HANDLERS.put("__native_datetime_decompose", (r, c) ->
+        reg("__native_datetime_decompose", (r, c) ->
             DateTimeNatives.decompose(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_datetime_compose", (r, c) ->
+        reg("__native_datetime_compose", (r, c) ->
             DateTimeNatives.compose(
                 getLong(r, "year"), getLong(r, "month"), getLong(r, "day"),
                 getLong(r, "hour"), getLong(r, "minute"), getLong(r, "second"),
                 getLong(r, "nanos"), asZone(r, "z")));
-        HANDLERS.put("__native_datetime_format", (r, c) ->
+        reg("__native_datetime_format", (r, c) ->
             DateTimeNatives.format(asInstant(r, "i"), getString(r, "pattern"), asZone(r, "z")));
-        HANDLERS.put("__native_datetime_parse", (r, c) ->
+        reg("__native_datetime_parse", (r, c) ->
             DateTimeNatives.parse(getString(r, "s"), getString(r, "pattern"), asZone(r, "z")));
 
         // ---- Direct field accessors (skip DateTime record allocation) ----
-        HANDLERS.put("__native_year_of", (r, c) ->
+        reg("__native_year_of", (r, c) ->
             DateTimeNatives.yearOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_month_of", (r, c) ->
+        reg("__native_month_of", (r, c) ->
             DateTimeNatives.monthOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_day_of", (r, c) ->
+        reg("__native_day_of", (r, c) ->
             DateTimeNatives.dayOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_hour_of", (r, c) ->
+        reg("__native_hour_of", (r, c) ->
             DateTimeNatives.hourOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_minute_of", (r, c) ->
+        reg("__native_minute_of", (r, c) ->
             DateTimeNatives.minuteOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_second_of", (r, c) ->
+        reg("__native_second_of", (r, c) ->
             DateTimeNatives.secondOf(asInstant(r, "i"), asZone(r, "z")));
-        HANDLERS.put("__native_nanos_of", (r, c) ->
+        reg("__native_nanos_of", (r, c) ->
             DateTimeNatives.nanosOf(asInstant(r, "i"), asZone(r, "z")));
 
         // ---- Codecs (ISO8601 for Instant/Duration; zone id for Zone) ----
-        HANDLERS.put("__native_instant_encode", (r, c) ->
+        reg("__native_instant_encode", (r, c) ->
             DateTimeNatives.instantEncode(asInstant(r, "i")));
-        HANDLERS.put("__native_instant_decode", (r, c) ->
+        reg("__native_instant_decode", (r, c) ->
             DateTimeNatives.instantDecode(getString(r, "s")));
-        HANDLERS.put("__native_duration_encode", (r, c) ->
+        reg("__native_duration_encode", (r, c) ->
             DateTimeNatives.durationEncode(asDuration(r, "d")));
-        HANDLERS.put("__native_duration_decode", (r, c) ->
+        reg("__native_duration_decode", (r, c) ->
             DateTimeNatives.durationDecode(getString(r, "s")));
-        HANDLERS.put("__native_zone_encode", (r, c) ->
+        reg("__native_zone_encode", (r, c) ->
             DateTimeNatives.zoneEncode(asZone(r, "z")));
-        HANDLERS.put("__native_zone_decode", (r, c) ->
+        reg("__native_zone_decode", (r, c) ->
             DateTimeNatives.zoneDecode(getString(r, "s")));
 
         // ---- TestClock (mutable-state mock handle) ----
-        HANDLERS.put("__native_test_clock_at", (r, c) ->
+        reg("__native_test_clock_at", (r, c) ->
             DateTimeNatives.testClockAt(asInstant(r, "i")));
-        HANDLERS.put("__native_test_clock_now", (r, c) ->
+        reg("__native_test_clock_now", (r, c) ->
             DateTimeNatives.testClockNow(asTestClock(r, "c")));
-        HANDLERS.put("__native_test_clock_monotonic", (r, c) ->
+        reg("__native_test_clock_monotonic", (r, c) ->
             DateTimeNatives.testClockMonotonic(asTestClock(r, "c")));
-        HANDLERS.put("__native_test_clock_set", (r, c) ->
+        reg("__native_test_clock_set", (r, c) ->
             DateTimeNatives.testClockSet(asTestClock(r, "c"), asInstant(r, "i")));
-        HANDLERS.put("__native_test_clock_advance", (r, c) ->
+        reg("__native_test_clock_advance", (r, c) ->
             DateTimeNatives.testClockAdvance(asTestClock(r, "c"), asDuration(r, "d")));
 
         // ---- Sleep (backs Time.sleep) ----
-        HANDLERS.put("__native_time_sleep", (r, c) ->
+        reg("__native_time_sleep", (r, c) ->
             DateTimeNatives.sleep(asDuration(r, "d")));
     }
 
@@ -2487,67 +2564,67 @@ public final class NativeDispatch extends MezzeNode {
     // ==================== String Case Conversions ====================
 
     private static void registerStringCaseHandlers() {
-        HANDLERS.put("__native_string_to_camel_case", (r, c) ->
+        reg("__native_string_to_camel_case", (r, c) ->
             toCamelCase(getString(r, "s")));
-        HANDLERS.put("__native_string_to_snake_case", (r, c) ->
+        reg("__native_string_to_snake_case", (r, c) ->
             toSnakeCase(getString(r, "s")));
-        HANDLERS.put("__native_string_to_kebab_case", (r, c) ->
+        reg("__native_string_to_kebab_case", (r, c) ->
             toKebabCase(getString(r, "s")));
-        HANDLERS.put("__native_string_to_screaming_snake_case", (r, c) ->
+        reg("__native_string_to_screaming_snake_case", (r, c) ->
             toScreamingSnakeCase(getString(r, "s")));
-        HANDLERS.put("__native_string_lines", (r, c) ->
+        reg("__native_string_lines", (r, c) ->
             stringLines(getString(r, "s")));
-        HANDLERS.put("__native_string_words", (r, c) ->
+        reg("__native_string_words", (r, c) ->
             stringWords(getString(r, "s")));
-        HANDLERS.put("__native_string_chars", (r, c) ->
+        reg("__native_string_chars", (r, c) ->
             stringChars(getString(r, "s")));
-        HANDLERS.put("__native_string_pad_left", (r, c) ->
+        reg("__native_string_pad_left", (r, c) ->
             padLeft(getString(r, "s"), getLong(r, "len"), getString(r, "c")));
-        HANDLERS.put("__native_string_pad_right", (r, c) ->
+        reg("__native_string_pad_right", (r, c) ->
             padRight(getString(r, "s"), getLong(r, "len"), getString(r, "c")));
-        HANDLERS.put("__native_string_last_index_of", (r, c) ->
+        reg("__native_string_last_index_of", (r, c) ->
             lastIndexOf(getString(r, "s"), getString(r, "sub")));
-        HANDLERS.put("__native_string_glob_match", (r, c) ->
+        reg("__native_string_glob_match", (r, c) ->
             globMatch(getString(r, "pattern"), getString(r, "s")));
     }
 
     // ==================== Float Additional ====================
 
     private static void registerFloatHandlers() {
-        HANDLERS.put("__native_float_from_nat", (r, c) ->
+        reg("__native_float_from_nat", (r, c) ->
             (double) getLong(r, "n"));
-        HANDLERS.put("__native_float_from_string", (r, c) ->
+        reg("__native_float_from_string", (r, c) ->
             floatFromString(getString(r, "s")));
-        HANDLERS.put("__native_float_clamp", (r, c) ->
+        reg("__native_float_clamp", (r, c) ->
             Math.max(getDouble(r, "min"), Math.min(getDouble(r, "max"), getDouble(r, "n"))));
-        HANDLERS.put("__native_float_sign", (r, c) ->
+        reg("__native_float_sign", (r, c) ->
             Math.signum(getDouble(r, "n")));
-        HANDLERS.put("__native_float_to_int", (r, c) -> {
+        reg("__native_float_to_int", (r, c) -> {
             double n = getDouble(r, "n");
             if (Double.isNaN(n) || Double.isInfinite(n)) {
                 return MezzeVariant.none();
             }
             return MezzeVariant.some((long) n);
         });
-        HANDLERS.put("__native_float_is_nan", (r, c) ->
+        reg("__native_float_is_nan", (r, c) ->
             Double.isNaN(getDouble(r, "n")));
-        HANDLERS.put("__native_float_is_infinite", (r, c) ->
+        reg("__native_float_is_infinite", (r, c) ->
             Double.isInfinite(getDouble(r, "n")));
-        HANDLERS.put("__native_float_is_finite", (r, c) ->
+        reg("__native_float_is_finite", (r, c) ->
             Double.isFinite(getDouble(r, "n")));
-        HANDLERS.put("__native_float_ln", (r, c) ->
+        reg("__native_float_ln", (r, c) ->
             Math.log(getDouble(r, "n")));
-        HANDLERS.put("__native_float_log10", (r, c) ->
+        reg("__native_float_log10", (r, c) ->
             Math.log10(getDouble(r, "n")));
-        HANDLERS.put("__native_float_exp", (r, c) ->
+        reg("__native_float_exp", (r, c) ->
             Math.exp(getDouble(r, "n")));
-        HANDLERS.put("__native_float_asin", (r, c) ->
+        reg("__native_float_asin", (r, c) ->
             Math.asin(getDouble(r, "n")));
-        HANDLERS.put("__native_float_acos", (r, c) ->
+        reg("__native_float_acos", (r, c) ->
             Math.acos(getDouble(r, "n")));
-        HANDLERS.put("__native_float_atan", (r, c) ->
+        reg("__native_float_atan", (r, c) ->
             Math.atan(getDouble(r, "n")));
-        HANDLERS.put("__native_float_atan2", (r, c) ->
+        reg("__native_float_atan2", (r, c) ->
             Math.atan2(getDouble(r, "y"), getDouble(r, "x")));
     }
 
@@ -2941,51 +3018,51 @@ public final class NativeDispatch extends MezzeNode {
     // ==================== Log ====================
 
     private static void registerLogHandlers() {
-        HANDLERS.put("__native_console_print", (r, c) -> LogNatives.consolePrint(r));
-        HANDLERS.put("__native_console_println", (r, c) -> LogNatives.consolePrintln(r));
-        HANDLERS.put("__native_jvm_log", (r, c) -> LogNatives.jvmLog(r));
+        reg("__native_console_print", (r, c) -> LogNatives.consolePrint(r));
+        reg("__native_console_println", (r, c) -> LogNatives.consolePrintln(r));
+        reg("__native_jvm_log", (r, c) -> LogNatives.jvmLog(r));
     }
 
     // ==================== Inspect ====================
 
     private static void registerInspectHandlers() {
-        HANDLERS.put("__native_inspect_to_str", (r, c) -> InspectNatives.toStr(r));
+        reg("__native_inspect_to_str", (r, c) -> InspectNatives.toStr(r));
     }
 
     // ==================== Random ====================
 
     private static void registerRandomHandlers() {
-        HANDLERS.put("__native_random_float", (r, c) -> RandomNatives.randomFloat(r));
-        HANDLERS.put("__native_random_int", (r, c) -> RandomNatives.randomInt(r));
-        HANDLERS.put("__native_random_nat", (r, c) -> RandomNatives.randomNat(r));
-        HANDLERS.put("__native_random_seed", (r, c) -> RandomNatives.randomSeed(r));
-        HANDLERS.put("__native_seeded_random_float", (r, c) -> RandomNatives.seededRandomFloat(r));
-        HANDLERS.put("__native_seeded_random_int", (r, c) -> RandomNatives.seededRandomInt(r));
-        HANDLERS.put("__native_seeded_random_nat", (r, c) -> RandomNatives.seededRandomNat(r));
-        HANDLERS.put("__native_update_seed", (r, c) -> RandomNatives.updateSeed(r));
-        HANDLERS.put("__native_reset_seeded_random", (r, c) -> RandomNatives.resetSeededRandom(r));
+        reg("__native_random_float", (r, c) -> RandomNatives.randomFloat(r));
+        reg("__native_random_int", (r, c) -> RandomNatives.randomInt(r));
+        reg("__native_random_nat", (r, c) -> RandomNatives.randomNat(r));
+        reg("__native_random_seed", (r, c) -> RandomNatives.randomSeed(r));
+        reg("__native_seeded_random_float", (r, c) -> RandomNatives.seededRandomFloat(r));
+        reg("__native_seeded_random_int", (r, c) -> RandomNatives.seededRandomInt(r));
+        reg("__native_seeded_random_nat", (r, c) -> RandomNatives.seededRandomNat(r));
+        reg("__native_update_seed", (r, c) -> RandomNatives.updateSeed(r));
+        reg("__native_reset_seeded_random", (r, c) -> RandomNatives.resetSeededRandom(r));
         // S-21: branch-covering draws — see `impl Sample for CoveringSample`.
-        HANDLERS.put("__native_reset_covering_sample", (r, c) -> RandomNatives.resetCoveringSample(r));
-        HANDLERS.put("__native_covering_choose", (r, c) -> RandomNatives.coveringChoose(r));
+        reg("__native_reset_covering_sample", (r, c) -> RandomNatives.resetCoveringSample(r));
+        reg("__native_covering_choose", (r, c) -> RandomNatives.coveringChoose(r));
         // SHRINK-1: the draws a property run made, recorded and replayed.
-        HANDLERS.put("__native_draw_log_reset",
+        reg("__native_draw_log_reset",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.reset(r));
-        HANDLERS.put("__native_draw_log_append",
+        reg("__native_draw_log_append",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.append(r));
-        HANDLERS.put("__native_draw_log_replay",
+        reg("__native_draw_log_replay",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.replay(r));
-        HANDLERS.put("__native_draw_log",
+        reg("__native_draw_log",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.drawn(r));
-        HANDLERS.put("__native_shrink_candidates",
+        reg("__native_shrink_candidates",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.candidates(r));
-        HANDLERS.put("__native_draws_simpler",
+        reg("__native_draws_simpler",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.DrawLogNatives.simpler(r));
         // SAMPLE-5: a scripted operation's next value, in call order.
-        HANDLERS.put("__native_scripted_next",
+        reg("__native_scripted_next",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.ScriptNatives.next(r));
         // S-23: branch-coverage hit. Reached only from IR the CLI instrumented —
         // no surface syntax calls this, and an ordinary program never emits it.
-        HANDLERS.put("__native_observe_hit",
+        reg("__native_observe_hit",
             (r, c) -> com.mezze.interpreter.nodes.builtin.effects.CoverageNatives.observeHit(r));
     }
 
@@ -2996,93 +3073,93 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerFilesystemHandlers() {
         // Whole-file
-        HANDLERS.put("__native_fs_read_bytes",       (r, c) -> FilesystemNatives.readBytes(r));
-        HANDLERS.put("__native_fs_write_bytes",      (r, c) -> FilesystemNatives.writeBytes(r));
+        reg("__native_fs_read_bytes",       (r, c) -> FilesystemNatives.readBytes(r));
+        reg("__native_fs_write_bytes",      (r, c) -> FilesystemNatives.writeBytes(r));
         // Metadata
-        HANDLERS.put("__native_fs_stat",             (r, c) -> FilesystemNatives.stat(r));
-        HANDLERS.put("__native_fs_list",             (r, c) -> FilesystemNatives.list(r));
-        HANDLERS.put("__native_fs_list_with_stat",   (r, c) -> FilesystemNatives.listWithStat(r));
+        reg("__native_fs_stat",             (r, c) -> FilesystemNatives.stat(r));
+        reg("__native_fs_list",             (r, c) -> FilesystemNatives.list(r));
+        reg("__native_fs_list_with_stat",   (r, c) -> FilesystemNatives.listWithStat(r));
         // Structural
-        HANDLERS.put("__native_fs_delete",           (r, c) -> FilesystemNatives.delete(r));
-        HANDLERS.put("__native_fs_create_directory", (r, c) -> FilesystemNatives.createDirectory(r));
-        HANDLERS.put("__native_fs_copy_file",        (r, c) -> FilesystemNatives.copyFile(r));
-        HANDLERS.put("__native_fs_move_file",        (r, c) -> FilesystemNatives.moveFile(r));
+        reg("__native_fs_delete",           (r, c) -> FilesystemNatives.delete(r));
+        reg("__native_fs_create_directory", (r, c) -> FilesystemNatives.createDirectory(r));
+        reg("__native_fs_copy_file",        (r, c) -> FilesystemNatives.copyFile(r));
+        reg("__native_fs_move_file",        (r, c) -> FilesystemNatives.moveFile(r));
         // Streaming
-        HANDLERS.put("__native_fs_open",             (r, c) -> FilesystemNatives.open(r));
-        HANDLERS.put("__native_fs_read_chunk",       (r, c) -> FilesystemNatives.readChunk(r));
+        reg("__native_fs_open",             (r, c) -> FilesystemNatives.open(r));
+        reg("__native_fs_read_chunk",       (r, c) -> FilesystemNatives.readChunk(r));
         // One native for both backends: the handle's class says which filesystem opened it.
-        HANDLERS.put("__native_fs_stream_read",      (r, c) ->
+        reg("__native_fs_stream_read",      (r, c) ->
             r.getField("handle") instanceof MemoryFilesystemNatives.MemFileHandle
                 ? MemoryFilesystemNatives.streamRead(r)
                 : FilesystemNatives.streamRead(r));
-        HANDLERS.put("__native_fs_write_chunk",      (r, c) -> FilesystemNatives.writeChunk(r));
-        HANDLERS.put("__native_fs_close",            (r, c) -> FilesystemNatives.close(r));
-        HANDLERS.put("__native_fs_fsync",            (r, c) -> FilesystemNatives.fsync(r));
-        HANDLERS.put("__native_fs_fsync_dir",        (r, c) -> FilesystemNatives.fsyncDir(r));
-        HANDLERS.put("__native_fs_lock",             (r, c) -> FilesystemNatives.lock(r));
-        HANDLERS.put("__native_fs_unlock",           (r, c) -> FilesystemNatives.unlock(r));
-        HANDLERS.put("__native_fs_create_symlink", (r, c) -> FilesystemNatives.createSymlink(r));
-        HANDLERS.put("__native_fs_create_hardlink", (r, c) -> FilesystemNatives.createHardlink(r));
-        HANDLERS.put("__native_fs_read_symlink", (r, c) -> FilesystemNatives.readSymlink(r));
-        HANDLERS.put("__native_fs_is_symlink", (r, c) -> FilesystemNatives.isSymlink(r));
-        HANDLERS.put("__native_fs_get_mode", (r, c) -> FilesystemNatives.getMode(r));
-        HANDLERS.put("__native_fs_set_mode", (r, c) -> FilesystemNatives.setMode(r));
-        HANDLERS.put("__native_fs_get_owner", (r, c) -> FilesystemNatives.getOwner(r));
-        HANDLERS.put("__native_fs_set_owner", (r, c) -> FilesystemNatives.setOwner(r));
-        HANDLERS.put("__native_fs_set_modified", (r, c) -> FilesystemNatives.setModified(r));
-        HANDLERS.put("__native_fs_real_path", (r, c) -> FilesystemNatives.realPath(r));
-        HANDLERS.put("__native_fs_watch", (r, c) -> FilesystemNatives.watch(r));
-        HANDLERS.put("__native_fs_poll", (r, c) -> FilesystemNatives.poll(r));
-        HANDLERS.put("__native_fs_unwatch", (r, c) -> FilesystemNatives.unwatch(r));
-        HANDLERS.put("__native_fs_read_at", (r, c) -> FilesystemNatives.readAt(r));
-        HANDLERS.put("__native_fs_write_at", (r, c) -> FilesystemNatives.writeAt(r));
-        HANDLERS.put("__native_fs_seek", (r, c) -> FilesystemNatives.seek(r));
-        HANDLERS.put("__native_fs_truncate", (r, c) -> FilesystemNatives.truncate(r));
+        reg("__native_fs_write_chunk",      (r, c) -> FilesystemNatives.writeChunk(r));
+        reg("__native_fs_close",            (r, c) -> FilesystemNatives.close(r));
+        reg("__native_fs_fsync",            (r, c) -> FilesystemNatives.fsync(r));
+        reg("__native_fs_fsync_dir",        (r, c) -> FilesystemNatives.fsyncDir(r));
+        reg("__native_fs_lock",             (r, c) -> FilesystemNatives.lock(r));
+        reg("__native_fs_unlock",           (r, c) -> FilesystemNatives.unlock(r));
+        reg("__native_fs_create_symlink", (r, c) -> FilesystemNatives.createSymlink(r));
+        reg("__native_fs_create_hardlink", (r, c) -> FilesystemNatives.createHardlink(r));
+        reg("__native_fs_read_symlink", (r, c) -> FilesystemNatives.readSymlink(r));
+        reg("__native_fs_is_symlink", (r, c) -> FilesystemNatives.isSymlink(r));
+        reg("__native_fs_get_mode", (r, c) -> FilesystemNatives.getMode(r));
+        reg("__native_fs_set_mode", (r, c) -> FilesystemNatives.setMode(r));
+        reg("__native_fs_get_owner", (r, c) -> FilesystemNatives.getOwner(r));
+        reg("__native_fs_set_owner", (r, c) -> FilesystemNatives.setOwner(r));
+        reg("__native_fs_set_modified", (r, c) -> FilesystemNatives.setModified(r));
+        reg("__native_fs_real_path", (r, c) -> FilesystemNatives.realPath(r));
+        reg("__native_fs_watch", (r, c) -> FilesystemNatives.watch(r));
+        reg("__native_fs_poll", (r, c) -> FilesystemNatives.poll(r));
+        reg("__native_fs_unwatch", (r, c) -> FilesystemNatives.unwatch(r));
+        reg("__native_fs_read_at", (r, c) -> FilesystemNatives.readAt(r));
+        reg("__native_fs_write_at", (r, c) -> FilesystemNatives.writeAt(r));
+        reg("__native_fs_seek", (r, c) -> FilesystemNatives.seek(r));
+        reg("__native_fs_truncate", (r, c) -> FilesystemNatives.truncate(r));
     }
 
     // ==================== Memory Filesystem (MemoryFileSystem, #82) ====================
 
     private static void registerMemoryFilesystemHandlers() {
         // The disk itself: `MemoryDisk`'s initialize_scope / finalize_scope
-        HANDLERS.put("__native_memfs_disk_open",        (r, c) -> MemoryFilesystemNatives.diskOpen(r));
-        HANDLERS.put("__native_memfs_disk_close",       (r, c) -> MemoryFilesystemNatives.diskClose(r));
+        reg("__native_memfs_disk_open",        (r, c) -> MemoryFilesystemNatives.diskOpen(r));
+        reg("__native_memfs_disk_close",       (r, c) -> MemoryFilesystemNatives.diskClose(r));
         // Whole-file
-        HANDLERS.put("__native_memfs_read_bytes",       (r, c) -> MemoryFilesystemNatives.readBytes(r));
-        HANDLERS.put("__native_memfs_write_bytes",      (r, c) -> MemoryFilesystemNatives.writeBytes(r));
+        reg("__native_memfs_read_bytes",       (r, c) -> MemoryFilesystemNatives.readBytes(r));
+        reg("__native_memfs_write_bytes",      (r, c) -> MemoryFilesystemNatives.writeBytes(r));
         // Metadata
-        HANDLERS.put("__native_memfs_stat",             (r, c) -> MemoryFilesystemNatives.stat(r));
-        HANDLERS.put("__native_memfs_list_with_stat",   (r, c) -> MemoryFilesystemNatives.listWithStat(r));
+        reg("__native_memfs_stat",             (r, c) -> MemoryFilesystemNatives.stat(r));
+        reg("__native_memfs_list_with_stat",   (r, c) -> MemoryFilesystemNatives.listWithStat(r));
         // Structural
-        HANDLERS.put("__native_memfs_delete",           (r, c) -> MemoryFilesystemNatives.delete(r));
-        HANDLERS.put("__native_memfs_create_directory", (r, c) -> MemoryFilesystemNatives.createDirectory(r));
-        HANDLERS.put("__native_memfs_copy_file",        (r, c) -> MemoryFilesystemNatives.copyFile(r));
-        HANDLERS.put("__native_memfs_move_file",        (r, c) -> MemoryFilesystemNatives.moveFile(r));
+        reg("__native_memfs_delete",           (r, c) -> MemoryFilesystemNatives.delete(r));
+        reg("__native_memfs_create_directory", (r, c) -> MemoryFilesystemNatives.createDirectory(r));
+        reg("__native_memfs_copy_file",        (r, c) -> MemoryFilesystemNatives.copyFile(r));
+        reg("__native_memfs_move_file",        (r, c) -> MemoryFilesystemNatives.moveFile(r));
         // Streaming
-        HANDLERS.put("__native_memfs_open",             (r, c) -> MemoryFilesystemNatives.open(r));
-        HANDLERS.put("__native_memfs_read_chunk",       (r, c) -> MemoryFilesystemNatives.readChunk(r));
-        HANDLERS.put("__native_memfs_write_chunk",      (r, c) -> MemoryFilesystemNatives.writeChunk(r));
-        HANDLERS.put("__native_memfs_close",            (r, c) -> MemoryFilesystemNatives.close(r));
-        HANDLERS.put("__native_memfs_fsync",            (r, c) -> MemoryFilesystemNatives.fsync(r));
-        HANDLERS.put("__native_memfs_fsync_dir",        (r, c) -> MemoryFilesystemNatives.fsyncDir(r));
-        HANDLERS.put("__native_memfs_lock",             (r, c) -> MemoryFilesystemNatives.lock(r));
-        HANDLERS.put("__native_memfs_unlock",           (r, c) -> MemoryFilesystemNatives.unlock(r));
-        HANDLERS.put("__native_memfs_create_symlink", (r, c) -> MemoryFilesystemNatives.createSymlink(r));
-        HANDLERS.put("__native_memfs_create_hardlink", (r, c) -> MemoryFilesystemNatives.createHardlink(r));
-        HANDLERS.put("__native_memfs_read_symlink", (r, c) -> MemoryFilesystemNatives.readSymlink(r));
-        HANDLERS.put("__native_memfs_is_symlink", (r, c) -> MemoryFilesystemNatives.isSymlink(r));
-        HANDLERS.put("__native_memfs_get_mode", (r, c) -> MemoryFilesystemNatives.getMode(r));
-        HANDLERS.put("__native_memfs_set_mode", (r, c) -> MemoryFilesystemNatives.setMode(r));
-        HANDLERS.put("__native_memfs_get_owner", (r, c) -> MemoryFilesystemNatives.getOwner(r));
-        HANDLERS.put("__native_memfs_set_owner", (r, c) -> MemoryFilesystemNatives.setOwner(r));
-        HANDLERS.put("__native_memfs_set_modified", (r, c) -> MemoryFilesystemNatives.setModified(r));
-        HANDLERS.put("__native_memfs_real_path", (r, c) -> MemoryFilesystemNatives.realPath(r));
-        HANDLERS.put("__native_memfs_watch", (r, c) -> MemoryFilesystemNatives.watch(r));
-        HANDLERS.put("__native_memfs_poll", (r, c) -> MemoryFilesystemNatives.poll(r));
-        HANDLERS.put("__native_memfs_unwatch", (r, c) -> MemoryFilesystemNatives.unwatch(r));
-        HANDLERS.put("__native_memfs_read_at", (r, c) -> MemoryFilesystemNatives.readAt(r));
-        HANDLERS.put("__native_memfs_write_at", (r, c) -> MemoryFilesystemNatives.writeAt(r));
-        HANDLERS.put("__native_memfs_seek", (r, c) -> MemoryFilesystemNatives.seek(r));
-        HANDLERS.put("__native_memfs_truncate", (r, c) -> MemoryFilesystemNatives.truncate(r));
+        reg("__native_memfs_open",             (r, c) -> MemoryFilesystemNatives.open(r));
+        reg("__native_memfs_read_chunk",       (r, c) -> MemoryFilesystemNatives.readChunk(r));
+        reg("__native_memfs_write_chunk",      (r, c) -> MemoryFilesystemNatives.writeChunk(r));
+        reg("__native_memfs_close",            (r, c) -> MemoryFilesystemNatives.close(r));
+        reg("__native_memfs_fsync",            (r, c) -> MemoryFilesystemNatives.fsync(r));
+        reg("__native_memfs_fsync_dir",        (r, c) -> MemoryFilesystemNatives.fsyncDir(r));
+        reg("__native_memfs_lock",             (r, c) -> MemoryFilesystemNatives.lock(r));
+        reg("__native_memfs_unlock",           (r, c) -> MemoryFilesystemNatives.unlock(r));
+        reg("__native_memfs_create_symlink", (r, c) -> MemoryFilesystemNatives.createSymlink(r));
+        reg("__native_memfs_create_hardlink", (r, c) -> MemoryFilesystemNatives.createHardlink(r));
+        reg("__native_memfs_read_symlink", (r, c) -> MemoryFilesystemNatives.readSymlink(r));
+        reg("__native_memfs_is_symlink", (r, c) -> MemoryFilesystemNatives.isSymlink(r));
+        reg("__native_memfs_get_mode", (r, c) -> MemoryFilesystemNatives.getMode(r));
+        reg("__native_memfs_set_mode", (r, c) -> MemoryFilesystemNatives.setMode(r));
+        reg("__native_memfs_get_owner", (r, c) -> MemoryFilesystemNatives.getOwner(r));
+        reg("__native_memfs_set_owner", (r, c) -> MemoryFilesystemNatives.setOwner(r));
+        reg("__native_memfs_set_modified", (r, c) -> MemoryFilesystemNatives.setModified(r));
+        reg("__native_memfs_real_path", (r, c) -> MemoryFilesystemNatives.realPath(r));
+        reg("__native_memfs_watch", (r, c) -> MemoryFilesystemNatives.watch(r));
+        reg("__native_memfs_poll", (r, c) -> MemoryFilesystemNatives.poll(r));
+        reg("__native_memfs_unwatch", (r, c) -> MemoryFilesystemNatives.unwatch(r));
+        reg("__native_memfs_read_at", (r, c) -> MemoryFilesystemNatives.readAt(r));
+        reg("__native_memfs_write_at", (r, c) -> MemoryFilesystemNatives.writeAt(r));
+        reg("__native_memfs_seek", (r, c) -> MemoryFilesystemNatives.seek(r));
+        reg("__native_memfs_truncate", (r, c) -> MemoryFilesystemNatives.truncate(r));
         // No `__native_memfs_clear`: a disk lives for one `perform MemoryDisk`
         // block, so each block starts empty and its finalize wipes it.
     }
@@ -3105,7 +3182,7 @@ public final class NativeDispatch extends MezzeNode {
         //     silently recompute the thunk instead, which is why every silent
         //     non-fold still produced the right answer and passed its test. Four
         //     separate bugs hid behind that one line.
-        HANDLERS.put("__native_comptime_eval", (r, c) -> {
+        reg("__native_comptime_eval", (r, c) -> {
             if (!com.mezze.language.comptime.Comptime.isEvaluating()) {
                 throw new com.mezze.interpreter.values.MezzeGuestException(
                     "a comptime block reached run time: it should have been replaced by "
@@ -3120,42 +3197,42 @@ public final class NativeDispatch extends MezzeNode {
             return c.call(thunk.getCallTarget(), args);
         });
 
-        HANDLERS.put("__native_comptime_compile_error", (r, c) -> {
+        reg("__native_comptime_compile_error", (r, c) -> {
             Object msg = r.getField(r.getFieldIndex("msg"));
             throw new com.mezze.interpreter.values.MezzeGuestException(
                 msg instanceof String s2 ? s2 : String.valueOf(msg));
         });
-        HANDLERS.put("__native_env_get", (r, c) -> EnvironmentNatives.envGet(r));
-        HANDLERS.put("__native_env_set", (r, c) -> EnvironmentNatives.envSet(r));
-        HANDLERS.put("__native_env_get_all", (r, c) -> EnvironmentNatives.envGetAll(r));
-        HANDLERS.put("__native_mock_env_get", (r, c) -> EnvironmentNatives.envGetMock(r));
-        HANDLERS.put("__native_env_current_dir", (r, c) -> EnvironmentNatives.currentDir(r));
-        HANDLERS.put("__native_env_change_dir", (r, c) -> EnvironmentNatives.changeDir(r));
-        HANDLERS.put("__native_env_os_name", (r, c) -> EnvironmentNatives.osName(r));
-        HANDLERS.put("__native_env_os_version", (r, c) -> EnvironmentNatives.osVersion(r));
-        HANDLERS.put("__native_env_arch", (r, c) -> EnvironmentNatives.arch(r));
-        HANDLERS.put("__native_env_process_id", (r, c) -> EnvironmentNatives.processId(r));
-        HANDLERS.put("__native_env_process_args", (r, c) -> EnvironmentNatives.processArgs(r));
-        HANDLERS.put("__native_env_exit", (r, c) -> EnvironmentNatives.exit(r));
+        reg("__native_env_get", (r, c) -> EnvironmentNatives.envGet(r));
+        reg("__native_env_set", (r, c) -> EnvironmentNatives.envSet(r));
+        reg("__native_env_get_all", (r, c) -> EnvironmentNatives.envGetAll(r));
+        reg("__native_mock_env_get", (r, c) -> EnvironmentNatives.envGetMock(r));
+        reg("__native_env_current_dir", (r, c) -> EnvironmentNatives.currentDir(r));
+        reg("__native_env_change_dir", (r, c) -> EnvironmentNatives.changeDir(r));
+        reg("__native_env_os_name", (r, c) -> EnvironmentNatives.osName(r));
+        reg("__native_env_os_version", (r, c) -> EnvironmentNatives.osVersion(r));
+        reg("__native_env_arch", (r, c) -> EnvironmentNatives.arch(r));
+        reg("__native_env_process_id", (r, c) -> EnvironmentNatives.processId(r));
+        reg("__native_env_process_args", (r, c) -> EnvironmentNatives.processArgs(r));
+        reg("__native_env_exit", (r, c) -> EnvironmentNatives.exit(r));
     }
 
     // ==================== Stdin ====================
 
     private static void registerStdinHandlers() {
-        HANDLERS.put("__native_signal_await_interrupt", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.SignalNatives.awaitInterrupt(r));
-        HANDLERS.put("__native_stdin_read_line", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readLine(r));
-        HANDLERS.put("__native_stdin_read_char", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readChar(r));
-        HANDLERS.put("__native_stdin_read_bytes", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readBytes(r));
-        HANDLERS.put("__native_stdin_is_tty", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.isTty(r));
-        HANDLERS.put("__native_stdin_read_password", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readPassword(r));
-        HANDLERS.put("__native_stdin_term_size", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.termSize(r));
-        HANDLERS.put("__native_stdin_set_raw_mode", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.setRawMode(r));
-        HANDLERS.put("__native_stdin_unset_raw_mode", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.unsetRawMode(r));
+        reg("__native_signal_await_interrupt", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.SignalNatives.awaitInterrupt(r));
+        reg("__native_stdin_read_line", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readLine(r));
+        reg("__native_stdin_read_char", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readChar(r));
+        reg("__native_stdin_read_bytes", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readBytes(r));
+        reg("__native_stdin_is_tty", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.isTty(r));
+        reg("__native_stdin_read_password", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.readPassword(r));
+        reg("__native_stdin_term_size", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.termSize(r));
+        reg("__native_stdin_set_raw_mode", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.setRawMode(r));
+        reg("__native_stdin_unset_raw_mode", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.StdinNatives.unsetRawMode(r));
 
-        HANDLERS.put("__native_mock_stdin_read_line", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readLine(r));
-        HANDLERS.put("__native_mock_stdin_read_char", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readChar(r));
-        HANDLERS.put("__native_mock_stdin_read_bytes", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readBytes(r));
-        HANDLERS.put("__native_mock_stdin_read_password", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readPassword(r));
+        reg("__native_mock_stdin_read_line", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readLine(r));
+        reg("__native_mock_stdin_read_char", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readChar(r));
+        reg("__native_mock_stdin_read_bytes", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readBytes(r));
+        reg("__native_mock_stdin_read_password", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.MockStdinNatives.readPassword(r));
     }
 
     // ==================== Async (Loom, OS Thread, Coop) ====================
@@ -3163,66 +3240,66 @@ public final class NativeDispatch extends MezzeNode {
     private static void registerAsyncHandlers() {
         // === Loom (Virtual Threads) - scales to millions ===
         // Operations that need TruffleContext for cross-thread execution
-        HANDLERS.put("__native_async_spawn", (r, c) -> AsyncNatives.spawn(r, c, null));
-        HANDLERS.put("__native_async_spawn_tracked", (r, c) -> AsyncNatives.spawnTracked(r, c, null));
-        HANDLERS.put("__native_async_scoped", (r, c) -> AsyncNatives.scoped(r, c, null));
-        HANDLERS.put("__native_async_scope_spawn", (r, c) -> AsyncNatives.scopeSpawn(r, c, null));
+        reg("__native_async_spawn", (r, c) -> AsyncNatives.spawn(r, c, null));
+        reg("__native_async_spawn_tracked", (r, c) -> AsyncNatives.spawnTracked(r, c, null));
+        reg("__native_async_scoped", (r, c) -> AsyncNatives.scoped(r, c, null));
+        reg("__native_async_scope_spawn", (r, c) -> AsyncNatives.scopeSpawn(r, c, null));
 
         // Loom scope lifecycle (scoped effects)
-        HANDLERS.put("__native_async_init_scope", (r, c) -> AsyncNatives.initScope(r));
+        reg("__native_async_init_scope", (r, c) -> AsyncNatives.initScope(r));
         // CoopAsyncWith: hand the stall report to the machine for the boundary this perform is
         // about to open (initialize_scope runs on the opening thread, right before runBoundary).
-        HANDLERS.put("__native_coop_on_stall", (r, c) -> {
+        reg("__native_coop_on_stall", (r, c) -> {
             com.mezze.interpreter.nodes.continuation.TaskMachine.registerPendingStall(getField(r, "on_stall"));
             return MezzeRecord.empty();
         });
-        HANDLERS.put("__native_async_finalize_scope", (r, c) -> AsyncNatives.finalizeScopeNative(r));
+        reg("__native_async_finalize_scope", (r, c) -> AsyncNatives.finalizeScopeNative(r));
 
         // Simple operations that don't spawn threads use regular HANDLERS
-        HANDLERS.put("__native_promise_await", (r, c) -> AsyncNatives.awaitOp(r));
-        HANDLERS.put("__native_async_sleep", (r, c) -> AsyncNatives.sleep(r));
+        reg("__native_promise_await", (r, c) -> AsyncNatives.awaitOp(r));
+        reg("__native_async_sleep", (r, c) -> AsyncNatives.sleep(r));
         // The task machine (continuations-and-swappable-async): cooperative tasks the
         // runtime owns, driven at a cont-capable perform boundary.
-        HANDLERS.put("__native_task_spawn", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.spawn(r));
-        HANDLERS.put("__native_promise_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.promiseId(r));
-        HANDLERS.put("__native_ready_predicate", (r, c) -> com.mezze.interpreter.nodes.continuation.ContBinding.readyPredicate());
-        HANDLERS.put("__native_runq_first", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqFirst(r));
-        HANDLERS.put("__native_runq_last", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLast(r));
-        HANDLERS.put("__native_runq_len", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLen(r));
-        HANDLERS.put("__native_runq_at", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqAt(r));
-        HANDLERS.put("__native_task_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.taskId(r));
-        HANDLERS.put("__native_async_park_until", (r, c) -> AsyncNatives.parkUntil(r, c));
-        HANDLERS.put("__native_async_park_until_deadline", (r, c) -> AsyncNatives.parkUntilDeadline(r, c));
-        HANDLERS.put("__native_async_scope_cancel_all", (r, c) -> AsyncNatives.scopeCancelAll(r));
-        HANDLERS.put("__native_async_scope_is_cancelled", (r, c) -> AsyncNatives.scopeIsCancelled(r));
-        HANDLERS.put("__native_async_scope_get_token", (r, c) -> AsyncNatives.scopeGetToken(r));
+        reg("__native_task_spawn", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.spawn(r));
+        reg("__native_promise_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.promiseId(r));
+        reg("__native_ready_predicate", (r, c) -> com.mezze.interpreter.nodes.continuation.ContBinding.readyPredicate());
+        reg("__native_runq_first", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqFirst(r));
+        reg("__native_runq_last", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLast(r));
+        reg("__native_runq_len", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLen(r));
+        reg("__native_runq_at", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqAt(r));
+        reg("__native_task_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.taskId(r));
+        reg("__native_async_park_until", (r, c) -> AsyncNatives.parkUntil(r, c));
+        reg("__native_async_park_until_deadline", (r, c) -> AsyncNatives.parkUntilDeadline(r, c));
+        reg("__native_async_scope_cancel_all", (r, c) -> AsyncNatives.scopeCancelAll(r));
+        reg("__native_async_scope_is_cancelled", (r, c) -> AsyncNatives.scopeIsCancelled(r));
+        reg("__native_async_scope_get_token", (r, c) -> AsyncNatives.scopeGetToken(r));
 
         // === Promise-value operations (#117/#118/#123) ===
         // Promise is the user-facing newtype; these natives operate on the
         // underlying MezzePromise regardless of which Async impl spawned it.
-        HANDLERS.put("__native_promise_inspect",      (r, c) -> AsyncNatives.promiseInspect(r));
-        HANDLERS.put("__native_promise_cancel",       (r, c) -> AsyncNatives.promiseCancel(r));
-        HANDLERS.put("__native_promise_succeed",      (r, c) -> AsyncNatives.promiseSucceed(r));
-        HANDLERS.put("__native_promise_fail",         (r, c) -> AsyncNatives.promiseFail(r));
-        HANDLERS.put("__native_promise_await_result", (r, c) -> AsyncNatives.promiseAwaitResult(r));
+        reg("__native_promise_inspect",      (r, c) -> AsyncNatives.promiseInspect(r));
+        reg("__native_promise_cancel",       (r, c) -> AsyncNatives.promiseCancel(r));
+        reg("__native_promise_succeed",      (r, c) -> AsyncNatives.promiseSucceed(r));
+        reg("__native_promise_fail",         (r, c) -> AsyncNatives.promiseFail(r));
+        reg("__native_promise_await_result", (r, c) -> AsyncNatives.promiseAwaitResult(r));
 
         // === User-space Promise constructor (#77) ===
         // promise_from takes a setup callback that receives {complete, fail}
         // capabilities; whichever it invokes transitions the promise to that
         // state. Setup raising auto-fails the promise. Backing for
         // std::effects::async::promise_from + promise_of / promise_failed sugar.
-        HANDLERS.put("__native_promise_from", (r, c) -> PromiseNatives.promiseFrom(r, c, null));
+        reg("__native_promise_from", (r, c) -> PromiseNatives.promiseFrom(r, c, null));
 
         // === OS Threads - true parallelism, limited scale ===
         // Only ops that genuinely create platform threads keep their own
         // natives. Stateless ops (await/race/all/etc.) and parallel
         // collection ops are now pure-Mezze in stdlib/std/effects/async.mz,
         // dispatching to __native_async_* / __native_promise_* against MezzePromise values.
-        HANDLERS.put("__native_async_spawn_tracked_os", (r, c) -> AsyncNatives.osSpawnTracked(r, c, null));
+        reg("__native_async_spawn_tracked_os", (r, c) -> AsyncNatives.osSpawnTracked(r, c, null));
 
         // OS thread scope lifecycle (scoped effects)
-        HANDLERS.put("__native_async_init_scope_os", (r, c) -> AsyncNatives.osInitScope(r));
-        HANDLERS.put("__native_async_finalize_scope_os", (r, c) -> AsyncNatives.osFinalizeScope(r));
+        reg("__native_async_init_scope_os", (r, c) -> AsyncNatives.osInitScope(r));
+        reg("__native_async_finalize_scope_os", (r, c) -> AsyncNatives.osFinalizeScope(r));
 
     }
 
@@ -3230,169 +3307,169 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerConcurrencyHandlers() {
         // === TVar (STM) ===
-        HANDLERS.put("__native_tvar_new", (r, c) -> ConcurrencyNatives.tvarNew(r));
-        HANDLERS.put("__native_tvar_deref", (r, c) -> ConcurrencyNatives.tvarDeref(r));
-        HANDLERS.put("__native_stm_read", (r, c) -> ConcurrencyNatives.stmRead(r));
-        HANDLERS.put("__native_stm_write", (r, c) -> ConcurrencyNatives.stmWrite(r));
-        HANDLERS.put("__native_stm_ensure", (r, c) -> ConcurrencyNatives.stmEnsure(r));
-        HANDLERS.put("__native_stm_read_cfg", (r, c) -> ConcurrencyNatives.stmRead(r));
-        HANDLERS.put("__native_stm_write_cfg", (r, c) -> ConcurrencyNatives.stmWrite(r));
-        HANDLERS.put("__native_stm_ensure_cfg", (r, c) -> ConcurrencyNatives.stmEnsure(r));
-        HANDLERS.put("__native_stm_seq_read", (r, c) -> ConcurrencyNatives.stmSeqRead(r));
-        HANDLERS.put("__native_stm_seq_write", (r, c) -> ConcurrencyNatives.stmSeqWrite(r));
-        HANDLERS.put("__native_stm_seq_ensure", (r, c) -> ConcurrencyNatives.stmSeqEnsure(r));
+        reg("__native_tvar_new", (r, c) -> ConcurrencyNatives.tvarNew(r));
+        reg("__native_tvar_deref", (r, c) -> ConcurrencyNatives.tvarDeref(r));
+        reg("__native_stm_read", (r, c) -> ConcurrencyNatives.stmRead(r));
+        reg("__native_stm_write", (r, c) -> ConcurrencyNatives.stmWrite(r));
+        reg("__native_stm_ensure", (r, c) -> ConcurrencyNatives.stmEnsure(r));
+        reg("__native_stm_read_cfg", (r, c) -> ConcurrencyNatives.stmRead(r));
+        reg("__native_stm_write_cfg", (r, c) -> ConcurrencyNatives.stmWrite(r));
+        reg("__native_stm_ensure_cfg", (r, c) -> ConcurrencyNatives.stmEnsure(r));
+        reg("__native_stm_seq_read", (r, c) -> ConcurrencyNatives.stmSeqRead(r));
+        reg("__native_stm_seq_write", (r, c) -> ConcurrencyNatives.stmSeqWrite(r));
+        reg("__native_stm_seq_ensure", (r, c) -> ConcurrencyNatives.stmSeqEnsure(r));
 
         // === Atom ===
-        HANDLERS.put("__native_atom_new", (r, c) -> ConcurrencyNatives.atomNew(r));
-        HANDLERS.put("__native_atom_new_validated", (r, c) -> ConcurrencyNatives.atomNewValidated(r, c));
-        HANDLERS.put("__native_atom_deref", (r, c) -> ConcurrencyNatives.atomDeref(r));
-        HANDLERS.put("__native_atom_reset", (r, c) -> ConcurrencyNatives.atomReset(r, c));
-        HANDLERS.put("__native_atom_swap", (r, c) -> ConcurrencyNatives.atomSwapFunc(r, c));
-        HANDLERS.put("__native_atom_compare_and_set", (r, c) -> ConcurrencyNatives.atomCompareAndSet(r));
+        reg("__native_atom_new", (r, c) -> ConcurrencyNatives.atomNew(r));
+        reg("__native_atom_new_validated", (r, c) -> ConcurrencyNatives.atomNewValidated(r, c));
+        reg("__native_atom_deref", (r, c) -> ConcurrencyNatives.atomDeref(r));
+        reg("__native_atom_reset", (r, c) -> ConcurrencyNatives.atomReset(r, c));
+        reg("__native_atom_swap", (r, c) -> ConcurrencyNatives.atomSwapFunc(r, c));
+        reg("__native_atom_compare_and_set", (r, c) -> ConcurrencyNatives.atomCompareAndSet(r));
 
         // === Mutex ===
-        HANDLERS.put("__native_mutex_new", (r, c) -> ConcurrencyNatives.mutexNew(r));
-        HANDLERS.put("__native_wait_on", (r, c) -> com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.waitOn(r));
-        HANDLERS.put("__native_stm_queue", (r, c) -> com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.stmQueue(r));
-        HANDLERS.put("__native_mutex_lock", (r, c) -> ConcurrencyNatives.mutexLock(r));
-        HANDLERS.put("__native_mutex_unlock", (r, c) -> ConcurrencyNatives.mutexUnlock(r));
-        HANDLERS.put("__native_mutex_try_lock", (r, c) -> ConcurrencyNatives.mutexTryLock(r));
+        reg("__native_mutex_new", (r, c) -> ConcurrencyNatives.mutexNew(r));
+        reg("__native_wait_on", (r, c) -> com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.waitOn(r));
+        reg("__native_stm_queue", (r, c) -> com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.stmQueue(r));
+        reg("__native_mutex_lock", (r, c) -> ConcurrencyNatives.mutexLock(r));
+        reg("__native_mutex_unlock", (r, c) -> ConcurrencyNatives.mutexUnlock(r));
+        reg("__native_mutex_try_lock", (r, c) -> ConcurrencyNatives.mutexTryLock(r));
 
         // === Semaphore ===
-        HANDLERS.put("__native_semaphore_new", (r, c) -> ConcurrencyNatives.semaphoreNew(r));
-        HANDLERS.put("__native_semaphore_acquire", (r, c) -> ConcurrencyNatives.semaphoreAcquire(r));
-        HANDLERS.put("__native_semaphore_release", (r, c) -> ConcurrencyNatives.semaphoreRelease(r));
-        HANDLERS.put("__native_semaphore_try_acquire", (r, c) -> ConcurrencyNatives.semaphoreTryAcquire(r));
-        HANDLERS.put("__native_semaphore_available", (r, c) -> ConcurrencyNatives.semaphoreAvailable(r));
+        reg("__native_semaphore_new", (r, c) -> ConcurrencyNatives.semaphoreNew(r));
+        reg("__native_semaphore_acquire", (r, c) -> ConcurrencyNatives.semaphoreAcquire(r));
+        reg("__native_semaphore_release", (r, c) -> ConcurrencyNatives.semaphoreRelease(r));
+        reg("__native_semaphore_try_acquire", (r, c) -> ConcurrencyNatives.semaphoreTryAcquire(r));
+        reg("__native_semaphore_available", (r, c) -> ConcurrencyNatives.semaphoreAvailable(r));
 
         // === Latch ===
-        HANDLERS.put("__native_latch_new", (r, c) -> ConcurrencyNatives.latchNew(r));
-        HANDLERS.put("__native_latch_count_down", (r, c) -> ConcurrencyNatives.latchCountDown(r));
-        HANDLERS.put("__native_latch_await", (r, c) -> ConcurrencyNatives.latchAwait(r));
-        HANDLERS.put("__native_latch_get_count", (r, c) -> ConcurrencyNatives.latchGetCount(r));
+        reg("__native_latch_new", (r, c) -> ConcurrencyNatives.latchNew(r));
+        reg("__native_latch_count_down", (r, c) -> ConcurrencyNatives.latchCountDown(r));
+        reg("__native_latch_await", (r, c) -> ConcurrencyNatives.latchAwait(r));
+        reg("__native_latch_get_count", (r, c) -> ConcurrencyNatives.latchGetCount(r));
 
         // === WaitGroup ===
-        HANDLERS.put("__native_waitgroup_new", (r, c) -> ConcurrencyNatives.waitgroupNew(r));
-        HANDLERS.put("__native_waitgroup_add", (r, c) -> ConcurrencyNatives.waitgroupAdd(r));
-        HANDLERS.put("__native_waitgroup_done", (r, c) -> ConcurrencyNatives.waitgroupDone(r));
-        HANDLERS.put("__native_waitgroup_wait", (r, c) -> ConcurrencyNatives.waitgroupWait(r));
-        HANDLERS.put("__native_waitgroup_count", (r, c) -> ConcurrencyNatives.waitgroupCount(r));
+        reg("__native_waitgroup_new", (r, c) -> ConcurrencyNatives.waitgroupNew(r));
+        reg("__native_waitgroup_add", (r, c) -> ConcurrencyNatives.waitgroupAdd(r));
+        reg("__native_waitgroup_done", (r, c) -> ConcurrencyNatives.waitgroupDone(r));
+        reg("__native_waitgroup_wait", (r, c) -> ConcurrencyNatives.waitgroupWait(r));
+        reg("__native_waitgroup_count", (r, c) -> ConcurrencyNatives.waitgroupCount(r));
 
         // === Channel ===
         // Park-aware send/recv live in stdlib (channel.mz) on top of try_send/try_recv +
         // Async.park. The blocking native send/recv are gone along with the Channel
         // effect (#115).
-        HANDLERS.put("__native_channel_make", (r, c) -> ConcurrencyNatives.channelMake(r));
-        HANDLERS.put("__native_channel_close", (r, c) -> ConcurrencyNatives.channelClose(r));
-        HANDLERS.put("__native_channel_is_closed", (r, c) -> ConcurrencyNatives.channelIsClosed(r));
-        HANDLERS.put("__native_channel_try_send", (r, c) -> ConcurrencyNatives.channelTrySend(r));
-        HANDLERS.put("__native_channel_try_recv", (r, c) -> ConcurrencyNatives.channelTryRecv(r));
-        HANDLERS.put("__native_channel_recv_any", (r, c) -> ConcurrencyNatives.channelRecvAny(r));
-        HANDLERS.put("__native_channel_recv_any_timeout", (r, c) -> ConcurrencyNatives.channelRecvAnyTimeout(r));
+        reg("__native_channel_make", (r, c) -> ConcurrencyNatives.channelMake(r));
+        reg("__native_channel_close", (r, c) -> ConcurrencyNatives.channelClose(r));
+        reg("__native_channel_is_closed", (r, c) -> ConcurrencyNatives.channelIsClosed(r));
+        reg("__native_channel_try_send", (r, c) -> ConcurrencyNatives.channelTrySend(r));
+        reg("__native_channel_try_recv", (r, c) -> ConcurrencyNatives.channelTryRecv(r));
+        reg("__native_channel_recv_any", (r, c) -> ConcurrencyNatives.channelRecvAny(r));
+        reg("__native_channel_recv_any_timeout", (r, c) -> ConcurrencyNatives.channelRecvAnyTimeout(r));
 
         // === CancellationToken ===
-        HANDLERS.put("__native_cancellation_token_new", (r, c) -> ConcurrencyNatives.cancellationTokenNew(r));
-        HANDLERS.put("__native_cancellation_token_cancel", (r, c) -> ConcurrencyNatives.cancellationTokenCancel(r));
-        HANDLERS.put("__native_cancellation_token_is_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenIsCancelled(r));
+        reg("__native_cancellation_token_new", (r, c) -> ConcurrencyNatives.cancellationTokenNew(r));
+        reg("__native_cancellation_token_cancel", (r, c) -> ConcurrencyNatives.cancellationTokenCancel(r));
+        reg("__native_cancellation_token_is_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenIsCancelled(r));
 
         // === Agent ===
-        HANDLERS.put("__native_agent_new", (r, c) -> ConcurrencyNatives.agentNew(r));
-        HANDLERS.put("__native_agent_deref", (r, c) -> ConcurrencyNatives.agentDeref(r));
-        HANDLERS.put("__native_agent_send", (r, c) -> ConcurrencyNatives.agentSend(r, null));
-        HANDLERS.put("__native_agent_await", (r, c) -> ConcurrencyNatives.agentAwait(r));
-        HANDLERS.put("__native_agent_error", (r, c) -> ConcurrencyNatives.agentError(r));
+        reg("__native_agent_new", (r, c) -> ConcurrencyNatives.agentNew(r));
+        reg("__native_agent_deref", (r, c) -> ConcurrencyNatives.agentDeref(r));
+        reg("__native_agent_send", (r, c) -> ConcurrencyNatives.agentSend(r, null));
+        reg("__native_agent_await", (r, c) -> ConcurrencyNatives.agentAwait(r));
+        reg("__native_agent_error", (r, c) -> ConcurrencyNatives.agentError(r));
 
         // === Additional STM functions ===
-        HANDLERS.put("__native_stm_atomic", (r, c) -> ConcurrencyNatives.stmAtomic(r, c));
-        HANDLERS.put("__native_stm_modify", (r, c) -> ConcurrencyNatives.stmModify(r, c));
-        HANDLERS.put("__native_stm_seq_modify", (r, c) -> ConcurrencyNatives.stmSeqModify(r, c));
-        HANDLERS.put("__native_stm_seq_swap", (r, c) -> ConcurrencyNatives.stmSeqSwap(r));
-        HANDLERS.put("__native_stm_read_all", (r, c) -> ConcurrencyNatives.stmReadAll(r));
-        HANDLERS.put("__native_stm_write_all", (r, c) -> ConcurrencyNatives.stmWriteAll(r));
+        reg("__native_stm_atomic", (r, c) -> ConcurrencyNatives.stmAtomic(r, c));
+        reg("__native_stm_modify", (r, c) -> ConcurrencyNatives.stmModify(r, c));
+        reg("__native_stm_seq_modify", (r, c) -> ConcurrencyNatives.stmSeqModify(r, c));
+        reg("__native_stm_seq_swap", (r, c) -> ConcurrencyNatives.stmSeqSwap(r));
+        reg("__native_stm_read_all", (r, c) -> ConcurrencyNatives.stmReadAll(r));
+        reg("__native_stm_write_all", (r, c) -> ConcurrencyNatives.stmWriteAll(r));
 
         // === Additional Atom functions ===
-        HANDLERS.put("__native_atom_cas", (r, c) -> ConcurrencyNatives.atomCas(r));
-        HANDLERS.put("__native_atom_add_watch", (r, c) -> ConcurrencyNatives.atomAddWatch(r, c));
-        HANDLERS.put("__native_atom_remove_watch", (r, c) -> ConcurrencyNatives.atomRemoveWatch(r));
+        reg("__native_atom_cas", (r, c) -> ConcurrencyNatives.atomCas(r));
+        reg("__native_atom_add_watch", (r, c) -> ConcurrencyNatives.atomAddWatch(r, c));
+        reg("__native_atom_remove_watch", (r, c) -> ConcurrencyNatives.atomRemoveWatch(r));
 
         // === Additional Mutex functions ===
-        HANDLERS.put("__native_mutex_with_lock", (r, c) -> ConcurrencyNatives.mutexWithLock(r, c));
-        HANDLERS.put("__native_mutex_is_held_by_current_thread", (r, c) -> ConcurrencyNatives.mutexIsHeldByCurrentThread(r));
+        reg("__native_mutex_with_lock", (r, c) -> ConcurrencyNatives.mutexWithLock(r, c));
+        reg("__native_mutex_is_held_by_current_thread", (r, c) -> ConcurrencyNatives.mutexIsHeldByCurrentThread(r));
 
         // === Additional Semaphore functions ===
-        HANDLERS.put("__native_semaphore_with_permit", (r, c) -> ConcurrencyNatives.semaphoreWithPermit(r, c));
-        HANDLERS.put("__native_semaphore_acquire_n", (r, c) -> ConcurrencyNatives.semaphoreAcquireN(r));
-        HANDLERS.put("__native_semaphore_release_n", (r, c) -> ConcurrencyNatives.semaphoreReleaseN(r));
+        reg("__native_semaphore_with_permit", (r, c) -> ConcurrencyNatives.semaphoreWithPermit(r, c));
+        reg("__native_semaphore_acquire_n", (r, c) -> ConcurrencyNatives.semaphoreAcquireN(r));
+        reg("__native_semaphore_release_n", (r, c) -> ConcurrencyNatives.semaphoreReleaseN(r));
 
         // === Additional Latch functions ===
-        HANDLERS.put("__native_latch_await_timeout", (r, c) -> ConcurrencyNatives.latchAwaitTimeout(r));
+        reg("__native_latch_await_timeout", (r, c) -> ConcurrencyNatives.latchAwaitTimeout(r));
 
         // === Additional WaitGroup functions ===
-        HANDLERS.put("__native_waitgroup_get_count", (r, c) -> ConcurrencyNatives.waitgroupGetCount(r));
-        HANDLERS.put("__native_waitgroup_wait_timeout", (r, c) -> ConcurrencyNatives.waitgroupWaitTimeout(r));
+        reg("__native_waitgroup_get_count", (r, c) -> ConcurrencyNatives.waitgroupGetCount(r));
+        reg("__native_waitgroup_wait_timeout", (r, c) -> ConcurrencyNatives.waitgroupWaitTimeout(r));
 
         // === Additional CancellationToken functions ===
-        HANDLERS.put("__native_cancellation_token_create_child", (r, c) -> ConcurrencyNatives.cancellationTokenCreateChild(r));
-        HANDLERS.put("__native_cancellation_token_get_reason", (r, c) -> ConcurrencyNatives.cancellationTokenGetReason(r));
+        reg("__native_cancellation_token_create_child", (r, c) -> ConcurrencyNatives.cancellationTokenCreateChild(r));
+        reg("__native_cancellation_token_get_reason", (r, c) -> ConcurrencyNatives.cancellationTokenGetReason(r));
 
         // === Parallel effect: 1-primitive (join) + init/finalize scope ===
         // LoomParallel: Loom virtual threads per fork.
-        HANDLERS.put("__native_loom_parallel_init", (r, c) -> ParallelNatives.loomParallelInit(r, null));
-        HANDLERS.put("__native_loom_parallel_finalize", (r, c) -> ParallelNatives.loomParallelFinalize(r));
-        HANDLERS.put("__native_loom_parallel_join", (r, c) -> ParallelNatives.loomParallelJoin(r, c, null));
+        reg("__native_loom_parallel_init", (r, c) -> ParallelNatives.loomParallelInit(r, null));
+        reg("__native_loom_parallel_finalize", (r, c) -> ParallelNatives.loomParallelFinalize(r));
+        reg("__native_loom_parallel_join", (r, c) -> ParallelNatives.loomParallelJoin(r, c, null));
         // OSThreadParallel: platform-thread-per-fork (#465). Shares init/finalize
         // with LoomParallel; join spawns virtual(false) Truffle threads.
-        HANDLERS.put("__native_osthread_parallel_init", (r, c) -> ParallelNatives.osthreadParallelInit(r, null));
-        HANDLERS.put("__native_osthread_parallel_finalize", (r, c) -> ParallelNatives.osthreadParallelFinalize(r));
-        HANDLERS.put("__native_osthread_parallel_join", (r, c) -> ParallelNatives.osthreadParallelJoin(r, c, null));
-        HANDLERS.put("__native_parallel_min_chunk_hint", (r, c) -> ParallelNatives.minChunkHint(r));
+        reg("__native_osthread_parallel_init", (r, c) -> ParallelNatives.osthreadParallelInit(r, null));
+        reg("__native_osthread_parallel_finalize", (r, c) -> ParallelNatives.osthreadParallelFinalize(r));
+        reg("__native_osthread_parallel_join", (r, c) -> ParallelNatives.osthreadParallelJoin(r, c, null));
+        reg("__native_parallel_min_chunk_hint", (r, c) -> ParallelNatives.minChunkHint(r));
         // Parallel numeric fast paths (#69) — handler-neutral: use ForkJoinPool.commonPool() over long[].
-        HANDLERS.put("__native_parallel_sum_long", (r, c) -> ParallelNatives.parallelSumLong(r));
-        HANDLERS.put("__native_parallel_product_long", (r, c) -> ParallelNatives.parallelProductLong(r));
+        reg("__native_parallel_sum_long", (r, c) -> ParallelNatives.parallelSumLong(r));
+        reg("__native_parallel_product_long", (r, c) -> ParallelNatives.parallelProductLong(r));
 
         // === Sequential operations ===
 
         // === Parallel operations ===
 
         // === SortedMap additional ===
-        HANDLERS.put("__native_sorted_map_min_key", (r, c) ->
+        reg("__native_sorted_map_min_key", (r, c) ->
             SortedMapNatives.minKey(getSortedMap(r, "m")));
-        HANDLERS.put("__native_sorted_map_max_key", (r, c) ->
+        reg("__native_sorted_map_max_key", (r, c) ->
             SortedMapNatives.maxKey(getSortedMap(r, "m")));
 
         // === Additional STM ===
-        HANDLERS.put("__native_stm_swap", (r, c) -> ConcurrencyNatives.stmSwap(r));
-        HANDLERS.put("__native_stm_check", (r, c) -> ConcurrencyNatives.stmCheck(r));
-        HANDLERS.put("__native_stm_seq_check", (r, c) -> ConcurrencyNatives.stmSeqCheck(r));
-        HANDLERS.put("__native_stm_retry", (r, c) -> ConcurrencyNatives.stmRetry(r));
-        HANDLERS.put("__native_stm_seq_retry", (r, c) -> ConcurrencyNatives.stmSeqRetry(r));
-        HANDLERS.put("__native_stm_or_else", (r, c) -> ConcurrencyNatives.stmOrElse(r, c));
-        HANDLERS.put("__native_stm_seq_or_else", (r, c) -> ConcurrencyNatives.stmSeqOrElse(r, c));
-        HANDLERS.put("__native_stm_check_and_clear_retry_flag", (r, c) -> ConcurrencyNatives.stmCheckAndClearRetryFlag(r));
-        HANDLERS.put("__native_stm_park_for_retry", (r, c) -> ConcurrencyNatives.stmParkForRetry(r));
-        HANDLERS.put("__native_stm_read_set_changed", (r, c) -> ConcurrencyNatives.stmReadSetChanged(r));
-        HANDLERS.put("__native_stm_modify_cfg", (r, c) -> ConcurrencyNatives.stmModifyCfg(r, c));
-        HANDLERS.put("__native_stm_begin_transaction", (r, c) -> ConcurrencyNatives.stmBeginTransaction(r));
-        HANDLERS.put("__native_stm_commit_transaction", (r, c) -> ConcurrencyNatives.stmCommitTransaction(r));
-        HANDLERS.put("__native_stm_commit_transaction_cfg", (r, c) -> ConcurrencyNatives.stmCommitTransactionCfg(r));
+        reg("__native_stm_swap", (r, c) -> ConcurrencyNatives.stmSwap(r));
+        reg("__native_stm_check", (r, c) -> ConcurrencyNatives.stmCheck(r));
+        reg("__native_stm_seq_check", (r, c) -> ConcurrencyNatives.stmSeqCheck(r));
+        reg("__native_stm_retry", (r, c) -> ConcurrencyNatives.stmRetry(r));
+        reg("__native_stm_seq_retry", (r, c) -> ConcurrencyNatives.stmSeqRetry(r));
+        reg("__native_stm_or_else", (r, c) -> ConcurrencyNatives.stmOrElse(r, c));
+        reg("__native_stm_seq_or_else", (r, c) -> ConcurrencyNatives.stmSeqOrElse(r, c));
+        reg("__native_stm_check_and_clear_retry_flag", (r, c) -> ConcurrencyNatives.stmCheckAndClearRetryFlag(r));
+        reg("__native_stm_park_for_retry", (r, c) -> ConcurrencyNatives.stmParkForRetry(r));
+        reg("__native_stm_read_set_changed", (r, c) -> ConcurrencyNatives.stmReadSetChanged(r));
+        reg("__native_stm_modify_cfg", (r, c) -> ConcurrencyNatives.stmModifyCfg(r, c));
+        reg("__native_stm_begin_transaction", (r, c) -> ConcurrencyNatives.stmBeginTransaction(r));
+        reg("__native_stm_commit_transaction", (r, c) -> ConcurrencyNatives.stmCommitTransaction(r));
+        reg("__native_stm_commit_transaction_cfg", (r, c) -> ConcurrencyNatives.stmCommitTransactionCfg(r));
 
         // === Additional Atom ===
-        HANDLERS.put("__native_atom_swap_with", (r, c) -> ConcurrencyNatives.atomSwapWith(r, c));
-        HANDLERS.put("__native_atom_get_and_swap", (r, c) -> ConcurrencyNatives.atomGetAndSwap(r, c));
+        reg("__native_atom_swap_with", (r, c) -> ConcurrencyNatives.atomSwapWith(r, c));
+        reg("__native_atom_get_and_swap", (r, c) -> ConcurrencyNatives.atomGetAndSwap(r, c));
         // Validated-atom Result-returning ops
-        HANDLERS.put("__native_atom_reset_validated", (r, c) -> ConcurrencyNatives.atomResetValidated(r, c));
-        HANDLERS.put("__native_atom_swap_validated", (r, c) -> ConcurrencyNatives.atomSwapValidated(r, c));
-        HANDLERS.put("__native_atom_swap_with_validated", (r, c) -> ConcurrencyNatives.atomSwapWithValidated(r, c));
-        HANDLERS.put("__native_atom_get_and_swap_validated", (r, c) -> ConcurrencyNatives.atomGetAndSwapValidated(r, c));
+        reg("__native_atom_reset_validated", (r, c) -> ConcurrencyNatives.atomResetValidated(r, c));
+        reg("__native_atom_swap_validated", (r, c) -> ConcurrencyNatives.atomSwapValidated(r, c));
+        reg("__native_atom_swap_with_validated", (r, c) -> ConcurrencyNatives.atomSwapWithValidated(r, c));
+        reg("__native_atom_get_and_swap_validated", (r, c) -> ConcurrencyNatives.atomGetAndSwapValidated(r, c));
 
         // === Additional Semaphore ===
-        HANDLERS.put("__native_semaphore_try_acquire_n", (r, c) -> ConcurrencyNatives.semaphoreTryAcquireN(r));
+        reg("__native_semaphore_try_acquire_n", (r, c) -> ConcurrencyNatives.semaphoreTryAcquireN(r));
 
         // === Additional Channel ===
-        HANDLERS.put("__native_channel_make_buffered", (r, c) -> ConcurrencyNatives.channelMakeBuffered(r));
+        reg("__native_channel_make_buffered", (r, c) -> ConcurrencyNatives.channelMakeBuffered(r));
 
         // === Additional Agent ===
-        HANDLERS.put("__native_agent_restart", (r, c) -> ConcurrencyNatives.agentRestart(r));
+        reg("__native_agent_restart", (r, c) -> ConcurrencyNatives.agentRestart(r));
 
         // === Additional Sequential ===
 
@@ -3401,7 +3478,7 @@ public final class NativeDispatch extends MezzeNode {
         // === ForkJoin ===
 
         // === SortedMap from_map ===
-        HANDLERS.put("__native_sorted_map_from_map", (r, c) ->
+        reg("__native_sorted_map_from_map", (r, c) ->
             SortedMapNatives.fromMap(getMap(r, "m"), getFunctionOrNull(r, "cmp")));
     }
 
@@ -3409,92 +3486,92 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerIOHandlers() {
         // === Buffer ===
-        HANDLERS.put("__native_buffer_empty", (r, c) -> IONatives.bufferEmpty(r));
-        HANDLERS.put("__native_buffer_new", (r, c) -> IONatives.bufferNew(r));
-        HANDLERS.put("__native_buffer_from_bytes", (r, c) -> IONatives.bufferFromBytes(r));
-        HANDLERS.put("__native_buffer_from_string", (r, c) -> IONatives.bufferFromString(r));
-        HANDLERS.put("__native_buffer_to_bytes", (r, c) -> IONatives.bufferToBytes(r));
-        HANDLERS.put("__native_buffer_to_str", (r, c) -> IONatives.bufferToString(r));
-        HANDLERS.put("__native_buffer_length", (r, c) -> IONatives.bufferLength(r));
-        HANDLERS.put("__native_buffer_position", (r, c) -> IONatives.bufferPosition(r));
-        HANDLERS.put("__native_buffer_set_position", (r, c) -> IONatives.bufferSetPosition(r));
-        HANDLERS.put("__native_buffer_write_byte", (r, c) -> IONatives.bufferWriteByte(r));
-        HANDLERS.put("__native_buffer_read_byte", (r, c) -> IONatives.bufferReadByte(r));
-        HANDLERS.put("__native_buffer_write_bytes", (r, c) -> IONatives.bufferWriteBytes(r));
-        HANDLERS.put("__native_buffer_read_bytes", (r, c) -> IONatives.bufferReadBytes(r));
-        HANDLERS.put("__native_buffer_slice", (r, c) -> IONatives.bufferSlice(r));
-        HANDLERS.put("__native_buffer_concat", (r, c) -> IONatives.bufferConcat(r));
-        HANDLERS.put("__native_buffer_copy", (r, c) -> IONatives.bufferCopy(r));
-        HANDLERS.put("__native_buffer_clear", (r, c) -> IONatives.bufferClear(r));
-        HANDLERS.put("__native_buffer_write_string", (r, c) -> IONatives.bufferWriteString(r));
-        HANDLERS.put("__native_buffer_write", (r, c) -> IONatives.bufferWrite(r));
-        HANDLERS.put("__native_buffer_is_empty", (r, c) -> IONatives.bufferIsEmpty(r));
-        HANDLERS.put("__native_buffer_size", (r, c) -> IONatives.bufferSize(r));
+        reg("__native_buffer_empty", (r, c) -> IONatives.bufferEmpty(r));
+        reg("__native_buffer_new", (r, c) -> IONatives.bufferNew(r));
+        reg("__native_buffer_from_bytes", (r, c) -> IONatives.bufferFromBytes(r));
+        reg("__native_buffer_from_string", (r, c) -> IONatives.bufferFromString(r));
+        reg("__native_buffer_to_bytes", (r, c) -> IONatives.bufferToBytes(r));
+        reg("__native_buffer_to_str", (r, c) -> IONatives.bufferToString(r));
+        reg("__native_buffer_length", (r, c) -> IONatives.bufferLength(r));
+        reg("__native_buffer_position", (r, c) -> IONatives.bufferPosition(r));
+        reg("__native_buffer_set_position", (r, c) -> IONatives.bufferSetPosition(r));
+        reg("__native_buffer_write_byte", (r, c) -> IONatives.bufferWriteByte(r));
+        reg("__native_buffer_read_byte", (r, c) -> IONatives.bufferReadByte(r));
+        reg("__native_buffer_write_bytes", (r, c) -> IONatives.bufferWriteBytes(r));
+        reg("__native_buffer_read_bytes", (r, c) -> IONatives.bufferReadBytes(r));
+        reg("__native_buffer_slice", (r, c) -> IONatives.bufferSlice(r));
+        reg("__native_buffer_concat", (r, c) -> IONatives.bufferConcat(r));
+        reg("__native_buffer_copy", (r, c) -> IONatives.bufferCopy(r));
+        reg("__native_buffer_clear", (r, c) -> IONatives.bufferClear(r));
+        reg("__native_buffer_write_string", (r, c) -> IONatives.bufferWriteString(r));
+        reg("__native_buffer_write", (r, c) -> IONatives.bufferWrite(r));
+        reg("__native_buffer_is_empty", (r, c) -> IONatives.bufferIsEmpty(r));
+        reg("__native_buffer_size", (r, c) -> IONatives.bufferSize(r));
 
         // === JSON (DSL-JSON powered) ===
-        HANDLERS.put("__native_json_serialize", (r, c) -> IONatives.jsonSerialize(r));
-        HANDLERS.put("__native_json_serialize_bytes", (r, c) -> IONatives.jsonSerializeBytes(r));
-        HANDLERS.put("__native_json_parse", (r, c) -> IONatives.jsonParse(r));
-        HANDLERS.put("__native_json_parse_bytes", (r, c) -> IONatives.jsonParseBytes(r));
+        reg("__native_json_serialize", (r, c) -> IONatives.jsonSerialize(r));
+        reg("__native_json_serialize_bytes", (r, c) -> IONatives.jsonSerializeBytes(r));
+        reg("__native_json_parse", (r, c) -> IONatives.jsonParse(r));
+        reg("__native_json_parse_bytes", (r, c) -> IONatives.jsonParseBytes(r));
 
         // === Codec (auto-generated decode/encode for records) ===
-        HANDLERS.put("__native_codec_decode_record", (r, c) -> nativeCodecDecodeRecord(r));
+        reg("__native_codec_decode_record", (r, c) -> nativeCodecDecodeRecord(r));
 
         // === HTTP Mock ===
 
         // === HTTP Client ===
-        HANDLERS.put("__native_http_client_create", (r, c) -> IONatives.httpClientCreate(r));
-        HANDLERS.put("__native_http_client_close", (r, c) -> IONatives.httpClientClose(r));
-        HANDLERS.put("__native_http_request", (r, c) -> IONatives.httpRequest(r));
-        HANDLERS.put("__native_http_stream_open", (r, c) -> IONatives.httpStreamOpen(r));
-        HANDLERS.put("__native_http_stream_read", (r, c) -> IONatives.httpStreamRead(r));
-        HANDLERS.put("__native_http_stream_close", (r, c) -> IONatives.httpStreamClose(r));
+        reg("__native_http_client_create", (r, c) -> IONatives.httpClientCreate(r));
+        reg("__native_http_client_close", (r, c) -> IONatives.httpClientClose(r));
+        reg("__native_http_request", (r, c) -> IONatives.httpRequest(r));
+        reg("__native_http_stream_open", (r, c) -> IONatives.httpStreamOpen(r));
+        reg("__native_http_stream_read", (r, c) -> IONatives.httpStreamRead(r));
+        reg("__native_http_stream_close", (r, c) -> IONatives.httpStreamClose(r));
 
         // === HTTP Server ===
-        HANDLERS.put("__native_http_server_start", (r, c) -> HttpServerNatives.httpServerStart(r));
-        HANDLERS.put("__native_http_server_port", (r, c) -> HttpServerNatives.httpServerPort(r));
-        HANDLERS.put("__native_http_server_stop", (r, c) -> HttpServerNatives.httpServerStop(r));
-        HANDLERS.put("__native_http_request_read_chunk", (r, c) -> HttpServerNatives.requestReadChunk(r));
+        reg("__native_http_server_start", (r, c) -> HttpServerNatives.httpServerStart(r));
+        reg("__native_http_server_port", (r, c) -> HttpServerNatives.httpServerPort(r));
+        reg("__native_http_server_stop", (r, c) -> HttpServerNatives.httpServerStop(r));
+        reg("__native_http_request_read_chunk", (r, c) -> HttpServerNatives.requestReadChunk(r));
         // Helidon-free on purpose: buffering with no connection, so the browser build allows them.
-        HANDLERS.put("__native_http_sse_begin", (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.begin(r));
-        HANDLERS.put("__native_http_sse_send",  (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.send(r));
-        HANDLERS.put("__native_http_sse_end",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.end(r));
+        reg("__native_http_sse_begin", (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.begin(r));
+        reg("__native_http_sse_send",  (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.send(r));
+        reg("__native_http_sse_end",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.SseNatives.end(r));
         // WebSockets: one set of ops for Helidon sessions (either side) and the in-memory pair.
-        HANDLERS.put("__native_ws_connect",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.WsNatives.connect(r));
-        HANDLERS.put("__native_ws_send",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.send(r));
-        HANDLERS.put("__native_ws_receive",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.receive(r));
-        HANDLERS.put("__native_ws_close",     (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.close(r));
-        HANDLERS.put("__native_mock_ws_pair", (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.pair(r));
+        reg("__native_ws_connect",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.WsNatives.connect(r));
+        reg("__native_ws_send",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.send(r));
+        reg("__native_ws_receive",   (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.receive(r));
+        reg("__native_ws_close",     (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.close(r));
+        reg("__native_mock_ws_pair", (r, c) -> com.mezze.interpreter.nodes.builtin.io.SocketNatives.pair(r));
 
         // std::effects::net — raw TCP/UDP. The `__native_net_*` ops dispatch on the handle
         // (real socket or in-memory), so the mock performers work wherever these do.
-        HANDLERS.put("__native_tcp_connect",            (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.tcpConnect(r));
-        HANDLERS.put("__native_tcp_bind",               (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.tcpBind(r));
-        HANDLERS.put("__native_udp_bind",               (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpBind(r));
-        HANDLERS.put("__native_net_conn_receive",       (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connReceive(r));
-        HANDLERS.put("__native_net_conn_send",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connSend(r));
-        HANDLERS.put("__native_net_conn_shutdown_write",(r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connShutdownWrite(r));
-        HANDLERS.put("__native_net_conn_close",         (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connClose(r));
-        HANDLERS.put("__native_net_listener_accept",    (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerAccept(r));
-        HANDLERS.put("__native_net_listener_close",     (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerClose(r));
-        HANDLERS.put("__native_net_listener_port",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerPort(r));
-        HANDLERS.put("__native_net_udp_send_to",        (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpSendTo(r));
-        HANDLERS.put("__native_net_udp_recv_from",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpRecvFrom(r));
-        HANDLERS.put("__native_net_udp_close",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpClose(r));
-        HANDLERS.put("__native_net_udp_port",           (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpPort(r));
-        HANDLERS.put("__native_mock_net_new",           (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.newNetwork(r));
-        HANDLERS.put("__native_mock_net_connect",       (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.connect(r));
-        HANDLERS.put("__native_mock_net_bind",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.bind(r));
-        HANDLERS.put("__native_mock_net_udp_bind",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.udpBind(r));
+        reg("__native_tcp_connect",            (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.tcpConnect(r));
+        reg("__native_tcp_bind",               (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.tcpBind(r));
+        reg("__native_udp_bind",               (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpBind(r));
+        reg("__native_net_conn_receive",       (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connReceive(r));
+        reg("__native_net_conn_send",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connSend(r));
+        reg("__native_net_conn_shutdown_write",(r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connShutdownWrite(r));
+        reg("__native_net_conn_close",         (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.connClose(r));
+        reg("__native_net_listener_accept",    (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerAccept(r));
+        reg("__native_net_listener_close",     (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerClose(r));
+        reg("__native_net_listener_port",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.listenerPort(r));
+        reg("__native_net_udp_send_to",        (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpSendTo(r));
+        reg("__native_net_udp_recv_from",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpRecvFrom(r));
+        reg("__native_net_udp_close",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpClose(r));
+        reg("__native_net_udp_port",           (r, c) -> com.mezze.interpreter.nodes.builtin.io.NetNatives.udpPort(r));
+        reg("__native_mock_net_new",           (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.newNetwork(r));
+        reg("__native_mock_net_connect",       (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.connect(r));
+        reg("__native_mock_net_bind",          (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.bind(r));
+        reg("__native_mock_net_udp_bind",      (r, c) -> com.mezze.interpreter.nodes.builtin.io.MockNetNatives.udpBind(r));
 
         // === Database ===
-        HANDLERS.put("__native_db_sqlite_scope_open", (r, c) -> DbNatives.dbSqliteScopeOpen(r));
-        HANDLERS.put("__native_db_scope_close", (r, c) -> DbNatives.dbScopeClose(r));
-        HANDLERS.put("__native_db_query", (r, c) -> DbNatives.dbQuery(r));
-        HANDLERS.put("__native_db_exec", (r, c) -> DbNatives.dbExec(r));
-        HANDLERS.put("__native_db_begin", (r, c) -> DbNatives.dbBegin(r));
-        HANDLERS.put("__native_db_commit", (r, c) -> DbNatives.dbCommit(r));
-        HANDLERS.put("__native_db_rollback", (r, c) -> DbNatives.dbRollback(r));
+        reg("__native_db_sqlite_scope_open", (r, c) -> DbNatives.dbSqliteScopeOpen(r));
+        reg("__native_db_scope_close", (r, c) -> DbNatives.dbScopeClose(r));
+        reg("__native_db_query", (r, c) -> DbNatives.dbQuery(r));
+        reg("__native_db_exec", (r, c) -> DbNatives.dbExec(r));
+        reg("__native_db_begin", (r, c) -> DbNatives.dbBegin(r));
+        reg("__native_db_commit", (r, c) -> DbNatives.dbCommit(r));
+        reg("__native_db_rollback", (r, c) -> DbNatives.dbRollback(r));
     }
 
     // ==================== Mutation Operations ====================
@@ -3502,7 +3579,7 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerMutationHandlers() {
         // Loop implementation for LocalMut - efficient while loop
-        HANDLERS.put("__native_mutation_loop", (r, callNode) -> {
+        reg("__native_mutation_loop", (r, callNode) -> {
             MezzeFunction cond = (MezzeFunction) getField(r, "cond");
             MezzeFunction body = (MezzeFunction) getField(r, "body");
             whileLoop(cond, body, callNode);
@@ -3510,7 +3587,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // DebugMut implementation of mutate - executes act with debug logging
-        HANDLERS.put("__native_debug_mutation_mutate", (r, callNode) -> {
+        reg("__native_debug_mutation_mutate", (r, callNode) -> {
             MezzeFunction act = (MezzeFunction) getField(r, "act");
             debugMutationMarker();
             Object[] closureValues = act.getClosureValues();
@@ -3522,7 +3599,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // DebugMut implementation of loop - while loop with debug logging
-        HANDLERS.put("__native_debug_mutation_loop", (r, callNode) -> {
+        reg("__native_debug_mutation_loop", (r, callNode) -> {
             MezzeFunction cond = (MezzeFunction) getField(r, "cond");
             MezzeFunction body = (MezzeFunction) getField(r, "body");
             debugWhileLoop(cond, body, callNode);
@@ -3530,12 +3607,12 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // Seq conversions
-        HANDLERS.put("__native_seq_to_mut", (r, c) -> {
+        reg("__native_seq_to_mut", (r, c) -> {
             MezzeSeq seq = getSeq(r, "seq");
             return MutableSeq.fromImmutable(seq);
         });
 
-        HANDLERS.put("__native_seq_to_immut", (r, c) -> {
+        reg("__native_seq_to_immut", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_seq_to_immut expects MutableSeq");
@@ -3543,18 +3620,18 @@ public final class NativeDispatch extends MezzeNode {
             return mutSeq.toImmutable();
         });
 
-        HANDLERS.put("__native_mut_seq_with_capacity", (r, c) -> {
+        reg("__native_mut_seq_with_capacity", (r, c) -> {
             long capacity = getLong(r, "capacity");
             return MutableSeq.withCapacity((int) capacity);
         });
 
         // Map conversions
-        HANDLERS.put("__native_map_to_mut", (r, c) -> {
+        reg("__native_map_to_mut", (r, c) -> {
             MezzeMap map = getMap(r, "map");
             return MutableMap.fromImmutable(map);
         });
 
-        HANDLERS.put("__native_map_to_immut", (r, c) -> {
+        reg("__native_map_to_immut", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_map_to_immut expects MutableMap");
@@ -3562,18 +3639,18 @@ public final class NativeDispatch extends MezzeNode {
             return mutMap.toImmutable();
         });
 
-        HANDLERS.put("__native_mut_map_with_capacity", (r, c) -> {
+        reg("__native_mut_map_with_capacity", (r, c) -> {
             long capacity = getLong(r, "capacity");
             return MutableMap.withCapacity((int) capacity);
         });
 
         // Set conversions
-        HANDLERS.put("__native_set_to_mut", (r, c) -> {
+        reg("__native_set_to_mut", (r, c) -> {
             MezzeSet set = getSet(r, "set");
             return MutableSet.fromImmutable(set);
         });
 
-        HANDLERS.put("__native_set_to_immut", (r, c) -> {
+        reg("__native_set_to_immut", (r, c) -> {
             Object setObj = getField(r, "set");
             if (!(setObj instanceof MutableSet mutSet)) {
                 throw new NativeTypeMismatchException("__native_set_to_immut expects MutableSet");
@@ -3581,13 +3658,13 @@ public final class NativeDispatch extends MezzeNode {
             return mutSet.toImmutable();
         });
 
-        HANDLERS.put("__native_mut_set_with_capacity", (r, c) -> {
+        reg("__native_mut_set_with_capacity", (r, c) -> {
             long capacity = getLong(r, "capacity");
             return MutableSet.withCapacity((int) capacity);
         });
 
         // Bytes conversions
-        HANDLERS.put("__native_bytes_to_mut", (r, c) -> {
+        reg("__native_bytes_to_mut", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             byte[] bytes;
             if (bytesObj instanceof byte[] b) {
@@ -3603,7 +3680,7 @@ public final class NativeDispatch extends MezzeNode {
             return MutableBytes.fromImmutable(bytes);
         });
 
-        HANDLERS.put("__native_bytes_to_immut", (r, c) -> {
+        reg("__native_bytes_to_immut", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_bytes_to_immut expects MutableBytes");
@@ -3612,12 +3689,12 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // Primitive conversions
-        HANDLERS.put("__native_int_to_mut", (r, c) -> {
+        reg("__native_int_to_mut", (r, c) -> {
             long n = getLong(r, "n");
             return new MutableInt(n);
         });
 
-        HANDLERS.put("__native_int_to_immut", (r, c) -> {
+        reg("__native_int_to_immut", (r, c) -> {
             Object nObj = getField(r, "n");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_int_to_immut expects MutableInt");
@@ -3625,12 +3702,12 @@ public final class NativeDispatch extends MezzeNode {
             return mutInt.get();
         });
 
-        HANDLERS.put("__native_float_to_mut", (r, c) -> {
+        reg("__native_float_to_mut", (r, c) -> {
             double n = getDouble(r, "n");
             return new MutableFloat(n);
         });
 
-        HANDLERS.put("__native_float_to_immut", (r, c) -> {
+        reg("__native_float_to_immut", (r, c) -> {
             Object nObj = getField(r, "n");
             if (!(nObj instanceof MutableFloat mutFloat)) {
                 throw new NativeTypeMismatchException("__native_float_to_immut expects MutableFloat");
@@ -3638,12 +3715,12 @@ public final class NativeDispatch extends MezzeNode {
             return mutFloat.get();
         });
 
-        HANDLERS.put("__native_bool_to_mut", (r, c) -> {
+        reg("__native_bool_to_mut", (r, c) -> {
             boolean b = getBool(r, "b");
             return new MutableBool(b);
         });
 
-        HANDLERS.put("__native_bool_to_immut", (r, c) -> {
+        reg("__native_bool_to_immut", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_bool_to_immut expects MutableBool");
@@ -3651,7 +3728,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutBool.get();
         });
 
-        HANDLERS.put("__native_mut_bool_read", (r, c) -> {
+        reg("__native_mut_bool_read", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_mut_bool_read expects MutableBool");
@@ -3659,7 +3736,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutBool.get();
         });
 
-        HANDLERS.put("__native_mut_bool_write", (r, c) -> {
+        reg("__native_mut_bool_write", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_mut_bool_write expects MutableBool");
@@ -3669,7 +3746,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bool_toggle", (r, c) -> {
+        reg("__native_mut_bool_toggle", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_mut_bool_toggle expects MutableBool");
@@ -3678,7 +3755,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bool_set_true", (r, c) -> {
+        reg("__native_mut_bool_set_true", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_mut_bool_set_true expects MutableBool");
@@ -3687,7 +3764,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bool_set_false", (r, c) -> {
+        reg("__native_mut_bool_set_false", (r, c) -> {
             Object bObj = getField(r, "b");
             if (!(bObj instanceof MutableBool mutBool)) {
                 throw new NativeTypeMismatchException("__native_mut_bool_set_false expects MutableBool");
@@ -3697,17 +3774,17 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutString operations
-        HANDLERS.put("__native_string_to_mut", (r, c) -> {
+        reg("__native_string_to_mut", (r, c) -> {
             String s = getString(r, "s");
             return new MutableString(s);
         });
 
-        HANDLERS.put("__native_string_with_capacity", (r, c) -> {
+        reg("__native_string_with_capacity", (r, c) -> {
             long capacity = getLong(r, "capacity");
             return new MutableString((int) capacity);
         });
 
-        HANDLERS.put("__native_string_to_immut", (r, c) -> {
+        reg("__native_string_to_immut", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_string_to_immut expects MutableString");
@@ -3715,7 +3792,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutStr.get();
         });
 
-        HANDLERS.put("__native_mut_string_read", (r, c) -> {
+        reg("__native_mut_string_read", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_read expects MutableString");
@@ -3723,7 +3800,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutStr.get();
         });
 
-        HANDLERS.put("__native_mut_string_write", (r, c) -> {
+        reg("__native_mut_string_write", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_write expects MutableString");
@@ -3733,7 +3810,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_len", (r, c) -> {
+        reg("__native_mut_string_len", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_len expects MutableString");
@@ -3741,7 +3818,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutStr.length();
         });
 
-        HANDLERS.put("__native_mut_string_is_empty", (r, c) -> {
+        reg("__native_mut_string_is_empty", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_is_empty expects MutableString");
@@ -3749,7 +3826,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutStr.isEmpty();
         });
 
-        HANDLERS.put("__native_mut_string_append", (r, c) -> {
+        reg("__native_mut_string_append", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_append expects MutableString");
@@ -3759,7 +3836,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_prepend", (r, c) -> {
+        reg("__native_mut_string_prepend", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_prepend expects MutableString");
@@ -3769,7 +3846,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_clear", (r, c) -> {
+        reg("__native_mut_string_clear", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_clear expects MutableString");
@@ -3778,7 +3855,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_reverse", (r, c) -> {
+        reg("__native_mut_string_reverse", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_reverse expects MutableString");
@@ -3787,7 +3864,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_insert", (r, c) -> {
+        reg("__native_mut_string_insert", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_insert expects MutableString");
@@ -3798,7 +3875,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_delete", (r, c) -> {
+        reg("__native_mut_string_delete", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_delete expects MutableString");
@@ -3809,7 +3886,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_string_char_at", (r, c) -> {
+        reg("__native_mut_string_char_at", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_char_at expects MutableString");
@@ -3823,7 +3900,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeVariant.some(String.valueOf(ch));
         });
 
-        HANDLERS.put("__native_mut_string_set_char_at", (r, c) -> {
+        reg("__native_mut_string_set_char_at", (r, c) -> {
             Object sObj = getField(r, "s");
             if (!(sObj instanceof MutableString mutStr)) {
                 throw new NativeTypeMismatchException("__native_mut_string_set_char_at expects MutableString");
@@ -3840,7 +3917,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // MutChar operations
         // Note: Mezze Char type is represented as a single-character String
-        HANDLERS.put("__native_char_to_mut", (r, c) -> {
+        reg("__native_char_to_mut", (r, c) -> {
             String charStr = getString(r, "c");
             if (charStr.isEmpty()) {
                 throw new NativeTypeMismatchException("[internal] __native_char_to_mut: Char value must be a single-character String, got empty");
@@ -3848,7 +3925,7 @@ public final class NativeDispatch extends MezzeNode {
             return new MutableChar(charStr.charAt(0));
         });
 
-        HANDLERS.put("__native_char_to_immut", (r, c) -> {
+        reg("__native_char_to_immut", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_char_to_immut expects MutableChar");
@@ -3856,7 +3933,7 @@ public final class NativeDispatch extends MezzeNode {
             return String.valueOf(mutChar.get());
         });
 
-        HANDLERS.put("__native_mut_char_read", (r, c) -> {
+        reg("__native_mut_char_read", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_read expects MutableChar");
@@ -3864,7 +3941,7 @@ public final class NativeDispatch extends MezzeNode {
             return String.valueOf(mutChar.get());
         });
 
-        HANDLERS.put("__native_mut_char_write", (r, c) -> {
+        reg("__native_mut_char_write", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_write expects MutableChar");
@@ -3877,7 +3954,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_char_to_upper", (r, c) -> {
+        reg("__native_mut_char_to_upper", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_to_upper expects MutableChar");
@@ -3886,7 +3963,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_char_to_lower", (r, c) -> {
+        reg("__native_mut_char_to_lower", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_to_lower expects MutableChar");
@@ -3895,7 +3972,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_char_is_digit", (r, c) -> {
+        reg("__native_mut_char_is_digit", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_is_digit expects MutableChar");
@@ -3903,7 +3980,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutChar.isDigit();
         });
 
-        HANDLERS.put("__native_mut_char_is_letter", (r, c) -> {
+        reg("__native_mut_char_is_letter", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_is_letter expects MutableChar");
@@ -3911,7 +3988,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutChar.isLetter();
         });
 
-        HANDLERS.put("__native_mut_char_is_whitespace", (r, c) -> {
+        reg("__native_mut_char_is_whitespace", (r, c) -> {
             Object cObj = getField(r, "c");
             if (!(cObj instanceof MutableChar mutChar)) {
                 throw new NativeTypeMismatchException("__native_mut_char_is_whitespace expects MutableChar");
@@ -3920,7 +3997,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutSeq operations
-        HANDLERS.put("__native_mut_seq_sort", (r, c) -> {
+        reg("__native_mut_seq_sort", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_mut_seq_sort expects MutableSeq");
@@ -3929,7 +4006,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_sort_by", (r, c) -> {
+        reg("__native_mut_seq_sort_by", (r, c) -> {
             Object seqObj = getField(r, "seq");
             Object cmpObj = getField(r, "cmp");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
@@ -3942,7 +4019,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_reverse", (r, c) -> {
+        reg("__native_mut_seq_reverse", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_mut_seq_reverse expects MutableSeq");
@@ -3951,7 +4028,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_fill", (r, c) -> {
+        reg("__native_mut_seq_fill", (r, c) -> {
             Object seqObj = getField(r, "seq");
             Object value = getField(r, "v");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
@@ -3961,7 +4038,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_fill_range", (r, c) -> {
+        reg("__native_mut_seq_fill_range", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long start = getLong(r, "start");
             long end = getLong(r, "end");
@@ -3974,7 +4051,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutInt operations
-        HANDLERS.put("__native_mut_int_read", (r, c) -> {
+        reg("__native_mut_int_read", (r, c) -> {
             Object nObj = getField(r, "n");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_read expects MutableInt");
@@ -3982,7 +4059,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutInt.get();
         });
 
-        HANDLERS.put("__native_mut_int_write", (r, c) -> {
+        reg("__native_mut_int_write", (r, c) -> {
             Object nObj = getField(r, "n");
             long v = getLong(r, "v");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -3992,7 +4069,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_incr", (r, c) -> {
+        reg("__native_mut_int_incr", (r, c) -> {
             Object nObj = getField(r, "n");
             long delta = getLong(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -4002,7 +4079,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_decr", (r, c) -> {
+        reg("__native_mut_int_decr", (r, c) -> {
             Object nObj = getField(r, "n");
             long delta = getLong(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -4012,7 +4089,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_mul", (r, c) -> {
+        reg("__native_mut_int_mul", (r, c) -> {
             Object nObj = getField(r, "n");
             long factor = getLong(r, "factor");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -4022,7 +4099,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_div", (r, c) -> {
+        reg("__native_mut_int_div", (r, c) -> {
             Object nObj = getField(r, "n");
             long divisor = getLong(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -4032,7 +4109,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_mod", (r, c) -> {
+        reg("__native_mut_int_mod", (r, c) -> {
             Object nObj = getField(r, "n");
             long divisor = getLong(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
@@ -4042,7 +4119,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_int_cas", (r, c) -> {
+        reg("__native_mut_int_cas", (r, c) -> {
             Object nObj = getField(r, "n");
             long expected = getLong(r, "expected");
             long newValue = getLong(r, "new_val");
@@ -4053,7 +4130,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutFloat extended operations
-        HANDLERS.put("__native_mut_float_read", (r, c) -> {
+        reg("__native_mut_float_read", (r, c) -> {
             Object nObj = getField(r, "n");
             if (!(nObj instanceof MutableFloat mutFloat)) {
                 throw new NativeTypeMismatchException("__native_mut_float_read expects MutableFloat");
@@ -4061,7 +4138,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutFloat.get();
         });
 
-        HANDLERS.put("__native_mut_float_write", (r, c) -> {
+        reg("__native_mut_float_write", (r, c) -> {
             Object nObj = getField(r, "n");
             double v = getDouble(r, "v");
             if (!(nObj instanceof MutableFloat mutFloat)) {
@@ -4071,7 +4148,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_float_add", (r, c) -> {
+        reg("__native_mut_float_add", (r, c) -> {
             Object nObj = getField(r, "n");
             double delta = getDouble(r, "delta");
             if (!(nObj instanceof MutableFloat mutFloat)) {
@@ -4081,7 +4158,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_float_sub", (r, c) -> {
+        reg("__native_mut_float_sub", (r, c) -> {
             Object nObj = getField(r, "n");
             double delta = getDouble(r, "delta");
             if (!(nObj instanceof MutableFloat mutFloat)) {
@@ -4091,7 +4168,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_float_mul", (r, c) -> {
+        reg("__native_mut_float_mul", (r, c) -> {
             Object nObj = getField(r, "n");
             double factor = getDouble(r, "factor");
             if (!(nObj instanceof MutableFloat mutFloat)) {
@@ -4101,7 +4178,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_float_div", (r, c) -> {
+        reg("__native_mut_float_div", (r, c) -> {
             Object nObj = getField(r, "n");
             double divisor = getDouble(r, "divisor");
             if (!(nObj instanceof MutableFloat mutFloat)) {
@@ -4112,7 +4189,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutSeq dynamic operations
-        HANDLERS.put("__native_mut_seq_push", (r, c) -> {
+        reg("__native_mut_seq_push", (r, c) -> {
             Object seqObj = getField(r, "seq");
             Object value = getField(r, "v");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
@@ -4122,7 +4199,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_pop", (r, c) -> {
+        reg("__native_mut_seq_pop", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_mut_seq_pop expects MutableSeq");
@@ -4136,7 +4213,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_seq_get", (r, c) -> {
+        reg("__native_mut_seq_get", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long index = getLong(r, "i");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
@@ -4151,7 +4228,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_seq_set", (r, c) -> {
+        reg("__native_mut_seq_set", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long index = getLong(r, "i");
             Object value = getField(r, "v");
@@ -4162,7 +4239,7 @@ public final class NativeDispatch extends MezzeNode {
             return success;
         });
 
-        HANDLERS.put("__native_mut_seq_len", (r, c) -> {
+        reg("__native_mut_seq_len", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_mut_seq_len expects MutableSeq");
@@ -4170,7 +4247,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutSeq.size();
         });
 
-        HANDLERS.put("__native_mut_seq_clear", (r, c) -> {
+        reg("__native_mut_seq_clear", (r, c) -> {
             Object seqObj = getField(r, "seq");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
                 throw new NativeTypeMismatchException("__native_mut_seq_clear expects MutableSeq");
@@ -4179,7 +4256,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_seq_insert", (r, c) -> {
+        reg("__native_mut_seq_insert", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long index = getLong(r, "i");
             Object value = getField(r, "v");
@@ -4189,7 +4266,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutSeq.insert((int) index, value);
         });
 
-        HANDLERS.put("__native_mut_seq_remove", (r, c) -> {
+        reg("__native_mut_seq_remove", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long index = getLong(r, "i");
             if (!(seqObj instanceof MutableSeq mutSeq)) {
@@ -4204,7 +4281,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_seq_swap", (r, c) -> {
+        reg("__native_mut_seq_swap", (r, c) -> {
             Object seqObj = getField(r, "seq");
             long i = getLong(r, "i");
             long j = getLong(r, "j");
@@ -4220,7 +4297,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutMap operations
-        HANDLERS.put("__native_mut_map_get", (r, c) -> {
+        reg("__native_mut_map_get", (r, c) -> {
             Object mapObj = getField(r, "map");
             Object key = getField(r, "key");
             if (!(mapObj instanceof MutableMap mutMap)) {
@@ -4234,7 +4311,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_map_put", (r, c) -> {
+        reg("__native_mut_map_put", (r, c) -> {
             Object mapObj = getField(r, "map");
             Object key = getField(r, "key");
             Object value = getField(r, "value");
@@ -4245,7 +4322,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_map_remove", (r, c) -> {
+        reg("__native_mut_map_remove", (r, c) -> {
             Object mapObj = getField(r, "map");
             Object key = getField(r, "key");
             if (!(mapObj instanceof MutableMap mutMap)) {
@@ -4255,7 +4332,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_map_contains", (r, c) -> {
+        reg("__native_mut_map_contains", (r, c) -> {
             Object mapObj = getField(r, "map");
             Object key = getField(r, "key");
             if (!(mapObj instanceof MutableMap mutMap)) {
@@ -4264,7 +4341,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutMap.containsKey(key);
         });
 
-        HANDLERS.put("__native_mut_map_size", (r, c) -> {
+        reg("__native_mut_map_size", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_mut_map_size expects MutableMap");
@@ -4272,7 +4349,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutMap.size();
         });
 
-        HANDLERS.put("__native_mut_map_clear", (r, c) -> {
+        reg("__native_mut_map_clear", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_mut_map_clear expects MutableMap");
@@ -4281,7 +4358,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_map_keys", (r, c) -> {
+        reg("__native_mut_map_keys", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_mut_map_keys expects MutableMap");
@@ -4289,7 +4366,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeSeq.fromArray(mutMap.keys());
         });
 
-        HANDLERS.put("__native_mut_map_values", (r, c) -> {
+        reg("__native_mut_map_values", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_mut_map_values expects MutableMap");
@@ -4297,7 +4374,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeSeq.fromArray(mutMap.values());
         });
 
-        HANDLERS.put("__native_mut_map_entries", (r, c) -> {
+        reg("__native_mut_map_entries", (r, c) -> {
             Object mapObj = getField(r, "map");
             if (!(mapObj instanceof MutableMap mutMap)) {
                 throw new NativeTypeMismatchException("__native_mut_map_entries expects MutableMap");
@@ -4306,7 +4383,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutSet operations
-        HANDLERS.put("__native_mut_set_add", (r, c) -> {
+        reg("__native_mut_set_add", (r, c) -> {
             Object setObj = getField(r, "set");
             Object elem = getField(r, "elem");
             if (!(setObj instanceof MutableSet mutSet)) {
@@ -4316,7 +4393,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_set_remove", (r, c) -> {
+        reg("__native_mut_set_remove", (r, c) -> {
             Object setObj = getField(r, "set");
             Object elem = getField(r, "elem");
             if (!(setObj instanceof MutableSet mutSet)) {
@@ -4326,7 +4403,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_set_contains", (r, c) -> {
+        reg("__native_mut_set_contains", (r, c) -> {
             Object setObj = getField(r, "set");
             Object elem = getField(r, "elem");
             if (!(setObj instanceof MutableSet mutSet)) {
@@ -4335,7 +4412,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutSet.contains(elem);
         });
 
-        HANDLERS.put("__native_mut_set_size", (r, c) -> {
+        reg("__native_mut_set_size", (r, c) -> {
             Object setObj = getField(r, "set");
             if (!(setObj instanceof MutableSet mutSet)) {
                 throw new NativeTypeMismatchException("__native_mut_set_size expects MutableSet");
@@ -4343,7 +4420,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutSet.size();
         });
 
-        HANDLERS.put("__native_mut_set_clear", (r, c) -> {
+        reg("__native_mut_set_clear", (r, c) -> {
             Object setObj = getField(r, "set");
             if (!(setObj instanceof MutableSet mutSet)) {
                 throw new NativeTypeMismatchException("__native_mut_set_clear expects MutableSet");
@@ -4352,7 +4429,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_set_elements", (r, c) -> {
+        reg("__native_mut_set_elements", (r, c) -> {
             Object setObj = getField(r, "set");
             if (!(setObj instanceof MutableSet mutSet)) {
                 throw new NativeTypeMismatchException("__native_mut_set_elements expects MutableSet");
@@ -4360,7 +4437,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeSeq.fromArray(mutSet.elements());
         });
 
-        HANDLERS.put("__native_mut_set_toggle", (r, c) -> {
+        reg("__native_mut_set_toggle", (r, c) -> {
             Object setObj = getField(r, "set");
             Object elem = getField(r, "elem");
             if (!(setObj instanceof MutableSet mutSet)) {
@@ -4370,7 +4447,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutBytes operations
-        HANDLERS.put("__native_mut_bytes_get", (r, c) -> {
+        reg("__native_mut_bytes_get", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long index = getLong(r, "i");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
@@ -4384,7 +4461,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_bytes_set", (r, c) -> {
+        reg("__native_mut_bytes_set", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long index = getLong(r, "i");
             long value = getLong(r, "v");
@@ -4394,7 +4471,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutBytes.setSafe((int) index, (int) value);
         });
 
-        HANDLERS.put("__native_mut_bytes_len", (r, c) -> {
+        reg("__native_mut_bytes_len", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_mut_bytes_len expects MutableBytes");
@@ -4402,7 +4479,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutBytes.length();
         });
 
-        HANDLERS.put("__native_mut_bytes_fill", (r, c) -> {
+        reg("__native_mut_bytes_fill", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long value = getLong(r, "v");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
@@ -4412,7 +4489,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bytes_fill_range", (r, c) -> {
+        reg("__native_mut_bytes_fill_range", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long start = getLong(r, "start");
             long end = getLong(r, "end");
@@ -4424,7 +4501,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bytes_slice", (r, c) -> {
+        reg("__native_mut_bytes_slice", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long start = getLong(r, "start");
             long end = getLong(r, "end");
@@ -4435,7 +4512,7 @@ public final class NativeDispatch extends MezzeNode {
             return new BytesNatives.MezzeBytes(mutBytes.slice((int) start, (int) end));
         });
 
-        HANDLERS.put("__native_mut_bytes_resize", (r, c) -> {
+        reg("__native_mut_bytes_resize", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long newSize = getLong(r, "size");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
@@ -4445,7 +4522,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bytes_swap", (r, c) -> {
+        reg("__native_mut_bytes_swap", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             long i = getLong(r, "i");
             long j = getLong(r, "j");
@@ -4455,7 +4532,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutBytes.swap((int) i, (int) j);
         });
 
-        HANDLERS.put("__native_mut_bytes_reverse", (r, c) -> {
+        reg("__native_mut_bytes_reverse", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_mut_bytes_reverse expects MutableBytes");
@@ -4464,7 +4541,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bytes_clear", (r, c) -> {
+        reg("__native_mut_bytes_clear", (r, c) -> {
             Object bytesObj = getField(r, "bytes");
             if (!(bytesObj instanceof MutableBytes mutBytes)) {
                 throw new NativeTypeMismatchException("__native_mut_bytes_clear expects MutableBytes");
@@ -4473,7 +4550,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_bytes_copy", (r, c) -> {
+        reg("__native_mut_bytes_copy", (r, c) -> {
             Object destObj = getField(r, "dest");
             Object srcObj = getField(r, "src");
             long srcOffset = getLong(r, "src_offset");
@@ -4490,7 +4567,7 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // MutDeque operations
-        HANDLERS.put("__native_deque_to_mut", (r, c) -> {
+        reg("__native_deque_to_mut", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MezzeDeque deque)) {
                 throw new NativeTypeMismatchException("__native_deque_to_mut expects MezzeDeque");
@@ -4498,7 +4575,7 @@ public final class NativeDispatch extends MezzeNode {
             return MutableDeque.fromImmutable(deque);
         });
 
-        HANDLERS.put("__native_deque_to_immut", (r, c) -> {
+        reg("__native_deque_to_immut", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_deque_to_immut expects MutableDeque");
@@ -4506,12 +4583,12 @@ public final class NativeDispatch extends MezzeNode {
             return mutDeque.toImmutable();
         });
 
-        HANDLERS.put("__native_mut_deque_with_capacity", (r, c) -> {
+        reg("__native_mut_deque_with_capacity", (r, c) -> {
             long capacity = getLong(r, "capacity");
             return MutableDeque.withCapacity((int) capacity);
         });
 
-        HANDLERS.put("__native_mut_deque_push_front", (r, c) -> {
+        reg("__native_mut_deque_push_front", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             Object elem = getField(r, "elem");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
@@ -4521,7 +4598,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_deque_push_back", (r, c) -> {
+        reg("__native_mut_deque_push_back", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             Object elem = getField(r, "elem");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
@@ -4531,7 +4608,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_deque_pop_front", (r, c) -> {
+        reg("__native_mut_deque_pop_front", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_pop_front expects MutableDeque");
@@ -4544,7 +4621,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_deque_pop_back", (r, c) -> {
+        reg("__native_mut_deque_pop_back", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_pop_back expects MutableDeque");
@@ -4557,7 +4634,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_deque_peek_front", (r, c) -> {
+        reg("__native_mut_deque_peek_front", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_peek_front expects MutableDeque");
@@ -4570,7 +4647,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_deque_peek_back", (r, c) -> {
+        reg("__native_mut_deque_peek_back", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_peek_back expects MutableDeque");
@@ -4583,7 +4660,7 @@ public final class NativeDispatch extends MezzeNode {
             }
         });
 
-        HANDLERS.put("__native_mut_deque_size", (r, c) -> {
+        reg("__native_mut_deque_size", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_size expects MutableDeque");
@@ -4591,7 +4668,7 @@ public final class NativeDispatch extends MezzeNode {
             return (long) mutDeque.size();
         });
 
-        HANDLERS.put("__native_mut_deque_is_empty", (r, c) -> {
+        reg("__native_mut_deque_is_empty", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_is_empty expects MutableDeque");
@@ -4599,7 +4676,7 @@ public final class NativeDispatch extends MezzeNode {
             return mutDeque.isEmpty();
         });
 
-        HANDLERS.put("__native_mut_deque_clear", (r, c) -> {
+        reg("__native_mut_deque_clear", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_clear expects MutableDeque");
@@ -4608,7 +4685,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_deque_reverse", (r, c) -> {
+        reg("__native_mut_deque_reverse", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_reverse expects MutableDeque");
@@ -4617,7 +4694,7 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
 
-        HANDLERS.put("__native_mut_deque_to_seq", (r, c) -> {
+        reg("__native_mut_deque_to_seq", (r, c) -> {
             Object dequeObj = getField(r, "deque");
             if (!(dequeObj instanceof MutableDeque mutDeque)) {
                 throw new NativeTypeMismatchException("__native_mut_deque_to_seq expects MutableDeque");
@@ -4626,12 +4703,12 @@ public final class NativeDispatch extends MezzeNode {
         });
 
         // Reference equality for opaque types (newtypes wrapping native objects)
-        HANDLERS.put("__native_ref_eq", (r, c) -> {
+        reg("__native_ref_eq", (r, c) -> {
             Object l = getField(r, "l");
             Object r2 = getField(r, "r");
             return l == r2;
         });
-        HANDLERS.put("__native_ref_neq", (r, c) -> {
+        reg("__native_ref_neq", (r, c) -> {
             Object l = getField(r, "l");
             Object r2 = getField(r, "r");
             return l != r2;
@@ -4838,7 +4915,7 @@ public final class NativeDispatch extends MezzeNode {
         // other JVM op — the value verbs AND the constructors — routes through the
         // `Polyglot` effect now (jvm.mz mints foreigns via `Polyglot.box_*`), so the
         // old `__native_jvm_from_*` / `_make_*` / `_null_val` handlers are gone.
-        HANDLERS.put("__native_jvm_class",
+        reg("__native_jvm_class",
             (r, c) -> JvmNatives.lookupClass(r, c));
 
         // No per-language `__native_<lang>_*` handlers remain: every guest
