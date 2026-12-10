@@ -246,4 +246,104 @@ class ContainerSizeInlineTest {
             """.trimIndent()
         ))
     }
+
+    /**
+     * THE BUFFER WAS THE CONTAINER STILL IN THE HOLE, found by measurement
+     * rather than by reading the set: `buffersurface:1` put `buffer::size` at
+     * 7 035 ps where `mapsurface:5` and `bytesurface:1` put the same field read
+     * at 415 and 416 (2026-12-10), and `buffer::is_empty` at 6 267 against 310
+     * and 311. All five return a field; only this one was still reached through
+     * NativeDispatch's string-keyed HANDLERS map, behind a boundary, building a
+     * MezzeRecord for its single argument.
+     *
+     * THE ANSWER CANNOT TELL THE ROUTES APART — a size is a size — so, as
+     * everywhere else in this file, the assertion is on the ROUTE.
+     *
+     * NO FUSION RISK: the guard in the test above is about DECLARING a native
+     * in `NativeSignatures`, which makes `ChainCanonicalizer` refuse a chain
+     * that mentions it. `__native_buffer_size` is not declared and the fuser's
+     * vocabulary contains no `__native_buffer_` at all; this change touches
+     * only the emitter's set, which is a different axis.
+     *
+     * AND THE BUFFER IS THE FIRST MUTABLE CONTAINER TO REACH THESE
+     * OPERATIONS. `position` is a plain field where every other specialization
+     * reads an immutable size, so the write-then-read order below is the case
+     * that would catch a hoisted read: `write_byte` is a boundary call, a
+     * boundary is opaque to the compiler, and nothing can move `position`
+     * without one.
+     */
+    @Test
+    fun `buffer size reaches the inline operation`() {
+        assertEquals(3L, MezzeTestHelper.run(
+            """
+            use std::collections::buffer
+            let b0 = buffer::new { capacity = 8 }
+            let b1 = buffer::write_byte { buf = b0, b = 65 }
+            let b2 = buffer::write_byte { buf = b1, b = 66 }
+            let b3 = buffer::write_byte { buf = b2, b = 67 }
+            buffer::size { buf = b3 }
+            """.trimIndent()
+        ))
+        assertTrue("__native_buffer_size" in sizeNativesEmitted(),
+            "buffer::size did not reach InlineMapSize: $emitted")
+    }
+
+    @Test
+    fun `buffer is_empty reaches the inline operation`() {
+        // Empty is `position == 0`, NOT "no capacity": this buffer has eight
+        // bytes of room and nothing written, and must still be empty.
+        assertEquals(1L, MezzeTestHelper.run(
+            """
+            use std::collections::buffer
+            if buffer::is_empty { buf = buffer::new { capacity = 8 } } then 1 else 0
+            """.trimIndent()
+        ))
+        assertTrue("__native_buffer_is_empty" in isEmptyNativesEmitted(),
+            "buffer::is_empty did not reach InlineContainerIsEmpty: $emitted")
+    }
+
+    /**
+     * SIZE AND is_empty MUST AGREE, which is the pair a wrong specialization
+     * would split now that both read `position` by a different route than the
+     * natives they replaced. Folded into ONE Int per case rather than compared
+     * across statements, because a MezzeBuffer is MUTABLE and its "functional"
+     * API returns the same object it was handed — `buffer::clear` resets the
+     * buffer that was passed in, so holding a pre-clear value and a post-clear
+     * value at once compares an object with itself, and anything read from the
+     * earlier name has already changed. The first version of this test did
+     * exactly that and expected "1 false 0 true" from two aliases.
+     */
+    @Test
+    fun `size and is_empty agree on a written buffer`() {
+        assertEquals(1L, MezzeTestHelper.run(
+            """
+            use std::collections::buffer
+            let w = buffer::write_byte { buf = buffer::new { capacity = 4 }, b = 9 }
+            buffer::size { buf = w } + (if buffer::is_empty { buf = w } then 100 else 0)
+            """.trimIndent()
+        ))
+    }
+
+    @Test
+    fun `size and is_empty agree on a buffer with capacity and nothing written`() {
+        assertEquals(100L, MezzeTestHelper.run(
+            """
+            use std::collections::buffer
+            let b = buffer::new { capacity = 8 }
+            buffer::size { buf = b } + (if buffer::is_empty { buf = b } then 100 else 0)
+            """.trimIndent()
+        ))
+    }
+
+    @Test
+    fun `size and is_empty agree after a clear`() {
+        assertEquals(100L, MezzeTestHelper.run(
+            """
+            use std::collections::buffer
+            let w = buffer::write_byte { buf = buffer::new { capacity = 4 }, b = 9 }
+            let c = buffer::clear { buf = w }
+            buffer::size { buf = c } + (if buffer::is_empty { buf = c } then 100 else 0)
+            """.trimIndent()
+        ))
+    }
 }

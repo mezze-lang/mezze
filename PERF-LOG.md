@@ -43,26 +43,47 @@ account for nearly everything open:
   C. AN ALLOCATION ESCAPES and therefore materialises. 159 ps when it does not,
      ~3.7 ns when it does.
 
-### 1. buffer's whole surface pays kind A — 17x, 20x, 29x, and the fix is precedented
+### 1. buffer's O(1) accessors — LANDED, 16.7x and 19.6x
 
-`buffer::size` 7035 ps and `buffer::is_empty` 6267 against the SAME READS at 416
-and 311 on both `bytes` and `map` (`buffersurface:1,2` vs `bytesurface:1,2` and
-`mapsurface:5,14`, all 2026-12-10). All five return a field. The difference is
-that `__native_map_size` and `__native_bytes_size` are in `BytecodeCompiler`'s
-`INLINE_SIZE_NATIVES` and reach an inline bytecode operation, while
-`__native_buffer_size` is an `@TruffleBoundary` static in `IONatives` taking a
-`MezzeRecord`.
+`buffer::size` 7 062 -> 422 ps and `buffer::is_empty` 6 374 -> 326. Two
+binaries, one built before the change and one after, interleaved, two passes
+each, counted-loop controls 208-215 ps across all 22 processes, and
+`buffer::to_bytes` — the one kernel in the case that does not call
+`buffer::size` — flat inside its own 6% noise. Both ops now land on what the
+same read costs in the other containers: `bytes::size` 416 and `map::size` 415,
+`bytes::is_empty` 311 and `map::is_empty` 310.
 
-`buffer::write_byte` is the same defect with a thousand times the leverage:
-~11978 ps PER BYTE (`buffersurface:8`, 12265239 ps to fill 1024 bytes one call
-at a time) against 36 ps/byte when the same bytes go in one `buffer::write`
-(`buffersurface:4`). The per-call figure is corroborated additively — clear
-16175 + write_byte ~11978 = 28153 against `buffersurface:3`'s measured 28612.
+`__native_buffer_size` and `__native_buffer_is_empty` joined
+`BytecodeCompiler`'s `INLINE_SIZE_NATIVES` and `INLINE_IS_EMPTY_NATIVES` with
+specializations on `IONatives.MezzeBuffer`. Fourth time that hole has been
+closed — sorted_map/sorted_set/deque off a measured 20.8x, then seq/list/bytes
+off 8 893 -> 630 — and the last container that was in it.
 
-CEILING: measured, twice, in sibling rows of the same bench family. PRECEDENT:
-that set already absorbed `sorted_map`/`sorted_set`/`deque` off a measured 20.8x
-and `seq`/`list`/`bytes` off 8522 -> 4107 ps, and its class comment calls the
-old shape a HOLE. This is the cheapest large win on the list.
+THE SECONDARY EFFECT IS BIGGER THAN THE HEADLINE. Six of buffersurface's eight
+kernels call `buffer::size` themselves, so `clear+write_byte` fell
+28 612 -> 20 785: a 7 827 ps gain against 6 619 for one eliminated `size` call.
+Any buffer operation that reads its own length got cheaper with it.
+
+WHAT IS STILL OPEN HERE is the row underneath: `buffer::write_byte` costs
+~11 978 ps PER BYTE (`buffersurface:8`, filling 1024 bytes one call at a time)
+where `buffer::write` moves the same bytes at 36 ps/byte. That is 330x for the
+same bytes landing in the same buffer, it is the same boundary-per-call defect,
+and it is not fixed by this change — a write MUTATES, so it cannot simply become
+a field read. It is the next buffer item and it is larger than the one just
+closed.
+
+THE METHOD COST MORE THAN THE FIX, and is now ab.sh rule 7. The kill switch
+gates the emitter correctly — with `MEZZE_INLINE_BUFFER=0` the route assertions
+fail and the correctness tests pass, because the generic native still answers —
+but it is NOT an A/B handle: set for `mez build` of the case it gave 416 against
+421, and set for the Gradle build that writes the stdlib snapshot it gave 417
+against 418. A stdlib `pub let`'s emit decision is reachable from neither
+environment, which is an open question rather than something to assume. And
+counting the operation class's references in the jar does not detect it: the
+class ships in the bundled interpreter either way, 39 times in both arms of the
+broken A/B. What worked was two binaries kept either side of the change, plus an
+in-process route assertion for the mechanism — the two together pin size and
+cause where neither does alone.
 
 ### 2. str::to_upper — TWO attempts have now failed, and the second one cleared the first's suspect
 

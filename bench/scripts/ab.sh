@@ -65,6 +65,29 @@
 #     or the tier gap is charged to whatever the kernel was testing. That
 #     mistake turned a ~0.38 ns effect operation into a published "5x".
 #
+#  7. PROVE THE TWO ARMS DIFFER BY MEASURING A ROW THAT MUST MOVE. `build`'s
+#     ENV reaches `mez build` of the CASE, and that is NOT where a STDLIB
+#     function's body is lowered — so for a change to how a stdlib `pub let`
+#     emits, the "off" copy comes out IDENTICAL to "on" and the table looks
+#     like a null result instead of a broken experiment. Measured: a change
+#     worth 16.7x on `buffer::size` read 416 "off" against 421 "on" through
+#     this mode, and 417 against 418 when the switch was set for the Gradle
+#     build that writes the stdlib snapshot instead. The emitter gate itself
+#     was fine the whole time — an in-process route assertion failed correctly
+#     with it off.
+#
+#     AND DO NOT VERIFY THE ARMS BY COUNTING CLASS REFERENCES IN THE JAR. The
+#     operation's class ships in the bundled interpreter whether the guest
+#     bytecode uses it or not, so `InlineContainerIsEmpty` appeared 39 times in
+#     both arms of the broken A/B. That check works for an arm built WITHOUT
+#     the operation (which is how seq/list/bytes was verified) and says nothing
+#     about an arm where only the emitter's choice changed.
+#
+#     What does work for a stdlib-body change: build a binary BEFORE the change
+#     and one after, keep both, and interleave them — plus an in-process route
+#     assertion for the mechanism, since the two together pin cause and size
+#     where neither does alone.
+#
 # ── USAGE ───────────────────────────────────────────────────────────────────
 #
 #   ab.sh build  <case> <ENV=value>    two builds from one CLI; ENV disables

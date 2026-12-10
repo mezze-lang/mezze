@@ -734,3 +734,45 @@ buffer	to_bytes	51097	2.6e6	1024	buffersurface:7	2026-12-10
 # loop shapes, both scalar, both sunk by toCharArray/new String inflating Latin1
 # to UTF-16 and back. No ledger rows change: to_upper stays at 54934/16994/107860
 # from surface:4/19/20, which the OFF arm reproduces to within 3%.
+#
+# ─── buffer::size AND buffer::is_empty REACH THE INLINE OPERATION, 2026-12-10 ─
+# OPEN item 1 of PERF-LOG's ranked list, landed. __native_buffer_size and
+# __native_buffer_is_empty joined BytecodeCompiler's INLINE_SIZE_NATIVES and
+# INLINE_IS_EMPTY_NATIVES with specializations on IONatives.MezzeBuffer, which
+# is the fourth time that hole has been closed (sorted_map/sorted_set/deque off
+# a measured 20.8x, then seq/list/bytes off 8893 -> 630) and the last container
+# that was still in it.
+#
+# TWO BINARIES, one built 14:31 before the change and one 18:31 after,
+# INTERLEAVED, two passes each, counted-loop controls 208-215 ps across all 22
+# processes:
+#   buffer::size      7062 -> 422 ps   16.7x
+#   buffer::is_empty   6374 -> 326     19.6x
+#   buffer::to_bytes  50213 -> 52873   the control, flat inside its own 6% noise
+# Both now land on the same read's cost in the other containers — bytes::size
+# 416 and map::size 415, bytes::is_empty 311 and map::is_empty 310 — which is
+# the agreement that says the route is the whole of what was being paid.
+buffer	size	422	2.3e7	1	buffersurface:1	2026-12-10
+buffer	is_empty	326	2.4e7	1	buffersurface:2	2026-12-10
+#
+# AND THE SECONDARY EFFECT IS BIGGER THAN THE HEADLINE, because SIX of
+# buffersurface's eight kernels call buffer::size themselves (l_size, l_clear,
+# l_write, l_write_byte, l_write_str, l_build). clear+write_byte fell
+# 28612 -> 20785, a 7827 ps gain against 6619 for one eliminated size call. It
+# also means this case has no row to use as a control except l_to_bytes, which
+# reads bytes::size instead — the rows I picked as controls in the first A/B
+# were measuring the change, and read as contamination until I checked.
+buffer	write_byte	20615	6.7e6	1	buffersurface:3	2026-12-10
+buffer	write	28047	5.2e6	1024	buffersurface:4	2026-12-10
+#
+# THE KILL SWITCH GATES THE EMITTER AND IS NOT AN A/B HANDLE, which took two
+# failed arms to find out and is now ab.sh rule 7. MEZZE_INLINE_BUFFER=0 set for
+# `mez build` of the case gave 416 against 421; set for the Gradle build that
+# writes the stdlib snapshot it gave 417 against 418. The gate itself was always
+# fine — with it off, ContainerSizeInlineTest's two route assertions fail with
+# "buffer::size did not reach InlineMapSize: []" while its three correctness
+# tests pass, because the generic native still answers. So a stdlib pub let's
+# emit decision is reachable from neither build's environment, which is an open
+# question and not a thing to assume. Nor does counting the operation class's
+# references in the jar detect it: the class ships in the bundled interpreter
+# either way, 39 times in both arms of the broken A/B.

@@ -672,6 +672,29 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 com.mezze.interpreter.nodes.builtin.io.BytesNatives.MezzeBytes b) {
             return (long) b.length();
         }
+
+        // THE BUFFER, which was the hole left after seq/list/bytes closed
+        // theirs. MEASURED at 7 035 ps for a field read against this
+        // operation's 415-416 for the same read on a map and on bytes
+        // (`buffersurface:1` vs `mapsurface:5` and `bytesurface:1`,
+        // 2026-12-10, n=2.3e7/5e8) — 17x, for the reason this class already
+        // records twice: __native_buffer_size is reached through
+        // NativeDispatch's record-ABI HANDLERS map by a string-keyed lookup
+        // per call, behind a @TruffleBoundary, and builds a MezzeRecord for
+        // its one argument on the way.
+        //
+        // IT IS THE FIRST MUTABLE CONTAINER HERE and that is fine, but it is
+        // worth saying why: `position` is a plain field, where every other
+        // specialization above reads an immutable size. Every write to it goes
+        // through a @TruffleBoundary native (`bufferWriteByte` and friends),
+        // and a boundary call is opaque to the compiler, so a read after one
+        // cannot be hoisted above it. Nothing can change `position` WITHOUT a
+        // boundary, which is what makes an inline read of it safe.
+        @Specialization
+        public static long doBuffer(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b) {
+            return (long) b.getPosition();
+        }
     }
 
     /**
@@ -6540,6 +6563,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doBytes(
                 com.mezze.interpreter.nodes.builtin.io.BytesNatives.MezzeBytes b) {
             return b.isEmpty();
+        }
+
+        // The buffer, the Bool peer of InlineMapSize.doBuffer — see there for
+        // the 17x/20x measurement and for why reading a MUTABLE position here
+        // is safe. Empty is position == 0, which is what IONatives.bufferIsEmpty
+        // does; a buffer with capacity and nothing written is empty.
+        @Specialization
+        public static boolean doBuffer(
+                com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b) {
+            return b.getPosition() == 0;
         }
     }
 

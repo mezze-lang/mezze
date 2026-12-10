@@ -3516,7 +3516,8 @@ public final class BytecodeCompiler {
                     // three separate scans, one per name, and why seq, list and
                     // bytes were in none of them.
                     if (mr.getFields().size() == 1
-                            && INLINE_IS_EMPTY_NATIVES.contains(recName)) {
+                            && INLINE_IS_EMPTY_NATIVES.contains(recName)
+                            && inlineAllowed(recName)) {
                         NodeIR eNode = mr.getFields().get(0).getValue();
                         if (eNode != null) {
                             recordFusedEmit("inline-is-empty:" + recName);
@@ -3527,7 +3528,8 @@ public final class BytecodeCompiler {
                         }
                     }
                     if (mr.getFields().size() == 1
-                            && INLINE_SIZE_NATIVES.contains(recName)) {
+                            && INLINE_SIZE_NATIVES.contains(recName)
+                            && inlineAllowed(recName)) {
                         NodeIR mNode = mr.getFields().get(0).getValue();
                         if (mNode != null) {
                             recordFusedEmit("inline-size:" + recName);
@@ -3699,14 +3701,14 @@ public final class BytecodeCompiler {
                     return;
                 }
                 // map::size / set::size → InlineMapSize, same reasoning.
-                if (INLINE_SIZE_NATIVES.contains(name)) {
+                if (INLINE_SIZE_NATIVES.contains(name) && inlineAllowed(name)) {
                     recordFusedEmit("inline-size:" + name);
                     b.beginInlineMapSize();
                     emitNode(arg0, b, argCount, localMap);
                     b.endInlineMapSize();
                     return;
                 }
-                if (INLINE_IS_EMPTY_NATIVES.contains(name)) {
+                if (INLINE_IS_EMPTY_NATIVES.contains(name) && inlineAllowed(name)) {
                     recordFusedEmit("inline-is-empty:" + name);
                     b.beginInlineContainerIsEmpty();
                     emitNode(arg0, b, argCount, localMap);
@@ -4073,6 +4075,40 @@ public final class BytecodeCompiler {
      * that shape of hole: the operation dispatches on the container's TYPE, so
      * what the parameter is called never mattered.
      */
+    /**
+     * Gates the buffer's half of the two sets below. ON by default, off with
+     * {@code MEZZE_INLINE_BUFFER=0}.
+     *
+     * <h3>WHAT IT IS VERIFIED TO DO, AND WHAT IT IS NOT</h3>
+     * It gates the EMITTER in the process that reads it:
+     * {@code ContainerSizeInlineTest}'s two buffer route assertions fail with
+     * it off ("buffer::size did not reach InlineMapSize: []") and its three
+     * buffer correctness tests still pass, because the generic native still
+     * answers. That is the whole of what is established.
+     *
+     * <p>IT DOES NOT WORK AS AN A/B HANDLE, and this is recorded because two
+     * attempts at one both looked like they had succeeded. Setting it for
+     * {@code mez build} of the app, which is what `ab.sh build <case>
+     * MEZZE_INLINE_BUFFER=0` does, produced TWO IDENTICAL ARMS
+     * (buffer::size 416 against 421). Setting it for the Gradle build that
+     * writes the stdlib snapshot produced two identical arms as well (417
+     * against 418). So where a STDLIB function's body gets its emit decision
+     * is not reachable from either, and is an open question rather than
+     * something to assume — `buffer::size` is a stdlib `pub let` whose body is
+     * the native call, so it is not the app's lowering that matters.
+     *
+     * <p>The A/B that did work was two BINARIES, one built before the change
+     * and one after, interleaved: 7062 -> 422 ps and 6374 -> 326. See
+     * bench/scripts/ab.sh's rule 7, which this is the reason for.
+     */
+    /** False only for the buffer natives with MEZZE_INLINE_BUFFER=0. */
+    private static boolean inlineAllowed(String nativeName) {
+        return INLINE_BUFFER || !nativeName.startsWith("__native_buffer_");
+    }
+
+    private static final boolean INLINE_BUFFER =
+        !"0".equals(System.getenv("MEZZE_INLINE_BUFFER"));
+
     private static final java.util.Set<String> INLINE_SIZE_NATIVES = java.util.Set.of(
             "__native_map_size",
             "__native_set_size",
@@ -4081,7 +4117,14 @@ public final class BytecodeCompiler {
             "__native_deque_size",
             "__native_seq_size",
             "__native_list_size",
-            "__native_bytes_size");
+            "__native_bytes_size",
+            // The buffer, added 2026-12-10 off a measured 17x: a field read
+            // cost 7035 ps here against 415-416 for the same read on a map and
+            // on bytes, because this one was still reached through
+            // NativeDispatch's string-keyed HANDLERS map behind a boundary.
+            // The class comment above calls the old per-parameter-name shape a
+            // hole; this was the container still in it.
+            "__native_buffer_size");
 
     /**
      * The container `is_empty` natives, in ONE place — the Bool peer of
@@ -4103,7 +4146,11 @@ public final class BytecodeCompiler {
             "__native_deque_is_empty",
             "__native_seq_is_empty",
             "__native_list_is_empty",
-            "__native_bytes_is_empty");
+            "__native_bytes_is_empty",
+            // The buffer, the peer of the entry in INLINE_SIZE_NATIVES, off
+            // the same measurement: 6267 ps against 310-311 for the same read
+            // on a map and on bytes.
+            "__native_buffer_is_empty");
 
     private static InlineOp inlineOpFor(String opName) {
         return com.mezze.language.truffleir.InlineOpMapping.INSTANCE.forAbilityMethod(opName);
