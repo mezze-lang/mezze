@@ -3522,8 +3522,9 @@ class Checker(internal val input: CoreInput) {
                     return
                 }
                 // A constructor no type declares: the value matched has it, among whatever others the other cases name. So is one
-                // of a group no declaration here names that the value already is: the pattern selects within it.
-                val within = (s.prune(ty) as? VariantType)?.let { s.variant(it) }?.takeIf { it.identity == com.mezze.language.ast.TypeIdentity.Anonymous && !it.ascriptionWall }
+                // of a group no declaration here names that the value already is: the pattern selects within it — a written
+                // group (`{ f: | On, Off | }`) too, whatever a loaded type (std's LogLevel has `Off`) also declares.
+                val within = (s.prune(ty) as? VariantType)?.let { s.variant(it) }?.takeIf { it.identity == com.mezze.language.ast.TypeIdentity.Anonymous }
                 if ((within != null && p.constructor in within.constructors) || (claiming(p.constructor).isEmpty() && !builtinList(p.constructor))) {
                     val payload = p.payload?.let { s.fresh() }
                     val made = VariantType(mapOf(p.constructor to payload), s.freshRow(Store.VARIANT))
