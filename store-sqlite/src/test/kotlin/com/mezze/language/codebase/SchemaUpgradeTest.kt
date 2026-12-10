@@ -145,6 +145,34 @@ class SchemaUpgradeTest {
         )
     }
 
+    /**
+     * A `deps.sqlite` an older mez wrote is replaced too. It was kept as it was (only `mez sync`
+     * writes it), and this schema's tables laid over it left its old `decls`: every query across
+     * the three stores then failed — `mez build` of a project an older mez had built stopped with
+     * "no such column: start_off".
+     */
+    @Test
+    fun `a deps database from another schema is replaced, so queries across the stores work`(@TempDir tempDir: Path) {
+        val root = tempDir.toFile()
+        File(root, "Mezze.toml").writeText("[package]\nname = \"t\"\n")
+        SQLiteMezzeStore.openProject(root).use { }
+        val deps = File(root, ".mez/store/deps.sqlite")
+        assertTrue(deps.exists(), "openProject must make a deps database")
+        // As an older mez left it: `decls` of another shape, another schema stamped.
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${deps.absolutePath}").use { conn ->
+            conn.createStatement().use { s ->
+                s.executeUpdate("DROP TABLE decls")
+                s.executeUpdate("CREATE TABLE decls (hash TEXT PRIMARY KEY, decl_name TEXT)")
+            }
+        }
+        stampVersion(deps, SQLiteMezzeStore.SCHEMA_VERSION - 1)
+
+        SQLiteMezzeStore.openProject(root).use { store ->
+            assertEquals(emptyList<Any>(), store.findDeclsNamed("anything"), "a query across the stores must run")
+        }
+        assertEquals(SQLiteMezzeStore.SCHEMA_VERSION.toString(), readVersion(deps))
+    }
+
     @Test
     fun `an unreadable attached stdlib is replaced rather than crashing`(@TempDir tempDir: Path) {
         val root = tempDir.toFile()

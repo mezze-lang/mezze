@@ -382,7 +382,16 @@ class SQLiteMezzeStore private constructor(
          * empty schema'd file.
          */
         private fun ensureDepsFile(depsFile: File) {
-            if (depsFile.exists()) return
+            if (depsFile.exists()) {
+                if (schemaVersionOf(depsFile) == SCHEMA_VERSION) return
+                // Written by another mez: its tables are another schema's, and laying this one's over
+                // them (CREATE … IF NOT EXISTS) kept the old `decls`, so every query across the three
+                // stores failed ("no such column: start_off") — a project built by an older mez could
+                // not be built at all. Its rows are unreadable here anyway: `mez sync` writes them again.
+                depsFile.delete()
+                File(depsFile.path + "-wal").delete()
+                File(depsFile.path + "-shm").delete()
+            }
             depsFile.parentFile?.mkdirs()
             createEmptyDb(depsFile)
         }
