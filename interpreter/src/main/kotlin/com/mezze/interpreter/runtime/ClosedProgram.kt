@@ -78,6 +78,21 @@ class ClosedProgram private constructor(
     fun functionsNamed(name: String): List<FunctionIR> =
         hashes.indices.filter { names[it] == name }.mapNotNull { function(hashes[it]) }
 
+    /**
+     * Decode what a start decodes first — the entry, the entry wrapper, the
+     * performers' factories and ops — ahead of being asked (EmbeddedExec does
+     * it while the engine builds).
+     */
+    fun prefetch(entryHash: String?, performerRecords: List<Array<String>>) {
+        entryHash?.let { function(Hash(it)) }
+        for (i in hashes.indices) if (names[i] == com.mezze.language.ast.MagicParams.ENTRY_FN) function(hashes[i])
+        for (pr in performerRecords) {
+            if (pr.isNotEmpty()) function(Hash(pr[0]))
+            var i = 2
+            while (i + 1 < pr.size) { function(Hash(pr[i])); i += 2 }
+        }
+    }
+
     /** How many functions have been decoded so far: the start-up guard's counter. */
     fun decodedCount(): Int = decodedCount.get()
 

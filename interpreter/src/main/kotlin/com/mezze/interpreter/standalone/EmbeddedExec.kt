@@ -20,7 +20,8 @@ import java.io.PrintStream
 object EmbeddedExec {
 
     @JvmStatic
-    fun run(args: List<String>, timing: Boolean, t0: Long) {
+    @JvmOverloads
+    fun run(args: List<String>, timing: Boolean, t0: Long, engineAhead: java.util.concurrent.Future<Engine>? = null) {
         fun mark(label: String) {
             if (timing) System.err.println("[${(System.nanoTime() - t0) / 1_000_000}ms] $label")
         }
@@ -57,13 +58,18 @@ object EmbeddedExec {
             }
         }
 
+        val program = embedded.program ?: com.mezze.interpreter.runtime.ClosedProgram.of(embedded.functions)
+        // While the engine builds: decode what the start decodes first (the entry,
+        // its wrapper, the performers), which also readies the decoder itself.
+        program.prefetch(embedded.entryHash, embedded.performerRecords)
         executeWithTruffle(
-            program = embedded.program ?: com.mezze.interpreter.runtime.ClosedProgram.of(embedded.functions),
+            program = program,
             performers = embedded.performerRecords,
             entryHash = embedded.entryHash,
             args = args,
             timing = timing,
             t0 = t0,
+            engineAhead = engineAhead,
         )
     }
 
@@ -101,15 +107,27 @@ object EmbeddedExec {
         return if (override != null && override.isNotBlank()) File(override) else File(".")
     }
 
-    private fun executeWithTruffle(
-        program: com.mezze.interpreter.runtime.ClosedProgram,
-        performers: List<Array<String>> = emptyList(),
-        // Entry-point identity: entry function content-hash hex (never a name).
-        entryHash: String? = null,
-        args: List<String> = emptyList(),
-        timing: Boolean = false,
-        t0: Long = System.nanoTime(),
-    ) {
+    /**
+     * Build the engine on a thread of its own, from the very start of `main`:
+     * it is the longest step of a start (~200 ms of Truffle and JVMCI start-up)
+     * and needs nothing from the app, so the app's IR is read, indexed and its
+     * entry decoded while it builds. Instrumentation flags are honoured as they
+     * were — they are all read from [args].
+     */
+    @JvmStatic
+    fun startEngine(args: List<String>, timing: Boolean, t0: Long): java.util.concurrent.Future<Engine> {
+        val f = java.util.concurrent.FutureTask { buildEngine(args, timing, t0) }
+        Thread(f, "mezze-engine").apply { isDaemon = true; start() }
+        return f
+    }
+
+    private fun joinEngine(f: java.util.concurrent.Future<Engine>): Engine = try {
+        f.get()
+    } catch (e: java.util.concurrent.ExecutionException) {
+        throw e.cause ?: e
+    }
+
+    private fun buildEngine(args: List<String>, timing: Boolean, t0: Long): Engine {
         fun mark(label: String) {
             if (timing) System.err.println("[${(System.nanoTime() - t0) / 1_000_000}ms] $label")
         }
@@ -439,6 +457,24 @@ object EmbeddedExec {
             else -> "ON"
         }
         mark("Engine built (JIT $jitState)")
+        return engine
+    }
+
+    private fun executeWithTruffle(
+        program: com.mezze.interpreter.runtime.ClosedProgram,
+        performers: List<Array<String>> = emptyList(),
+        // Entry-point identity: entry function content-hash hex (never a name).
+        entryHash: String? = null,
+        args: List<String> = emptyList(),
+        timing: Boolean = false,
+        t0: Long = System.nanoTime(),
+        engineAhead: java.util.concurrent.Future<Engine>? = null,
+    ) {
+        fun mark(label: String) {
+            if (timing) System.err.println("[${(System.nanoTime() - t0) / 1_000_000}ms] $label")
+        }
+        val engine = joinEngine(engineAhead ?: startEngine(args, timing, t0))
+        mark("engine joined")
         // Ground truth for "does this binary JIT?".
         //   HotSpotTruffleRuntime → JIT via Graal partial evaluation
         //   DefaultTruffleRuntime → pure interpreter
@@ -598,10 +634,28 @@ object EmbeddedExec {
 
             context.eval(source)
             mark("context.eval() returned")
+            if (System.getenv("MEZZE_STARTUP_STATS") == "1") printStartupStats(program)
         } finally {
             context.close(true)
             mark("context closed")
         }
+    }
+
+    /**
+     * What the run did, as counts (MEZZE_STARTUP_STATS=1) — the start-up guard
+     * (StartupWorkGuardTest) bounds these, not milliseconds: functions decoded,
+     * native groups and DSL declaration files loaded, stdlib snapshot sections
+     * read, classes loaded.
+     */
+    private fun printStartupStats(program: com.mezze.interpreter.runtime.ClosedProgram) {
+        val classes = java.lang.management.ManagementFactory.getClassLoadingMXBean().totalLoadedClassCount
+        System.err.println(
+            "startup-stats functions=${program.size} decoded=${program.decodedCount()}" +
+                " nativeGroups=${com.mezze.interpreter.nodes.builtin.NativeDispatch.loadedGroupCount()}" +
+                " dslFiles=${com.mezze.interpreter.nodes.builtin.dsl.NativeBootstrap.loadedFileCount()}" +
+                " stdlibSections=${com.mezze.language.stdlib.SnapshotContainer.decodeLog().values.sum()}" +
+                " classes=$classes"
+        )
     }
 
     /**
