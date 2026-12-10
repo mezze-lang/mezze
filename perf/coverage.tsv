@@ -335,3 +335,37 @@ sorted_map	fold	91400000	2e5	200000	collfold:8	2026-11-21
 # DUPLICATE SURFACE, incidentally: first/peek_front and last/peek_back are four
 # public ops over two implementations, and each name is counted separately in the
 # coverage denominator.
+# variantcost, 2026-12-10, n=2e5, reps=500 inside the window, one PROCESS per
+# kernel, 3 warmups + 3 timed reports, MIN. Built to price a variant against a
+# RECORD OF THE SAME SHAPE before any work was spent optimising variants.
+#
+# THERE IS NO VARIANT TAX IN GUEST CODE. Against a 273 ps control: a record built
+# in a callee and read in the caller costs 432, the same through an Option costs
+# 429. Two picoseconds apart on a 1e8-iteration window, and the young-collection
+# counts are flat (3 for the control, 3 for the variant) where 1e8 live
+# allocations would have been gigabytes. Partial escape analysis is already
+# scalarising a non-escaping Option.
+#
+# AND A REAL Some/None MERGE IS CHEAPER THAN THE RECORD THAT REPLACES IT. Kernels
+# 3 and 4 always take Some, so a compiler that proved i > 0 could fold them and
+# report a variant as free while never building one. Kernel 5 alternates the tag
+# on i % 2 so both arms run and merge at the match — its checksum is the evens
+# alone (10000100000), which only comes out right if they do. It costs 635, and
+# kernel 6, the same alternating branch over a record with { val = 0 } standing
+# in for None, costs 747 with twice the collections. None carries no payload; a
+# zero-record is still an allocation.
+#
+# SO THE PLANNED VARIANT OPTIMISATION IS CANCELLED, and this is what measuring a
+# ceiling first is for: there was no gap to close. PERF-LOG's "non-escaping
+# variant pays alloc in full, build+match 8480 = alloc 3601 + match 2294" does
+# not reproduce here. That file also retracted two 17x wins of its own as
+# compiler lottery, and the deque pair I offered as independent confirmation was
+# not one (DequeNatives.isEmpty has no @TruffleBoundary and peekFront does).
+#
+# WHERE THE COST ACTUALLY IS: a variant the compiler CANNOT see through, i.e.
+# returned across a @TruffleBoundary native, where it must materialise because
+# the allocation is in host code. That is deque::peek_front's 6744, and it is a
+# BOUNDARY problem, not a variant one. The narrow-ABI fix for it is already on
+# record as yielding 1.14x, because removing the outer boundary leaves the
+# callee's own. No rows are recorded from this case: its kernels measure loop
+# shapes, not stdlib ops.
