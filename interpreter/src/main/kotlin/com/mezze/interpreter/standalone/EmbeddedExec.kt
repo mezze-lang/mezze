@@ -62,7 +62,10 @@ object EmbeddedExec {
         // While the engine builds: decode what the start decodes first (the entry,
         // its wrapper, the performers), which also readies the decoder itself.
         program.prefetch(embedded.entryHash, embedded.performerRecords)
-        if (engineAhead != null && !engineAhead.isDone) linkAhead()
+        if (engineAhead != null && !engineAhead.isDone) {
+            linkAhead()
+            lookAheadNatives(program, embedded.performerRecords)
+        }
         executeWithTruffle(
             program = program,
             performers = embedded.performerRecords,
@@ -132,6 +135,26 @@ object EmbeddedExec {
         val cl = EmbeddedExec::class.java.classLoader
         for (name in AHEAD) {
             try { Class.forName(name, false, cl).declaredConstructors } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Look up the natives the performers' ops call (two calls deep): their groups
+     * load now, while the engine builds, and a native that brings up a slow
+     * subsystem (Helidon's server or client) starts it on its own thread
+     * (NativeDispatch.WARMUPS) instead of on the program's thread at its first call.
+     */
+    private fun lookAheadNatives(program: com.mezze.interpreter.runtime.ClosedProgram, performers: List<Array<String>>) {
+        try {
+            val ops = ArrayList<FunctionIR>()
+            for (pr in performers) {
+                var i = 2
+                while (i + 1 < pr.size) { program.function(com.mezze.language.typedast.Hash(pr[i]))?.let { ops.add(it) }; i += 2 }
+            }
+            val natives = com.mezze.interpreter.runtime.ReachabilityWalker.nativesCalled(ops, { program.function(it) }, 2)
+            for (n in natives) com.mezze.interpreter.nodes.builtin.NativeDispatch.lookAhead(n)
+        } catch (_: Throwable) {
+            // Only ever an early start of work the program does anyway.
         }
     }
 

@@ -67,7 +67,32 @@ object ReachabilityWalker {
         return visited
     }
 
-    private fun collectHashRefs(node: NodeIR, refs: MutableSet<Hash>) {
+    /**
+     * The natives [roots] call, within [depth] direct calls of them — what a
+     * start can know about the subsystems a program is about to bring up
+     * (NativeDispatch.handlerOf starts their warm-up).
+     */
+    fun nativesCalled(roots: Collection<FunctionIR>, lookup: (Hash) -> FunctionIR?, depth: Int): Set<String> {
+        val natives = LinkedHashSet<String>()
+        val seen = HashSet<Hash>()
+        var level = roots.toList()
+        for (d in 0..depth) {
+            val next = ArrayList<FunctionIR>()
+            for (fn in level) {
+                if (!seen.add(fn.hash)) continue
+                val refs = LinkedHashSet<Hash>()
+                collectHashRefs(fn.body, refs, natives)
+                if (d < depth) for (h in refs) if (h !in seen) lookup(h)?.let { next.add(it) }
+            }
+            level = next
+        }
+        return natives
+    }
+
+    private fun collectHashRefs(node: NodeIR, refs: MutableSet<Hash>) = collectHashRefs(node, refs, null)
+
+    private fun collectHashRefs(node: NodeIR, refs: MutableSet<Hash>, natives: MutableSet<String>?) {
+        fun collectHashRefs(n: NodeIR, r: MutableSet<Hash>) = collectHashRefs(n, r, natives)
         when (node) {
             is CallDirectIR -> { refs.add(node.targetHash); node.args.forEach { collectHashRefs(it, refs) } }
             is PartialApplyDirectIR -> { refs.add(node.targetHash); node.partialFields.forEach { collectHashRefs(it.value, refs) } }
@@ -90,6 +115,7 @@ object ReachabilityWalker {
             }
             is CallLocalIR -> collectHashRefs(node.arg, refs)
             is CallNativeIR -> {
+                natives?.add(node.name)
                 collectHashRefs(node.arg, refs)
                 node.args.forEach { collectHashRefs(it, refs) }
             }

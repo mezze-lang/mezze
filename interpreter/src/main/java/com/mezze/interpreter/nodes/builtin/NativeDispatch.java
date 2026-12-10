@@ -130,6 +130,23 @@ public final class NativeDispatch extends MezzeNode {
         target.put(name, handler);
     }
 
+    /**
+     * Natives whose first call brings up a slow subsystem, with what brings it up
+     * ahead of time on another thread — declared where the native is registered.
+     * {@link #handlerOf} starts it the first time the native is looked up (a
+     * start's scan of what the program will call, or the bytecode compiler).
+     */
+    private static final Map<String, Runnable> WARMUPS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void warmsUp(String name, Runnable warmUp) {
+        if (target == HANDLERS) WARMUPS.put(name, warmUp);
+    }
+
+    /** Look [name] up — loading its group, and starting its warm-up if it declares one. */
+    public static void lookAhead(String name) {
+        handlerOf(name);
+    }
+
     /** The groups, in the order the table was once filled whole. */
     static final String[] GROUPS = {
         "int", "float_basic", "string_basic", "bool", "seq", "iter", "list", "set", "sorted_set", "map",
@@ -229,6 +246,15 @@ public final class NativeDispatch extends MezzeNode {
 
     /** The handler registered under [name], loading its group if it is not loaded yet; null for no such native. */
     private static NativeHandler handlerOf(String name) {
+        NativeHandler h = lookup(name);
+        if (h != null && !WARMUPS.isEmpty()) {
+            Runnable w = WARMUPS.get(name);
+            if (w != null) w.run();
+        }
+        return h;
+    }
+
+    private static NativeHandler lookup(String name) {
         NativeHandler h = HANDLERS.get(name);
         if (h != null || allLoaded) return h;
         Integer g = groupIndex().get(name);
@@ -3521,6 +3547,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // === HTTP Client ===
         reg("__native_http_client_create", (r, c) -> IONatives.httpClientCreate(r));
+        warmsUp("__native_http_client_create", HttpWarmup::client);
         reg("__native_http_client_close", (r, c) -> IONatives.httpClientClose(r));
         reg("__native_http_request", (r, c) -> IONatives.httpRequest(r));
         reg("__native_http_stream_open", (r, c) -> IONatives.httpStreamOpen(r));
@@ -3529,6 +3556,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // === HTTP Server ===
         reg("__native_http_server_start", (r, c) -> HttpServerNatives.httpServerStart(r));
+        warmsUp("__native_http_server_start", HttpWarmup::server);
         reg("__native_http_server_port", (r, c) -> HttpServerNatives.httpServerPort(r));
         reg("__native_http_server_stop", (r, c) -> HttpServerNatives.httpServerStop(r));
         reg("__native_http_request_read_chunk", (r, c) -> HttpServerNatives.requestReadChunk(r));
