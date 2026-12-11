@@ -110,6 +110,38 @@ receiver. This is handled in three layers, all typed:
 3. **Runtime backstop**: if a version skews mid-flight, the receiver hits an unknown
    native and returns `Err { MissingNative }` over the wire — never a crash.
 
+### 2.4 Hash stability across versions — when "same hash" stops meaning "same behaviour"
+
+Shipping code by hash is only safe if an equal hash means equal behaviour on
+both nodes. Today a declaration's identity (`DeclIdentity`) hashes its code, the
+hashes of everything it uses (operators included), its name, `pub`, and any type
+annotation. It does **not** depend on machine, path, OS/arch, formatting,
+comments, or declaration order. Where it can still break:
+
+| Change | Identity hashes | Risk |
+|---|---|---|
+| stdlib Mezze code changes (new `mez`) | change for that code and everything using it | none — correct |
+| hashing scheme / parser representation changes (new `mez`) | **all** change, even for identical source | not wrong, but every node re-fetches everything; silent |
+| a native's behaviour changes (new `mez`) | **unchanged** — natives are hashed by name only | **same hash, different behaviour** |
+| lowering/compiler changes (new `mez`) | unchanged; compiled IR differs | nodes must agree on compiler version, or compile on arrival |
+| GraalVM/JDK update | unchanged (hashes come from Mezze source) | natives built on the JDK may behave differently (double printing, regex, tz data, Unicode) |
+| polyglot / Maven dependency update | unchanged (foreign calls are by name) | same hash, different behaviour |
+
+**Planned fixes (do these when distributed compute is built):**
+1. Hash a native reference as **name + signature + per-native version**; bump the
+   version whenever its behaviour changes, including through a GraalVM/JDK update.
+2. Put a **hash-scheme version** into every identity, so a scheme change is
+   explicit rather than silent.
+3. Extend the §2.3 handshake fingerprint to: Mezze version, compiler (lowering)
+   version, GraalVM version, native-ABI set with versions, and the dependency lock.
+4. Keep the runtime base identical on every node (no per-app trimming of natives
+   or runtime libraries), so a shipped closure's natives always pre-exist.
+
+**Open design questions:** identical `effect` / `ability` / variant `type`
+declarations in two modules currently share one identity, while `newtype` is
+salted by module path — pick one rule. And names are part of the hash, so a
+rename invalidates every caller up the graph (Unison hashes without names).
+
 ---
 
 ## 3. The type-level contract
