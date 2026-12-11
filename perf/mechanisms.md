@@ -13,7 +13,7 @@ The inventory is the interpreter's own `@Operation` classes, so it
 cannot drift from the code: an operation added to the language
 appears below as **UNMEASURED** without anyone remembering it.
 
-`143 operations · 135 with an emit site · 12 with a number`
+`161 operations · 153 with an emit site · 23 with a number`
 
 An operation's cost is not one number, so a row carries its REGIME.
 A record that does not escape costs 432 ps and the same record
@@ -57,38 +57,51 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `TailCallDirectN` | — | | | emitted, no number |
 | `TailCallIndirect` | — | | | emitted, no number |
 
-## Calls (0 of 9 numbered)
+## Calls (2 of 9 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
 | `CallByHash` | **UNMEASURED** | | | no emit site found |
-| `CallDirect1` | — | | | emitted, no number |
+| `CallDirect1` | in a fold callback, pure | 729 |  | contsurface:2 |
+| `CallDirect1` | top-level fn, one arg | 636 |  | coresurface:6 |
+| `CallDirect1` | via ability, concrete receiver | 629 |  | coresurface:8 |
+| `CallDirect1` | top-level fn, one arg (second case) [UPPER BOUND: still falling 38% at this window] | 531 |  | effectsurface:8 |
 | `CallDirect2` | — | | | emitted, no number |
 | `CallDirect3` | — | | | emitted, no number |
 | `CallDirectN` | — | | | emitted, no number |
-| `CallIndirect` | — | | | emitted, no number |
+| `CallIndirect` | dictionary passed (second case) | 689 |  | allocsurface:11 |
+| `CallIndirect` | local closure | 635 |  | coresurface:7 |
+| `CallIndirect` | dictionary passed as a VALUE | 3 027 |  | coresurface:9 |
+| `CallIndirect` | dictionary, top-level loop | 629 |  | coresurface:10 |
+| `CallIndirect` | dictionary, do-block + annotation | 627 |  | coresurface:11 |
+| `CallIndirect` | dictionary, top-level, no annotation | 624 |  | coresurface:12 |
 | `CallIndirectScalar1` | — | | | emitted, no number |
 | `CallIndirectScalar2` | — | | | emitted, no number |
 | `MonomorphicCall` | — | | | emitted, no number |
 
-## Effects and handlers (0 of 14 numbered)
+## Effects and handlers (4 of 14 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
 | `BindHandlerChainIntoResult` | — | | | emitted, no number |
 | `EffectBinding` | — | | | emitted, no number |
-| `LookupHandlerByHash` | — | | | emitted, no number |
+| `LookupHandlerByHash` | chain depth 4 [UPPER BOUND: still falling 15% at this window] | 449 |  | effectsurface:7 |
+| `LookupHandlerByHash` | after churning the same effect [UPPER BOUND: still falling 36% at this window] | 530 |  | effectsurface:9 |
+| `LookupHandlerByHash` | after churning another effect [UPPER BOUND: still falling 25% at this window] | 454 |  | effectsurface:10 |
 | `LookupParameterizedHandlerByHash` | — | | | emitted, no number |
 | `Perform` | **UNMEASURED** | | | no emit site found |
-| `PerformD` | — | | | emitted, no number |
+| `PerformD` | in a fold callback, effectful [UPPER BOUND: still falling 25% at this window] | 949 |  | contsurface:3 |
+| `PerformD` | one op, handler installed outside the loop [UPPER BOUND: still falling 25% at this window] | 469 |  | coresurface:2 |
+| `PerformD` | one op, one install outside the loop [UPPER BOUND: still falling 17% at this window] | 471 |  | effectsurface:3 |
 | `PerformMutMutateAct` | — | | | emitted, no number |
 | `PopHandlerChain` | **UNMEASURED** | | | no emit site found |
 | `PopHandlerChainScoped` | — | | | emitted, no number |
 | `PopHandlerChainSimple` | — | | | emitted, no number |
 | `PushHandlerChain` | **UNMEASURED** | | | no emit site found |
 | `PushHandlerChainScoped` | — | | | emitted, no number |
-| `PushHandlerChainSimple` | — | | | emitted, no number |
-| `UnwrapAbortValue` | — | | | emitted, no number |
+| `PushHandlerChainSimple` | install AND pop per iteration | 21 413 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install and pop, no parameters | 21 211 |  | effectsurface:11 |
+| `UnwrapAbortValue` | abort per iteration | 97 642 |  | effectsurface:6 |
 
 ## Suspension and continuations (0 of 5 numbered)
 
@@ -100,7 +113,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `DriveParked` | — | | | emitted, no number |
 | `UnwrapSuspendedInBlock` | — | | | emitted, no number |
 
-## Records (4 of 8 numbered)
+## Records (5 of 8 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -112,9 +125,9 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `MakeSingleFieldRecord` | loop-carried | 3 994 |  | surface:15 |
 | `ReadFieldByName` | — | | | emitted, no number |
 | `SpreadRecord` | — | | | emitted, no number |
-| `UpdateRecord` | — | | | emitted, no number |
+| `UpdateRecord` | two-field record, one field replaced [UPPER BOUND: still falling 28% at this window] | 11 698 |  | allocsurface:2 |
 
-## Variants (1 of 7 numbered)
+## Variants (3 of 7 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -124,9 +137,9 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `MakeVariantSingleFieldPayload` | Some/None merging at a match | 635 |  | variantcost:5 |
 | `MakeVariantSinglePayload` | — | | | emitted, no number |
 | `ReadVariantField` | — | | | emitted, no number |
-| `ReadVariantTag` | — | | | emitted, no number |
+| `ReadVariantTag` | composite: prelude Option built AND matched | 207 |  | coresurface:3 |
 | `UnwrapSinglePayload` | — | | | emitted, no number |
-| `VariantTagEquals` | — | | | emitted, no number |
+| `VariantTagEquals` | 3-constructor user variant, one arm taken | 224 |  | coresurface:4 |
 
 ## Fused loops and pipelines (0 of 6 numbered)
 
@@ -175,7 +188,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InlineStringSize` | O(1) length | 1 126 |  | surface:1 |
 | `InlineStringUnary` | to_upper, 64 chars | 54 934 |  | surface:4 |
 
-## Seq and list building (0 of 20 numbered)
+## Seq and list building (0 of 21 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -194,6 +207,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `SeqBuilderToList` | — | | | emitted, no number |
 | `SeqBuilderToSeq` | — | | | emitted, no number |
 | `SeqDrop` | — | | | emitted, no number |
+| `SeqGet` | — | | | emitted, no number |
 | `SeqGetAt` | — | | | emitted, no number |
 | `SeqGetFromEnd` | — | | | emitted, no number |
 | `SeqSize` | — | | | emitted, no number |
@@ -222,21 +236,42 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `MakeLambda` | — | | | emitted, no number |
 | `MakeLambdaByHash` | **UNMEASURED** | | | no emit site found |
 
-## Strings and interpolation (0 of 4 numbered)
+## Strings and interpolation (1 of 4 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
 | `ArrayGetString` | — | | | emitted, no number |
 | `InterpolateString` | — | | | emitted, no number |
-| `InterpolateString1` | — | | | emitted, no number |
+| `InterpolateString1` | one slot | 9 873 |  | allocsurface:4 |
 | `MatchStringInterp` | — | | | emitted, no number |
 
-## Everything else (0 of 12 numbered)
+## Everything else (1 of 29 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
 | `AddLong` | **UNMEASURED** | | | no emit site found |
 | `BuiltinSumBytes` | — | | | emitted, no number |
+| `BuiltinSumLongSeq` | — | | | emitted, no number |
+| `BuiltinSumRangeLong` | — | | | emitted, no number |
+| `DirectAdd` | nested arithmetic | 771 |  | allocsurface:21 |
+| `DirectAdd` | nested right [UPPER BOUND: still falling 8% at this window] | 637 |  | allocsurface:22 |
+| `DirectAdd` | nested, annotated | 990 |  | allocsurface:23 |
+| `DirectAdd` | nested, grounded | 907 |  | allocsurface:24 |
+| `DirectAdd` | nested, seeded | 773 |  | allocsurface:25 |
+| `DirectAnd` | — | | | emitted, no number |
+| `DirectDivide` | — | | | emitted, no number |
+| `DirectEqual` | — | | | emitted, no number |
+| `DirectGreaterThan` | — | | | emitted, no number |
+| `DirectGreaterThanOrEqual` | — | | | emitted, no number |
+| `DirectLessThan` | — | | | emitted, no number |
+| `DirectLessThanOrEqual` | — | | | emitted, no number |
+| `DirectModulo` | — | | | emitted, no number |
+| `DirectMultiply` | — | | | emitted, no number |
+| `DirectNegate` | — | | | emitted, no number |
+| `DirectNot` | — | | | emitted, no number |
+| `DirectNotEqual` | — | | | emitted, no number |
+| `DirectOr` | — | | | emitted, no number |
+| `DirectSubtract` | — | | | emitted, no number |
 | `InlineScalarInspect` | — | | | emitted, no number |
 | `IsLongBacked` | — | | | emitted, no number |
 | `IsNotNull` | — | | | emitted, no number |

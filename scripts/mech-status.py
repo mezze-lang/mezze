@@ -65,6 +65,24 @@ def operations():
         # and brace-free so it cannot run past the class it belongs to.
         out += re.findall(r"@Operation\b(?:[^{};]*?)\bclass\s+([A-Za-z0-9_]+)",
                           src, re.S)
+        # AND THE PROXIES, which the first version of this missed — twenty of
+        # them, including every arithmetic and comparison operation in the
+        # language. `@OperationProxy(value = DirectAddNode.class, name =
+        # "DirectAdd")` declares an operation just as surely as an inner class
+        # does, and `a + b` is lowered through DirectAdd while the AddLong inner
+        # class is superseded and emitted nowhere. Leaving them out put the
+        # denominator at 143 when it is 163, and briefly had the generated page
+        # showing AddLong with five numbers AND listed as having no emit site —
+        # a contradiction that was the mapping's fault and the scan's together.
+        for m in re.finditer(r"@OperationProxy\s*\(([^)]*)\)", src, re.S):
+            body = m.group(1)
+            named = re.search(r'name\s*=\s*"([A-Za-z0-9_]+)"', body)
+            if named:
+                out.append(named.group(1))
+            else:
+                cls = re.search(r"value\s*=\s*([A-Za-z0-9_.]+?)(?:Node)?\.class", body)
+                if cls:
+                    out.append(cls.group(1).split(".")[-1])
     return sorted(set(out))
 
 
