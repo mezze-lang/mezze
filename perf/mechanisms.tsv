@@ -202,3 +202,20 @@ PushHandlerChainSimple	install and pop, no parameters	21211	1e8	1	effectsurface:
 PushHandlerChainSimple	install AND pop per iteration	21836	4e7	1	effectsurface:5	2026-12-11
 PushHandlerChainSimple	install and pop, invalidation skipped (UNSOUND probe)	12007	4e7	1	effectsurface:5	2026-12-11
 PushHandlerChainSimple	install and pop, no parameters	21264	4e7	1	effectsurface:11	2026-12-11
+#
+# AND THE ThreadLocal IS A MEASURED DEAD END, recorded because I pointed at it
+# an hour after writing that a ranked item must say what was already tried.
+# project_monitor_outranks_the_threadlocal has a probe that REMOVED the
+# ThreadLocal reaching 21 639 ps, while making a synchronized early return
+# lock-free on the same build reached 19 781 — better, from half the samples.
+# Its rule is the general one: time parked in a monitor-enter is credited by the
+# sampler to whatever frame sits beside it, so a profile that ranks a map lookup
+# or a thread-local above a synchronized call in the same loop is ranking the
+# neighbour. That same note is why the invalidation path is already lock-free,
+# which is why my probe's 9 829 ps is what REMAINS of it rather than all of it.
+#
+# WHAT IS LEFT TO SUSPECT: push and pop are each @TruffleBoundary, priced at
+# 4 196 ps a crossing against 658 for an ordinary call. Two an iteration plus
+# the array stores and counters accounts for most of 12 007 — the same defect,
+# and the same fix, as the four buffer operations that moved 11x to 20x this
+# week by leaving the boundary for an inline operation.
