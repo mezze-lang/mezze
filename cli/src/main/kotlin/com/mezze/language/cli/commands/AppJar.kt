@@ -193,8 +193,10 @@ internal object AppJar {
         val cd = ByteBuffer.allocate(Math.toIntExact(cdSize)).order(ByteOrder.LITTLE_ENDIAN)
         while (cd.hasRemaining()) if (ch.read(cd, cdOffset + cd.position()) < 0) return null
         val bytes = cd.array()
-        // Each record: where it is in the directory, how long, its entry's local offset, whether the jar keeps it.
+        // Each record: where it is in the directory, how long, its entry's local offset, whether the jar keeps it,
+        // its compressed size and whether a data descriptor follows its data.
         val at = IntArray(count); val size = IntArray(count); val local = LongArray(count); val keep = BooleanArray(count)
+        val packed = LongArray(count); val described = BooleanArray(count)
         val seen = HashSet<String>(count * 2)
         var p = 0
         for (i in 0 until count) {
@@ -204,6 +206,8 @@ internal object AppJar {
             val c = cd.getShort(p + 32).toInt() and 0xFFFF
             if ((cd.getInt(p + 20).toLong() and 0xFFFFFFFFL) == 0xFFFFFFFFL || (cd.getInt(p + 24).toLong() and 0xFFFFFFFFL) == 0xFFFFFFFFL) return null
             local[i] = cd.getInt(p + 42).toLong() and 0xFFFFFFFFL
+            packed[i] = cd.getInt(p + 20).toLong() and 0xFFFFFFFFL
+            described[i] = (cd.getShort(p + 8).toInt() and 0x8) != 0
             if (local[i] == 0xFFFFFFFFL || local[i] >= cdOffset || p + 46 + n > bytes.size) return null
             val name = String(bytes, p + 46, n, Charsets.UTF_8)
             at[i] = p; size[i] = 46 + n + x + c
@@ -211,18 +215,35 @@ internal object AppJar {
             p += size[i]
         }
         if (p != bytes.size) return null
-        // An entry's bytes run from its local header to the next entry's (the last one's, to the directory).
-        // Several records may name one entry (a jar merged from many, each with its own LICENSE): the
-        // entry's bytes are copied once, when a record of it is kept.
-        val offsets = local.distinct().sorted()
-        val keptAt = HashSet<Long>()
-        for (i in 0 until count) if (keep[i]) keptAt.add(local[i])
+        // An entry's bytes are its local header, name and extra, its data and the descriptor after it if it has
+        // one — and no more: a jar merged from many (a shadow jar) can hold local entries no record names
+        // between two that are (each merged jar's own META-INF/LICENSE.txt). Copied up to the next entry,
+        // those came along, and a reader that walks the local entries in order (JarInputStream: the native
+        // build's) met a second LICENSE.txt and refused the jar ("duplicate entry").
+        // Several records may name one entry: its bytes are copied once, when a record of it is kept.
+        val keptAt = HashMap<Long, Int>()
+        for (i in 0 until count) if (keep[i]) keptAt.putIfAbsent(local[i], i)
+        val ends = HashMap<Long, Long>(keptAt.size * 2)
+        val head = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+        val sig = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        for ((from, i) in keptAt) {
+            head.clear()
+            while (head.hasRemaining()) if (ch.read(head, from + head.position()) < 0) return null
+            if (head.getInt(0) != LOCAL) return null
+            var end = from + 30 + (head.getShort(26).toInt() and 0xFFFF) + (head.getShort(28).toInt() and 0xFFFF) + packed[i]
+            if (described[i]) {
+                sig.clear()
+                while (sig.hasRemaining()) if (ch.read(sig, end + sig.position()) < 0) return null
+                end += if (sig.getInt(0) == 0x08074b50) 16 else 12
+            }
+            if (end > cdOffset) return null
+            ends[from] = end
+        }
         val movedTo = HashMap<Long, Long>(keptAt.size * 2)
         val runs = ArrayList<LongArray>()
         var out = 0L
-        for ((k, from) in offsets.withIndex()) {
-            val to = if (k + 1 < offsets.size) offsets[k + 1] else cdOffset
-            if (from !in keptAt) continue
+        for (from in keptAt.keys.sorted()) {
+            val to = ends.getValue(from)
             movedTo[from] = out
             val last = runs.lastOrNull()
             if (last != null && last[0] + last[1] == from) last[1] += to - from else runs.add(longArrayOf(from, to - from))

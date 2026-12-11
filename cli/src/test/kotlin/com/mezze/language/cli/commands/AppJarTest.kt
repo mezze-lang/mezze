@@ -52,6 +52,52 @@ class AppJarTest {
         z.entries().toList().map { e -> e.name to z.getInputStream(e).readBytes().contentHashCode().toString() }
     }
 
+    /**
+     * [jar] with the directory record of [name] taken out: its local entry stays where it was, named by
+     * nothing — what a shadow jar merged from many holds (each merged jar's own META-INF/LICENSE.txt).
+     */
+    private fun orphan(jar: File, name: String) {
+        val b = jar.readBytes()
+        val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val endAt = b.size - 22
+        val count = bb.getShort(endAt + 10).toInt()
+        val cdOffset = bb.getInt(endAt + 16)
+        val kept = java.io.ByteArrayOutputStream()
+        var p = cdOffset; var n = 0
+        repeat(count) {
+            val len = 46 + bb.getShort(p + 28) + bb.getShort(p + 30) + bb.getShort(p + 32)
+            if (String(b, p + 46, bb.getShort(p + 28).toInt()) != name) { kept.write(b, p, len); n++ }
+            p += len
+        }
+        val cd = kept.toByteArray()
+        val end = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x06054b50).putShort(0).putShort(0).putShort(n.toShort()).putShort(n.toShort())
+            .putInt(cd.size).putInt(cdOffset).putShort(0).array()
+        jar.writeBytes(b.copyOfRange(0, cdOffset) + cd + end)
+    }
+
+    /** Every entry a reader walking the jar's local entries in order meets (JarInputStream: the native build's). */
+    private fun streamed(jar: File): List<String> = java.util.zip.ZipInputStream(jar.inputStream().buffered()).use { z ->
+        generateSequence { z.nextEntry }.map { it.name }.toList()
+    }
+
+    @Test
+    fun `a local entry the runtime's directory does not name is not copied`() {
+        val rt = File(dir, "merged-runtime.jar")
+        ZipOutputStream(rt.outputStream()).use { z ->
+            for ((name, text) in listOf("com/example/A.class" to "class A", "orphan/LICENSE.txt" to "a merged jar's licence", "com/example/B.class" to "class B")) {
+                z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry()
+            }
+        }
+        orphan(rt, "orphan/LICENSE.txt")
+        assertTrue("orphan/LICENSE.txt" in streamed(rt), "the runtime jar does not hold the orphan entry the test needs")
+        val out = File(dir, "app.jar")
+        assertTrue(AppJar.write(out, rt, File(dir, "templates"), app))
+        val named = ZipFile(out).use { z -> z.entries().toList().map { it.name } }
+        assertEquals(named, streamed(out), "a reader walking the jar's entries meets entries its directory does not name")
+        ZipFile(out).use { z -> assertEquals("class B", String(z.getInputStream(z.getEntry("com/example/B.class")).readBytes())) }
+    }
+
     @Test
     fun `the jar has the runtime's entries then the app's, and is a jar`() {
         val rt = runtimeJar()
