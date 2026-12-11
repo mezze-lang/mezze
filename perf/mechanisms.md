@@ -104,6 +104,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `PushHandlerChainSimple` | install AND pop per iteration | 21 836 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, invalidation skipped (UNSOUND probe) | 12 007 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, no parameters | 21 264 |  | effectsurface:11 |
+| `PushHandlerChainSimple` | install and pop, NO boundary (probe, 4.6x WORSE) | 100 146 |  | effectsurface:5 |
 | `UnwrapAbortValue` | abort per iteration | 97 642 |  | effectsurface:6 |
 
 ## Suspension and continuations (0 of 5 numbered)

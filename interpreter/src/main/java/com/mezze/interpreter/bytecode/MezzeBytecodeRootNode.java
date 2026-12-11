@@ -5590,6 +5590,27 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = Hash.class)
     public static final class PushHandlerChainSimple {
+        // THE BOUNDARY IS LOAD-BEARING AND NOW MEASURED. It looked like the
+        // suspect: install costs ~21 900 ps an iteration against ~422 for an
+        // op reaching an already-installed handler, a probe skipping the
+        // assumption invalidation accounts for ~9 800 of that, and each of
+        // push/pop crosses a boundary priced at 4196 ps — which would have
+        // accounted for most of the ~12 100 left over.
+        //
+        // IT IS THE OPPOSITE. Two binaries differing only in this annotation,
+        // crossed with MEZZE_SKIP_HANDLER_INVALIDATE, two passes, controls
+        // flat within 2%:
+        //
+        //                      invalidating   skipped
+        //   boundaried .......... 21 911      12 183
+        //   NO boundary ......... 100 146     89 697     4.6x WORSE
+        //
+        // So the annotation is not costing the install, it is saving 78 000 ps
+        // of it. Partially evaluating a body that calls ThreadLocal.get and can
+        // grow an array costs far more than the crossing it avoids — which is
+        // the same shape as the string-concat boundary that had to stay, from a
+        // different direction. DO NOT REMOVE IT; the number is here so the next
+        // person does not spend the cycle finding out again.
         @TruffleBoundary
         @Specialization
         public static void doPush(Hash effectHash, Object handler) {
@@ -5640,6 +5661,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      */
     @Operation
     public static final class PopHandlerChainSimple {
+        // The pop half — see PushHandlerChainSimple for the measurement that
+        // says this annotation is worth 4.6x and must stay.
         @TruffleBoundary
         @Specialization
         public static void doPop() {

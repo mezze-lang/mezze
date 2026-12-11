@@ -219,3 +219,30 @@ PushHandlerChainSimple	install and pop, no parameters	21264	4e7	1	effectsurface:
 # the array stores and counters accounts for most of 12 007 — the same defect,
 # and the same fix, as the four buffer operations that moved 11x to 20x this
 # week by leaving the boundary for an inline operation.
+#
+# ─── AND THE BOUNDARY IS NOT THE 12 000 EITHER: IT IS SAVING 78 000 ─────────
+# The arithmetic said two @TruffleBoundary crossings at 4196 ps each would
+# account for most of the install's unexplained remainder. A 2x2 says the
+# annotation is load-bearing. Two binaries differing only in it, crossed with
+# MEZZE_SKIP_HANDLER_INVALIDATE, two passes, controls flat within 2%:
+#
+#                        invalidating   skipped
+#   boundaried ............. 21 911     12 183
+#   NO boundary ............ 100 146    89 697    4.6x WORSE
+#
+# Partially evaluating a push whose body calls ThreadLocal.get and can grow an
+# array costs far more than the crossing it avoids. Same shape as the string
+# concat boundary that had to stay for the native image, arriving from the
+# other direction: there the PE-safe form allocated more than the 4.2 ns it
+# saved, here the PE'd form is 4.6x the boundaried one outright.
+PushHandlerChainSimple	install and pop, NO boundary (probe, 4.6x WORSE)	100146	4e7	1	effectsurface:5	2026-12-11
+#
+# SO TWO SUSPECTS ARE ELIMINATED AND THE 12 000 STANDS UNEXPLAINED. Not the
+# ThreadLocal (a probe removing it reached 21 639, recorded in
+# project_monitor_outranks_the_threadlocal), not the boundary (this), and not
+# the assumption invalidation (that is the other 9 800). What is left in the
+# pair is four array stores, two counters and a depth check — which cannot be
+# 12 ns — so the cost is NOT in push/pop at all and the next probe belongs
+# elsewhere: most likely in what `perform H in body` compiles to around them,
+# since a perform leaves the fused tail-loop tier and the tier control only
+# accounts for the loop, not for re-entering a handler scope every iteration.
