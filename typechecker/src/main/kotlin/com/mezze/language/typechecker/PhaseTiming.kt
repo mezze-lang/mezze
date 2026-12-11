@@ -30,6 +30,7 @@ object PhaseTiming {
     private val stack = ThreadLocal.withInitial { ArrayList<Frame>() }
 
     fun begin(): Long {
+        if (!on) return 0L
         stack.get().add(Frame().also { it.startCpu = cpu(); it.startAlloc = alloc(); if (stack.get().size < 5) it.startTotal = totalAlloc() })
         return System.nanoTime()
     }
@@ -53,6 +54,7 @@ object PhaseTiming {
     private fun usedHeap(): Long = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
 
     fun end(module: String?, name: String, start: Long) {
+        if (!on) return
         val dt = System.nanoTime() - start
         val s = stack.get()
         val f = s.removeAt(s.size - 1)
@@ -71,6 +73,7 @@ object PhaseTiming {
     }
 
     fun endAcc(name: String, start: Long) {
+        if (!on) return
         val dt = System.nanoTime() - start
         val s = stack.get()
         val f = s.removeAt(s.size - 1)
