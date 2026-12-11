@@ -12,20 +12,6 @@ The area pages under `perf/areas/` are prose. PERF-LOG.md is the
 narrative: what was tried, what the cause turned out to be, and what
 was reverted.
 
-## The two ledgers
-
-`coverage.tsv` + the generated module pages are the STDLIB half: 1 508
-operations, keyed on each module's own `pub let` declarations.
-
-`mechanisms.tsv` + `mechanisms.md` are the CORE half: 143 operations, keyed on
-the interpreter's `@Operation` classes. Most of what a program pays is not in a
-module — how a call is made, how an effect is dispatched, whether an allocation
-escapes — and that half used to live only as prose in `areas/`, where it went
-stale three times in one afternoon.
-
-Both denominators are read out of the source, so neither page can drift from
-the code.
-
 ## Data structures
 
 | module | ops | benched | numbered | cover |
@@ -40,10 +26,10 @@ the code.
 | [str](datastructures/str.md) | 32 | 10 | 5 | 31% |
 | [iter](datastructures/collections-iter.md) | 31 | 16 | 14 | 52% |
 | [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 2 | 4 | 7% |
-| [bytes](datastructures/collections-bytes.md) | 25 | 16 | 13 | 64% |
+| [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
 | [char](datastructures/char.md) | 14 | 0 | 0 | 0% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **630** | **168** | **124** | **27%** |
+| **subtotal** | **631** | **168** | **124** | **27%** |
 
 ## Core types
 
@@ -140,17 +126,32 @@ the code.
 | [tryable](meta/abilities-tryable.md) | 0 | 0 | 0 | — |
 | **subtotal** | **50** | **0** | **0** | **0%** |
 
+## The two ledgers
+
+`coverage.tsv` and the module tables below are the STDLIB half,
+keyed on each module's own `pub let` declarations.
+
+[`mechanisms.md`](mechanisms.md) and `mechanisms.tsv` are the CORE
+half, keyed on the interpreter's `@Operation` classes. Most of what
+a program pays is not in a module — how a call is made, how an
+effect is dispatched, whether an allocation escapes — and that half
+used to live only as prose in `areas/`, where it went stale three
+times in one afternoon.
+
+Both denominators are read out of the source, so neither page can
+drift from the code.
+
 ## Whole stdlib
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 630 | 168 | 124 | 27% |
+| Data structures | 631 | 168 | 124 | 27% |
 | Effects | 566 | 0 | 0 | 0% |
 | Numbers and math | 102 | 4 | 1 | 4% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1473** | **196** | **142** | **13%** |
+| **TOTAL** | **1474** | **196** | **142** | **13%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

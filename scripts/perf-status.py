@@ -310,6 +310,21 @@ def main():
 
     to, tb, tn = (sum(g[1] for g in gtot), sum(g[2] for g in gtot),
                   sum(g[3] for g in gtot))
+    # THE OTHER HALF OF THE LEDGER, said here because this page is the entry
+    # point and the stdlib tables below account for only one of the two. Written
+    # into the GENERATOR rather than the page: perf/README.md is generated, and
+    # a paragraph added to it by hand lasted exactly until the next run.
+    H += ["## The two ledgers", "",
+          "`coverage.tsv` and the module tables below are the STDLIB half,",
+          "keyed on each module's own `pub let` declarations.", "",
+          "[`mechanisms.md`](mechanisms.md) and `mechanisms.tsv` are the CORE",
+          "half, keyed on the interpreter's `@Operation` classes. Most of what",
+          "a program pays is not in a module — how a call is made, how an",
+          "effect is dispatched, whether an allocation escapes — and that half",
+          "used to live only as prose in `areas/`, where it went stale three",
+          "times in one afternoon.", "",
+          "Both denominators are read out of the source, so neither page can",
+          "drift from the code.", ""]
     H += ["## Whole stdlib", "", "| group | ops | benched | numbered | cover |",
           "|---|---|---|---|---|"]
     for label, o, b, n in sorted(gtot, key=lambda g: -g[1]):

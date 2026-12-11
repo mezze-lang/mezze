@@ -4,7 +4,7 @@
 
 # bytes
 
-`std::collections::bytes` · 25 operations · 16 with a bench row · 13 with a number · point floor `bytes::size` = 416 ps · walk floor `bytes::concat` = 40 ps/elem
+`std::collections::bytes` · 26 operations · 16 with a bench row · 13 with a number · point floor `bytes::size` = 416 ps · walk floor `bytes::concat` = 40 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -14,6 +14,7 @@
 | `drop` | — | | | | called in fuseall, no number |
 | `empty` | **UNMEASURED** | | | | |
 | `ends_with` | **UNMEASURED** | | | | |
+| `equals` | **UNMEASURED** | | | | |
 | `fold` | 155 503 | 1024 | 151 | 3.8x walk | bytesurface:8 |
 | `from_base64` | **UNMEASURED** | | | | |
 | `from_hex` | **UNMEASURED** | | | | |
@@ -34,6 +35,6 @@
 | `to_seq` | 389 643 | 1024 | 380 | 9.5x walk | bytesurface:12 |
 | `to_str` | **UNMEASURED** | | | | |
 
-## Unmeasured (9 of 25)
+## Unmeasured (10 of 26)
 
-`concat_all`, `contains`, `empty`, `ends_with`, `from_base64`, `from_hex`, `repeat`, `take`, `to_str`
+`concat_all`, `contains`, `empty`, `ends_with`, `equals`, `from_base64`, `from_hex`, `repeat`, `take`, `to_str`
