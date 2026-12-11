@@ -101,6 +101,9 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `PushHandlerChainScoped` | — | | | emitted, no number |
 | `PushHandlerChainSimple` | install AND pop per iteration | 21 413 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, no parameters | 21 211 |  | effectsurface:11 |
+| `PushHandlerChainSimple` | install AND pop per iteration | 21 836 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install and pop, invalidation skipped (UNSOUND probe) | 12 007 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install and pop, no parameters | 21 264 |  | effectsurface:11 |
 | `UnwrapAbortValue` | abort per iteration | 97 642 |  | effectsurface:6 |
 
 ## Suspension and continuations (0 of 5 numbered)

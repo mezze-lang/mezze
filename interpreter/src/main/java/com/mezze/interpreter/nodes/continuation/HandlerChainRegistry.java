@@ -412,8 +412,33 @@ public final class HandlerChainRegistry {
      * push/pop pair does — see {@code EffectState.lastAssumptionHash} for why
      * the map lookup is worth memoising.
      */
+    /**
+     * CEILING PROBE, not an optimisation: {@code MEZZE_SKIP_HANDLER_INVALIDATE=1}
+     * makes this a no-op.
+     *
+     * <p>Installing a handler per iteration costs ~21 000 ps against ~430 for
+     * an operation reaching an already-installed one — 50x — and PERF-LOG's
+     * reading of that, written without measuring it, is that "it invalidates
+     * the chain-stable assumption on every push and pop, so it is paying
+     * deoptimisation, not just bookkeeping". Everything else in {@code
+     * pushSimple} is four array stores and two counters, so either that reading
+     * is right and this call is nearly the whole 21 ns, or it is wrong and the
+     * cost is somewhere nobody has looked.
+     *
+     * <p>THE SWITCH IS UNSOUND ON PURPOSE and must never default on. Skipping
+     * invalidation leaves a specialized perform site holding cached dispatch
+     * across a handler change — the WRONG HANDLER, not merely a slow one, which
+     * is the same soundness hole this method's own memo comment is careful
+     * about. It exists to put a number on the ceiling so the real fix (hoisting
+     * a loop-invariant install out of the loop, which is a compiler
+     * transformation) can be ranked against the work it costs.
+     */
+    private static final boolean SKIP_INVALIDATE =
+        "1".equals(System.getenv("MEZZE_SKIP_HANDLER_INVALIDATE"));
+
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
+        if (SKIP_INVALIDATE) return;
         noteEffectStateThread();
         HANDLER_CHAIN_STABLE.invalidate();
         if (effectHash == null) return;

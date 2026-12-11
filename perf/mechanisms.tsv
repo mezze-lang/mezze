@@ -162,3 +162,43 @@ PushHandlerChainSimple	install and pop, no parameters	21211	1e8	1	effectsurface:
 # the inventory was missing all twenty @OperationProxy declarations, among them
 # every arithmetic and comparison operation and `DirectDivide`, the subject of
 # PERF-LOG's open item on integer division.
+#
+# ─── THE CEILING ON THE HANDLER INSTALL, 2026-12-11 ──────────────────────────
+# Installing a handler per iteration costs 50x an operation reaching an
+# already-installed one, and PERF-LOG's reading of that — written without
+# measuring it — was "it invalidates the chain-stable assumption on every push
+# and pop, so it is paying deoptimisation, not just bookkeeping". Confirmed in
+# the code: pushSimple is four array stores and two counters plus
+# invalidateAssumptions, which invalidates a GLOBAL (HANDLER_CHAIN_STABLE) and
+# a per-effect assumption on every push AND every pop.
+#
+# So the ceiling was measured before anything was built, with an env-gated probe
+# (MEZZE_SKIP_HANDLER_INVALIDATE=1) that makes the call a no-op. One binary, two
+# environments, two passes, agreeing within 1%:
+#
+#   row                          invalidating   skipped
+#   k2 tier control ..................   422       428    flat, so the table holds
+#   k3 op installed outside ..........   457       418    flat
+#   k5 install+pop per iteration ..... 21 836    12 007    1.82x
+#   k11 install+pop, no parameters ... 21 264    11 954    1.78x
+#
+# THE READING WAS PARTLY RIGHT AND THE SIZE WAS WRONG. The invalidations are 45%
+# of the install — 9 829 ps of 21 836 — not "nearly the whole thing". So a SOUND
+# version of that fix caps at 1.82x, which is worth having and is not the 50x.
+#
+# AND 12 007 ps OF THE INSTALL IS NOT THE INVALIDATION. That is still 28x the
+# tier control, for a push and a pop whose remaining work is a ThreadLocal get,
+# four array stores, two counters and a @TruffleBoundary either side. Nobody has
+# looked there, and it is now the larger half. NEW OPEN QUESTION, with a size.
+#
+# (The probe also skips noteEffectStateThread, which is an early-returning
+# identity compare against an AtomicReference — nanoseconds, not microseconds —
+# so the attribution above is safe.)
+#
+# THE SWITCH IS UNSOUND AND DEFAULTS OFF. Skipping invalidation leaves a
+# specialized perform site holding cached dispatch across a handler change: the
+# WRONG handler, not merely a slow one. It stays in the tree as the instrument
+# that ranks the fix, never as the fix.
+PushHandlerChainSimple	install AND pop per iteration	21836	4e7	1	effectsurface:5	2026-12-11
+PushHandlerChainSimple	install and pop, invalidation skipped (UNSOUND probe)	12007	4e7	1	effectsurface:5	2026-12-11
+PushHandlerChainSimple	install and pop, no parameters	21264	4e7	1	effectsurface:11	2026-12-11
