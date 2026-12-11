@@ -21,6 +21,7 @@ use std::collections::map
 use std::collections::bytes
 use std::collections::list
 use std::collections::set
+use std::collections::nonemptylist
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
 use std::datetime::{ duration_to_nanos, sub_duration }
@@ -270,6 +271,28 @@ let go_z2 = { i, acc, m } ->
   else go_z2 { i = i - 1, acc = acc + map::size { m = m } + map::size { m = m }, m = m }
 let k_map_size_2x = { n } -> go_z2 { i = n, acc = 0, m = map::insert { m = map::empty {}, k = 1, v = 1 } }
 
+
+## 30. `nonemptylist::size` — THE FIFTH CONTAINER'S O(1) READ, and the row this
+## case was missing. `MezzeNonEmptyList.size()` is `elements.length`, so this
+## belongs beside kernels 9, 12, 18 and 19: the same read on a map, a str, a
+## bytes and a seq, in one process, which is the only way the five are
+## comparable.
+##
+## IT HAD NO BENCH AT ALL. `perf/coverage.tsv` carried a number for it citing a
+## case called `nelsort` — and `bench/cases/nelsort` does not exist, so the
+## figure came from a case that has since been deleted and nothing measured the
+## operation any more. A stale bench reference, the same defect as the
+## `dsmore:12` one already noted in that file.
+##
+## The list is built ONCE, outside the loop: `from_seq` returns an Option and
+## allocating per iteration would price the construction, not the read. The
+## checksum is 3n, which only comes out right if the size is read every pass.
+let go_nel = { i, acc, xs } ->
+  if i <= 0 then acc
+  else go_nel { i = i - 1, acc = acc + nonemptylist::size { xs = xs }, xs = xs }
+let k_nel_size = { n } -> match nonemptylist::from_seq { xs = [1, 2, 3] } is
+  Some { val } -> go_nel { i = n, acc = 0, xs = val }
+  None -> 0
 
 ## 18/19. `size` ON A CONCRETE TYPE AGAINST `size` ON A GENERIC ONE.
 ##
@@ -622,4 +645,8 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     k_seq_get_literal { n = n }
     report { name = "29 seq get (lit)", n = n, r = time_it { f = {} -> k_seq_get_literal { n = n } } }
     report { name = "29 seq get (lit)", n = n, r = time_it { f = {} -> k_seq_get_literal { n = n } } }
+  else if k == 30 then do
+    k_nel_size { n = n }
+    report { name = "30 nel size    ", n = n, r = time_it { f = {} -> k_nel_size { n = n } } }
+    report { name = "30 nel size    ", n = n, r = time_it { f = {} -> k_nel_size { n = n } } }
   else println { msg = "unknown kernel" }

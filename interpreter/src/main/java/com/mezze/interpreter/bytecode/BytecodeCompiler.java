@@ -4172,7 +4172,11 @@ public final class BytecodeCompiler {
             // NativeDispatch's string-keyed HANDLERS map behind a boundary.
             // The class comment above calls the old per-parameter-name shape a
             // hole; this was the container still in it.
-            "__native_buffer_size");
+            "__native_buffer_size",
+            // The nonempty list, added 2026-12-11: `size()` is
+            // `elements.length` and it measured 11 827 ps against 415 for the
+            // same read on a map. Fifth container, last one on the route.
+            "__native_nel_size");
 
     /**
      * The container `is_empty` natives, in ONE place — the Bool peer of

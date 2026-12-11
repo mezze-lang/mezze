@@ -178,6 +178,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InlineMapSize` | map, O(1) field | 415 |  | mapsurface:5 |
 | `InlineMapSize` | bytes, O(1) field | 416 |  | bytesurface:1 |
 | `InlineMapSize` | buffer, O(1) field | 422 |  | buffersurface:1 |
+| `InlineMapSize` | nonemptylist, O(1) field | 669 |  | allocsurface:30 |
 | `InlineSeqGetRaw` | — | | | emitted, no number |
 | `InlineSetInsert` | — | | | emitted, no number |
 | `InlineSortedElementAt` | — | | | emitted, no number |

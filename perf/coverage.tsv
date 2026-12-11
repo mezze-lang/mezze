@@ -813,3 +813,47 @@ buffer	write_byte	1682	1e8	1	buffersurface:3	2026-12-10
 # boundary because the partially-evaluated form pulled a bounds-check FAILURE
 # path into the image and failed native analysis at 57s. hasRoom/
 # writeByteUnchecked split the fast path from it, and :cli:installNative passes.
+#
+# ─── nonemptylist::size's `per` WAS WRONG, AND THE OP WAS 28x ────────────────
+# The row recorded 2026-11-13 reads `nonemptylist size 11827 2e4 100` — per=100,
+# as though size walks the list. MezzeNonEmptyList.size() is `elements.length`:
+# an array length read, O(1), per=1. Found by READING THE GENERATED PAGE while
+# writing a status summary — it printed a "point floor" of 11 827 ps next to a
+# "walk floor" of 118 ps/elem computed from that same row, which is only
+# possible if one of them is nonsense. Both were: the point floor came from a
+# per>1 row (fixed in perf-status.py) and the per was wrong (fixed here).
+#
+# AND THE CORRECTED ROW IS THE FIFTH CONTAINER ON THE RECORD-ABI ROUTE. 11 827
+# ps for an O(1) array read against 415 for the same read on a map and 416 on
+# bytes — 28x — because __native_nel_size was still reached through
+# NativeDispatch's string-keyed registry behind a boundary, building a
+# MezzeRecord for its one argument. The other four moved 11x to 20x this week by
+# joining the emitter's inline-operation set; this one now joins them.
+nonemptylist	size	11827	2e4	1	nelsort	2026-11-13
+#
+# ─── nonemptylist::size JOINS THE INLINE OPERATION — 11.3x, 2026-12-11 ───────
+# The fifth and last container found on the record-ABI route. Two binaries
+# differing only in the emitter's set entry (an env switch cannot reach a stdlib
+# pub let's lowering — ab.sh rule 7), two passes, controls flat:
+#
+#   nonemptylist::size  n=1e8   7 547 -> 669 ps   11.3x
+#   map::size (already inline)    686 ->  670     flat, the comparand
+#   fused-loop control            216 ->  214     flat
+#
+# 669 against map::size's 666-670 IN THE SAME PROCESS. Five containers now
+# answer an O(1) read at one value.
+#
+# AND IT HAD NO BENCH TO MEASURE IT WITH. The 11 827 ps figure above cites
+# `nelsort`, and bench/cases/nelsort DOES NOT EXIST — the number came from a
+# case that has since been deleted, and nothing had measured the operation
+# since. A stale bench reference, the same defect as the `dsmore:12` one noted
+# earlier in this file, and invisible until something tried to use it. So
+# allocsurface gains kernel 30, beside the same read on a map (9), a str (12),
+# a bytes (18) and a seq (19) — one process, which is the only way the five are
+# comparable. The list is built ONCE outside the loop, because from_seq returns
+# an Option and allocating per iteration would price the construction; the
+# checksum is 3n so it only comes out right if the size is read every pass.
+#
+# The 7 547 here and the 11 827 above are not the same measurement: that one was
+# at n=2e4 in a deleted case, this at n=1e8. 7 547 is the honest before.
+nonemptylist	size	669	1e8	1	allocsurface:30	2026-12-11

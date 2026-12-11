@@ -346,4 +346,48 @@ class ContainerSizeInlineTest {
             """.trimIndent()
         ))
     }
+
+    /**
+     * THE NONEMPTY LIST, the fifth container and the last one that was still
+     * on the record-ABI route. Found by reading the GENERATED page rather than
+     * the set: `nonemptylist`'s point floor printed as 11 827 ps, which is
+     * `size` over a hundred elements, next to a walk floor of 118 ps/elem
+     * computed from the very same row — and `MezzeNonEmptyList.size()` is
+     * `elements.length`, so the row's `per` was wrong AND the op was 28x the
+     * same read on a map.
+     *
+     * The route is asserted, not the answer, for the reason this whole file
+     * exists: a size is a size whichever way it was reached.
+     */
+    @Test
+    fun `nonemptylist size reaches the inline operation`() {
+        assertEquals(3L, MezzeTestHelper.run(
+            """
+            use std::collections::nonemptylist
+            use std::collections::seq
+            match nonemptylist::from_seq { xs = [4, 5, 6] } is
+                Some { val } -> nonemptylist::size { xs = val }
+                None -> 0
+            """.trimIndent()
+        ))
+        assertTrue("__native_nel_size" in sizeNativesEmitted(),
+            "nonemptylist::size did not reach InlineMapSize: $emitted")
+    }
+
+    /**
+     * And a ONE-element list, where `elements.length` is 1 and an off-by-one in
+     * the specialization would be invisible in the three-element case above.
+     */
+    @Test
+    fun `nonemptylist size of a single element`() {
+        assertEquals(1L, MezzeTestHelper.run(
+            """
+            use std::collections::nonemptylist
+            use std::collections::seq
+            match nonemptylist::from_seq { xs = [9] } is
+                Some { val } -> nonemptylist::size { xs = val }
+                None -> 0
+            """.trimIndent()
+        ))
+    }
 }

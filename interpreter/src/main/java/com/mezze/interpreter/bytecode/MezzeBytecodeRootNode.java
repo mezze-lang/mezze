@@ -695,6 +695,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 com.mezze.interpreter.nodes.builtin.io.IONatives.MezzeBuffer b) {
             return (long) b.getPosition();
         }
+
+        // THE NONEMPTY LIST, the fifth container and the last one found on the
+        // record-ABI route. `MezzeNonEmptyList.size()` is `elements.length` —
+        // O(1), an array length read — and it measured 11 827 ps against this
+        // operation's 415 for the same read on a map (`nelsort`, 2026-11-13).
+        // 28x, for the same reason the other four paid it.
+        //
+        // NO FUSION RISK, checked rather than assumed: the hazard this class's
+        // sibling test documents is DECLARING a size native in
+        // NativeSignatures, which makes ChainCanonicalizer refuse a chain that
+        // mentions it — `seq::map` + `size` is 1503x on that path.
+        // `__native_nel_size` is not declared, and the only `__native_nel`
+        // references in the fuser are a prefix constant and a comment about
+        // `__native_nel_to_seq`.
+        @Specialization
+        public static long doNonEmptyList(
+                com.mezze.interpreter.nodes.builtin.collections
+                        .NonEmptyListNatives.MezzeNonEmptyList xs) {
+            return (long) xs.size();
+        }
     }
 
     /**

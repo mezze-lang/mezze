@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 2 with a bench row · 4 with a number · walk floor `nonemptylist::size` = 118 ps/elem
+`std::collections::nonemptylist` · 29 operations · 3 with a bench row · 4 with a number · point floor `nonemptylist::size` = 669 ps · walk floor `nonemptylist::fold_left` = 1 220 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,11 +15,11 @@
 | `cons` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 10.3x walk | fuseall:3 |
+| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 1.0x walk | fuseall:3 |
 | `fold_right` | **UNMEASURED** | | | | |
 | `from_head_tail` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in fuseall, no number |
+| `from_seq` | — | | | | called in allocsurface, fuseall, no number |
 | `get` | **UNMEASURED** | | | | |
 | `head` | **UNMEASURED** | | | | |
 | `intersperse` | **UNMEASURED** | | | | |
@@ -29,15 +29,15 @@
 | `reduce` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | 11 827 | 100 | 118 | 1.0x walk | nelsort |
-| `sort` | 875 225 | 400 | 2 188 | 18.5x walk | nelsort |
-| `sort_by` | 4 254 247 | 400 | 10 635 | 90.1x walk | nelsort |
+| `size` | 669 |  |  | 1.0x | allocsurface:30 |
+| `sort` | 875 225 | 400 | 2 188 | 1.8x walk | nelsort |
+| `sort_by` | 4 254 247 | 400 | 10 635 | 8.7x walk | nelsort |
 | `sum` | **UNMEASURED** | | | | |
 | `tail` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |
 | `to_seq` | **UNMEASURED** | | | | |
 | `zip` | **UNMEASURED** | | | | |
 
-## Unmeasured (27 of 29)
+## Unmeasured (26 of 29)
 
-`all`, `any`, `append`, `append_list`, `cons`, `contains`, `flat_map`, `fold_right`, `from_head_tail`, `from_list`, `get`, `head`, `intersperse`, `last`, `map`, `prepend_list`, `reduce`, `reverse`, `singleton`, `size`, `sort`, `sort_by`, `sum`, `tail`, `to_list`, `to_seq`, `zip`
+`all`, `any`, `append`, `append_list`, `cons`, `contains`, `flat_map`, `fold_right`, `from_head_tail`, `from_list`, `get`, `head`, `intersperse`, `last`, `map`, `prepend_list`, `reduce`, `reverse`, `singleton`, `sort`, `sort_by`, `sum`, `tail`, `to_list`, `to_seq`, `zip`

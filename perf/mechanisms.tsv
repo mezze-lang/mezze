@@ -246,3 +246,4 @@ PushHandlerChainSimple	install and pop, NO boundary (probe, 4.6x WORSE)	100146	4
 # elsewhere: most likely in what `perform H in body` compiles to around them,
 # since a perform leaves the fused tail-loop tier and the tier control only
 # accounts for the loop, not for re-entering a handler scope every iteration.
+InlineMapSize	nonemptylist, O(1) field	669	1e8	1	allocsurface:30	2026-12-11
