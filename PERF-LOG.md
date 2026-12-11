@@ -210,16 +210,58 @@ it, for the second time in one afternoon (`to_upper` was the first). Both were
 findable with one grep. A ranked item now has to say what was already tried
 before it gets a number.
 
-### 4. Integer division costs 1203 ps per element — cause unknown, which is why it ranks here
+### 4. ~~Integer division costs 1203 ps per element — cause unknown~~ — CAUSE, CEILING AND FIX ALL ALREADY ON RECORD
 
-`bytesurface:9` and `bytesurface:15` differ in ONE character — the callback is
-`x / 2` in one and `x * 2` in the other — and cost 1495501 against 263435 ps per
-1024 bytes. So the divide is 1203 ps per element and 83% of `bytes::map`.
-Dividing by a power of two is the one divide every compiler strength-reduces to
-a shift, so 1.2 ns says this one is not reduced and probably is not an intrinsic
-either. No ceiling yet and no cause: the next step is a probe in the numbers
-phase, not a fix. `project_boxing_elimination_blocked` is SUPERSEDED and boxing
-elimination is ON for `{long,double,boolean}`, so that is not the answer.
+The number is right and every word after it was wrong. `bytesurface` 9 and 15
+differ in one character and cost 1 495 501 against 263 435 ps per 1024 bytes, so
+the divide is ~1 200 ps an element and 83% of `bytes::map`. I ranked that as "no
+ceiling yet and no cause". There was a cause, a ceiling AND a named fix, in two
+places I had not read:
+
+  - **bytesurface's own kernel 15 header**: inside `bytes::map` the literal
+    "arrives as a runtime `long`" and so "cannot be strength-reduced to a
+    shift".
+  - **`BytesMapArithRewriter`'s header**: "row 9's entire residual is ONE
+    INSTRUCTION. DIV is 1 452 ps/byte against MUL's 252 — 1 200 ps/byte of
+    division, 5.73x — because the literal arrives as a runtime `long`. A
+    `@ConstantOperand` would fix that and is NOT done here: it needs a Bytecode
+    DSL operation rather than a native, and `BytesSumPrimitiveTest` records that
+    routing bytes through the generic fused loop was built, measured and found
+    not worth having."
+
+So the ceiling is MUL's 252 ps/byte, the fix is a `@ConstantOperand`, and it is
+deferred against a related negative result. Not an open question — a known one
+with a stated price.
+
+WHAT bench/cases/divcost ADDS, since it was built before any of that was read:
+an independent confirmation, in guest code, that the mechanism is the constant
+and not the operator. Nine kernels at n=1e8 and 4e8, agreeing within 3%, control
+213 ps, net of control:
+
+```
+  div by 2 ............  241   <- CHEAPER than add (315) or multiply (316)
+  div by 3 ............  278
+  mod by 2 ............  311
+  mod by 7 ............  513
+  div, DISCARDED ......  420
+  div by a RUNTIME value 1 223  <- matches bytesurface's ~1 200 an element
+```
+
+**A divide by a constant is the cheapest operator in the language**, and a divide
+by a runtime value costs 982 ps more. That is what strength reduction is worth,
+and it rules out "division is inherently slow" as a reading of row 9. It also
+shows a DISCARDED divide is not eliminated — 420 ps net for a result nothing
+reads — because `Int` overflow raises here, so division-by-zero and
+`Long.MIN_VALUE / -1` make it a side effect the compiler will not drop.
+
+THE PROCESS LESSON, which is the third instance in two days and the reason this
+entry is this long. `to_upper` and `str::concat` were both ranked as open and
+both turned out already settled; I found those by grepping PERF-LOG, and so I
+kept grepping PERF-LOG. This one's cause was in the BENCH CASE's header and in
+the implementing PASS's header — neither of which PERF-LOG mentions. **Before
+ranking a gap: read the case the number came from, and the pass that produced
+it.** A bench kernel's comment is where the person who wrote the number put what
+they knew.
 
 ### 5. Folding a hash map costs 6.6x folding a sorted one — kind B
 
@@ -7889,8 +7931,81 @@ the loop in Java; it cannot call a guest handler") but no number for the cost of
 the install itself. 90 ns per install is the number, and it says plainly that a
 `perform` inside a loop is a different order of magnitude from a `perform`
 outside one. Whether 90 ns is near ITS floor is a separate question and still
-UNKNOWN — it invalidates the chain-stable assumption on every push and pop, so
-it is paying deoptimisation, not just bookkeeping.
+UNKNOWN — ~~it invalidates the chain-stable assumption on every push and pop, so
+it is paying deoptimisation, not just bookkeeping.~~
+
+> **MEASURED 2026-12-11, and that reading is 45% right.** Install is now 21 836
+> ps (it has come down 2.73x since the 90 ns above). `pushSimple` is four array
+> stores and two counters plus `invalidateAssumptions`, which invalidates a
+> global `HANDLER_CHAIN_STABLE` AND a per-effect assumption on every push and
+> every pop — so the guess had the mechanism right. An env-gated probe
+> (`MEZZE_SKIP_HANDLER_INVALIDATE=1`, deliberately unsound, default off) makes
+> that call a no-op:
+>
+> ```
+>   row                          invalidating   skipped
+>   tier control ...................   422        428    flat
+>   op installed outside ...........   457        418    flat
+>   install+pop per iteration ...... 21 836     12 007   1.82x
+>   install+pop, no parameters ..... 21 264     11 954   1.78x
+> ```
+>
+> So the invalidations are 9 829 ps of 21 836 — not "nearly the whole thing",
+> and **a sound version of that fix caps at 1.82x**. Which is worth having, and
+> is not the 50x the row looks like.
+>
+> **The larger half is now the open question: 12 007 ps that is NOT the
+> invalidation**, still 28x the tier control, for a push and a pop whose
+> remaining work is a `ThreadLocal` get, four array stores, two counters and a
+> `@TruffleBoundary` either side. Nobody has looked there. The `abort` profile
+> independently names `ThreadLocal.get` as one of its three costs — ~~so that is
+> where to look first~~ **and that is exactly the wrong place.**
+> `project_monitor_outranks_the_threadlocal` records a probe that REMOVED the
+> ThreadLocal and reached 21 639 ps, while making a `synchronized` early return
+> lock-free on the same build reached 19 781 — better, from half the samples.
+> Its rule: time parked in a monitor-enter is credited by the sampler to
+> whatever frame sits beside it, so when a profile ranks a thread-local above a
+> `synchronized` call in the same loop, suspect the ranking. The ThreadLocal is
+> a measured dead end and I pointed at it anyway, one hour after writing that a
+> ranked item has to say what was already tried.
+>
+> ~~WHAT THE ARITHMETIC POINTS AT INSTEAD: push and pop are each
+> `@TruffleBoundary`... two crossings an iteration plus the array stores
+> accounts for most of 12 007, the same fix as the four buffer operations.~~
+>
+> **MEASURED, AND IT IS THE OPPOSITE: the boundary is SAVING 78 000 ps.** Two
+> binaries differing only in that annotation, crossed with the invalidation
+> probe, two passes, controls flat within 2%:
+>
+> ```
+>                      invalidating   skipped
+>   boundaried ........... 21 911      12 183
+>   NO boundary .......... 100 146     89 697    4.6x WORSE
+> ```
+>
+> Partially evaluating a body that calls `ThreadLocal.get` and can grow an array
+> costs far more than the crossing it avoids. That is the string-concat boundary
+> rule arriving from the other direction — there the PE-safe formulations
+> allocated more than the 4.2 ns they saved, here the PE'd form is 4.6x the
+> boundaried one outright. The annotation now carries the number so nobody
+> spends this cycle again.
+>
+> **SO THREE SUSPECTS ARE ELIMINATED AND THE 12 000 STANDS UNEXPLAINED**: not
+> the ThreadLocal (removing it reached 21 639), not the boundary (this), not the
+> assumption invalidation (that is the other 9 800). What remains inside the
+> pair is four array stores, two counters and a depth check, which cannot be
+> 12 ns — so THE COST IS NOT IN push/pop AT ALL, and the next probe belongs
+> outside them: in what `perform H in body` compiles to around the pair. A
+> `perform` leaves the fused tail-loop tier, and kernel 2 controls for the loop
+> leaving that tier — not for re-entering a handler SCOPE every iteration,
+> which nothing has priced.
+>
+> The sound fix for the invalidation half is not a runtime guard — skipping it
+> when the pushed handler is identical to the one already answering is unsound,
+> because the matching POP genuinely changes the answer and a `perform` between
+> the two would reach a stale handler. It is hoisting a loop-invariant install
+> out of the loop, which is a compiler transformation and now has a 1.82x
+> ceiling to be ranked against.
 
 **4. Abort costs 333 821 ps — 334 ns, 3.7x the install it sits on top of.** That
 is an exception throw (`AbortPerformException`) per iteration, and the figure is

@@ -247,3 +247,65 @@ PushHandlerChainSimple	install and pop, NO boundary (probe, 4.6x WORSE)	100146	4
 # since a perform leaves the fused tail-loop tier and the tier control only
 # accounts for the loop, not for re-entering a handler scope every iteration.
 InlineMapSize	nonemptylist, O(1) field	669	1e8	1	allocsurface:30	2026-12-11
+#
+# ─── THE ARITHMETIC FAMILY, 2026-12-11, bench/cases/divcost ─────────────────
+# Nine kernels, one process each, at n=1e8 and 4e8 — every row agreeing within
+# 3% across that 4x window, so these are converged. Control 213 ps; the net
+# column is what the operator costs above the loop that carries it.
+#
+#   row                     ps/iter    net
+#   1 control .................. 213     —
+#   4 div by 2 ................. 454    241   <- CHEAPER THAN ADD OR MULTIPLY
+#   5 div by 3 ................. 491    278
+#   7 mod by 2 ................. 524    311
+#   2 add a constant ........... 528    315
+#   3 mul by 2 ................. 529    316
+#   8 mod by 7 ................. 726    513
+#   9 div, result DISCARDED .... 633    420
+#   6 div by a VARYING value .. 1436   1223
+#
+# DIVISION BY A CONSTANT IS STRENGTH-REDUCED AND IS THE CHEAPEST OPERATOR HERE.
+# 241 ps net against 316 for a multiply by the same constant and 315 for an add.
+# A divide by a RUNTIME value costs 1 223 — so 982 ps is what the reduction is
+# worth, measured in guest code for the first time.
+#
+# AND A DISCARDED DIVIDE IS NOT ELIMINATED: 420 ps net for a result nothing
+# reads, against 241 for one that is used. Int overflow RAISES in this language,
+# so the divide carries division-by-zero and the Long.MIN_VALUE/-1 case, and
+# those make it a side effect the compiler will not drop. The used row being
+# CHEAPER than the discarded one also says the bare-statement form is not the
+# same program as the bound one.
+#
+# MODULO IS REDUCED THE SAME WAY: 311 ps net by a power of two against 513 by 7.
+DirectDivide	by a constant power of two	454	1e8	1	divcost:4	2026-12-11
+DirectDivide	by a constant that is not a power of two	491	1e8	1	divcost:5	2026-12-11
+DirectDivide	by a RUNTIME value, nothing foldable	1436	1e8	1	divcost:6	2026-12-11
+DirectDivide	by a constant, result discarded	633	1e8	1	divcost:9	2026-12-11
+DirectAdd	a constant	528	1e8	1	divcost:2	2026-12-11
+DirectMultiply	by a constant power of two	529	1e8	1	divcost:3	2026-12-11
+DirectModulo	by a constant power of two	524	1e8	1	divcost:7	2026-12-11
+DirectModulo	by 7, the shape the m7 helpers use	726	1e8	1	divcost:8	2026-12-11
+#
+# WHAT THIS PROBE DID NOT DISCOVER, and the reason it is worth saying: the
+# bytesurface claim it was built to explain — "the divide is 1 203 ps an element
+# and 83% of bytes::map" — was ALREADY EXPLAINED, in two places I had not read.
+# bytesurface's own kernel 15 header says the literal "arrives as a runtime
+# `long`" inside bytes::map and so "cannot be strength-reduced to a shift", and
+# BytesMapArithRewriter's header gives the number (DIV 1 452 ps/byte against
+# MUL's 252, 5.73x), names the fix (a @ConstantOperand), and says why it was not
+# taken: it needs a Bytecode DSL operation rather than a native, and
+# BytesSumPrimitiveTest records that routing bytes through the generic fused
+# loop was built, measured and found not worth having.
+#
+# So PERF-LOG's open item said "no ceiling yet and no cause" when there was a
+# cause, a ceiling and a fix on record. THIRD TIME in two days that a ranked
+# item turned out already investigated — after to_upper and after str::concat —
+# and the first two were found by grepping PERF-LOG, which is why this one was
+# missed: the cause lived in the BENCH CASE's header and in the implementing
+# PASS's header, neither of which PERF-LOG mentions. Before ranking anything
+# else, read the case the number came from and the pass that produced it.
+#
+# WHAT IS GENUINELY NEW is the independent confirmation: the rewriter's claim was
+# that the in-map divide is not reduced, and these rows price both regimes in
+# guest code — 241 reduced, 1 223 not — which matches bytesurface's 1 203 an
+# element and rules out "division is inherently slow" as the reading.

@@ -13,7 +13,7 @@ The inventory is the interpreter's own `@Operation` classes, so it
 cannot drift from the code: an operation added to the language
 appears below as **UNMEASURED** without anyone remembering it.
 
-`161 operations · 153 with an emit site · 23 with a number`
+`161 operations · 153 with an emit site · 26 with a number`
 
 An operation's cost is not one number, so a row carries its REGIME.
 A record that does not escape costs 432 ps and the same record
@@ -250,7 +250,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InterpolateString1` | one slot | 9 873 |  | allocsurface:4 |
 | `MatchStringInterp` | — | | | emitted, no number |
 
-## Everything else (1 of 29 numbered)
+## Everything else (4 of 29 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -263,15 +263,20 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `DirectAdd` | nested, annotated | 990 |  | allocsurface:23 |
 | `DirectAdd` | nested, grounded | 907 |  | allocsurface:24 |
 | `DirectAdd` | nested, seeded | 773 |  | allocsurface:25 |
+| `DirectAdd` | a constant | 528 |  | divcost:2 |
 | `DirectAnd` | — | | | emitted, no number |
-| `DirectDivide` | — | | | emitted, no number |
+| `DirectDivide` | by a constant power of two | 454 |  | divcost:4 |
+| `DirectDivide` | by a constant that is not a power of two | 491 |  | divcost:5 |
+| `DirectDivide` | by a RUNTIME value, nothing foldable | 1 436 |  | divcost:6 |
+| `DirectDivide` | by a constant, result discarded | 633 |  | divcost:9 |
 | `DirectEqual` | — | | | emitted, no number |
 | `DirectGreaterThan` | — | | | emitted, no number |
 | `DirectGreaterThanOrEqual` | — | | | emitted, no number |
 | `DirectLessThan` | — | | | emitted, no number |
 | `DirectLessThanOrEqual` | — | | | emitted, no number |
-| `DirectModulo` | — | | | emitted, no number |
-| `DirectMultiply` | — | | | emitted, no number |
+| `DirectModulo` | by a constant power of two | 524 |  | divcost:7 |
+| `DirectModulo` | by 7, the shape the m7 helpers use | 726 |  | divcost:8 |
+| `DirectMultiply` | by a constant power of two | 529 |  | divcost:3 |
 | `DirectNegate` | — | | | emitted, no number |
 | `DirectNot` | — | | | emitted, no number |
 | `DirectNotEqual` | — | | | emitted, no number |

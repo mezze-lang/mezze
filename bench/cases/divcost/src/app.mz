@@ -1,0 +1,115 @@
+## WHAT INTEGER DIVISION COSTS, and whether a constant divisor is reduced.
+##
+## THE NUMBER THAT PROMPTED THIS. `bench/cases/bytesurface` rows 9 and 15 differ
+## in ONE CHARACTER — the callback is `x / 2` in one and `x * 2` in the other —
+## and cost 1 495 501 against 263 435 ps per 1024 bytes. So the divide is 1 203
+## ps PER ELEMENT and 83% of `bytes::map`. Dividing by a power of two is the one
+## divide every compiler strength-reduces to a shift, so 1.2 ns says either it
+## is not reduced, or it is not an intrinsic, or something else entirely is
+## being paid and the operator is incidental.
+##
+## NOTHING HERE FIXES ANYTHING. It is a ceiling probe: `DirectDivide` is in the
+## @Operation inventory with no number against it, and the ledger's rule is that
+## a gap gets a cause before it gets a fix.
+##
+## WHAT EACH ROW SEPARATES, which is the whole design:
+##   - 2 vs 3 vs 4   add, multiply, divide, all by a CONSTANT power of two. If
+##                   the divide is reduced to a shift these land together.
+##   - 5             divide by a constant that is NOT a power of two, so no
+##                   shift is available and a real idiv is the floor.
+##   - 6            divide by a LOOP-VARYING value, where no constant folding of
+##                  any kind is possible. 6 minus 5 is what the constant buys.
+##   - 7 vs 8       modulo by a power of two and by 7, the shape `m7` uses all
+##                  over the benches.
+##   - 9            the divide with its result UNUSED, which a dead-code pass
+##                  may remove entirely — if this reads like the control then
+##                  rows 4-8 are measuring a value that is kept, not the divide.
+##
+## Mezze's `Int` is a JVM long and overflow RAISES, so every arithmetic operator
+## here carries a check that plain Java does not. Whether THAT is the cost
+## rather than the division is exactly what rows 2-4 answer together: an add and
+## a multiply carry an overflow check too, and a divide additionally carries
+## division-by-zero and the Long.MIN_VALUE / -1 case.
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let bench = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+## ── 1. CONTROL: the loop and one add, nothing else.
+let go_ctrl = { i, acc } -> if i <= 0 then acc else go_ctrl { i = i - 1, acc = acc + i }
+
+## ── 2. ADD by a constant. Carries an overflow check and nothing else.
+let go_add = { i, acc } -> if i <= 0 then acc else go_add { i = i - 1, acc = acc + (i + 2) }
+
+## ── 3. MULTIPLY by a constant power of two — a shift, if it is reduced.
+let go_mul = { i, acc } -> if i <= 0 then acc else go_mul { i = i - 1, acc = acc + (i * 2) }
+
+## ── 4. DIVIDE by a constant power of two. THE SUBJECT.
+let go_div2 = { i, acc } -> if i <= 0 then acc else go_div2 { i = i - 1, acc = acc + (i / 2) }
+
+## ── 5. DIVIDE by a constant that is not a power of two: no shift available.
+let go_div3 = { i, acc } -> if i <= 0 then acc else go_div3 { i = i - 1, acc = acc + (i / 3) }
+
+## ── 6. DIVIDE by a LOOP-VARYING value, so nothing can be folded. `d` walks
+##      1..8 to stay clear of zero and of Long.MIN_VALUE / -1.
+let go_divv = { i, acc, d } ->
+  if i <= 0 then acc
+  else go_divv { i = i - 1, acc = acc + (i / d), d = if d >= 8 then 1 else d + 1 }
+
+## ── 7. MODULO by a power of two.
+let go_mod2 = { i, acc } -> if i <= 0 then acc else go_mod2 { i = i - 1, acc = acc + (i % 2) }
+
+## ── 8. MODULO by 7 — the shape the other benches' `m7` helper uses.
+let go_mod7 = { i, acc } -> if i <= 0 then acc else go_mod7 { i = i - 1, acc = acc + (i % 7) }
+
+## ── 9. THE DIVIDE'S RESULT DISCARDED. If this reads like the control, a dead
+##      divide is removed and rows 4-8 are pricing a KEPT value. If it reads
+##      like row 4, the divide survives even unused, which says the overflow or
+##      zero check is a side effect the compiler will not drop.
+let go_dead = { i, acc } ->
+  if i <= 0 then acc
+  else do
+    ## On its own as a statement, which is the form the compiler asks for when a
+    ## binding exists only to make an expression run (W0101).
+    i / 2
+    go_dead { i = i - 1, acc = acc + i }
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 100000000 }
+  if k == 1 then bench { name = "1 control      ", n = n, f = {} -> go_ctrl { i = n, acc = 0 } }
+  else if k == 2 then bench { name = "2 add const    ", n = n, f = {} -> go_add { i = n, acc = 0 } }
+  else if k == 3 then bench { name = "3 mul by 2     ", n = n, f = {} -> go_mul { i = n, acc = 0 } }
+  else if k == 4 then bench { name = "4 div by 2     ", n = n, f = {} -> go_div2 { i = n, acc = 0 } }
+  else if k == 5 then bench { name = "5 div by 3     ", n = n, f = {} -> go_div3 { i = n, acc = 0 } }
+  else if k == 6 then bench { name = "6 div by varying", n = n, f = {} -> go_divv { i = n, acc = 0, d = 1 } }
+  else if k == 7 then bench { name = "7 mod by 2     ", n = n, f = {} -> go_mod2 { i = n, acc = 0 } }
+  else if k == 8 then bench { name = "8 mod by 7     ", n = n, f = {} -> go_mod7 { i = n, acc = 0 } }
+  else if k == 9 then bench { name = "9 div discarded", n = n, f = {} -> go_dead { i = n, acc = 0 } }
+  else println { msg = "unknown kernel" }
