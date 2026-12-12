@@ -225,6 +225,22 @@ docker run --rm \
       -cp \"\$(cat '$IMAGE_CP_FILE'):/tmp/classes\" \
       -H:WasmAsPath=$BINARYEN/bin/wasm-as \
       MezzeWeb -o /out/mezze
+
+    # native-image only ASSEMBLES the module (wasm-as); nothing optimises it, and two thirds of
+    # it is code (the baked-in compiler and stdlib are emitted as initialisation code). A size
+    # pass takes 71 MiB to 64 MiB (brotli 18.0 to 17.2) in about 30 seconds, with the same
+    # behaviour: the whole website suite passes against it.
+    #
+    # The features are listed, NOT --all-features. With all of them the optimiser used 'exact'
+    # heap types (custom descriptors), which Node and most browsers refuse to load
+    # (\"invalid heap type 'exact'\"). The list is what the module already needs: GC, exceptions
+    # (incl. exnref), tail calls, reference types, and the small MVP-era ones.
+    $BINARYEN/bin/wasm-opt \
+      --enable-gc --enable-reference-types --enable-exception-handling --enable-tail-call \
+      --enable-bulk-memory --enable-multivalue --enable-sign-ext \
+      --enable-nontrapping-float-to-int --enable-mutable-globals \
+      -Oz /out/mezze.js.wasm -o /tmp/mezze.opt.wasm
+    mv /tmp/mezze.opt.wasm /out/mezze.js.wasm
   "
 
 # native-image also emits a .wat text dump — 545MB, and useless to the site.

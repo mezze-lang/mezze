@@ -6,7 +6,9 @@
  * R2 serves objects verbatim — it has no on-the-fly compression — so the
  * runtime went out as 56.3MB of uncompressed wasm to every visitor. Stored
  * brotli-compressed with `Content-Encoding: br` it is 11.0MB, an 80% cut on
- * the single largest asset on the site.
+ * the single largest asset on the site. (Today: 64.2MB raw, 17.2MB compressed. The
+ * runtime has grown since the numbers above; `wasm-build/build.sh` now runs a size pass
+ * before this step.)
  *
  * Quality 11 costs about two minutes here and nothing at all for the reader:
  * browsers decode brotli natively at hundreds of MB/s, streaming as the bytes
