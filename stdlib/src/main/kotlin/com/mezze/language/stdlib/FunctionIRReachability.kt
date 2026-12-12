@@ -118,6 +118,9 @@ object FunctionIRReachability {
                 for (h in node.handlers) {
                     queue.add(h.handlerHash)
                     queue.add(h.effectHash)
+                    // `perform P { config = any_port } in …` — the performer's
+                    // arguments are live code and can name globals.
+                    h.params?.let { collectHashesFromNode(it, queue) }
                 }
             }
             is com.mezze.language.truffleir.PerformOpIR -> {
@@ -159,8 +162,10 @@ object FunctionIRReachability {
                 for (c in node.cases) {
                     collectHashesFromNode(c.body, queue)
                     c.guard?.let { collectHashesFromNode(it, queue) }
+                    (c.pattern as? com.mezze.language.truffleir.PatternIR.Literal)?.let { collectHashesFromNode(it.value, queue) }
                     for (ilb in c.ifLetBindings) {
                         collectHashesFromNode(ilb.expr, queue)
+                        (ilb.pattern as? com.mezze.language.truffleir.PatternIR.Literal)?.let { collectHashesFromNode(it.value, queue) }
                     }
                 }
             }

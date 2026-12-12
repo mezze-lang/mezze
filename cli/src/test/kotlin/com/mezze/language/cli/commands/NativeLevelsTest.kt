@@ -182,6 +182,20 @@ class NativeLevelsTest {
         assertFalse("unused" in names, "a function nothing reaches is left out: $names")
     }
 
+    @Test fun `a global named only in a performer's arguments is carried`() {
+        // native-server-smoke runs `perform HelidonHttpServerWith { config = any_port } in …`:
+        // `any_port` is reached through the performer's ARGUMENTS and nowhere
+        // else. The trimmed closure once left it out, and the binary died with
+        // "Global hash not found".
+        installShell()
+        val root = File(dir, "server").apply { mkdirs() }
+        File("../fixtures/native-server-smoke").copyRecursively(root)
+        val r = mez(root, "build", "--native")
+        assertEquals(0, r.code, r.out)
+        val names = StoreSerialization.deserializeFunctionIRList(footer(File(root, ".build/server_smoke-native"))!!.first).map { it.name }
+        assertTrue("any_port" in names, names.toString())
+    }
+
     @Test fun `a missing shell with no native-image says what is needed instead of building`() {
         // No shell under the home, and PATH's native-image is the stand-in only
         // once created — here there is none at all.
