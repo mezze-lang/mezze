@@ -3133,9 +3133,9 @@ class Checker(internal val input: CoreInput) {
                 if (r.rowVar != null) throw TypeError("spread", "a spread of a record whose type is written open").worded {
                     Faults.spreadOfOpenRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(en.expr.ty))
                 }
-                for ((k, v) in explicit) s.unify(v, r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
+                for ((k, v) in explicit) s.into(r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
                     Faults.fieldAddedBySpread(e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }, r.fields.keys.toList())
-                })
+                }, v)
                 fields.putAll(r.fields)
             }
             is DFieldEntry -> Unit

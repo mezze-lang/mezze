@@ -268,7 +268,7 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
             if (fields == null) { unexpectedParams(h, given); return@map infer(given, env, null) }
             val want = s.instantiate(fields, true, map)
             // What a callback given for an open slot performs, the performer's operations and hooks perform where they run: here.
-            infer(given, env, want).also { s.unify(it.ty, want); charge(want) }
+            infer(given, env, want).also { s.into(want, it.ty); charge(want) }
         } else {
             if (fields != null && fields.fields.isNotEmpty()) throw TypeError("handler", "performer '${h.performer.localName}' needs its params")
                 .worded { Faults.performerNeedsParams(h.performer.localName, fields.fields.keys, e.loc) }

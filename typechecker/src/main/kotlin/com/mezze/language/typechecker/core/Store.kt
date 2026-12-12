@@ -801,11 +801,17 @@ class Store(private val registry: DeclarationRegistry) {
             }
             // A group still being made meets one with constructors it lacks: it takes them, and what it has beyond them is in
             // the other's written `...` ([admits]) — a closed group has no room for it.
-            metaA -> { if (onlyA != null && !admits(b)) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
-            metaB -> { if (onlyB != null && !admits(a)) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
+            // A value's closed group within an open one still being made is within it, as a value meets the position it is passed to:
+            // the open group keeps the tags it has, and [directed] checks which side was the value.
+            metaA -> { if (directing && onlyB == null && b.rowVar == null) return; if (onlyA != null && !admits(b)) fixed(b); bindRow(ta!!, ext(onlyB, tb, b)) }
+            metaB -> { if (directing && onlyA == null && a.rowVar == null) return; if (onlyB != null && !admits(a)) fixed(a); bindRow(tb!!, ext(onlyA, ta, a)) }
             else -> {
                 if (ta != tb) {
                     if (onlyA == null && onlyB == null) return
+                    // A value whose closed group lists only tags a written-open group holds is within it, as a value meets the
+                    // position it is passed to: which side is the value is checked where the direction is known ([into], [directed]),
+                    // and a position written open takes any value of the tags it lists.
+                    if ((directing || annotating) && ((ta == null && onlyA == null && writtenOpen(b)) || (tb == null && onlyB == null && writtenOpen(a)))) return
                     // A closed group missing a constructor the other has.
                     if ((ta == null && onlyB != null) || (tb == null && onlyA != null)) mismatch(a, b)
                     // Each side written open (`...`): what one lists the other's `...` may hold.
@@ -936,7 +942,9 @@ class Store(private val registry: DeclarationRegistry) {
             value is VariantType && demand is VariantType -> {
                 val v = variant(value); val d = variant(demand)
                 if (d.rowVar != null) return
-                val extra = v.rowVar == null && v.constructors.keys.any { it !in d.constructors }
+                // Any value with a tag the closed demand does not list: a value whose own group is still open has the tag too, and
+                // [unify] lets a closed group within an open one meet it without saying which was the value.
+                val extra = v.constructors.keys.any { it !in d.constructors }
                 val open = v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified()
                 if (extra || open) throw TypeError("mismatch", "Type mismatch: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
                     if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
