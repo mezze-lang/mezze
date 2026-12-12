@@ -475,6 +475,52 @@ walk ignore its stop — exactly those two tests failed and the three that shoul
 not care did not. Recorded in the test header, because a future rewrite onto the
 non-stopping walk would not be caught there.
 
+### 5e. THE FUSED TAIL LOOP IS A 4.5x PESSIMISATION ON THE PRODUCTION TARGET — kind A, and it inverts a lot of this file
+
+Measured 2026-12-13 with `ab.sh`'s new `AB_NATIVE=1` mode, `bench/cases/coresurface`,
+converged on SVM across a 4x window (k1 2 285 -> 2 280, k5 511 -> 511):
+
+| kernel | JVM | SVM | SVM/JVM |
+|---|---|---|---|
+| 1 — the FUSED tail loop | 208 | **2 280** | **11.0x slower** |
+| 5 — THE SAME LOOP kept off that tier | 414 | **511** | 1.23x |
+| 6 — a direct call | 626 | 716 | 1.14x |
+
+**Everything except the fused loop is ~1.2x slower on SVM, which is the ordinary
+SVM-versus-C2 gap. The fused tail loop alone is 11x. So ON SVM THE FUSED TIER IS
+4.5x SLOWER THAN NOT BEING IN IT** — 2 280 against 511 — where on the JVM it is
+2x FASTER (208 against 414). The ordering inverts between the two targets.
+
+SAME BYTECODE, SAME DECISION, BOTH TARGETS. `MEZZE_TRACE_SELFTAIL` prints
+`lambda params=2 tier=FUSED` from the native binary and the JVM launcher alike,
+so this is not a different tier being chosen — it is the same tier performing
+oppositely.
+
+**WHY THIS MATTERS MORE THAN THE NUMBER.** Reaching this tier is a stated goal of
+work recorded all over this file. `ParamScalarizer`'s own note: "With two
+parameters instead of one record... two parameters make the branch a self tail
+call over positional arithmetic, which is what `FusedLongTailLoop` matches on. The
+allocation going away is most of the 12x; THE TIER IS THE REST." `effectsurface`
+and `coresurface` both use "declines the fused tier" to explain their regimes, and
+`recsplit` reads its rows against a control that is in it. If the tier is a
+pessimisation on SVM, then every "and it now reaches the fused tier" gain is
+smaller than recorded on the target that ships, and some may be losses.
+
+**THE LIKELY MECHANISM, stated as a hypothesis because it is not yet measured.**
+The fused tier's whole point is to run the loop "in Java with no per-iteration
+bytecode dispatch" — one node invocation that iterates internally. On the JVM that
+Java loop is ordinary hot code and C2 compiles it with a profile. SVM AOT-compiles
+Java once, with no profile, and its runtime JIT compiles TRUFFLE trees, not
+arbitrary Java methods — so the fused loop plausibly runs forever in unprofiled
+AOT code while the bytecode loop it replaced gets Truffle-compiled properly. That
+would make the tier fast on the JVM and slow on SVM BY CONSTRUCTION, not by
+accident, and it predicts the same inversion for every other
+"run it in Java instead of bytecode" optimisation in the tree.
+
+NEXT: this needs its own A/B — one binary with the tier's emit gate off, both
+targets — before any conclusion is drawn about the work that targeted it. The
+control to watch is kernel 5, which must not move.
+
 ### 5c. The long trie's UNBOXED storage is a liability for every callback op — 2.3x, ~40x the allocation, kind C
 
 OPEN, and deliberately not attempted: the lever is a primitive callback ABI.
