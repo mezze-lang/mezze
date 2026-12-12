@@ -713,9 +713,9 @@ object NativeBuildPath {
 
     /**
      * The user functions [entryHash] can reach, by the same IR walk that decides
-     * which stdlib functions an app carries. The app's own performer records are
-     * registered whether or not anything performs them, so their op functions
-     * are seeds too. If the entry is not among [lowered], nothing is trimmed.
+     * which stdlib functions an app carries. Seeds: the entry, the entry
+     * module's `__entry__` wrapper, and the op functions of the app's own
+     * performer records (registered whether or not anything performs them). If the entry is not among [lowered], nothing is trimmed.
      */
     internal fun reachableUserCode(
         lowered: List<FunctionIR>,
@@ -731,6 +731,10 @@ object NativeBuildPath {
             com.mezze.language.stdlib.FunctionIRReachability.collectHashesFromNode(fn.body, queue)
         }
         visit(entry)
+        // The module's entry wrapper binds its top-level values as globals and
+        // is run before the entry (PipelineRunner); without it the runtime runs
+        // the entry's body for that step and then the entry — twice.
+        lowered.filter { it.name == com.mezze.language.ast.MagicParams.ENTRY_FN }.forEach { visit(it) }
         for (rec in performerRecords) {
             // [performerHash, effectHash, opHash0, opName0, opHash1, opName1, …]
             var i = 2

@@ -164,22 +164,28 @@ class NativeLevelsTest {
         assertArrayEquals(shellBytes, bin.readBytes().copyOfRange(0, shellBytes.size), "on the same shell")
     }
 
-    @Test fun `the app carries the user code its entry reaches, not the whole module`() {
+    @Test fun `the app carries the user code its entry reaches, not every module`() {
         installShell()
         val root = project(main = """
             use std::effects::log::{println, Console}
+            use lib
 
-            let used = { n } -> if n < 1 then 0 else used { n = n - 1 } + 1
-            let unused = { n } -> if n < 1 then 7 else unused { n = n - 1 } * 2
             let main = {} -> perform Console in do
-                let a = used { n = 3 }
+                let a = lib::used { n = 3 }
                 println { msg = "v=$(a.to_str{})" }
+        """.trimIndent() + "\n")
+        File(root, "src/lib.mz").writeText("""
+            pub let used = { n } -> if n < 1 then 0 else used { n = n - 1 } + 1
+            pub let unused = { n } -> if n < 1 then 7 else unused { n = n - 1 } * 2
         """.trimIndent() + "\n")
         val r = mez(root, "build", "--native")
         assertEquals(0, r.code, r.out)
         val names = StoreSerialization.deserializeFunctionIRList(footer(File(root, ".build/demo-native"))!!.first).map { it.name }
         assertTrue(names.containsAll(listOf("main", "used")), names.toString())
-        assertFalse("unused" in names, "a function nothing reaches is left out: $names")
+        assertFalse("unused" in names, "a function in another module nothing reaches is left out: $names")
+        // The entry module's wrapper, which binds its globals before main runs;
+        // without it the runtime ran main twice.
+        assertTrue("__entry__" in names, names.toString())
     }
 
     @Test fun `a global named only in a performer's arguments is carried`() {
