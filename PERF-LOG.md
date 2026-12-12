@@ -573,29 +573,46 @@ candidate causes, three eliminated by measurement and the fourth confirmed:
     difference, ~18% of the gap. Building the primitive-storage fix off the
     source reading alone would have won 18% of a 24x and left the headline
     standing — the `iter::unfold` trap, where fusion was worth 6.5x of 700x.
-  * IT IS THE GENERIC MERGE, RUNNING PER CALL. A counter on
-    `SpreadRecord.doGeneric` prints on the first call for BOTH kernels:
-    `[spreadop] GENERIC path taken (LinkedHashMap merge)`. So every iteration
-    builds a `LinkedHashMap`, merges the spread source into it, and hands off —
-    and the `doCachedShape` specialisation whose own comment says it exists to
-    "skip the LinkedHashMap merge entirely" never activates. The GC counts said
-    so before the counter did: 279 collections for the Str spread against 34 for
-    the explicit spelling, which is what a per-call map allocates and the cached
-    path would not.
+  * ~~IT IS THE GENERIC MERGE, RUNNING PER CALL.~~ **WRONG, AND CORRECTED THE
+    SAME DAY — the generic merge runs THREE TIMES in a whole program, not per
+    iteration.** The first probe printed on its first call and then only every
+    10 000 000 hits, which cannot tell a one-off from a per-iteration path; it
+    announced "GENERIC path taken" and I read that as the hot loop. A counter
+    printing every 1 000 hits, at n=100 000, prints exactly three lines for both
+    kernels — hits #1, #2, #3 and nothing after. Those are startup and stdlib
+    spreads (this file notes every stdlib spread is partial). THE HOT LOOP USES
+    `doCachedShape`.
+    The generated code agrees and I should have read it first: the only route to
+    `doGeneric` is `count0_ >= 3`, more than three distinct source shapes at one
+    site, and kernel 5 sees two (the all-long literal, then the all-object
+    result) while kernel 8 sees one.
+    The GC counts do NOT support the per-call-map reading either — 279 against
+    34 is ~8x, where a LinkedHashMap plus entries per iteration would be far
+    more. I quoted them as corroboration when they were only consistent.
 
-NOT a `limit = "3"` exhaustion: the Str kernel has ONE stable source shape from
-its first iteration and still goes generic. The suspect is structural — that
-specialisation's `@Cached` initialisers read `@Variadic Object[] values`
-(`@Cached("getSpreadSource(entryNames, values).getShape()")`), and a cache
-initialised from a variadic operand may not be instantiable, in which case the
-DSL silently prefers the `replaces = "doCachedShape"` generic. Restructuring it —
-guarding on `entryNames` identity and taking the spread source as its own
-operand — is the next step, and it is a Bytecode DSL change that deserves its own
-pass rather than being bolted onto this measurement.
+**SO THE CAUSE IS STILL OPEN**, and the remaining structural difference between
+the two kernels is the OPERATION SHAPE, not the merge. Kernel 4 emits
+`MakeRecord2.doLongLong`, a fixed-arity operation taking two primitive `long`
+operands. Kernel 5 emits the VARIADIC `SpreadRecord`: the IR dump shows
+`create.variadic count(2)`, so the operands are collected into an `Object[]` per
+call and the `long i` is boxed to enter it, then `doCachedShape` allocates a
+second `Object[]` for the result and the record. Four allocations against two,
+no primitive storage either side of the call — but four-against-two is ~100 ps,
+not 9 600, and the GC ratio (254 against 36) is ~7x rather than 24x. So the
+allocation count does not explain it either, and nothing measured so far does.
+
+WHAT IS LEFT TO TRY, in order: price the variadic collection on its own (a
+fixed-arity operation against a variadic one over identical work); check whether
+`entryNames`, a `@ConstantOperand`, is actually constant-folded through
+`hasSingleSpread` and `getSpreadSource` — both run per call in the guard chain
+and both loop doing `"__spread__".equals(...)`; and only then look at
+`doCachedShape`'s body. No more reasoning from source without a number: this
+item has now produced two wrong causes from exactly that.
 
 THE PROBE, so it need not be rediscovered: a boundaried counter on `doGeneric`
-behind `MEZZE_TRACE_SPREADOP`. Reverted after use — it costs a boundary call on
-the generic path, which is the path to delete.
+behind `MEZZE_TRACE_SPREADOP`. Reverted after use. **PRINT A COUNT, NOT A
+FLAG** — the first version printed "taken" on its first call and misled me into
+a published wrong cause within the hour.
 
 **AND IT IS NOT THE LOOP-CARRIED ALLOCATION, which item 6 below blames.** Kernel
 4 carries its record through the loop phi, outlives every expression, and
