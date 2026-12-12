@@ -553,7 +553,15 @@ object VariantAliases {
             .entries
             .associate { (owner, ctors) -> ctors.sorted().joinToString(",") to owner }
 
-    fun aliasFor(constructors: Set<String>): String? =
-        byConstructorSet[constructors.sorted().joinToString(",")]
+    // The same table keyed by the set itself (a set equals any set of the same
+    // names, in any order): asked of every variant type a dispatch compares,
+    // and sorting and joining its names into a key each time was most of that.
+    private val bySet: Map<Set<String>, String> =
+        BuiltinTypes.reservedConstructorOwner.entries
+            .groupBy({ it.value }, { it.key })
+            .entries
+            .associate { (owner, ctors) -> ctors.toSet() to owner }
+
+    fun aliasFor(constructors: Set<String>): String? = bySet[constructors]
 }
 
