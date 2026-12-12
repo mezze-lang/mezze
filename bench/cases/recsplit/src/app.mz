@@ -148,6 +148,47 @@ let go_se = { i, acc, r } ->
   else go_se { i = i - 1, acc = acc + str::size { s = r.a }, r = { a = "xy", b = r.b } }
 let k_str_explicit = { n } -> go_se { i = n, acc = 0, r = { a = "xy", b = "zz" } }
 
+## 9/10. FIVE FIELDS, to separate "the VARIADIC operation is slow" from
+##       "SpreadRecord is slow".
+##
+## `MakeRecord2/3/4` are fixed-arity operations; `MakeRecord` is VARIADIC and is
+## what a five-field record literal emits. `SpreadRecord` is variadic too — the
+## IR for kernel 5 shows `create.variadic count(2)` — so operands are collected
+## into an `Object[]` per call with any `long` boxed to enter it.
+##
+## So: if k9 (five fields, EXPLICIT, therefore variadic) is as slow as k5, the
+## variadic collection is the cost and the spread is incidental. If k9 is at the
+## control, the variadic mechanism is fine and whatever k5 pays is specific to
+## `SpreadRecord`. Either answer eliminates a candidate.
+pub type R5 = { a: Int, b: Int, c: Int, d: Int, e: Int }
+
+let go_5e = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_5e { i = i - 1, acc = acc + r.a, r = { a = i, b = r.b, c = r.c, d = r.d, e = r.e } }
+let k_five_explicit = { n } -> go_5e { i = n, acc = 0, r = { a = 0, b = 1, c = 2, d = 3, e = 4 } }
+
+let go_5s = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_5s { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+let k_five_spread = { n } -> go_5s { i = n, acc = 0, r = { a = 0, b = 1, c = 2, d = 3, e = 4 } }
+
+## 11. THE SPREAD BUILT AND CONSUMED, NOT CARRIED. Splits the last of the space.
+##
+## Six candidates are eliminated by measurement (boxing ~18%, the tier, the
+## generic merge, the variadic mechanism, deopt, shape polymorphism) and three by
+## reading (no boundary in the guard, `getField` and `getFieldLocation` are array
+## reads). So the ~9 500 ps is either in BUILDING the spread or in CARRYING the
+## all-Object record it produces through the loop phi and reading from it.
+##
+## This builds a spread every iteration and throws it away, carrying the original
+## record unchanged. If it costs ~10 000, building is the cost and it is inside
+## `SpreadRecord`. If it is at the control, PEA scalarises the build and the cost
+## is downstream of it — in carrying or reading an all-Object record.
+let go_dsp = { i, acc, r } ->
+  if i <= 0 then acc
+  else go_dsp { i = i - 1, acc = acc + geta { x = { ...r, a = i } }, r = r }
+let k_spread_dropped = { n } -> go_dsp { i = n, acc = 0, r = { a = 1, b = 7 } }
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -202,10 +243,31 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
     report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
     report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
+  else if k == 8 then do
+    k_str_spread { n = n }
+    k_str_spread { n = n }
+    k_str_spread { n = n }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+  else if k == 9 then do
+    k_five_explicit { n = n }
+    k_five_explicit { n = n }
+    k_five_explicit { n = n }
+    report { name = "9 5-field explicit ", n = n, r = time_it { f = {} -> k_five_explicit { n = n } } }
+    report { name = "9 5-field explicit ", n = n, r = time_it { f = {} -> k_five_explicit { n = n } } }
+    report { name = "9 5-field explicit ", n = n, r = time_it { f = {} -> k_five_explicit { n = n } } }
+  else if k == 10 then do
+    k_five_spread { n = n }
+    k_five_spread { n = n }
+    k_five_spread { n = n }
+    report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
+    report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
+    report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
   else do
-    k_str_spread { n = n }
-    k_str_spread { n = n }
-    k_str_spread { n = n }
-    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
-    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
-    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+    k_spread_dropped { n = n }
+    k_spread_dropped { n = n }
+    k_spread_dropped { n = n }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }

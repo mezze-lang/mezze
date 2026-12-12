@@ -601,13 +601,42 @@ no primitive storage either side of the call — but four-against-two is ~100 ps
 not 9 600, and the GC ratio (254 against 36) is ~7x rather than 24x. So the
 allocation count does not explain it either, and nothing measured so far does.
 
-WHAT IS LEFT TO TRY, in order: price the variadic collection on its own (a
-fixed-arity operation against a variadic one over identical work); check whether
-`entryNames`, a `@ConstantOperand`, is actually constant-folded through
-`hasSingleSpread` and `getSpreadSource` — both run per call in the guard chain
-and both loop doing `"__spread__".equals(...)`; and only then look at
-`doCachedShape`'s body. No more reasoning from source without a number: this
-item has now produced two wrong causes from exactly that.
+**DECOMPOSED, 2026-12-12 — IT IS TWO HALVES, AND PEA IS HALF OF IT.**
+
+| kernel | ps/iter | young GC |
+|---|---|---|
+| 6 arity control | 419 | 2 |
+| 3 explicit record, NOT carried | 417 | **3** |
+| 11 spread, NOT carried | **5 308** | **52** |
+| 4 explicit, carried | 423 | 36 |
+| 5 spread, carried | 10 177 | 322 |
+
+  * **~4 900 ps IS BUILDING A SPREAD THAT IS THEN THROWN AWAY**, and the GC
+    count is the finding: 52 collections against the explicit spelling's 3. **An
+    explicit record built and dead inside the iteration is SCALARISED; a
+    spread-built one is not.** Kernel 3 and kernel 11 differ only in how the
+    discarded record is written.
+  * **~4 870 ps IS CARRYING THE RESULT** (10 177 - 5 308), and that is NOT
+    simply "an all-Object record is dear to carry": kernel 7 carries an
+    all-Object `Str` record built by `MakeRecord2` for 411 ps. Carrying is free
+    when the record comes from a normal constructor and costs ~4 870 when it
+    comes from `SpreadRecord`.
+
+SIX CANDIDATES ELIMINATED BY MEASUREMENT: boxing (~18%, from the Str pair), the
+tier (identical `tier=not-fused` for both), the generic merge (three calls in a
+program, not per iteration), the variadic mechanism (a five-field EXPLICIT record
+is variadic and costs 1 451, not 10 000), repeated deopt (`MEZZE_TRACE_TTI` gives
+both kernels six events), and cache polymorphism (the Str kernel is monomorphic
+in shape and still 8 270). THREE ELIMINATED BY READING: no `@TruffleBoundary` in
+the guard chain, and `getField`/`getFieldLocation` are array reads.
+
+A FIXED COST PER CALL, NOT PER FIELD: two fields cost 10 233 and five cost
+12 407, so three more fields add ~2 170 while the base is ~10 000.
+
+NEXT: a profile, not another hypothesis. Nine candidates are gone and the two
+halves are now separately priced, so the question is narrow enough to profile —
+and this item has already produced one published wrong cause from reasoning off
+source, so it gets a number first.
 
 THE PROBE, so it need not be rediscovered: a boundaried counter on `doGeneric`
 behind `MEZZE_TRACE_SPREADOP`. Reverted after use. **PRINT A COUNT, NOT A
