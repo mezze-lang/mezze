@@ -45,6 +45,22 @@ function sessionFileFor(root: string): string | undefined {
     return fs.existsSync(f) ? f : undefined;
 }
 
+/** How long a sample may take before it is stopped: a request to a runtime that never answers must not leave the panel on "sampling…" for good. */
+const SAMPLE_TIMEOUT_MS = 60_000;
+
+/** What to show for a sample that produced no table: the reason, in words that say what to do. */
+function sampleFailure(error: (Error & { killed?: boolean }) | null, stdout: string, stderr: string): string {
+    if (error?.killed) {
+        return `The dev runtime did not answer within ${SAMPLE_TIMEOUT_MS / 1000} seconds, so the sample was stopped. ` +
+            `Check the terminal where \`mez dev\` is running.`;
+    }
+    const text = stderr || stdout || String(error || 'mez sample failed');
+    if (/Broken pipe/i.test(text)) {
+        return `The connection to the dev runtime closed while sampling: it restarted or stopped. Click the lens again.\n\n${text}`;
+    }
+    return text;
+}
+
 function runSampleJson(root: string, file: string, fn: string, seed: number, count: number): Promise<{ data: any | null; err: string }> {
     // row i is always seed+i, so the same seed reproduces rows (retain) and a
     // larger count only appends more — "more rows" keeps what's already shown.
@@ -56,10 +72,10 @@ function runSampleJson(root: string, file: string, fn: string, seed: number, cou
     if (session) { args.splice(2, 0, `--session=${session}`); }
     args.push(fn);
     return new Promise((resolve) => {
-        cp.execFile(resolveMezPath(), args, { cwd: root, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+        cp.execFile(resolveMezPath(), args, { cwd: root, maxBuffer: 16 * 1024 * 1024, timeout: SAMPLE_TIMEOUT_MS }, (error, stdout, stderr) => {
             let data: any = null;
             try { data = JSON.parse(stdout); } catch { /* not json — surface stderr below */ }
-            resolve({ data, err: data ? '' : (stderr || stdout || String(error || 'mez sample failed')) });
+            resolve({ data, err: data ? '' : sampleFailure(error, stdout, stderr) });
         });
     });
 }

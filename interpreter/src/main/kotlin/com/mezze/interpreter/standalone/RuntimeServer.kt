@@ -523,11 +523,18 @@ object RuntimeServer {
             }
         }
 
-        // ONE eval worker for ALL execution — the stdio driver AND any socket
-        // eval clients. A single-threaded Truffle context cannot be entered from
-        // two threads at once, so every LOAD/EVAL queues here and runs serialized.
+        // ONE worker for the PROGRAM — every LOAD, from the stdio driver or any socket client. A single-threaded Truffle
+        // context cannot be entered from two threads at once, so loads queue here and run serialized.
         val evalWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "mez-runtime-eval").apply { isDaemon = true }
+        }
+
+        // A SECOND worker for the editor's evals (sampler, REPL, inline eval) and their sessions. An eval runs in a fresh context on the
+        // dedicated sampling engine and carries its own code, so it has nothing to do with the program this runtime is running, and
+        // must never wait behind it: an app that never returns (a web server waiting for Ctrl-C) held the one worker above for good, and
+        // every sample queued behind it forever. Evals are still serialized among themselves.
+        val sampleWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "mez-runtime-sample").apply { isDaemon = true }
         }
 
         // Socket eval clients (editor sampler / REPL / agent) attaching to this
@@ -547,7 +554,7 @@ object RuntimeServer {
                             val cLock = ReentrantLock()
                             val cSend: (WireFrame) -> Unit = { f -> cLock.withLock { WireFrameCodec.writeFlush(cOut, f) } }
                             handshake(cIn, cSend, diag, token)
-                            dispatchLoop(cIn, cSend, state, diag, evalWorker)
+                            dispatchLoop(cIn, cSend, state, diag, evalWorker, sampleWorker)
                         } catch (e: Exception) {
                             if (System.getenv("MEZZE_DEBUG") != null) {
                                 originalStderr.println("[RuntimeServer] socket eval client ended: ${e.message}")
@@ -575,7 +582,7 @@ object RuntimeServer {
             // panics/exceptions land on stderr.
             System.setOut(wireOut)
             System.setErr(wireErr)
-            dispatchLoop(controlIn, ::send, state, diag, evalWorker)
+            dispatchLoop(controlIn, ::send, state, diag, evalWorker, sampleWorker)
         } catch (e: WireProtocolException) {
             // Framing-level failure — best-effort report then exit. Always
             // log this to the real stderr; wire failures are bugs, not
@@ -589,6 +596,7 @@ object RuntimeServer {
             // Primary driver gone → tear the runtime down. Stop the shared
             // worker first so no queued eval touches a closing context.
             evalWorker.shutdownNow()
+            sampleWorker.shutdownNow()
             // Close the CURRENT context (state.context may have been swapped by a
             // dev reload; the local `context` is only the startup one).
             try { state.context.close(true) } catch (_: Exception) {}
@@ -679,13 +687,14 @@ object RuntimeServer {
         state: ServerState,
         diag: PrintStream,
         /**
-         * The SHARED single-thread executor that runs every LOAD/EVAL. Shared
-         * across transports (the stdio driver and any attached socket eval
-         * clients) so that all guest execution is serialized onto ONE thread —
-         * a single-threaded Truffle context cannot be touched from two threads
-         * at once. Owned by [main], which shuts it down; this loop must not.
+         * The SHARED single-thread executor that runs every LOAD (the program). Shared
+         * across transports (the stdio driver and any attached socket clients) so
+         * that the program's execution is serialized onto ONE thread — a
+         * single-threaded Truffle context cannot be touched from two threads at once. Owned by [main], which shuts it down; this loop must not.
          */
         evalWorker: java.util.concurrent.ExecutorService,
+        /** Runs every EVAL and CLOSE_SESSION, apart from the program: see where it is made. */
+        sampleWorker: java.util.concurrent.ExecutorService,
     ) {
         run {
             while (true) {
@@ -717,12 +726,10 @@ object RuntimeServer {
                         evalWorker.submit { handleLoad(load, runId, state, send) }
                     }
                     MessageType.EVAL -> {
-                        // Onto the same single-thread worker LOAD uses, so the
-                        // dispatch loop stays free to read CANCEL while an
-                        // expression runs — a cancel that queued behind the eval
-                        // it was meant to stop could never arrive in time.
+                        // Onto the sample worker, never the program's: the dispatch loop stays free to read CANCEL while an
+                        // expression runs, and an eval does not wait for a program that may never return.
                         val eval = frame.decode<Eval>()
-                        evalWorker.submit { handleEval(eval, state, send) }
+                        sampleWorker.submit { handleEval(eval, state, send) }
                     }
                     // Not submitted to the worker: an EXPAND walks a value that is
                     // already computed, so it needs no context and must not queue
@@ -730,11 +737,10 @@ object RuntimeServer {
                     MessageType.EXPAND -> handleExpand(frame.decode(), send)
                     MessageType.CANCEL -> handleCancel(frame.decode(), state, diag)
                     MessageType.CLOSE_SESSION -> {
-                        // Onto the eval worker, where session contexts are created
-                        // and used — so the close runs AFTER any eval already queued
-                        // for this session and never races a live evaluation on it.
+                        // Onto the sample worker, where session contexts are created and used: the close runs AFTER any eval
+                        // already queued for this session and never races a live evaluation on it.
                         val close = frame.decode<CloseSession>()
-                        evalWorker.submit { handleCloseSession(close, diag) }
+                        sampleWorker.submit { handleCloseSession(close, diag) }
                     }
                     MessageType.PING -> send(WireFrame.of(MessageType.PONG, Pong()))
                     MessageType.STATUS -> send(WireFrame.of(MessageType.STATUS_REPLY, state.snapshotStatus()))

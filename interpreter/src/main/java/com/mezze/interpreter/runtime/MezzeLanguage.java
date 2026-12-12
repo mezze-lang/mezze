@@ -19,7 +19,6 @@ import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Mezze language registration for Truffle.
@@ -78,13 +77,16 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         com.mezze.interpreter.comptime.TruffleComptimeEvaluator.install();
     }
 
-    // Store last execution result for test access
-    private static final AtomicReference<Object> lastResultStore = new AtomicReference<>();
+    // The result of the last evaluation, read back by whoever called `Context.eval` (the test helper, the editor's eval, the comptime
+    // evaluator). Per THREAD: the result is written on the thread that runs the root and read on that same thread, and a process-wide
+    // slot would let a program finishing on one thread hand its value to an eval running on another. That is not hypothetical: a
+    // runtime now runs an app and the editor's samples at once.
+    private static final ThreadLocal<Object> lastResultStore = new ThreadLocal<>();
 
     // Store last execution context (variable bindings by name) for test access.
     // Populated from MezzeContext.testInspectionVars — explicitly name-keyed for
     // tests that look up top-level lets by source identifier.
-    private static final AtomicReference<Map<String, Object>> lastContextStore = new AtomicReference<>();
+    private static final ThreadLocal<Map<String, Object>> lastContextStore = new ThreadLocal<>();
 
     // Parser and typechecker live on MezzeContext (per-context isolation).
     // NOT static — GraalVM native-image cannot serialize TypeChecker into the image heap
