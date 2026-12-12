@@ -231,6 +231,37 @@ internal class Diagnosis(private val c: Checker) {
         try { s.into(demand, value) } catch (x: TypeError) { val then = then(demand, value, site); s.rollback(mark, woken); mismatch(demand, value, site, x, then) }
     }
 
+    /**
+     * One argument of [call]: [value] given where its parameter [name] asks [demand]; [params] is the whole parameter
+     * record as it was before any argument met it. True where it fits, false where it does not and its fault is noted —
+     * the innermost place the two differ, at the part of the call that place is written in, and the argument that fixed
+     * the type asked there through a variable they share. Null where nothing of that is to be said: taken back, for the
+     * call as a whole to report.
+     */
+    fun argument(call: com.mezze.language.parsedast.ParsedFunctionCall, name: String, demand: MezzeType, value: MezzeType, params: MezzeType): Boolean? {
+        val mark = s.mark()
+        val woken = s.wokenCount
+        try { s.into(demand, value); return true } catch (x: TypeError) {
+            if (x.said || x.kind == "infinite") { s.rollback(mark, woken); return null }
+            val asked = shown(demand)
+            val given = shown(value)
+            s.rollback(mark, woken)
+            val d = com.mezze.language.typechecker.printing.ArgumentFaults.difference(asked, given) ?: return null
+            val shared = ArrayList<List<String>>()
+            if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf) {
+                com.mezze.language.typechecker.printing.ArgumentFaults.variableAt(params, listOf(name) + d.path)?.takeIf { it.variable.id < 0 }?.let { v ->
+                    com.mezze.language.typechecker.printing.ArgumentFaults.placesOf(params, v.variable.id, emptyList(), shared)
+                }
+            }
+            val function = (call.function as? ParsedIdentifier)?.localName ?: (call.function as? ParsedMemberAccess)?.member
+            val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared)
+            inOperation(fault, fault.loc)?.let { throw it }
+            family("FunctionArgument")
+            solving += Entry(group, 0, seq++, fault)
+            return false
+        }
+    }
+
     /** The two types a diagnostic shows, as the unifier had them when it gave up: taken before what it bound is undone. */
     fun then(a: MezzeType, b: MezzeType, site: Site): Pair<MezzeType, MezzeType> =
         shown(site.left ?: if (site.flip) b else a) to shown(site.right ?: if (site.flip) a else b)

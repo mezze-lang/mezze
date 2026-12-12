@@ -1,12 +1,13 @@
-error[T0201]: Field `x` expects Int but got Str in call to `greet`
-  --> t0201-arg-field-mismatch.mz:3:18
+error[T0201]: `x` must be Int, but this is Str
+  --> t0201-arg-field-mismatch.mz:3:30
    |
  1 | let greet: { x: Int } -> Str = { x } -> "hi"
  2 | 
  3 | let main = {} -> greet { x = "dasd" }
-                      ^^^^^^^^^^^^^^^^^^^^
+                                  ^^^^^^
  4 | 
    |
+  = hint: `greet` takes `x` as Int
 
 error: aborting due to 1 previous error
 

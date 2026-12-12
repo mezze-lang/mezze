@@ -1,11 +1,12 @@
-error[T0201]: Type mismatch for argument 'r' in call to 'take': expected { r: { x: Int } } -> Int but got { r: { x: Int, y: Int } } -> Int — unexpected 'y'
-  --> t0201-record-extra-field.mz:2:16
+error[T0201]: `r` has a field `y` that `take` does not take
+  --> t0201-record-extra-field.mz:2:36
    |
  1 | let take = { r: { x: Int } } -> r.x
  2 | let go = {} -> take { r = { x = 1, y = 2 } }
-                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                        ^^^^^
  3 | 
    |
+  = hint: `take` takes `r` as exactly { x: Int }
 
 error: aborting due to 1 previous error
 

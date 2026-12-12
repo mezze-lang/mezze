@@ -2208,11 +2208,14 @@ class Checker(internal val input: CoreInput) {
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
                 // A partial application: the fields given are met now; the result asks for the rest, and performs
                 // what the function does when it is called with them — nothing is performed here.
-                for ((k, t) in a.fields) meetInto(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
+                if (argumentsMet(e, p, a)) for ((k, t) in a.fields) meetInto(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
                 // A function that takes extra fields still takes them: the rest is open, for whoever uses the result too.
                 val rest = RecordType(p.fields.filterKeys { it !in a.fields }, rowVar = if (p.rowVar != null) s.freshRow() else null)
                 if (rest.rowVar != null) s.keepOpen(rest)
                 ret = FunctionType(rest, ft.returnType, ft.effects)
+            } else if (!argumentsMet(e, p, a)) {
+                include(ft.effects)
+                ret = ft.returnType
             } else {
                 uncarried(e, ft, p, a)
                 // Callbacks that share one open row are taken at what they perform between them; one that performs fewer effects than its slot lists fits the slot.
@@ -2234,6 +2237,27 @@ class Checker(internal val input: CoreInput) {
         s.drain()
         functions += fn.ty
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
+    }
+
+    /**
+     * While a rejected declaration is diagnosed: [args] met with [params] one argument at a time, in the parameters'
+     * order, so that what does not fit is reported at that argument, at the innermost place it differs — never as
+     * the two whole function types. False where one did not fit (its fault noted). Functions are left to the call
+     * as a whole: callbacks sharing a row are taken together there.
+     */
+    private fun argumentsMet(e: ParsedFunctionCall, params: RecordType, args: RecordType): Boolean {
+        val d = diag ?: return true
+        val before = s.resolve(params)
+        val mark = s.mark()
+        val woken = s.wokenCount
+        for ((k, demand) in params.fields) {
+            val value = args.fields[k] ?: continue
+            if (s.prune(demand) is FunctionType || s.prune(value) is FunctionType) continue
+            if (d.argument(e, k, demand, value, before) == false) return false
+        }
+        // All of them fit: taken back, so the call as a whole is met — and worded, should a callback not fit — as it was.
+        s.rollback(mark, woken)
+        return true
     }
 
     /**

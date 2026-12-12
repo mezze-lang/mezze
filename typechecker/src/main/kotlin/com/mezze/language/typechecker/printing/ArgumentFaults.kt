@@ -1,0 +1,138 @@
+package com.mezze.language.typechecker.printing
+
+import com.mezze.language.ast.MezzeType
+import com.mezze.language.ast.prettyPrintTypePair
+import com.mezze.language.parsedast.Loc
+import com.mezze.language.parsedast.ParsedExpr
+import com.mezze.language.parsedast.ParsedRecordEntry
+import com.mezze.language.parsedast.ParsedRecordLit
+import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.typechecker.TypeChecker
+import com.mezze.language.typechecker.ErrorType
+
+/**
+ * A call's argument that does not fit its parameter, worded at the innermost place the two differ: which argument or
+ * field, what was asked against what was given, at the part of the call that place is written in — and, where the
+ * type asked was fixed by another argument through a type variable they share, that argument (USER, 2026-12-12).
+ * Never the two whole function types.
+ */
+internal object ArgumentFaults {
+
+    /** Where, below an argument, the two differ, and how. */
+    sealed class Difference(val path: List<String>) {
+        /** The record given at [path] is closed and lacks [field]. */
+        class Missing(path: List<String>, val field: String, val has: Collection<String>) : Difference(path)
+        /** The record given at [path] has [fields] the closed record asked does not. */
+        class Extra(path: List<String>, val fields: List<String>, val asked: MezzeType) : Difference(path)
+        /** At [path], [asked] was asked and [given] given. */
+        class Leaf(path: List<String>, val asked: MezzeType, val given: MezzeType) : Difference(path)
+    }
+
+    /** The innermost place [asked] and [given] differ, from [path] down; null where nothing here says they do. */
+    fun difference(asked: MezzeType, given: MezzeType, path: List<String> = emptyList()): Difference? {
+        if (asked is MezzeType.RecordType && given is MezzeType.RecordType &&
+            (asked.identity.displayNameOrNull() == null || given.identity.displayNameOrNull() == null || asked.identity == given.identity)
+        ) {
+            for ((k, t) in asked.fields) {
+                val g = given.fields[k]
+                if (g == null) {
+                    if (given.rowVar == null) return Difference.Missing(path, k, given.fields.keys)
+                    continue
+                }
+                difference(t, g, path + k)?.let { return it }
+            }
+            if (asked.rowVar == null) {
+                val extra = given.fields.keys.filter { it !in asked.fields }
+                if (extra.isNotEmpty()) return Difference.Extra(path, extra, asked)
+            }
+            return null
+        }
+        if (asked is MezzeType.TypeApplication && given is MezzeType.TypeApplication && asked.constructor == given.constructor && asked.args.size == given.args.size) {
+            for (i in asked.args.indices) if (difference(asked.args[i], given.args[i], path) != null) return Difference.Leaf(path, asked, given)
+            return null
+        }
+        if (asked is MezzeType.VarType || given is MezzeType.VarType) return null
+        val (a, g) = prettyPrintTypePair(asked, given)
+        return if (a != g) Difference.Leaf(path, asked, given) else null
+    }
+
+    /** Each place in [t] the variable [id] is written at, from [path] down, records' fields only. */
+    fun placesOf(t: MezzeType, id: Int, path: List<String>, into: MutableList<List<String>>) {
+        when (t) {
+            is MezzeType.VarType -> if (t.variable.id == id) into += path
+            is MezzeType.RecordType -> for ((k, v) in t.fields) placesOf(v, id, path + k, into)
+            else -> Unit
+        }
+    }
+
+    /** The variable [t] is at [path], if it is one there. */
+    fun variableAt(t: MezzeType, path: List<String>): MezzeType.VarType? {
+        var x = t
+        for (k in path) x = (x as? MezzeType.RecordType)?.fields?.get(k) ?: return null
+        return x as? MezzeType.VarType
+    }
+
+    /** The expression written at [path] in the argument [arg], as deep as the call writes it, and the depth reached. */
+    private fun writtenAt(arg: ParsedExpr, path: List<String>): Pair<ParsedExpr, Int> {
+        var e = arg
+        for ((i, k) in path.withIndex()) {
+            val lit = e as? ParsedRecordLit ?: return e to i
+            val f = lit.entries.firstOrNull { it is ParsedRecordEntry.Field && it.name == k } as? ParsedRecordEntry.Field ?: return e to i
+            e = f.value ?: return e to i
+        }
+        return e to path.size
+    }
+
+    /** The field entry [name] written in [e], where [e] is a literal that writes it. */
+    private fun entry(e: ParsedExpr, name: String): Loc? =
+        ((e as? ParsedRecordLit)?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name == name } as? ParsedRecordEntry.Field)?.loc
+
+    private fun dotted(path: List<String>) = path.joinToString(".")
+
+    private fun fields(names: Collection<String>) = if (names.isEmpty()) "no fields" else "only " + names.joinToString(", ") { "`$it`" }
+
+    /**
+     * The fault for argument [name] of the call to [function] (null when the function has no name), whose written
+     * argument record is [call]: [d] is how the two differ below the argument; [shared] the argument places that fixed
+     * the type asked at [d]'s place through one type variable, as they were before the call.
+     */
+    fun fault(function: String?, name: String, d: Difference, call: ParsedExpr, fallback: Loc?, shared: List<List<String>>): TypeChecker.TypeCheckError {
+        val path = listOf(name) + d.path
+        val (at, depth) = writtenAt(call, path)
+        val reached = depth == path.size
+        val who = function?.let { "`$it`" } ?: "the function"
+        return when (d) {
+            is Difference.Missing -> err(
+                "`${dotted(path)}` has no field `${d.field}`",
+                at.loc.takeIf { reached } ?: at.loc ?: fallback,
+                listOf("the record given for `${dotted(path)}` has ${fields(d.has)}", "$who needs `${dotted(path)}` to have `${d.field}`"),
+            )
+            is Difference.Extra -> {
+                val loc = if (reached) d.fields.firstNotNullOfOrNull { entry(at, it) } ?: at.loc else at.loc
+                err(
+                    "`${dotted(path)}` has ${if (d.fields.size == 1) "a field" else "fields"} ${d.fields.joinToString(", ") { "`$it`" }} that $who does not take",
+                    loc ?: fallback,
+                    listOf("$who takes `${dotted(path)}` as exactly ${com.mezze.language.ast.prettyPrintType(d.asked)}"),
+                )
+            }
+            is Difference.Leaf -> {
+                val (asked, given) = prettyPrintTypePair(d.asked, d.given)
+                val other = shared.firstOrNull { it != path }
+                if (other != null) err(
+                    "`${dotted(path)}` must have the same type as `${dotted(other)}` ($asked), but this is $given",
+                    at.loc ?: fallback,
+                    listOf("$who takes `${dotted(path)}` and `${dotted(other)}` as one type, so a call cannot make them differ"),
+                ) else err(
+                    "`${dotted(path)}` must be $asked, but this is $given",
+                    at.loc ?: fallback,
+                    listOf("$who takes `${dotted(path)}` as $asked"),
+                )
+            }
+        }
+    }
+
+    private fun err(message: String, loc: Loc?, hints: List<String>) = TypeChecker.TypeCheckError(
+        phase = "Constraint Solving", message = message, loc = loc, errorType = ErrorType.TYPE_MISMATCH,
+        code = ErrorCode.T0201_TYPE_MISMATCH, hints = hints,
+    )
+}

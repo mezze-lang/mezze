@@ -1,11 +1,12 @@
-error[T0201]: Field `b` expects Int but got Str in call to `plus`
-  --> t0201-arg-mismatch.mz:2:16
+error[T0201]: `b` must be Int, but this is Str
+  --> t0201-arg-mismatch.mz:2:34
    |
  1 | let plus = { a: Int, b: Int } -> a + b
  2 | let go = {} -> plus { a = 1, b = "two" }
-                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+                                      ^^^^^
  3 | 
    |
+  = hint: `plus` takes `b` as Int
 
 error: aborting due to 1 previous error
 

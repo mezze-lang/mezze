@@ -105,7 +105,7 @@ class DictionaryChosenFromTypesTest {
               [h { x = 5 }.to_str {}, h { x = 1.5 }.to_str {}]
             main {}
         """) }.exceptionOrNull()?.message ?: ""
-        assertTrue("expects Int but got Float" in refused, refused)
+        assertTrue("must be Int, but this is Float" in refused, refused)
     }
 
     @TempDir lateinit var root: Path

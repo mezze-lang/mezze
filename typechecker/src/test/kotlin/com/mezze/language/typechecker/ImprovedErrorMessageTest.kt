@@ -88,12 +88,8 @@ class ImprovedErrorMessageTest {
 
         val error = getErrorMessage(source)
         assertNotNull(error, "Expected type error")
-        // Field-level mismatch produces "Field `x` expects ..."; arg-level
-        // produces "Type mismatch for argument ...".
-        assertTrue(
-            error!!.contains("mismatch") || error.contains("expected") || error.contains("expects"),
-            "Error should mention type mismatch: $error"
-        )
+        // The argument, what its parameter asks, and what was given — not the two whole function types.
+        assertTrue(error!!.contains("`x` must be Int, but this is Str"), "Error should name the argument and both types: $error")
     }
 
     @Test
@@ -106,10 +102,7 @@ class ImprovedErrorMessageTest {
 
         val error = getErrorMessage(source)
         assertNotNull(error, "Expected type error")
-        assertTrue(
-            error!!.contains("mismatch") || error.contains("expected") || error.contains("expects"),
-            "Error should mention type mismatch: $error"
-        )
+        assertTrue(error!!.contains("`y` must be Int, but this is Str"), "Error should name the one argument that is wrong: $error")
     }
 
     // ============================================================================

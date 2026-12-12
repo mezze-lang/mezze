@@ -72,8 +72,8 @@ class ClosedRecordErrorMessageTest {
         // Either the outer record-arg is closed-record-mismatched, or the
         // inner field's record is. In either case the diagnostic must
         // surface the unexpected 'y' in user-friendly terms.
-        assertTrue("unexpected 'y'" in msg || "extra" in msg.lowercase() && "y" in msg,
-            "expected 'unexpected y' style wording, got: $msg")
+        assertTrue("`r` has a field `y` that `take` does not take" in msg,
+            "expected the extra field named at its argument, got: $msg")
         assertFalse("extra fields in first" in msg,
             "no 'first/second' jargon, got: $msg")
     }

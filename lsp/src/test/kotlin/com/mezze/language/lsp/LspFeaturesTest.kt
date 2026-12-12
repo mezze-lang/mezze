@@ -557,6 +557,25 @@ class LspFeaturesTest {
     }
 
     @Test
+    fun `an argument that does not fit is underlined at the value, not the whole call`() {
+        val src = """
+            let update_name = { r, new_name } -> { ...r, name = new_name }
+            let b = update_name { r = { name = "Al" }, new_name = 1 }
+            let a = update_name { r = { age = 3 }, new_name = "Bo" }
+        """.trimIndent()
+        val lines = src.lines()
+        val (uri, _) = openSingleFile(src)
+        val diags = client.awaitDiagnostics(uri, 5_000)?.diagnostics ?: emptyList()
+        val shared = diags.firstOrNull { it.message.startsWith("`new_name` must have the same type as `r.name`") }
+            ?: fail("expected the shared-type diagnostic, got: ${diags.map { it.message }}")
+        assertEquals(Range(Position(1, lines[1].indexOf("1 }")), Position(1, lines[1].indexOf("1 }") + 1)), shared.range)
+        val missing = diags.firstOrNull { it.message.startsWith("`r` has no field `name`") }
+            ?: fail("expected the missing-field diagnostic, got: ${diags.map { it.message }}")
+        val record = lines[2].indexOf("{ age = 3 }")
+        assertEquals(Range(Position(2, record), Position(2, record + "{ age = 3 }".length)), missing.range)
+    }
+
+    @Test
     fun `type-directed generation fires at a record field-value position`() {
         // `want { r = | }` — the cursor is writing the value of field `r`, whose
         // type is `Result Int Str`. Completion should GENERATE `Ok`/`Err` for

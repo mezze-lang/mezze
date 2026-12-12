@@ -72,7 +72,7 @@ class CoreDiagnosticsTest {
         let add = { x: Int, y: Int } -> x
         let n = add { x = 1, y = "two" }
         """,
-        "T0201: Field `y` expects Int but got Str in call to `add`",
+        "T0201: `y` must be Int, but this is Str",
     )
 
     @Test
@@ -621,7 +621,7 @@ class CoreDiagnosticsTest {
         let pick = { a: 'a, b: 'a } -> a
         let n = pick { a = 1, b = "two" }
         """,
-        "T0201: Type mismatch for argument",
+        "T0201: `b` must have the same type as `a` (Int), but this is Str",
     )
 
     @Test

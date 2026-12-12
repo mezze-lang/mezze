@@ -34,7 +34,7 @@ class QualifiedConstructorValueTest {
             f { j = json::JNull }
             """,
         )
-        assertTrue(e != null && "expects Answer but got Json" in e, "expected a type error, not I0004 at run time; got: $e")
+        assertTrue(e != null && "`j` must be Answer, but this is Json" in e, "expected a type error, not I0004 at run time; got: $e")
     }
 
     /**
@@ -54,7 +54,7 @@ class QualifiedConstructorValueTest {
             f { j = json::JNull }
             """,
         )
-        assertTrue(e != null && "but got json::Json" in e, "expected a type error, not a stuck match; got: $e")
+        assertTrue(e != null && "but this is json::Json" in e, "expected a type error, not a stuck match; got: $e")
     }
 
     @Test

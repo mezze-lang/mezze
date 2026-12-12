@@ -139,7 +139,7 @@ class ShadowingTypeNameIdentityTest {
         // Refused where the stdlib's value meets the local type — and, the two being called alike, each
         // named with its module so the message does not read "expects Json but got Json".
         assertTrue(
-            e?.contains("but got json::Json") == true && e.contains("::Json but got"),
+            e?.contains("but this is json::Json") == true && e.contains("::Json, but this is"),
             "expected a type error naming both Json types apart, not a runtime exhaustiveness violation; got: $e",
         )
     }
