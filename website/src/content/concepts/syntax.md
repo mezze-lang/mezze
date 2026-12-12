@@ -52,7 +52,8 @@ method with no arguments is `.size {}`.
 Abilities and effects use the same braces, because they are named sets of
 operations and an operation is a function. `ability Ord for 'a where { ... }`
 and `effect Log where { ... }` both hold their operations in a record, and an
-`impl` supplies the matching one.
+`impl` supplies the matching one. (`'a` is a type variable, explained under
+[Annotations](/concepts#syntax--annotations).)
 
 ## Parentheses group
 
@@ -91,6 +92,11 @@ let n : Int = area { w = 3, h = 4 }                     # a local binding
 Annotating the whole binding is the only form that can state an effect row or
 a `with` constraint, so it is what a public function usually carries.
 Everything else is inference, and none of it is required.
+
+A type variable is written with an apostrophe: `'a`. It stands for "some one type, the same
+everywhere it appears", so a signature that uses one is generic. `{ a: 'a, b: 'a } -> 'a`
+takes two values of the same type, whatever that type is. By convention `'a` is the first
+variable, and `'k` and `'v` are a map's key and value.
 
 `with` adds a constraint on a type variable. It sits before the arrow:
 
@@ -159,9 +165,8 @@ Types, variant cases and abilities are `UpperCamelCase`: `Status`, `Shipped`,
 will accept a capitalised binding, but every name in the stdlib follows it and
 patterns read better when a constructor is visibly distinct from a binding.
 
-A type variable starts with an apostrophe: `'a`, `'k`, `'v`. Those are the
-placeholders in a generic signature, and by convention `'a` is the first, `'k`
-and `'v` are a map's key and value.
+A name that starts with an apostrophe is a type variable (`'a`, `'k`, `'v`); see
+[Annotations](/concepts#syntax--annotations).
 
 ## Operators
 
@@ -248,6 +253,14 @@ the type the operations act on.
 | `where` | open a body of operations | |
 | `for` | name the type an ability, impl or handler applies to | |
 
+`_` is the pattern wildcard. It matches anything and binds nothing:
+`Err { ... }`, or a catch-all arm `_ -> …`. To take some fields of a record
+and ignore the rest, write `...`: `let { a, ... } = r`. `_` is not a name, so
+`let _ = …` is an error. To run something only for its effect,
+write it as a statement on its own line in a `do` block; its value is dropped.
+A name that starts with `_`, like `_x`, is an ordinary name with no special
+meaning.
+
 ### Reserved names
 
 Three names are not keywords. The language supplies them inside certain
@@ -265,15 +278,6 @@ its parameter `it` too. A `let it` or a pattern binding `it` is an error.
 
 [Effects](/concepts#effects) says what a handler does with `cont`.
 
-### `_`
-
-`_` is the pattern wildcard. It matches anything and binds nothing:
-`Err { ... }`, or a catch-all arm `_ -> …`. To take some fields of a record
-and ignore the rest, write `...`: `let { a, ... } = r`. `_` is not a name, so
-`let _ = …` is an error. To run something only for its effect,
-write it as a statement on its own line in a `do` block; its value is dropped.
-A name that starts with `_`, like `_x`, is an ordinary name with no special
-meaning.
 
 ## All of it together
 
