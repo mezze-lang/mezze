@@ -20,7 +20,7 @@ import kotlin.io.path.writeText
 
 /**
  * `let update_name = { r, new_name } -> { ...r, name = new_name }`, unannotated, is
- * `{ r: { name: 'a, ... }, new_name: 'a } -> { name: 'a, ... }`: `r` is any record
+ * `{ r: { name: 'a, ...'r }, new_name: 'a } -> { name: 'a, ...'r }`: `r` is any record
  * with `name`, and the result is `r`'s own type, its other fields kept — the same
  * row on both sides. It must mean that in every module.
  *
@@ -103,7 +103,7 @@ class SpreadRowExportTest {
         val module = r.loadedModules.values.single { it.modulePath.endsWith("people") }
         val fn = module.typeContext["update_name"] as? MezzeType.FunctionType
         assertNotNull(fn, "people exports update_name as a function")
-        assertEquals("{ r: { name: 'a, ... }, new_name: 'a } -> { name: 'a, ... }", prettyPrintType(fn!!))
+        assertEquals("{ r: { name: 'a, ...'r }, new_name: 'a } -> { name: 'a, ...'r }", prettyPrintType(fn!!))
         val param = (fn.paramType as MezzeType.RecordType).fields.getValue("r") as MezzeType.RecordType
         val result = fn.returnType as MezzeType.RecordType
         assertNotNull(param.rowVar, "the parameter record stays open")
@@ -131,7 +131,7 @@ class SpreadRowExportTest {
     @Test
     fun `two imported updates compose in an unannotated function of the importer`() {
         val r = ok("$importLine\n$uses")
-        assertEquals("{ r: { age: Int, name: Str, ... } } -> { name: Str, age: Int, ... }", r.typeOf("both"))
+        assertEquals("{ r: { age: Int, name: Str, ...'r } } -> { name: Str, age: Int, ...'r }", r.typeOf("both"))
         assertEquals("{ p: { name: Str, extra: 'a, ... } } -> 'a", r.typeOf("then_read"))
     }
 

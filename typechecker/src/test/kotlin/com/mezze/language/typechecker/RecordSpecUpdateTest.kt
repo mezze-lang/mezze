@@ -115,7 +115,7 @@ class RecordSpecUpdateTest : VariantSpecBase() {
         )
         // USER RULE 2026-12-12: an unannotated `r` is ANY record with `x`, and the result is exactly `r`'s type —
         // one row, the parameter's, on both sides. (The row is what a caller's record binds: see the next test.)
-        assertEquals("{ r: { x: 'a, ... } } with NumAdd Int 'a having 'out = 'a -> { x: 'a, ... }", t)
+        assertEquals("{ r: { x: 'a, ...'r } } with NumAdd Int 'a having 'out = 'a -> { x: 'a, ...'r }", t)
     }
 
     /**

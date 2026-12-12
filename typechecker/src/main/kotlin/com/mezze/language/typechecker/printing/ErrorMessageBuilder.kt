@@ -5,7 +5,7 @@ import com.mezze.language.ast.BuiltinTypes
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.prettyPrintType
 import com.mezze.language.ast.prettyPrintTypePair
-import com.mezze.language.typechecker.types.closeGeneratedRowVars
+import com.mezze.language.typechecker.types.closeGeneratedVariantRowVars
 import com.mezze.language.typechecker.types.ErrorContext
 
 object ErrorMessageBuilder {
@@ -28,7 +28,7 @@ object ErrorMessageBuilder {
      * are not one type, so a row, a field or a declaration differs somewhere inside the names, and [failure] found where.
      */
     private fun withDifference(said: String, left: MezzeType, right: MezzeType, failure: Mismatch): String {
-        val (expected, actual) = prettyPrintTypePair(closeGeneratedRowVars(right), closeGeneratedRowVars(left))
+        val (expected, actual) = prettyPrintTypePair(closeGeneratedVariantRowVars(right), closeGeneratedVariantRowVars(left))
         if (expected != actual) return said
         // Where the two differ as they are held, below the names that print alike.
         // What surely differs is looked for first: a row's effects, a record's fields. Then two declarations of one name, which the
@@ -99,14 +99,10 @@ object ErrorMessageBuilder {
         errorContext: ErrorContext?,
         failure: Mismatch
     ): String {
-        // Close inferred (non-user) generated row tails for DISPLAY only: an
-        // inferred param now stays OPEN through the solve (so a wider record is
-        // accepted), but its printed form must read closed `{ a: T }`, not
-        // `{ a: T, … }` — a user-written `{ a, ... }` keeps its `…`. This matches
-        // the close emit already applies to signatures/hover; the error path builds
-        // its message mid-solve, before that, so it closes here.
-        val type1 = closeGeneratedRowVars(left)
-        val type2 = closeGeneratedRowVars(right)
+        // An open record prints open here as everywhere: a record whose fields were learned from use is any
+        // record with at least those fields (USER, 2026-12-12). Only inferred VARIANT tails close for display.
+        val type1 = closeGeneratedVariantRowVars(left)
+        val type2 = closeGeneratedVariantRowVars(right)
         val stringContext = context ?: ""
 
         when (errorContext) {

@@ -229,7 +229,9 @@ private fun printRecordType(
         "$name: ${prettyPrintWithAliasCheck(fieldType, typeAliases, showExpansion, typeVarMapping)}"
     }
     return if (type.isOpen) {
-        if (fields.isEmpty()) "{ ... }" else "{ $fields, ... }"
+        // A row written out more than once is named, so each place says it is the same fields ([RowNames]).
+        val rest = "..." + (type.rowVar?.let(RowNames::of) ?: "")
+        if (fields.isEmpty()) "{ $rest }" else "{ $fields, $rest }"
     } else {
         if (fields.isEmpty()) "{}" else "{ $fields }"
     }
@@ -237,7 +239,9 @@ private fun printRecordType(
 
 fun prettyPrintType(type: MezzeType): String = sharing(listOf(type)) {
     val typeVarMapping = collectTypeVariables(type)
-    it.seal(prettyPrintTypeWithMapping(type, typeVarMapping)) { t -> prettyPrintTypeWithMapping(t, typeVarMapping) }
+    RowNames.naming(listOf(type), typeVarMapping.values) {
+        it.seal(prettyPrintTypeWithMapping(type, typeVarMapping)) { t -> prettyPrintTypeWithMapping(t, typeVarMapping) }
+    }
 }
 
 /**
@@ -259,7 +263,9 @@ private fun prettyPrintSchemeShared(type: MezzeType, constraints: List<MezzeType
         c.associatedTypeBindings.entries.forEachIndexed { j, (_, a) -> parts["c${i}_b$j"] = a }
     }
     val mapping = collectTypeVariables(MezzeType.RecordType(parts))
-    return shared.seal(prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping)) { t -> prettyPrintTypeWithMapping(t, mapping) }
+    return RowNames.naming(parts.values.toList(), mapping.values) {
+        shared.seal(prettyPrintTypeWithMapping(type, mapping) + withClause(constraints, mapping)) { t -> prettyPrintTypeWithMapping(t, mapping) }
+    }
 }
 
 /** ` with Ability 'a, …` for [constraints], or nothing. */
@@ -295,9 +301,11 @@ fun prettyPrintTypePair(first: MezzeType, second: MezzeType): Pair<String, Strin
     val shared = collectTypeVariables(
         MezzeType.RecordType(mapOf("a" to first, "b" to second)),
     )
-    val a = sh.seal(prettyPrintTypeWithMapping(first, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
-    val b = sh.seal(prettyPrintTypeWithMapping(second, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
-    if (a != b) a to b else qualifiedPair(first, second, a to b, sh)
+    RowNames.naming(listOf(first, second), shared.values) {
+        val a = sh.seal(prettyPrintTypeWithMapping(first, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
+        val b = sh.seal(prettyPrintTypeWithMapping(second, shared)) { t -> prettyPrintTypeWithMapping(t, shared) }
+        if (a != b) a to b else qualifiedPair(first, second, a to b, sh)
+    }
 }
 
 /**
@@ -559,8 +567,10 @@ fun prettyPrintTypeWithAliases(
     showExpansion: Boolean = false
 ): String = sharing(listOf(type)) { sh ->
     val typeVarMapping = collectTypeVariables(type)
-    sh.seal(prettyPrintTypeWithAliasesUnshared(type, typeAliases, showExpansion, typeVarMapping)) { t ->
-        prettyPrintWithAliasCheck(t, typeAliases, showExpansion, typeVarMapping)
+    RowNames.naming(listOf(type), typeVarMapping.values) {
+        sh.seal(prettyPrintTypeWithAliasesUnshared(type, typeAliases, showExpansion, typeVarMapping)) { t ->
+            prettyPrintWithAliasCheck(t, typeAliases, showExpansion, typeVarMapping)
+        }
     }
 }
 
