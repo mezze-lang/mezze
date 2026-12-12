@@ -199,10 +199,40 @@ VariantTagEquals	3-constructor user variant, one arm taken	224	4e8	1	coresurface
 CallDirect1	top-level fn, one arg	636	6e8	1	coresurface:6	2026-12-11
 CallIndirect	local closure	635	8e8	1	coresurface:7	2026-12-11
 CallDirect1	via ability, concrete receiver	629	8e8	1	coresurface:8	2026-12-11
-CallIndirect	dictionary passed as a VALUE	3027	2e8	1	coresurface:9	2026-12-11
-CallIndirect	dictionary, top-level loop	629	7e8	1	coresurface:10	2026-12-11
-CallIndirect	dictionary, do-block + annotation	627	5e8	1	coresurface:11	2026-12-11
-CallIndirect	dictionary, top-level, no annotation	624	5e8	1	coresurface:12	2026-12-11
+# ══ CLOSED 2026-12-12, AND THE OLD REGIME LABEL WAS WRONG TWICE OVER. ══
+#
+# The row below used to read `dictionary passed as a VALUE  3027`, which says the
+# cost is about passing a dictionary. It is not. All four kernels make the SAME
+# `via_dict` call; the only variable is the LOOP'S SHAPE, which the case's own
+# comments state ("ROW 9 WITH THE LOOP AT TOP LEVEL", "ROW 9 WITH AN ANNOTATION
+# on the do-block loop, nothing else changed"). A do-block `let` loop that is
+# UNANNOTATED was the slow one, and an annotation fixing it is a bug by the
+# project's own rule.
+#
+# CAUSE: `LocalLambdaSpecializer` declined every recursive binding
+# (`if (stmt.isRecursive) continue`), and a recursive local lambda IS the
+# ordinary shape of a hot loop. Removing that guard alone changed NOTHING —
+# `MEZZE_DUMP_BC` stayed byte-identical — and two further gates had to fall,
+# both found by adding `MEZZE_TRACE_LLS` because a pass with eight silent
+# `continue`s cannot say which one refused:
+#   vars-unpinned      a `having 'out` intermediate lives only inside the
+#                      constraints, so unifying the arrow cannot reach it
+#   impls-unresolved   the resolver was handed the call-site type with EMPTY
+#                      bindings, and skips any constraint still holding a var
+#
+# All four spellings now agree within 0.5%, both controls held (k1 207->204,
+# k5 415->413), and net of the tier control k9 is 204 against the annotated
+# 201 — PARITY, from 12.3x. Measured at N=2e8, min of 3, one process per kernel.
+#
+# SCOPE, measured not assumed: k1 is ALSO an unannotated do-block recursive
+# lambda and moved 1.4%, because a pure-arithmetic loop already rides the fused
+# tail-loop tier; k5 is off that tier but calls an unconstrained function so it
+# carries no dictionary. The win needs all three — local, unannotated, AND a
+# dictionary obligation in the body.
+CallIndirect	ability call in a do-block let loop, UNANNOTATED (was 3027 before the mono fix)	617	2e8	1	coresurface:9	2026-12-12
+CallIndirect	ability call, top-level loop, annotated	615	2e8	1	coresurface:10	2026-12-12
+CallIndirect	ability call in a do-block let loop, annotated	614	2e8	1	coresurface:11	2026-12-12
+CallIndirect	ability call, top-level loop, unannotated	615	2e8	1	coresurface:12	2026-12-12
 PerformD	one op, 1 install; RAW k3 — read as k3-k2 = 43 ps [UPPER BOUND: still falling 17%]	471	3e8	1	effectsurface:3	2026-12-11
 PushHandlerChainSimple	install AND pop per iter; RAW k5 — read as k5-k3 = 20 942 ps	21413	4e7	1	effectsurface:5	2026-12-11
 UnwrapAbortValue	abort per iter; RAW k6 — read as k6-k5 = 75 806 ps, the largest here	97642	7e6	1	effectsurface:6	2026-12-11

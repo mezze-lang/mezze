@@ -71,10 +71,10 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallDirectN` | — | | | emitted, no number |
 | `CallIndirect` | dictionary passed (second case) | 689 |  | allocsurface:11 |
 | `CallIndirect` | local closure | 635 |  | coresurface:7 |
-| `CallIndirect` | dictionary passed as a VALUE | 3 027 |  | coresurface:9 |
-| `CallIndirect` | dictionary, top-level loop | 629 |  | coresurface:10 |
-| `CallIndirect` | dictionary, do-block + annotation | 627 |  | coresurface:11 |
-| `CallIndirect` | dictionary, top-level, no annotation | 624 |  | coresurface:12 |
+| `CallIndirect` | ability call in a do-block let loop, UNANNOTATED (was 3027 before the mono fix) | 617 |  | coresurface:9 |
+| `CallIndirect` | ability call, top-level loop, annotated | 615 |  | coresurface:10 |
+| `CallIndirect` | ability call in a do-block let loop, annotated | 614 |  | coresurface:11 |
+| `CallIndirect` | ability call, top-level loop, unannotated | 615 |  | coresurface:12 |
 | `CallIndirectScalar1` | — | | | emitted, no number |
 | `CallIndirectScalar2` | — | | | emitted, no number |
 | `MonomorphicCall` | — | | | emitted, no number |
