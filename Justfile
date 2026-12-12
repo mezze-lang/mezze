@@ -141,8 +141,9 @@ native-server-test:
     trap 'rm -rf "$WORKDIR"' EXIT
     cp -r fixtures/native-server-smoke/* "$WORKDIR/"
     cd "$WORKDIR"
-    echo "Building native-server-smoke with --native…"
-    "$MEZ" build --native
+    # NATIVE_ARGS picks the level: empty = the app's native.level (1), `-O2` = full AOT.
+    echo "Building native-server-smoke with --native ${NATIVE_ARGS:-}…"
+    "$MEZ" build --native ${NATIVE_ARGS:-}
     echo "Running native binary…"
     OUT=$(./.build/server_smoke-native 2>/dev/null | tail -1)
     echo "$OUT"

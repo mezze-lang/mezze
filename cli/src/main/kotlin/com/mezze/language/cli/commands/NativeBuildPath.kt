@@ -48,151 +48,277 @@ object NativeBuildPath {
 
 
     /**
-     * -O1 native build: copy a prebuilt "shell" native binary and append
-     * this app's CBOR payload as a footer. The shell binary reads the
-     * footer at startup via [MezzeAppMain.readTailFromBinary].
+     * Level 1: a copy of the toolchain's prebuilt, app-less SHELL binary with
+     * this app's IR appended as a footer — `[fn CBOR][meta CBOR][fn len u64 LE]
+     * [meta len u64 LE]"MEZZBIN "`, read by `MezzeAppMain` at start-up.
      *
-     * Shell binary resolution order:
-     *   1. MEZZE_SHELL_BIN env var (absolute path)
-     *   2. ~/.mezze/lib/mez-shell-native (installed by `mez` or first -O2 build)
+     * The shell is the whole runtime (Truffle with its JIT, the natives, every
+     * runtime library) and no app; it belongs to the toolchain, not to the
+     * project — see [ToolchainShell]. A build is a file copy plus an append, and
+     * a build whose output is already this shell plus these bytes does nothing.
      *
-     * If the shell doesn't exist, falls back to building it via -O2 and
-     * caching it for future -O1 builds. This means the FIRST -O1 build
-     * on a machine incurs the -O2 cost; subsequent builds are instant.
+     * The only time this needs native-image is when the toolchain has no shell
+     * for this language set yet (a dev build, or a polyglot project): it is
+     * built once, into the toolchain's home, and every project reuses it.
      */
-    fun buildShell(
-        jarFile: File,
+    fun buildLevel1(
         outputDir: File,
         outputName: String,
-        appName: String,
-        /** Entry-point identity: entry function content-hash hex. */
-        entryHash: String,
-        /** Display-only entry name. */
-        entryName: String?,
-        loweredFunctions: List<FunctionIR>,
-        performerRecords: List<Array<String>>,
-        /** Answers `std::codebase` while comptime folds; see [finalizeClosure]. */
-        codebase: com.mezze.language.comptime.CodebaseHost?,
+        /** The app's closure and metadata, as [packEmbeddedAppCbor] packed them for the jar. */
+        fnBytes: ByteArray,
+        metaBytes: ByteArray,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
-        /** Language jars to bake into the shell (see build's extraClasspath). */
+        /** Language jars the shell must carry (see build's extraClasspath). */
         extraClasspath: List<File> = emptyList(),
-        /** Engine options, appended with the app (the shell itself is shared). */
-        engine: EngineLayers = EngineLayers.NONE,
         timing: Boolean,
         relativeTime: () -> Long,
     ): File? {
-        var shell = locateShellBinary(polyglot, extraClasspath)
-        if (shell == null) {
-            val what = if (polyglot.enablePython || extraClasspath.isNotEmpty())
-                "a polyglot shell (bundles the guest language runtime)" else "a shell"
-            println("No matching shell binary for this project — building $what via -O2 (one-time for this language/version set)...")
-            val shellBinary = build(
-                jarFile = jarFile,
-                outputDir = outputDir,
-                outputName = ".mez-shell-tmp",
-                appName = appName,
-                entryHash = entryHash,
-                entryName = entryName,
-                loweredFunctions = loweredFunctions,
-                performerRecords = performerRecords,
-                codebase = codebase,
-                optimized = true,
-                polyglot = polyglot,
-                extraClasspath = extraClasspath,
-                timing = timing,
-                relativeTime = relativeTime,
-            )
-            if (shellBinary == null) {
-                // build() already reported the native-image failure (graceful,
-                // trace under --verbose). Returning null propagates to the
-                // false-success guard in BuildCommand → clean exit 1.
-                return null
-            }
-            // build() caches the shell under its capability key.
-            shell = locateShellBinary(polyglot, extraClasspath)
-            // Clean up the temp binary — the real output gets the CBOR append below
-            try { shellBinary.delete() } catch (_: Exception) {}
-            if (shell == null) {
-                System.err.println("${Glyphs.CROSS} shell binary was built but not cached — check .mez/shell/ permissions")
-                return null
-            }
-            println("Shell cached in .mez/shell — future builds of this project reuse it.")
-        }
+        val shell = ToolchainShell.locate(polyglot, extraClasspath)
+            ?: ToolchainShell.buildMissing(polyglot, extraClasspath, timing, relativeTime)
+            ?: return null
         val outBinary = File(outputDir, outputName)
         outputDir.mkdirs()
-        val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
-        val (fnBytes, metaBytes) = packEmbeddedAppCbor(embedded.functions, appName, entryHash, entryName, embedded.performerRecords, engine = engine)
-        shell.copyTo(outBinary, overwrite = true)
-        outBinary.setExecutable(true, false)
-        appendCborTrailer(outBinary, fnBytes, metaBytes)
-        if (timing) System.err.println(
-            "[${relativeTime()}ms] -O1: appended ${fnBytes.size + metaBytes.size + 24} bytes to $outBinary"
-        )
+        val key = UpToDate.key {
+            text("level1")
+            text(shell.absolutePath); long(shell.length()); long(shell.lastModified())
+            bytes(fnBytes); bytes(metaBytes)
+        }
+        if (UpToDate.isCurrent(outBinary, key)) {
+            if (timing) System.err.println("[${relativeTime()}ms] -O1: $outBinary is up to date")
+        } else {
+            UpToDate.forget(outBinary)
+            java.nio.file.Files.copy(shell.toPath(), outBinary.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            outBinary.setExecutable(true, false)
+            appendCborTrailer(outBinary, fnBytes, metaBytes)
+            UpToDate.record(outBinary, key)
+            if (timing) System.err.println(
+                "[${relativeTime()}ms] -O1: ${shell.name} + ${fnBytes.size + metaBytes.size + 24} bytes → $outBinary"
+            )
+        }
         // Ship the venv + JVM classpath jars next to the binary so it can
         // run from an arbitrary directory. See bundlePolyglotAssets docs.
         bundlePolyglotAssets(outBinary, polyglot, timing, relativeTime)
         return outBinary
     }
 
-    fun hasShellBinary(
-        polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
-            com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
-        extraClasspath: List<File> = emptyList(),
-    ): Boolean = locateShellBinary(polyglot, extraClasspath) != null
-
-    private var projectShellDir: File? = null
-
-    fun setProjectDir(projectDir: File) {
-        projectShellDir = File(com.mezze.language.store.ProjectLayout.projectDir(projectDir), "shell")
-    }
-
     /**
-     * The per-project shell binary for a given capability fingerprint. Shells are
-     * project-local (`.mez/shell/`) and NAMED by a hash of everything baked into
-     * the shell — the enabled languages, the exact language-jar identities (the
-     * content-addressed `.deps`/maven jar paths, which encode e.g. GraalPy
-     * 25.0.3), the GraalVM version that built it, and the mezze compiler version.
-     * So a pure-Mezze project, a `[polyglot.python]` project, and the same
-     * project after a GraalPy/GraalVM bump each get their OWN shell and never
-     * reuse an incompatible one — a stale shell can't silently drop a language.
+     * Before the shell moved into the toolchain, each project kept its own copy
+     * under `<store>/shell/` (a full image per project, ~110 MB) and level 2 kept
+     * a second copy of every binary under `<store>/native-cache/`. Neither is
+     * read any more; a native build removes them.
      */
-    private fun shellBinaryFor(key: String): File? =
-        projectShellDir?.let { File(it, "mez-shell-$key") }
-
-    /**
-     * Fingerprint of what a shell must contain — see shellBinaryFor. The
-     * language SET and their VERSIONS are captured by [extraClasspath]: those are
-     * the content-addressed `.deps`/maven jar paths (e.g. `…/python-language/
-     * 25.0.3/…jar`), so the path already encodes both which languages and which
-     * versions. Plus the GraalVM version that builds the image and the mezze
-     * compiler version. `enablePython` adds the pure-stdlib case (Python on with
-     * no extra jars) so it still differs from a bare Mezze shell.
-     */
-    fun shellCapabilityKey(
-        polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
-        extraClasspath: List<File>,
-    ): String {
-        val d = java.security.MessageDigest.getInstance("SHA-256")
-        d.update(com.mezze.language.cli.BuildInfo.VERSION.toByteArray())
-        d.update(com.mezze.language.cli.BuildInfo.GRAAL_VERSION.toByteArray())
-        d.update(if (polyglot.enablePython) 1 else 0)
-        for (p in extraClasspath.map { it.absolutePath }.sorted()) d.update(p.toByteArray())
-        return d.digest().joinToString("") { "%02x".format(it) }.take(16)
-    }
-
-    private fun locateShellBinary(
-        polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
-            com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
-        extraClasspath: List<File> = emptyList(),
-    ): File? {
-        System.getenv("MEZZE_SHELL_BIN")?.let { path ->
-            val f = File(path)
-            if (f.isFile) return f
+    fun removeLegacyProjectCaches(projectRoot: File) {
+        val store = com.mezze.language.store.ProjectLayout.projectDir(projectRoot)
+        for (name in listOf("shell", "native-cache")) {
+            val d = File(store, name)
+            if (d.isDirectory) runCatching { d.deleteRecursively() }
         }
-        val key = shellCapabilityKey(polyglot, extraClasspath)
-        shellBinaryFor(key)?.let { if (it.isFile) return it }
-        return null
+    }
+
+    /**
+     * The app-less shell for a language set: the toolchain's own runtime, no app.
+     *
+     * Where it lives (`[paths] home`, `MEZZE_HOME` or `~/.mezze`, see
+     * [com.mezze.language.cli.MezzeHome.home]):
+     *
+     *     <home>/toolchains/<version>/lib/shells/<name>   an installed toolchain
+     *     <home>/shells/<version>/<name>                   a toolchain that is not
+     *                                                      installed (a dev build)
+     *
+     * `<name>` is `mez-shell-<os>-<arch>` for a pure-Mezze project and
+     * `mez-shell-<os>-<arch>-<key>` for a polyglot one, where `<key>` hashes the
+     * GraalVM version and the language set (the guest-language jars, by their
+     * content-addressed paths, and any `[polyglot.jvm]` jars), because those are
+     * compiled INTO the image. So the toolchain version, the platform and the
+     * language set each select their own shell; nothing about the app does.
+     *
+     * `MEZZE_SHELL_BIN` names a shell explicitly (a test, or one built elsewhere).
+     */
+    object ToolchainShell {
+        const val ENV_SHELL_BIN = "MEZZE_SHELL_BIN"
+
+        fun platform(): String {
+            val os = System.getProperty("os.name").lowercase().let {
+                when {
+                    it.contains("linux") -> "linux"
+                    it.contains("mac") || it.contains("darwin") -> "macos"
+                    it.contains("windows") -> "windows"
+                    else -> it.replace(Regex("[^a-z0-9]+"), "")
+                }
+            }
+            val arch = System.getProperty("os.arch").lowercase().let {
+                when (it) { "x86_64", "amd64" -> "amd64"; "aarch64", "arm64" -> "aarch64"; else -> it }
+            }
+            return "$os-$arch"
+        }
+
+        /** True when the shell must carry guest languages (and so is not the toolchain's stock shell). */
+        fun isPolyglot(
+            polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
+            extraClasspath: List<File>,
+        ): Boolean = polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty() || extraClasspath.isNotEmpty()
+
+        fun fileName(
+            polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
+            extraClasspath: List<File>,
+        ): String {
+            val exe = if (platform().startsWith("windows")) ".exe" else ""
+            if (!isPolyglot(polyglot, extraClasspath)) return "mez-shell-${platform()}$exe"
+            val d = java.security.MessageDigest.getInstance("SHA-256")
+            d.update(com.mezze.language.cli.BuildInfo.GRAAL_VERSION.toByteArray())
+            d.update(if (polyglot.enablePython) 1 else 0)
+            for (p in extraClasspath.map { it.absolutePath }.sorted()) { d.update(p.toByteArray()); d.update(0) }
+            d.update(2)
+            for (p in polyglot.jvmClasspath.sorted()) { d.update(p.toByteArray()); d.update(0) }
+            val key = d.digest().joinToString("") { "%02x".format(it) }.take(16)
+            return "mez-shell-${platform()}-$key$exe"
+        }
+
+        /** The directory this toolchain's shells live in — see the class doc. */
+        fun dir(
+            home: File = com.mezze.language.cli.MezzeHome.home,
+            version: String = com.mezze.language.cli.BuildInfo.VERSION,
+        ): File {
+            val toolchain = File(home, "toolchains/$version")
+            return if (File(toolchain, "bin").isDirectory) File(toolchain, "lib/shells")
+            else File(home, "shells/$version")
+        }
+
+        fun locate(
+            polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
+                com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
+            extraClasspath: List<File> = emptyList(),
+        ): File? {
+            System.getenv(ENV_SHELL_BIN)?.takeIf { it.isNotBlank() }?.let { path ->
+                return File(path).takeIf { it.isFile }
+            }
+            return File(dir(), fileName(polyglot, extraClasspath)).takeIf { it.isFile }
+        }
+
+        /**
+         * Build the missing shell into [dir] — once per toolchain version,
+         * platform and language set. Concurrent builds (two projects at once)
+         * serialize on a lock and the second finds the first one's shell.
+         */
+        fun buildMissing(
+            polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
+            extraClasspath: List<File>,
+            timing: Boolean,
+            relativeTime: () -> Long,
+        ): File? {
+            System.getenv(ENV_SHELL_BIN)?.takeIf { it.isNotBlank() }?.let { path ->
+                throw com.mezze.language.cli.MezzeCliError(
+                    "$ENV_SHELL_BIN names $path, which does not exist",
+                    hint = "unset $ENV_SHELL_BIN to use the toolchain's shell, or point it at a shell binary",
+                )
+            }
+            val target = File(dir(), fileName(polyglot, extraClasspath))
+            target.parentFile.mkdirs()
+            java.io.RandomAccessFile(File(target.parentFile, ".build.lock"), "rw").use { raf ->
+                raf.channel.lock().use {
+                    if (target.isFile) return target
+                    val what = if (isPolyglot(polyglot, extraClasspath)) "a polyglot shell for this language set" else "the shell"
+                    println("This toolchain has no $what yet — building it once (native-image, ~1-2 min)")
+                    println("  → ${target.absolutePath}")
+                    pruneOtherVersions()
+                    return build(target, polyglot, extraClasspath, timing, relativeTime)
+                }
+            }
+        }
+
+        /**
+         * Build an app-less shell at [target]: the runtime jar alone as the
+         * user jar and no embedded app, so `EmbeddedAppLoader` finds nothing at
+         * image-build time and the binary reads its app from the appended footer.
+         * Also what `mez toolchain shell` and the toolchain install run.
+         */
+        fun build(
+            target: File,
+            polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
+                com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
+            extraClasspath: List<File> = emptyList(),
+            timing: Boolean = false,
+            relativeTime: () -> Long = { 0L },
+        ): File? {
+            val runtimeJar = findRuntimeJar() ?: throw com.mezze.language.cli.MezzeCliError(
+                "mezze-runtime.jar not found — the shell is built from it",
+                hint = "reinstall mez (`./gradlew :cli:installNative`, or `:cli:installDist` for a dev build)",
+            )
+            val nativeImage = NativeImageRunner.locate() ?: throw com.mezze.language.cli.MezzeCliError(
+                "building the shell needs GraalVM ${com.mezze.language.cli.BuildInfo.GRAAL_LINE} with native-image",
+                hint = "install a matching GraalVM (see `mez doctor`) or set MEZZE_GRAALVM_HOME",
+            )
+            target.parentFile.mkdirs()
+            val workDir = java.nio.file.Files.createTempDirectory(target.parentFile.toPath(), ".shell-build-").toFile()
+            try {
+                val tmp = File(workDir, target.name)
+                val ok = runNativeImage(
+                    nativeImage = nativeImage,
+                    userJar = runtimeJar,
+                    embeddedJar = null,
+                    outBinary = tmp,
+                    workDir = workDir,
+                    optimized = true,
+                    polyglot = polyglot,
+                    extraClasspath = extraClasspath,
+                    nativeOptions = emptyList(),
+                    timing = timing,
+                    relativeTime = relativeTime,
+                )
+                if (!ok) return null
+                tmp.setExecutable(true, false)
+                java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                return target
+            } finally {
+                workDir.deleteRecursively()
+            }
+        }
+
+        /**
+         * A dev build's shells are keyed by a version nobody will run again once
+         * the next dev build exists; they are ~110 MB each. Drop every
+         * `<home>/shells/<v>` but this version's. (An installed toolchain keeps
+         * its shells under its own dir and goes with it.)
+         */
+        private fun pruneOtherVersions() {
+            val root = File(com.mezze.language.cli.MezzeHome.home, "shells")
+            val mine = com.mezze.language.cli.BuildInfo.VERSION
+            root.listFiles()?.filter { it.isDirectory && it.name != mine }?.forEach { runCatching { it.deleteRecursively() } }
+        }
+    }
+
+    /**
+     * `make`-style up-to-date check for a native output: a stamp beside the
+     * binary records what it was built from (a key over every input) and the
+     * binary's size and mtime. If both still match, the binary IS the build —
+     * there is no second copy anywhere.
+     */
+    internal object UpToDate {
+        class KeyBuilder {
+            val d: java.security.MessageDigest = java.security.MessageDigest.getInstance("SHA-256")
+            fun text(s: String) { d.update(s.toByteArray()); d.update(0) }
+            fun bytes(b: ByteArray) { long(b.size.toLong()); d.update(b) }
+            fun long(v: Long) { d.update(java.nio.ByteBuffer.allocate(8).putLong(v).array()) }
+        }
+
+        fun key(build: KeyBuilder.() -> Unit): String =
+            KeyBuilder().apply(build).d.digest().joinToString("") { "%02x".format(it) }
+
+        fun stampFile(out: File): File = File(out.parentFile, ".${out.name}.stamp")
+
+        private fun line(out: File, key: String) = "$key ${out.length()} ${out.lastModified()}"
+
+        fun isCurrent(out: File, key: String): Boolean {
+            val stamp = stampFile(out)
+            return out.isFile && stamp.isFile && runCatching { stamp.readText().trim() }.getOrNull() == line(out, key)
+        }
+
+        /** Called before the output is rewritten, so an interrupted build never looks current. */
+        fun forget(out: File) { stampFile(out).delete() }
+
+        fun record(out: File, key: String) { stampFile(out).writeText(line(out, key) + "\n") }
     }
 
     private fun appendCborTrailer(binary: File, fnBytes: ByteArray, metaBytes: ByteArray) {
@@ -210,22 +336,21 @@ object NativeBuildPath {
     }
 
     /**
-     * -O2 native build: full native-image AOT compilation. Produces a
-     * self-contained binary with everything baked into the image heap.
+     * Level 2: full native-image AOT. The app's IR is decoded at image-build
+     * time into the image heap, so nothing is read at run time; `native.options`
+     * go on the native-image command line after every flag mez sets.
+     *
+     * Every code change is a full native-image run. The one saving is the
+     * up-to-date check: when the binary on disk was built from the same IR, the
+     * same options and the same toolchain, it is left as it is.
      */
     fun build(
         jarFile: File,
         outputDir: File,
         outputName: String,
-        appName: String,
-        /** Entry-point identity: entry function content-hash hex. */
-        entryHash: String,
-        /** Display-only entry name. */
-        entryName: String?,
-        loweredFunctions: List<FunctionIR>,
-        performerRecords: List<Array<String>>,
-        /** Answers `std::codebase` while comptime folds; see [finalizeClosure]. */
-        codebase: com.mezze.language.comptime.CodebaseHost?,
+        /** The app's closure and metadata, as [packEmbeddedAppCbor] packed them for the jar. */
+        fnBytes: ByteArray,
+        metaBytes: ByteArray,
         optimized: Boolean,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
@@ -234,8 +359,6 @@ object NativeBuildPath {
          *  these via ResolvedJarsClasspath; the native build must too or polyglot
          *  degrades in the AOT binary. Empty for non-polyglot projects. */
         extraClasspath: List<File> = emptyList(),
-        /** Engine options baked into the image with the app. */
-        engine: EngineLayers = EngineLayers.NONE,
         /**
          * The app's raw `native.options` (Mezze.toml, MEZZE_NATIVE_OPTS,
          * `--native-opt`, in that order), appended after every flag mez sets so
@@ -247,62 +370,110 @@ object NativeBuildPath {
     ): File? {
         val nativeImage = NativeImageRunner.locate()
             ?: error("native-image disappeared between probe and build")
+        checkGcOption(nativeImage, nativeOptions)
 
-        val stagingDir = File(outputDir, ".native-staging").apply { mkdirs() }
-
-        // Compute the closure + CBOR bytes ONCE up front. We hash these
-        // (content-addressed, deterministic) for the native-image cache key.
-        // Hashing the jar bytes directly is non-determ because JarEntry stamps
-        // with current time.
-        val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
-        val closure = embedded.functions
-        if (timing) System.err.println("[${relativeTime()}ms] native: closure computed (${closure.size} fns, ${embedded.performerRecords.size} performers)")
-        val (fnBytes, metaBytes) = packEmbeddedAppCbor(closure, appName, entryHash, entryName, embedded.performerRecords, engine = engine)
-
-        // Native-image cache: hash everything that determines the produced
-        // binary; on cache hit, copy the prior binary and skip the 70s
-        // native-image invocation. Stored at <projectRoot>/.mez/native-cache/
-        // keyed by the SHA-256 of (closure CBOR + meta CBOR + mez version +
-        // optimized flag + native-image path). Cache hits cost ~10ms
-        // (one sha256 + one file copy).
         val outBinary = File(outputDir, outputName)
-        val cacheDir = findProjectMzDir(outputDir)?.let { File(it, "native-cache") }
-        // Sentinel: wipe the cache dir on mez upgrade (runtime jar bytes
-        // changed). Cheap — sha256 of a 20 MB file is ~50 ms; far below
-        // the 60 s native-image cost. Decoupled from per-binary cache
-        // keys so user code that didn't change still picks up a fresh
-        // build automatically after upgrade.
-        invalidateOnRuntimeShift(cacheDir, findRuntimeJar(), timing, relativeTime)
-        val cacheKey = computeNativeCacheKey(fnBytes, metaBytes, nativeImage, optimized, polyglot, extraClasspath, nativeOptions)
-        val cacheFile = cacheDir?.let { File(it, "$cacheKey.bin") }
-        if (cacheFile != null && cacheFile.exists()) {
-            if (timing) System.err.println("[${relativeTime()}ms] native: cache hit ($cacheKey) — copying instead of building")
-            cacheFile.copyTo(outBinary, overwrite = true)
-            outBinary.setExecutable(true, false)
-            try { stagingDir.deleteRecursively() } catch (_: Exception) {}
-            // Bundle venv + user JVM jars alongside the binary even on a
-            // cache hit. The cache stores only the binary itself, but the
-            // sidecar assets are per-project (venv, user jars) and must
-            // be re-materialised into `outputDir/` every build.
+        val runtimeJar = findRuntimeJar()
+        val key = UpToDate.key {
+            text("level2"); text(if (optimized) "O2" else "Ob")
+            bytes(fnBytes); bytes(metaBytes)
+            for (o in nativeOptions) text(o)
+            text("--")
+            text(nativeImage.absolutePath)
+            text(com.mezze.language.cli.BuildInfo.VERSION)
+            runtimeJar?.let { text(it.absolutePath); long(it.length()); long(it.lastModified()) }
+            text(if (polyglot.enablePython) "python" else "-")
+            for (cp in polyglot.jvmClasspath.sorted()) text(cp)
+            text("--")
+            for (cp in extraClasspath.map { it.absolutePath }.sorted()) text(cp)
+        }
+        if (UpToDate.isCurrent(outBinary, key)) {
+            if (timing) System.err.println("[${relativeTime()}ms] native: $outBinary is up to date")
+            println("  up to date — native-image skipped")
             bundlePolyglotAssets(outBinary, polyglot, timing, relativeTime)
             return outBinary
         }
-        if (timing) System.err.println("[${relativeTime()}ms] native: cache miss ($cacheKey) — invoking native-image")
+        UpToDate.forget(outBinary)
 
-        // Only build the staging jars on cache miss.
-        val embeddedJar = File(stagingDir, "embedded-app.jar")
-        writeJar(embeddedJar, mapOf(
-            "META-INF/mezze/embedded-app.cbor" to fnBytes,
-            "META-INF/mezze/embedded-app.meta" to metaBytes,
-        ))
-        if (timing) System.err.println("[${relativeTime()}ms] native: embedded-app.jar (${embeddedJar.length() / 1024}KB)")
+        val stagingDir = File(outputDir, ".native-staging").apply { mkdirs() }
+        try {
+            val embeddedJar = File(stagingDir, "embedded-app.jar")
+            writeJar(embeddedJar, mapOf(
+                "META-INF/mezze/embedded-app.cbor" to fnBytes,
+                "META-INF/mezze/embedded-app.meta" to metaBytes,
+            ))
+            if (timing) System.err.println("[${relativeTime()}ms] native: embedded-app.jar (${embeddedJar.length() / 1024}KB)")
+            val ok = runNativeImage(
+                nativeImage = nativeImage,
+                userJar = jarFile,
+                embeddedJar = embeddedJar,
+                outBinary = outBinary,
+                workDir = stagingDir,
+                optimized = optimized,
+                polyglot = polyglot,
+                extraClasspath = extraClasspath,
+                nativeOptions = nativeOptions,
+                timing = timing,
+                relativeTime = relativeTime,
+            )
+            if (!ok) return null
+        } finally {
+            try { stagingDir.deleteRecursively() } catch (_: Exception) {}
+        }
+        outBinary.setExecutable(true, false)
+        UpToDate.record(outBinary, key)
 
-        val classpathJars = extractRuntimeClasspath(stagingDir, timing, relativeTime, polyglot)
+        // Bundle sidecar assets — venv site-packages + user JVM jars —
+        // next to the binary. This is what makes the binary
+        // relocatable: a user can `cp` it (with the sidecars) to
+        // /usr/local/bin and run it from anywhere.
+        bundlePolyglotAssets(outBinary, polyglot, timing, relativeTime)
+
+        return outBinary
+    }
+
+    /**
+     * `--gc=G1` is an Oracle GraalVM feature (and Linux-only); the `mez` CLI is
+     * GraalVM CE. Asking for it with a native-image that cannot do it would fail
+     * a minute into the build with native-image's own message — say so first.
+     */
+    internal fun checkGcOption(nativeImage: File, nativeOptions: List<String>) {
+        val gc = nativeOptions.lastOrNull { it.startsWith("--gc=") } ?: return
+        if (!gc.equals("--gc=G1", ignoreCase = true)) return
+        if (isOracleGraalVm(nativeImage)) return
+        throw com.mezze.language.cli.MezzeCliError(
+            "native.options has `$gc`, which needs Oracle GraalVM; the native-image at " +
+                "${nativeImage.absolutePath} is not Oracle GraalVM",
+            hint = "install Oracle GraalVM ${com.mezze.language.cli.BuildInfo.GRAAL_LINE} and point MEZZE_GRAALVM_HOME at it, " +
+                "or drop `$gc` (GraalVM CE images use the serial GC)",
+        )
+    }
+
+    /**
+     * One native-image run: the extracted runtime classpath, [userJar]
+     * sanitised, [embeddedJar] when there is an app to bake in, then
+     * [nativeOptions] last. Output is captured and shown only on failure (or
+     * streamed under `--verbose` / `MEZZE_NATIVE_VERBOSE=1` / `MEZZE_TIMING`).
+     */
+    private fun runNativeImage(
+        nativeImage: File,
+        userJar: File,
+        embeddedJar: File?,
+        outBinary: File,
+        workDir: File,
+        optimized: Boolean,
+        polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
+        extraClasspath: List<File>,
+        nativeOptions: List<String>,
+        timing: Boolean,
+        relativeTime: () -> Long,
+    ): Boolean {
+        val classpathJars = extractRuntimeClasspath(workDir, timing, relativeTime, polyglot)
         val sanitisedUserJar = sanitiseUserJar(
-            jarFile, stagingDir, timing, relativeTime,
+            userJar, workDir, timing, relativeTime,
             enablePolyglot = polyglot.enablePython,
         )
-        val logbackConfig = writeSilentLogbackConfig(stagingDir)
+        val logbackConfig = writeSilentLogbackConfig(workDir)
 
         val cmd = buildNativeImageCommand(
             nativeImage = nativeImage,
@@ -314,7 +485,8 @@ object NativeBuildPath {
             logbackConfig = logbackConfig,
             polyglot = polyglot,
             extraClasspath = extraClasspath,
-        ) + nativeOptions
+            nativeOptions = nativeOptions,
+        )
 
         if (timing) System.err.println("[${relativeTime()}ms] invoking native-image (${cmd.size} args)")
 
@@ -327,7 +499,7 @@ object NativeBuildPath {
             System.err.println("--- end ---")
             System.err.println("--- classpath jars (${classpathJars.size}) ---")
             classpathJars.forEach { System.err.println("  ${it.name} (${it.length()} bytes)") }
-            System.err.println("--- staged in ${stagingDir.absolutePath} ---")
+            System.err.println("--- staged in ${workDir.absolutePath} ---")
         }
 
         // Quiet-by-default native-image output (#191).
@@ -347,7 +519,7 @@ object NativeBuildPath {
         } else null
 
         val pb = ProcessBuilder(cmd)
-            .directory(outputDir)
+            .directory(outBinary.absoluteFile.parentFile)
             .redirectErrorStream(true)
         val exit = if (logFile != null) {
             pb.redirectOutput(logFile).start().waitFor()
@@ -357,165 +529,31 @@ object NativeBuildPath {
 
         if (timing) System.err.println("[${relativeTime()}ms] native-image exit=$exit")
 
-        try { stagingDir.deleteRecursively() } catch (_: Exception) {}
-
         if (exit != 0) {
             if (logFile != null) {
-                // Surface the captured output so the user can act. We dump
-                // the whole log — failure cases are rare enough that the
-                // noise tradeoff favours user clarity over brevity.
+                // Surface the captured output so the user can act. Streamed
+                // line by line: a failed build's log can be large.
                 System.err.println("--- native-image output (last build) ---")
                 try {
-                    logFile.readLines().forEach { System.err.println(it) }
+                    logFile.useLines { lines -> lines.forEach { System.err.println(it) } }
                 } catch (_: Exception) {
                     System.err.println("(failed to read $logFile)")
                 }
                 System.err.println("--- end native-image output ---")
+                logFile.delete()
             }
             System.err.println("${Glyphs.CROSS} native-image failed (exit $exit). " +
                 if (logFile != null) "See output above for details. Re-run with --verbose to stream output live."
                 else "See output above for details.")
-            return null
+            return false
         }
         // Successful build — drop the captured log silently.
         if (logFile != null) try { logFile.delete() } catch (_: Exception) {}
         if (!outBinary.exists()) {
             println("Error: native-image succeeded but output binary not found: ${outBinary.absolutePath}")
-            return null
+            return false
         }
-        outBinary.setExecutable(true, false)
-
-        // Populate cache for next time.
-        if (cacheFile != null) {
-            try {
-                cacheDir!!.mkdirs()
-                outBinary.copyTo(cacheFile, overwrite = true)
-                if (timing) System.err.println("[${relativeTime()}ms] native: cached binary at ${cacheFile.absolutePath}")
-            } catch (e: Exception) {
-                if (timing) System.err.println("[${relativeTime()}ms] native: cache write failed: ${e.message}")
-            }
-        }
-
-        // Cache as the shell binary for future -O1 builds in this project.
-        // The -O2 binary can serve as the shell because MezzeAppMain checks
-        // for a CBOR tail trailer first; if absent, it falls back to the
-        // build-time embedded app. When used as a shell, the tail-appended
-        // CBOR overrides the embedded app.
-        try {
-            val shellDir = projectShellDir
-            if (shellDir != null) {
-                shellDir.mkdirs()
-                // Cache under the capability key so a later -O1 build reuses this
-                // shell only when its languages/versions/GraalVM match.
-                val key = shellCapabilityKey(polyglot, extraClasspath)
-                val shellDest = File(shellDir, "mez-shell-$key")
-                outBinary.copyTo(shellDest, overwrite = true)
-                shellDest.setExecutable(true, false)
-                if (timing) System.err.println("[${relativeTime()}ms] native: cached as shell at ${shellDest.absolutePath}")
-            }
-        } catch (e: Exception) {
-            if (timing) System.err.println("[${relativeTime()}ms] native: shell cache write failed: ${e.message}")
-        }
-
-        // Bundle sidecar assets — venv site-packages + user JVM jars —
-        // next to the binary. This is what makes the binary
-        // relocatable: a user can `cp` it (with the sidecars) to
-        // /usr/local/bin and run it from anywhere.
-        bundlePolyglotAssets(outBinary, polyglot, timing, relativeTime)
-
-        return outBinary
-    }
-
-    /**
-     * Cache key for the produced native binary:
-     *   - closure CBOR + meta CBOR (content-addressed user app)
-     *   - native-image path (different graalvm releases → different output)
-     *   - optimized flag (different native-image args)
-     *
-     * SHA-256, hex-encoded.
-     *
-     * Notably NOT in the key: mezze-runtime.jar contents. That's handled
-     * by [invalidateOnRuntimeShift] as a directory-level sentinel (wipe
-     * the cache dir on mez upgrade) rather than mixing it into every
-     * key — the latter would bloat keys and obscure intent.
-     *
-     * Hashing CBOR bytes (not the staging embedded-app.jar): JarEntry
-     * stamps every entry with current time → jar bytes change on every
-     * build. The CBOR is deterministic.
-     */
-    private fun computeNativeCacheKey(
-        fnBytes: ByteArray,
-        metaBytes: ByteArray,
-        nativeImage: File,
-        optimized: Boolean,
-        polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
-        extraClasspath: List<File> = emptyList(),
-        nativeOptions: List<String> = emptyList(),
-    ): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        // The user's native-image options change the binary; an app without
-        // any hashes exactly as before.
-        for (o in nativeOptions) { digest.update(o.toByteArray()); digest.update(0) }
-        digest.update(fnBytes)
-        digest.update(metaBytes)
-        digest.update(nativeImage.absolutePath.toByteArray())
-        digest.update(if (optimized) byteArrayOf(1) else byteArrayOf(0))
-        // Polyglot state changes what native-image is called with —
-        // `--language:python` / user JVM cp jars change the resulting
-        // binary substantially. Mix them into the key so toggling the
-        // manifest section triggers a rebuild instead of reusing an
-        // incompatible cached binary.
-        digest.update(if (polyglot.enablePython) byteArrayOf(1) else byteArrayOf(0))
-        for (cp in polyglot.jvmClasspath.sorted()) digest.update(cp.toByteArray())
-        // The resolved [jars]/[maven] language jars are now on the image
-        // classpath too — a change there must bust the cache or we'd reuse a
-        // binary built against the old set. Key on their absolute paths (which
-        // are content-addressed store/cache paths, so path == content).
-        for (cp in extraClasspath.map { it.absolutePath }.sorted()) digest.update(cp.toByteArray())
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    /**
-     * If the mez runtime jar at `~/.mezze/lib/mezze-runtime.jar` has
-     * changed since we last cached, wipe the native cache dir. Same
-     * spirit as `StoreHydration.invalidateOnVersionShift` for the IR
-     * cache — mez upgrade self-invalidates downstream caches.
-     *
-     * Implementation: stash the jar's sha256 in `<cacheDir>/runtime.sha256`.
-     * If absent or mismatched, delete every `.bin` in the dir and rewrite
-     * the sentinel. Costs one jar sha256 (~50 ms on 20 MB jar).
-     */
-    private fun invalidateOnRuntimeShift(
-        cacheDir: File?,
-        runtimeJar: File?,
-        timing: Boolean,
-        relativeTime: () -> Long,
-    ) {
-        if (cacheDir == null || runtimeJar == null || !runtimeJar.isFile) return
-        val currentSha = sha256OfFile(runtimeJar)
-        val sentinel = File(cacheDir, "runtime.sha256")
-        val priorSha = if (sentinel.isFile) sentinel.readText().trim() else null
-        if (priorSha == currentSha) return
-        if (cacheDir.isDirectory) {
-            cacheDir.listFiles { f -> f.name.endsWith(".bin") }?.forEach { it.delete() }
-            if (timing) System.err.println("[${relativeTime()}ms] native: runtime jar changed — cache wiped")
-        } else {
-            cacheDir.mkdirs()
-        }
-        sentinel.writeText(currentSha)
-    }
-
-    private fun sha256OfFile(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                digest.update(buf, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return true
     }
 
     /**
@@ -528,32 +566,6 @@ object NativeBuildPath {
         System.getProperty("mezze.project.root")?.let { root ->
             val dev = File(root, "interpreter/build/libs/mezze-runtime.jar")
             if (dev.isFile) return dev
-        }
-        return null
-    }
-
-    /**
-     * Walk upward from outputDir looking for the project metadata
-     * directory (created by SQLiteMezzeStore.openProject). Returns null
-     * if outside any Mezze project.
-     *
-     * Configured-store fast path: when the store is redirected (`[paths]
-     * store`, MEZZE_STORE_DIR, --store-dir), projectDir is
-     * project-independent — there's nothing to walk, just probe the
-     * configured path directly.
-     */
-    private fun findProjectMzDir(outputDir: File): File? {
-        // A configured store is absolute and project-independent.
-        if (com.mezze.language.store.ProjectLayout.isRedirected()) {
-            val overrideDir = com.mezze.language.store.ProjectLayout.projectDir(outputDir)
-            return if (overrideDir.isDirectory) overrideDir else null
-        }
-        // Default: walk upward looking for `<dir>/.mez`.
-        var dir: File? = outputDir.absoluteFile
-        repeat(10) {
-            val candidate = File(dir, com.mezze.language.store.ProjectLayout.PROJECT_DIR)
-            if (candidate.isDirectory) return candidate
-            dir = dir?.parentFile ?: return null
         }
         return null
     }
@@ -664,13 +676,23 @@ object NativeBuildPath {
          * about it. Null only where there is no project store to answer from.
          */
         codebase: com.mezze.language.comptime.CodebaseHost?,
+        /**
+         * The app's entry. When given, only the user code the entry can reach
+         * (and the op functions of the app's own performers) is carried — a
+         * 100-module project whose `main` calls three functions ships those
+         * three, not all of them. Null keeps every lowered function (an eval or
+         * a dev reload, where there is no single entry).
+         */
+        entryHash: com.mezze.language.typedast.Hash? = null,
     ): EmbeddedClosure {
+        val userCode = if (entryHash == null) loweredFunctions
+            else reachableUserCode(loweredFunctions, performerRecords, entryHash)
         val (stdlibPerformers, opFunctions) = com.mezze.language.typechecker.PhaseTiming.phase(null, "closure-performers") {
-            stdlibPerformersPerformedBy(loweredFunctions, performerRecords)
+            stdlibPerformersPerformedBy(userCode, performerRecords)
         }
         val allPerformers = performerRecords + stdlibPerformers
         val rawClosure = com.mezze.language.typechecker.PhaseTiming.phase(null, "closure-reach") {
-            computeReachableClosure(loweredFunctions + opFunctions)
+            computeReachableClosure(userCode + opFunctions)
         }
         val folded = try {
             com.mezze.language.typechecker.PhaseTiming.phase(null, "closure-comptime") {
@@ -687,6 +709,42 @@ object NativeBuildPath {
             val canonicalized = com.mezze.language.truffleir.ChainCanonicalizer.canonicalize(closureMap)
             EmbeddedClosure(folded.map { canonicalized[it.hash] ?: it }, allPerformers, hadComptime)
         }
+    }
+
+    /**
+     * The user functions [entryHash] can reach, by the same IR walk that decides
+     * which stdlib functions an app carries. The app's own performer records are
+     * registered whether or not anything performs them, so their op functions
+     * are seeds too. If the entry is not among [lowered], nothing is trimmed.
+     */
+    internal fun reachableUserCode(
+        lowered: List<FunctionIR>,
+        performerRecords: List<Array<String>>,
+        entryHash: com.mezze.language.typedast.Hash,
+    ): List<FunctionIR> {
+        val byHash = lowered.associateBy { it.hash }
+        val entry = byHash[entryHash] ?: return lowered
+        val kept = LinkedHashMap<com.mezze.language.typedast.Hash, FunctionIR>()
+        val queue = ArrayDeque<com.mezze.language.typedast.Hash>()
+        fun visit(fn: FunctionIR) {
+            if (kept.putIfAbsent(fn.hash, fn) != null) return
+            com.mezze.language.stdlib.FunctionIRReachability.collectHashesFromNode(fn.body, queue)
+        }
+        visit(entry)
+        for (rec in performerRecords) {
+            // [performerHash, effectHash, opHash0, opName0, opHash1, opName1, …]
+            var i = 2
+            while (i + 1 < rec.size) {
+                byHash[com.mezze.language.typedast.Hash(rec[i])]?.let { visit(it) }
+                i += 2
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val h = queue.removeFirst()
+            if (h in kept) continue
+            byHash[h]?.let { visit(it) }
+        }
+        return lowered.filter { it.hash in kept }
     }
 
     /** What an embedded app carries: its reachable functions, and every performer record the runtime must register. */
@@ -915,7 +973,7 @@ object NativeBuildPath {
         // Ours is a LEAF of the chain, not its head.
         val prefixes = if (enablePolyglot) BUILDER_CLASS_PREFIXES_TO_STRIP
                        else BUILDER_CLASS_PREFIXES_TO_STRIP + LANGUAGE_PROVIDER_PREFIXES_TO_STRIP
-        val stripped = stripJarEntries(jarFile, out, FAT_JAR_DIRECTIVES_TO_STRIP, prefixes)
+        val stripped = stripJarEntries(jarFile, out, FAT_JAR_DIRECTIVES_TO_STRIP + EMBEDDED_APP_ENTRIES, prefixes)
         if (timing) System.err.println("[${relativeTime()}ms] native: user jar sanitised")
 
         // Stripping these keeps the IMAGE correct, but their presence means the
@@ -966,17 +1024,22 @@ object NativeBuildPath {
         "META-INF/native-image/org.graalvm.regex/",
     )
 
-    /** Step 5: assemble the full native-image command. */
-    private fun buildNativeImageCommand(
+    /**
+     * Step 5: assemble the full native-image command. [embeddedJar] is null for
+     * the app-less shell; [nativeOptions] (level 2 only) come LAST, after every
+     * flag mez sets, so the user's value wins.
+     */
+    internal fun buildNativeImageCommand(
         nativeImage: File,
         classpathJars: List<File>,
         sanitisedUserJar: File,
-        embeddedJar: File,
+        embeddedJar: File?,
         outBinary: File,
         optimized: Boolean,
         logbackConfig: File,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
         extraClasspath: List<File> = emptyList(),
+        nativeOptions: List<String> = emptyList(),
     ): List<String> {
         // Polyglot GraalPy → disable Truffle runtime compilation.
         //
@@ -1011,7 +1074,7 @@ object NativeBuildPath {
         // put them on the image classpath so guest languages work in the AOT
         // binary, matching what `mez dev` does. (See ResolvedJarsClasspath.)
         val extraCpFiles = extraClasspath.filter { it.exists() }
-        val cpFiles = classpathJars + sanitisedUserJar + embeddedJar + userJvmCpFiles + extraCpFiles
+        val cpFiles = classpathJars + sanitisedUserJar + listOfNotNull(embeddedJar) + userJvmCpFiles + extraCpFiles
         val cp = cpFiles.joinToString(File.pathSeparator) { it.absolutePath }
 
         // What went on the image classpath, on request. A native build that fails
@@ -1115,13 +1178,19 @@ object NativeBuildPath {
             )
             val stubObj = File(stubDir, "dl_cpu_features_stub.o")
             val ccBin = System.getenv("CC") ?: "cc"
-            val rc = ProcessBuilder(ccBin, "-c", "-fPIC",
-                "-o", stubObj.absolutePath, stubSrc.absolutePath)
-                .redirectErrorStream(true).start().waitFor()
+            // No C compiler is not this step's failure to report: native-image
+            // needs one to link and says so itself.
+            val rc = runCatching {
+                ProcessBuilder(ccBin, "-c", "-fPIC",
+                    "-o", stubObj.absolutePath, stubSrc.absolutePath)
+                    .redirectErrorStream(true).start().waitFor()
+            }.getOrDefault(-1)
             if (rc == 0 && stubObj.exists()) {
                 cmd.add("-H:NativeLinkerOption=${stubObj.absolutePath}")
             }
         }
+        // The app's own native.options, last so they win over everything above.
+        cmd.addAll(nativeOptions)
         return cmd
     }
 
@@ -1245,6 +1314,12 @@ object NativeBuildPath {
         // startup for data the runtime never reads. #native-image-size.
         "META-INF/mezze/stdlib-snapshot.cbor",
         "META-INF/mezze/stdlib-runtime.cbor",
+    )
+
+    /** An app jar's own copy of its IR; the image takes it from embedded-app.jar (level 2) or the footer (level 1). */
+    private val EMBEDDED_APP_ENTRIES = setOf(
+        "META-INF/mezze/embedded-app.cbor",
+        "META-INF/mezze/embedded-app.meta",
     )
 
     /**

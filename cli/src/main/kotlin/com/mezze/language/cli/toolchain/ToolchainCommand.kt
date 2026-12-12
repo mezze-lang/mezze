@@ -30,6 +30,7 @@ class ToolchainCommand {
             "remove", "uninstall" -> remove(paths, args.getOrNull(1))
             "install" -> install(paths, args.getOrNull(1))
             "dir" -> dir(paths, currentDir, envVersion)
+            "shell" -> shell(rebuild = "--rebuild" in args)
             "-h", "--help", "help" -> usage()
             else -> { println("Unknown subcommand: toolchain ${args.first()}"); usage() }
         }
@@ -178,6 +179,25 @@ class ToolchainCommand {
         }
     }
 
+    /**
+     * `mez toolchain shell [--rebuild]`: the app-less shell level-1 native
+     * builds copy (see NativeBuildPath.ToolchainShell). Builds it when this
+     * toolchain has none yet — the toolchain install runs this — and prints its
+     * path. Polyglot shells are built on demand by the first build that needs one.
+     */
+    private fun shell(rebuild: Boolean) {
+        val shells = com.mezze.language.cli.commands.NativeBuildPath.ToolchainShell
+        val existing = shells.locate()
+        if (existing != null && !rebuild) { println(existing.absolutePath); return }
+        val target = existing ?: File(shells.dir(), shells.fileName(
+            com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE, emptyList()))
+        println("Building the toolchain shell (native-image, ~1-2 min) → ${target.absolutePath}")
+        val start = System.nanoTime()
+        shells.build(target) ?: throw com.mezze.language.cli.MezzeCliError(
+            "building the toolchain shell failed", hint = "re-run with --verbose for the native-image output")
+        println("✓ ${target.absolutePath} (${target.length() / (1024 * 1024)} MiB, ${(System.nanoTime() - start) / 1_000_000_000} s)")
+    }
+
     private fun projectChannel(currentDir: File): String? =
         findManifest(currentDir)?.let { f ->
             runCatching { Toml.decodeFromString(MezzeToml.serializer(), f.readText()).toolchain?.channel }.getOrNull()
@@ -204,6 +224,7 @@ class ToolchainCommand {
               install <src>        install a release tarball (path | url#sha256:<hash>)
               remove <version>     uninstall a toolchain (~/.mezze/toolchains/<version>)
               dir                  the active toolchain's directory
+              shell [--rebuild]    the shell `mez build --native` (level 1) copies; built if missing
 
             A channel is a track ("0.1", "nightly") or an exact version ("0.1.3").
             Precedence: +<ver> > MEZ_VERSION > project [toolchain] > global default > latest installed.

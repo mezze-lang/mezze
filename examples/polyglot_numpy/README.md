@@ -69,10 +69,11 @@ same reductions.
 
 ### Build cost
 
-- native-image build: ~2 min (peak RSS ~10 GB, one-shot per project;
-  the shell binary is cached in `.mez/shell/` so subsequent
-  `mez build --native` runs in this project reuse it and add only
-  the CBOR trailer).
+- native-image build: ~2 min (peak RSS ~10 GB), once per toolchain and
+  language set: the polyglot shell is kept with the toolchain
+  (`~/.mezze/toolchains/<version>/lib/shells/`, or `~/.mezze/shells/<version>/`
+  for a dev build), so every later `mez build --native` of any project with
+  the same languages copies it and appends only the app.
 - venv copy: ~5 s (185 MB of small files).
 
 ### Native runtime caveats

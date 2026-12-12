@@ -67,21 +67,21 @@ class BuildCommand {
         // `--native` / `-n` produces a standalone executable next to the JAR.
         //
         // Native level — `-O1`/`-O2`, else the app's `native.level`, else 1:
-        //   1: shell + CBOR tail-append. Builds in seconds by copying a
-        //       prebuilt "shell" native binary and appending the app's
-        //       serialized IR as a footer. Runtime is the same Truffle
-        //       interpreter + JIT; only startup has a small CBOR-deserialize
-        //       cost (~10-50ms).
+        //   1: the toolchain's prebuilt, app-less shell binary (the whole
+        //       runtime, JIT included) with the app's IR appended as a footer.
+        //       A copy and an append: seconds, and no native-image unless the
+        //       toolchain has no shell for this language set yet.
         //   2: full native-image AOT compilation (~70s). Everything baked
-        //       into the image heap — fastest cold start, no deserialization.
+        //       into the image heap — nothing is read at run time.
         //       `native.options` are appended to its native-image command.
+        // Both skip the work when the binary on disk is already up to date.
         val nativeBuild = args.contains("--native") || args.contains("-n")
         // Legacy compat: --quick mapped to the old quick-build mode; now -O2
         // is the explicit full-rebuild flag. Treat --quick as -O2 quick-mode
         // (native-image with -Ob instead of -O2 optimization).
         val quickBuild = args.contains("--quick") || args.contains("-q")
 
-        if (nativeBuild) NativeBuildPath.setProjectDir(currentDir)
+        if (nativeBuild) NativeBuildPath.removeLegacyProjectCaches(currentDir)
 
         val effectiveApp = (if (appName != null) config.app(appName) else config.apps.firstOrNull())
         val appConfig = if (appName != null) {
@@ -167,10 +167,11 @@ class BuildCommand {
         }
         val polyglotJars = resolvedJarsReport.jars.map { it.jarPath }
 
-        // -O2 always needs native-image; -O1 needs it only when no capability-
-        // matching cached shell exists (first build for this language/version set
-        // triggers an automatic -O2 to create it).
-        val needsNativeImage = nativeBuild && (nativeO2 || !NativeBuildPath.hasShellBinary(polyglot, polyglotJars))
+        // -O2 always needs native-image; -O1 needs it only when the toolchain has
+        // no shell for this language set yet (it is then built once, into the
+        // toolchain's home — see NativeBuildPath.ToolchainShell).
+        val needsNativeImage = nativeBuild &&
+            (nativeO2 || NativeBuildPath.ToolchainShell.locate(polyglot, polyglotJars) == null)
         if (needsNativeImage && !resolved.native) {
             throw com.mezze.language.cli.MezzeCliError(
                 "mez build --native needs GraalVM ${com.mezze.language.cli.BuildInfo.GRAAL_LINE} " +
@@ -405,7 +406,9 @@ class BuildCommand {
                 }
             }
             val embedded = if (reusedPack != null) NativeBuildPath.EmbeddedClosure(emptyList(), reusedPack.performerRecords, false)
-                else NativeBuildPath.finalizeClosure(loweredFunctions, performerRecords, codebase)
+                // A native build carries only the user code its entry reaches (the jar's closure keeps the
+                // whole program: the kept final IR it is packed from is the whole program).
+                else NativeBuildPath.finalizeClosure(loweredFunctions, performerRecords, codebase, entryHash.takeIf { nativeBuild })
             val closure = embedded.functions
             if (timing) System.err.println("[${ms()}ms] runtime closure (${reusedPack?.size ?: closure.size} fns, ${embedded.performerRecords.size} performers)")
 
@@ -500,6 +503,16 @@ class BuildCommand {
             var nativeBinary: File? = null
             if (nativeBuild) {
                 println()
+                // The closure + metadata a native build carries, as one CBOR list and
+                // its metadata: what level 1 appends and level 2 bakes into the image.
+                val (fnBytes, metaBytes) = NativeBuildPath.packEmbeddedAppCbor(
+                    closure = closure,
+                    appName = appConfig.name,
+                    entryHash = entryHash.hex,
+                    entryName = appConfig.entry,
+                    performerRecords = embedded.performerRecords,
+                    engine = NativeBuildPath.EngineLayers(effectiveApp.engineFromToml, effectiveApp.engineFromFlags),
+                )
                 // polyglot config resolved once up front. NativeBuildPath uses it
                 // to (a) enable the guest language at native-image time and (b)
                 // bundle the venv + JVM classpath next to the binary.
@@ -520,38 +533,27 @@ class BuildCommand {
                         jarFile = jarFile,
                         outputDir = targetDir,
                         outputName = "$outputJarName-native",
-                        appName = appConfig.name,
-                        entryHash = entryHash.hex,
-                        entryName = appConfig.entry,
-                        loweredFunctions = loweredFunctions,
-                        performerRecords = performerRecords,
-                        codebase = codebase,
+                        fnBytes = fnBytes,
+                        metaBytes = metaBytes,
                         optimized = optimizedNI,
                         polyglot = polyglot,
                         extraClasspath = polyglotJars,
-                        engine = engineLayers,
                         nativeOptions = effectiveApp.nativeOptions.map { it.value },
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )
                 } else {
-                    println("Building native binary, level 1 (shell + CBOR append)...")
+                    println("Building native binary, level 1 (toolchain shell + app)...")
                     if (polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty()) {
                         println("  [polyglot.*] declared — bundling venv / classpath jars next to binary")
                     }
-                    nativeBinary = NativeBuildPath.buildShell(
-                        jarFile = jarFile,
+                    nativeBinary = NativeBuildPath.buildLevel1(
                         outputDir = targetDir,
                         outputName = "$outputJarName-native",
-                        appName = appConfig.name,
-                        entryHash = entryHash.hex,
-                        entryName = appConfig.entry,
-                        loweredFunctions = loweredFunctions,
-                        performerRecords = performerRecords,
-                        codebase = codebase,
+                        fnBytes = fnBytes,
+                        metaBytes = metaBytes,
                         polyglot = polyglot,
                         extraClasspath = polyglotJars,
-                        engine = engineLayers,
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )

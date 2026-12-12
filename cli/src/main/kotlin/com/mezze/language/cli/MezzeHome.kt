@@ -5,7 +5,7 @@ import java.io.File
 /**
  * Single source of truth for where the **running toolchain's** files live.
  *
- * The runtime jar / tool jars / native shell are looked up in a `lib/` dir that
+ * The runtime jar / tool jars are looked up in a `lib/` dir that
  * is **self-located relative to this binary** — so a flat install
  * (`~/.mezze/bin/mez` → `~/.mezze/lib`) and a versioned install
  * (`~/.mezze/toolchains/<v>/bin/mez` → `~/.mezze/toolchains/<v>/lib`) both resolve
@@ -35,7 +35,6 @@ object MezzeHome {
 
     val runtimeJar: File get() = File(libDir, "mezze-runtime.jar")
     val toolsDir: File get() = File(libDir, "tools")
-    val shellNative: File get() = File(libDir, "mez-shell-native")
 
     /**
      * Absolute path of the running `mez` executable, if discoverable. For an

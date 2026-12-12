@@ -122,8 +122,9 @@ object ConfigCommand {
             env = "MEZZE_JAVA_OPTS=\"-Xmx2g -XX:+UseZGC\" (whitespace-separated)",
             flag = "--jvm-opt=<option> (repeatable)"),
         KeyDoc("native.level", "[[app]] native = { … }",
-            "What `mez build --native` builds when neither -O1 nor -O2 is given. 1: copy a prebuilt runtime " +
-                "shell and append the app (seconds). 2: compile the app with native-image (minutes, fastest binary).",
+            "What `mez build --native` builds when neither -O1 nor -O2 is given. 1: copy the toolchain's prebuilt " +
+                "runtime shell and append the app (seconds). 2: compile the app into the image with native-image " +
+                "(minutes; nothing is read at start-up). Both skip an output that is already up to date.",
             "1", "native = { level = 2 }", flag = "-O1 / -O2"),
         KeyDoc("native.options", "[[app]] native = { … }",
             "Raw native-image options, appended after mez's own at level 2 (so they win). They need level 2: " +
@@ -138,7 +139,7 @@ object ConfigCommand {
             env = "MEZZE_ENGINE_OPTS=\"engine.Mode=latency,engine.CompilerThreads=2\" (comma-separated)",
             flag = "--engine-opt engine.Mode=latency (repeatable)"),
         KeyDoc("paths.store", "[paths]",
-            "The project store: parsed, checked and compiled code, caches, native shells, run scratch. " +
+            "The project store: parsed, checked and compiled code, caches, run scratch. " +
                 "Relative to Mezze.toml.",
             ".mez", "store = \".mez\"", env = "MEZZE_STORE_DIR", flag = "--store-dir=<dir>"),
         KeyDoc("paths.out", "[paths]",
@@ -148,7 +149,7 @@ object ConfigCommand {
             "The dependency cache shared by all projects: downloaded packages, [maven] artifacts, github clones, jars.",
             "<home>/cache", "deps = \"~/.mezze/cache\"", env = "MEZZE_DEPS_DIR", flag = "--deps-dir=<dir>"),
         KeyDoc("paths.home", "[paths]",
-            "mez's own home: installed toolchains, GraalVM downloads, global settings.",
+            "mez's own home: installed toolchains and their native shells, GraalVM downloads, global settings.",
             "~/.mezze", "home = \"~/.mezze\"", env = "MEZZE_HOME", flag = "--mezze-home=<dir>"),
     )
 
