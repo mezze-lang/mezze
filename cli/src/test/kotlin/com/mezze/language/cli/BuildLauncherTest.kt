@@ -102,3 +102,60 @@ class LauncherHeapTest {
         assertTrue(set.indexOf("-Xmx2g") > set.indexOf("-XX:MaxRAMPercentage=80"))
     }
 }
+
+/**
+ * The JVM writes "WARNING: Using incubator modules: jdk.incubator.vector" itself, before any program code, and no flag turns
+ * it off; SIMD needs the module. A built app's launcher drops that one line — and keeps `exec`, so the JVM, not the shell,
+ * is the process Ctrl-C and `kill` reach.
+ */
+class LauncherIncubatorNoticeTest {
+    @org.junit.jupiter.api.io.TempDir lateinit var dir: java.io.File
+
+    private val notice = "WARNING: Using incubator modules: jdk.incubator.vector"
+
+    /** A `java` that writes the notice and a real error to stderr, and its own process id to stdout. */
+    private fun fakeJava(): java.io.File = java.io.File(dir, "java").apply {
+        writeText("#!/usr/bin/env sh\necho '$notice' >&2\necho 'a real error' >&2\necho \"pid=\$\$\"\n")
+        setExecutable(true)
+    }
+
+    private class Ran(val stdout: String, val stderr: String, val launcherPid: Long)
+
+    private fun launch(env: Map<String, String> = emptyMap()): Ran {
+        val launcher = java.io.File(dir, "app")
+        java.io.File(dir, "app.jar").writeText("")
+        BuildCommand().writeUnixLauncher(launcher, "app.jar")
+        val err = java.io.File(dir, "stderr.txt")
+        val tmp = java.io.File(dir, "tmp").apply { mkdirs() }
+        val pb = ProcessBuilder(launcher.absolutePath).redirectError(err)
+        pb.environment()["MEZZE_JAVA"] = fakeJava().absolutePath
+        pb.environment()["TMPDIR"] = tmp.absolutePath
+        pb.environment().remove("MEZZE_JAVA_OPTS")
+        pb.environment().putAll(env)
+        val p = pb.start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        // the filter prints after java has gone
+        val deadline = System.currentTimeMillis() + 5000
+        while (!err.readText().contains("a real error") && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(emptyList<String>(), tmp.list()!!.toList(), "no fifo directory is left behind")
+        return Ran(out, err.readText(), p.pid())
+    }
+
+    @Test fun `the incubator notice is not shown, and other stderr is`() {
+        val ran = launch()
+        assertFalse(notice in ran.stderr, ran.stderr)
+        assertTrue("a real error" in ran.stderr, ran.stderr)
+    }
+
+    @Test fun `java still replaces the launcher, so signals reach it`() {
+        val ran = launch()
+        assertEquals("pid=${ran.launcherPid}", ran.stdout.trim())
+    }
+
+    @Test fun `MEZZE_SHOW_JVM_WARNINGS keeps the notice`() {
+        val ran = launch(mapOf("MEZZE_SHOW_JVM_WARNINGS" to "1"))
+        assertTrue(notice in ran.stderr, ran.stderr)
+        assertEquals("pid=${ran.launcherPid}", ran.stdout.trim())
+    }
+}
