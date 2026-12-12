@@ -94,6 +94,11 @@ private const val MAIN_STACK_BYTES = 1L shl 30
 /** Commands that take no configuration (see the resolve step in [runMain]). */
 private val COMMANDS_WITHOUT_CONFIG = setOf("init", "lsp", "fmt")
 
+/** Commands whose work is mez's own compiling or formatting: they run with the tool options (config.ToolOptions). */
+private val COMMANDS_WITH_TOOL_OPTIONS = setOf(
+    "check", "dev", "exec", "build", "fmt", "lsp", "index", "search", "doc", "eval", "repl", "sample",
+)
+
 fun main(rawArgs: Array<String>) {
     // A type too large to write out in memory is written out as it is printed (LargeTypes): whatever
     // prints a diagnostic, the process's output writes the full type in place of its stand-in.
@@ -194,12 +199,25 @@ private fun runMain(rawArgs: Array<String>) {
         // `init` (makes the Mezze.toml; its `--app` is a switch), `lsp` (its
         // projects come from the editor, not the cwd) and `fmt` (formats text)
         // take no configuration.
-        val remainingArgs = if (command in COMMANDS_WITHOUT_CONFIG) commandArgs else {
+        // The tool's own options ([tool] options, MEZZE_TOOL_OPTS, --tool-opt) are
+        // read by every command that compiles or formats; a native mez applies
+        // them by running itself again with them (ToolOptions), before any work.
+        val cwd = File(System.getProperty("user.dir"))
+        val remainingArgs = if (command in COMMANDS_WITHOUT_CONFIG) {
+            val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
+            val (toolOptions, rest) = com.mezze.language.cli.config.ToolOptions.resolveAlone(root, System.getenv(), commandArgs)
+            if (command in COMMANDS_WITH_TOOL_OPTIONS) {
+                com.mezze.language.cli.config.ToolOptions.applyOrContinue(toolOptions, argsAfterProxy.toList())
+            }
+            rest
+        } else {
             val flags = com.mezze.language.cli.config.ConfigFlags.parse(commandArgs)
-            val cwd = File(System.getProperty("user.dir"))
             val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
             val config = com.mezze.language.cli.config.ActiveConfig.resolve(root, flags, cwd)
             com.mezze.language.cli.config.ActiveConfig.installFromMain(config, flags)
+            if (command in COMMANDS_WITH_TOOL_OPTIONS) {
+                com.mezze.language.cli.config.ToolOptions.applyOrContinue(config.toolOptions, argsAfterProxy.toList())
+            }
             flags.rest
         }
         when (command) {

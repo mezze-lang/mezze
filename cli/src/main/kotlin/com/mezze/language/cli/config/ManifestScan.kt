@@ -54,6 +54,8 @@ object ManifestScan {
         val paths: Map<String, Raw>?,
         val pathsLine: Int?,
         val problems: List<ConfigProblem>,
+        /** `[tool]` keys, or null when there is no `[tool]` table. */
+        val tool: Map<String, Raw>? = null,
     )
 
     // ─── schema ────────────────────────────────────────────────────────────
@@ -77,6 +79,7 @@ object ManifestScan {
     val APP_KEYS = listOf("name", "path", "entry", "jvm", "native", "engine")
     val NATIVE_KEYS = listOf("build", "options")
     val PATHS_KEYS = listOf("store", "out", "deps", "home")
+    val TOOL_KEYS = listOf("options")
 
     private val polyglotLanguage = table("packages" to V, "options" to F)
     private val ROOT: Schema.Table = table(
@@ -88,6 +91,7 @@ object ManifestScan {
             "engine" to F,
         )),
         "paths" to Schema.Table(PATHS_KEYS.associateWith { V }),
+        "tool" to Schema.Table(TOOL_KEYS.associateWith { V }),
         "dependencies" to F,
         "dev-dependencies" to F,
         "path-dependencies" to F,
@@ -133,6 +137,7 @@ object ManifestScan {
         val apps = mutableListOf<AppBlock>()
         var paths: Map<String, Raw>? = null
         var pathsLine: Int? = null
+        var tool: Map<String, Raw>? = null
         for (child in tree.children) {
             if (child !is TomlTable) continue
             when (child.name) {
@@ -148,9 +153,10 @@ object ManifestScan {
                     )
                 }
                 "paths" -> { paths = readEntries(child); pathsLine = child.lineNo }
+                "tool" -> tool = readEntries(child)
             }
         }
-        return Result(apps, paths, pathsLine, problems)
+        return Result(apps, paths, pathsLine, problems, tool)
     }
 
     private fun walk(node: TomlNode, schema: Schema, path: String, problems: MutableList<ConfigProblem>) {

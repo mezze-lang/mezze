@@ -40,6 +40,8 @@ data class MezzeToml(
     val app: List<AppConfig>? = null,
     /** `[paths]` — where the project store, build output, dependency cache and mez home live. See config.ConfigResolver. */
     val paths: PathsConfig? = null,
+    /** `[tool]` — options for the `mez` tool itself (its heap), not for apps. See config.ToolOptions. */
+    val tool: ToolConfig? = null,
     val dependencies: Map<String, String> = emptyMap(),
     @SerialName("dev-dependencies")
     val devDependencies: Map<String, String> = emptyMap(),
@@ -328,6 +330,11 @@ data class PathsConfig(
     val out: String? = null,
     val deps: String? = null,
     val home: String? = null,
+)
+
+@Serializable
+data class ToolConfig(
+    val options: List<String> = emptyList(),
 )
 
 @Serializable

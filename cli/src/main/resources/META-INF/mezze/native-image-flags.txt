@@ -208,8 +208,11 @@ com.mezze.language.store
 # it holds its maximum, from the start, and that maximum is 512 MB (the
 # policy's own 256 MB made a 1,600-module check on all threads slower than
 # before). Memory is touched as it is allocated: a small check uses what it
-# did. Sizes can only be given at start-up (`mez -Xmn256m check`); setting them
-# from the program once it runs changes nothing.
+# did. Sizes can only be given at start-up (`mez -Xmn256m check`, or `[tool]
+# options` / MEZZE_TOOL_OPTS / --tool-opt, which mez applies by starting itself
+# again with them — config.ToolOptions); setting them from the program once it
+# runs changes nothing. A minimum heap (-Xms256m/512m/1g) was measured and
+# lengthened collections without saving memory, so none is set.
 # (CLI-only: a built app keeps the defaults.)
 -H:InitialCollectionPolicy=BySpaceAndTime
 -R:MaxNewSize=536870912

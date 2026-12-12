@@ -120,9 +120,15 @@ object ProxyDispatch {
         }
     }
 
-    private fun exec(target: File, args: List<String>): Int {
+    /**
+     * Run [target] with [args] (and [env] added to this process's environment),
+     * stdio inherited and termination forwarded; its exit code. Also how mez
+     * re-runs itself with its tool options (config.ToolOptions).
+     */
+    internal fun exec(target: File, args: List<String>, env: Map<String, String> = emptyMap()): Int {
         val proc = try {
-            ProcessBuilder(listOf(target.absolutePath) + args).inheritIO().start()
+            ProcessBuilder(listOf(target.absolutePath) + args).inheritIO()
+                .also { it.environment().putAll(env) }.start()
         } catch (e: java.io.IOException) {
             // The binary exists (we checked isFile) but won't run — corrupt,
             // wrong arch, or not executable. Say so and how to fix, not a trace.

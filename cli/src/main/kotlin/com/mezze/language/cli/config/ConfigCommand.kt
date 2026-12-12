@@ -51,6 +51,12 @@ object ConfigCommand {
         rows += Triple("deps", p.deps.value.path, p.deps.source.label)
         rows += Triple("home", p.home.value.path, p.home.source.label)
 
+        // The tool's own options: for mez itself, not for the apps.
+        section("[tool]")
+        if (config.toolOptions.isEmpty()) {
+            rows += Triple("options", "(none — built in: a young generation of up to ${ToolOptions.BUILT_IN_YOUNG})", "default")
+        } else list(rows, "options", config.toolOptions)
+
         val apps = if (onlyApp != null) config.apps.filter { it.name.value == onlyApp } else config.apps
         for (app in apps) {
             section("[[app]] ${app.name.value}")
@@ -141,6 +147,17 @@ object ConfigCommand {
             "(none)", "engine = { \"engine.Mode\" = \"latency\" }",
             env = "MEZZE_ENGINE_OPTS=\"engine.Mode=latency,engine.CompilerThreads=2\" (comma-separated)",
             flag = "--engine-opt engine.Mode=latency (repeatable)"),
+        KeyDoc("tool.options", "[tool]",
+            "Runtime options for the `mez` tool itself — check, fmt, the compile half of dev, the LSP — " +
+                "not for your apps (those are `jvm`). The native mez is built to collect a young generation of up " +
+                "to ${ToolOptions.BUILT_IN_YOUNG} when it is full; a larger one (`-Xmn1g`) collects a large project " +
+                "less often at the cost of memory, `-Xmx` caps the heap. Heap sizes (`-Xms`, `-Xmx`, `-Xmn`, `-Xss`), " +
+                "`-XX:` and `-D` options are accepted. " +
+                "A native process's heap is fixed when it starts, so mez runs itself again with them (a few " +
+                "milliseconds); passing them directly (`mez -Xms1g check`) does not. Later options win.",
+            "(none)", "options = [\"-Xmn1g\"]",
+            env = "MEZZE_TOOL_OPTS=\"-Xmn1g -Xmx4g\" (whitespace-separated)",
+            flag = "--tool-opt=<option> (repeatable)"),
         KeyDoc("paths.store", "[paths]",
             "The project store: parsed, checked and compiled code, caches, run scratch. " +
                 "Relative to Mezze.toml.",
@@ -159,7 +176,7 @@ object ConfigCommand {
     fun explain(raw: String): String {
         val key = raw.removePrefix("app.").removePrefix("[[app]].").let {
             if (it in listOf("store", "out", "deps", "home")) "paths.$it" else it
-        }.let { if (it == "native") "native.build" else it }
+        }.let { if (it == "native") "native.build" else if (it == "tool") "tool.options" else it }
         val doc = KEYS.find { it.key == key }
             ?: throw com.mezze.language.cli.MezzeCliError(
                 "unknown configuration key `$raw`",

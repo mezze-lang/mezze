@@ -114,6 +114,12 @@ data class EffectiveConfig(
     val sharedJvm: List<Sourced<String>> = emptyList(),
     /** The env + flag engine options, likewise. */
     val sharedEngine: List<Pair<String, Sourced<String>>> = emptyList(),
+    /**
+     * Runtime options for the `mez` tool itself — `[tool] options`, then
+     * MEZZE_TOOL_OPTS, then `--tool-opt`, lowest first (later wins). Not for
+     * apps: those are `jvm` / MEZZE_JAVA_OPTS. See [ToolOptions].
+     */
+    val toolOptions: List<Sourced<String>> = emptyList(),
 ) {
     /**
      * JVM options and merged engine options for running [appName] (or, when it

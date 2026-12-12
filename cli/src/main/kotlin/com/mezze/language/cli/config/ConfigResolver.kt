@@ -120,6 +120,20 @@ object ConfigResolver {
         val sharedBuild = flags.nativeBuild?.let { nativeBuild(it, "--native", problems, scope = null) }
             ?: env[ENV_NATIVE_BUILD]?.let { nativeBuild(it, ENV_NATIVE_BUILD, problems, scope = null) }
 
+        // ── the tool's own options ──
+        val toolOptions = ToolOptions.resolve(
+            scan?.tool?.get("options"),
+            inputs.env[ToolOptions.ENV]?.let { v ->
+                if (v.isBlank()) {
+                    problems += ConfigProblem(ToolOptions.ENV, Source.Env(ToolOptions.ENV), quote(v),
+                        if (v.isEmpty()) "is set but empty" else "is set but only whitespace",
+                        "unset it (`unset ${ToolOptions.ENV}`, or `env -u ${ToolOptions.ENV} mez …`) or give it a value")
+                    null
+                } else Sourced(v, Source.Env(ToolOptions.ENV))
+            },
+            flags.toolOpts, problems,
+        )
+
         // ── apps ──
         val apps = mutableListOf<EffectiveApp>()
         val seen = HashMap<String, Int>()
@@ -150,6 +164,7 @@ object ConfigResolver {
             root, paths, apps, requested,
             sharedJvm = envJvm.map { Sourced(it, Source.Env(ENV_JAVA_OPTS)) } + flags.jvmOpts,
             sharedEngine = envEngine.map { (k, v) -> k to Sourced(v, Source.Env(ENV_ENGINE_OPTS)) } + flagEngine,
+            toolOptions = toolOptions,
         )
         // Report in reading order: Mezze.toml top to bottom, then env, then flags.
         val ordered = problems.distinct().sortedWith(compareBy({

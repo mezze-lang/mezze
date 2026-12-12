@@ -8,6 +8,7 @@ package com.mezze.language.cli.config
  *     --jvm-opt <opt>          one JVM option, repeatable
  *     --native-opt <opt>       one native-image option, repeatable
  *     --engine-opt <k>=<v>     one Truffle engine option, repeatable
+ *     --tool-opt <opt>         one runtime option for mez itself (`-Xms1g`), repeatable
  *     --store-dir <dir>  --out-dir <dir>  --deps-dir <dir>  --mezze-home <dir>
  *     --app <name>
  *
@@ -23,6 +24,8 @@ data class ConfigFlags(
     val nativeOpts: List<Sourced<String>> = emptyList(),
     /** `key=value` exactly as given; split and checked by the resolver. */
     val engineOpts: List<Sourced<String>> = emptyList(),
+    /** `--tool-opt` values: runtime options for the `mez` process itself. */
+    val toolOpts: List<Sourced<String>> = emptyList(),
     val storeDir: Sourced<String>? = null,
     val outDir: Sourced<String>? = null,
     val depsDir: Sourced<String>? = null,
@@ -39,13 +42,14 @@ data class ConfigFlags(
         private const val JVM = "--jvm-opt"
         private const val NATIVE = "--native-opt"
         private const val ENGINE = "--engine-opt"
+        const val TOOL = "--tool-opt"
         private const val STORE = "--store-dir"
         private const val OUT = "--out-dir"
         private const val DEPS = "--deps-dir"
         private const val HOME = "--mezze-home"
         private const val APP = "--app"
 
-        private val VALUE_FLAGS = listOf(JVM, NATIVE, ENGINE, STORE, OUT, DEPS, HOME, APP)
+        private val VALUE_FLAGS = listOf(JVM, NATIVE, ENGINE, TOOL, STORE, OUT, DEPS, HOME, APP)
 
         /** Flags that once existed and were renamed; using one is an error that names the new spelling. */
         private val RENAMED = mapOf("--out" to OUT)
@@ -55,6 +59,7 @@ data class ConfigFlags(
             val jvm = mutableListOf<Sourced<String>>()
             val native = mutableListOf<Sourced<String>>()
             val engine = mutableListOf<Sourced<String>>()
+            val tool = mutableListOf<Sourced<String>>()
             var store: Sourced<String>? = null
             var out: Sourced<String>? = null
             var deps: Sourced<String>? = null
@@ -106,7 +111,7 @@ data class ConfigFlags(
                     // `-` by nature, so take the next argument whatever it is. For
                     // the others, a following flag means the value was left out.
                     val next = args.getOrNull(i + 1)
-                    val takesDash = flag == JVM || flag == NATIVE
+                    val takesDash = flag == JVM || flag == NATIVE || flag == TOOL
                     if (next != null && next != "--" && (takesDash || !next.startsWith("-"))) { i++; next } else null
                 }
                 i++
@@ -124,6 +129,7 @@ data class ConfigFlags(
                     JVM -> jvm += s
                     NATIVE -> native += s
                     ENGINE -> engine += s
+                    TOOL -> tool += s
                     STORE -> store = s
                     OUT -> out = s
                     DEPS -> deps = s
@@ -131,7 +137,7 @@ data class ConfigFlags(
                     APP -> app = s
                 }
             }
-            return ConfigFlags(build, jvm, native, engine, store, out, deps, home, app, problems, rest)
+            return ConfigFlags(build, jvm, native, engine, tool, store, out, deps, home, app, problems, rest)
         }
     }
 }
