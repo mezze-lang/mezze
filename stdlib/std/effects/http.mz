@@ -27,7 +27,7 @@ pub type Method = | Get, Post, Put, Delete, Patch, Head, Options |
 ## `"info"`, `"debug"`, `"trace"`).
 pub let helidon_log_level_name: { level: LogLevel } -> Str = { level } ->
   match level is
-    Off -> "off"
+    Silent -> "off"
     Error -> "error"
     Warn -> "warn"
     Info -> "info"
@@ -950,12 +950,12 @@ pub type HttpConfig = {
   auto_decompress: Bool,
   keep_alive: Bool,
   ## How much of the underlying Helidon WebClient's own JUL logging to surface,
-  ## as a `LogLevel`. `Off` (the default) is silent; `Info`+ shows the client's
+  ## as a `LogLevel`. `Silent` (the default) shows nothing; `Info`+ shows the client's
   ## internal logs. Separate from the program's own `Log` effect.
   helidon_print_log: LogLevel,
 }
 
-## Sensible defaults for HTTP configuration. Silent (`Off`) by default.
+## Sensible defaults for HTTP configuration. `Silent` by default.
 pub let default_http_config: HttpConfig = {
   timeout_ms = 30000,
   connect_timeout_ms = 10000,
@@ -964,7 +964,7 @@ pub let default_http_config: HttpConfig = {
   verify_ssl = True,
   auto_decompress = True,
   keep_alive = True,
-  helidon_print_log = Off,
+  helidon_print_log = Silent,
 }
 
 ## URL pattern for mock matching.
@@ -1689,7 +1689,7 @@ pub let default_server_config: ServerConfig = {
   host = "127.0.0.1",
   workers = 0,
   stream_bodies = False,
-  helidon_print_log = Off,
+  helidon_print_log = Silent,
 }
 
 # ── Streamed request bodies ─────────────────────────────────────────────────

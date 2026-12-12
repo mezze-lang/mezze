@@ -1132,7 +1132,7 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
 
     private fun printTypeAnnotation(type: ParsedTypeAnnotation) {
         when (type) {
-            is ParsedNamedType -> append(type.name)
+            is ParsedNamedType -> { append(type.name); type.effects?.let { append(" "); printEffectRow(it) } }
             is ParsedQualifiedType -> {
                 append(type.modulePath.joinToString("::"))
                 append("::")
@@ -1160,6 +1160,7 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
                         if (needsParens) append(")")
                     }
                 }
+                type.effects?.let { append(" "); printEffectRow(it) }
             }
             is ParsedRecordType -> printRecordTypeAnnotation(type)
             is ParsedVariantType -> printVariantTypeAnnotation(type)

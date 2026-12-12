@@ -39,7 +39,7 @@ class HelidonHttpServerTest {
             Ok { val = s } -> s
             Err { ... } -> "could not decode"
           None -> "<empty>"
-        let listen_on_any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 4, stream_bodies = False, helidon_print_log = Off }
+        let listen_on_any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 4, stream_bodies = False, helidon_print_log = Silent }
         # serve expecting success (these tests bind port 0, which never clashes):
         # unwrap the Result, or hand back a port=-1 handle so a stray failure
         # fails the test loudly rather than silently.
@@ -154,7 +154,7 @@ class HelidonHttpServerTest {
             """
             $head
             $fetch
-            let one_at_a_time: ServerConfig = { port = 0, host = "127.0.0.1", workers = 1, stream_bodies = False, helidon_print_log = Off }
+            let one_at_a_time: ServerConfig = { port = 0, host = "127.0.0.1", workers = 1, stream_bodies = False, helidon_print_log = Silent }
             let app = otherwise {
               routes = route { method = Get, path = "/users/:id",
                 handler = { m } -> reply { code = 200, text = m.param_or { name = "id", default = "?" }, url = m.req.url } },

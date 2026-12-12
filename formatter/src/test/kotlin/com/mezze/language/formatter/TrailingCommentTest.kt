@@ -28,3 +28,12 @@ class TrailingCommentTest {
         assertEquals(source, formatter.format(source))
     }
 }
+
+class LetNamedTypeRowFormatTest {
+    private val formatter = Formatter()
+
+    @Test fun `a row written after a name at a let stays where it was written`() {
+        val source = "type T = {} -> Int\n\nlet f: T <Db, Log> = {} -> 1\n"
+        assertEquals(source, formatter.format(source))
+    }
+}

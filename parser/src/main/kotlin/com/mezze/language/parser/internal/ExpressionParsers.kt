@@ -1096,7 +1096,7 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                                 val (typeAnnotation, streamAfterType) = when (colonToken) {
                                     is ParseResult.Success -> {
                                         val stream4 = skipNewlines(colonToken.remaining)
-                                        val typeAnn = typeAnnotationParser(stream4)
+                                        val typeAnn = letTypeAnnotation(stream4)
                                         when (typeAnn) {
                                             is ParseResult.Success -> Pair(typeAnn.value, typeAnn.remaining)
                                             is ParseResult.Failure -> { keepIfFatal(typeAnn); break }

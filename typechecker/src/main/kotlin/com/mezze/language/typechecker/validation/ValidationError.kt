@@ -310,8 +310,8 @@ sealed interface ValidationError {
         // nobody finishes reading.
         override fun message(): String =
             "'$typeName' names a function type carrying $row. An alias names a shape — " +
-                "put the effects on the signature that uses '$typeName', or write the " +
-                "function type out there"
+                "put the effects on the signature that uses '$typeName', write them after the name at a " +
+                "binding (`let f : $typeName <Effect> = …`), or write the function type out there"
 
         override fun location() = loc
     }

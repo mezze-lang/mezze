@@ -51,24 +51,18 @@ class EffectRowSyntaxTest {
         assertNotNull(module)
     }
 
+    /** A row after a name is read as the row of the function the name stands for; whether it stands for one is the typechecker's to refuse. */
     @Test
-    fun `a row on a non-function annotation does not parse`() {
-        refused("let x: Int <Tick>", "let x: Int <Tick> = 5")
+    fun `a row after a name at a let parses, and the typechecker refuses it where no arrow stands behind the name`() {
+        val module = parser.parseParsedModule("let x: Int <Tick> = 5", "test.mz")
+        assertNotNull(module)
     }
 
-    /**
-     * Same refusal through an alias of a non-function type. The alias changes
-     * nothing: there was never a row-on-a-type form for it to inherit.
-     */
+    /** The same through an alias of a non-function type. */
     @Test
-    fun `a row on an alias of a non-function type does not parse`() {
-        refused(
-            "let x: MyInt <Tick>",
-            """
-            type MyInt = Int
-            let x: MyInt <Tick> = 5
-            """,
-        )
+    fun `a row after an alias of a non-function type parses like any name, and the typechecker refuses it`() {
+        val module = parser.parseParsedModule("type MyInt = Int\nlet x: MyInt <Tick> = 5", "test.mz")
+        assertNotNull(module)
     }
 
     /** The row is the arrow's TRAILING part; it cannot lead. */

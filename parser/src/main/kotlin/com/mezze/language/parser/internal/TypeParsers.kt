@@ -319,204 +319,9 @@ internal val ParseSession.functionTypeAnnotation: Parser<ParsedTypeAnnotation>
                             )
                             break
                         }
-                        val effectRowResult = if (ltToken?.type == TokenType.LT) {
-                            val afterLt = streamAfterReturn.advance()
-                            val gtToken = afterLt.current()
-
-                            if (gtToken?.type == TokenType.GT) {
-                                EffectRowParseResult(emptyList(), emptyList(), false, false, afterLt.advance())
-                            } else {
-                                val firstToken = skipNewlines(afterLt).current()
-                                if (firstToken?.type == TokenType.ELLIPSIS) {
-                                    val afterEllipsis = skipNewlines(afterLt.advance())
-                                    if (afterEllipsis.current()?.type == TokenType.GT) {
-                                        EffectRowParseResult(emptyList(), emptyList(), true, false, afterEllipsis.advance())
-                                    } else if (afterEllipsis.current()?.type == TokenType.COMMA) {
-                                        // `<..., *>` — an open tail AND the handled-here marker,
-                                        // with no named effect between them. This is what the
-                                        // printer emits for a fully-handled body that still
-                                        // carries a row variable, so refusing it made an
-                                        // inferred type unwritable (BUG 34).
-                                        val afterComma = skipNewlines(afterEllipsis.advance())
-                                        val afterStar2 = skipNewlines(afterComma.advance())
-                                        if (afterComma.current()?.type == TokenType.STAR &&
-                                            afterStar2.current()?.type == TokenType.GT
-                                        ) {
-                                            EffectRowParseResult(emptyList(), emptyList(), true, true, afterStar2.advance())
-                                        } else {
-                                            EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                                        }
-                                    } else {
-                                        EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                                    }
-                                } else if (firstToken?.type == TokenType.STAR) {
-                                    val afterStar = skipNewlines(afterLt.advance())
-                                    if (afterStar.current()?.type == TokenType.GT) {
-                                        EffectRowParseResult(emptyList(), emptyList(), false, true, afterStar.advance())
-                                    } else if (afterStar.current()?.type == TokenType.COMMA) {
-                                        // `<*, ...>` — the same row written backwards. `*` is
-                                        // always LAST, which is the order the printer uses.
-                                        val starTok = skipNewlines(afterLt).current()
-                                        result = ParseResult.Failure(
-                                            message = "The `*` marker comes last in an effect row, after the " +
-                                                "names and after `...`. Write `<..., *>`.",
-                                            position = starTok?.position ?: 0,
-                                            line = starTok?.line ?: 0,
-                                            column = starTok?.column ?: 0,
-                                            code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0137_EFFECT_ROW_MARKER_ORDER,
-                                            isFatal = true,
-                                        )
-                                        EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                                    } else {
-                                        EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                                    }
-                                } else {
-                                    val simpleEffectNames = mutableListOf<String>()
-                                    val effectAnnotations = mutableListOf<ParsedEffectAnnotation>()
-                                    var current = skipNewlines(afterLt)
-                                    var foundEllipsis = false
-                                    var foundPerformed = false
-                                    var effectHavingError: ParseResult.Failure? = null
-
-                                    while (true) {
-                                        val effectNameResult = parseQualifiedName(current)
-                                        if (effectNameResult !is ParseResult.Success) break
-                                        val effectName = effectNameResult.value
-                                        val effectStart = current.current()
-                                        current = skipNewlines(effectNameResult.remaining)
-
-                                        if (current.current()?.type == TokenType.HAVING) {
-                                            val havingTok = current.current()!!
-                                            current = skipNewlines(current.advance())
-                                            val associatedTypes = mutableMapOf<String, ParsedTypeAnnotation>()
-
-                                            while (true) {
-                                                val typeVarResult = identifierParser(current)
-                                                if (typeVarResult !is ParseResult.Success) break
-                                                val typeVarName = typeVarResult.value.text
-                                                if (!typeVarName.startsWith("'")) {
-                                                    val tok = typeVarResult.value
-                                                    effectHavingError = ParseResult.Failure(
-                                                        message = "'having' expects a type variable binding, not a concrete type.\n" +
-                                                            "Write: having 'elem = $typeVarName",
-                                                        position = tok.position,
-                                                        line = tok.line,
-                                                        column = tok.column,
-                                                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0127_HAVING_NEEDS_BINDING,
-                                                        isFatal = true,
-                                                    )
-                                                    break
-                                                }
-                                                current = skipNewlines(typeVarResult.remaining)
-                                                if (current.current()?.type != TokenType.ASSIGN) {
-                                                    val nextTok = current.current() ?: havingTok
-                                                    effectHavingError = ParseResult.Failure(
-                                                        message = "'having' requires a type binding: having $typeVarName = Type",
-                                                        position = nextTok.position,
-                                                        line = nextTok.line,
-                                                        column = nextTok.column,
-                                                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0127_HAVING_NEEDS_BINDING,
-                                                        isFatal = true,
-                                                    )
-                                                    break
-                                                }
-                                                current = skipNewlines(current.advance())
-                                                // A full type APPLICATION, not a single atom.
-                                                // Inside `< … >` a binding is delimited by `,` or
-                                                // `>`, so `having 'error = Map Str Int` is
-                                                // unambiguous — but `atomicTypeAnnotation` stopped
-                                                // after `Map`, the row then failed to close on `>`,
-                                                // and the whole row was silently backtracked. The
-                                                // user got "Expected '=' but got '<'", pointing at
-                                                // the `<` of a row the parser had abandoned.
-                                                // Ordered choice, application first: `Map Str Int`
-                                                // must not be read as just `Map`. The atom parser
-                                                // is still needed for the forms an application
-                                                // cannot start on — a parenthesised type, a record,
-                                                // a seq, a bare type variable.
-                                                val typeResult = when (val app = typeApplicationAnnotation(current)) {
-                                                    is ParseResult.Success -> app
-                                                    is ParseResult.Failure -> atomicTypeAnnotation(current)
-                                                }
-                                                if (typeResult !is ParseResult.Success) break
-                                                associatedTypes[typeVarName] = typeResult.value
-                                                current = skipNewlines(typeResult.remaining)
-                                                if (current.current()?.type == TokenType.COMMA) {
-                                                    val afterComma = skipNewlines(current.advance())
-                                                    val nextToken = afterComma.current()
-                                                    if (nextToken?.type == TokenType.IDENTIFIER && nextToken.text.startsWith("'")) {
-                                                        current = afterComma
-                                                        continue
-                                                    } else {
-                                                        break
-                                                    }
-                                                } else {
-                                                    break
-                                                }
-                                            }
-
-                                            if (effectHavingError != null) break
-                                            val annLoc = if (effectStart != null) spanLocTo(effectStart, current, file) else streamLoc(current, file)
-                                            effectAnnotations.add(ParsedEffectAnnotation(effectName, associatedTypes, annLoc))
-                                        } else {
-                                            simpleEffectNames.add(effectName)
-                                        }
-
-                                        if (effectHavingError != null) break
-                                        if (current.current()?.type == TokenType.COMMA) {
-                                            current = skipNewlines(current.advance())
-                                            if (current.current()?.type == TokenType.ELLIPSIS) {
-                                                foundEllipsis = true
-                                                current = skipNewlines(current.advance())
-                                                // `<Tick, ..., *>`: the tail may be followed by
-                                                // the handled-here marker. Same order as the
-                                                // nameless `<..., *>` above.
-                                                if (current.current()?.type == TokenType.COMMA) {
-                                                    val afterComma = skipNewlines(current.advance())
-                                                    if (afterComma.current()?.type == TokenType.STAR) {
-                                                        foundPerformed = true
-                                                        current = skipNewlines(afterComma.advance())
-                                                    }
-                                                }
-                                                break
-                                            }
-                                            if (current.current()?.type == TokenType.STAR) {
-                                                foundPerformed = true
-                                                val starTok = current.current()
-                                                current = skipNewlines(current.advance())
-                                                // `<Tick, *, ...>` — backwards, same as the
-                                                // nameless case. `*` is always last.
-                                                if (current.current()?.type == TokenType.COMMA) {
-                                                    effectHavingError = ParseResult.Failure(
-                                                        message = "The `*` marker comes last in an effect row, after " +
-                                                            "the names and after `...`. Write `<…, ..., *>`.",
-                                                        position = starTok?.position ?: 0,
-                                                        line = starTok?.line ?: 0,
-                                                        column = starTok?.column ?: 0,
-                                                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0137_EFFECT_ROW_MARKER_ORDER,
-                                                        isFatal = true,
-                                                    )
-                                                }
-                                                break
-                                            }
-                                        } else {
-                                            break
-                                        }
-                                    }
-
-                                    if (effectHavingError != null) {
-                                        result = effectHavingError as ParseResult<ParsedTypeAnnotation>
-                                    }
-                                    if (current.current()?.type == TokenType.GT) {
-                                        EffectRowParseResult(simpleEffectNames, effectAnnotations, foundEllipsis, foundPerformed, current.advance())
-                                    } else {
-                                        EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                                    }
-                                }
-                            }
-                        } else {
-                            EffectRowParseResult(emptyList(), emptyList(), false, false, returnType.remaining)
-                        }
+                        val written = effectRowAt(streamAfterReturn, returnType.remaining)
+                        written.failure?.let { result = it }
+                        val effectRowResult = written.row
 
                         if (result is ParseResult.Failure) {
                             result
@@ -932,3 +737,250 @@ internal val ParseSession.identifierTypeAnnotation: Parser<ParsedTypeAnnotation>
             is ParseResult.Failure -> ident
         }
     }
+
+/** The row written after a type, and the fault that writing is, if it is one. */
+private class EffectRowAt(val row: EffectRowParseResult, val failure: ParseResult.Failure?)
+
+/**
+ * The effect row written at [streamAfterType] (`<Db, Log>`, `<...>`, `<*>`), or none: then the row is empty and the
+ * stream stays at [fallback]. Read after a function type's return type, and after a name at a `let`'s annotation
+ * (`let f : Handler <Db> = …`).
+ */
+private fun ParseSession.effectRowAt(streamAfterType: TokenStream, fallback: TokenStream): EffectRowAt {
+    val file = currentFile ?: "<unknown>"
+    var failure: ParseResult.Failure? = null
+    val ltToken = streamAfterType.current()
+    val row = if (ltToken?.type == TokenType.LT) {
+        val afterLt = streamAfterType.advance()
+        val gtToken = afterLt.current()
+
+        if (gtToken?.type == TokenType.GT) {
+            EffectRowParseResult(emptyList(), emptyList(), false, false, afterLt.advance())
+        } else {
+            val firstToken = skipNewlines(afterLt).current()
+            if (firstToken?.type == TokenType.ELLIPSIS) {
+                val afterEllipsis = skipNewlines(afterLt.advance())
+                if (afterEllipsis.current()?.type == TokenType.GT) {
+                    EffectRowParseResult(emptyList(), emptyList(), true, false, afterEllipsis.advance())
+                } else if (afterEllipsis.current()?.type == TokenType.COMMA) {
+                    // `<..., *>` — an open tail AND the handled-here marker,
+                    // with no named effect between them. This is what the
+                    // printer emits for a fully-handled body that still
+                    // carries a row variable, so refusing it made an
+                    // inferred type unwritable (BUG 34).
+                    val afterComma = skipNewlines(afterEllipsis.advance())
+                    val afterStar2 = skipNewlines(afterComma.advance())
+                    if (afterComma.current()?.type == TokenType.STAR &&
+                        afterStar2.current()?.type == TokenType.GT
+                    ) {
+                        EffectRowParseResult(emptyList(), emptyList(), true, true, afterStar2.advance())
+                    } else {
+                        EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+                    }
+                } else {
+                    EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+                }
+            } else if (firstToken?.type == TokenType.STAR) {
+                val afterStar = skipNewlines(afterLt.advance())
+                if (afterStar.current()?.type == TokenType.GT) {
+                    EffectRowParseResult(emptyList(), emptyList(), false, true, afterStar.advance())
+                } else if (afterStar.current()?.type == TokenType.COMMA) {
+                    // `<*, ...>` — the same row written backwards. `*` is
+                    // always LAST, which is the order the printer uses.
+                    val starTok = skipNewlines(afterLt).current()
+                    failure = ParseResult.Failure(
+                        message = "The `*` marker comes last in an effect row, after the " +
+                            "names and after `...`. Write `<..., *>`.",
+                        position = starTok?.position ?: 0,
+                        line = starTok?.line ?: 0,
+                        column = starTok?.column ?: 0,
+                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0137_EFFECT_ROW_MARKER_ORDER,
+                        isFatal = true,
+                    )
+                    EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+                } else {
+                    EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+                }
+            } else {
+                val simpleEffectNames = mutableListOf<String>()
+                val effectAnnotations = mutableListOf<ParsedEffectAnnotation>()
+                var current = skipNewlines(afterLt)
+                var foundEllipsis = false
+                var foundPerformed = false
+                var effectHavingError: ParseResult.Failure? = null
+
+                while (true) {
+                    val effectNameResult = parseQualifiedName(current)
+                    if (effectNameResult !is ParseResult.Success) break
+                    val effectName = effectNameResult.value
+                    val effectStart = current.current()
+                    current = skipNewlines(effectNameResult.remaining)
+
+                    if (current.current()?.type == TokenType.HAVING) {
+                        val havingTok = current.current()!!
+                        current = skipNewlines(current.advance())
+                        val associatedTypes = mutableMapOf<String, ParsedTypeAnnotation>()
+
+                        while (true) {
+                            val typeVarResult = identifierParser(current)
+                            if (typeVarResult !is ParseResult.Success) break
+                            val typeVarName = typeVarResult.value.text
+                            if (!typeVarName.startsWith("'")) {
+                                val tok = typeVarResult.value
+                                effectHavingError = ParseResult.Failure(
+                                    message = "'having' expects a type variable binding, not a concrete type.\n" +
+                                        "Write: having 'elem = $typeVarName",
+                                    position = tok.position,
+                                    line = tok.line,
+                                    column = tok.column,
+                                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0127_HAVING_NEEDS_BINDING,
+                                    isFatal = true,
+                                )
+                                break
+                            }
+                            current = skipNewlines(typeVarResult.remaining)
+                            if (current.current()?.type != TokenType.ASSIGN) {
+                                val nextTok = current.current() ?: havingTok
+                                effectHavingError = ParseResult.Failure(
+                                    message = "'having' requires a type binding: having $typeVarName = Type",
+                                    position = nextTok.position,
+                                    line = nextTok.line,
+                                    column = nextTok.column,
+                                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0127_HAVING_NEEDS_BINDING,
+                                    isFatal = true,
+                                )
+                                break
+                            }
+                            current = skipNewlines(current.advance())
+                            // A full type APPLICATION, not a single atom.
+                            // Inside `< … >` a binding is delimited by `,` or
+                            // `>`, so `having 'error = Map Str Int` is
+                            // unambiguous — but `atomicTypeAnnotation` stopped
+                            // after `Map`, the row then failed to close on `>`,
+                            // and the whole row was silently backtracked. The
+                            // user got "Expected '=' but got '<'", pointing at
+                            // the `<` of a row the parser had abandoned.
+                            // Ordered choice, application first: `Map Str Int`
+                            // must not be read as just `Map`. The atom parser
+                            // is still needed for the forms an application
+                            // cannot start on — a parenthesised type, a record,
+                            // a seq, a bare type variable.
+                            val typeResult = when (val app = typeApplicationAnnotation(current)) {
+                                is ParseResult.Success -> app
+                                is ParseResult.Failure -> atomicTypeAnnotation(current)
+                            }
+                            if (typeResult !is ParseResult.Success) break
+                            associatedTypes[typeVarName] = typeResult.value
+                            current = skipNewlines(typeResult.remaining)
+                            if (current.current()?.type == TokenType.COMMA) {
+                                val afterComma = skipNewlines(current.advance())
+                                val nextToken = afterComma.current()
+                                if (nextToken?.type == TokenType.IDENTIFIER && nextToken.text.startsWith("'")) {
+                                    current = afterComma
+                                    continue
+                                } else {
+                                    break
+                                }
+                            } else {
+                                break
+                            }
+                        }
+
+                        if (effectHavingError != null) break
+                        val annLoc = if (effectStart != null) spanLocTo(effectStart, current, file) else streamLoc(current, file)
+                        effectAnnotations.add(ParsedEffectAnnotation(effectName, associatedTypes, annLoc))
+                    } else {
+                        simpleEffectNames.add(effectName)
+                    }
+
+                    if (effectHavingError != null) break
+                    if (current.current()?.type == TokenType.COMMA) {
+                        current = skipNewlines(current.advance())
+                        if (current.current()?.type == TokenType.ELLIPSIS) {
+                            foundEllipsis = true
+                            current = skipNewlines(current.advance())
+                            // `<Tick, ..., *>`: the tail may be followed by
+                            // the handled-here marker. Same order as the
+                            // nameless `<..., *>` above.
+                            if (current.current()?.type == TokenType.COMMA) {
+                                val afterComma = skipNewlines(current.advance())
+                                if (afterComma.current()?.type == TokenType.STAR) {
+                                    foundPerformed = true
+                                    current = skipNewlines(afterComma.advance())
+                                }
+                            }
+                            break
+                        }
+                        if (current.current()?.type == TokenType.STAR) {
+                            foundPerformed = true
+                            val starTok = current.current()
+                            current = skipNewlines(current.advance())
+                            // `<Tick, *, ...>` — backwards, same as the
+                            // nameless case. `*` is always last.
+                            if (current.current()?.type == TokenType.COMMA) {
+                                effectHavingError = ParseResult.Failure(
+                                    message = "The `*` marker comes last in an effect row, after " +
+                                        "the names and after `...`. Write `<…, ..., *>`.",
+                                    position = starTok?.position ?: 0,
+                                    line = starTok?.line ?: 0,
+                                    column = starTok?.column ?: 0,
+                                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0137_EFFECT_ROW_MARKER_ORDER,
+                                    isFatal = true,
+                                )
+                            }
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+
+                if (effectHavingError != null) {
+                    failure = effectHavingError
+                }
+                if (current.current()?.type == TokenType.GT) {
+                    EffectRowParseResult(simpleEffectNames, effectAnnotations, foundEllipsis, foundPerformed, current.advance())
+                } else {
+                    EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+                }
+            }
+        }
+    } else {
+        EffectRowParseResult(emptyList(), emptyList(), false, false, fallback)
+    }
+    return EffectRowAt(row, failure)
+}
+
+/**
+ * A `let`'s annotation. A name that stands for a function type may carry that function's row after it —
+ * `let f : Handler <Db> = …` — since the arrow is the alias's and an alias may not write the row itself (T0219).
+ * What the name stands for is not known here: the typechecker refuses a row on a name that is no function type.
+ */
+internal fun ParseSession.letTypeAnnotation(stream: TokenStream): ParseResult<ParsedTypeAnnotation> {
+    val type = typeAnnotationParser(stream)
+    if (type !is ParseResult.Success) return type
+    val written = type.value
+    if (written !is ParsedNamedType && written !is ParsedTypeApp) return type
+    val lt = type.remaining.current()
+    if (lt?.type != TokenType.LT) return type
+    val at = effectRowAt(type.remaining, type.remaining)
+    at.failure?.let { return it }
+    val r = at.row
+    if (r.stream === type.remaining) return type
+    val file = currentFile ?: "<unknown>"
+    val row = if (r.effects.isNotEmpty() || r.effectAnnotations.isNotEmpty() || r.isPolymorphic || r.isPerformed) {
+        ParsedEffectRow(
+            effects = r.effects,
+            effectAnnotations = r.effectAnnotations,
+            isPolymorphic = r.isPolymorphic,
+            isPerformed = r.isPerformed,
+            loc = spanLocTo(lt, r.stream, file),
+        )
+    } else null
+    val typed = when (written) {
+        is ParsedNamedType -> written.copy(effects = row)
+        is ParsedTypeApp -> written.copy(effects = row)
+        else -> return type
+    }
+    return ParseResult.Success(typed, r.stream)
+}

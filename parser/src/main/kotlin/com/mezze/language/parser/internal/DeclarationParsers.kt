@@ -134,7 +134,7 @@ internal fun ParseSession.parseLetBindingWithVisibility(stream: TokenStream, vis
                             is ParseResult.Success -> {
                                 // Has type annotation
                                 val stream3 = skipNewlines(colonToken.remaining)
-                                val typeAnn = typeAnnotationParser(stream3)
+                                val typeAnn = letTypeAnnotation(stream3)
                                 when (typeAnn) {
                                     is ParseResult.Success -> Pair(typeAnn.value, typeAnn.remaining)
                                     is ParseResult.Failure -> return typeAnn  // Type annotation parse failed

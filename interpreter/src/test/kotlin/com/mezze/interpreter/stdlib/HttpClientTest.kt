@@ -50,7 +50,7 @@ class HttpClientTest {
  chunks = None,
 }
 
-        let any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 2, stream_bodies = False, helidon_print_log = Off }
+        let any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 2, stream_bodies = False, helidon_print_log = Silent }
         let impatient = { ...default_http_config, timeout_ms = 60 }
     """.trimIndent()
 
@@ -133,7 +133,7 @@ class HttpClientTest {
         use std::collections::bytes
         use std::int
 
-        let any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 2, stream_bodies = False, helidon_print_log = Off }
+        let any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 2, stream_bodies = False, helidon_print_log = Silent }
 
         let text_of: { resp: Response } -> Str = { resp } -> match bytes::to_str { b = resp.body } is
           Ok { val } -> val
@@ -282,7 +282,7 @@ class HttpClientTest {
                     verify_ssl = True,
                     auto_decompress = True,
                     keep_alive = True,
-                    helidon_print_log = Off
+                    helidon_print_log = Silent
                 }
                 let resp = HttpClient.request { req = req, config = config }
                 match resp is

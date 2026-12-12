@@ -1,5 +1,5 @@
 ## Extensible log level type, open for user-defined levels.
-pub type LogLevel = | Error, Warn, Info, Debug, Trace, Print, Off, ... |
+pub type LogLevel = | Error, Warn, Info, Debug, Trace, Print, Silent, ... |
 
 ## Logging effect with a single operation dispatching on level.
 #{ unhandled: "Wrap it in `perform Console in …` to print to stdout." }

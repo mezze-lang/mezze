@@ -31,7 +31,7 @@ class HttpSseClientTest {
           status = 404, headers = map::empty {}, body = bytes::from_str { s = "nope" },
           url = req.url, chunks = None,
         }
-        let listen_on_any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 4, stream_bodies = False, helidon_print_log = Off }
+        let listen_on_any_port: ServerConfig = { port = 0, host = "127.0.0.1", workers = 4, stream_bodies = False, helidon_print_log = Silent }
         let show: { ev: SseEvent } -> Str = { ev } -> "[$(match ev.event is
           Some { val } -> val
           None -> "-"):$(ev.data)]"

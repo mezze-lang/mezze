@@ -32,6 +32,11 @@ data class ParsedNamedType(
      * the same type in whichever module it is read. Null for a name nobody stamped.
      */
     val resolved: com.mezze.language.typedast.Hash? = null,
+    /**
+     * The row written after the name at a `let`'s annotation: `let f : Handler <Db> = …`. It is the row of the function type
+     * the name stands for, so the name must stand for one. Null everywhere else.
+     */
+    val effects: ParsedEffectRow? = null,
 ) : ParsedTypeAnnotation
 
 /**
@@ -64,6 +69,8 @@ data class ParsedTypeApp(
     override val loc: Loc,
     /** What [constructor] meant where it was written: see [ParsedNamedType.resolved]. */
     val resolved: com.mezze.language.typedast.Hash? = null,
+    /** The row written after the application at a `let`'s annotation: see [ParsedNamedType.effects]. */
+    val effects: ParsedEffectRow? = null,
 ) : ParsedTypeAnnotation
 
 /**

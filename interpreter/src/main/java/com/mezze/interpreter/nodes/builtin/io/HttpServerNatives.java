@@ -92,7 +92,7 @@ public final class HttpServerNatives {
      * Helidon logs via JUL straight to stderr — a start failure dumps a full Java
      * trace, and startup prints a banner and the bound socket. A Mezze program
      * speaks in its own output and typed `ServerError`s, so the default is to
-     * show NONE of it (`Off`). The other levels map onto JUL and let a server
+     * show NONE of it (`Silent`). The other levels map onto JUL and let a server
      * choose how loud Helidon is: `Error`→SEVERE, `Warn`→WARNING, `Info`→INFO,
      * `Debug`→FINE, `Trace`→FINEST. JUL gotcha: a record below the root handler's
      * level is dropped even when the logger admits it, so for sub-INFO levels we

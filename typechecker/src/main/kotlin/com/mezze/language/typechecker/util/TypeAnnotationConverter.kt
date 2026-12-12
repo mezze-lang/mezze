@@ -174,6 +174,7 @@ object TypeAnnotationConverter {
 
         return when (annotation) {
             is ParsedNamedType -> {
+                if (annotation.effects != null && (PrimitiveTypes.fromName(annotation.name) != null || annotation.name.isTypeVarName())) throw rowOnNoArrow(annotation.name, annotation.loc)
                 PrimitiveTypes.fromName(annotation.name)?.let { return it }
                 val name = annotation.name
                 if (name.isTypeVarName()) {
@@ -195,17 +196,18 @@ object TypeAnnotationConverter {
                     // whatever the name means here: an alias is inlined only when it is the same one.
                     val stamped = annotation.resolved
                     if (name !in recursionGuard && (stamped == null || config.resolveTypeHash(name) == stamped)) {
-                        aliasMemo.expansions[name]?.let { return it }
+                        if (annotation.effects == null) aliasMemo.expansions[name]?.let { return it }
                         config.resolveTypeAlias(name)?.let { (aliased, _) ->
                             recursionGuard.add(name)
                             try {
                                 // Displayed by its declared name: a quote's hidden import
                                 // (`~Expr`) is a scoping device, never what a type is called.
-                                return withAliasIdentity(recurse(aliased), com.mezze.language.parsedast.QuoteTypes.declaredName(name), config.resolveTypeHash(name), emptyList())
-                                    .also { if (aliasMemo.isGround(it)) aliasMemo.expansions[name] = it }
+                                return withAliasIdentity(recurse(annotation.effects?.let { rowOntoAlias(aliased, it, name, annotation.loc) } ?: aliased), com.mezze.language.parsedast.QuoteTypes.declaredName(name), config.resolveTypeHash(name), emptyList())
+                                    .also { if (annotation.effects == null && aliasMemo.isGround(it)) aliasMemo.expansions[name] = it }
                             } finally { recursionGuard.remove(name) }
                         }
                     }
+                    if (annotation.effects != null) throw rowOnNoArrow(name, annotation.loc)
                     WellKnownTypeApp.of(name, emptyList(), stamped ?: config.resolveTypeHash(name))
                 }
             }
@@ -366,6 +368,7 @@ object TypeAnnotationConverter {
                         } finally { recursionGuard.remove(annotation.constructor) }
                     }
                 }
+                if (annotation.effects != null) throw rowOnNoArrow(annotation.constructor, annotation.loc)
                 // B.1 — every builtin container converts to the SAME form as every
                 // other applied type, through THE canonical factory. Each used to
                 // convert to a dedicated MezzeType node as well, so a producer
@@ -679,6 +682,24 @@ object TypeAnnotationConverter {
      * through unchanged: they either don't need labeling (primitives) or
      * already carry their own identity slot.
      */
+    /**
+     * A row written after a name (`let f : Handler <Db> = …`) is the row of the function type the name stands for: it goes on
+     * that arrow, where the alias could not write it (T0219).
+     */
+    private fun rowOntoAlias(aliased: ParsedTypeAnnotation, row: ParsedEffectRow, name: String, loc: com.mezze.language.parsedast.Loc): ParsedTypeAnnotation = when (aliased) {
+        is ParsedFunctionType -> aliased.copy(effects = row)
+        is ParsedNamedType -> aliased.copy(effects = row)
+        is ParsedTypeApp -> aliased.copy(effects = row)
+        else -> throw rowOnNoArrow(name, loc)
+    }
+
+    private fun rowOnNoArrow(name: String, loc: com.mezze.language.parsedast.Loc) = com.mezze.language.typechecker.TypeCheckError(
+        "An effect row is written after '$name', which is not a function type. A row belongs to an arrow: " +
+            "write it where the function type is, or name a type that stands for one.",
+        loc,
+        code = ErrorCode.T0219_EFFECT_ROW_IN_TYPE_ALIAS,
+    )
+
     private fun withAliasIdentity(
         resolved: MezzeType,
         aliasName: String,

@@ -294,7 +294,9 @@ fun ErrorCode.explain(): String = when (this) {
         "performs belongs on the signature that uses it, where a reader can see it. " +
         "A NAMED effect in the alias is invisible at the use site — `{} -> Gen Str " +
         "<Other>` shows one row where there are two — and it cannot be moved to the use " +
-        "site instead, because a row needs an arrow to own it and `Gen Str` is not one. An " +
+        "site inside a type, because a row needs an arrow to own it and `Gen Str` is not one. " +
+        "At a binding it can be written after the name: `let f : Gen Str <Other> = …` puts the " +
+        "row on the arrow the name stands for. An " +
         "OPEN row hides no particular effect but widens every use of the name to accept " +
         "any effectful function, which is a permissive default better written out than " +
         "left behind a name. Neither is unsound; both are unreadable. A record FIELD " +
