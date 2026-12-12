@@ -168,6 +168,49 @@ public final class BytecodeCompiler {
     /** `Option.Some`'s payload field. The NAME comes from `BuiltinTypes`,
      *  which already owned it — this array spelled it a second time. It is
      *  NOT `iter::enumerate`'s `val`, which shares only the spelling. */
+    /**
+     * `MEZZE_NO_FUSED_TAIL=1` declines ALL THREE fused tail-loop tiers, so the
+     * same function compiles to the ordinary self-tail loop instead.
+     *
+     * <p>THIS EXISTS BECAUSE THE TIER'S SIGN DEPENDS ON THE TARGET. Measured
+     * 2026-12-13 on `bench/cases/coresurface`, converged, same tier chosen on
+     * both targets ({@code MEZZE_TRACE_SELFTAIL} prints `tier=FUSED` for each):
+     *
+     * <pre>
+     *   kernel                            JVM      SVM
+     *   1  the fused tail loop            208    2 280
+     *   5  THE SAME LOOP off the tier      414      511
+     * </pre>
+     *
+     * The tier SAVES 2x on the JVM and COSTS 4.5x on SVM, which is the target
+     * that ships. The suspected mechanism: the tier's purpose is to run the loop
+     * "in Java with no per-iteration BDSL dispatch", and SVM AOT-compiles Java
+     * once with no profile while its runtime JIT compiles TRUFFLE trees — so the
+     * fused loop plausibly never gets optimised, where the bytecode loop it
+     * replaced does.
+     *
+     * <p>An ENV SWITCH rather than two builds on purpose: it makes the A/B two
+     * runs of ONE binary, so no build-to-build variance can be mistaken for the
+     * effect. It only affects which bytecode is emitted, never semantics — every
+     * kernel's checksum is identical both ways.
+     *
+     * <p>READ AT THE CALL SITE, NOT IN A `static final` — and that is the whole
+     * reason this method exists rather than a field. Written as
+     * `private static final boolean NO_FUSED_TAIL = System.getenv(..) != null`
+     * it worked perfectly on the JVM (`MEZZE_TRACE_SELFTAIL` went from 3 FUSED
+     * functions to 0) and HAD NO EFFECT WHATSOEVER IN A NATIVE IMAGE — 3 FUSED
+     * either way, with the variable set at build time, at run time, or both.
+     * SVM runs class initialisers during the image build and folds the result
+     * into a constant, so a `static final` env read is frozen to whatever the
+     * builder saw. Two native binaries and four measurement runs were spent on
+     * an A/B that could not vary. Every OTHER env flag in this file —
+     * `MEZZE_TRACE_SELFTAIL` right below — calls `System.getenv` inline at its
+     * use site, which is why those work in native images; this now matches.
+     */
+    private static boolean noFusedTail() {
+        return System.getenv("MEZZE_NO_FUSED_TAIL") != null;
+    }
+
     private static final String[] VAL_FIELD =
         new String[] { com.mezze.language.ast.BuiltinTypes.VAL_FIELD };
 
@@ -1575,7 +1618,7 @@ public final class BytecodeCompiler {
                 boolean emittedDirect = false;
                 NodeIR body = ir.getBody();
 
-                if (body instanceof IfIR ifBody) {
+                if (!noFusedTail() && body instanceof IfIR ifBody) {
                     if (paramCount == 1) {
                         emittedDirect = tryEmitFusedLongTailLoop1P(
                                 ifBody, ir, captureCount,
@@ -1602,7 +1645,9 @@ public final class BytecodeCompiler {
                 if (System.getenv("MEZZE_TRACE_SELFTAIL") != null) {
                     System.err.println("[selftail] " + ir.getName()
                             + " params=" + paramCount
-                            + " tier=" + (emittedDirect ? "FUSED" : "not-fused"));
+                            + " tier=" + (emittedDirect ? "FUSED"
+                                    : noFusedTail() ? "not-fused(MEZZE_NO_FUSED_TAIL)"
+                                    : "not-fused"));
                 }
                 // The tier a shape lands on is worth 75x and was only
                 // reportable for one of the three. MEASURED on

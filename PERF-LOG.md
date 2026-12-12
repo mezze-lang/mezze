@@ -475,51 +475,67 @@ walk ignore its stop — exactly those two tests failed and the three that shoul
 not care did not. Recorded in the test header, because a future rewrite onto the
 non-stopping walk would not be caught there.
 
-### 5e. THE FUSED TAIL LOOP IS A 4.5x PESSIMISATION ON THE PRODUCTION TARGET — kind A, and it inverts a lot of this file
+### 5e. THE FUSED TAIL LOOP IS A 4.2-4.7x PESSIMISATION ON THE PRODUCTION TARGET — A/B'd, and it is the largest measured gap in this file
 
-Measured 2026-12-13 with `ab.sh`'s new `AB_NATIVE=1` mode, `bench/cases/coresurface`,
-converged on SVM across a 4x window (k1 2 285 -> 2 280, k5 511 -> 511):
+`MEZZE_NO_FUSED_TAIL=1` declines all three fused tail-loop tiers, so this is ONE
+binary measured twice — no build-to-build variance. `bench/cases/coresurface`,
+n=2e7, every checksum identical both ways:
 
-| kernel | JVM | SVM | SVM/JVM |
+| kernel | SVM tier ON | SVM tier OFF | |
 |---|---|---|---|
-| 1 — the FUSED tail loop | 208 | **2 280** | **11.0x slower** |
-| 5 — THE SAME LOOP kept off that tier | 414 | **511** | 1.23x |
-| 6 — a direct call | 626 | 716 | 1.14x |
+| 1 control (a positional tail loop) | 2 416 | **519** | **4.7x** |
+| 2 effect op | 930 | 861 | declines the tier anyway |
+| 3 option match | 2 472 | **521** | **4.7x** |
+| 4 variant match | 2 243 | **531** | **4.2x** |
+| 5 tier control (already off the tier) | 534 | 520 | **unchanged — the control held** |
 
-**Everything except the fused loop is ~1.2x slower on SVM, which is the ordinary
-SVM-versus-C2 gap. The fused tail loop alone is 11x. So ON SVM THE FUSED TIER IS
-4.5x SLOWER THAN NOT BEING IN IT** — 2 280 against 511 — where on the JVM it is
-2x FASTER (208 against 414). The ordering inverts between the two targets.
+And the same switch on the JVM, where it goes the other way:
 
-SAME BYTECODE, SAME DECISION, BOTH TARGETS. `MEZZE_TRACE_SELFTAIL` prints
-`lambda params=2 tier=FUSED` from the native binary and the JVM launcher alike,
-so this is not a different tier being chosen — it is the same tier performing
-oppositely.
+| kernel | JVM tier ON | JVM tier OFF |
+|---|---|---|
+| 1 control | **211** | 415 |
+| 5 tier control | 416 | 413 |
 
-**WHY THIS MATTERS MORE THAN THE NUMBER.** Reaching this tier is a stated goal of
-work recorded all over this file. `ParamScalarizer`'s own note: "With two
-parameters instead of one record... two parameters make the branch a self tail
-call over positional arithmetic, which is what `FusedLongTailLoop` matches on. The
-allocation going away is most of the 12x; THE TIER IS THE REST." `effectsurface`
-and `coresurface` both use "declines the fused tier" to explain their regimes, and
-`recsplit` reads its rows against a control that is in it. If the tier is a
-pessimisation on SVM, then every "and it now reaches the fused tier" gain is
-smaller than recorded on the target that ships, and some may be losses.
+**THE TIER SAVES 2x ON THE JVM AND COSTS 4.2-4.7x ON SVM.** With it off, kernel 1
+lands exactly on kernel 5 — the loop performs like any ordinary bytecode loop.
 
-**THE LIKELY MECHANISM, stated as a hypothesis because it is not yet measured.**
-The fused tier's whole point is to run the loop "in Java with no per-iteration
-bytecode dispatch" — one node invocation that iterates internally. On the JVM that
-Java loop is ordinary hot code and C2 compiles it with a profile. SVM AOT-compiles
-Java once, with no profile, and its runtime JIT compiles TRUFFLE trees, not
-arbitrary Java methods — so the fused loop plausibly runs forever in unprofiled
-AOT code while the bytecode loop it replaced gets Truffle-compiled properly. That
-would make the tier fast on the JVM and slow on SVM BY CONSTRUCTION, not by
-accident, and it predicts the same inversion for every other
-"run it in Java instead of bytecode" optimisation in the tree.
+**IT ALSO REFRAMES TWO ROWS IN THIS FILE.** Kernel 3 at 2 472 and kernel 4 at
+2 243 read as what an option match and a variant match COST. They are not: with
+the tier off both sit on the control at ~525. On SVM, matching a variant is
+free, and what those rows were measuring was the tier.
 
-NEXT: this needs its own A/B — one binary with the tier's emit gate off, both
-targets — before any conclusion is drawn about the work that targeted it. The
-control to watch is kernel 5, which must not move.
+THE SUSPECTED MECHANISM, still a hypothesis. The tier's purpose is to run the
+loop "in Java with no per-iteration BDSL dispatch". SVM AOT-compiles Java once
+with no profile, and its runtime JIT compiles TRUFFLE trees rather than arbitrary
+Java methods — so the fused loop plausibly never gets optimised, where the
+bytecode loop it replaced does. If that is right it generalises to any
+optimisation that moves work out of bytecode into plain Java.
+
+**WHAT IT COST TO GET THIS NUMBER, because the first three attempts were
+invalid and each looked conclusive:**
+
+1. `ab.sh build1 <case> ENV=1` SILENTLY DROPS the env arguments — `build1` calls
+   `build_one "$CASE_DIR"` with no forwarding, unlike `build` mode which takes a
+   kill switch. A binary "built with the tier off" was built identically to the
+   other one.
+2. The switch was written `private static final boolean NO_FUSED_TAIL =
+   System.getenv(..) != null`. That works on the JVM and HAS NO EFFECT IN A
+   NATIVE IMAGE: SVM runs class initialisers during the image build and folds
+   the result, so the flag is frozen to whatever the builder saw —
+   `MEZZE_TRACE_SELFTAIL` reported 3 FUSED functions either way, with the
+   variable set at build time, at run time, and both. Every other env flag in
+   `BytecodeCompiler` calls `System.getenv` inline at its use site, which is why
+   those work; the switch now matches.
+3. Reading the tier trace with `head -2` proved nothing: there are twelve
+   `params=2` functions across the kernels and a MIX of FUSED and not-fused is
+   the normal output with no switch set at all. Count the FUSED lines.
+
+Two native binaries and four measurement runs went into an A/B that could not
+vary. The check that caught it: with the switch set, COUNT the fused functions
+and require ZERO.
+
+NEXT: decline the tier when running AOT. The arity tested here is 2P; 1P and 3P
+share the mechanism and should be confirmed before all three are gated.
 
 ### 5c. The long trie's UNBOXED storage is a liability for every callback op — 2.3x, ~40x the allocation, kind C
 
