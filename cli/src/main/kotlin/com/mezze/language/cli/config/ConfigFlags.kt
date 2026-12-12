@@ -4,7 +4,7 @@ package com.mezze.language.cli.config
  * The configuration flags, accepted by every command and in any position
  * before a `--` (after it, arguments belong to the user's program):
  *
- *     -O1 / -O2                native level (the last one wins)
+ *     --native=<build>         `quick` or `full` (the last one wins); implies --native
  *     --jvm-opt <opt>          one JVM option, repeatable
  *     --native-opt <opt>       one native-image option, repeatable
  *     --engine-opt <k>=<v>     one Truffle engine option, repeatable
@@ -17,7 +17,8 @@ package com.mezze.language.cli.config
  * failing, so the up-front validation reports it with everything else.
  */
 data class ConfigFlags(
-    val nativeLevel: Sourced<Int>? = null,
+    /** `--native=<build>` exactly as given; checked by the resolver. */
+    val nativeBuild: Sourced<String>? = null,
     val jvmOpts: List<Sourced<String>> = emptyList(),
     val nativeOpts: List<Sourced<String>> = emptyList(),
     /** `key=value` exactly as given; split and checked by the resolver. */
@@ -34,6 +35,7 @@ data class ConfigFlags(
     companion object {
         val EMPTY = ConfigFlags()
 
+        private const val NATIVE_BUILD = "--native"
         private const val JVM = "--jvm-opt"
         private const val NATIVE = "--native-opt"
         private const val ENGINE = "--engine-opt"
@@ -49,7 +51,7 @@ data class ConfigFlags(
         private val RENAMED = mapOf("--out" to OUT)
 
         fun parse(args: List<String>): ConfigFlags {
-            var level: Sourced<Int>? = null
+            var build: Sourced<String>? = null
             val jvm = mutableListOf<Sourced<String>>()
             val native = mutableListOf<Sourced<String>>()
             val engine = mutableListOf<Sourced<String>>()
@@ -65,8 +67,21 @@ data class ConfigFlags(
             while (i < args.size) {
                 val a = args[i]
                 if (a == "--") { rest.addAll(args.subList(i, args.size)); break }
+                if (a.startsWith("$NATIVE_BUILD=")) {
+                    // `--native=full` both asks for a native build and says which;
+                    // the command still sees a plain `--native`.
+                    build = Sourced(a.substringAfter('='), Source.Flag(NATIVE_BUILD))
+                    rest += NATIVE_BUILD
+                    i++; continue
+                }
                 if (a == "-O1" || a == "-O2") {
-                    level = Sourced(if (a == "-O1") 1 else 2, Source.Flag(a))
+                    // The numbered levels are gone; say what replaced them rather
+                    // than leave the flag to be ignored.
+                    problems += ConfigProblem(
+                        key = a, source = Source.Flag(a), value = null,
+                        message = "`$a` was removed: native builds are named now",
+                        fix = if (a == "-O2") "use `--native=full`" else "use `--native` (quick is the default)",
+                    )
                     i++; continue
                 }
                 val renamedTo = RENAMED.entries.firstOrNull { (old, _) -> a == old || a.startsWith("$old=") }?.value
@@ -116,7 +131,7 @@ data class ConfigFlags(
                     APP -> app = s
                 }
             }
-            return ConfigFlags(level, jvm, native, engine, store, out, deps, home, app, problems, rest)
+            return ConfigFlags(build, jvm, native, engine, store, out, deps, home, app, problems, rest)
         }
     }
 }

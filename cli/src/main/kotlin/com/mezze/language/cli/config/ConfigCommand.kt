@@ -58,7 +58,7 @@ object ConfigCommand {
             rows += Triple("path", app.path.value, app.path.source.label)
             rows += Triple("entry", app.entry.value, app.entry.source.label)
             list(rows, "jvm", app.jvm)
-            rows += Triple("native.level", app.nativeLevel.value.toString(), app.nativeLevel.source.label)
+            rows += Triple("native.build", app.nativeBuild.value.word, app.nativeBuild.source.label)
             list(rows, "native.options", app.nativeOptions)
             if (app.engine.isEmpty()) rows += Triple("engine", "(none)", "default")
             else app.engine.entries.forEachIndexed { i, (k, v) ->
@@ -121,15 +121,18 @@ object ConfigCommand {
             "(none)", "jvm = [\"-XX:+UseZGC\", \"-Xmx2g\"]",
             env = "MEZZE_JAVA_OPTS=\"-Xmx2g -XX:+UseZGC\" (whitespace-separated)",
             flag = "--jvm-opt=<option> (repeatable)"),
-        KeyDoc("native.level", "[[app]] native = { … }",
-            "What `mez build --native` builds when neither -O1 nor -O2 is given. 1: copy the toolchain's prebuilt " +
-                "runtime shell and append the app (seconds). 2: compile the app into the image with native-image " +
-                "(minutes; nothing is read at start-up). Both skip an output that is already up to date.",
-            "1", "native = { level = 2 }", flag = "-O1 / -O2"),
+        KeyDoc("native.build", "[[app]] native = { … }",
+            "What `mez build --native` builds. \"quick\": your app on the standard prebuilt runtime that " +
+                "ships with the toolchain; rebuilds in seconds and never runs native-image. \"full\": native-image " +
+                "builds a runtime just for this app (about 77 s); it takes native.options, and the result can be " +
+                "stripped and code-signed like any native executable. Both run at the same speed — the same " +
+                "runtime, JIT included. Both skip an output that is already up to date.",
+            "quick", "native = { build = \"full\" }",
+            env = "MEZZE_NATIVE_BUILD=full", flag = "--native=full (plain --native: the configured build)"),
         KeyDoc("native.options", "[[app]] native = { … }",
-            "Raw native-image options, appended after mez's own at level 2 (so they win). They need level 2: " +
-                "a level-1 build does not run native-image.",
-            "(none)", "native = { level = 2, options = [\"-march=native\"] }",
+            "Raw native-image options, appended after mez's own in a full build (so they win). They need " +
+                "build = \"full\": a quick build does not run native-image.",
+            "(none)", "native = { build = \"full\", options = [\"-march=native\"] }",
             env = "MEZZE_NATIVE_OPTS=\"-march=native\" (whitespace-separated)",
             flag = "--native-opt=<option> (repeatable)"),
         KeyDoc("engine", "[[app]]",
@@ -156,7 +159,7 @@ object ConfigCommand {
     fun explain(raw: String): String {
         val key = raw.removePrefix("app.").removePrefix("[[app]].").let {
             if (it in listOf("store", "out", "deps", "home")) "paths.$it" else it
-        }.let { if (it == "native") "native.level" else it }
+        }.let { if (it == "native") "native.build" else it }
         val doc = KEYS.find { it.key == key }
             ?: throw com.mezze.language.cli.MezzeCliError(
                 "unknown configuration key `$raw`",

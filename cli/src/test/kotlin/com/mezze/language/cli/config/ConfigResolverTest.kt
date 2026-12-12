@@ -76,8 +76,8 @@ class ConfigResolverTest {
     @Test fun `zero config gives the built-in defaults`() {
         val c = ok(resolve(base))
         val app = c.apps.single()
-        assertEquals(1, app.nativeLevel.value)
-        assertEquals(Source.Default, app.nativeLevel.source)
+        assertEquals(NativeBuild.QUICK, app.nativeBuild.value)
+        assertEquals(Source.Default, app.nativeBuild.source)
         assertTrue(app.jvm.isEmpty(), "no JVM tuning by default")
         assertTrue(app.nativeOptions.isEmpty())
         assertTrue(app.engine.isEmpty())
@@ -99,14 +99,14 @@ class ConfigResolverTest {
             path   = "src/app.mz"
             entry  = "main"
             jvm    = ["-XX:+UseZGC", "-Xmx2g"]
-            native = { level = 2, options = ["-march=native"] }
+            native = { build = "full", options = ["-march=native"] }
             engine = { "engine.Mode" = "latency" }
         """))
         val app = c.apps.single()
         assertEquals(Source.Toml(6), app.name.source)
         assertEquals(listOf("-XX:+UseZGC", "-Xmx2g"), app.jvm.map { it.value })
         assertEquals(Source.Toml(9), app.jvm.first().source)
-        assertEquals(Sourced(2, Source.Toml(10)), app.nativeLevel)
+        assertEquals(Sourced(NativeBuild.FULL, Source.Toml(10)), app.nativeBuild)
         assertEquals(listOf("-march=native"), app.nativeOptions.map { it.value })
         assertEquals(mapOf("engine.Mode" to "latency"), app.engine.mapValues { it.value.value })
         assertEquals(Source.Toml(11), app.engine.getValue("engine.Mode").source)
@@ -141,16 +141,20 @@ class ConfigResolverTest {
         assertEquals(mapOf("engine.Mode" to "default"), app.engineFromFlags)
     }
 
-    @Test fun `native level - flag beats toml beats default`() {
-        val toml = base.replace("entry = \"main\"", "entry = \"main\"\nnative = { level = 2 }")
-        assertEquals(Sourced(2, Source.Toml(9)), ok(resolve(toml)).apps.single().nativeLevel)
-        assertEquals(Sourced(1, Source.Flag("-O1")), ok(resolve(toml, args = listOf("-O1"))).apps.single().nativeLevel)
-        assertEquals(Sourced(2, Source.Flag("-O2")), ok(resolve(base, args = listOf("-O1", "-O2"))).apps.single().nativeLevel)
+    @Test fun `native build - flag beats env beats toml beats default`() {
+        val toml = base.replace("entry = \"main\"", "entry = \"main\"\nnative = { build = \"full\" }")
+        fun build(r: ConfigResolver.Resolution) = ok(r).apps.single().nativeBuild
+        assertEquals(Sourced(NativeBuild.FULL, Source.Toml(9)), build(resolve(toml)))
+        assertEquals(Sourced(NativeBuild.QUICK, Source.Env("MEZZE_NATIVE_BUILD")),
+            build(resolve(toml, env = mapOf("MEZZE_NATIVE_BUILD" to "quick"))))
+        assertEquals(Sourced(NativeBuild.QUICK, Source.Flag("--native")), build(resolve(toml, args = listOf("--native=quick"))))
+        assertEquals(Sourced(NativeBuild.FULL, Source.Flag("--native")),
+            build(resolve(base, env = mapOf("MEZZE_NATIVE_BUILD" to "quick"), args = listOf("--native=quick", "--native=full"))))
     }
 
     @Test fun `native options stack toml then env then flag`() {
         val c = ok(resolve(
-            base.replace("entry = \"main\"", "entry = \"main\"\nnative = { level = 2, options = [\"-H:A\"] }"),
+            base.replace("entry = \"main\"", "entry = \"main\"\nnative = { build = \"full\", options = [\"-H:A\"] }"),
             env = mapOf("MEZZE_NATIVE_OPTS" to "-H:B"),
             args = listOf("--native-opt=-H:C"),
         ))
@@ -275,18 +279,33 @@ class ConfigResolverTest {
         assertTrue(p.message.contains("not a function name"), p.message)
     }
 
-    @Test fun `native level other than 1 or 2`() {
-        val p = only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { level = 3 }")),
-            "native.level", "Mezze.toml:9", "3")
-        assertEquals("native = { level = 2 }", p.fix)
+    @Test fun `a native build other than quick or full gets a did-you-mean`() {
+        val p = only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { build = \"ful\" }")),
+            "native.build", "Mezze.toml:9", "\"ful\"")
+        assertEquals("did you mean `native = { build = \"full\" }`?", p.fix)
+        assertTrue(p.message.contains("\"quick\"") && p.message.contains("\"full\""), p.message)
     }
 
-    @Test fun `native options at level 1 are an error`() {
+    @Test fun `a bad --native or MEZZE_NATIVE_BUILD value is reported once, with a did-you-mean`() {
+        val f = only(resolve(base, args = listOf("--native=quik")), "--native", "flag --native", "\"quik\"")
+        assertEquals("did you mean `--native=quick`?", f.fix)
+        val e = only(resolve(base, env = mapOf("MEZZE_NATIVE_BUILD" to "fll")), "MEZZE_NATIVE_BUILD", "env MEZZE_NATIVE_BUILD", "\"fll\"")
+        assertEquals("did you mean `MEZZE_NATIVE_BUILD=full`?", e.fix)
+    }
+
+    @Test fun `the old level key is not a native setting`() {
+        val p = only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { level = 2 }")),
+            "app.native.level", "Mezze.toml:9", null)
+        assertEquals("unknown key `level` in [app.native]", p.message)
+        assertEquals("known keys: build, options", p.fix)
+    }
+
+    @Test fun `native options with a quick build are an error that says they need full`() {
         val p = only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { options = [\"-march=native\"] }")),
             "native.options", "Mezze.toml:9", "-march=native")
-        assertEquals("native.options need level = 2 (or pass -O2)", p.message)
-        // …and -O2 makes the same file valid.
-        ok(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { options = [\"-march=native\"] }"), args = listOf("-O2")))
+        assertEquals("native options need build = \"full\": a quick build does not run native-image", p.message)
+        // …and --native=full makes the same file valid.
+        ok(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { options = [\"-march=native\"] }"), args = listOf("--native=full")))
     }
 
     @Test fun `empty option string in jvm`() {
@@ -294,7 +313,7 @@ class ConfigResolverTest {
     }
 
     @Test fun `empty option string in native options`() {
-        only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { level = 2, options = [\"\"] }")),
+        only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\nnative = { build = \"full\", options = [\"\"] }")),
             "native.options", "Mezze.toml:9", "\"\"")
     }
 

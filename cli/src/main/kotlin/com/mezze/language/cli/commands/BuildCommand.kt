@@ -66,20 +66,18 @@ class BuildCommand {
 
         // `--native` / `-n` produces a standalone executable next to the JAR.
         //
-        // Native level — `-O1`/`-O2`, else the app's `native.level`, else 1:
-        //   1: the toolchain's prebuilt, app-less shell binary (the whole
+        // Which native build — `--native=<build>`, else MEZZE_NATIVE_BUILD, else
+        // the app's `native.build`, else quick (config.NativeBuild):
+        //   quick: the toolchain's prebuilt, app-less shell binary (the whole
         //       runtime, JIT included) with the app's IR appended as a footer.
         //       A copy and an append: seconds, and no native-image unless the
         //       toolchain has no shell for this language set yet.
-        //   2: full native-image AOT compilation (~70s). Everything baked
-        //       into the image heap — nothing is read at run time.
-        //       `native.options` are appended to its native-image command.
-        // Both skip the work when the binary on disk is already up to date.
+        //   full: native-image builds a runtime for this app (~77 s), the IR
+        //       baked into the image heap. `native.options` are appended to its
+        //       native-image command.
+        // Both run at the same speed, and both skip the work when the binary on
+        // disk is already up to date.
         val nativeBuild = args.contains("--native") || args.contains("-n")
-        // Legacy compat: --quick mapped to the old quick-build mode; now -O2
-        // is the explicit full-rebuild flag. Treat --quick as -O2 quick-mode
-        // (native-image with -Ob instead of -O2 optimization).
-        val quickBuild = args.contains("--quick") || args.contains("-q")
 
         if (nativeBuild) NativeBuildPath.removeLegacyProjectCaches(currentDir)
 
@@ -94,7 +92,7 @@ class BuildCommand {
         }
         // The resolver returns no app only for an invalid one, and it threw for that.
         checkNotNull(effectiveApp) { "validated config has no app '${appConfig.name}'" }
-        val nativeO2 = effectiveApp.nativeLevel.value == 2
+        val fullBuild = effectiveApp.nativeBuild.value == com.mezze.language.cli.config.NativeBuild.FULL
 
         // Output directory: --out-dir > MEZZE_OUT_DIR > [paths] out > .build
         // (resolved and validated by the config layer; always absolute).
@@ -122,7 +120,7 @@ class BuildCommand {
         // env vars reach those too — while only Mezze.toml is among the build's input files.
         val configured = listOf(
             "jvm=" + effectiveApp.jvm.joinToString("\u0002") { it.value },
-            "native=" + effectiveApp.nativeLevel.value + "\u0002" + effectiveApp.nativeOptions.joinToString("\u0002") { it.value },
+            "native=" + effectiveApp.nativeBuild.value.word + "\u0002" + effectiveApp.nativeOptions.joinToString("\u0002") { it.value },
             "engine=" + effectiveApp.engineEntries.joinToString("\u0002") { (k, v) -> "$k=${v.value}@${v.source.javaClass.simpleName}" },
             "out=" + config.paths.out.value.path,
         )
@@ -152,7 +150,7 @@ class BuildCommand {
             )
         }
         // Resolve polyglot config + language jars once, up front. Used for the
-        // jar launcher's -cp (jar builds ship these too) AND to key the -O1 shell
+        // jar launcher's -cp (jar builds ship these too) AND to key the quick build's shell
         // (a project's shell must match its languages/versions), so the "do we
         // need native-image?" decision depends on whether a shell for THIS
         // capability set already exists.
@@ -167,11 +165,11 @@ class BuildCommand {
         }
         val polyglotJars = resolvedJarsReport.jars.map { it.jarPath }
 
-        // -O2 always needs native-image; -O1 needs it only when the toolchain has
+        // A full build always needs native-image; a quick one only when the toolchain has
         // no shell for this language set yet (it is then built once, into the
         // toolchain's home — see NativeBuildPath.ToolchainShell).
         val needsNativeImage = nativeBuild &&
-            (nativeO2 || NativeBuildPath.ToolchainShell.locate(polyglot, polyglotJars) == null)
+            (fullBuild || NativeBuildPath.ToolchainShell.locate(polyglot, polyglotJars) == null)
         if (needsNativeImage && !resolved.native) {
             throw com.mezze.language.cli.MezzeCliError(
                 "mez build --native needs GraalVM ${com.mezze.language.cli.BuildInfo.GRAAL_LINE} " +
@@ -498,13 +496,13 @@ class BuildCommand {
             if (timing) System.err.println("[${ms()}ms] launchers written")
 
             // 8. Optional: produce a native executable.
-            //    -O1 (default): shell + CBOR tail-append. Seconds.
-            //    -O2: full native-image AOT compilation. ~70s.
+            //    quick (default): shell + CBOR tail-append. Seconds.
+            //    full: native-image builds a runtime for this app. ~77 s.
             var nativeBinary: File? = null
             if (nativeBuild) {
                 println()
                 // The closure + metadata a native build carries, as one CBOR list and
-                // its metadata: what level 1 appends and level 2 bakes into the image.
+                // its metadata: what a quick build appends and a full one bakes into the image.
                 val (fnBytes, metaBytes) = NativeBuildPath.packEmbeddedAppCbor(
                     closure = closure,
                     appName = appConfig.name,
@@ -516,13 +514,8 @@ class BuildCommand {
                 // polyglot config resolved once up front. NativeBuildPath uses it
                 // to (a) enable the guest language at native-image time and (b)
                 // bundle the venv + JVM classpath next to the binary.
-                if (nativeO2) {
-                    val optimizedNI = !quickBuild
-                    if (optimizedNI) {
-                        println("Compiling native binary, level 2 (full AOT, ~2 min — pass --quick for ~30-50s build)...")
-                    } else {
-                        println("Compiling native binary, level 2 (quick mode, ~30-50s)...")
-                    }
+                if (fullBuild) {
+                    println("Building native binary, full (native-image builds a runtime for this app, ~77 s)...")
                     if (polyglot.enablePython) {
                         println("  [polyglot.python] detected — building with --language:python + bundling venv")
                     }
@@ -535,7 +528,6 @@ class BuildCommand {
                         outputName = "$outputJarName-native",
                         fnBytes = fnBytes,
                         metaBytes = metaBytes,
-                        optimized = optimizedNI,
                         polyglot = polyglot,
                         extraClasspath = polyglotJars,
                         nativeOptions = effectiveApp.nativeOptions.map { it.value },
@@ -543,11 +535,11 @@ class BuildCommand {
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )
                 } else {
-                    println("Building native binary, level 1 (toolchain shell + app)...")
+                    println("Building native binary, quick (the toolchain's prebuilt runtime + this app)...")
                     if (polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty()) {
                         println("  [polyglot.*] declared — bundling venv / classpath jars next to binary")
                     }
-                    nativeBinary = NativeBuildPath.buildLevel1(
+                    nativeBinary = NativeBuildPath.buildQuick(
                         outputDir = targetDir,
                         outputName = "$outputJarName-native",
                         fnBytes = fnBytes,

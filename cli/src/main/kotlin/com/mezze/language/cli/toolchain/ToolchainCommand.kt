@@ -180,7 +180,7 @@ class ToolchainCommand {
     }
 
     /**
-     * `mez toolchain shell [--rebuild]`: the app-less shell level-1 native
+     * `mez toolchain shell [--rebuild]`: the app-less shell quick native
      * builds copy (see NativeBuildPath.ToolchainShell). Builds it when this
      * toolchain has none yet — the toolchain install runs this — and prints its
      * path. Polyglot shells are built on demand by the first build that needs one.
@@ -224,7 +224,7 @@ class ToolchainCommand {
               install <src>        install a release tarball (path | url#sha256:<hash>)
               remove <version>     uninstall a toolchain (~/.mezze/toolchains/<version>)
               dir                  the active toolchain's directory
-              shell [--rebuild]    the shell `mez build --native` (level 1) copies; built if missing
+              shell [--rebuild]    the runtime `mez build --native` (quick) copies; built if missing
 
             A channel is a track ("0.1", "nightly") or an exact version ("0.1.3").
             Precedence: +<ver> > MEZ_VERSION > project [toolchain] > global default > latest installed.

@@ -75,7 +75,7 @@ object ManifestScan {
 
     /** The keys of one `[[app]]`. Public so `mez config explain` and the did-you-mean share one list. */
     val APP_KEYS = listOf("name", "path", "entry", "jvm", "native", "engine")
-    val NATIVE_KEYS = listOf("level", "options")
+    val NATIVE_KEYS = listOf("build", "options")
     val PATHS_KEYS = listOf("store", "out", "deps", "home")
 
     private val polyglotLanguage = table("packages" to V, "options" to F)
@@ -84,7 +84,7 @@ object ManifestScan {
         "lib" to table("path" to V),
         "app" to Schema.Tables(table(
             "name" to V, "path" to V, "entry" to V, "jvm" to V,
-            "native" to table("level" to V, "options" to V),
+            "native" to table("build" to V, "options" to V),
             "engine" to F,
         )),
         "paths" to Schema.Table(PATHS_KEYS.associateWith { V }),

@@ -17,20 +17,20 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * `mez build --native` at both levels, end to end as a separate process, with
+ * `mez build --native`, both builds, end to end as a separate process, with
  * no real native-image run:
  *
- *  - level 1 copies the TOOLCHAIN's shell (a stand-in file placed where the
+ *  - quick copies the TOOLCHAIN's shell (a stand-in file placed where the
  *    toolchain keeps it, under the configured home) and appends the app; an
  *    unchanged build leaves the binary alone, an edit rewrites it;
- *  - level 2 runs a stand-in `native-image` that records its arguments, so the
+ *  - full runs a stand-in `native-image` that records its arguments, so the
  *    test sees `native.options` on the command line and sees an unchanged build
  *    skip native-image.
  *
  * PATH holds the stand-in native-image first and GRAALVM_HOME is removed, so a
  * regression that reaches for native-image never starts a real build here.
  */
-class NativeLevelsTest {
+class NativeBuildsTest {
 
     @TempDir lateinit var dir: File
 
@@ -95,7 +95,7 @@ class NativeLevelsTest {
         val pb = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
             .directory(root)
             .redirectErrorStream(true)
-        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
+        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_NATIVE_BUILD", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
                 "MEZZE_OUT_DIR", "MEZZE_DEPS_DIR", "MEZZE_CACHE_DIR", "MEZZE_SHELL_BIN", "GRAALVM_HOME",
                 "MEZZE_TIMING", "MEZZE_NATIVE_VERBOSE")) pb.environment().remove(k)
         pb.environment()["MEZZE_HOME"] = home.path
@@ -118,9 +118,9 @@ class NativeLevelsTest {
         return b.copyOfRange(start, start + fnLen) to b.copyOfRange(start + fnLen, start + fnLen + metaLen)
     }
 
-    // ─── level 1 ───────────────────────────────────────────────────────────
+    // ─── quick ───────────────────────────────────────────────────────────
 
-    @Test fun `level 1 copies the toolchain's shell from the home and appends the app`() {
+    @Test fun `quick copies the toolchain's shell from the home and appends the app`() {
         installShell()
         val root = project()
         // What an older mez left in the project: a per-project shell and a binary cache.
@@ -139,10 +139,10 @@ class NativeLevelsTest {
         assertTrue(StoreSerialization.deserializeFunctionIRList(fn).any { it.name == "main" })
         assertFalse(File(root, ".mez/shell").exists(), "the per-project shell dir is removed")
         assertFalse(File(root, ".mez/native-cache").exists(), "the per-project binary cache is removed")
-        assertEquals(0, runs(), "level 1 never runs native-image when the toolchain has its shell")
+        assertEquals(0, runs(), "quick never runs native-image when the toolchain has its shell")
     }
 
-    @Test fun `an unchanged level 1 build leaves the binary alone and an edit rewrites it`() {
+    @Test fun `an unchanged quick build leaves the binary alone and an edit rewrites it`() {
         installShell()
         val root = project()
         assertEquals(0, mez(root, "build", "--native").code)
@@ -211,11 +211,11 @@ class NativeLevelsTest {
         assertFalse(File(root, ".build/demo-native").exists())
     }
 
-    // ─── level 2 ───────────────────────────────────────────────────────────
+    // ─── full ───────────────────────────────────────────────────────────
 
-    @Test fun `level 2 puts native options last on the native-image command line`() {
+    @Test fun `full puts native options last on the native-image command line`() {
         fakeNativeImage()
-        val root = project("native = { level = 2, options = [\"-H:+GenerateBuildArtifactsFile\"] }")
+        val root = project("native = { build = \"full\", options = [\"-H:+GenerateBuildArtifactsFile\"] }")
         val r = mez(root, "build", "--native", "--native-opt=-H:+ReportUnsupportedElementsAtRuntime",
             env = mapOf("MEZZE_NATIVE_OPTS" to "-H:+PrintClassInitialization"))
         assertEquals(0, r.code, r.out)
@@ -229,9 +229,9 @@ class NativeLevelsTest {
         assertEquals("FAKE-NATIVE-BINARY", File(root, ".build/demo-native").readText())
     }
 
-    @Test fun `an unchanged level 2 build does not run native-image again`() {
+    @Test fun `an unchanged full build does not run native-image again`() {
         fakeNativeImage()
-        val root = project("native = { level = 2 }")
+        val root = project("native = { build = \"full\" }")
         assertEquals(0, mez(root, "build", "--native").code)
         assertEquals(1, runs())
         val r = mez(root, "build", "--native")
@@ -252,9 +252,40 @@ class NativeLevelsTest {
         assertEquals(4, runs())
     }
 
+    @Test fun `--native=full and MEZZE_NATIVE_BUILD select the full build, --native=quick overrides the app`() {
+        fakeNativeImage()
+        installShell()
+        val root = project()
+        val r = mez(root, "build", "--native=full")
+        assertEquals(0, r.code, r.out)
+        assertEquals(1, runs(), "the flag asked for a full build: ${r.out}")
+        assertEquals("FAKE-NATIVE-BINARY", File(root, ".build/demo-native").readText())
+        File(root, "src/app.mz").writeText(say("by env"))
+        assertEquals(0, mez(root, "build", "--native", env = mapOf("MEZZE_NATIVE_BUILD" to "full")).code)
+        assertEquals(2, runs(), "the env var asked for a full build")
+
+        val full = project("native = { build = \"full\" }")
+        val q = mez(full, "build", "--native=quick")
+        assertEquals(0, q.code, q.out)
+        assertEquals(2, runs(), "the flag beats the app's build = \"full\"")
+        assertArrayEquals(shellBytes, File(full, ".build/demo-native").readBytes().copyOfRange(0, shellBytes.size))
+    }
+
+    @Test fun `the removed level spellings are errors, not aliases`() {
+        fakeNativeImage()
+        installShell()
+        val flag = mez(project(), "build", "--native", "-O2")
+        assertNotEquals(0, flag.code, flag.out)
+        assertTrue(flag.out.contains("--native=full"), flag.out)
+        val toml = mez(project("native = { level = 2 }"), "build", "--native")
+        assertNotEquals(0, toml.code, toml.out)
+        assertTrue(toml.out.contains("native.level") && toml.out.contains("build"), toml.out)
+        assertEquals(0, runs(), "native-image never started")
+    }
+
     @Test fun `G1 with a GraalVM CE native-image is refused before native-image runs`() {
         fakeNativeImage()
-        val root = project("native = { level = 2, options = [\"--gc=G1\"] }")
+        val root = project("native = { build = \"full\", options = [\"--gc=G1\"] }")
         val r = mez(root, "build", "--native")
         assertNotEquals(0, r.code, r.out)
         assertTrue(r.out.contains("Oracle GraalVM"), r.out)

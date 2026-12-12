@@ -191,7 +191,7 @@ AREAS = [
     ("module-loading", "dynamic, by hash; ~55 ms per performer DEFERRED and unmeasured"),
     ("comptime-macros", "macros are real and now FREE: 2.2 ms a call to 0.01 ms, 5.8 s fixed to nothing"),
     ("strings", "split 1.88x, interpolation exact; case conversion is vectorisation"),
-    ("startup", "820 ms jar, 78 ms native, 19 ms with -O2; 168 ms located, not landed"),
+    ("startup", "820 ms jar, 78 ms native, 19 ms with --native=full; 168 ms located, not landed"),
 ]
 
 NOT_A_SURFACE = [

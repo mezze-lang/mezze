@@ -352,7 +352,7 @@ data class LibraryConfig(
  *     path   = "src/server.mz"
  *     entry  = "main"
  *     jvm    = ["-XX:+UseZGC", "-Xmx2g"]
- *     native = { level = 2, options = ["-march=native"] }
+ *     native = { build = "full", options = ["-march=native"] }
  *     engine = { "engine.Mode" = "latency" }
  *
  * Commands read the merged, validated values from config.ActiveConfig — this
@@ -370,10 +370,10 @@ data class AppConfig(
     val engine: Map<String, String> = emptyMap(),
 )
 
-/** `native = { level = 1|2, options = [...] }` inside an `[[app]]`. */
+/** `native = { build = "quick"|"full", options = [...] }` inside an `[[app]]`. */
 @Serializable
 data class NativeConfig(
-    val level: Int? = null,
+    val build: String? = null,
     val options: List<String> = emptyList(),
 )
 

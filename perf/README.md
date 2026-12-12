@@ -167,7 +167,7 @@ is why `iter`-with-effects and the async primitives have no numbers.
 | [module-loading](areas/module-loading.md) | dynamic, by hash; ~55 ms per performer DEFERRED and unmeasured |
 | [comptime-macros](areas/comptime-macros.md) | macros are real and now FREE: 2.2 ms a call to 0.01 ms, 5.8 s fixed to nothing |
 | [strings](areas/strings.md) | split 1.88x, interpolation exact; case conversion is vectorisation |
-| [startup](areas/startup.md) | 820 ms jar, 78 ms native, 19 ms with -O2; 168 ms located, not landed |
+| [startup](areas/startup.md) | 820 ms jar, 78 ms native, 19 ms with --native=full; 168 ms located, not landed |
 
 ## Not yet a surface
 

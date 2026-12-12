@@ -50,7 +50,7 @@ class ConfigCliE2ETest {
         val pb = ProcessBuilder(listOf(java, "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
             .directory(root)
             .redirectErrorStream(true)
-        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
+        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_NATIVE_BUILD", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
                 "MEZZE_OUT_DIR", "MEZZE_DEPS_DIR", "MEZZE_CACHE_DIR")) pb.environment().remove(k)
         pb.environment()["MEZZE_HOME"] = home.path
         pb.environment().putAll(env)
@@ -141,10 +141,10 @@ class ConfigCliE2ETest {
 
     @Test
     fun `mez config shows settings with sources and is in the help`() {
-        val root = project(app + "\nnative = { level = 2 }")
+        val root = project(app + "\nnative = { build = \"full\" }")
         val r = mez(root, "config", "--jvm-opt=-Xmx1g")
         assertEquals(0, r.code, r.out)
-        assertTrue(Regex("native\\.level\\s+2\\s+Mezze\\.toml:9").containsMatchIn(r.out), r.out)
+        assertTrue(Regex("native\\.build\\s+full\\s+Mezze\\.toml:9").containsMatchIn(r.out), r.out)
         assertTrue(Regex("jvm\\s+-Xmx1g\\s+flag --jvm-opt").containsMatchIn(r.out), r.out)
         assertTrue(Regex("home\\s+${Regex.escape(home.path)}\\s+env MEZZE_HOME").containsMatchIn(r.out), r.out)
         assertTrue(mez(root, "--help").out.contains("config "), "mez help lists config")

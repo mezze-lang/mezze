@@ -47,7 +47,7 @@ class JarHeapFloorTest {
 
     private fun run(cmd: List<String>, cwd: File, env: Map<String, String>): Run {
         val pb = ProcessBuilder(cmd).directory(cwd)
-        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
+        for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_NATIVE_OPTS", "MEZZE_NATIVE_BUILD", "MEZZE_ENGINE_OPTS", "MEZZE_STORE_DIR",
                 "MEZZE_OUT_DIR", "MEZZE_DEPS_DIR", "MEZZE_CACHE_DIR")) pb.environment().remove(k)
         pb.environment()["MEZZE_HOME"] = home.path
         pb.environment().putAll(env)

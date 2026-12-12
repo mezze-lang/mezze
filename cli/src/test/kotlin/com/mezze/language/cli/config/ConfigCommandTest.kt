@@ -31,7 +31,7 @@ class ConfigCommandTest {
             path = "src/a.mz"
             entry = "main"
             jvm = ["-XX:+UseZGC"]
-            native = { level = 2 }
+            native = { build = "full" }
             engine = { "engine.Mode" = "latency" }
 
             [[app]]
@@ -63,9 +63,9 @@ class ConfigCommandTest {
         assertEquals("entry main Mezze.toml:11", row(text, "[[app]] server", "entry"))
         assertEquals("jvm -XX:+UseZGC Mezze.toml:12", row(text, "[[app]] server", "jvm"))
         assertTrue(text.contains("-Xmx2g") && text.contains("env MEZZE_JAVA_OPTS"), text)
-        assertEquals("native.level 2 Mezze.toml:13", row(text, "[[app]] server", "native.level"))
+        assertEquals("native.build full Mezze.toml:13", row(text, "[[app]] server", "native.build"))
         assertEquals("engine engine.Mode=throughput flag --engine-opt", row(text, "[[app]] server", "engine"))
-        assertEquals("native.level 1 default", row(text, "[[app]] worker", "native.level"))
+        assertEquals("native.build quick default", row(text, "[[app]] worker", "native.build"))
         assertEquals("native.options (none) default", row(text, "[[app]] worker", "native.options"))
     }
 
@@ -78,11 +78,13 @@ class ConfigCommandTest {
     }
 
     @Test fun `explain gives what, default and example`() {
-        val text = run(config(), "explain", "native.level")
-        assertTrue(text.startsWith("native.level"), text)
-        assertTrue(text.contains("default  1"), text)
-        assertTrue(text.contains("example  native = { level = 2 }"), text)
-        assertTrue(text.contains("flag     -O1 / -O2"), text)
+        val text = run(config(), "explain", "native.build")
+        assertTrue(text.startsWith("native.build"), text)
+        assertTrue(text.contains("default  quick"), text)
+        assertTrue(text.contains("example  native = { build = \"full\" }"), text)
+        assertTrue(text.contains("--native=full"), text)
+        assertTrue(text.contains("MEZZE_NATIVE_BUILD=full"), text)
+        assertTrue(text.contains("same speed"), "the explanation says both run at the same speed: $text")
     }
 
     @Test fun `explain says required for a key without a default`() {
@@ -95,8 +97,8 @@ class ConfigCommandTest {
     }
 
     @Test fun `explain an unknown key suggests one`() {
-        val e = assertThrows(MezzeCliError::class.java) { run(config(), "explain", "native.levle") }
-        assertTrue(e.hint!!.contains("did you mean `native.level`?"), e.hint)
+        val e = assertThrows(MezzeCliError::class.java) { run(config(), "explain", "native.biuld") }
+        assertTrue(e.hint!!.contains("did you mean `native.build`?"), e.hint)
     }
 
     @Test fun `the problem report names source, key and value and has a fix`() {

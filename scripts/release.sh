@@ -19,7 +19,7 @@ ARCH="$(uname -m)"
 
 echo "▸ Building toolchain $VERSION (this runs a full native build)…"
 # installShell builds the platform's app-less shell into lib/shells/, which
-# level-1 native builds (`mez build --native`) copy; it ships in the tarball.
+# quick native builds (`mez build --native`) copy; it ships in the tarball.
 ( cd "$REPO" && ./gradlew -Pversion="$VERSION" :cli:installNative :cli:installShell )
 
 SRC="$HOME/.mezze/toolchains/$VERSION"

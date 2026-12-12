@@ -88,7 +88,7 @@ jobs:
       # install layout. -Pversion flows into the toolchain version + BuildInfo.
       # installNative is finalized by installShell, which builds this platform's
       # app-less shell (`mez toolchain shell --rebuild`) into the same staging
-      # home: toolchains/<v>/lib/shells/mez-shell-<os>-<arch>. Level-1 native
+      # home: toolchains/<v>/lib/shells/mez-shell-<os>-<arch>. Quick native
       # builds (`mez build --native`) copy it, so users need no GraalVM for them.
       - name: Build the toolchain + its shell (installNative into a staging home)
         run: |
@@ -116,7 +116,7 @@ jobs:
           mkdir -p "$FRESH"
           tar -xzf "$tarball" -C "$FRESH"
           MEZZE_HOME="$FRESH" "$FRESH/bin/mez" --version
-          # A level-1 native build from the tarball: the shipped shell plus an
+          # A quick native build from the tarball: the shipped shell plus an
           # appended app (re-signed ad hoc on macOS); native-image is not run.
           APP="${{ runner.temp }}/smoke-app"
           mkdir -p "$APP/src"
@@ -125,7 +125,7 @@ jobs:
           (cd "$APP" && MEZZE_HOME="$FRESH" "$FRESH/bin/mez" build --native)
           out=$("$APP/.build/smoke-native")
           echo "$out"
-          [ "$out" = "smoke-ok" ] || { echo "the level-1 binary printed: $out"; exit 1; }
+          [ "$out" = "smoke-ok" ] || { echo "the quick native binary printed: $out"; exit 1; }
 
       - name: Upload the platform tarball
         uses: actions/upload-artifact@v7

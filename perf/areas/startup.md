@@ -10,9 +10,9 @@ startup can be checked.
 |---|---|
 | jar, launcher defaults | 820 ms |
 | native binary | 78 ms, +-4% stable, 4.1x the jar in total time |
-| native with `-O2` | **19 ms**, peak ahead of the jar |
+| native, `--native=full` | **19 ms**, peak ahead of the jar |
 
-"Why can't we have both" — `--native -O2` already is both.
+"Why can't we have both" — `--native=full` already is both.
 
 ## Open
 

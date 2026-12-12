@@ -19,7 +19,7 @@ sealed interface Source {
     /** An environment variable. */
     data class Env(val name: String) : Source { override val label = "env $name" }
 
-    /** A command-line flag, spelled as the user wrote its name (`--out-dir`, `-O2`). */
+    /** A command-line flag, spelled as the user wrote its name (`--out-dir`, `--native`). */
     data class Flag(val flag: String) : Source { override val label = "flag $flag" }
 }
 
@@ -32,7 +32,7 @@ data class Sourced<out T>(val value: T, val source: Source)
  * what is wrong ([message]) and, where there is one, how to fix it ([fix]).
  */
 data class ConfigProblem(
-    /** The key as a user would write it: `entry`, `native.level`, `paths.out`, `MEZZE_OUT_DIR`, `--app`. */
+    /** The key as a user would write it: `entry`, `native.build`, `paths.out`, `MEZZE_OUT_DIR`, `--app`. */
     val key: String,
     val source: Source,
     /** The offending value, rendered as written (a string is shown quoted). Null for "missing". */
@@ -79,7 +79,7 @@ data class EffectiveApp(
     val path: Sourced<String>,
     val entry: Sourced<String>,
     val jvm: List<Sourced<String>>,
-    val nativeLevel: Sourced<Int>,
+    val nativeBuild: Sourced<NativeBuild>,
     val nativeOptions: List<Sourced<String>>,
     /** Every engine option from every layer, lowest layer first. */
     val engineEntries: List<Pair<String, Sourced<String>>>,
@@ -132,4 +132,24 @@ data class EffectiveConfig(
         get() = requestedApp?.let { r -> apps.find { it.name.value == r.value } } ?: apps.firstOrNull()
 
     fun app(name: String): EffectiveApp? = apps.find { it.name.value == name }
+}
+
+/**
+ * What `mez build --native` builds. Both run at the same speed: they are the same
+ * runtime, Truffle JIT included, running the same app.
+ *
+ *  - [QUICK] (the default): the app appended to the standard prebuilt runtime
+ *    that ships with the toolchain. Rebuilds in seconds, never runs native-image.
+ *  - [FULL]: native-image builds a runtime just for this app (~77 s). It takes
+ *    `native.options`, and the result is an ordinary native executable that can
+ *    be stripped and code-signed like any other.
+ */
+enum class NativeBuild(val word: String) {
+    QUICK("quick"),
+    FULL("full");
+
+    companion object {
+        val WORDS: List<String> = entries.map { it.word }
+        fun of(word: String): NativeBuild? = entries.firstOrNull { it.word == word }
+    }
 }

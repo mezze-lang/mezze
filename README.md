@@ -133,10 +133,26 @@ packages = [ pkgs.graalvm-ce ];
 env.MEZZE_GRAALVM_HOME = "${pkgs.graalvm-ce}";   # immutable store path, GC-safe
 ```
 
-`mez build --native` is the one command that *requires* a matching-line GraalVM
-(with `native-image`); everything else runs degraded-but-working without one. Add
-`--require-jit` / `--require-native` to make a missing capability a hard failure
-in CI. Run any command with `--verbose` for full diagnostics and stack traces.
+`mez build --native=full` is the one command that *requires* a matching-line
+GraalVM (with `native-image`); everything else runs degraded-but-working without
+one. Add `--require-jit` / `--require-native` to make a missing capability a hard
+failure in CI. Run any command with `--verbose` for full diagnostics and stack traces.
+
+### Native builds: quick and full
+
+`mez build --native` makes a standalone executable, one of two ways. Both run your
+program at the same speed — the same runtime, Truffle JIT included.
+
+- **quick** (the default, `--native` or `--native=quick`): your app on the
+  standard prebuilt runtime that ships with the toolchain. Rebuilds in seconds
+  and never runs native-image.
+- **full** (`--native=full`): native-image builds a runtime just for this app
+  (about 77 s). It takes native-image options, and the result is an ordinary
+  native executable that can be stripped and code-signed like any other.
+
+Pick one per app in Mezze.toml, `native = { build = "full", options = [...] }`,
+or with `MEZZE_NATIVE_BUILD=full`; the flag beats the variable beats the file.
+`options` need `build = "full"`. `mez config explain native.build` says the same.
 
 ---
 
@@ -146,7 +162,7 @@ in CI. Run any command with `--verbose` for full diagnostics and stack traces.
 |---|---|
 | `mez init <name>` | scaffold a new project |
 | `mez dev` | run the app — interpreted, fast startup, no JIT warm-up |
-| `mez build` | build a JVM jar (JIT); add `--native` for an AOT GraalVM binary |
+| `mez build` | build a JVM jar (JIT); add `--native` for a standalone executable (quick or full) |
 | `mez exec <file.mz>` | run a single file |
 | `mez check` | type-check without running |
 | `mez fmt` | format source |

@@ -48,7 +48,7 @@ object NativeBuildPath {
 
 
     /**
-     * Level 1: a copy of the toolchain's prebuilt, app-less SHELL binary with
+     * The quick build: a copy of the toolchain's prebuilt, app-less SHELL binary with
      * this app's IR appended as a footer — `[fn CBOR][meta CBOR][fn len u64 LE]
      * [meta len u64 LE]"MEZZBIN "`, read by `MezzeAppMain` at start-up.
      *
@@ -61,7 +61,7 @@ object NativeBuildPath {
      * for this language set yet (a dev build, or a polyglot project): it is
      * built once, into the toolchain's home, and every project reuses it.
      */
-    fun buildLevel1(
+    fun buildQuick(
         outputDir: File,
         outputName: String,
         /** The app's closure and metadata, as [packEmbeddedAppCbor] packed them for the jar. */
@@ -80,12 +80,12 @@ object NativeBuildPath {
         val outBinary = File(outputDir, outputName)
         outputDir.mkdirs()
         val key = UpToDate.key {
-            text("level1")
+            text("quick")
             text(shell.absolutePath); long(shell.length()); long(shell.lastModified())
             bytes(fnBytes); bytes(metaBytes)
         }
         if (UpToDate.isCurrent(outBinary, key)) {
-            if (timing) System.err.println("[${relativeTime()}ms] -O1: $outBinary is up to date")
+            if (timing) System.err.println("[${relativeTime()}ms] native quick: $outBinary is up to date")
         } else {
             UpToDate.forget(outBinary)
             java.nio.file.Files.copy(shell.toPath(), outBinary.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
@@ -94,7 +94,7 @@ object NativeBuildPath {
             AfterAppend.apply(outBinary)
             UpToDate.record(outBinary, key)
             if (timing) System.err.println(
-                "[${relativeTime()}ms] -O1: ${shell.name} + ${fnBytes.size + metaBytes.size + 24} bytes → $outBinary"
+                "[${relativeTime()}ms] native quick: ${shell.name} + ${fnBytes.size + metaBytes.size + 24} bytes → $outBinary"
             )
         }
         // Ship the venv + JVM classpath jars next to the binary so it can
@@ -105,7 +105,7 @@ object NativeBuildPath {
 
     /**
      * Before the shell moved into the toolchain, each project kept its own copy
-     * under `<store>/shell/` (a full image per project, ~110 MB) and level 2 kept
+     * under `<store>/shell/` (a full image per project, ~110 MB) and a full build kept
      * a second copy of every binary under `<store>/native-cache/`. Neither is
      * read any more; a native build removes them.
      */
@@ -260,7 +260,6 @@ object NativeBuildPath {
                     embeddedJar = null,
                     outBinary = tmp,
                     workDir = workDir,
-                    optimized = true,
                     polyglot = polyglot,
                     extraClasspath = extraClasspath,
                     nativeOptions = emptyList(),
@@ -323,7 +322,7 @@ object NativeBuildPath {
     }
 
     /**
-     * What a level-1 binary needs once the app is appended, before it may run.
+     * What a quick-build binary needs once the app is appended, before it may run.
      *
      * macOS kills an executable whose code signature does not match its bytes,
      * and the append changes them — so on darwin the binary is re-signed ad hoc
@@ -355,7 +354,7 @@ object NativeBuildPath {
                     UpToDate.forget(binary)
                     throw com.mezze.language.cli.MezzeCliError(
                         "`${cmd.joinToString(" ")}` failed (exit $code)" + if (out.isNotEmpty()) ":\n$out" else "",
-                        hint = "macOS will not run the binary unsigned; `mez build --native -O2` builds one without an appended app",
+                        hint = "macOS will not run the binary unsigned; `mez build --native=full` builds one without an appended app",
                     )
                 }
             }
@@ -377,7 +376,7 @@ object NativeBuildPath {
     }
 
     /**
-     * Level 2: full native-image AOT. The app's IR is decoded at image-build
+     * The full build: native-image builds a runtime for this app. Its IR is decoded at image-build
      * time into the image heap, so nothing is read at run time; `native.options`
      * go on the native-image command line after every flag mez sets.
      *
@@ -392,7 +391,6 @@ object NativeBuildPath {
         /** The app's closure and metadata, as [packEmbeddedAppCbor] packed them for the jar. */
         fnBytes: ByteArray,
         metaBytes: ByteArray,
-        optimized: Boolean,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
         /** Polyglot/[jars]/[maven] language jars (from <deps>/maven +
@@ -403,7 +401,7 @@ object NativeBuildPath {
         /**
          * The app's raw `native.options` (Mezze.toml, MEZZE_NATIVE_OPTS,
          * `--native-opt`, in that order), appended after every flag mez sets so
-         * they win. Only a level-2 build passes them; the shell build never does.
+         * they win. Only a full build passes them; the shell build never does.
          */
         nativeOptions: List<String> = emptyList(),
         timing: Boolean,
@@ -416,7 +414,7 @@ object NativeBuildPath {
         val outBinary = File(outputDir, outputName)
         val runtimeJar = findRuntimeJar()
         val key = UpToDate.key {
-            text("level2"); text(if (optimized) "O2" else "Ob")
+            text("full")
             bytes(fnBytes); bytes(metaBytes)
             for (o in nativeOptions) text(o)
             text("--")
@@ -450,7 +448,6 @@ object NativeBuildPath {
                 embeddedJar = embeddedJar,
                 outBinary = outBinary,
                 workDir = stagingDir,
-                optimized = optimized,
                 polyglot = polyglot,
                 extraClasspath = extraClasspath,
                 nativeOptions = nativeOptions,
@@ -502,7 +499,6 @@ object NativeBuildPath {
         embeddedJar: File?,
         outBinary: File,
         workDir: File,
-        optimized: Boolean,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
         extraClasspath: List<File>,
         nativeOptions: List<String>,
@@ -522,7 +518,6 @@ object NativeBuildPath {
             sanitisedUserJar = sanitisedUserJar,
             embeddedJar = embeddedJar,
             outBinary = outBinary,
-            optimized = optimized,
             logbackConfig = logbackConfig,
             polyglot = polyglot,
             extraClasspath = extraClasspath,
@@ -1071,7 +1066,7 @@ object NativeBuildPath {
 
     /**
      * Step 5: assemble the full native-image command. [embeddedJar] is null for
-     * the app-less shell; [nativeOptions] (level 2 only) come LAST, after every
+     * the app-less shell; [nativeOptions] (a full build only) come LAST, after every
      * flag mez sets, so the user's value wins.
      */
     internal fun buildNativeImageCommand(
@@ -1080,7 +1075,6 @@ object NativeBuildPath {
         sanitisedUserJar: File,
         embeddedJar: File?,
         outBinary: File,
-        optimized: Boolean,
         logbackConfig: File,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
         extraClasspath: List<File> = emptyList(),
@@ -1163,18 +1157,9 @@ object NativeBuildPath {
         // resolved against the builder JVM's cwd, which is outputDir.
         cmd.add("-J-Dlogback.configurationFile=${logbackConfig.absolutePath}")
 
-        // -O2: full optimization (~2min). Default in mez — we want the
-        // fastest binary out of the box for `mez build --native`. Pass
-        // `--quick` to flip to -Ob (~30-50s build, ~20% slower binary)
-        // for fast iteration during dev.
-        cmd.add(if (optimized) "-O2" else "-Ob")
-        // Debug info on for quick builds (Linux only — macOS native-image
-        // doesn't implement the debug-info backend yet; passing -g there
-        // just emits a "not supported" warning and a phantom `sources/`
-        // directory). Stripped on optimized builds regardless of OS.
-        if (!optimized && !System.getProperty("os.name").lowercase().contains("mac")) {
-            cmd.add("-g")
-        }
+        // native-image's own -O2: the fastest binary. `native.options` come
+        // after it, so `-Ob` there trades binary speed for a faster build.
+        cmd.add("-O2")
 
         cmd.add("-cp")
         cmd.add(cp)
@@ -1361,7 +1346,7 @@ object NativeBuildPath {
         "META-INF/mezze/stdlib-runtime.cbor",
     )
 
-    /** An app jar's own copy of its IR; the image takes it from embedded-app.jar (level 2) or the footer (level 1). */
+    /** An app jar's own copy of its IR; the image takes it from embedded-app.jar (a full build) or the footer (a quick one). */
     private val EMBEDDED_APP_ENTRIES = setOf(
         "META-INF/mezze/embedded-app.cbor",
         "META-INF/mezze/embedded-app.meta",

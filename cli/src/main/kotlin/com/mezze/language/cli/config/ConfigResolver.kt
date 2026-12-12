@@ -15,6 +15,7 @@ object ConfigResolver {
     // Environment variable names.
     const val ENV_JAVA_OPTS = "MEZZE_JAVA_OPTS"
     const val ENV_NATIVE_OPTS = "MEZZE_NATIVE_OPTS"
+    const val ENV_NATIVE_BUILD = "MEZZE_NATIVE_BUILD"
     const val ENV_ENGINE_OPTS = "MEZZE_ENGINE_OPTS"
     const val ENV_STORE_DIR = "MEZZE_STORE_DIR"
     const val ENV_OUT_DIR = "MEZZE_OUT_DIR"
@@ -65,7 +66,7 @@ object ConfigResolver {
                 "`$old` was renamed", "set `$new` instead (and unset `$old`)")
         }
         val env = LinkedHashMap<String, Sourced<String>>()
-        for (name in listOf(ENV_JAVA_OPTS, ENV_NATIVE_OPTS, ENV_ENGINE_OPTS, ENV_STORE_DIR, ENV_OUT_DIR, ENV_DEPS_DIR, ENV_HOME)) {
+        for (name in listOf(ENV_JAVA_OPTS, ENV_NATIVE_OPTS, ENV_NATIVE_BUILD, ENV_ENGINE_OPTS, ENV_STORE_DIR, ENV_OUT_DIR, ENV_DEPS_DIR, ENV_HOME)) {
             val v = inputs.env[name] ?: continue
             if (v.isBlank()) {
                 problems += ConfigProblem(name, Source.Env(name), quote(v),
@@ -116,13 +117,15 @@ object ConfigResolver {
         flags.jvmOpts.forEach { checkOption("jvm", it, problems, scope = null) }
         flags.nativeOpts.forEach { checkOption("native.options", it, problems, scope = null) }
         val flagEngine = flags.engineOpts.mapNotNull { parsePair(it, "engine", problems, scope = null) }
+        val sharedBuild = flags.nativeBuild?.let { nativeBuild(it, "--native", problems, scope = null) }
+            ?: env[ENV_NATIVE_BUILD]?.let { nativeBuild(it, ENV_NATIVE_BUILD, problems, scope = null) }
 
         // ── apps ──
         val apps = mutableListOf<EffectiveApp>()
         val seen = HashMap<String, Int>()
         for (block in scan?.apps.orEmpty()) {
             apps += resolveApp(block, root, inputs, seen, problems,
-                envJvm, envNative, envEngine, flagEngine) ?: continue
+                envJvm, envNative, envEngine, flagEngine, sharedBuild) ?: continue
         }
 
         // ── --app ──
@@ -165,6 +168,8 @@ object ConfigResolver {
         envNative: List<String>,
         envEngine: List<Pair<String, String>>,
         flagEngine: List<Pair<String, Sourced<String>>>,
+        /** `--native=<build>`, else MEZZE_NATIVE_BUILD, already checked. */
+        sharedBuild: Sourced<NativeBuild>?,
     ): EffectiveApp? {
         val k = block.keys
         val rawName = k["name"]
@@ -229,20 +234,19 @@ object ConfigResolver {
         }
 
         // native
-        var tomlLevel: Sourced<Int>? = null
+        var tomlBuild: Sourced<NativeBuild>? = null
         val tomlNative = mutableListOf<Sourced<String>>()
         k["native"]?.let { raw ->
             if (raw !is ManifestScan.Raw.Table) {
                 problems += ConfigProblem("native", Source.Toml(raw.line), describe(raw),
-                    "must be a table", "native = { level = 2 }", nameScope)
+                    "must be a table", "native = { build = \"full\" }", nameScope)
                 return@let
             }
-            raw.entries["level"]?.let { lv ->
-                val n = (lv as? ManifestScan.Raw.Num)?.value
-                if (n == 1L || n == 2L) tomlLevel = Sourced(n.toInt(), Source.Toml(lv.line))
-                else problems += ConfigProblem("native.level", Source.Toml(lv.line), describe(lv),
-                    "must be 1 (shell + appended app, builds in seconds) or 2 (full native-image AOT)",
-                    "native = { level = 2 }", nameScope)
+            // Unknown keys (the removed `level` among them) are ManifestScan's to report.
+            raw.entries["build"]?.let { b ->
+                if (b is ManifestScan.Raw.Str) tomlBuild = nativeBuild(Sourced(b.value, Source.Toml(b.line)), "native.build", problems, nameScope)
+                else problems += ConfigProblem("native.build", Source.Toml(b.line), describe(b),
+                    "must be \"quick\" or \"full\"", "native = { build = \"full\" }", nameScope)
             }
             raw.entries["options"]?.let { op ->
                 if (op is ManifestScan.Raw.StrList) {
@@ -254,7 +258,7 @@ object ConfigResolver {
                 } else {
                     problems += ConfigProblem("native.options", Source.Toml(op.line), describe(op),
                         "must be an array of strings, one native-image option each",
-                        "native = { level = 2, options = [\"-march=native\"] }", nameScope)
+                        "native = { build = \"full\", options = [\"-march=native\"] }", nameScope)
                 }
             }
         }
@@ -279,13 +283,13 @@ object ConfigResolver {
             }
         }
 
-        val level = inputs.flags.nativeLevel ?: tomlLevel ?: Sourced(1, Source.Default)
+        val build = sharedBuild ?: tomlBuild ?: Sourced(NativeBuild.QUICK, Source.Default)
         val nativeOptions = tomlNative + envNative.map { Sourced(it, Source.Env(ENV_NATIVE_OPTS)) } + inputs.flags.nativeOpts
-        if (level.value == 1 && nativeOptions.isNotEmpty()) {
+        if (build.value == NativeBuild.QUICK && nativeOptions.isNotEmpty()) {
             val first = nativeOptions.first()
             problems += ConfigProblem("native.options", first.source, nativeOptions.joinToString(" ") { it.value },
-                "native.options need level = 2 (or pass -O2)",
-                "set native = { level = 2, … } in this [[app]], or pass -O2",
+                "native options need build = \"full\": a quick build does not run native-image",
+                "set native = { build = \"full\", … } in this [[app]], or pass --native=full",
                 // An env/flag option is the same problem for every app: say it once.
                 scope = if (first.source is Source.Toml) nameScope else null)
         }
@@ -296,13 +300,28 @@ object ConfigResolver {
         return EffectiveApp(
             name = name, path = path, entry = entry,
             jvm = tomlJvm + envJvm.map { Sourced(it, Source.Env(ENV_JAVA_OPTS)) } + inputs.flags.jvmOpts,
-            nativeLevel = level,
+            nativeBuild = build,
             nativeOptions = nativeOptions,
             engineEntries = engine,
         )
     }
 
     // ─── individual checks ────────────────────────────────────────────────
+
+    /** `quick` / `full`, or a problem naming the nearest one. */
+    private fun nativeBuild(s: Sourced<String>, key: String, problems: MutableList<ConfigProblem>, scope: String?): Sourced<NativeBuild>? {
+        NativeBuild.of(s.value.trim())?.let { return Sourced(it, s.source) }
+        val near = Suggest.closest(s.value.trim(), NativeBuild.WORDS)
+        val example = when (s.source) {
+            is Source.Toml -> "native = { build = \"${near ?: "full"}\" }"
+            is Source.Env -> "$ENV_NATIVE_BUILD=${near ?: "full"}"
+            else -> "--native=${near ?: "full"}"
+        }
+        problems += ConfigProblem(key, s.source, quote(s.value),
+            "must be \"quick\" (the app on the prebuilt runtime, seconds) or \"full\" (native-image builds a runtime for this app)",
+            if (near != null) "did you mean `$example`?" else example, scope)
+        return null
+    }
 
     /** Empty / whitespace-only / surrounding whitespace. True when the string is clean. */
     private fun checkString(key: String, s: Sourced<String>, problems: MutableList<ConfigProblem>, fixKey: String?, scope: String? = null): Boolean {

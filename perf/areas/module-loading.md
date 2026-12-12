@@ -38,6 +38,6 @@ Unmeasured entirely:
   lowering the stdlib from source, which differ enough that a typechecker test
   CANNOT see a fusion defect a `mez build` shows.
 
-Startup as a whole is measured — 820 ms jar, 78 ms native, 19 ms with `-O2` —
+Startup as a whole is measured — 820 ms jar, 78 ms native, 19 ms with `--native=full` —
 see [startup](startup.md). Module loading is a component of that figure which
 has never been separated out.

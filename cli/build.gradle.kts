@@ -952,17 +952,17 @@ tasks.register("installNative") {
 
 /**
  * Build the toolchain's app-less SHELL — the binary `mez build --native`
- * (level 1) copies and appends an app to — into
+ * (the quick build) copies and appends an app to — into
  * `~/.mezze/toolchains/<version>/lib/shells/`, by running the toolchain just
  * installed: `mez toolchain shell`. One native-image run (~1-2 min); a project
  * build then takes seconds and needs no GraalVM of its own.
  *
  * Runs after every installNative; skip it with `-x installShell` (the first
- * level-1 build then builds the shell itself, once, into the same place).
+ * quick native build then builds the shell itself, once, into the same place).
  */
 tasks.register<Exec>("installShell") {
     group = "install"
-    description = "Build the toolchain's app-less native shell (level-1 native builds copy it)"
+    description = "Build the toolchain's app-less native shell (quick native builds copy it)"
     val exe = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "mez.exe" else "mez"
     executable = File(toolchainDir.get(), "bin/$exe").absolutePath
     args("toolchain", "shell", "--rebuild")
