@@ -1103,12 +1103,22 @@ class BuildCommand {
         return digest.digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
+    /**
+     * How the summary names [file]: relative to the project root — what the user types to run — and absolute when
+     * the out dir is outside the project (`--out-dir /tmp/x`), where a `./../..` path would only be noise.
+     */
+    internal fun summaryPath(root: File, file: File): String {
+        val path = file.toPath().toAbsolutePath().normalize()
+        val base = root.absoluteFile.toPath().normalize()
+        return if (path.startsWith(base)) "./" + base.relativize(path) else path.toString()
+    }
+
     /** The closing summary: each artifact by the command that runs it, and its size (a launcher by its jar's). */
     private fun printSummary(root: File, appName: String, artifacts: List<BuildStamp.Artifact>, buildMillis: Long, warningCount: Int) {
         val rows = artifacts.map { a ->
             // The launcher `<name>` runs `<name>.jar` beside it.
             val sized = if (a.label == "jar") File(a.file.parentFile, a.file.name + ".jar") else a.file
-            Triple(a.label, "./" + root.toPath().relativize(a.file.toPath()).toString(), sized.length())
+            Triple(a.label, summaryPath(root, a.file), sized.length())
         }
         println()
         println(CliMessages().buildSummary(
