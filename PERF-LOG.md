@@ -8496,6 +8496,51 @@ it is paying deoptimisation, not just bookkeeping.~~
 >   NO boundary .......... 100 146     89 697    4.6x WORSE
 > ```
 >
+> **2026-12-12 — THE UNTRIED COMBINATION, and the arithmetic that points at it.**
+> Reading `pushSimple`/`popSimple`: each does a `STATE.get()`, a bounds check
+> that may `grow()`, three or five array stores, three counter updates, and
+> `invalidateAssumptions` — all behind the boundary. With the invalidation
+> skipped the row is 12 007, and the only expensive thing left in that list is
+> THE CROSSING ITSELF: `project_native_boundary_is_the_per_op_floor` prices a
+> boundaried native call at 4 196 ps, and a push and a pop are TWO crossings an
+> iteration, so ~8 400 of the 12 007. That is an inference from a figure measured
+> elsewhere, not a measurement of this site, and it is the only candidate in the
+> list whose scale fits — five array stores and six counter updates are tens of
+> picoseconds.
+>
+> So the lever is not removing the boundary, which is 4.6x worse, nor removing
+> the `ThreadLocal`, which reached 21 639 on its own. **It is removing BOTH, and
+> that cell of the table is empty:**
+>
+> ```
+>                        invalidating   skipped   ThreadLocal gone
+>   boundaried ........... 21 911      12 183        21 639
+>   NO boundary .......... 100 146      89 697        NEVER RUN
+> ```
+>
+> The recorded reason the boundary cannot go is "partially evaluating a body that
+> calls `ThreadLocal.get` and can grow an array costs far more than the crossing
+> it avoids" — which names the two things to remove FIRST. Hoist the `grow()` out
+> of the PE'd body and pass the `EffectState` in rather than fetching it, THEN
+> drop the annotation. Three parts, so it is a piece of work rather than a probe,
+> but it is the first lever here that is not already measured dead.
+>
+> AND THE OBVIOUS ISOLATING PROBE IS UNREPRESENTABLE, which is why this row has
+> only ever been measured with a `perform` folded into it. Kernel 5 bundles the
+> push, the pop, the scope and an operation dispatched through a chain that was
+> just rebuilt. A kernel that installs a handler and performs NOTHING inside it
+> would separate the bookkeeping from the dispatch — and Mezze refuses it:
+>
+> ```
+> error[V0510]: Handler 'Ones' handles 'Unit1', but the `perform` body performs
+> no effect — so the handler can never fire.
+> ```
+>
+> So the install cannot be priced apart from a perform in guest code at all, and
+> the separation has to be done in a JAVA probe calling `pushSimple`/`popSimple`
+> directly. Written down because the attempt looks obvious and costs a build to
+> discover.
+>
 > Partially evaluating a body that calls `ThreadLocal.get` and can grow an array
 > costs far more than the crossing it avoids. That is the string-concat boundary
 > rule arriving from the other direction — there the PE-safe formulations

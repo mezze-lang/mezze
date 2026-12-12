@@ -42,10 +42,19 @@
 #    @TruffleBoundary + a per-call MezzeRecord + a string-keyed HANDLERS lookup.
 #    project_native_boundary_is_the_per_op_floor prices the boundary alone at
 #    4196 ps against 658 for an ordinary call.
-CallNativeRecord	field read via HANDLERS	7062	2.3e7	1	buffersurface:1	2026-12-10
-CallNativeRecord	bool read via HANDLERS	6374	2.4e7	1	buffersurface:2	2026-12-10
-CallNativeRecord	field write via HANDLERS	6197	5e8	1	buffersurface:6	2026-12-10
-CallNativeRecord	one byte appended	20544	1e8	1	buffersurface:3	2026-12-10
+#
+# THESE FOUR ROWS ARE HISTORY, NOT CURRENT COST, and the regimes now say so.
+# Every one of them is a kernel that NO LONGER REACHES `CallNativeRecord` — the
+# inline operations below replaced the route in 2026-12-10's buffer work. The
+# rows stay because they are the comparand that makes those numbers mean
+# something (6.6 ns of boundary + per-call MezzeRecord + HANDLERS lookup against
+# ~420 ps), but the generated page lists rows under their OPERATION, so without
+# the word SUPERSEDED a reader takes 20 544 for what `CallNativeRecord` costs
+# today. It is what that kernel cost BEFORE.
+CallNativeRecord	field read via HANDLERS — SUPERSEDED, buffer::size is InlineMapSize at 422	7062	2.3e7	1	buffersurface:1	2026-12-10
+CallNativeRecord	bool read via HANDLERS — SUPERSEDED, is_empty is InlineContainerIsEmpty at 326	6374	2.4e7	1	buffersurface:2	2026-12-10
+CallNativeRecord	field write via HANDLERS — SUPERSEDED, clear is InlineBufferClear at 308	6197	5e8	1	buffersurface:6	2026-12-10
+CallNativeRecord	one byte appended — SUPERSEDED, write_byte is InlineBufferWriteByte at 1 682	20544	1e8	1	buffersurface:3	2026-12-10
 #
 # ── AND THE SAME WORK AS AN INLINE OPERATION, which is the comparand above and
 #    the reason those four rows are worth having. Five containers, two values.

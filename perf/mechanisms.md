@@ -42,10 +42,10 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallNativeOLO` | — | | | emitted, no number |
 | `CallNativeOO` | — | | | emitted, no number |
 | `CallNativeOOB` | — | | | emitted, no number |
-| `CallNativeRecord` | field read via HANDLERS | 7 062 |  | buffersurface:1 |
-| `CallNativeRecord` | bool read via HANDLERS | 6 374 |  | buffersurface:2 |
-| `CallNativeRecord` | field write via HANDLERS | 6 197 |  | buffersurface:6 |
-| `CallNativeRecord` | one byte appended | 20 544 |  | buffersurface:3 |
+| `CallNativeRecord` | field read via HANDLERS — SUPERSEDED, buffer::size is InlineMapSize at 422 | 7 062 |  | buffersurface:1 |
+| `CallNativeRecord` | bool read via HANDLERS — SUPERSEDED, is_empty is InlineContainerIsEmpty at 326 | 6 374 |  | buffersurface:2 |
+| `CallNativeRecord` | field write via HANDLERS — SUPERSEDED, clear is InlineBufferClear at 308 | 6 197 |  | buffersurface:6 |
+| `CallNativeRecord` | one byte appended — SUPERSEDED, write_byte is InlineBufferWriteByte at 1 682 | 20 544 |  | buffersurface:3 |
 | `CallNativeScalar` | — | | | emitted, no number |
 | `CallNativeScalarWithNode` | — | | | emitted, no number |
 
