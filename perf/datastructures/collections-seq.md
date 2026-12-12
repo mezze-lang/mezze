@@ -50,7 +50,7 @@
 | `from_set` | **UNMEASURED** | | | | |
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
-| `get` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, list_fold_compare, list_ops_compare, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, qsort_mut, qsort_native, qsort_pure, recfields, recordcost, seq_fold_compare, seqsurface, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
+| `get` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, list_fold_compare, list_ops_compare, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, qsort_mut, qsort_native, qsort_pure, recfields, recordcost, seq_fold_compare, seqsurface, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
 | `group_by` | 2 119 120 | 100 | 21 191 | 100.0x walk | seqsurface:7 |
 | `group_consecutive` | **UNMEASURED** | | | | |
 | `group_consecutive_by` | **UNMEASURED** | | | | |

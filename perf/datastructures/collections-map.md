@@ -4,7 +4,7 @@
 
 # map
 
-`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · point floor `map::size` = 415 ps · walk floor `map::fold` = 3 034 ps/elem
+`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · point floor `map::size` = 415 ps · walk floor `map::sum_values` = 3 034 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@
 | `filter_values` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 606 800 000 | 200000 | 3 034 | 1.0x walk | collfold:7 |
+| `fold` | — | | | | called in collfold, fuseall, no number |
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_keys` | **UNMEASURED** | | | | |
 | `from_list` | — | | | | called in fuseall, no number |
@@ -52,7 +52,7 @@
 | `select_keys` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | 415 |  |  | 1.0x | mapsurface:5 |
-| `sum_values` | **UNMEASURED** | | | | |
+| `sum_values` | 606 800 000 | 200000 | 3 034 | 1.0x walk | collfold:7 |
 | `symmetric_diff_maps` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |
 | `to_seq` | 15 565 022 | 1000 | 15 565 | 5.1x walk | mapsurface:20 |

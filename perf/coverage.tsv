@@ -264,10 +264,29 @@ deque	first	2147	1e7	1	dsmore:9	2026-11-21
 # else here shares.
 seq	fold	602000000	1e6	1000000	fuseall:1	2026-11-21
 list	fold_left	1691000000	1e6	1000000	fuseall:2	2026-11-21
-nonemptylist	fold_left	1220000000	1e6	1000000	fuseall:3	2026-11-21
+nonemptylist	sum	1220000000	1e6	1000000	fuseall:3	2026-11-21
 bytes	fold	397000000	1e6	1000000	fuseall:4	2026-11-21
-deque	fold	1447000000	1e6	1000000	fuseall:6	2026-11-21
-set	fold	2004000000	1e6	1000000	fuseall:7	2026-11-21
+# AND THE SAME CORRECTION APPLIES HERE, where the ledger had already recorded
+# the evidence twice without reading it. fuseall:6 and fuseall:10 are a deque
+# "fold" at 1 447 and a deque "sum" at 1 425 — 1.5% apart. fuseall:7 and
+# fuseall:11 are a set "fold" at 2 004 and a set "sum" at 1 986 — 0.9% apart.
+# Two ops do not agree to 1% by coincidence: they are the SAME NATIVE measured
+# twice, because the summing fold is rewritten to the sum.
+#
+# This one was KNOWN, unlike collfold's: PERF-LOG's own set/deque row says
+# "`FoldToSumRewriter` replaced the summing fold with the collection's own
+# `sum` — deque 9 638 -> 1 670, set 17 376 -> 7 447". So these are post-rewrite
+# numbers and the author knew it; what was never corrected is the op COLUMN,
+# which still names the spelling in the source rather than the native that ran.
+# The cost of leaving it: the coverage denominator counts `fold` as covered for
+# both collections when nothing measures it, and the page shows one operation's
+# cost under two names.
+#
+# `nonemptylist fold_left` above is rewritten the same way — `nel` is in
+# FOLD_TO_SUM — so it is `nel::sum`. `bytes fold` and `seq fold` are NOT in any
+# rewrite table and stay folds.
+deque	sum	1447000000	1e6	1000000	fuseall:6	2026-11-21
+set	sum	2004000000	1e6	1000000	fuseall:7	2026-11-21
 deque	sum	1425000000	1e6	1000000	fuseall:10	2026-11-21
 set	sum	1986000000	1e6	1000000	fuseall:11	2026-11-21
 # collfold, 2026-11-21, n=2e5, reps=500 INSIDE the timed window, 3 warmups + 3
@@ -298,13 +317,45 @@ set	sum	1986000000	1e6	1000000	fuseall:11	2026-11-21
 # pass, which does not fit. A per-element fold cost is therefore a function of the
 # WORKING SET, and no single number per op means anything without its n. That is
 # what the n column is for, and why these rows do not replace fuseall's.
+# CORRECTION, 2026-12-12: FIVE OF THESE SEVEN ROWS NAMED THE WRONG OPERATION.
+# collfold spells every kernel `{ acc, x } -> acc + x` with `init = 0`, which is
+# exactly the shape `FoldToSumRewriter` accepts — so the kernel does not call the
+# fold it is written as. Dumped the lowered IR with `MEZZE_DUMP_FN=*` on a probe
+# holding all seven spellings; what survives lowering is:
+#
+#   k2 seq         -> __native_seq_fold              a REAL fold
+#   k3 list        -> __native_list_fold_left        a REAL fold
+#   k4 deque       -> __native_deque_sum             NOT a fold
+#   k5 set         -> __native_set_sum               NOT a fold
+#   k6 sorted_set  -> __native_sorted_set_sum        NOT a fold
+#   k7 map         -> __native_map_sum_values        NOT a fold
+#   k8 sorted_map  -> __native_sorted_map_sum_values NOT a fold
+#
+# seq and list are in neither `FOLD_TO_SUM` nor the two map rules, which is the
+# whole reason they are the two that stayed folds. The op column is corrected
+# below; the NUMBERS are untouched, because they are correct measurements of the
+# operation that actually ran.
+#
+# WHAT THIS COSTS THE RANKING. A fold pays a guest callback per element and a sum
+# pays none, so the five corrected rows cannot be read against seq's 212 and
+# list's 1202 as a "walk ranking" — that is two regimes in one table, which is
+# the thing this case's own header says it was built to avoid. The comparison
+# that DOES hold is sum-against-sum among the five, and the hash-versus-array
+# finding below rests only on those (map/set against sorted_map/sorted_set), so
+# it stands.
+#
+# AND A REAL FOLD IS NOW UNMEASURED for all five. Nothing in the repository
+# prices `map::fold`, `set::fold`, `deque::fold`, `sorted_set::fold` or
+# `sorted_map::fold` as folds, because every summing spelling is rewritten away.
+# Measuring one needs a folder the rewriter REFUSES — a non-zero `init`, or a
+# compound body like `acc + x * x`. Owed.
 seq	fold	42400000	2e5	200000	collfold:2	2026-11-21
 list	fold_left	240400000	2e5	200000	collfold:3	2026-11-21
-deque	fold	119600000	2e5	200000	collfold:4	2026-11-21
-set	fold	440400000	2e5	200000	collfold:5	2026-11-21
-sorted_set	fold	94200000	2e5	200000	collfold:6	2026-11-21
-map	fold	606800000	2e5	200000	collfold:7	2026-11-21
-sorted_map	fold	91400000	2e5	200000	collfold:8	2026-11-21
+deque	sum	119600000	2e5	200000	collfold:4	2026-11-21
+set	sum	440400000	2e5	200000	collfold:5	2026-11-21
+sorted_set	sum	94200000	2e5	200000	collfold:6	2026-11-21
+map	sum_values	606800000	2e5	200000	collfold:7	2026-11-21
+sorted_map	sum_values	91400000	2e5	200000	collfold:8	2026-11-21
 # CORRECTION, 2026-11-21, to the dequeabi note above. It read is_empty 788
 # against peek_front 6744 as "~6 ns for one Option allocation". That pair does
 # NOT isolate the variant. DequeNatives.isEmpty carries NO @TruffleBoundary and

@@ -261,27 +261,40 @@ public final class MapNatives {
      * None of that is necessary: the map stores keys and values in PARALLEL
      * ARRAYS, so a value sum is a counted loop over one of them.
      *
-     * Named `sum_values` and not `sum` because a map has two things to sum and
-     * the ambiguity would be the whole bug. Reads Long/Integer and ignores
-     * anything else, matching the sibling sums; the stdlib signature is
-     * `{ m: Map 'k Int } -> Int`, and `FoldToSumRewriter` additionally requires
-     * the folder's value parameter to be a LONG slot before redirecting here.
+     * AND THAT LAST SENTENCE WAS NOT TRUE OF THE CODE BELOW IT until this
+     * change: `MapStorage.forEach` reaches a walk that is key-free only on the
+     * GENERIC trie, while `LongTrieMapStorage.walk` — the tier a map of more
+     * than 32 Int keys is actually in — boxes a key per entry with
+     * `Long.valueOf` purely to fill the `BiConsumer`'s first argument, which a
+     * value sum then drops. `MapStorage.sumLongValues` is the counted loop this
+     * comment always claimed, per storage tier, accumulator in a `long`.
+     *
+     * WORTH 2.74x, AND ONLY WHEN THE CALL SITE IS MEGAMORPHIC — which every
+     * real program's is, and which `collfold` is not. `SumValuesWalkProbe`
+     * pollutes the walk's consumer site with eight distinct lambda classes
+     * inside ONE process and times across the boundary: forEach 3 587 ps/elem
+     * at 0.0 bytes/elem fresh, 7 744 at 24.0 bytes/elem polluted — exactly one
+     * `java.lang.Long` per entry — while this route holds 0.0 in both regimes
+     * and the flat-array control does not move. `MapStorage.forEach` is the
+     * shared walk for filter, map_values, count, any, all, none, merge,
+     * partition, fold and sum_values, so calling two of them poisons the site
+     * for all ten.
+     *
+     * An `ab.sh` A/B of this read 1.02x and was not wrong: rule 1 runs ONE
+     * KERNEL PER PROCESS, so the `collfold` binary reaches only this op and the
+     * site stays monomorphic, where C2 scalar-replaces the box. A single-kernel
+     * bench is not evidence about a shared walk. PERF-LOG item 5.
+     *
+     * WHAT IS LEFT IS THE TRAVERSAL, not this: `sumLongValues` 2 823-3 099
+     * against a flat `Object[]` index loop's 810-1 153 over the same elements,
+     * zero allocation in both. ~2.9x of trie node chasing, which is
+     * representational and not reachable from here.
      *
      * One `@TruffleBoundary` for the whole loop, not one per element.
      */
     @TruffleBoundary
     public static long sumValues(MezzeMap map) {
-        // `MapStorage.forEach` is the storage's own walk and its contract is
-        // "without creating intermediate arrays" — so no `values()` copy and no
-        // Entry. The accumulator is boxed in a one-element array because a
-        // BiConsumer cannot assign a local; that is ONE allocation per fold,
-        // against the Entry-per-element this replaces.
-        long[] total = { 0L };
-        map.storage().forEach((k, v) -> {
-            if (v instanceof Long l) total[0] += l;
-            else if (v instanceof Integer n) total[0] += n;
-        });
-        return total[0];
+        return map.storage().sumLongValues();
     }
 
     public static Object fold(MezzeMap map, Object init, MezzeFunction folder,

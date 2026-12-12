@@ -263,7 +263,102 @@ ranking a gap: read the case the number came from, and the pass that produced
 it.** A bench kernel's comment is where the person who wrote the number put what
 they knew.
 
-### 5. Folding a hash map costs 6.6x folding a sorted one — kind B
+### 5. ~~Folding a hash map costs 6.6x folding a sorted one~~ — SOLVED, 2026-12-12
+
+Two things in the original entry were wrong: the operation it named, and — twice
+over — the cause I attributed it to. The final answer is that the gap is TWO
+costs, one fixed and one representational, and that measuring either required
+getting the JIT's conditions right.
+
+**IT IS NOT A FOLD.** `collfold` spells every kernel `{ acc, x } -> acc + x`
+with `init = 0`, exactly the shape `FoldToSumRewriter` accepts, so the kernel
+never calls the fold it is written as. Dumped with `MEZZE_DUMP_FN=*`:
+k4/k5/k6/k7/k8 lower to `deque_sum`, `set_sum`, `sorted_set_sum`,
+`map_sum_values` and `sorted_map_sum_values`; only k2 (seq) and k3 (list) stay
+folds, because seq and list are in neither rewrite table. Five rows of
+`coverage.tsv` named an op that does not run — corrected there, numbers kept,
+since they correctly measure what DID run. `fuseall` had carried the proof for
+weeks: a deque "fold" at 1 447 beside a deque "sum" at 1 425, and a set "fold"
+at 2 004 beside a set "sum" at 1 986. Two ops do not agree to 1% by accident.
+
+**A REAL FOLD IS THEREFORE UNMEASURED** for all five collections. Pricing one
+needs a folder the rewriter refuses — a non-zero `init`, or a compound body.
+Owed.
+
+#### The key box is real, and it only exists when the call site is megamorphic
+
+`LongTrieMapStorage.walk` boxes a key per entry with `Long.valueOf` to fill a
+`BiConsumer` whose first argument a value sum discards. `MapStorage.sumLongValues`
+removes it, overridden per storage tier. Through `ab.sh` that measured **1.02x**,
+young collections 8 -> 7, and I wrote it up as a refuted hypothesis.
+
+**That write-up was wrong, and the thing that caught it was the gate.** The
+probe reports 0.0 bytes/elem run alone and 24.0 run inside the full
+`:datastructures:test`. Allocation does not care about CPU load, so that is not
+noise. `SumValuesWalkProbe` now proves the mechanism inside ONE process — time
+both routes with the walk's `consumer.accept` fresh, feed it eight DISTINCT
+lambda classes, time again:
+
+| phase | `forEach` | `sumLongValues` | flat `Object[]` |
+|---|---|---|---|
+| call site fresh (monomorphic) | 3 587 ps/elem · **0.0 B/elem** | 3 099 · 0.0 | 883 · 0.0 |
+| after 8 distinct lambda classes | **7 744 ps/elem · 24.0 B/elem** | 2 948 · 0.0 | 975 · 0.0 |
+
+24.0 bytes/elem is exactly one `java.lang.Long` (12-byte header + 8-byte
+payload, padded to 24) per entry. **BOTH CONTROLS HOLD ACROSS THE POLLUTION
+BOUNDARY** — `sumLongValues` has no consumer and is immune, and the flat array
+walk does not move — so the pollution did not simply slow the JVM down. That is
+rule 4 applied to a boundary rather than to two columns.
+
+So the change is worth **1.16x monomorphic and 2.74x megamorphic**, and
+megamorphic is what every real program is: `MapStorage.forEach` is the shared
+walk for filter, map_values, count, any, all, none, merge, partition, fold and
+sum_values. A program that calls two of them has poisoned the site for all ten.
+
+**AND THAT IS WHY `ab.sh` SAID 1.02x.** Rule 1 runs ONE KERNEL PER PROCESS, so
+the `collfold` binary only ever reaches `map::sum_values` and the site stays
+monomorphic — the harness rule that stops kernels perturbing each other also
+removes the polymorphism every real program has. Recorded as rule 8's second
+half. This is the second time in one day that `collfold` turned out to measure
+something other than what it says, the first being the fold/sum rewrite above.
+
+#### What remains is the traversal, and it is representational
+
+`sumLongValues` at 2 823-3 099 against the flat `Object[]` walk's 810-1 153, in
+the same JVM, zero allocation in both: **~2.9x is the trie's node chasing**, with
+no boxing, no callback and no guest code in it. The flat arm still dereferences
+200 000 scattered `Long` objects, so it is not a floor either — it is the fair
+comparison, because `MezzeSortedMap` holds `Object[] values` of boxed Longs and
+walks them by index. THE ARRAY-BACKED-VERSUS-TRIE FINDING STANDS, now localised
+to the structure. There is nothing further to win at the native: the lever is
+representation — a flattened or cached value array, or denser nodes — the same
+lever `set::sum` waits on ("the experiment is a scan over a dense array of the
+same element count", on the set/deque row below).
+
+**AND THE seq/list COMPARISON IS CROSS-REGIME.** The "collection walk ranking"
+below reads seq 0.7x and list 4.2x against set 16.3x and map 67.5x — but seq and
+list pay a guest callback per element and the other five pay none. Sum-against-sum
+among the five is valid, which is what the hash/array finding rests on. Against
+seq and list it is two regimes in one table, the thing `collfold`'s own header
+says it was built to avoid.
+
+#### Process, three failures deep
+
+Item 4's cause was already on record and I had not read the bench case or the
+pass. This item's cause was NOT on record, and I failed twice more:
+
+1. **Predicted a mechanism and built it before measuring whether it was
+   present.** Reading the source proved the `Long.valueOf` is there; it did not
+   prove the JIT left it there.
+2. **Then "refuted" it with a probe whose isolation created the very condition
+   that hides it.** A lone probe makes a shared call site monomorphic. The
+   isolation was the bug.
+
+**Isolate the mechanism, but preserve the conditions that make it one** — and
+when the mechanism is an allocation, measure BYTES. A GC count is a quotient of
+allocation and heap size, which is why 8 -> 7 said nothing either way.
+
+<details><summary>the original entry, kept because the ranking was right</summary>
 
 `map::fold` 3034 ps/elem and `set::fold` 2202 against `sorted_map::fold` 457 and
 `sorted_set::fold` 471 (`collfold`, 2026-11-21). The array-backed containers
@@ -272,6 +367,8 @@ in the same bench. This is the largest per-element gap among the collections and
 it sits under every whole-collection operation on the map page, where `keys`,
 `values`, `to_seq`, `map_values`, `filter`, `count` and `merge` all run at 6 to
 25 ns PER ELEMENT.
+
+</details>
 
 ### 6. A loop-carried allocation materialises — 23x, kind C
 

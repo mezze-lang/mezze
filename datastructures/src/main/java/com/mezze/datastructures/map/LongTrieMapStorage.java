@@ -543,6 +543,28 @@ public final class LongTrieMapStorage implements MapStorage {
         for (Node child : n.nodes) walkLong(child, consumer);
     }
 
+    /**
+     * VALUES ONLY — the key array is never touched, so nothing is boxed.
+     *
+     * <p>{@link #forEach}'s walk boxes a key per entry via {@code Long.valueOf}
+     * to satisfy the {@code BiConsumer}, and a value sum discards it. See
+     * {@link MapStorage#sumLongValues()} for what that cost, and for the two
+     * costs that went with it: the consumer call site here is shared by every
+     * whole-map operation and so is megamorphic, and a lambda accumulator has
+     * to live in a heap cell. This carries the accumulator in and out as a
+     * {@code long}, which is what the sorted map's flat loop already did.
+     */
+    @Override
+    public long sumLongValues() {
+        return sumValues(root, 0L);
+    }
+
+    private static long sumValues(Node n, long acc) {
+        for (Object v : n.values) acc = MapStorage.addNumeric(acc, v);
+        for (Node child : n.nodes) acc = sumValues(child, acc);
+        return acc;
+    }
+
     /** Promote to {@link TrieMapStorage} when a non-Long key arrives. */
     private MapStorage transitionToGeneric() {
         MapStorage out = new TrieMapStorage();

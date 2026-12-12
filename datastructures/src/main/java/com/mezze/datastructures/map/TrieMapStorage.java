@@ -454,6 +454,31 @@ public final class TrieMapStorage implements MapStorage {
         for (Node child : b.nodes) walk(child, consumer);
     }
 
+    /**
+     * VALUES ONLY. This storage's keys are already {@code Object[]}, so unlike
+     * {@link LongTrieMapStorage} there is no key box to save here — what this
+     * saves is the megamorphic consumer call per entry and the heap accumulator
+     * cell, and it reads no key array at all. Overridden rather than left to
+     * {@link MapStorage#sumLongValues()}'s default because that default calls
+     * {@link #values()}, which allocates an n-element array and walks the trie
+     * a second time to fill it.
+     */
+    @Override
+    public long sumLongValues() {
+        return sumValues(root, 0L);
+    }
+
+    private static long sumValues(Node n, long acc) {
+        if (n instanceof Collision c) {
+            for (Object v : c.values) acc = MapStorage.addNumeric(acc, v);
+            return acc;
+        }
+        Bitmap b = (Bitmap) n;
+        for (Object v : b.values) acc = MapStorage.addNumeric(acc, v);
+        for (Node child : b.nodes) acc = sumValues(child, acc);
+        return acc;
+    }
+
     // ──────────────────────────── bulk build ─────────────────────────
 
     /**

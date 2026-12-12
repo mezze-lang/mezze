@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 3 with a bench row · 4 with a number · point floor `nonemptylist::size` = 669 ps · walk floor `nonemptylist::fold_left` = 1 220 ps/elem
+`std::collections::nonemptylist` · 29 operations · 3 with a bench row · 4 with a number · point floor `nonemptylist::size` = 669 ps · walk floor `nonemptylist::sum` = 1 220 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `cons` | **UNMEASURED** | | | | |
 | `contains` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold_left` | 1 220 000 000 | 1000000 | 1 220 | 1.0x walk | fuseall:3 |
+| `fold_left` | — | | | | called in fuseall, no number |
 | `fold_right` | **UNMEASURED** | | | | |
 | `from_head_tail` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -32,7 +32,7 @@
 | `size` | 669 |  |  | 1.0x | allocsurface:30 |
 | `sort` | 875 225 | 400 | 2 188 | 1.8x walk | nelsort |
 | `sort_by` | 4 254 247 | 400 | 10 635 | 8.7x walk | nelsort |
-| `sum` | **UNMEASURED** | | | | |
+| `sum` | 1 220 000 000 | 1000000 | 1 220 | 1.0x walk | fuseall:3 |
 | `tail` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |
 | `to_seq` | **UNMEASURED** | | | | |

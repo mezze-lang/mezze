@@ -247,6 +247,19 @@ public final class LongKeyMapStorage implements MapStorage {
         }
     }
 
+    /**
+     * VALUES ONLY, over the field rather than {@link #values()}, which returns
+     * a {@code clone()} — so the default in {@link MapStorage} would allocate a
+     * copy of the whole value array to add up 32 numbers. No key is read, so
+     * nothing is boxed.
+     */
+    @Override
+    public long sumLongValues() {
+        long acc = 0L;
+        for (Object v : values) acc = MapStorage.addNumeric(acc, v);
+        return acc;
+    }
+
     @FunctionalInterface
     public interface LongObjConsumer {
         void accept(long key, Object value);

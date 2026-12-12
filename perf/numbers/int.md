@@ -13,7 +13,7 @@
 | `clamp` | **UNMEASURED** | | | | |
 | `divide` | **UNMEASURED** | | | | |
 | `from_nat` | **UNMEASURED** | | | | |
-| `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, recfields, recordcost, seqsurface, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
+| `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, recfields, recordcost, seqsurface, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
 | `gcd` | **UNMEASURED** | | | | |
 | `is_even` | **UNMEASURED** | | | | |
 | `is_odd` | **UNMEASURED** | | | | |

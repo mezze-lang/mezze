@@ -88,6 +88,46 @@
 #     assertion for the mechanism, since the two together pin cause and size
 #     where neither does alone.
 #
+#  8. PROVE THE MECHANISM EXISTS BEFORE BUILDING THE FIX — AND DO NOT LET THE
+#     ISOLATION DESTROY IT. Two failures in one day, from one item.
+#
+#     Measured: `LongTrieMapStorage.walk` boxes a key per entry that a value sum
+#     discards. Built the key-free walk; this script said 1.02x, young
+#     collections 8 -> 7, and I wrote it up as refuted. A probe run ALONE agreed:
+#     0.0 bytes/elem on both routes. Both were artefacts.
+#
+#     The same probe inside the full `:datastructures:test` reported 24.0
+#     bytes/elem -- one `java.lang.Long` per entry. It is CALL-SITE POLYMORPHISM:
+#     with one lambda at the walk's `consumer.accept` C2 inlines and
+#     scalar-replaces the box; with many it cannot. Proven inside one process by
+#     polluting the site with eight distinct lambda classes and timing across the
+#     boundary:
+#
+#       call site fresh      forEach 3 587 ps/elem   0.0 bytes/elem
+#                      sumLongValues 3 099            0.0
+#                      flat Object[]   883            0.0
+#       after pollution      forEach 7 744 ps/elem  24.0 bytes/elem
+#                      sumLongValues 2 948            0.0
+#                      flat Object[]   975            0.0
+#
+#     Both controls hold across the boundary, which is rule 4 applied to a
+#     boundary instead of two columns. So the change is 1.16x monomorphic and
+#     2.74x megamorphic.
+#
+#     AND RULE 1 IS WHY THIS SCRIPT COULD NOT SEE IT. One kernel per process is
+#     here so kernels cannot perturb each other; it also means a bench binary
+#     reaches ONE of the ten operations sharing `MapStorage.forEach`, so the
+#     harness makes a megamorphic call site monomorphic and hides a real
+#     allocation. THIS SCRIPT IS NOT EVIDENCE ABOUT A SHARED JAVA CALL SITE.
+#     When the thing under test is a walk several operations share, pollute the
+#     site in a JVM probe and report both regimes.
+#
+#     Rule 5 says GC counts are the allocation evidence that survives a loaded
+#     machine. The sharper form: a counter (`getCurrentThreadAllocatedBytes`) in
+#     a JVM holding only the data structure, since a GC count is a quotient of
+#     allocation and heap size and 8 -> 7 measures neither. See
+#     `SumValuesWalkProbe` and PERF-LOG item 5.
+#
 # ── USAGE ───────────────────────────────────────────────────────────────────
 #
 #   ab.sh build  <case> <ENV=value>    two builds from one CLI; ENV disables

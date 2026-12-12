@@ -18,7 +18,7 @@
 | `filter_keys` | **UNMEASURED** | | | | |
 | `filter_values` | **UNMEASURED** | | | | |
 | `floor_key` | — | | | | called in dsmore, no number |
-| `fold` | 91 400 000 | 200000 | 457 | 1.6x walk | collfold:8 |
+| `fold` | — | | | | called in collfold, no number |
 | `from_iter` | — | | | | called in collfold, no number |
 | `from_list` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
@@ -40,7 +40,7 @@
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | 419 |  |  | 1.0x | dsmore:4 |
 | `sub_map` | **UNMEASURED** | | | | |
-| `sum_values` | **UNMEASURED** | | | | |
+| `sum_values` | 91 400 000 | 200000 | 457 | 1.6x walk | collfold:8 |
 | `tail_map` | **UNMEASURED** | | | | |
 | `take` | — | | | | called in dsmore, no number |
 | `to_list` | **UNMEASURED** | | | | |

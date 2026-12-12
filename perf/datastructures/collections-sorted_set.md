@@ -4,7 +4,7 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 7 with a bench row · 3 with a number · walk floor `sorted_set::fold` = 471 ps/elem
+`std::collections::sorted_set` · 46 operations · 7 with a bench row · 3 with a number · walk floor `sorted_set::sum` = 471 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 | `filter` | **UNMEASURED** | | | | |
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | **UNMEASURED** | | | | |
-| `fold` | 94 200 000 | 200000 | 471 | 1.0x walk | collfold:6 |
+| `fold` | — | | | | called in collfold, no number |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -45,7 +45,7 @@
 | `remove` | — | | | | called in dsmore, no number |
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | — | | | | called in dsmore, seq_reconstruct, no number |
-| `sum` | **UNMEASURED** | | | | |
+| `sum` | 94 200 000 | 200000 | 471 | 1.0x walk | collfold:6 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `symmetric_difference` | **UNMEASURED** | | | | |
 | `tail_set` | **UNMEASURED** | | | | |

@@ -21,6 +21,21 @@ import kotlin.test.assertEquals
  * boxed even though a value sum never looks at them. Keys and values are
  * parallel arrays, so `MapStorage.forEach` walks them with no intermediate
  * array and no Entry.
+ *
+ * CORRECTION to that last sentence, which was true of the interface default and
+ * of the generic trie and NOT of the tier a large Int-keyed map is in.
+ * `LongTrieMapStorage` holds its keys in a `long[]`, so its `forEach` boxed one
+ * `Long` per entry to fill the `BiConsumer`'s first argument — the very column a
+ * value sum discards. The walk is `MapStorage.sumLongValues` now, overridden per
+ * tier, and the tiers are covered by `MapSumValuesTierTest` — every map in THIS
+ * file holds three or four entries, which is the one tier that is not
+ * overridden.
+ *
+ * That box is REAL, but only when the shared walk's consumer call site is
+ * megamorphic — which every real program's is and which a single-kernel bench's
+ * is not. `SumValuesWalkProbe` shows 0.0 bytes/elem fresh and 24.0 after the
+ * site is fed eight distinct lambda classes, one `java.lang.Long` per entry:
+ * 2.74x. What remains after that is the trie traversal. PERF-LOG item 5.
  */
 class MapSumValuesTest {
 
@@ -65,6 +80,17 @@ class MapSumValuesTest {
      * `sum_values` must agree with the `fold` it replaces — that equality is the
      * whole licence for the rewrite, and negatives are where a sloppy
      * accumulator would show.
+     *
+     * THE FOLD HERE CARRIES `init = 1`, AND THAT IS THE POINT. Written the
+     * obvious way — `init = 0, f = { acc, k, v } -> acc + v` — both sides of the
+     * subtraction lower to `__native_map_sum_values`, because that is precisely
+     * the shape `FoldToSumRewriter` rewrites. The test then compares the
+     * function with itself and cannot fail, whatever either side does. A
+     * non-zero `init` is refused by the rewriter (`SortedMapSumValuesTest`
+     * records the same requirement from the other direction), so this stays a
+     * real per-entry walk through the guest callback and the equality means
+     * something. Verified with `MEZZE_DUMP_FN`: the zero-init spelling leaves no
+     * `__native_map_fold` in the lowered IR at all.
      */
     @Test
     fun `sum_values agrees with the fold it replaces`() {
@@ -77,8 +103,8 @@ class MapSumValuesTest {
                 },
               }
               let viaSum = map::sum_values { m = m }
-              let viaFold = map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }
-              viaSum - viaFold
+              let viaFold = map::fold { m = m, init = 1, f = { acc, k, v } -> acc + v }
+              viaSum - (viaFold - 1)
             main {}
             """,
         )
