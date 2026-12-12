@@ -656,7 +656,47 @@ AND THE OPERATION NAMED IN THE LEDGER WAS WRONG TOO: `allocsurface:2` emits
 no `c.UpdateRecord`. `UpdateRecord` carries the same all-Objects defect and is
 untouched by this, because nothing measured reaches it.
 
-WHAT REMAINS: the spread is still 3 160 against the explicit spelling's 423, so
+#### TRIED AND REVERTED: a primitive result shape — +2.6x one way, -1.45x the other
+
+`computeResultShape` returns `getOrCreateAllObjects(...)` unconditionally, so a
+spread of an all-long record boxes every field while the same record written out
+field by field reaches `MakeRecord2.doLongLong` and keeps `long[]`. The Str pair
+prices that at ~1 254 ps of the Int spread's 3 160 — about 46% of what is left
+over the explicit spelling. So an all-long specialisation was added ahead of the
+general one, guarded on the source shape being all-long and every explicitly
+written value being a `Long`, filling a `long[]` through `getLongField`.
+
+| kernel | before | with it | |
+|---|---|---|---|
+| arity control | 423 | 427 | flat |
+| explicit, carried | 423 | 419 | flat |
+| **spread, DROPPED** | 1 059 | **414** | **2.6x BETTER — at the control** |
+| **spread, CARRIED** | 3 160 | **4 617** | **1.45x WORSE** |
+| Str spread | 1 906 | 1 920 | flat, as predicted |
+| 5-field Int spread | 5 118 | 5 135 | flat |
+
+Both directions reproduce: the carried regression read 4 643 and 4 563 on two
+further runs at REPS=5 with the controls holding, and the revert put both rows
+back (3 081 and 1 067). **REVERTED**, because the row it regresses is the one
+this file calls "the shape every 'update one field of my state' writes", the win
+is on a spread whose result is never read, and the regression's MECHANISM IS
+UNKNOWN — so its risk cannot be bounded. A 2.6x on the rarer shape does not buy
+a 1.45x on the common one.
+
+WHAT THE READ-SIDE EXPLANATION WOULD HAVE BEEN, AND WHY IT IS WRONG: `getField`
+is `case LONG -> longFields[loc.index]`, which AUTOBOXES, so an all-long result
+should move boxing from the write to every `r.a` read. But the GC counts are flat
+across the change (274 against 271), so no extra allocation happens, and that
+story does not hold.
+
+AND A STORAGE FACT WORTH KEEPING, which is why the 5-field rows never moved:
+only `MakeRecord2/3/4` have all-long paths. A record literal of FIVE or more
+fields goes through the VARIADIC `MakeRecord`, which builds all-Objects — so a
+5-field record is already boxed before any spread touches it, its source shape is
+not all-long, and the specialisation correctly declined. Records cross from
+primitive to boxed storage at five fields.
+
+WHAT REMAINS: the spread is 3 081 against the explicit spelling's 422, so
 ~7.5x is left, and the two halves of the decomposition below still apply to it —
 PEA not scalarising a spread-built record, and the all-Objects result shape
 (~18%, measured by the Str pair).
