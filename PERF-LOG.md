@@ -405,13 +405,45 @@ allocations, two completely different regimes, which is why the probe now report
 both and why "measure the mechanism" has to mean measuring it under the
 conditions that produce it.
 
-CONVERTED: `any`, `all`, `none`, `find`, `count`, `fold`, `for_each`. TWELVE
-ITERATOR SITES REMAIN — `min_by`, `max_by`, `partition`, `group_by`, `flat_map`,
-`product`, `sum_float`, `product_float`, the `sum` fallback and the collect
-helpers. Each builds a result and needs its own accumulator, so they are a
-follow-up rather than one unreviewable batch. `set::sum` already has a
-`LongTrieSetStorage.sumLongs()` fast path and only its fallback is on the
+CONVERTED, ALL OF THEM, in two commits. First `any`, `all`, `none`, `find`,
+`count`, `fold`, `for_each`; then `min_by`, `max_by`, `partition`, `group_by`,
+`group_by_with_evidence`, `flat_map`, `product`, `sum_float`, `product_float`,
+the `sum` fallback and the two collect helpers. `SetNatives` now has NO
+`for (Object e : set)` loop left. `set::sum` keeps its
+`LongTrieSetStorage.sumLongs()` fast path, so only its fallback was on the
 iterator.
+
+`partition` CHANGED MORE THAN ITS WALK: it did a PERSISTENT `add` per element, so
+splitting n elements paid n copy-on-write inserts on top of materialising the set
+first. Each side is collected and built in bulk now — the treatment the map's
+`partition` got in the earlier bulk-build sweep, which missed it only because it
+returns a RECORD of two collections rather than one.
+
+ORDER WAS CHECKED BEFORE CONVERTING, because `group_by`,
+`group_by_with_evidence` and the two collect helpers return an ORDERED result
+whose order IS the walk's. On both tries `collect()` (what `toArray` uses) and
+`walkAll()` (what `forEach` uses) are the same traversal — a node's own elements,
+then its children in order — and the flat tiers' default `forEach` goes through
+`toArray` itself. So no observable change.
+
+AND THE ARMING CHECK FOUND FOUR DEFECTS IN MY OWN TESTS, which is the part worth
+remembering. Cutting the long trie's child recursion failed 9 of 14 new tests;
+the five that passed were all wrong in a different way:
+
+  - `group_by group order is stable` ran the SAME program twice and compared the
+    results, so an incomplete walk broke both sides identically. A TEST THAT
+    COULD NOT FAIL — the same defect as `MapSumValuesTest`'s zero-init fold, found
+    a day apart. It asserts completeness and per-group key agreement now, and
+    re-running the break took the failures to 10.
+  - two `sum` tests passed because `set::sum` takes `sumLongs()` at trie size and
+    never reaches the converted walk. A flat-tier case covers the fallback.
+  - `product` and the float sums were measured at the FLAT tier, not a trie.
+
+`product` CANNOT be tested at trie size, and that is arithmetic: a trie needs
+more than 32 DISTINCT elements, a set collapses duplicates, and 33 distinct
+integers overflow `Int`, which Mezze raises on. Written into the test file as a
+limit rather than left as a silent gap; the trie walk is covered by the nine ops
+that share the identical `walkElems` call.
 
 NONE OF THESE FIVE PREDICATE OPS HAD A LEDGER ROW — `set::any`, `all`, `none`,
 `find`, `count`, and also `product`, `min_by`, `max_by`, `partition`, `group_by`

@@ -409,23 +409,23 @@ public final class SetNatives {
         if (set.storage() instanceof com.mezze.datastructures.set.LongTrieSetStorage ls) {
             return ls.sumLongs();
         }
-        long total = 0;
-        for (Object elem : set) {
-            if (elem instanceof Long l) total += l;
-            else if (elem instanceof Integer n) total += n;
-        }
-        return total;
+        long[] total = {0L};
+        set.walkElems(elem -> {
+            if (elem instanceof Long l) total[0] += l;
+            else if (elem instanceof Integer n) total[0] += n;
+        });
+        return total[0];
     }
 
     @TruffleBoundary
     public static long product(MezzeSet set) {
         if (set.isEmpty()) return 1L;
-        long result = 1;
-        for (Object elem : set) {
-            if (elem instanceof Long l) result *= l;
-            else if (elem instanceof Integer n) result *= n;
-        }
-        return result;
+        long[] result = {1L};
+        set.walkElems(elem -> {
+            if (elem instanceof Long l) result[0] *= l;
+            else if (elem instanceof Integer n) result[0] *= n;
+        });
+        return result[0];
     }
 
     // ==================== To Seq ====================
@@ -465,16 +465,18 @@ public final class SetNatives {
         }
         var ctx = ScalarCall.prepare1(f, "val");
         var cmp = ScalarCall.prepare2(cmpFn, "a", "b");
-        Object minElem = null;
-        Object minKey = null;
-        for (Object elem : set) {
+        // [0] the winning element, [1] its key. Two cells because a Consumer
+        // cannot assign a local; `null` key still means "nothing seen yet", as
+        // the loop this replaces assumed.
+        Object[] best = new Object[2];
+        set.walkElems(elem -> {
             Object key = ctx.call1(callNode, elem);
-            if (minKey == null || cmp.callCmp(callNode, key, minKey) < 0) {
-                minKey = key;
-                minElem = elem;
+            if (best[1] == null || cmp.callCmp(callNode, key, best[1]) < 0) {
+                best[1] = key;
+                best[0] = elem;
             }
-        }
-        return MezzeVariant.some(minElem);
+        });
+        return MezzeVariant.some(best[0]);
     }
 
     public static MezzeVariant maxBy(MezzeSet set, MezzeFunction f, MezzeFunction cmpFn,
@@ -484,61 +486,66 @@ public final class SetNatives {
         }
         var ctx = ScalarCall.prepare1(f, "val");
         var cmp = ScalarCall.prepare2(cmpFn, "a", "b");
-        Object maxElem = null;
-        Object maxKey = null;
-        for (Object elem : set) {
+        Object[] best = new Object[2];
+        set.walkElems(elem -> {
             Object key = ctx.call1(callNode, elem);
-            if (maxKey == null || cmp.callCmp(callNode, key, maxKey) > 0) {
-                maxKey = key;
-                maxElem = elem;
+            if (best[1] == null || cmp.callCmp(callNode, key, best[1]) > 0) {
+                best[1] = key;
+                best[0] = elem;
             }
-        }
-        return MezzeVariant.some(maxElem);
+        });
+        return MezzeVariant.some(best[0]);
     }
 
     public static MezzeRecord partition(MezzeSet set, MezzeFunction predicate,
                                         com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(predicate, "val");
-        MezzeSet trueSet = MezzeSet.empty();
-        MezzeSet falseSet = MezzeSet.empty();
-        for (Object elem : set) {
+        // ONE WALK, AND EACH SIDE BUILT IN BULK. This did a PERSISTENT `add`
+        // per element, so partitioning n elements paid n copy-on-write inserts
+        // on top of materialising the set through the iterator first. The map's
+        // `partition` was given exactly this treatment in the earlier bulk-build
+        // sweep and was missed by it only because it returns a RECORD of two
+        // collections rather than one.
+        java.util.ArrayList<Object> pass = new java.util.ArrayList<>();
+        java.util.ArrayList<Object> fail = new java.util.ArrayList<>();
+        set.walkElems(elem -> {
             Object result = ctx.call1(callNode, elem);
-            if (result instanceof Boolean && (Boolean) result) {
-                trueSet = trueSet.add(elem);
-            } else {
-                falseSet = falseSet.add(elem);
-            }
-        }
+            if (result instanceof Boolean b && b) pass.add(elem);
+            else fail.add(elem);
+        });
         return MezzeRecord.fromFields(
             new String[]{"pass", "fail"},
-            new Object[]{trueSet, falseSet}
+            new Object[]{
+                MezzeSet.fromElements(pass.toArray(), pass.size()),
+                MezzeSet.fromElements(fail.toArray(), fail.size()),
+            }
         );
     }
 
     @TruffleBoundary
     public static double sumFloat(MezzeSet set) {
-        double result = 0.0;
-        for (Object elem : set) {
-            if (elem instanceof Double) {
-                result += (Double) elem;
-            } else if (elem instanceof Long) {
-                result += (Long) elem;
+        double[] result = {0.0};
+        set.walkElems(elem -> {
+            if (elem instanceof Double d) {
+                result[0] += d;
+            } else if (elem instanceof Long l) {
+                result[0] += l;
             }
-        }
-        return result;
+        });
+        return result[0];
     }
 
     @TruffleBoundary
     public static double productFloat(MezzeSet set) {
-        double result = 1.0;
-        for (Object elem : set) {
-            if (elem instanceof Double) {
-                result *= (Double) elem;
-            } else if (elem instanceof Long) {
-                result *= (Long) elem;
+        double[] result = {1.0};
+        set.walkElems(elem -> {
+            if (elem instanceof Double d) {
+                result[0] *= d;
+            } else if (elem instanceof Long l) {
+                result[0] *= l;
             }
-        }
-        return result;
+        });
+        return result[0];
     }
 
 
@@ -547,24 +554,27 @@ public final class SetNatives {
     public static MezzeSet flatMap(MezzeSet set, MezzeFunction f,
                                    com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(f, "val");
-        MezzeSet result = MezzeSet.empty();
-        for (Object elem : set) {
+        // The per-element `union` stays: it is already the structural merge
+        // the union work made 3.6x, and replacing it with a flat collect would
+        // rehash every element of every inner set.
+        MezzeSet[] result = {MezzeSet.empty()};
+        set.walkElems(elem -> {
             Object mapped = ctx.call1(callNode, elem);
             if (mapped instanceof MezzeSet innerSet) {
-                result = result.union(innerSet);
+                result[0] = result[0].union(innerSet);
             }
-        }
-        return result;
+        });
+        return result[0];
     }
 
     public static MezzeList groupBy(MezzeSet set, MezzeFunction keyFn,
                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(keyFn, "val");
         java.util.LinkedHashMap<Object, java.util.ArrayList<Object>> groups = new java.util.LinkedHashMap<>();
-        for (Object elem : set) {
+        set.walkElems(elem -> {
             Object key = ctx.call1(callNode, elem);
             groups.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(elem);
-        }
+        });
         Object[] result = new Object[groups.size()];
         int idx = 0;
         for (var entry : groups.entrySet()) {
@@ -584,7 +594,7 @@ public final class SetNatives {
         if (hashing == null) return groupBy(set, keyFn, callNode);
         var ctx = ScalarCall.prepare1(keyFn, "val");
         java.util.ArrayList<Object> elems = new java.util.ArrayList<>();
-        for (Object e : set) elems.add(e);
+        set.walkElems(elems::add);
         var groups = SeqNatives.groupKeysWithEvidence(elems, ctx, callNode, hashing);
         Object[] result = new Object[groups.size()];
         for (int i = 0; i < result.length; i++) {
@@ -668,12 +678,12 @@ public final class SetNatives {
                                         com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(f, "val");
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
-        for (Object elem : set) {
+        set.walkElems(elem -> {
             Object mapped = ctx.call1(callNode, elem);
             if (mapped instanceof MezzeVariant v && v.isSome()) {
                 result.add(v.getPayloadFieldByName("val"));
             }
-        }
+        });
         return result.toArray();
     }
 
@@ -684,12 +694,12 @@ public final class SetNatives {
                                         com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(f, "val");
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
-        for (Object elem : set) {
+        set.walkElems(elem -> {
             Object mapped = ctx.call1(callNode, elem);
             if (mapped instanceof MezzeVariant v && v.isSome()) {
                 result.add(v.getPayloadFieldByName("val"));
             }
-        }
+        });
         return MezzeList.of(result.toArray());
     }
 
