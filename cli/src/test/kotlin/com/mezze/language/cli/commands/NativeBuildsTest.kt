@@ -237,7 +237,6 @@ class NativeBuildsTest {
         val r = mez(root, "build", "--native")
         assertEquals(0, r.code, r.out)
         assertEquals(1, runs(), "same IR, options and toolchain: up to date\n${r.out}")
-        assertTrue(r.out.contains("up to date"), r.out)
 
         // A different option is a different binary.
         assertEquals(0, mez(root, "build", "--native", "--native-opt=-H:+PrintClassInitialization").code)

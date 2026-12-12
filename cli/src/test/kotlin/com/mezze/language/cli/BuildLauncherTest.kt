@@ -78,7 +78,7 @@ class BuildLauncherTest {
     @Test fun `unix launcher passes required, toml, env, flag options in that order, then the jar`(@TempDir dir: File) {
         val argv = launch(dir, BuildCommand.unixLauncherScript("app.jar", emptyList(), opts),
             mapOf("MEZZE_JAVA_OPTS" to "-Xmx2g -Denv=1"))
-        val required = BuildCommand.LAUNCHER_REQUIRED_OPTS
+        val required = BuildCommand.LAUNCHER_REQUIRED_OPTS + BuildCommand.HEAP_OPT
         assertEquals(
             required + listOf("-XX:+UseZGC", "-Xmx1g", "-Dq='quoted'", "-Xmx2g", "-Denv=1", "-Xmx3g", "-jar", File(dir, "app.jar").absolutePath, "user-arg"),
             argv.map { it.replace(dir.canonicalPath, dir.absolutePath) },
@@ -92,10 +92,11 @@ class BuildLauncherTest {
 
     @Test fun `unix launcher without MEZZE_JAVA_OPTS`(@TempDir dir: File) {
         val argv = launch(dir, BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())), emptyMap())
-        assertEquals(BuildCommand.LAUNCHER_REQUIRED_OPTS + listOf("-jar"), argv.take(BuildCommand.LAUNCHER_REQUIRED_OPTS.size + 1))
+        val defaults = BuildCommand.LAUNCHER_REQUIRED_OPTS + BuildCommand.HEAP_OPT
+        assertEquals(defaults + listOf("-jar"), argv.take(defaults.size + 1))
     }
 
-    @Test fun `the launcher adds no tuning - no CDS, no heap cap, no GC choice`() {
+    @Test fun `the launcher adds no tuning - no CDS, no heap cap, no GC choice - only the heap's share`() {
         val script = BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())) +
             BuildCommand.windowsLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList()))
         for (banned in listOf("-Xmx", "UseSerialGC", "NewRatio", "SharedArchiveFile", "Xlog:cds", "UseZGC")) {
