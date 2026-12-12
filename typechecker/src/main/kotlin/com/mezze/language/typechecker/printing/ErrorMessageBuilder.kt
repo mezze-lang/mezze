@@ -21,6 +21,83 @@ object ErrorMessageBuilder {
         context: String?,
         errorContext: ErrorContext?,
         failure: Mismatch
+    ): String = withDifference(worded(left, right, context, errorContext, failure), left, right, failure)
+
+    /**
+     * [said], and when the two types print alike (`has type Routes but seq expects Routes`) what about them differs: they
+     * are not one type, so a row, a field or a declaration differs somewhere inside the names, and [failure] found where.
+     */
+    private fun withDifference(said: String, left: MezzeType, right: MezzeType, failure: Mismatch): String {
+        val (expected, actual) = prettyPrintTypePair(closeGeneratedRowVars(right), closeGeneratedRowVars(left))
+        if (expected != actual) return said
+        // Where the two differ as they are held, below the names that print alike.
+        // What surely differs is looked for first: a row's effects, a record's fields. Then two declarations of one name, which the
+        // unifier may still take as one; last, rows open on two variables, which nothing may have bound yet.
+        (0..2).firstNotNullOfOrNull { level -> difference(left, right, "", java.util.IdentityHashMap(), level) }?.let { return "$said — $it" }
+        val inner = failure.message
+        // The place found is itself worded as the two names: no difference to add by that route.
+        if (inner.isBlank() || inner in said || inner == MismatchText.expectedButGot(right, left)) return said
+        return "$said — $inner"
+    }
+
+    /**
+     * The first place [given] and [asked] differ below what their printed names show — an effect row, an open or closed
+     * record, a declaration — worded with the way to it from the top ([path]); null where nothing is found to differ.
+     */
+    private fun difference(given: MezzeType, asked: MezzeType, path: String, seen: java.util.IdentityHashMap<MezzeType, MutableSet<MezzeType>>, level: Int): String? {
+        if (given === asked) return null
+        if (!seen.getOrPut(given) { java.util.Collections.newSetFromMap(java.util.IdentityHashMap()) }.add(asked)) return null
+        val at = if (path.isEmpty()) "" else "at `$path`, "
+        fun under(step: String) = if (path.isEmpty()) step else "$path.$step"
+        return when {
+            given is MezzeType.RecordType && asked is MezzeType.RecordType -> {
+                if (level >= 1 && !sameDeclaration(given.identity, asked.identity)) return "${at}the two are different declarations of the same name"
+                if (given.fields.keys != asked.fields.keys) return "${at}the fields differ: {${given.fields.keys.joinToString(", ")}} given, {${asked.fields.keys.joinToString(", ")}} expected"
+                if ((given.rowVar == null) != (asked.rowVar == null)) return "${at}the record given is ${if (given.rowVar == null) "closed" else "open"} and the one expected ${if (asked.rowVar == null) "closed" else "open"}"
+                given.fields.entries.firstNotNullOfOrNull { (k, x) -> difference(x, asked.fields.getValue(k), under(k), seen, level) }
+            }
+            given is MezzeType.FunctionType && asked is MezzeType.FunctionType ->
+                difference(given.paramType, asked.paramType, under("param"), seen, level)
+                    ?: difference(given.returnType, asked.returnType, under("result"), seen, level)
+                    ?: rows(given.effects ?: MezzeType.EffectRow(emptySet()), asked.effects ?: MezzeType.EffectRow(emptySet()), at, level)
+            given is MezzeType.EffectRow && asked is MezzeType.EffectRow -> rows(given, asked, at, level)
+            given is MezzeType.TypeApplication && asked is MezzeType.TypeApplication && given.args.size == asked.args.size -> {
+                if (level >= 1 && !sameDeclaration(given.identity, asked.identity)) return "${at}the two are different declarations of the same name"
+                given.args.indices.firstNotNullOfOrNull { i -> difference(given.args[i], asked.args[i], under(if (given.constructor == "Seq" || given.constructor == "List") "[]" else "${given.constructor}#$i"), seen, level) }
+            }
+            given is MezzeType.VariantType && asked is MezzeType.VariantType -> {
+                if (level >= 1 && !sameDeclaration(given.identity, asked.identity)) return "${at}the two are different declarations of the same name"
+                given.constructors.entries.firstNotNullOfOrNull { (k, x) -> val y = asked.constructors[k]; if (x != null && y != null) difference(x, y, under(k), seen, level) else null }
+                    ?: given.typeArgs.zip(asked.typeArgs).withIndex().firstNotNullOfOrNull { (i, p) -> difference(p.first, p.second, under("#$i"), seen, level) }
+            }
+            given is MezzeType.NewtypeType && asked is MezzeType.NewtypeType -> difference(given.wrappedType, asked.wrappedType, path, seen, level)
+            else -> null
+        }
+    }
+
+    private fun sameDeclaration(x: com.mezze.language.ast.TypeIdentity, y: com.mezze.language.ast.TypeIdentity): Boolean =
+        x == y || x is com.mezze.language.ast.TypeIdentity.Declared && y is com.mezze.language.ast.TypeIdentity.Declared && x.hash == y.hash
+
+    /** Two rows that print alike or not: what each performs, and whether it is open to more. */
+    private fun rows(given: MezzeType.EffectRow, asked: MezzeType.EffectRow, at: String, level: Int): String? {
+        fun shown(r: MezzeType.EffectRow): String {
+            val names = r.allEffectNames.sorted()
+            return "<" + (names + listOfNotNull(r.rowVar?.let { "..." })).joinToString(", ") + ">"
+        }
+        if (given.allEffectNames != asked.allEffectNames) return "${at}the row given is ${shown(given)} and the one expected ${shown(asked)}"
+        val a = given.rowVar
+        val b = asked.rowVar
+        if ((a == null) != (b == null)) return "${at}the row given is ${shown(given)} (${if (a == null) "closed" else "open"}) and the one expected ${shown(asked)} (${if (b == null) "closed" else "open"})"
+        if (level >= 2 && a != null && b != null && a != b) return "${at}the rows are open on two different row variables (${a.name} given, ${b.name} expected): each is a row of its own, not one row"
+        return null
+    }
+
+    private fun worded(
+        left: MezzeType,
+        right: MezzeType,
+        context: String?,
+        errorContext: ErrorContext?,
+        failure: Mismatch
     ): String {
         // Close inferred (non-user) generated row tails for DISPLAY only: an
         // inferred param now stays OPEN through the solve (so a wider record is

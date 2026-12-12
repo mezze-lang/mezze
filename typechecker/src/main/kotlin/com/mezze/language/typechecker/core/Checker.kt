@@ -1699,10 +1699,86 @@ class Checker(internal val input: CoreInput) {
                     EffectRow(named, instances.values.toSet(), ra.effectHashes + rb.effectHashes, null, ra.performed || rb.performed))
             }
         }
+        // Such functions held in records' fields or types' arguments — a route table's handlers, `[router.table {}, route {…}]` —
+        // join the same way, each where it is held: the value made holds functions that perform what either's do.
+        if (holdsUnlikeRows(a, b, com.mezze.language.ast.SharedWalk())) {
+            val made = heldRowsJoined(a, b)
+            for ((x, y) in toMeet) meet(x, y, site)
+            toMeet.clear()
+            return made
+        }
         // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both —
         // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
         if (widens(a, b)) return widened(a, b, site)
         meet(a, b, site)
+        return a
+    }
+
+    /** The rows of two functions [join] makes one that performs either's: closed, naming different effects, no ability asked of either. */
+    private fun unlikeRows(fa: FunctionType, fb: FunctionType): Pair<EffectRow, EffectRow>? {
+        if (fa.abilityConstraints.isNotEmpty() || fb.abilityConstraints.isNotEmpty()) return null
+        val ra = fa.effects?.let(s::effects) ?: EffectRow(emptySet())
+        val rb = fb.effects?.let(s::effects) ?: EffectRow(emptySet())
+        return if (ra.rowVar == null && rb.rowVar == null && ra.allEffectNames != rb.allEffectNames) ra to rb else null
+    }
+
+    /** The same declaration, or two values of no declaration: what [heldRowsJoined] may walk into side by side. */
+    private fun sameIdentity(x: com.mezze.language.ast.TypeIdentity, y: com.mezze.language.ast.TypeIdentity): Boolean =
+        x == y || x is com.mezze.language.ast.TypeIdentity.Declared && y is com.mezze.language.ast.TypeIdentity.Declared && x.hash == y.hash
+
+    /** Whether [a] and [b] hold, at one place in closed records' fields or in type arguments, two functions of [unlikeRows]. */
+    private fun holdsUnlikeRows(a0: MezzeType, b0: MezzeType, walk: com.mezze.language.ast.SharedWalk<Unit>): Boolean {
+        val a = s.prune(a0)
+        val b = s.prune(b0)
+        // A part met again was looked at the first time: a type is a graph.
+        if (a === b || !walk.first(a)) return false
+        return when {
+            a is FunctionType && b is FunctionType -> unlikeRows(a, b) != null
+            a is RecordType && b is RecordType -> {
+                val x = s.record(a)
+                val y = s.record(b)
+                x.rowVar == null && y.rowVar == null && x.fields.keys == y.fields.keys && sameIdentity(x.identity, y.identity) &&
+                    x.fields.any { (k, t) -> holdsUnlikeRows(t, y.fields.getValue(k), walk) }
+            }
+            a is TypeApplication && b is TypeApplication ->
+                a.constructor == b.constructor && a.args.size == b.args.size && sameIdentity(a.identity, b.identity) &&
+                    a.args.indices.any { holdsUnlikeRows(a.args[it], b.args[it], walk) }
+            else -> false
+        }
+    }
+
+    /**
+     * [a] and [b] where [holdsUnlikeRows] says they hold functions of [unlikeRows]: the same parts, each such pair made one function
+     * that performs what either does. What is to be made equal beside them is left in [toMeet].
+     */
+    private fun heldRowsJoined(a0: MezzeType, b0: MezzeType): MezzeType {
+        val a = s.prune(a0)
+        val b = s.prune(b0)
+        if (a is FunctionType && b is FunctionType) unlikeRows(a, b)?.let { (ra, rb) ->
+            toMeet += a.paramType to b.paramType
+            toMeet += a.returnType to b.returnType
+            val instances = LinkedHashMap<String, EffectInstance>()
+            for (i in ra.effectInstances + rb.effectInstances) {
+                val had = instances[i.name]
+                if (had == null) { instances[i.name] = i; continue }
+                for ((k, v) in i.associatedTypes) had.associatedTypes[k]?.let { toMeet += it to v }
+            }
+            val named = (ra.effects + rb.effects).filterTo(LinkedHashSet()) { it !in instances }
+            return FunctionType(a.paramType, a.returnType,
+                EffectRow(named, instances.values.toSet(), ra.effectHashes + rb.effectHashes, null, ra.performed || rb.performed))
+        }
+        if (a is RecordType && b is RecordType) {
+            val x = s.record(a)
+            val y = s.record(b)
+            if (x.rowVar == null && y.rowVar == null && x.fields.keys == y.fields.keys && sameIdentity(x.identity, y.identity) && x.typeArgs.size == y.typeArgs.size) {
+                for (i in x.typeArgs.indices) toMeet += x.typeArgs[i] to y.typeArgs[i]
+                return x.copy(fields = x.fields.entries.associateTo(LinkedHashMap()) { (k, t) -> k to heldRowsJoined(t, y.fields.getValue(k)) })
+            }
+        }
+        if (a is TypeApplication && b is TypeApplication && a.constructor == b.constructor && a.args.size == b.args.size && sameIdentity(a.identity, b.identity)) {
+            return TypeApplication(a.constructor, a.args.indices.map { heldRowsJoined(a.args[it], b.args[it]) }, a.identity)
+        }
+        toMeet += a to b
         return a
     }
 
