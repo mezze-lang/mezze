@@ -601,6 +601,66 @@ no primitive storage either side of the call — but four-against-two is ~100 ps
 not 9 600, and the GC ratio (254 against 36) is ~7x rather than 24x. So the
 allocation count does not explain it either, and nothing measured so far does.
 
+**FIXED, 3.1-5.0x — `SpreadRecord` RE-SCANNED ITS CONSTANT OPERAND EVERY CALL.**
+
+`entryNames` is a `@ConstantOperand(String[].class)`, and a Bytecode DSL
+constant-operand ARRAY is a constant REFERENCE whose ELEMENTS do not
+partial-evaluate — `arr.length` folds, `arr[i]` does not
+([[constop_array]]). The guard called `hasSingleSpread(entryNames)` and
+`getSpreadSource(entryNames, values)`, and the generated code calls the latter
+again inside the cache walk, with the body calling it once more. Both SELECT
+CODE out of those element reads, which is exactly what that memory says must go
+in an `int`. `singleSpreadIndex` is a `@Cached int` now; the guard is an index
+compare plus a shape identity check on a DYNAMIC operand, and the body indexes
+`values` directly.
+
+| kernel | before | after | |
+|---|---|---|---|
+| arity control | 419 | 423 | flat |
+| explicit, carried | 423 | 423 | flat |
+| spread, carried | 10 177 | **3 160** | 3.2x |
+| spread, DROPPED | 5 308 | **1 059** | 5.0x |
+| Str spread | 8 270 | **1 906** | 4.3x |
+| 5-field spread | 12 407 | **5 118** | 2.4x |
+| `allocsurface:2` | 10 268 | **3 333** | 3.1x |
+
+`allocsurface:4` (string interpolation) is unchanged in the same run, 9 292 ->
+9 498, which is the control that says this is spread-specific. It also explains
+the shape that puzzled the decomposition: a FIXED cost per CALL rather than per
+field, because the scan is over the entry array and not the data.
+
+WHAT THE TESTS FOR IT CANNOT DO, and it cost an hour to establish.
+`MezzeTestHelper.run` is INTERPRETER-ONLY, so a Truffle `@Cached` specialisation
+never runs under it: `SpreadRecordShapeTest`'s ten cases exercise the GENERIC
+merge and are blind to the cached path. Proven by hardwiring
+`singleSpreadIndex` to 0 — every test still passed, and so did the same program
+through the BUILT app. `bench/cases/recsplit` is the only guard for the
+optimisation. A wrong index also looks unreachably safe: `shapeMatches` declines
+when the claimed slot holds no record and falls to the generic merge, and the one
+shape where that is not enough — a wrong index landing on another record-valued
+field — has no reachable spelling, because in a two-entry spread the spread is
+either FIRST (index 0 is right anyway) or LAST, where the explicit field before
+it is dead and the expression reduces to the source record.
+
+THREE FACTS ABOUT THE SURFACE LANGUAGE, each found by a test of mine that was
+wrong: multiple spreads are a TYPE ERROR ("A record may spread at most one
+source"); a spread CANNOT add a field ("Only existing fields can be
+overridden"), though `BytecodeCompiler`'s doc advertises `UpdateRecord` as
+extending the shape with brand-new names; and `SpreadRecord`'s own javadoc is
+WRONG about precedence — it says the merge runs "with regular fields overriding
+same-named entries", which reads as unconditional, while the rule is positional:
+`{ a = 300, ...r }` gives a = 1 because the spread is later.
+
+AND THE OPERATION NAMED IN THE LEDGER WAS WRONG TOO: `allocsurface:2` emits
+`SpreadRecord`, not `UpdateRecord` — `MEZZE_DUMP_BC` shows `c.SpreadRecord` and
+no `c.UpdateRecord`. `UpdateRecord` carries the same all-Objects defect and is
+untouched by this, because nothing measured reaches it.
+
+WHAT REMAINS: the spread is still 3 160 against the explicit spelling's 423, so
+~7.5x is left, and the two halves of the decomposition below still apply to it —
+PEA not scalarising a spread-built record, and the all-Objects result shape
+(~18%, measured by the Str pair).
+
 **DECOMPOSED, 2026-12-12 — IT IS TWO HALVES, AND PEA IS HALF OF IT.**
 
 | kernel | ps/iter | young GC |

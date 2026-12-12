@@ -212,7 +212,18 @@ InlineStringSize	O(1) length	1126	2e5	1	surface:1	2026-12-10
 #   effectsurface:1 / :2 ................... 217 / 428 ps
 #   contsurface:1 .......................... 696 ps
 #   allocsurface:1 / :10 ................... 286 / 677 ps
-UpdateRecord	two-field record, one field replaced [UPPER BOUND: still falling 28% at this window]	11698	2e8	1	allocsurface:2	2026-12-11
+# CORRECTED 2026-12-12: the OPERATION was wrong and the number is now stale.
+# `{ ...r, a = i }` emits `SpreadRecord`, not `UpdateRecord` — confirmed with
+# `MEZZE_DUMP_BC`, which shows `c.SpreadRecord` and no `c.UpdateRecord` for this
+# kernel. `UpdateRecord` exists and has the same all-Objects defect, but nothing
+# in this case reaches it.
+#
+# And the cost fell 3.1x when `SpreadRecord` stopped re-scanning its
+# constant-operand array per call: 10 268 -> 3 333 at n=8e8 with the controls
+# holding (213 and 565), net 2 768 of the tier control. `str interp` in the same
+# run is unchanged at 9 498, which is the control that says the change is
+# spread-specific.
+SpreadRecord	two-field record, one field replaced by a spread; NET of k10 = 2 768 (was 11 698 before the constant-operand fix)	3333	8e8	1	allocsurface:2	2026-12-12
 InterpolateString1	one slot	9873	2e8	1	allocsurface:4	2026-12-11
 CallIndirect	dictionary passed (second case)	689	3e7	1	allocsurface:11	2026-12-11
 DirectAdd	nested arithmetic	771	6e6	1	allocsurface:21	2026-12-11

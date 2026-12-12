@@ -128,8 +128,8 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `MakeSingleFieldRecord` | non-escaping, via a callee | 432 |  | variantcost:2 |
 | `MakeSingleFieldRecord` | loop-carried | 3 994 |  | surface:15 |
 | `ReadFieldByName` | — | | | emitted, no number |
-| `SpreadRecord` | — | | | emitted, no number |
-| `UpdateRecord` | two-field record, one field replaced [UPPER BOUND: still falling 28% at this window] | 11 698 |  | allocsurface:2 |
+| `SpreadRecord` | two-field record, one field replaced by a spread; NET of k10 = 2 768 (was 11 698 before the constant-operand fix) | 3 333 |  | allocsurface:2 |
+| `UpdateRecord` | — | | | emitted, no number |
 
 ## Variants (3 of 7 numbered)
 

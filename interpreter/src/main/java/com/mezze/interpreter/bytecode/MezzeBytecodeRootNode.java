@@ -1598,19 +1598,39 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
          * LinkedHashMap merge entirely. We pre-compute the result
          * Shape + a field-source map at specialization time.
          */
+        /**
+         * THE SPREAD'S INDEX IS CACHED, NOT RE-SCANNED PER CALL.
+         *
+         * <p>`entryNames` is a {@code @ConstantOperand}, and a Bytecode DSL
+         * constant-operand ARRAY is a constant REFERENCE whose ELEMENTS are not
+         * partial-evaluation constants — {@code arr.length} folds, {@code arr[i]}
+         * does not. So the previous guard, which called
+         * {@code hasSingleSpread(entryNames)} and
+         * {@code getSpreadSource(entryNames, values)}, ran a real loop of
+         * {@code "__spread__".equals(entryNames[i])} on EVERY execution, in the
+         * guard chain and again in the body. Both of those SELECT CODE — one is a
+         * guard, the other picks which operand is the source — which is exactly
+         * what must not be read out of a constant array.
+         *
+         * <p>`singleSpreadIndex` is computed once into a {@code @Cached int}, the
+         * guard is an index compare plus a shape identity check on a DYNAMIC
+         * operand, and the body indexes `values` directly. No element of
+         * `entryNames` is touched per call.
+         */
         @Specialization(guards = {
-            "hasSingleSpread(entryNames)",
-            "getSpreadSource(entryNames, values).getShape() == cachedSrcShape"
+            "spreadIdx >= 0",
+            "shapeMatches(values, spreadIdx, cachedSrcShape)"
         }, limit = "3")
         public static MezzeRecord doCachedShape(
                 String[] entryNames, @Variadic Object[] values,
-                @Cached("getSpreadSource(entryNames, values).getShape()") com.mezze.interpreter.values.MezzeRecord.Shape cachedSrcShape,
+                @Cached("singleSpreadIndex(entryNames)") int spreadIdx,
+                @Cached("shapeAtOrNull(values, singleSpreadIndex(entryNames))") com.mezze.interpreter.values.MezzeRecord.Shape cachedSrcShape,
                 @Cached("computeResultShape(entryNames, cachedSrcShape)") com.mezze.interpreter.values.MezzeRecord.Shape resultShape,
                 @Cached(value = "computeFieldMap(entryNames, cachedSrcShape)", dimensions = 1) int[] fieldMap) {
             // fieldMap[i] encodes where result field i comes from:
             //   >= 0 → source record field at that index
             //   < 0  → explicit value at index (-fieldMap[i] - 1)
-            MezzeRecord src = getSpreadSource(entryNames, values);
+            MezzeRecord src = (MezzeRecord) values[spreadIdx];
             Object[] resultValues = new Object[resultShape.getFieldCount()];
             for (int i = 0; i < resultValues.length; i++) {
                 int mapping = fieldMap[i];
@@ -1626,6 +1646,35 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization(replaces = "doCachedShape")
         public static MezzeRecord doGeneric(String[] entryNames, @Variadic Object[] values) {
             return buildSpreadRecord(entryNames, values);
+        }
+
+        /**
+         * The index of the ONE {@code __spread__} entry, or -1 when there is not
+         * exactly one. Read once into a {@code @Cached int} so no element of the
+         * constant-operand array is touched on the hot path.
+         */
+        static int singleSpreadIndex(String[] entryNames) {
+            int found = -1;
+            for (int i = 0; i < entryNames.length; i++) {
+                if ("__spread__".equals(entryNames[i])) {
+                    if (found >= 0) return -1;
+                    found = i;
+                }
+            }
+            return found;
+        }
+
+        /** The shape of the record at [idx], or null when there is not one there. */
+        static com.mezze.interpreter.values.MezzeRecord.Shape shapeAtOrNull(Object[] values, int idx) {
+            if (idx < 0 || idx >= values.length) return null;
+            return values[idx] instanceof MezzeRecord r ? r.getShape() : null;
+        }
+
+        /** The per-call guard: an index compare and a shape identity check. */
+        static boolean shapeMatches(Object[] values, int idx,
+                                    com.mezze.interpreter.values.MezzeRecord.Shape expected) {
+            if (expected == null || idx < 0 || idx >= values.length) return false;
+            return values[idx] instanceof MezzeRecord r && r.getShape() == expected;
         }
 
         /** True when there's exactly one __spread__ entry (the common case). */
