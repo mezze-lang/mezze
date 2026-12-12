@@ -99,7 +99,10 @@ public final class WsNatives {
         }
         Socket s = new Socket();
         try {
-            WsClient.create().connect(URI.create(url), new Listener(s));
+            // TCP_NODELAY: frames are small and conversational; with Nagle on, a
+            // frame written before the peer ACKs the last waits out the 40 ms
+            // delayed ACK (see HttpServerNatives.NO_DELAY).
+            WsClient.create(b -> b.socketOptions(HttpServerNatives.NO_DELAY)).connect(URI.create(url), new Listener(s));
             if (!s.opened.await(timeoutMs, TimeUnit.MILLISECONDS)) {
                 return SocketNatives.connectFailed(url, "no WebSocket handshake within " + timeoutMs + " ms");
             }

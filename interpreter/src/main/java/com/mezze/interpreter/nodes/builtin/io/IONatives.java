@@ -602,6 +602,7 @@ public final class IONatives {
         MezzeRecord config = (configObj instanceof MezzeRecord c) ? c : MezzeRecord.empty();
 
         var builder = WebClient.builder()
+            .socketOptions(HttpServerNatives.NO_DELAY)
             .connectTimeout(Duration.ofMillis(getIntOrDefault(config, "connect_timeout_ms", 10000)))
             .followRedirects(getBoolOrDefault(config, "follow_redirects", true))
             .maxRedirects(getIntOrDefault(config, "max_redirects", 10))

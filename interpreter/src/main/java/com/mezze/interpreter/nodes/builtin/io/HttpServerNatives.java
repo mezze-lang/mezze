@@ -80,6 +80,19 @@ import java.util.concurrent.TimeUnit;
  */
 public final class HttpServerNatives {
 
+    /**
+     * Socket options for every connection mez opens or accepts: TCP_NODELAY.
+     *
+     * Helidon leaves Nagle's algorithm on. A response written in more than one
+     * piece — an SSE stream's events, a WebSocket's frames, a chunked body — then
+     * holds each small write until the previous one is ACKed, and the peer
+     * delays that ACK by up to 40 ms. Measured on the native web smoke: its SSE
+     * exchange and its WebSocket echo took ~42 ms each, two thirds of the
+     * program's run; with no delay, a few hundred microseconds.
+     */
+    static final java.util.function.Consumer<io.helidon.common.socket.SocketOptions.Builder> NO_DELAY =
+        o -> o.tcpNoDelay(true);
+
     private HttpServerNatives() {
     }
 
@@ -297,6 +310,7 @@ public final class HttpServerNatives {
         var serverBuilder = WebServer.builder()
             .host(host)
             .port(port)
+            .connectionOptions(NO_DELAY)
             .routing(rules -> rules.any((req, res) ->
                 dispatch(truffleCtx, handler, chain, scope, inFlight, streamBodies, req, res)));
         // WebSocket endpoints are an upgrade negotiated by Helidon before any HTTP
