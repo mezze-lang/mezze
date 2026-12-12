@@ -22,85 +22,158 @@ fun NodeIR.transformChildren(f: (NodeIR) -> NodeIR): NodeIR = when (this) {
     is ReadLocalIR, is ReadCaptureIR, is ReadArgIR, is ReadGlobalByHashIR, is ReadGlobalFnByHashIR,
     is EffectBindingIR, is MakeLambdaIR -> this
 
-    is InterpolatedStringIR -> copy(parts = parts.map { p ->
+    // Every arm below hands back THIS node when [f] returned each child as it
+    // was — the same node, not an equal copy — and copies only what changed.
+    // Read-only walks ([forEachChildIR]) go through here, and copying every node
+    // they visited (with a fresh list per child list) was most of what lowering
+    // a project allocated. Children are still passed to [f] in the same order.
+    is InterpolatedStringIR -> parts.mapShared { p ->
         when (p) {
             is StringPartIR.Lit -> p
-            is StringPartIR.Expr -> StringPartIR.Expr(f(p.node))
+            is StringPartIR.Expr -> f(p.node).let { n -> if (n === p.node) p else StringPartIR.Expr(n) }
         }
-    })
-    is WriteLocalIR -> copy(value = f(value))
-    is CallDirectIR -> copy(args = args.map(f))
-    is PartialApplyDirectIR -> copy(partialFields = partialFields.map { it.copy(value = f(it.value)) })
-    is CallLocalIR -> copy(arg = f(arg))
-    is CallNativeIR -> copy(arg = f(arg), args = args.map(f))
-    is CallIndirectIR -> copy(function = f(function), arg = f(arg))
-    is InspectIR -> copy(value = f(value))
-    is CallIndirectScalarIR -> copy(function = f(function), args = args.map(f))
-    is DictMethodCallIR -> copy(arg = f(arg))
-    is InlineBinaryOpIR -> copy(left = f(left), right = f(right))
-    is SpecializedCallIR -> copy(args = args.map(f))
-    is MakeRecordIR -> copy(fields = fields.map { it.copy(value = f(it.value)) })
-    is ReadFieldIR -> copy(record = f(record))
-    is RecordUpdateIR -> copy(record = f(record), updates = updates.map { it.copy(value = f(it.value)) })
-    is MakeVariantIR -> copy(payload = payload?.let(f))
-    is MatchIR -> copy(scrutinee = f(scrutinee), cases = cases.map { c ->
-        c.copy(
-            pattern = c.pattern.transformChildren(f),
-            guard = c.guard?.let(f),
-            body = f(c.body),
-            ifLetBindings = c.ifLetBindings.map { b -> b.copy(expr = f(b.expr), pattern = b.pattern.transformChildren(f)) },
-        )
-    })
-    is MakeSeqIR -> copy(elements = elements.map { e ->
+    }.let { ps -> if (ps === parts) this else copy(parts = ps) }
+    is WriteLocalIR -> f(value).let { v -> if (v === value) this else copy(value = v) }
+    is CallDirectIR -> args.mapShared(f).let { a -> if (a === args) this else copy(args = a) }
+    is PartialApplyDirectIR -> partialFields.mapShared { it.withValue(f(it.value)) }
+        .let { pf -> if (pf === partialFields) this else copy(partialFields = pf) }
+    is CallLocalIR -> f(arg).let { a -> if (a === arg) this else copy(arg = a) }
+    is CallNativeIR -> {
+        val a = f(arg); val xs = args.mapShared(f)
+        if (a === arg && xs === args) this else copy(arg = a, args = xs)
+    }
+    is CallIndirectIR -> {
+        val fn = f(function); val a = f(arg)
+        if (fn === function && a === arg) this else copy(function = fn, arg = a)
+    }
+    is InspectIR -> f(value).let { v -> if (v === value) this else copy(value = v) }
+    is CallIndirectScalarIR -> {
+        val fn = f(function); val xs = args.mapShared(f)
+        if (fn === function && xs === args) this else copy(function = fn, args = xs)
+    }
+    is DictMethodCallIR -> f(arg).let { a -> if (a === arg) this else copy(arg = a) }
+    is InlineBinaryOpIR -> {
+        val l = f(left); val r = f(right)
+        if (l === left && r === right) this else copy(left = l, right = r)
+    }
+    is SpecializedCallIR -> args.mapShared(f).let { a -> if (a === args) this else copy(args = a) }
+    is MakeRecordIR -> fields.mapShared { it.withValue(f(it.value)) }.let { fs -> if (fs === fields) this else copy(fields = fs) }
+    is ReadFieldIR -> f(record).let { r -> if (r === record) this else copy(record = r) }
+    is RecordUpdateIR -> {
+        val r = f(record); val us = updates.mapShared { it.withValue(f(it.value)) }
+        if (r === record && us === updates) this else copy(record = r, updates = us)
+    }
+    is MakeVariantIR -> {
+        val p = payload?.let(f)
+        if (p === payload) this else copy(payload = p)
+    }
+    is MatchIR -> {
+        val sc = f(scrutinee)
+        val cs = cases.mapShared { c ->
+            val pattern = c.pattern.transformChildren(f)
+            val guard = c.guard?.let(f)
+            val body = f(c.body)
+            val bindings = c.ifLetBindings.mapShared { b ->
+                val e = f(b.expr); val pt = b.pattern.transformChildren(f)
+                if (e === b.expr && pt === b.pattern) b else b.copy(expr = e, pattern = pt)
+            }
+            if (pattern === c.pattern && guard === c.guard && body === c.body && bindings === c.ifLetBindings) c
+            else c.copy(pattern = pattern, guard = guard, body = body, ifLetBindings = bindings)
+        }
+        if (sc === scrutinee && cs === cases) this else copy(scrutinee = sc, cases = cs)
+    }
+    is MakeSeqIR -> elements.mapShared { e ->
         when (e) {
-            is SeqElementIR.Regular -> SeqElementIR.Regular(f(e.node))
-            is SeqElementIR.Spread -> SeqElementIR.Spread(f(e.node))
+            is SeqElementIR.Regular -> f(e.node).let { n -> if (n === e.node) e else SeqElementIR.Regular(n) }
+            is SeqElementIR.Spread -> f(e.node).let { n -> if (n === e.node) e else SeqElementIR.Spread(n) }
         }
-    })
-    is SeqGetIR -> copy(seq = f(seq), index = f(index))
-    is IfIR -> copy(cond = f(cond), thenBr = f(thenBr), elseBr = f(elseBr))
-    is BlockIR -> copy(stmts = stmts.map { s ->
-        when (s) {
-            is StmtIR.Let -> s.copy(value = f(s.value))
-            is StmtIR.Expr -> s.copy(node = f(s.node))
+    }.let { es -> if (es === elements) this else copy(elements = es) }
+    is SeqGetIR -> {
+        val sq = f(seq); val i = f(index)
+        if (sq === seq && i === index) this else copy(seq = sq, index = i)
+    }
+    is IfIR -> {
+        val c = f(cond); val t = f(thenBr); val e = f(elseBr)
+        if (c === cond && t === thenBr && e === elseBr) this else copy(cond = c, thenBr = t, elseBr = e)
+    }
+    is BlockIR -> {
+        val ss = stmts.mapShared { s ->
+            when (s) {
+                is StmtIR.Let -> f(s.value).let { v -> if (v === s.value) s else s.copy(value = v) }
+                is StmtIR.Expr -> f(s.node).let { n -> if (n === s.node) s else s.copy(node = n) }
+            }
         }
-    }, result = f(result))
-    is FusedChainIR -> copy(
-        source = mapSourceIR(source, f),
-        stages = stages.map { st ->
+        val r = f(result)
+        if (ss === stmts && r === result) this else copy(stmts = ss, result = r)
+    }
+    is FusedChainIR -> {
+        val src = mapSourceIR(source, f)
+        val sts = stages.mapShared { st ->
             when (st) {
-                is StageIR.Take -> StageIR.Take(f(st.n))
-                is StageIR.Drop -> StageIR.Drop(f(st.n))
+                is StageIR.Take -> f(st.n).let { n -> if (n === st.n) st else StageIR.Take(n) }
+                is StageIR.Drop -> f(st.n).let { n -> if (n === st.n) st else StageIR.Drop(n) }
                 // THE SECOND SOURCE IS REWRITTEN TOO. A walker that skipped it
                 // would hand later passes nodes it had not visited, and
                 // `DeadLetEliminator` walks through here — a `let` referenced
                 // only by the second source would look dead.
-                is StageIR.Zip -> StageIR.Zip(mapSourceIR(st.second, f))
+                is StageIR.Zip -> mapSourceIR(st.second, f).let { s2 -> if (s2 === st.second) st else StageIR.Zip(s2) }
                 // The INNER source is rewritten for the same reason the
                 // zip's second one is: it holds NodeIRs no other walk
                 // reaches. The lambda is a hash, like Map's and Filter's.
-                is StageIR.FlatMap -> StageIR.FlatMap(st.f, mapSourceIR(st.inner, f))
+                is StageIR.FlatMap -> mapSourceIR(st.inner, f).let { i -> if (i === st.inner) st else StageIR.FlatMap(st.f, i) }
                 is StageIR.Map, is StageIR.Filter, is StageIR.TakeWhile, is StageIR.DropWhile -> st
                 StageIR.Enumerate -> st
             }
-        },
-        sink = when (val k = sink) {
-            is SinkIR.Fold -> k.copy(init = f(k.init))
-            is SinkIR.Scan -> k.copy(init = f(k.init))
+        }
+        val snk = when (val k = sink) {
+            is SinkIR.Fold -> f(k.init).let { i -> if (i === k.init) k else k.copy(init = i) }
+            is SinkIR.Scan -> f(k.init).let { i -> if (i === k.init) k else k.copy(init = i) }
             is SinkIR.ForEach, SinkIR.Sum, SinkIR.SumFloat, SinkIR.Product, SinkIR.ProductFloat, SinkIR.Count,
             is SinkIR.Reduce, is SinkIR.Any, is SinkIR.All, is SinkIR.Find, is SinkIR.FindIndex,
             SinkIR.ToSeq, SinkIR.ToList, is SinkIR.None, SinkIR.First, SinkIR.Last, SinkIR.Min, SinkIR.Max,
             is SinkIR.MinBy, is SinkIR.MaxBy, is SinkIR.Partition -> k
-        },
-        fallback = fallback?.let(f),
-    )
-    is HandleIR -> copy(body = f(body), handlers = handlers.map { h -> h.copy(params = h.params?.let(f)) })
-    is PerformOpIR -> copy(arg = f(arg))
+        }
+        val fb = fallback?.let(f)
+        if (src === source && sts === stages && snk === sink && fb === fallback) this
+        else copy(source = src, stages = sts, sink = snk, fallback = fb)
+    }
+    is HandleIR -> {
+        val b = f(body)
+        val hs = handlers.mapShared { h ->
+            val ps = h.params?.let(f)
+            if (ps === h.params) h else h.copy(params = ps)
+        }
+        if (b === body && hs === handlers) this else copy(body = b, handlers = hs)
+    }
+    is PerformOpIR -> f(arg).let { a -> if (a === arg) this else copy(arg = a) }
+}
+
+/** This field with [v] as its value: itself when [v] is the value it has. */
+private fun FieldIR.withValue(v: NodeIR): FieldIR = if (v === value) this else copy(value = v)
+
+/**
+ * [f] of each element in order, as `map` — but the list itself when [f] returned
+ * every element unchanged (the same object), so a walk that rewrites nothing
+ * allocates nothing.
+ */
+private inline fun <T> List<T>.mapShared(f: (T) -> T): List<T> {
+    var out: ArrayList<T>? = null
+    for (i in indices) {
+        val x = this[i]
+        val y = f(x)
+        if (out == null) {
+            if (y === x) continue
+            out = ArrayList(size)
+            for (j in 0 until i) out.add(this[j])
+        }
+        out.add(y)
+    }
+    return out ?: this
 }
 
 /** A pattern's sub-expressions: only a literal pattern has one. */
 fun PatternIR.transformChildren(f: (NodeIR) -> NodeIR): PatternIR = when (this) {
-    is PatternIR.Literal -> PatternIR.Literal(f(value))
+    is PatternIR.Literal -> f(value).let { v -> if (v === value) this else PatternIR.Literal(v) }
     is PatternIR.Variant, is PatternIR.Wildcard, is PatternIR.Record, is PatternIR.Seq, is PatternIR.StringInterp -> this
 }
 
@@ -121,12 +194,19 @@ fun NodeIR.transformBottomUp(f: (NodeIR) -> NodeIR): NodeIR = f(transformChildre
  * the other.
  */
 fun mapSourceIR(s: SourceIR, f: (NodeIR) -> NodeIR): SourceIR = when (s) {
-    is SourceIR.RangeSeq -> SourceIR.RangeSeq(f(s.start), f(s.end))
-    is SourceIR.RangeStepSeq -> SourceIR.RangeStepSeq(f(s.start), f(s.end), f(s.step))
-    is SourceIR.RawSeq -> SourceIR.RawSeq(f(s.xs))
-    is SourceIR.RawList -> SourceIR.RawList(f(s.xs))
-    is SourceIR.RawBytes -> SourceIR.RawBytes(f(s.xs))
-    is SourceIR.Opaque -> SourceIR.Opaque(f(s.expr))
+    // [s] itself when nothing in it changed, as [transformChildren] does.
+    is SourceIR.RangeSeq -> {
+        val a = f(s.start); val b = f(s.end)
+        if (a === s.start && b === s.end) s else SourceIR.RangeSeq(a, b)
+    }
+    is SourceIR.RangeStepSeq -> {
+        val a = f(s.start); val b = f(s.end); val c = f(s.step)
+        if (a === s.start && b === s.end && c === s.step) s else SourceIR.RangeStepSeq(a, b, c)
+    }
+    is SourceIR.RawSeq -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawSeq(x) }
+    is SourceIR.RawList -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawList(x) }
+    is SourceIR.RawBytes -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawBytes(x) }
+    is SourceIR.Opaque -> f(s.expr).let { x -> if (x === s.expr) s else SourceIR.Opaque(x) }
 }
 
 /**

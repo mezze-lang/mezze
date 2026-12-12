@@ -3,6 +3,8 @@ package com.mezze.language.truffleir
 import com.mezze.language.typedast.Hash
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
 /**
@@ -73,5 +75,37 @@ class IRWalkTest {
         // The count is what a skipped slot would change.
         val placed = Regex("LongLitIR\\(value=1,").findAll(everything().toString()).count()
         assertEquals(placed, countMarkers(everything()))
+    }
+
+    @Test
+    fun `a walk that changes nothing hands back the very same tree`() {
+        // A read-only visit goes through transformChildren; copying every node it
+        // passed was most of what lowering allocated.
+        val tree = everything()
+        assertSame(tree, tree.transformChildren { it })
+        assertSame(tree, tree.transformBottomUp { it })
+        (tree as BlockIR).stmts.forEach { st ->
+            val node = when (st) { is StmtIR.Let -> st.value; is StmtIR.Expr -> st.node }
+            assertSame(node, node.transformChildren { it }, "copied although nothing changed: $node")
+        }
+    }
+
+    @Test
+    fun `a change copies only the path to it`() {
+        val tree = everything() as BlockIR
+        val target = (tree.stmts[4] as StmtIR.Expr).node as CallDirectIR
+        val rewritten = tree.transformBottomUp { if (it === target.args[1]) LongLitIR(3, src) else it } as BlockIR
+
+        assertNotSame(tree, rewritten)
+        val call = (rewritten.stmts[4] as StmtIR.Expr).node as CallDirectIR
+        assertEquals(listOf(1L, 3L), call.args.map { (it as LongLitIR).value })
+        assertSame(target.args[0], call.args[0])
+        // Every other statement, and the result, is the original object.
+        tree.stmts.indices.filter { it != 4 }.forEach { i -> assertSame(tree.stmts[i], rewritten.stmts[i]) }
+        assertSame(tree.result, rewritten.result)
+        // And the rewrite equals what copying everything gave.
+        assertEquals(tree.copy(stmts = tree.stmts.mapIndexed { i, st ->
+            if (i == 4) StmtIR.Expr(target.copy(args = listOf(target.args[0], LongLitIR(3, src))), (st as StmtIR.Expr).src) else st
+        }), rewritten)
     }
 }
