@@ -535,6 +535,69 @@ from 1e6 to 2e7 ops moved the control from 3 419 to 1 109. **A control is only a
 control at an n that gives IT a real window** — otherwise the tier control is the
 `sorted_set` twin, which is ab.sh rule 6.
 
+### 5d. A PARTIALLY overridden record spread costs 24x writing the fields out — kind B, ceiling in-case
+
+`bench/cases/recsplit`, 2026-12-12, N=8e8, min of 3, one process per kernel. Six
+kernels built to make the split PERF-LOG asked for and never got — item 6's
+"this is close to a bare native call, so the split is not yet made".
+
+| kernel | ps/iter | net of k6 | young GC |
+|---|---|---|---|
+| 1 control, 2 params | 207 | — | 1 |
+| 6 ARITY CONTROL, 3 params | 414 | — | 2 |
+| 2 field read only | 413 | -1 | 3 |
+| 3 record built and dead in the iteration | 416 | +2 | 3 |
+| 4 carried, written FIELD BY FIELD | 411 | -3 | **128** |
+| 5 carried, written as `{ ...r, a = i }` | **9 959** | **+9 545** | 981 |
+
+Kernels 4 and 5 are SEMANTICALLY IDENTICAL — `R` has exactly `a` and `b`, so
+`{ ...r, a = i }` IS `{ a = i, b = r.b }` — and their checksums agree. **The
+spread is 96% of the cost and the ceiling is kernel 4, in the same case at the
+same n: 24x.**
+
+**AND IT IS NOT THE LOOP-CARRIED ALLOCATION, which item 6 below blames.** Kernel
+4 carries its record through the loop phi, outlives every expression, and
+allocates for real — 128 young collections against the control's 2 — and costs
+411 ps against the arity control's 414. Carrying a record costs NOTHING
+MEASURABLE IN TIME. Item 6's 23x is 159 ps in `variantcost` against ~3 769 in
+`surface`, which is a CROSS-CASE comparison; `perf/coverage.tsv`'s own note says
+two rows mean something together only when they share a case, an n and a
+control. In one case they do not differ. Item 6 needs rewriting around this.
+
+Kernel 3 confirms the other half of item 6 and costs nothing either: a record
+built and dead inside the iteration is scalarised, and the GC count proves it —
+3 collections, the same as the control, so no allocation survives at all.
+
+**THE LEVER EXISTS AND DECLINES THE PARTIAL CASE.** Line 1090 of this file
+records `record spread, fully overridden  ~9 400 -> 278` under
+`ParamScalarizationTest`, and line 2821 a spread at 13 955 -> 278, 50x. So a pass
+already rewrites a spread when EVERY field of the source is overridden. Here only
+`a` is overridden and `b` comes from `r`, so it declines — and a partial override
+is the shape "update one field of my state" always has. A spread lowers to a
+`__spread__` field carrying the whole source record (line 2814). When the
+source's full field set is known statically, `{ ...r, a = i }` can be rewritten to
+`{ a = i, b = r.b }`, which kernel 4 shows costs nothing. NOT attempted here;
+measured first, as [[ceiling_first]] asks.
+
+#### A compiler bug found by the kernel that would not run
+
+The obvious spelling of kernel 3 — a `do` block with a `let` for the temporary —
+is admitted to `FusedLongTailLoop3P` and then fails at runtime:
+
+    error[I0004]: Unexpected values provided for
+      MezzeBytecodeRootNodeGen.FusedLongTailLoop3P_Node ...
+      [..., {a = 1, b = 7}, ...]
+      [Integer,Long,Long,MezzeRecord,Long,Long,Long,Long]
+
+The third parameter is a RECORD and that tier has no specialisation for one. The
+program typechecks and is valid. Kernels 4 and 5 carry the same record and run,
+and the same loop WITHOUT the do-block runs, so the `do` + `let` in the else
+branch is the trigger — the self-tail analysis appears to read that shape as
+all-primitive and admit it. Minimal repro at `scratchpad/fltlbug`; the case header
+carries it too. NOT caused by the mono change committed earlier today: that pass
+only rewrites `let` bindings inside blocks and this is a top-level decl, and the
+failure is in `BytecodeCompiler`'s tier selection.
+
 ### 6. A loop-carried allocation materialises — 23x, kind C
 
 A record built in a callee and consumed immediately costs 159 ps net

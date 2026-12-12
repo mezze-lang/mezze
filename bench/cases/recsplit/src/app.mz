@@ -1,0 +1,172 @@
+## WHAT A LOOP-CARRIED RECORD UPDATE IS ACTUALLY MADE OF.
+##
+## THE OWED SPLIT. `allocsurface:2` reads ~9 700 ps/iter net of its tier control
+## for `{ ...r, a = i }` carried in a loop parameter, and PERF-LOG has recorded
+## the cause for a while — "no record pass can erase a record that outlives its
+## expression" — with the open part stated as "this is close to a bare native
+## call, so THE SPLIT IS NOT YET MADE". That is this case: one number of ~10 ns
+## decomposed into the things it could be, each isolated by one kernel against
+## the next.
+##
+## FOUR CANDIDATE COSTS, and the kernels that separate them:
+##
+##   the LOOP PHI      k3 - k2   a record built AND consumed inside one
+##                               iteration, never carried, against the same
+##                               record carried in a parameter. PEA scalarises
+##                               the first and cannot the second, which PERF-LOG
+##                               item 6 prices at 159 ps against ~3 769.
+##   the SPREAD        k4 - k3   `{ ...r, a = i }` against `{ a = i, b = r.b }`,
+##                               the same new record written without a spread.
+##                               A spread lowers to a `__spread__` field carrying
+##                               the WHOLE source record, which PERF-LOG measured
+##                               at 40-50x before a pass reached it.
+##   the FIELD READ    k2 - k1   reading `r.a` every iteration with no record
+##                               built at all.
+##   ARITY             k5 - k1   kernel 1 carries two parameters and the record
+##                               kernels carry three, and allocsurface already
+##                               measured the fused-tier arity cliff at ~2.6x
+##                               for FOUR. k5 is three parameters of plain Ints,
+##                               so whatever the third parameter costs is in it
+##                               and is NOT the record's.
+##
+## READ k5, NOT k1, AS THE CONTROL for the record kernels — ab.sh rule 6. k1 is
+## here only to price the field read and to show the machine is sane.
+##
+## ONE KERNEL PER PROCESS — see bench/scripts/ab.sh.
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
+
+pub type R = { a: Int, b: Int }
+
+## 1. CONTROL: two Int parameters, nothing allocates, no record anywhere.
+let go_c = { i, acc } ->
+  if i <= 0 then acc
+  else go_c { i = i - 1, acc = acc + i }
+let k_control = { n } -> go_c { i = n, acc = 0 }
+
+## 2. FIELD READ ONLY. The record is carried but NEVER rebuilt, so there is one
+##    allocation for the whole loop and a field read per iteration. Isolates the
+##    read from the build.
+let go_r = { i, acc, r } ->
+  if i <= 0 then acc
+  else go_r { i = i - 1, acc = acc + r.a, r = r }
+let k_read = { n } -> go_r { i = n, acc = 0, r = { a = 1, b = 7 } }
+
+## 3. BUILT AND CONSUMED INSIDE THE ITERATION, never carried. PEA should
+##    scalarise this one away entirely — item 6 prices the shape at 159 ps.
+##
+## THE OBVIOUS SPELLING OF THIS KERNEL CRASHES THE COMPILER, which is how the
+## bug below was found. Written with a do-block and a `let` for the temporary —
+##
+##     else do
+##       let tmp: R = { a = i, b = r.b }
+##       go_t { i = i - 1, acc = acc + tmp.a, r = r }
+##
+## — the loop is admitted to `FusedLongTailLoop3P` and then fails at runtime:
+##
+##     error[I0004]: Unexpected values provided for
+##       MezzeBytecodeRootNodeGen.FusedLongTailLoop3P_Node ...
+##       [..., {a = 1, b = 7}, ...]
+##       [Integer,Long,Long,MezzeRecord,Long,Long,Long,Long]
+##
+## The third parameter is a RECORD and that tier has no specialisation for one.
+## Kernels 4 and 5 carry the same record and run, and the same loop without the
+## do-block runs, so the `do` + `let` in the else branch is the trigger — the
+## self-tail analysis appears to read that shape as all-primitive. A program that
+## typechecks and is valid must not fail this way. Repro kept at
+## scratchpad/fltlbug; recorded in PERF-LOG.
+##
+## So the temporary is consumed through a CALL instead, which keeps the point of
+## the kernel — a record built and dead within the iteration, never carried.
+let geta = { x: R } -> x.a
+let go_t = { i, acc, r } ->
+  if i <= 0 then acc
+  else go_t { i = i - 1, acc = acc + geta { x = { a = i, b = r.b } }, r = r }
+let k_temp = { n } -> go_t { i = n, acc = 0, r = { a = 1, b = 7 } }
+
+## 4. CARRIED, WRITTEN WITHOUT A SPREAD. The new record outlives the expression,
+##    so no pass can erase it — but it is spelled field by field.
+let go_e = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_e { i = i - 1, acc = acc + r.a, r = { a = i, b = r.b } }
+let k_explicit = { n } -> go_e { i = n, acc = 0, r = { a = 0, b = 7 } }
+
+## 5. CARRIED, WITH A SPREAD — allocsurface:2's exact shape.
+let go_u = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_u { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+let k_spread = { n } -> go_u { i = n, acc = 0, r = { a = 0, b = 7 } }
+
+## 6. ARITY CONTROL: three parameters, all plain Ints, no record. Whatever the
+##    third carried parameter costs on its own is here.
+let go_3 = { i, acc, p } ->
+  if i <= 0 then acc + p
+  else go_3 { i = i - 1, acc = acc + i, p = p }
+let k_arity = { n } -> go_3 { i = n, acc = 0, p = 7 }
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 200000000 }
+
+  if k == 1 then do
+    k_control { n = n }
+    k_control { n = n }
+    k_control { n = n }
+    report { name = "1 control 2 params ", n = n, r = time_it { f = {} -> k_control { n = n } } }
+    report { name = "1 control 2 params ", n = n, r = time_it { f = {} -> k_control { n = n } } }
+    report { name = "1 control 2 params ", n = n, r = time_it { f = {} -> k_control { n = n } } }
+  else if k == 2 then do
+    k_read { n = n }
+    k_read { n = n }
+    k_read { n = n }
+    report { name = "2 field read only  ", n = n, r = time_it { f = {} -> k_read { n = n } } }
+    report { name = "2 field read only  ", n = n, r = time_it { f = {} -> k_read { n = n } } }
+    report { name = "2 field read only  ", n = n, r = time_it { f = {} -> k_read { n = n } } }
+  else if k == 3 then do
+    k_temp { n = n }
+    k_temp { n = n }
+    k_temp { n = n }
+    report { name = "3 temp, not carried", n = n, r = time_it { f = {} -> k_temp { n = n } } }
+    report { name = "3 temp, not carried", n = n, r = time_it { f = {} -> k_temp { n = n } } }
+    report { name = "3 temp, not carried", n = n, r = time_it { f = {} -> k_temp { n = n } } }
+  else if k == 4 then do
+    k_explicit { n = n }
+    k_explicit { n = n }
+    k_explicit { n = n }
+    report { name = "4 carried, explicit", n = n, r = time_it { f = {} -> k_explicit { n = n } } }
+    report { name = "4 carried, explicit", n = n, r = time_it { f = {} -> k_explicit { n = n } } }
+    report { name = "4 carried, explicit", n = n, r = time_it { f = {} -> k_explicit { n = n } } }
+  else if k == 5 then do
+    k_spread { n = n }
+    k_spread { n = n }
+    k_spread { n = n }
+    report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
+    report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
+    report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
+  else do
+    k_arity { n = n }
+    k_arity { n = n }
+    k_arity { n = n }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
