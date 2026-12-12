@@ -810,7 +810,13 @@ class Checker(internal val input: CoreInput) {
     /** A value checked against its annotation: a function's parameters and result are the annotation's, and its row the declared one. */
     private fun checkAgainst(inferred0: MezzeType, annotated0: MezzeType, native: Boolean = false, at: Loc? = null): MezzeType {
         val inferred = s.prune(inferred0)
-        if (inferred !is FunctionType || annotated0 !is FunctionType) { fits(inferred, annotated0); return annotated0 }
+        if (inferred !is FunctionType || annotated0 !is FunctionType) {
+            // A value's annotation that writes `<...>` on a function it holds (a record of handlers) has no caller to be open to:
+            // the value is what fills it. Left as the annotation wrote it, the row is rigid, the value's effects bounce off it, and
+            // whatever later calls the field sees none.
+            if (annotated0 is FunctionType) { fits(inferred, annotated0); return annotated0 }
+            return s.filledBy(annotated0) { fits(inferred, it) }
+        }
         var annotated: FunctionType = annotated0
         try { takes(inferred.paramType, annotated.paramType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.PARAM)); throw e }
         try { s.unify(inferred.returnType, annotated.returnType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.RETURN)); throw e }
@@ -1695,7 +1701,7 @@ class Checker(internal val input: CoreInput) {
         }
         // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both —
         // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
-        if (widens(a, b, 0)) return widened(a, b, site)
+        if (widens(a, b)) return widened(a, b, site)
         meet(a, b, site)
         return a
     }
@@ -1719,17 +1725,16 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** Whether joining [a] and [b] makes a group that holds both's tags, at the top or in an argument. */
-    private fun widens(a: MezzeType, b: MezzeType, depth: Int): Boolean {
-        if (depth > 4) return false
+    private fun widens(a: MezzeType, b: MezzeType): Boolean {
         if (groups(a, b) != null) return true
         val x = application(a) ?: return false
         val y = application(b) ?: return false
         if (x.constructor != y.constructor || x.identity != y.identity || x.args.size != y.args.size) return false
-        return x.args.indices.any { widens(x.args[it], y.args[it], depth + 1) }
+        return x.args.indices.any { widens(x.args[it], y.args[it]) }
     }
 
     private inline fun widened(a: MezzeType, b: MezzeType, site: () -> Site): MezzeType {
-        val made = widenedAt(a, b, 0)
+        val made = widenedAt(a, b)
         for ((x, y) in toMeet) meet(x, y, site)
         toMeet.clear()
         return made
@@ -1738,7 +1743,7 @@ class Checker(internal val input: CoreInput) {
     private val toMeet = ArrayList<Pair<MezzeType, MezzeType>>()
 
     /** The join of [a] and [b] where [widens] says there is one; what is to be made equal beside it is left in [toMeet]. */
-    private fun widenedAt(a: MezzeType, b: MezzeType, depth: Int): MezzeType {
+    private fun widenedAt(a: MezzeType, b: MezzeType): MezzeType {
         groups(a, b)?.let { (va, vb) ->
             val both = LinkedHashMap<String, MezzeType?>(va.constructors)
             for ((k, y) in vb.constructors) {
@@ -1749,8 +1754,8 @@ class Checker(internal val input: CoreInput) {
         }
         val x = application(a)
         val y = application(b)
-        if (x != null && y != null && widens(a, b, depth)) {
-            return TypeApplication(x.constructor, x.args.indices.map { i -> if (widens(x.args[i], y.args[i], depth + 1)) widenedAt(x.args[i], y.args[i], depth + 1) else x.args[i].also { toMeet += it to y.args[i] } }, x.identity)
+        if (x != null && y != null && widens(a, b)) {
+            return TypeApplication(x.constructor, x.args.indices.map { i -> if (widens(x.args[i], y.args[i])) widenedAt(x.args[i], y.args[i]) else x.args[i].also { toMeet += it to y.args[i] } }, x.identity)
         }
         toMeet += a to b
         return a
@@ -2172,11 +2177,31 @@ class Checker(internal val input: CoreInput) {
         }
     }
 
+    /**
+     * The functions [t] is, or holds: a handler stored in a record, a variant's payload or a list is as much a callback of
+     * the call as one passed beside it. A call that consumes them — its result carries none on — performs what they do.
+     */
+    private fun heldCallbacks(t: MezzeType, into: MutableList<FunctionType>, walk: com.mezze.language.ast.SharedWalk<Unit>) {
+        val x = s.prune(t)
+        // A part met again was found the first time: a type is a graph, and this is what ends the walk over it.
+        if (!walk.first(x)) return
+        when (x) {
+            is FunctionType -> into += x
+            is RecordType -> for (f in s.record(x).fields.values) heldCallbacks(f, into, walk)
+            is VariantType -> for (f in s.variant(x).constructors.values) if (f != null) heldCallbacks(f, into, walk)
+            is TypeApplication -> for (a in x.args) heldCallbacks(a, into, walk)
+            is NewtypeType -> heldCallbacks(x.wrappedType, into, walk)
+            else -> Unit
+        }
+    }
+
     /** What the callbacks among [params] perform, performed by the call itself: the effects their open rows took, less those the callee catches. */
     internal fun charge(params: MezzeType) {
         val p = s.prune(params) as? RecordType ?: return
-        for (t in s.record(p).fields.values) {
-            val cb = s.prune(t) as? FunctionType ?: continue
+        val walk = com.mezze.language.ast.SharedWalk<Unit>()
+        val callbacks = ArrayList<FunctionType>()
+        for (t in s.record(p).fields.values) heldCallbacks(t, callbacks, walk)
+        for (cb in callbacks) {
             val row = cb.effects ?: continue
             if (row.rowVar == null) continue
             ambient?.polymorphic = true
@@ -2295,7 +2320,7 @@ class Checker(internal val input: CoreInput) {
             if (s.prune(t) is FunctionType) continue
             val given = (out ?: args.fields)[k] ?: continue
             val pairs = ArrayList<Pair<FunctionType, FunctionType>>()
-            callbacks(t, given, pairs, 0)
+            callbacks(t, given, pairs)
             if (pairs.size < 2) continue
             val byTail = LinkedHashMap<RowVar, ArrayList<FunctionType>>()
             for ((want, have) in pairs) {
@@ -2326,7 +2351,7 @@ class Checker(internal val input: CoreInput) {
         for ((k, t) in params.fields) {
             val given = (out ?: args.fields)[k] ?: continue
             val pairs = ArrayList<Pair<FunctionType, FunctionType>>()
-            callbacks(t, given, pairs, 0)
+            callbacks(t, given, pairs)
             val direct = s.prune(t) is FunctionType
             for ((want, have) in pairs) {
                 val row = want.effects?.let(s::effects) ?: continue
@@ -2336,7 +2361,7 @@ class Checker(internal val input: CoreInput) {
             }
         }
         for (group in across.values) {
-            if (group.mapTo(HashSet()) { it.first }.size < 2 || group.none { it.third }) continue
+            if (group.mapTo(HashSet()) { it.first }.size < 2) continue
             val rows = group.map { it.second.effects?.let(s::effects) }
             val first = rows[0]
             if (rows.all { (it?.allEffectNames ?: emptySet<String>()) == (first?.allEffectNames ?: emptySet<String>()) && it?.rowVar == first?.rowVar }) continue
@@ -2363,17 +2388,16 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The callbacks of [given] at the places [want] has functions: through records' fields and type arguments. */
-    private fun callbacks(want0: MezzeType, given0: MezzeType, into: MutableList<Pair<FunctionType, FunctionType>>, depth: Int) {
-        if (depth > 6) return
+    private fun callbacks(want0: MezzeType, given0: MezzeType, into: MutableList<Pair<FunctionType, FunctionType>>) {
         val want = s.prune(want0)
         val given = s.prune(given0)
         when {
             want is FunctionType && given is FunctionType -> into += want to given
-            want is RecordType && given is RecordType -> for ((k, w) in want.fields) given.fields[k]?.let { callbacks(w, it, into, depth + 1) }
+            want is RecordType && given is RecordType -> for ((k, w) in want.fields) given.fields[k]?.let { callbacks(w, it, into) }
             want is TypeApplication && given is TypeApplication && want.constructor == given.constructor && want.args.size == given.args.size ->
-                for (i in want.args.indices) callbacks(want.args[i], given.args[i], into, depth + 1)
+                for (i in want.args.indices) callbacks(want.args[i], given.args[i], into)
             want is TypeApplication && given is RecordType ->
-                com.mezze.language.typechecker.types.expandTypeApplicationToRecord(want, registry)?.let { callbacks(it, given, into, depth + 1) }
+                com.mezze.language.typechecker.types.expandTypeApplicationToRecord(want, registry)?.let { callbacks(it, given, into) }
         }
     }
 
@@ -2600,17 +2624,24 @@ class Checker(internal val input: CoreInput) {
     private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
         // A method takes a record: an operation written otherwise is refused where it is declared.
         val p = s.prune(fn.paramType) as RecordType
-        val at = fitted(s.record(p), given) ?: given
+        // An inherent method's receiver is one of its parameters like any other: the handlers it holds share a row with the
+        // callbacks handed beside it, and the call takes that row at what they perform between them, as a function's call does.
+        val withReceiver = if (inherent && s.record(p).fields.containsKey("it")) {
+            RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(given.fields) }, given.rowVar)
+        } else null
+        val joined = withReceiver?.let { fitted(s.record(p), it) }
+        val at = if (joined != null) RecordType(LinkedHashMap(joined.fields - "it"), given.rowVar) else fitted(s.record(p), given) ?: given
+        val receiver = joined?.fields?.get("it") ?: recvType
         // A diagnosis says which did not fit: the receiver, or the arguments.
         if (diag != null && call != null) s.record(p).let { r ->
             val it = r.fields["it"] ?: return@let
             if (r.rowVar != null) return@let
-            meet(recvType, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
+            meet(receiver, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
             meet(at, RecordType(r.fields - "it")) { Site(call.loc, if (inherent) "Inherent method call arguments for $method" else "Method call arguments for $method") }
             return
         }
         val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
-        val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(at.fields) }, at.rowVar) else at
+        val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = receiver; it.putAll(at.fields) }, at.rowVar) else at
         s.unify(p, full)
     }
 

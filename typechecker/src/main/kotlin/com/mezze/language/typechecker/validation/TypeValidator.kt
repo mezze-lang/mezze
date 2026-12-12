@@ -443,6 +443,9 @@ class TypeValidator(
                 open.effects.all { it in other.effects }
             }
         }
+        // The annotation wrote `<...>` and nothing more, and what it was bound to performs nothing: no row at all.
+        // An open row that names nothing is what a function performing nothing satisfies too.
+        e1 != null -> e1.rowVar != null && e1.allEffectNames.isEmpty()
         else -> false
     }
 

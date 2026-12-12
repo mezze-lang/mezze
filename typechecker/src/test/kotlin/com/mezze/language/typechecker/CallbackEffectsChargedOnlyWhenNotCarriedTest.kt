@@ -33,7 +33,27 @@ class CallbackEffectsChargedOnlyWhenNotCarriedTest : VariantSpecBase() {
     """.trimIndent()
 
     @Test fun `a storing method does not charge the call`() {
+        val src = """
+            use std::effects::http::{ router, not_found }
+            $tick
+            pub let g = {} -> router { path = "" }.get { path = "/x", handler = { m } -> do
+              Tick.tick {}
+              not_found { body = "x" } }
+            $MAIN
+            """
         accepts(
+            src,
+            "`RouteGroup` carries the handler in a field typed `… <...>`: the call stores it, and " +
+                "the effects run later under the server's handlers. `g` itself performs nothing.",
+        )
+        org.junit.jupiter.api.Assertions.assertFalse(
+            "Tick" in printedType(src, "g"),
+            "the arrow of `g` performs nothing; the Tick is in the group it returns, which is where a caller finds it",
+        )
+    }
+
+    @Test fun `a signature that cannot say what the stored handlers perform is refused`() {
+        rejects(
             """
             use std::effects::http::{ router, RouteGroup, not_found }
             $tick
@@ -42,16 +62,17 @@ class CallbackEffectsChargedOnlyWhenNotCarriedTest : VariantSpecBase() {
               not_found { body = "x" } }
             $MAIN
             """,
-            "`RouteGroup` carries the handler in a field typed `… <...>`: the call stores it, and " +
-                "the effects run later under the server's handlers. `g` itself performs nothing.",
+            "T0210",
+            "`{} -> RouteGroup` names no effects, so it would hide the Tick the group holds. It used to compile because " +
+                "`RouteGroup` was a newtype and its handlers' row was out of the checker's sight.",
         )
     }
 
     @Test fun `a storing websocket route does not charge the call`() {
         accepts(
             """
-            use std::effects::http::{ router, RouteGroup, Message, WebSocket, Socket, Matched, messages }
-            pub let g: {} -> RouteGroup = {} -> router { path = "" }.websocket { path = "/echo", handler = { m, socket } ->
+            use std::effects::http::{ router, Message, WebSocket, Socket, Matched, messages }
+            pub let g = {} -> router { path = "" }.websocket { path = "/echo", handler = { m, socket } ->
               messages { socket = socket, init = {}, f = { acc, msg } -> do
                 WebSocket.send { socket = socket, msg = msg }
                 {} } }

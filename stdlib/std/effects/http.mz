@@ -1810,9 +1810,11 @@ pub type Matched = {
 
 ## A route table. The row on `run` is open, so the handlers a table carries may
 ## perform effects even though the routing around them performs none.
+## `sockets` is written out rather than named `SocketRoute`: a caller that does not import that name would otherwise get an
+## opaque reference whose `<...>` is a fresh, unconnected row, and what its handlers perform would be lost.
 pub type Routes = {
   run: { req: Request } -> Option Response <...>,
-  sockets: [SocketRoute],
+  sockets: [{ path: Str, handler: { m: Matched, socket: Socket } -> {} <...> }],
 }
 
 ## A WebSocket endpoint: its path, and the handler run once per connection with the open socket.
@@ -2021,22 +2023,24 @@ pub type RouteEntry = {
 
 ## A path prefix and its routes — a table, not yet a handler. Close it with
 ## `handler` (404 on no match) or `otherwise` before passing it to `serve`.
-pub newtype RouteGroup = { prefix: Str, entries: [RouteEntry], sockets: [SocketRoute] }
+## Not a newtype: the handlers it holds are written `<...>`, and a record keeps what they perform in its type — behind
+## a newtype the row is cut off, so a group of handlers that use a database looked as if it used nothing.
+pub type RouteGroup = {
+  prefix: Str,
+  entries: [{ method: Method, path: Str, handler: { m: Matched } -> Response <...> }],
+  sockets: [{ path: Str, handler: { m: Matched, socket: Socket } -> {} <...> }],
+}
 
 ## An empty router whose routes are prefixed by `path` (`""` for none). Chain
 ## `.get` / `.post` / … and close with `.otherwise` or `.handler`.
 pub let router: { path: Str } -> RouteGroup = { path } ->
-  RouteGroup.({ prefix = path, entries = [], sockets = [] })
-
-let group_inner: { g: RouteGroup } -> { prefix: Str, entries: [RouteEntry], sockets: [SocketRoute] } = { g } ->
-  match g is
-    RouteGroup.(v) -> v
+  { prefix = path, entries = [], sockets = [] }
 
 # every entry folded into one table, first added winning
 let fold_entries: { g: RouteGroup } -> Routes = { g } ->
   seq::fold {
-    xs = group_inner { g = g }.entries,
-    init = { run = { req } -> None, sockets = group_inner { g = g }.sockets },
+    xs = g.entries,
+    init = { run = no_routes.run, sockets = g.sockets },
     f = { acc, x } -> or_else {
       a = acc,
       b = route { method = x.method, path = x.path, handler = x.handler },
@@ -2061,44 +2065,64 @@ let group_add
   : { g: RouteGroup, method: Method, path: Str, handler: { m: Matched } -> Response <...> }
   -> RouteGroup
   =
-  { g, method, path, handler } -> do
-    let inner = group_inner { g = g }
-    RouteGroup.({
-      prefix = inner.prefix,
-      entries = seq::push {
-        xs = inner.entries,
-        x = {
-          method = method,
-          path = join_prefix { prefix = inner.prefix, path = path },
-          handler = handler,
-        },
+  { g, method, path, handler } -> {
+    prefix = g.prefix,
+    entries = seq::push {
+      xs = g.entries,
+      x = {
+        method = method,
+        path = join_prefix { prefix = g.prefix, path = path },
+        handler = handler,
       },
-      sockets = inner.sockets,
-    })
+    },
+    sockets = g.sockets,
+  }
 
 let group_add_socket
   : { g: RouteGroup, path: Str, handler: { m: Matched, socket: Socket } -> {} <...> }
   -> RouteGroup
   =
-  { g, path, handler } -> do
-    let inner = group_inner { g = g }
-    RouteGroup.({
-      prefix = inner.prefix,
-      entries = inner.entries,
-      sockets = seq::push {
-        xs = inner.sockets,
-        x = { path = join_prefix { prefix = inner.prefix, path = path }, handler = handler },
+  { g, path, handler } -> {
+    prefix = g.prefix,
+    entries = g.entries,
+    sockets = seq::push {
+      xs = g.sockets,
+      x = { path = join_prefix { prefix = g.prefix, path = path }, handler = handler },
+    },
+  }
+
+## The group `outer` holds, with every route of `child` added under its prefix. A helper with its own signature, like `group_add`:
+## the result is typed as a RouteGroup, which is what `.get` and the rest find their impl by.
+let group_nest: { outer: RouteGroup, child: RouteGroup } -> RouteGroup = { outer, child } -> {
+    prefix = outer.prefix,
+    entries = seq::concat {
+      xs = outer.entries,
+      ys = seq::map {
+        xs = child.entries,
+        f = { x } -> {
+          method = x.method,
+          path = join_prefix { prefix = outer.prefix, path = x.path },
+          handler = x.handler,
+        },
       },
-    })
+    },
+    sockets = seq::concat {
+      xs = outer.sockets,
+      ys = seq::map {
+        xs = child.sockets,
+        f = { x } -> { path = join_prefix { prefix = outer.prefix, path = x.path }, handler = x.handler },
+      },
+    },
+}
 
 impl RouteGroup where {
   ## Add a WebSocket endpoint under this group's prefix; `handler` runs once per connection with the open socket.
   ## Close a group with sockets via `table` and `HttpServer.serve_routes`, which registers them.
-  websocket: { it: 'it, path: Str, handler: { m: Matched, socket: Socket } -> {} <...> } -> RouteGroup =
+  websocket: { it: RouteGroup, path: Str, handler: { m: Matched, socket: Socket } -> {} <...> } -> RouteGroup =
     { it, path, handler } -> group_add_socket { g = it, path = path, handler = handler },
 
   ## Append a GET under this group's prefix, answering whatever the handler returns.
-  get: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  get: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Get,
@@ -2108,7 +2132,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append a POST under this group's prefix, answering whatever the handler returns.
-  post: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  post: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Post,
@@ -2118,7 +2142,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append a PUT under this group's prefix, answering whatever the handler returns.
-  put: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  put: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Put,
@@ -2128,7 +2152,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append a PATCH under this group's prefix, answering whatever the handler returns.
-  patch: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  patch: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Patch,
@@ -2138,7 +2162,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append a DELETE under this group's prefix, answering whatever the handler returns.
-  delete: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  delete: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Delete,
@@ -2148,7 +2172,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append a HEAD under this group's prefix, answering whatever the handler returns.
-  head: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  head: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Head,
@@ -2158,7 +2182,7 @@ impl RouteGroup where {
         answered.into_response {},
     },
   ## Append an OPTIONS under this group's prefix, answering whatever the handler returns.
-  options: { it: 'it, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
+  options: { it: RouteGroup, path: Str, handler: { m: Matched } -> 'r <...> } with IntoResponse 'r -> RouteGroup =
     { it, path, handler } -> group_add {
       g = it,
       method = Options,
@@ -2169,42 +2193,19 @@ impl RouteGroup where {
     },
 
   ## Mount another group's routes under this group's prefix.
-  nest = { it: 'it, group: RouteGroup } -> do
-    let outer = group_inner { g = it }
-    let child = group_inner { g = group }
-    RouteGroup.({
-      prefix = outer.prefix,
-      entries = seq::concat {
-        xs = outer.entries,
-        ys = seq::map {
-          xs = child.entries,
-          f = { x } -> {
-            method = x.method,
-            path = join_prefix { prefix = outer.prefix, path = x.path },
-            handler = x.handler,
-          },
-        },
-      },
-      sockets = seq::concat {
-        xs = outer.sockets,
-        ys = seq::map {
-          xs = child.sockets,
-          f = { x } -> { path = join_prefix { prefix = outer.prefix, path = x.path }, handler = x.handler },
-        },
-      },
-    }),
+  nest = { it: RouteGroup, group: RouteGroup } -> group_nest { outer = it, child = group },
 
   ## Fold this group into a route table. First added wins.
-  table = { it: 'it } -> fold_entries { g = it },
+  table = { it: RouteGroup } -> fold_entries { g = it },
 
   ## Close the group, answering anything unmatched with 404.
-  handler = { it: 'it } ->
+  handler = { it: RouteGroup } ->
     otherwise { routes = fold_entries { g = it }, fallback = { req } -> not_found { body = "no route matched" } },
 
   ## Close the group with a fallback, producing the handler `serve` takes. The
   ## fallback answers with anything `IntoResponse`: a `Str`, a `{ status, body }`
   ## record, or a full `Response`.
-  otherwise: { it: 'it, fallback: { req: Request } -> 'r <...> } with IntoResponse 'r
+  otherwise: { it: RouteGroup, fallback: { req: Request } -> 'r <...> } with IntoResponse 'r
     -> { req: Request } -> Response <...> =
     { it, fallback } -> otherwise {
       routes = fold_entries { g = it },

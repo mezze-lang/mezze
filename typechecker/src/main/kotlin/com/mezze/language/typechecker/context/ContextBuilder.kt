@@ -1217,8 +1217,10 @@ class ContextBuilder {
                 if (name == "it" && implTargetType != null) implTargetType
                 else convertParsedTypeAnnotation(ann)
             }
-        val rawReturnType = op.returnType?.let { convertParsedTypeAnnotation(it) }
-            ?: opReturnTypes[op.name] ?: MezzeType.VarType(TypeVar.fresh())
+        // The type the home module's check settled, as the parameters take theirs: written again here, `-> RouteGroup` is a name this
+        // module may not import, and a name carries none of the rows its handlers' effects are in.
+        val rawReturnType = opReturnTypes[op.name]
+            ?: op.returnType?.let { convertParsedTypeAnnotation(it) } ?: MezzeType.VarType(TypeVar.fresh())
 
         // Align the param record and the return TOGETHER, as one FunctionType,
         // through a SINGLE alignToTarget pass. Aligning them separately runs two

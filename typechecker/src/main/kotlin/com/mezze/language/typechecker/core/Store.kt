@@ -552,6 +552,35 @@ class Store(private val registry: DeclarationRegistry) {
         return freshRows(t, keep, HashMap())
     }
 
+    /**
+     * [t], an annotation, with each row it writes `<...>` on a function it holds open to [fill]: a value met against it takes
+     * those rows, so what the value performs is in the type it is bound at. A row the value left alone is the row the
+     * annotation wrote again — a table holding no handler yet is still open to any, and one that holds one performs its effects.
+     */
+    fun filledBy(t: MezzeType, fill: (MezzeType) -> Unit): MezzeType {
+        val made = HashMap<String, RowVar>()
+        val open = freshRows(t, emptySet(), made)
+        fill(open)
+        val written = HashMap<String, RowVar>()
+        writtenRows(t, written)
+        for ((name, row) in made) {
+            val was = written[name] ?: continue
+            if (rowIsUnbound(row)) bindEffects(row, EffectRow(emptySet(), rowVar = was))
+        }
+        return open
+    }
+
+    private fun writtenRows(t: MezzeType, into: HashMap<String, RowVar>) {
+        when (t) {
+            is RecordType -> for (x in t.fields.values) writtenRows(x, into)
+            is VariantType -> for (x in t.constructors.values) if (x != null) writtenRows(x, into)
+            is FunctionType -> { writtenRows(t.paramType, into); writtenRows(t.returnType, into); t.effects?.rowVar?.let { if (!isMeta(it)) into[it.name] = it } }
+            is TypeApplication -> for (x in t.args) writtenRows(x, into)
+            is NewtypeType -> writtenRows(t.wrappedType, into)
+            else -> Unit
+        }
+    }
+
     private fun rowNames(t: MezzeType, into: HashSet<String>) {
         when (t) {
             is RecordType -> { t.rowVar?.let { into += it.name }; for (x in t.fields.values) rowNames(x, into); for (x in t.typeArgs) rowNames(x, into) }
