@@ -1495,11 +1495,19 @@ class Store(private val registry: DeclarationRegistry) {
         index(r) in patternOpen -> keptRows.getOrPut(r) { RowVar.userOpen() }
         // A record's other fields that its binding generalised: they are a variable of the scheme like any other, so every
         // user — in this module or another — passes a record with more fields, and gets them back where the row comes back.
-        // Not a row only a constraint holds — a decode target's other fields: no caller's value meets it, so nothing could say them.
-        rowKinds[index(r)] == RECORD && rowLevels[index(r)] == GENERIC && (w?.inConstraint != true || r in keptRows) ->
-            keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
+        rowKinds[index(r)] == RECORD && rowLevels[index(r)] == GENERIC -> when {
+            r in keptRows -> keptRows.getValue(r)
+            // Not a row only a constraint holds — a decode target's other fields: no caller's value meets it, so nothing
+            // could say them, and a decoder reads exactly the fields named. Closed there, it is closed wherever else it is written.
+            r in constraintOnly -> null
+            w?.inConstraint == true -> { constraintOnly += r; null }
+            else -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
+        }
         else -> null
     }
+
+    /** The generic record rows first met in a function's ability constraints, and so closed. */
+    private val constraintOnly = HashSet<RowVar>()
 
     private val keptRows = HashMap<RowVar, RowVar>()
     private val keptNames = HashSet<RowVar>()
