@@ -160,6 +160,10 @@ dependencies {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // JarHeapFloorTest runs a real built jar, which is a copy of the runtime jar.
+    dependsOn(":interpreter:runtimeShadowJar")
+    systemProperty("mezze.test.runtimeJar",
+        project(":interpreter").layout.buildDirectory.file("libs/mezze-runtime.jar").get().asFile.absolutePath)
 }
 
 // ----------------------------------------------------------------------------
