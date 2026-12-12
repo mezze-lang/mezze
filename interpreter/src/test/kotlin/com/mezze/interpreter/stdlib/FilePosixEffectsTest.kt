@@ -265,8 +265,11 @@ class FilePosixEffectsTest {
 
     @Test
     fun `LocalFileSystem real_path resolves a symlink`(@TempDir tmp: Path) {
-        val real = tmp.resolve("real").toString()
-        val link = tmp.resolve("link").toString()
+        // The directory's real path, not the one the temp-dir API handed out: on macOS /var is a link to /private/var, and real_path
+        // rightly answers with the latter, so a test that spells the target through /var asks for something it cannot get.
+        val base = tmp.toRealPath()
+        val real = base.resolve("real").toString()
+        val link = base.resolve("link").toString()
         val code = """
             use std::effects::filesystem::{ FileSystem, FileSymlinks, FilePermissions, LocalFileSystem, LocalFileSymlinks, LocalFilePermissions, WriteMode }
             use std::collections::bytes

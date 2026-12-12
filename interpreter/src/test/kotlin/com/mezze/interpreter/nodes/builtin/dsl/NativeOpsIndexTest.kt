@@ -18,7 +18,9 @@ class NativeOpsIndexTest {
     @Test
     fun `the ops index names what each declaration file declares`() {
         NativeBootstrap.ensureLoaded()
-        val declared = NativeBootstrap.declarations()
+        // Production declarations only: a test registers synthetic natives of its own (`__test_*`), which nothing indexes, and which stay
+        // registered for the rest of the JVM, so this test failed whenever one of them ran first.
+        val declared = NativeBootstrap.declarations().filterKeys { !it.startsWith("__test_") }
         assertNull(declared.entries.firstOrNull { it.value == "?" },
             "a declaration registered outside NativeBootstrap's loading: its file is unknown")
         val have = HashMap<String, String>()

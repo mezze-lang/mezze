@@ -139,6 +139,17 @@ class DevWatchTest {
             "(none: $e)"
         }
 
+        /** Waits until [n] compiles have begun, however long the file watcher took to notice the save that started the last one. */
+        fun awaitCompiles(n: Int, seconds: Long = 120) {
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+            while (System.nanoTime() < end) {
+                if (compiles >= n) return
+                check(process.isAlive) { "mez dev ended:\n${errs.joinToString("\n")}" }
+                Thread.sleep(20)
+            }
+            error("mez dev never started compile $n (it started $compiles):\n${synchronized(errs) { errs.takeLast(60) }.joinToString("\n")}")
+        }
+
         /** Nothing more for [ms]: no compile starts and no line is printed. */
         fun settle(ms: Long = 2500) {
             var seen = compiles to lines.size
@@ -176,9 +187,12 @@ class DevWatchTest {
         val dev = Dev(mapOf("MEZZE_DEV_TEST_HOLD_MS" to "3000", "MEZZE_DEV_BATCH_MS" to "30"))
         dev.awaitLine("V 1 1 1", seconds = 180)
         dev.settle()
+        val first = dev.compiles
         module("a", 2)
-        // The compile of `a = 2` is checking or held; these saves make it stale.
-        Thread.sleep(800)
+        // The compile of `a = 2` is held for 3 s once it has checked. Wait for it to BEGIN, not for a fixed time: a file watcher that polls
+        // (macOS) notices the save up to ~2 s late, and a save made before the compile began joins its batch, so nothing would go stale.
+        dev.awaitCompiles(first + 1)
+        Thread.sleep(300)
         module("a", 3); module("b", 4)
         dev.awaitLine("V 3 4 1", seconds = 180)
         dev.settle(4000)

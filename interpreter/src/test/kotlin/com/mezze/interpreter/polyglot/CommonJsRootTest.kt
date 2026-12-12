@@ -64,8 +64,9 @@ class CommonJsRootTest {
     fun `a runtime_dir that exists is used`() {
         val root = projectWithJsProvider(".deps/node")
         File(root, ".deps/node").mkdirs()
+        // Canonical: the manifest's directory is resolved, and a temp directory on macOS sits behind a /var -> /private/var link.
         assertEquals(
-            File(root, ".deps/node").absolutePath,
+            File(root, ".deps/node").canonicalPath,
             PolyglotManifest.commonJsRoot(root, null),
         )
     }
