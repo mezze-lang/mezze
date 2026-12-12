@@ -235,7 +235,7 @@ object DecodeTargetResolver {
             fun go(e: TypedExpr) {
                 if (e is TypedCall && e.function.let { it is TypedFieldAccess && it.field in entryOps }) entryLocs.add(e.loc)
                 if (e is TypedLambda && e.params.isNotEmpty())
-                    reconstructBinder(e.body, e.params.first().name, 0)?.let { reconTargets.add(it) }
+                    reconstructBinder(e.body, e.params.first().name)?.let { reconTargets.add(it) }
                 for (c in children(e)) go(c)
             }
             go(root)
@@ -359,7 +359,7 @@ object DecodeTargetResolver {
             for (c in children(e)) scan(c)
         }
         scan(body)
-        return eqRhs ?: reconstructBinder(body, binder, 0)
+        return eqRhs ?: reconstructBinder(body, binder)
     }
 
     /** No unresolved type variable anywhere — a target we can trust to pin a decoder. */
@@ -385,8 +385,7 @@ object DecodeTargetResolver {
     }
 
     /** Reconstruct a CLOSED record from field accesses on the var named [binder]. */
-    private fun reconstructBinder(root: TypedExpr, binder: String, depth: Int): MezzeType? {
-        if (depth > 8) return null
+    private fun reconstructBinder(root: TypedExpr, binder: String): MezzeType? {
         // A method call `x.m {…}` is a TypedCall whose FUNCTION is a
         // TypedFieldAccess `x.m`. Those are not data-field reads and must not
         // become record fields (`val.from_json {}` would spuriously add a
@@ -406,7 +405,7 @@ object DecodeTargetResolver {
             if (e is TypedFieldAccess && e !in methodAccesses) {
                 val r = e.record
                 if (r is TypedVar && r.name == binder) {
-                    fields.putIfAbsent(e.field, deepen(root, e, depth))
+                    fields.putIfAbsent(e.field, deepen(root, e))
                 }
             }
             for (c in children(e)) scan(c)
@@ -417,15 +416,15 @@ object DecodeTargetResolver {
 
     // A field access node may itself be a receiver of deeper accesses (a.b.c);
     // reconstruct the nested record when this node's own type is still a var.
-    private fun deepen(root: TypedExpr, node: TypedFieldAccess, depth: Int): MezzeType {
+    private fun deepen(root: TypedExpr, node: TypedFieldAccess): MezzeType {
         val ft = node.type
         if (ft !is MezzeType.VarType) return ft
         val nested = LinkedHashMap<String, MezzeType>()
         fun scan(e: TypedExpr) {
-            if (e is TypedFieldAccess && e.record === node) nested.putIfAbsent(e.field, deepen(root, e, depth + 1))
+            if (e is TypedFieldAccess && e.record === node) nested.putIfAbsent(e.field, deepen(root, e))
             for (c in children(e)) scan(c)
         }
-        if (depth < 8) scan(root)
+        scan(root)
         return if (nested.isEmpty()) ft else MezzeType.RecordType(nested, null)
     }
 

@@ -13,7 +13,7 @@ import com.mezze.language.typechecker.context.DeclarationRegistry
  * anything inference is still solving.
  */
 fun writtenTypesUnify(a: MezzeType, b: MezzeType, registry: DeclarationRegistry = DeclarationRegistry.EMPTY): Boolean =
-    WrittenUnifier(registry).unify(a, b, 0)
+    WrittenUnifier(registry).unify(a, b)
 
 /**
  * [a] and [b] made one, as [writtenTypesUnify] decides it: what each variable that
@@ -22,7 +22,7 @@ fun writtenTypesUnify(a: MezzeType, b: MezzeType, registry: DeclarationRegistry 
  */
 fun writtenTypesUnifier(a: MezzeType, b: MezzeType, registry: DeclarationRegistry = DeclarationRegistry.EMPTY): Map<TypeVar, MezzeType>? {
     val u = WrittenUnifier(registry)
-    return if (u.unify(a, b, 0)) u.bindings() else null
+    return if (u.unify(a, b)) u.bindings() else null
 }
 
 private class WrittenUnifier(private val registry: DeclarationRegistry) {
@@ -33,36 +33,44 @@ private class WrittenUnifier(private val registry: DeclarationRegistry) {
 
     private fun resolve(t: MezzeType): MezzeType {
         var x = t
-        var hops = 0
-        while (x is MezzeType.VarType && hops++ < 64) x = bound[x.variable] ?: return x
+        while (x is MezzeType.VarType) x = bound[x.variable] ?: return x
         return x
     }
 
-    fun unify(a0: MezzeType, b0: MezzeType, depth: Int): Boolean {
-        if (depth > 64) return true
+    fun unify(a0: MezzeType, b0: MezzeType): Boolean {
         val a = resolve(a0)
         val b = resolve(b0)
         if (a == b) return true
         if (a is MezzeType.VarType) return bind(a.variable, b)
         if (b is MezzeType.VarType) return bind(b.variable, a)
-        val d = depth + 1
+        // A declared recursive type expands into itself without end: a pair met again while it is still being unified is that cycle,
+        // and the cycle adds nothing to find. How deep the walk is never ends it early.
+        if (a !is MezzeType.TypeApplication && b !is MezzeType.TypeApplication) return unifyOnce(a, b)
+        val pair = a to b
+        if (!meeting.add(pair)) return true
+        try { return unifyOnce(a, b) } finally { meeting.remove(pair) }
+    }
+
+    private val meeting = HashSet<Pair<MezzeType, MezzeType>>()
+
+    private fun unifyOnce(a: MezzeType, b: MezzeType): Boolean {
         return when {
             a is MezzeType.VariantType && b is MezzeType.TypeApplication ->
-                expandTypeApplicationToVariant(b, registry)?.let { unify(a, it, d) } ?: false
+                expandTypeApplicationToVariant(b, registry)?.let { unify(a, it) } ?: false
             a is MezzeType.TypeApplication && b is MezzeType.VariantType ->
-                expandTypeApplicationToVariant(a, registry)?.let { unify(it, b, d) } ?: false
-            a is MezzeType.RecordType && b is MezzeType.TypeApplication -> recordAgainstApp(a, b, d)
-            a is MezzeType.TypeApplication && b is MezzeType.RecordType -> recordAgainstApp(b, a, d)
-            a is MezzeType.RecordType && b is MezzeType.VariantType -> recordAgainstVariant(a, b, d)
-            a is MezzeType.VariantType && b is MezzeType.RecordType -> recordAgainstVariant(b, a, d)
+                expandTypeApplicationToVariant(a, registry)?.let { unify(it, b) } ?: false
+            a is MezzeType.RecordType && b is MezzeType.TypeApplication -> recordAgainstApp(a, b)
+            a is MezzeType.TypeApplication && b is MezzeType.RecordType -> recordAgainstApp(b, a)
+            a is MezzeType.RecordType && b is MezzeType.VariantType -> recordAgainstVariant(a, b)
+            a is MezzeType.VariantType && b is MezzeType.RecordType -> recordAgainstVariant(b, a)
             a is MezzeType.FunctionType && b is MezzeType.FunctionType ->
-                unify(a.paramType, b.paramType, d) && unify(a.returnType, b.returnType, d) && rows(a.effects, b.effects)
-            a is MezzeType.RecordType && b is MezzeType.RecordType -> records(a, b, d)
-            a is MezzeType.VariantType && b is MezzeType.VariantType -> variants(a, b, d)
-            a is MezzeType.TypeApplication && b is MezzeType.TypeApplication -> applications(a, b, d)
+                unify(a.paramType, b.paramType) && unify(a.returnType, b.returnType) && rows(a.effects, b.effects)
+            a is MezzeType.RecordType && b is MezzeType.RecordType -> records(a, b)
+            a is MezzeType.VariantType && b is MezzeType.VariantType -> variants(a, b)
+            a is MezzeType.TypeApplication && b is MezzeType.TypeApplication -> applications(a, b)
             a is MezzeType.EffectRow && b is MezzeType.EffectRow -> rows(a, b)
             a is MezzeType.NewtypeType && b is MezzeType.NewtypeType ->
-                sameNominal(a.identity, a.name, b.identity, b.name) && unify(a.wrappedType, b.wrappedType, d)
+                sameNominal(a.identity, a.name, b.identity, b.name) && unify(a.wrappedType, b.wrappedType)
             a is MezzeType.TypeApplication && b is MezzeType.NewtypeType -> sameNominal(a.identity, a.constructor, b.identity, b.name)
             a is MezzeType.NewtypeType && b is MezzeType.TypeApplication -> sameNominal(a.identity, a.name, b.identity, b.constructor)
             else -> false
@@ -71,16 +79,15 @@ private class WrittenUnifier(private val registry: DeclarationRegistry) {
 
     /** [v] stands for [t] from here on, unless [t] is made of [v]: no type is part of itself. */
     private fun bind(v: TypeVar, t: MezzeType): Boolean {
-        if (occurs(v, t, 0)) return false
+        if (occurs(v, t)) return false
         bound[v] = t
         return true
     }
 
-    private fun occurs(v: TypeVar, t0: MezzeType, depth: Int): Boolean {
-        if (depth > 64) return false
+    private fun occurs(v: TypeVar, t0: MezzeType): Boolean {
         val t = resolve(t0)
         if (t is MezzeType.VarType) return t.variable == v
-        return t.anyChild { occurs(v, it, depth + 1) }
+        return t.anyChild { occurs(v, it) }
     }
 
     private fun sameNominal(x: com.mezze.language.ast.TypeIdentity, xn: String, y: com.mezze.language.ast.TypeIdentity, yn: String): Boolean =
@@ -89,47 +96,47 @@ private class WrittenUnifier(private val registry: DeclarationRegistry) {
             else -> xn == yn || sameDeclaredIdentity(x, y)
         }
 
-    private fun recordAgainstApp(r: MezzeType.RecordType, app: MezzeType.TypeApplication, d: Int): Boolean =
+    private fun recordAgainstApp(r: MezzeType.RecordType, app: MezzeType.TypeApplication): Boolean =
         when (val e = expandTypeApplication(app, registry)) {
-            is TypeExpansionResult.Record -> unify(r, e.recordType, d)
-            is TypeExpansionResult.Newtype -> e.payloadType != null && e.variantType.rowVar == null && unify(r, e.payloadType, d)
+            is TypeExpansionResult.Record -> unify(r, e.recordType)
+            is TypeExpansionResult.Newtype -> e.payloadType != null && e.variantType.rowVar == null && unify(r, e.payloadType)
             else -> false
         }
 
-    private fun recordAgainstVariant(r: MezzeType.RecordType, v: MezzeType.VariantType, d: Int): Boolean {
+    private fun recordAgainstVariant(r: MezzeType.RecordType, v: MezzeType.VariantType): Boolean {
         if (v.constructors.size != 1 || v.rowVar != null || v.ascriptionWall) return false
         val payload = v.constructors.values.first() ?: return false
-        return unify(r, payload, d)
+        return unify(r, payload)
     }
 
-    private fun records(a: MezzeType.RecordType, b: MezzeType.RecordType, d: Int): Boolean {
+    private fun records(a: MezzeType.RecordType, b: MezzeType.RecordType): Boolean {
         val ka = a.fields.keys; val kb = b.fields.keys
         if (a.rowVar == null && !ka.containsAll(kb)) return false
         if (b.rowVar == null && !kb.containsAll(ka)) return false
-        return ka.all { k -> b.fields[k]?.let { unify(a.fields.getValue(k), it, d) } ?: true }
+        return ka.all { k -> b.fields[k]?.let { unify(a.fields.getValue(k), it) } ?: true }
     }
 
-    private fun variants(a: MezzeType.VariantType, b: MezzeType.VariantType, d: Int): Boolean {
+    private fun variants(a: MezzeType.VariantType, b: MezzeType.VariantType): Boolean {
         if (identityVerdict(a.identity, b.identity) == IdentityVerdict.DISTINCT) return false
         if (a.typeArgs.isNotEmpty() && b.typeArgs.isNotEmpty()) {
             if (a.typeArgs.size != b.typeArgs.size) return false
-            if (!a.typeArgs.indices.all { unify(a.typeArgs[it], b.typeArgs[it], d) }) return false
+            if (!a.typeArgs.indices.all { unify(a.typeArgs[it], b.typeArgs[it]) }) return false
         }
         for ((k, pa) in a.constructors) {
             if (k !in b.constructors) continue
             val pb = b.constructors[k]
             if ((pa == null) != (pb == null)) return false
-            if (pa != null && pb != null && !unify(pa, pb, d)) return false
+            if (pa != null && pb != null && !unify(pa, pb)) return false
         }
         return true
     }
 
-    private fun applications(a: MezzeType.TypeApplication, b: MezzeType.TypeApplication, d: Int): Boolean {
+    private fun applications(a: MezzeType.TypeApplication, b: MezzeType.TypeApplication): Boolean {
         if (a.constructor == b.constructor && identityVerdict(a.identity, b.identity) != IdentityVerdict.DISTINCT && a.args.size == b.args.size)
-            return a.args.indices.all { unify(a.args[it], b.args[it], d) }
+            return a.args.indices.all { unify(a.args[it], b.args[it]) }
         val x = expandOrNull(a); val y = expandOrNull(b)
         if (x == null && y == null) return false
-        return unify(x ?: a, y ?: b, d)
+        return unify(x ?: a, y ?: b)
     }
 
     private fun expandOrNull(app: MezzeType.TypeApplication): MezzeType? = when (val e = expandTypeApplication(app, registry)) {

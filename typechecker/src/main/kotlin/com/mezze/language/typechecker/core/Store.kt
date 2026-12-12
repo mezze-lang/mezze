@@ -482,21 +482,33 @@ class Store(private val registry: DeclarationRegistry) {
     }
 
     /** Whether [a0] and [b0] have the same shape wherever both have one: a variable on either side fits anything. Binds nothing. */
-    fun compatible(a0: MezzeType, b0: MezzeType, depth: Int = 0): Boolean {
+    fun compatible(a0: MezzeType, b0: MezzeType): Boolean = compatible(a0, b0, java.util.ArrayList())
+
+    /**
+     * [meeting] holds the pairs being compared right now. A pair met again while it is still being compared is a cycle in a
+     * shared type graph: nothing new to find on that path, so it holds. How deep the check is never cuts it short.
+     */
+    private fun compatible(a0: MezzeType, b0: MezzeType, meeting: java.util.ArrayList<Pair<MezzeType, MezzeType>>): Boolean {
         val a = prune(a0)
         val b = prune(b0)
-        if (a === b || a is VarType || b is VarType || depth > 16) return a === b || isUnbound(a) || isUnbound(b) || depth > 16 ||
+        if (a === b || a is VarType || b is VarType) return a === b || isUnbound(a) || isUnbound(b) ||
             (a is VarType && b is VarType && a.variable.id == b.variable.id)
+        if (meeting.any { it.first === a && it.second === b }) return true
+        meeting.add(a to b)
+        try { return compatibleOnce(a, b, meeting) } finally { meeting.removeAt(meeting.size - 1) }
+    }
+
+    private fun compatibleOnce(a: MezzeType, b: MezzeType, meeting: java.util.ArrayList<Pair<MezzeType, MezzeType>>): Boolean {
         return when (a) {
             IntType, FloatType, StringType, FracType, CharType, BytesType -> false
             is VarType -> false
             is TypeApplication -> b is TypeApplication && a.constructor == b.constructor && sameIdentity(a.identity, b.identity) &&
-                a.args.size == b.args.size && a.args.indices.all { compatible(a.args[it], b.args[it], depth + 1) }
+                a.args.size == b.args.size && a.args.indices.all { compatible(a.args[it], b.args[it], meeting) }
             is RecordType -> b is RecordType && record(a).let { x -> record(b).let { y ->
-                x.fields.keys == y.fields.keys && x.fields.all { (k, v) -> compatible(v, y.fields.getValue(k), depth + 1) } } }
+                x.fields.keys == y.fields.keys && x.fields.all { (k, v) -> compatible(v, y.fields.getValue(k), meeting) } } }
             is VariantType -> b is VariantType && a.identity == b.identity
             is NewtypeType -> b is NewtypeType && a.name == b.name && sameIdentity(a.identity, b.identity)
-            is FunctionType -> b is FunctionType && compatible(a.paramType, b.paramType, depth + 1) && compatible(a.returnType, b.returnType, depth + 1)
+            is FunctionType -> b is FunctionType && compatible(a.paramType, b.paramType, meeting) && compatible(a.returnType, b.returnType, meeting)
             is EffectRow -> false
         }
     }
@@ -890,7 +902,7 @@ class Store(private val registry: DeclarationRegistry) {
         val was = directing
         directing = true
         try { unify(demand, value) } finally { directing = was }
-        directed(value, demand, ArrayList(), false, 0)
+        directed(value, demand, ArrayList(), false, ArrayList())
     }
 
     /**
@@ -909,11 +921,17 @@ class Store(private val registry: DeclarationRegistry) {
     /** Inside [into]: which way a value goes is checked there, so a written group may meet a wider one. */
     private var directing = false
 
-    private fun directed(value0: MezzeType, demand0: MezzeType, path: ArrayList<MismatchStep>, flipped: Boolean, depth: Int) {
-        if (depth > 12) return
+    private fun directed(value0: MezzeType, demand0: MezzeType, path: ArrayList<MismatchStep>, flipped: Boolean, meeting: ArrayList<Triple<MezzeType, MezzeType, Boolean>>) {
         val value = prune(value0)
         val demand = prune(demand0)
         if (value === demand) return
+        // A pair met again while it is still being checked, the same way round, is a cycle in a shared type graph: depth never cuts the check short.
+        if (meeting.any { it.first === value && it.second === demand && it.third == flipped }) return
+        meeting.add(Triple(value, demand, flipped))
+        try { directedOnce(value, demand, path, flipped, meeting) } finally { meeting.removeAt(meeting.size - 1) }
+    }
+
+    private fun directedOnce(value: MezzeType, demand: MezzeType, path: ArrayList<MismatchStep>, flipped: Boolean, meeting: ArrayList<Triple<MezzeType, MezzeType, Boolean>>) {
         when {
             value is VariantType && demand is VariantType -> {
                 val v = variant(value); val d = variant(demand)
@@ -945,14 +963,14 @@ class Store(private val registry: DeclarationRegistry) {
                         it.path.addAll(path)
                     }
                 }
-                for ((k, t) in d.fields) v.fields[k]?.let { path.add(MismatchStep(MismatchStep.Kind.FIELD, k)); directed(it, t, path, flipped, depth + 1); path.removeAt(path.size - 1) }
+                for ((k, t) in d.fields) v.fields[k]?.let { path.add(MismatchStep(MismatchStep.Kind.FIELD, k)); directed(it, t, path, flipped, meeting); path.removeAt(path.size - 1) }
             }
             value is TypeApplication && demand is TypeApplication -> if (value.args.size == demand.args.size) for (i in value.args.indices) {
-                path.add(MismatchStep(MismatchStep.Kind.ARG, null, i)); directed(value.args[i], demand.args[i], path, flipped, depth + 1); path.removeAt(path.size - 1)
+                path.add(MismatchStep(MismatchStep.Kind.ARG, null, i)); directed(value.args[i], demand.args[i], path, flipped, meeting); path.removeAt(path.size - 1)
             }
             value is FunctionType && demand is FunctionType -> {
-                path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, depth + 1); path.removeAt(path.size - 1)
-                path.add(MismatchStep(MismatchStep.Kind.RETURN)); directed(value.returnType, demand.returnType, path, flipped, depth + 1); path.removeAt(path.size - 1)
+                path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, meeting); path.removeAt(path.size - 1)
+                path.add(MismatchStep(MismatchStep.Kind.RETURN)); directed(value.returnType, demand.returnType, path, flipped, meeting); path.removeAt(path.size - 1)
                 // A position written `<*>` asks for a function that performs: one whose row is closed and performs nothing is not one.
                 val asked = demand.effects?.let(::effects)
                 val given = value.effects?.let(::effects)

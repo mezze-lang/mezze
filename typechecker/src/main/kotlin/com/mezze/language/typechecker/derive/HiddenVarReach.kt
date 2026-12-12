@@ -46,10 +46,12 @@ internal fun requirementReachesHiddenVar(
     hidden: Set<Int>,
     registry: DeclarationRegistry,
     implsFor: (String, Hash?) -> List<TypingContext.AbilityImplInfo>,
-    depth: Int = 0,
+    onPath: Set<Pair<String, List<MezzeType>>> = emptySet(),
 ): Boolean {
-    if (depth > 32) return false
     val receiver = typeArgs.firstOrNull() ?: return false
+    // A requirement met again while it is still being asked is a cycle through impl clauses: it adds no new way to reach a hidden variable.
+    val asked = abilityName to typeArgs
+    if (asked in onPath) return false
     val hash = abilityHash ?: registry.resolveAbilityHash(abilityName)
     if (WellKnownHashConstants.isInspect(hash) || WellKnownHashConstants.isCodecAbility(hash)) return false
     if (receiver is MezzeType.VarType) {
@@ -58,7 +60,7 @@ internal fun requirementReachesHiddenVar(
     if (typeArgs.none { t -> collectFreeTypeVars(t).any { it.id in hidden } }) return false
 
     fun reaches(name: String, h: Hash?, args: List<MezzeType>) =
-        requirementReachesHiddenVar(name, h, args, hidden, registry, implsFor, depth + 1)
+        requirementReachesHiddenVar(name, h, args, hidden, registry, implsFor, onPath + asked)
 
     if (typeArgs.size == 1) {
         var reached = false

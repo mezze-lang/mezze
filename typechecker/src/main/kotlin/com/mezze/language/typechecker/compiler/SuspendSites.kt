@@ -85,7 +85,7 @@ internal fun nativeMaySuspend(arg: TypedExpr): Boolean {
 internal fun bodyMaySuspend(body: NodeIR, lookup: (Hash) -> FunctionIR?): Boolean {
     var found = false
     val seen = HashSet<Hash>()
-    fun walk(n: NodeIR, depth: Int) {
+    fun walk(n: NodeIR) {
         if (found) return
         when (n) {
             is PerformOpIR -> { found = true; return }
@@ -95,15 +95,15 @@ internal fun bodyMaySuspend(body: NodeIR, lookup: (Hash) -> FunctionIR?): Boolea
             is CallLocalIR -> if (n.maySuspend) { found = true; return }
             is DictMethodCallIR -> if (n.maySuspend) { found = true; return }
             is CallNativeIR -> if (n.maySuspend) { found = true; return }
-            is MakeLambdaIR -> if (depth < 6 && seen.add(n.functionHash)) {
+            is MakeLambdaIR -> if (seen.add(n.functionHash)) {
                 val inner = lookup(n.functionHash)
                 if (inner == null || inner.maySuspend) { found = true; return }
             }
             else -> {}
         }
-        n.forEachChildIR { walk(it, depth + 1) }
+        n.forEachChildIR { walk(it) }
     }
-    walk(body, 0)
+    walk(body)
     return found
 }
 
