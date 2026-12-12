@@ -292,16 +292,19 @@ object ParamScalarizer {
     /** Slots a `let` binds to a closure of [h]; null when a closure of it
      *  appears anywhere other than as a `let`'s value. */
     private fun letBoundClosureSlots(body: NodeIR, h: Hash): List<Int>? {
-        val letBound = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<NodeIR, Boolean>())
-        val slots = mutableListOf<Int>()
+        // Asked of every function for every candidate: made only for a body
+        // that does bind a closure of [h], which almost none does.
+        var letBound: MutableSet<NodeIR>? = null
+        var slots: MutableList<Int>? = null
         forEachNode(body) { node ->
             if (node is BlockIR) {
                 for (st in node.stmts) {
                     if (st is StmtIR.Let) {
                         val v = st.value
                         if (v is MakeLambdaIR && v.functionHash == h) {
-                            letBound.add(v)
-                            slots.add(st.slot)
+                            (letBound ?: java.util.Collections.newSetFromMap(java.util.IdentityHashMap<NodeIR, Boolean>())
+                                .also { letBound = it }).add(v)
+                            (slots ?: mutableListOf<Int>().also { slots = it }).add(st.slot)
                         }
                     }
                 }
@@ -309,9 +312,9 @@ object ParamScalarizer {
         }
         var ok = true
         forEachNode(body) { node ->
-            if (node is MakeLambdaIR && node.functionHash == h && node !in letBound) ok = false
+            if (node is MakeLambdaIR && node.functionHash == h && letBound?.contains(node) != true) ok = false
         }
-        return if (ok) slots else null
+        return if (ok) slots ?: emptyList() else null
     }
 
     /** Every read of [slot] is the callee of a call whose argument record
@@ -531,8 +534,18 @@ object ParamScalarizer {
         return names.filter { it != spread }.toSet() == fields.toSet()
     }
 
+    // One walker per walk, handed to every node, not a closure made per node:
+    // planning walks every function once per candidate, so a per-node closure
+    // was a large share of what lowering a project allocated.
     private fun forEachNode(node: NodeIR, f: (NodeIR) -> Unit) {
-        f(node)
-        node.transformChildren { child -> forEachNode(child, f); child }
+        NodeWalk(f).invoke(node)
+    }
+
+    private class NodeWalk(private val f: (NodeIR) -> Unit) : (NodeIR) -> NodeIR {
+        override fun invoke(node: NodeIR): NodeIR {
+            f(node)
+            node.transformChildren(this)
+            return node
+        }
     }
 }
