@@ -148,7 +148,11 @@ object ConfigResolver {
             sharedJvm = envJvm.map { Sourced(it, Source.Env(ENV_JAVA_OPTS)) } + flags.jvmOpts,
             sharedEngine = envEngine.map { (k, v) -> k to Sourced(v, Source.Env(ENV_ENGINE_OPTS)) } + flagEngine,
         )
-        return Resolution(config, problems.distinct())
+        // Report in reading order: Mezze.toml top to bottom, then env, then flags.
+        val ordered = problems.distinct().sortedWith(compareBy({
+            when (it.source) { is Source.Toml -> 0; is Source.Env -> 1; is Source.Flag -> 2; Source.Default -> 3 }
+        }, { (it.source as? Source.Toml)?.line ?: 0 }))
+        return Resolution(config, ordered)
     }
 
     private fun resolveApp(
