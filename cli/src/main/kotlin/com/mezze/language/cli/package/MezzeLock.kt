@@ -38,7 +38,7 @@ data class MezzeLock(
     /**
      * Every `[jars]` entry named on the resolved graph, deduped on
      * `sha256` and stable-sorted. `mez sync` fetches each into
-     * `~/.mezze/store/jars/<sha256>/`; `--locked` verification treats a
+     * `<deps>/store/jars/<sha256>/`; `--locked` verification treats a
      * mismatch here (a jar added / removed / re-hashed) as drift, the
      * same way it treats package graph drift.
      */
@@ -52,7 +52,7 @@ data class MezzeLock(
      *
      * `resolved_file_path` is the maven-layout relative path
      * (`<group>/<artifact>/<version>/<artifact>-<version>.jar`)
-     * under `~/.mezze/cache/maven/` — repeatable across machines
+     * under `<deps>/maven/` — repeatable across machines
      * because Aether writes the same layout everywhere.
      */
     val maven: List<LockedMaven> = emptyList(),
@@ -76,7 +76,7 @@ data class MezzeLock(
 @Serializable
 data class LockedMaven(
     val coord: String,
-    /** Relative path within `~/.mezze/cache/maven/` (maven layout). */
+    /** Relative path within `<deps>/maven/` (maven layout). */
     @SerialName("resolved_file_path")
     val resolvedFilePath: String,
     /** sha256 hex of the jar's bytes (64 chars). */

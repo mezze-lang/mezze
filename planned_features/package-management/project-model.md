@@ -32,8 +32,9 @@ mez check          # works — finds myapp/Mezze.toml, uses myapp/.mez/
 produces exactly the same result as running it from `myapp/`. There is one `.mez/`
 per project, at the root.
 
-Override the cache location with `MEZZE_CACHE_DIR` (redirects the whole `.mez/`),
-or the home/toolchain root with `MEZZE_HOME`.
+Override the store location with `[paths] store` in Mezze.toml, `MEZZE_STORE_DIR`
+or `--store-dir` (redirects the whole `.mez/`), and the home/toolchain root with
+`[paths] home`, `MEZZE_HOME` or `--mezze-home`. `mez config` shows where each came from.
 
 ## Nested `Mezze.toml`
 

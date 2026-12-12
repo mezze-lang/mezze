@@ -165,7 +165,7 @@ class SyncCommand {
             //
             // Every resolved package (and the root) contributes to a
             // deduped list of maven coords + repos. Aether fetches
-            // each into `~/.mezze/cache/maven/` (isolated from the
+            // each into `<deps>/maven/` (isolated from the
             // user's `~/.m2/`); the returned jars go on the wire
             // child's classpath alongside `[jars]` entries and lock
             // as `LockedMaven` rows.
@@ -521,7 +521,7 @@ class SyncCommand {
 
     /**
      * Fetch a `github:` dep the same way registry deps are handled: reuse the
-     * content-addressed `~/.mezze/store/<sha>/` if it already exists, otherwise
+     * content-addressed `<deps>/store/<sha>/` if it already exists, otherwise
      * `git clone` into the shared cache, resolve HEAD, and copy the checkout
      * (minus `.git/`) into the store. Two waves needing the same repo/ref/commit
      * serialize on the resolved sha via [shaLocks] — no duplicate clones.
@@ -733,7 +733,7 @@ class SyncCommand {
     /**
      * Walk the resolved graph (root + every dep) for `[maven]` +
      * `[[maven-repo]]` entries, resolve them all through Aether into
-     * `~/.mezze/cache/maven/`, and return the deduped list of locked
+     * `<deps>/maven/`, and return the deduped list of locked
      * maven artifacts for the Mezze.lock snapshot.
      *
      * Merge rules:
@@ -902,7 +902,7 @@ class SyncCommand {
      * before either runs, so the user never sees partial state.
      *
      *   - `{prefix}` = the provider package's on-disk location
-     *     (`~/.mezze/store/<sha>/` for content-addressed deps, the
+     *     (`<deps>/store/<sha>/` for content-addressed deps, the
      *     absolute path for a path-dep). This is the same directory
      *     `.deps/mezze/<name>-<version>` symlinks to.
      *   - `{dest}`   = `<project_root>/<runtime_dir>`, the absolute

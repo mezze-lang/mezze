@@ -28,7 +28,7 @@ import java.security.MessageDigest
  * merged repo set; we return one jar path per artifact (the requested
  * coord plus every transitive), fetched into the Mezze-owned cache dir.
  *
- * The cache lives at `~/.mezze/cache/maven/` and is deliberately
+ * The cache lives at `<deps>/maven/` and is deliberately
  * ISOLATED from the user's `~/.m2/repository` — the Mezze store must not
  * be polluted by whatever ambient state their local IDE / mvn build has
  * put there, and vice versa. Aether treats it exactly like any local

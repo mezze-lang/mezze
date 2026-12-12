@@ -9,7 +9,7 @@ import java.security.MessageDigest
  * single JVM classpath the wire child sees at `-cp` time.
  *
  * The store layout is content-addressed: each jar lives at
- * `~/.mezze/store/jars/<sha256>/<basename>.jar`. This module walks the
+ * `<deps>/store/jars/<sha256>/<basename>.jar`. This module walks the
  * project's `Mezze.lock`, reads each resolved package's `Mezze.toml`,
  * parses the `[jars]` table, and produces the list of local jar files.
  *
@@ -109,7 +109,7 @@ object ResolvedJarsClasspath {
             }
             // Every locked maven artifact contributes to the wire
             // classpath too — pinned to the exact file the resolver
-            // wrote (relative path under `~/.mezze/cache/maven/`), with
+            // wrote (relative path under `<deps>/maven/`), with
             // a sha256 re-verification for the same supply-chain guarantee
             // the `[jars]` handler gives.
             collectFromLockMaven(lock.maven, entries, warnings, missing)

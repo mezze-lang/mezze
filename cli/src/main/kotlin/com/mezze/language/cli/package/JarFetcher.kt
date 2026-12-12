@@ -11,7 +11,7 @@ import java.time.Duration
 
 /**
  * Fetch every `[jars]` entry named on the resolved dep graph into
- * `~/.mezze/store/jars/<sha256>/<basename>.jar`. Content-addressed like
+ * `<deps>/store/jars/<sha256>/<basename>.jar`. Content-addressed like
  * regular packages: the same jar declared twice (a diamond) is fetched
  * exactly once and shared across every consumer of the store.
  *

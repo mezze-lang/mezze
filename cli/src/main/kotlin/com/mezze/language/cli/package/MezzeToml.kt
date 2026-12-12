@@ -99,12 +99,12 @@ data class MezzeToml(
      * Universal `[jars]` table — a map of `name = "url#sha256:hex64"`.
      * Works both in user projects (as extra JVM classpath entries) and
      * in provider packages (declaring the graal-language jars to fetch).
-     * `mez sync` verifies each sha256 against `~/.mezze/store/jars/<sha>/`.
+     * `mez sync` verifies each sha256 against `<deps>/store/jars/<sha>/`.
      */
     val jars: Map<String, String> = emptyMap(),
     /**
      * Universal `[maven]` table — a map of `"group:artifact" = "version"`.
-     * Resolved through Apache Aether into `~/.mezze/cache/maven/`, with
+     * Resolved through Apache Aether into `<deps>/maven/`, with
      * proper transitive-dep handling + Maven Central as the default
      * remote. Any `[[maven-repo]]` entries below add extra remotes.
      *
@@ -220,7 +220,7 @@ data class PythonSection(
  */
 @Serializable
 data class JvmSection(
-    /** URL#sha256 jar entries fetched into `~/.mezze/store/jars/<sha>/`. */
+    /** URL#sha256 jar entries fetched into `<deps>/store/jars/<sha>/`. */
     val packages: List<String> = emptyList(),
     val classpath: List<String> = emptyList(),
 )

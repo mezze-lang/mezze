@@ -18,8 +18,8 @@ startup can be checked.
 
 - **168 ms of independent class init located and not landed**, for want of a
   quiet box to measure the parallelisation on.
-- The jar floor is ~550 ms and CDS is load-bearing: `MEZZE_JAVA_OPTS` REPLACES
-  the launcher's defaults, so setting it alone silently drops CDS, the vector
-  module and the GC choice. Every measurement on this branch passes the full
-  default list explicitly.
+- The jar floor is ~550 ms. Since feat/config the launcher adds NO CDS, heap cap
+  or GC choice (only the options the runtime needs), and `MEZZE_JAVA_OPTS`
+  APPENDS. CDS/GC tuning is now the app's own `jvm = [...]` in Mezze.toml — a
+  startup measurement must state which options it ran with.
 - Compile and typecheck time have no rows here at all.

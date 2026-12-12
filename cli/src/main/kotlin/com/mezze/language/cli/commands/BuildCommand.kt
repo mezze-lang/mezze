@@ -467,7 +467,7 @@ class BuildCommand {
             //    Users can still run the bare jar with `java -jar` if they
             //    want different flags (will see the warnings, code still works).
             // Polyglot / [jars] / [maven] language jars (e.g. graalpy, graaljs)
-            // resolved from ~/.mezze/cache/maven and ~/.mezze/store/jars. `mez
+            // resolved from <deps>/maven and <deps>/store/jars. `mez
             // dev` puts these on the child JVM classpath via the SAME helper; a
             // jar build must too, or polyglot silently stops working once you
             // ship the jar. Copy them next to the launcher and add to its -cp so

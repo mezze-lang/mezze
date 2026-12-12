@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * commits, but the lock records exactly the commit that was used.
  *
  * The store hash is `sha256(commitSha)` — a stable 64-char content-address
- * that keys `~/.mezze/store/<sha>/` alongside registry (URL#sha256) deps. Two
+ * that keys `<deps>/store/<sha>/` alongside registry (URL#sha256) deps. Two
  * refs that resolve to the same commit share the same store entry.
  *
  * `githubBaseUrl` normally is `https://github.com/`. Tests override it via the

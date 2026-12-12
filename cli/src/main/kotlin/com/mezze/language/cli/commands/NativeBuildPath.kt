@@ -229,7 +229,7 @@ object NativeBuildPath {
         optimized: Boolean,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
-        /** Polyglot/[jars]/[maven] language jars (from ~/.mezze/cache/maven +
+        /** Polyglot/[jars]/[maven] language jars (from <deps>/maven +
          *  store/jars) to add to the native-image classpath. `mez dev` sees
          *  these via ResolvedJarsClasspath; the native build must too or polyglot
          *  degrades in the AOT binary. Empty for non-polyglot projects. */
