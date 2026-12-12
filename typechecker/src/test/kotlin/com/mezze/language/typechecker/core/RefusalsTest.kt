@@ -359,7 +359,7 @@ class RefusalsTest {
     @Test
     fun `a method on what an enclosing function is passed reads a field of it`() {
         val code = "$boxAndBag\nlet f = { x } -> do\n  let g = {} -> x.total {}\n  g {}\nlet h = f { x = { total = {} -> 1 } }"
-        assertEquals("{ x: { total: {} -> 'a } } -> 'a", typeOf(code, "f"))
+        assertEquals("{ x: { total: {} -> 'a, ... } } -> 'a", typeOf(code, "f"))
         assertEquals("Int", typeOf(code, "h"))
     }
 

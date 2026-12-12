@@ -10,16 +10,15 @@ import kotlin.test.assertTrue
  * Open vs closed records in inferred signatures (the single close-seam:
  * `closeGeneratedRowVars`, routed through every finalization boundary).
  *
- * The rule, stated once and applied everywhere a type is STORED or DISPLAYED:
- *  - a record shape the solver INVENTED (grown by field access, a decode
- *    target) closes to exactly its known fields — `{ a: T }`, no `…`;
+ * The rule (USER, 2026-12-12), the same in every module:
+ *  - a parameter whose fields are learned from USE is OPEN — any record with at
+ *    least those fields — and its signature says so: `{ r: { a: T, ... } }`;
  *  - a record the USER wrote open (`{ a: T, … }`) stays open;
- *  - a record the USER wrote closed stays closed.
- *
- * So signatures, hover, and errors all read the exact record, never `{ …, … }`,
- * from one place — no per-site patching. (An inferred codec TARGET is the one
- * value type that stays a bare var for codegen; its shape still prints closed on
- * the constraint arg — see project_multi_decode_target_dispatch.)
+ *  - a record the USER wrote closed stays closed, and so does a literal;
+ *  - a decode target's shape, which only the ability constraint holds and no
+ *    caller can say more of, prints closed on the constraint arg (an inferred
+ *    codec TARGET stays a bare var for codegen — see
+ *    project_multi_decode_target_dispatch).
  */
 class RecordInferenceOpenClosedTest {
 
@@ -36,22 +35,21 @@ class RecordInferenceOpenClosedTest {
         return com.mezze.language.ast.prettyPrintType(decl.scheme.type)
     }
 
-    @Test fun `a field access infers a CLOSED record`() {
-        assertEquals("{ r: { name: 'a } } -> 'a",
+    @Test fun `a field access infers an OPEN record`() {
+        assertEquals("{ r: { name: 'a, ... } } -> 'a",
             signatureOf("let get_name = { r } -> r.name", "get_name"))
     }
 
-    @Test fun `a nested field access infers CLOSED records at every level`() {
-        assertEquals("{ r: { a: { b: 'a } } } -> 'a",
+    @Test fun `a nested field access infers OPEN records at every level`() {
+        assertEquals("{ r: { a: { b: 'a, ... }, ... } } -> 'a",
             signatureOf("let deep = { r } -> r.a.b", "deep"))
     }
 
-    @Test fun `multiple field accesses infer one CLOSED record with all fields`() {
-        // both fields present; the row is closed (no trailing ...)
+    @Test fun `multiple field accesses infer one OPEN record with all fields`() {
+        // both fields present, in one record, open to more
         val sig = signatureOf(
             "let both = { r } -> \"\$(r.x.to_str {})\$(r.y)\"", "both")
-        assertTrue(sig.contains("x:") && sig.contains("y:"), sig)
-        assertTrue(!sig.contains("..."), "inferred record is closed: $sig")
+        assertEquals("{ r: { x: { to_str: {} -> Str, ... }, y: Str, ... } } -> Str", sig)
     }
 
     @Test fun `a user-written open record stays OPEN`() {

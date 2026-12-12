@@ -1,6 +1,7 @@
 package com.mezze.language.typechecker
 
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -12,8 +13,8 @@ import kotlin.test.assertTrue
  * you cannot close over fields you cannot name — so spreading a source whose
  * field set is open has no legitimate result type (V0714), and that is an error
  * at the spread rather than at some later use. "Open" here means DECLARED open:
- * a source that inference has simply not got to yet is pinned by its call site
- * and spreads to an exact, closed result.
+ * a source whose fields inference learns from use spreads to that source's own
+ * type, one row on both sides, which each caller's record binds.
  *
  * And a spread of a NAMED record keeps the name, because the spread names its
  * source and the identity is right there. Without that, named records would be
@@ -103,7 +104,7 @@ class RecordSpecUpdateTest : VariantSpecBase() {
      * the call site pins it, which is ordinary bidirectional inference and not
      * openness at all.
      */
-    @Test fun `a spread of an inferred source closes to the fields it can name`() {
+    @Test fun `a spread of an inferred source is the source's own type`() {
         val t = printedType(
             """
             use std::int
@@ -112,18 +113,40 @@ class RecordSpecUpdateTest : VariantSpecBase() {
             """,
             "bump",
         )
-        assertTrue(
-            !t.contains("..."),
-            "`bump`'s parameter and result must both be CLOSED: it names `x` and nothing " +
-                "else, so `{ x: 'a }` is the whole truth about it. This read " +
-                "`{ x: 'a, ... }` before — the row was pinned open so a wider caller " +
-                "would be accepted, and the same row then reached the RESULT, where it " +
-                "answered for any field at all; got $t",
+        // USER RULE 2026-12-12: an unannotated `r` is ANY record with `x`, and the result is exactly `r`'s type —
+        // one row, the parameter's, on both sides. (The row is what a caller's record binds: see the next test.)
+        assertEquals("{ r: { x: 'a, ... } } with NumAdd Int 'a having 'out = 'a -> { x: 'a, ... }", t)
+    }
+
+    /**
+     * The hazard the old closing rule guarded against: a row on a RESULT that answers for any field at all
+     * (`(bump { r = { x = 1, y = 2 } }).zzz` read `'a`). The row is the PARAMETER's, so a caller's closed literal
+     * binds it, and the result is that literal's type: `zzz` is not a field of it.
+     */
+    @Test fun `the result of an inferred spread answers only for the caller's fields`() {
+        rejects(
+            """
+            use std::int
+            pub let bump = { r } -> { ...r, x = r.x + 1 }
+            pub let z = (bump { r = { x = 1, y = 2 } }).zzz
+            $MAIN
+            """,
+            "T0201",
+            "the result is `{ x: Int, y: Int }`, closed: reading `zzz` of it is an error",
+        )
+        accepts(
+            """
+            use std::int
+            pub let bump = { r } -> { ...r, x = r.x + 1 }
+            pub let y = (bump { r = { x = 1, y = 2 } }).y
+            $MAIN
+            """,
+            "the caller's other field `y` comes back with the result",
         )
     }
 
     /** 11.9 — and the loop shape, which is what makes the rule liveable. */
-    @Test fun `a spread of a parameter the call site pins is exact`() {
+    @Test fun `a spread of a parameter learned from use is open`() {
         val t = printedType(
             """
             use std::int
@@ -133,14 +156,10 @@ class RecordSpecUpdateTest : VariantSpecBase() {
             """,
             "go",
         )
-        assertTrue(
-            !t.contains("...") && t.contains("i:") && t.contains("acc:"),
-            "THE CASE THE RULE HAS TO KEEP. `st` is unresolved where `...st` is written " +
-                "and fully determined by the call below it, so the spread is legal and " +
-                "`go` reads `{ st: { i: Int, acc: 'a } }` — closed, both fields, no row. " +
-                "An earlier version of V0714 refused this for being unresolved AT THE " +
-                "SPREAD, which is not the same question; got $t",
-        )
+        // THE CASE THE RULE HAS TO KEEP: `st` is unresolved where `...st` is written, so the spread is legal (an
+        // earlier V0714 refused it for being unresolved AT THE SPREAD). `go` is any record with `i` and `acc`: its
+        // fields are learned from use, so it is open (USER RULE 2026-12-12), whatever one caller passes.
+        assertEquals("{ st: { i: Int, acc: 'a, ... } } -> 'a", t)
     }
 
     /** 11.9 — a DECLARED-open source is the shape with no honest answer. */

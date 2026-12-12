@@ -28,7 +28,7 @@ let inspectCond = { flag, x, y } -> if flag then x.to_dbg {} else y.to_dbg {}  #
 # may differ; the `having 'out` result var 'c is what must be Inspect-able.
 let inspectAndAdd = { x, y } -> (x + y).to_dbg {}  # expected: inspectAndAdd : { x: 'a, y: 'b } with NumAdd 'b 'a having 'out = 'c, Inspect 'c -> Str
 
-let inspectField = { r } -> r.value.to_dbg {}  # expected: inspectField : { r: { value: 'a } } with Inspect 'a -> Str
+let inspectField = { r } -> r.value.to_dbg {}  # expected: inspectField : { r: { value: 'a, ... } } with Inspect 'a -> Str
 
 # Inspect with pattern matching on variants with data - Inspect is implicit
 let inspectVariantData = { v } -> match v is

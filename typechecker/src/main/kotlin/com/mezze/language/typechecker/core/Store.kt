@@ -234,6 +234,9 @@ class Store(private val registry: DeclarationRegistry) {
         var visits = 0
         var done: java.util.IdentityHashMap<MezzeType, Any>? = null
 
+        /** Inside a function's ability constraints: what [zonk] reaches there and nowhere else no caller can say. */
+        var inConstraint = false
+
         fun keep(x: MezzeType, result: Any) {
             if (visits > LONG) (done ?: java.util.IdentityHashMap<MezzeType, Any>().also { done = it })[x] = result
         }
@@ -1224,6 +1227,8 @@ class Store(private val registry: DeclarationRegistry) {
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
         isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)]; if (index(r) in projected) projected += index(it) } } as RowVar else r
+        // A record row a scheme generalised, for this use: as a generic row is copied for a use in its own module.
+        all && kind == RECORD && !r.isUserSpecified() -> map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true } } as RowVar
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
@@ -1429,7 +1434,7 @@ class Store(private val registry: DeclarationRegistry) {
                 var same = r === x
                 val fields = LinkedHashMap<String, MezzeType>(r.fields.size * 2)
                 for ((k, v) in r.fields) { val z = zonk(v, w); if (z !== v) same = false; fields[k] = z }
-                val tail = zonkRow(r.rowVar)
+                val tail = zonkRow(r.rowVar, w)
                 if (same && tail == r.rowVar) x else RecordType(fields, tail, r.identity, r.typeArgs.map { zonk(it, w) })
             }
             is VariantType -> {
@@ -1439,10 +1444,17 @@ class Store(private val registry: DeclarationRegistry) {
             is NewtypeType -> x.copy(wrappedType = zonk(x.wrappedType, w))
             is TypeApplication -> TypeApplication(x.constructor, x.args.map { zonk(it, w) }, x.identity)
             is FunctionType -> {
-                FunctionType(zonk(x.paramType, w), zonk(x.returnType, w), x.effects?.let { zonkEffects(it, w) },
-                    x.abilityConstraints.map { c ->
-                        c.copy(typeArgs = c.typeArgs.map { zonk(it, w) }, associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> zonk(v, w) })
-                    })
+                val p = zonk(x.paramType, w)
+                val ret = zonk(x.returnType, w)
+                val eff = x.effects?.let { zonkEffects(it, w) }
+                val was = w.inConstraint
+                w.inConstraint = true
+                try {
+                    FunctionType(p, ret, eff,
+                        x.abilityConstraints.map { c ->
+                            c.copy(typeArgs = c.typeArgs.map { zonk(it, w) }, associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> zonk(v, w) })
+                        })
+                } finally { w.inConstraint = was }
             }
             is EffectRow -> zonkEffects(x, w) ?: EffectRow(emptySet())
         }
@@ -1476,11 +1488,16 @@ class Store(private val registry: DeclarationRegistry) {
     /** The row variable a still-unbound effect row is written as. */
     private val namedRows = HashMap<RowVar, RowVar>()
 
-    private fun zonkRow(r: RowVar?): RowVar? = when {
+    private fun zonkRow(r: RowVar?, w: Walk? = null): RowVar? = when {
         r == null || !isMeta(r) -> r
         // A use's copy of a group a scheme left open (`{ x: | A, ... | } -> Int`) is open for this binding's users too.
         rowKept[index(r)] || (rowKinds[index(r)] == VARIANT && rowWritten[index(r)]) -> keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
         index(r) in patternOpen -> keptRows.getOrPut(r) { RowVar.userOpen() }
+        // A record's other fields that its binding generalised: they are a variable of the scheme like any other, so every
+        // user — in this module or another — passes a record with more fields, and gets them back where the row comes back.
+        // Not a row only a constraint holds — a decode target's other fields: no caller's value meets it, so nothing could say them.
+        rowKinds[index(r)] == RECORD && rowLevels[index(r)] == GENERIC && (w?.inConstraint != true || r in keptRows) ->
+            keptRows.getOrPut(r) { RowVar.fresh().also { keptNames += it } }
         else -> null
     }
 
