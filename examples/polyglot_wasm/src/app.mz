@@ -35,7 +35,7 @@ use std::int
 ## CROSSES it to a `Result` at the end (where any carried error surfaces).
 let show_int: { label: Str, r: WasmForeign } -> {} <Log>
   = { label, r } -> match r.int{} is
-    Ok { val = n } -> println { msg = "  $(label) = $(int::to_str { n = n })" }
+    Ok { val = n } -> println { msg = "  $(label) = $(int::to_str { n })" }
     Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
 ## Hand-assembled wasm module. 85 bytes; see the doc comment above for
@@ -70,7 +70,7 @@ let show_write: { label: Str, r: Result {} InteropError } -> {} <Log>
 let show_read: { label: Str, r: Result Bytes InteropError } -> {} <Log>
   = { label, r } -> match r is
     Ok { val = b } -> println {
-      msg = "  $(label): $(int::to_str { n = bytes::size { b = b } }) bytes read: $(bytes::to_hex { b = b })",
+      msg = "  $(label): $(int::to_str { n = bytes::size { b } }) bytes read: $(bytes::to_hex { b })",
     }
     Err { ... } -> println { msg = "  $(label): failed" }
 
@@ -123,7 +123,7 @@ let run_demo: { mod: WasmForeign } -> {} <Log, *>
 let run_memory_demo: { mem: WasmForeign } -> {} <Log, *>
   = { mem } -> do
     match mem.memory_size{} is
-      Ok  { val = n }   -> println { msg = "  memory_size = $(int::to_str { n = n })" }
+      Ok  { val = n }   -> println { msg = "  memory_size = $(int::to_str { n })" }
       Err { ... } -> println { msg = "  memory_size: failed" }
     let payload = bytes::from_seq { arr = [72, 105, 44, 32, 87, 65, 83, 77, 33] }
     show_write {
@@ -147,7 +147,7 @@ let main = {} -> perform Console in perform GraalWasm in do
 
   match Wasm.load_module { bytes = wasm_bytes, name = "arith" } is
     Err { ... } -> println { msg = "load_module failed" }
-    Ok { val = mod } -> run_demo { mod = mod }
+    Ok { val = mod } -> run_demo { mod }
 
   println { msg = "" }
   println { msg = "== done ==" }

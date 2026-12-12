@@ -39,7 +39,7 @@ let show_jvm_str : { label: Str, r: JvmForeign } -> {} <Log>
 
 let show_jvm_int : { label: Str, r: JvmForeign } -> {} <Log>
   = { label, r } -> match r.int {} is
-    Ok  { val = n } -> println { msg = "  $(label) = $(int::to_str { n = n })" }
+    Ok  { val = n } -> println { msg = "  $(label) = $(int::to_str { n })" }
     Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
 let main = {} -> perform Console, JvmHost, GraalPy, GraalJs in do

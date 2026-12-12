@@ -103,7 +103,7 @@ let main = {} -> perform Console, GraalPy, GraalJs in do
       # from mezze-js 0.2.0.
       println { msg = "[2] asciichart (via GraalJS `require('asciichart')`):" }
       println { msg = "" }
-      let chart_r = Js.eval { source = js_chart_src { json_blob = json_blob } }.str {}
+      let chart_r = Js.eval { source = js_chart_src { json_blob } }.str {}
       match chart_r is
         Ok  { val = chart } -> println { msg = chart }
         Err { error } -> match error is

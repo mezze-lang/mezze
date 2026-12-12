@@ -17,5 +17,5 @@ let main = {} -> perform Console in perform GraalJs in do
   # Evaluate JavaScript, then cross the result back into a Mezze Int. `.int {}`
   # yields a `Result`, so any guest error surfaces as `Err` instead of crashing.
   match Js.eval { source = "6 * 7" }.int {} is
-    Ok  { val = n }   -> println { msg = "JavaScript says 6 * 7 = $(int::to_str { n = n })" }
+    Ok  { val = n }   -> println { msg = "JavaScript says 6 * 7 = $(int::to_str { n })" }
     Err { ... } -> println { msg = "JavaScript evaluation failed" }
