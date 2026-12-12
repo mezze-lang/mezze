@@ -52,7 +52,7 @@ data class TypingContext(
         while (level != null) {
             for ((key, open) in level.openBindings) {
                 if (key in exclude) continue
-                if ((lookup(key) as? LookupResult.Found)?.binding !== open.binding) continue
+                if (bindingFor(key) !== open.binding) continue
                 out.addAll(open.freeVars)
             }
             level = level.parent
@@ -197,6 +197,16 @@ data class TypingContext(
         "anonymousImplMethodsByHash" to anonymousImplMethodsByHash, "anonymousImplMethodsByName" to anonymousImplMethodsByName,
         "openBindings" to openBindings,
     )
+
+    /** What [lookup] finds for [key], without wrapping it in a result. */
+    private fun bindingFor(key: BindingKey): Binding? {
+        var level: TypingContext? = this
+        while (level != null) {
+            level.bindings[key]?.let { return it }
+            level = level.parent
+        }
+        return null
+    }
 
     fun lookup(key: BindingKey): LookupResult {
         val localBinding = bindings[key]
