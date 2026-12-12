@@ -296,4 +296,26 @@ class NativeLevelsTest {
         NativeBuildPath.UpToDate.forget(out)
         assertFalse(NativeBuildPath.UpToDate.isCurrent(out, k1))
     }
+
+    @Test fun `on macOS the appended binary is re-signed ad hoc, and nothing strips it`() {
+        val bin = File(dir, "app").apply { writeBytes(shellBytes) }
+        val mac = NativeBuildPath.AfterAppend.commands(bin, "Mac OS X")
+        assertEquals(listOf(listOf("codesign", "--force", "-s", "-", bin.absolutePath)), mac)
+        assertTrue(NativeBuildPath.AfterAppend.commands(bin, "Linux").isEmpty(), "Linux needs no signature")
+        assertTrue(NativeBuildPath.AfterAppend.commands(bin, "Windows 11").isEmpty())
+        assertFalse((mac.flatten()).any { "strip" in it }, "nothing rewrites the binary after the append: $mac")
+
+        // The darwin step is really issued: here, with no codesign on PATH, it fails
+        // loudly instead of leaving a binary macOS would kill at launch.
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            System.getenv("PATH").orEmpty().split(File.pathSeparator).none { File(it, "codesign").canExecute() },
+            "a real codesign is on PATH",
+        )
+        val e = org.junit.jupiter.api.assertThrows<com.mezze.language.cli.MezzeCliError> {
+            NativeBuildPath.AfterAppend.apply(bin, "Mac OS X")
+        }
+        assertTrue("codesign" in e.message, e.message)
+        NativeBuildPath.AfterAppend.apply(bin, "Linux")   // a no-op
+        assertArrayEquals(shellBytes, bin.readBytes(), "untouched off macOS")
+    }
 }

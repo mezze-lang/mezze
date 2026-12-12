@@ -91,6 +91,7 @@ object NativeBuildPath {
             java.nio.file.Files.copy(shell.toPath(), outBinary.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             outBinary.setExecutable(true, false)
             appendCborTrailer(outBinary, fnBytes, metaBytes)
+            AfterAppend.apply(outBinary)
             UpToDate.record(outBinary, key)
             if (timing) System.err.println(
                 "[${relativeTime()}ms] -O1: ${shell.name} + ${fnBytes.size + metaBytes.size + 24} bytes → $outBinary"
@@ -319,6 +320,46 @@ object NativeBuildPath {
         fun forget(out: File) { stampFile(out).delete() }
 
         fun record(out: File, key: String) { stampFile(out).writeText(line(out, key) + "\n") }
+    }
+
+    /**
+     * What a level-1 binary needs once the app is appended, before it may run.
+     *
+     * macOS kills an executable whose code signature does not match its bytes,
+     * and the append changes them — so on darwin the binary is re-signed ad hoc
+     * (`codesign --force -s -`), as the linker signed the shell. Nothing that
+     * rewrites the file may run after the append: `strip` in particular would
+     * drop the footer `MezzeAppMain` reads, so there is no strip step here and
+     * never one after this.
+     */
+    internal object AfterAppend {
+        fun isDarwin(osName: String): Boolean = osName.lowercase().let { it.contains("mac") || it.contains("darwin") }
+
+        /** The commands run on [binary], in order, on [osName]. */
+        fun commands(binary: File, osName: String = System.getProperty("os.name")): List<List<String>> =
+            if (isDarwin(osName)) listOf(listOf("codesign", "--force", "-s", "-", binary.absolutePath)) else emptyList()
+
+        fun apply(binary: File, osName: String = System.getProperty("os.name")) {
+            for (cmd in commands(binary, osName)) {
+                val p = try {
+                    ProcessBuilder(cmd).redirectErrorStream(true).start()
+                } catch (e: java.io.IOException) {
+                    throw com.mezze.language.cli.MezzeCliError(
+                        "could not run `${cmd.first()}` to sign $binary: ${e.message}",
+                        hint = "install the Xcode command line tools (`xcode-select --install`)",
+                    )
+                }
+                val out = p.inputStream.bufferedReader().readText().trim()
+                val code = p.waitFor()
+                if (code != 0) {
+                    UpToDate.forget(binary)
+                    throw com.mezze.language.cli.MezzeCliError(
+                        "`${cmd.joinToString(" ")}` failed (exit $code)" + if (out.isNotEmpty()) ":\n$out" else "",
+                        hint = "macOS will not run the binary unsigned; `mez build --native -O2` builds one without an appended app",
+                    )
+                }
+            }
+        }
     }
 
     private fun appendCborTrailer(binary: File, fnBytes: ByteArray, metaBytes: ByteArray) {
