@@ -36,6 +36,12 @@ Override the store location with `[paths] store` in Mezze.toml, `MEZZE_STORE_DIR
 or `--store-dir` (redirects the whole `.mez/`), and the home/toolchain root with
 `[paths] home`, `MEZZE_HOME` or `--mezze-home`. `mez config` shows where each came from.
 
+Runtime options for the `mez` tool itself — its heap while it checks, formats,
+compiles for `dev` or serves the LSP, never an app's — go in `[tool] options`
+(`options = ["-Xmn1g"]`), `MEZZE_TOOL_OPTS` or `--tool-opt`, later winning; a native
+`mez` applies them by starting itself again with them. An app's JVM options stay in
+its `[[app]] jvm` / `MEZZE_JAVA_OPTS` / `--jvm-opt`. See `mez config explain tool.options`.
+
 ## Nested `Mezze.toml`
 
 The **nearest** one wins. A subdirectory with its own `Mezze.toml` is its own
