@@ -4,7 +4,9 @@
 # platform it builds the full ~/.mezze toolchain via `installNative` — the
 # versioned native binary under toolchains/<ver>/ (stdlib embedded, so
 # `mez check`/`fmt`/`init` run with no JVM), its `mezze-runtime.jar` (used by
-# `mez dev`/`build` on the user's own GraalVM), the stdlib sources, a PATH proxy
+# `mez dev`/`build` on the user's own GraalVM), the platform's app-less native
+# shell under toolchains/<ver>/lib/shells/ (what `mez build --native` copies and
+# appends an app to), the stdlib sources, a PATH proxy
 # at bin/mez, and a settings.toml defaulting to this version — then tars it as
 # `mez-<ver>-<platform>.tar.gz`. A final job attaches every tarball + the
 # install script to one GitHub Release.
@@ -84,13 +86,24 @@ jobs:
       # installNative targets ${user.home}/.mezze; point user.home at a staging
       # dir so the runner home stays clean and the tarball holds exactly the
       # install layout. -Pversion flows into the toolchain version + BuildInfo.
-      - name: Build the toolchain (installNative into a staging home)
+      # installNative is finalized by installShell, which builds this platform's
+      # app-less shell (`mez toolchain shell --rebuild`) into the same staging
+      # home: toolchains/<v>/lib/shells/mez-shell-<os>-<arch>. Level-1 native
+      # builds (`mez build --native`) copy it, so users need no GraalVM for them.
+      - name: Build the toolchain + its shell (installNative into a staging home)
         run: |
           STAGING="${{ runner.temp }}/relstage"
           mkdir -p "$STAGING"
           ./gradlew --no-daemon -Pversion=${{ steps.v.outputs.version }} \
-            -Duser.home="$STAGING" :cli:installNative
+            -Duser.home="$STAGING" :cli:installNative :cli:installShell
           echo "STAGING=$STAGING" >> "$GITHUB_ENV"
+
+      - name: Check the shell is in the toolchain
+        run: |
+          ver=${{ steps.v.outputs.version }}
+          ls -l "$STAGING/.mezze/toolchains/$ver/lib/shells/"
+          n=$(find "$STAGING/.mezze/toolchains/$ver/lib/shells" -maxdepth 1 -type f -name 'mez-shell-*' | wc -l)
+          [ "$n" -eq 1 ] || { echo "expected one shell under toolchains/$ver/lib/shells, found $n"; exit 1; }
 
       - name: Assemble + smoke-test the install tarball
         run: |
@@ -103,6 +116,16 @@ jobs:
           mkdir -p "$FRESH"
           tar -xzf "$tarball" -C "$FRESH"
           MEZZE_HOME="$FRESH" "$FRESH/bin/mez" --version
+          # A level-1 native build from the tarball: the shipped shell plus an
+          # appended app (re-signed ad hoc on macOS); native-image is not run.
+          APP="${{ runner.temp }}/smoke-app"
+          mkdir -p "$APP/src"
+          printf '[package]\nname = "smoke"\nversion = "0.1.0"\n\n[[app]]\nname = "smoke"\npath = "src/app.mz"\nentry = "main"\n' > "$APP/Mezze.toml"
+          printf 'use std::effects::log::{ println, Console }\n\nlet main = {} -> perform Console in println { msg = "smoke-ok" }\n' > "$APP/src/app.mz"
+          (cd "$APP" && MEZZE_HOME="$FRESH" "$FRESH/bin/mez" build --native)
+          out=$("$APP/.build/smoke-native")
+          echo "$out"
+          [ "$out" = "smoke-ok" ] || { echo "the level-1 binary printed: $out"; exit 1; }
 
       - name: Upload the platform tarball
         uses: actions/upload-artifact@v7
@@ -144,8 +167,11 @@ jobs:
         run: |
           $staging = Join-Path $env:RUNNER_TEMP 'relstage'
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          .\gradlew.bat --no-daemon "-Pversion=${{ steps.v.outputs.version }}" "-Duser.home=$staging" :cli:installNative
+          .\gradlew.bat --no-daemon "-Pversion=${{ steps.v.outputs.version }}" "-Duser.home=$staging" :cli:installNative :cli:installShell
           "STAGING=$staging" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $shells = Join-Path $staging ".mezze\toolchains\${{ steps.v.outputs.version }}\lib\shells"
+          $found = @(Get-ChildItem -Path $shells -Filter 'mez-shell-*.exe' -File)
+          if ($found.Count -ne 1) { throw "expected one shell under $shells, found $($found.Count)" }
 
       - name: Assemble + smoke-test the install zip
         shell: pwsh

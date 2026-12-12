@@ -966,6 +966,10 @@ tasks.register<Exec>("installShell") {
     val exe = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "mez.exe" else "mez"
     executable = File(toolchainDir.get(), "bin/$exe").absolutePath
     args("toolchain", "shell", "--rebuild")
+    // The shell goes under the home this toolchain was installed INTO, which is
+    // `-Duser.home`'s, not the shell's $HOME: a release build stages the home
+    // elsewhere and tars it, and must find the shell inside.
+    environment("MEZZE_HOME", mezzeHome.get().absolutePath)
 }
 tasks.named("installNative") { finalizedBy("installShell") }
 
