@@ -19,12 +19,16 @@ object ConstrainedValues {
     fun isConstrainedValue(d: TypedLetDecl): Boolean =
         d.scheme.abilityConstraints.isNotEmpty() && !d.isLambda
 
-    /** [d]'s type as a reader sees it: a constrained value's with the constraints its scheme keeps, named from [module] and the standard library. */
+    /** [d]'s type as a reader sees it: a constrained value's with the constraints its scheme keeps, named from [module], the standard library and the modules checked with it. */
     fun shown(d: TypedLetDecl, module: TypedModule): String {
         if (!isConstrainedValue(d)) return com.mezze.language.ast.prettyPrintType(d.scheme.type)
         val names = HashMap<com.mezze.language.typedast.Hash, String>()
         for (a in module.abilityDecls) names[a.hash] = a.name
         for (m in com.mezze.language.typechecker.PrecompiledStdlib.stdlibTypedModules.values) for (a in m.abilityDecls) names.putIfAbsent(a.hash, a.name)
+        // An ability of a module this one imports from without naming the ability: its name from the checked modules.
+        if (d.scheme.abilityConstraints.any { it.abilityHash !in names }) {
+            for (a in com.mezze.language.typechecker.module.ModuleTypeChecker.cachedEffectsAndAbilities().second.values) a.contentHash?.let { names.putIfAbsent(it, a.name) }
+        }
         val constraints = d.scheme.abilityConstraints.map { c -> MezzeType.FunctionAbilityConstraint(names[c.abilityHash] ?: c.abilityHash.hex.take(8), c.typeArgs, abilityHash = c.abilityHash) }
         return com.mezze.language.ast.prettyPrintScheme(d.scheme.type, constraints)
     }

@@ -430,8 +430,11 @@ class Checker(internal val input: CoreInput) {
         abilities.regrown(); s.drain()
         abilities.close(unsettled = unheld(top)); s.drain()
         // A use over types nothing ever said anything of is asked of no value: none of those types has one to give it.
+        // Unless one of the ability's operations makes a value of such a type out of nothing (`pick: {} -> 'a`): the use
+        // is then the value's maker, and a value of a type nothing chose needs an impl nothing can choose (T0215).
         abilities.open.removeAll { o ->
-            (o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 }.also { if (it) o.resolved = true }
+            ((o.args + o.assoc.values).all { val p = s.prune(it); p is VarType && s.isUnbound(p) && p.variable.id < 0 } &&
+                o.args.indices.none { abilities.producedBySomeOp(o.ability, it) }).also { if (it) o.resolved = true }
         }
         // Nor is one whose every operation takes a value of a type nothing determines: no such value is ever made to pass it.
         if (abilities.open.isNotEmpty()) neverGiven(abilities.open) { s.isUnbound(it) && !s.isGeneric(it) }.let { gone ->
@@ -1847,7 +1850,7 @@ class Checker(internal val input: CoreInput) {
         if (q == null) {
             env.lookup(name)?.let { l ->
                 l.self?.used = true
-                var ty = if (l.poly) use(l.type, all = false, quirk = false) else l.type
+                var ty = if (l.poly) use(l.type, all = false) else l.type
                 for (r in l.rows) ty = withRow(ty, r, s.writtenRowCopy(r))
                 return variable(name, null, e.loc, ty)
             }
@@ -1864,9 +1867,9 @@ class Checker(internal val input: CoreInput) {
                     t.usedBy += typingTop
                     // An inherent operation written before an annotated declaration reads it as written: the declaration's own variables.
                     val early = earlyUses?.takeIf { t.annotated && (declAt[t.decl] ?: 0) > currentAt }
-                    if (early == null) return variable(name, null, e.loc, use(t.scheme, quirk = false))
+                    if (early == null) return variable(name, null, e.loc, use(t.scheme))
                     val map = HashMap<Any, Any>()
-                    val ty = use(t.scheme, quirk = false, map = map)
+                    val ty = use(t.scheme, map = map)
                     val vars = HashSet<TypeVar>()
                     com.mezze.language.ast.collectTypeVariables(t.scheme, vars)
                     for (v in vars) (map[v.id] as? MezzeType)?.let { early += v to it }
@@ -1914,7 +1917,7 @@ class Checker(internal val input: CoreInput) {
                 FunctionAbilityConstraint(def.name, c.typeArgs, abilityHash = c.abilityHash)
             }
             // Its type and constraints instantiated together: each use settles them.
-            val at = use(FunctionType(RecordType(emptyMap()), b.type, null, constraints), quirk = false) as FunctionType
+            val at = use(FunctionType(RecordType(emptyMap()), b.type, null, constraints)) as FunctionType
             return variable(name, q, e.loc, at.returnType)
         }
         return variable(name, q, e.loc, use(importedType(found.binding)))
@@ -1955,22 +1958,13 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A finished binding's type for one use: fresh variables, and an obligation per constraint. */
-    private fun use(scheme: MezzeType, all: Boolean = true, quirk: Boolean = true, map: HashMap<Any, Any> = HashMap()): MezzeType {
+    private fun use(scheme: MezzeType, all: Boolean = true, map: HashMap<Any, Any> = HashMap()): MezzeType {
         if (scheme.isGround && (scheme !is FunctionType || scheme.abilityConstraints.isEmpty())) return scheme
         val t = s.instantiate(scheme, all, map)
         if (t is FunctionType && t.abilityConstraints.isNotEmpty()) {
-            val written = (s.prune(scheme) as FunctionType).abilityConstraints
-            for ((i, c) in t.abilityConstraints.withIndex()) {
-                // A use of an IMPORTED binding resolves a constraint's
-                // associated types only when the constraint's first argument is a variable
-                // of the scheme, and only those the scheme binds to variables.
-                val w = written[i]
-                val first = w.typeArgs.firstOrNull()?.let { s.prune(it) }
-                val kept = if (!quirk) c.associatedTypeBindings
-                    else if (first is VarType) c.associatedTypeBindings.filterKeys { k -> s.prune(w.associatedTypeBindings.getValue(k)) is VarType }
-                    else emptyMap()
-                abilities.require(if (kept.size == c.associatedTypeBindings.size) c else c.copy(associatedTypeBindings = kept))
-            }
+            // Every constraint with every associated type it binds, whichever module the binding is from: a use is typed
+            // the same beside the definition and through an import.
+            for (c in t.abilityConstraints) abilities.require(c)
         }
         return t
     }
