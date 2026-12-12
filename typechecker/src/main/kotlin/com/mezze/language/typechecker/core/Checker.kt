@@ -1190,7 +1190,7 @@ class Checker(internal val input: CoreInput) {
                 // A function the module's expression evaluates to: whoever calls it supplies the impl.
                 if (value == null) { callers += o; continue }
                 if (refused == null) refused = TypeError("undetermined", "a module expression whose type nothing determines").worded {
-                    Faults.undeterminedValue(o.ability.name, com.mezze.language.ast.prettyPrintType(s.resolve(value.value.ty)), value.key.loc)
+                    Faults.undeterminedValue(o.ability.name, com.mezze.language.ast.prettyPrintType(s.resolve(value.value.ty)), value.key.loc, asked(o).static)
                 }
                 continue
             }

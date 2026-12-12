@@ -490,10 +490,10 @@ internal object Faults {
 
     /**
      * The module's expression is a value of [shown], whose use of [abilityName] nothing determines: no impl may be
-     * picked for it, and running it needs one. T0215.
+     * picked for it, and running it needs one. T0215. [opName]: the receiver-less operation the use is, if it is one.
      */
-    fun undeterminedValue(abilityName: String, shown: String, loc: Loc?): TypeCheckError {
-        val base = ambiguousAbilityType(abilityName, null, shown, loc)
+    fun undeterminedValue(abilityName: String, shown: String, loc: Loc?, opName: String? = null): TypeCheckError {
+        val base = ambiguousAbilityType(abilityName, opName, shown, loc)
         return TypeCheckError(
             message = base.message,
             loc = loc,
