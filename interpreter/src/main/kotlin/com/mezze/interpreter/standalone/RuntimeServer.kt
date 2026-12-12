@@ -225,15 +225,6 @@ object RuntimeServer {
             .allowExperimentalOptions(true)
             .option("engine.WarnInterpreterOnly", "false")
         if (jitCapable) engineBuilder.option("engine.Compilation", jitEnabled.toString())
-        // The app's engine options — Mezze.toml `engine`, MEZZE_ENGINE_OPTS and
-        // `--engine-opt`, already merged by the CLI — arrive as
-        // `-Dpolyglot.<option>=<value>`. The builder reads those itself, but an
-        // explicit `.option(...)` above would beat them; re-applying them here,
-        // last, lets the user's value win over the runtime's own default.
-        for (name in System.getProperties().stringPropertyNames().sorted()) {
-            if (!name.startsWith("polyglot.")) continue
-            engineBuilder.option(name.removePrefix("polyglot."), System.getProperty(name))
-        }
         if (devFlags.traceJit && jitCapable) {
             engineBuilder.option("engine.TraceCompilation", "true")
             engineBuilder.option("engine.TraceCompilationDetails", "true")
@@ -318,6 +309,17 @@ object RuntimeServer {
             // fd 2), bypassing the wire redirect, so compilation traces are
             // visible in the user's terminal.
             if (hasTrace) engineBuilder.err(originalStderr)
+        }
+        // The app's engine options — Mezze.toml `engine`, MEZZE_ENGINE_OPTS and
+        // `--engine-opt`, already merged by the CLI (flag > env > toml) — arrive
+        // as `-Dpolyglot.<option>=<value>`. The builder reads those itself, but
+        // an explicit `.option(...)` beats them, so they are re-applied LAST:
+        // after the runtime's own thresholds and after the raw MEZZE_ENGINE_OPTS
+        // above (which this process also inherits), or an env value would beat
+        // the user's `--engine-opt` and a default would beat Mezze.toml.
+        for (name in System.getProperties().stringPropertyNames().sorted()) {
+            if (!name.startsWith("polyglot.")) continue
+            engineBuilder.option(name.removePrefix("polyglot."), System.getProperty(name))
         }
         val engine = engineBuilder.build()
 
