@@ -612,9 +612,19 @@ class ModuleResolver(
             val sourceOverlay = mutableMapOf<String, String>()
         }
 
+        /** Unique across worlds and clears, so an answer kept for one view of the sources never matches another.
+         *  Declared before [defaultCaches]: a Caches takes its first epoch from it. */
+        private val epochs = java.util.concurrent.atomic.AtomicLong()
+
         private val worlds = java.util.concurrent.ConcurrentHashMap<World, Caches>()
 
-        private fun caches(world: World): Caches = worlds.computeIfAbsent(world) { Caches() }
+        // The default world's entry, held where asking for it does not box a
+        // World for the map: almost every resolution asks for it, several times.
+        // It is never forgotten (forgetWorld refuses), so it is the map's entry.
+        private val defaultCaches: Caches = worlds.computeIfAbsent(World.DEFAULT) { Caches() }
+
+        private fun caches(world: World): Caches =
+            if (world == World.DEFAULT) defaultCaches else worlds.computeIfAbsent(world) { Caches() }
 
                 @Volatile
         private var store: MezzeStore? = null
@@ -745,9 +755,6 @@ class ModuleResolver(
             val c = caches(world)
             synchronized(c.lock) { return c.sourceOverlay.keys.any { ModulePathConventions.isStdlib(it) } }
         }
-
-        /** Unique across worlds and clears, so an answer kept for one view of the sources never matches another. */
-        private val epochs = java.util.concurrent.atomic.AtomicLong()
 
         /**
          * The view of [world]'s sources the current check reads: it changes with
