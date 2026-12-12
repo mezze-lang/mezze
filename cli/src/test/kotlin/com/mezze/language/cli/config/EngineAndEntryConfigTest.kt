@@ -55,4 +55,31 @@ class EngineAndEntryConfigTest {
         val msg = EntryPointCheck.missingEntryMessage("start", listOf("main"))
         assertTrue(msg.contains("define `let start = {} -> …`, or point `entry` at an existing function"), msg)
     }
+
+    private fun project(appExtra: String): File {
+        val root = File(dir, "dev").apply { mkdirs() }
+        File(root, "src").mkdirs()
+        File(root, "src/app.mz").writeText("let main = {} -> {}\n")
+        File(root, "Mezze.toml").writeText("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[[app]]\nname = \"p\"\npath = \"src/app.mz\"\nentry = \"main\"\n$appExtra\n")
+        return root
+    }
+
+    @Test fun `mez dev's runtime JVM gets the app's jvm options after the required ones, and its engine options`() {
+        val root = project("jvm = [\"-XX:+UseZGC\"]\nengine = { \"engine.Mode\" = \"latency\" }")
+        ActiveConfig.forProject(root, listOf("--jvm-opt=-Xmx1g", "--engine-opt", "engine.CompilerThreads=2"))
+        val args = com.mezze.language.cli.commands.WireSession.runtimeJvmArgs("p")
+        val zgc = args.indexOf("-XX:+UseZGC")
+        assertTrue(zgc > args.indexOf("--enable-native-access=ALL-UNNAMED"), "$args")
+        assertEquals(zgc + 1, args.indexOf("-Xmx1g"), "flag after toml: $args")
+        assertTrue(args.contains("-Dpolyglot.engine.Mode=latency"), "$args")
+        assertTrue(args.contains("-Dpolyglot.engine.CompilerThreads=2"), "$args")
+    }
+
+    @Test fun `a standalone script gets only the env and flag layers`() {
+        val root = project("jvm = [\"-XX:+UseZGC\"]")
+        ActiveConfig.forProject(root, listOf("--jvm-opt=-Xmx1g"))
+        val args = com.mezze.language.cli.commands.WireSession.runtimeJvmArgs("some_script")
+        assertTrue(args.contains("-Xmx1g"), "$args")
+        assertFalse(args.contains("-XX:+UseZGC"), "the app's own jvm is not the script's: $args")
+    }
 }

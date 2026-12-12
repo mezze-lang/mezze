@@ -705,7 +705,10 @@ class BuildCommand {
         // the HASH as the entry identity (entryName kept as display metadata).
         val entryHash = typeCheckResult.loweredFunctions.firstNamed(entryName)?.hash
             ?: run {
-                println("Error: App must define a '$entryName' function with type {} -> {} <*>")
+                println(EntryPointCheck.Diagnostic(
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0512_ENTRY_SIGNATURE,
+                    EntryPointCheck.missingEntryMessage(entryName, typeCheckResult.loweredFunctions.map { it.name }),
+                ).render())
                 kotlin.system.exitProcess(4)
             }
         // Scatter result into store so next run hits the cache. Returned, not

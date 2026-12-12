@@ -1620,14 +1620,7 @@ internal class WireSession private constructor(
                 }
             }
             val command = mutableListOf(java.absolutePath)
-            command.addAll(jvmArgs())
-            // The app's configured JVM options (Mezze.toml `jvm`, then
-            // MEZZE_JAVA_OPTS, then `--jvm-opt` — later wins) after the ones the
-            // runtime needs, and its engine options as `-Dpolyglot.<opt>=<v>`,
-            // which RuntimeServer applies last.
-            val (userJvm, engine) = runtimeOptions(appName)
-            command.addAll(userJvm)
-            for ((k, v) in engine) command.add("-Dpolyglot.$k=$v")
+            command.addAll(runtimeJvmArgs(appName))
             command.add("-Dmezze.project.root=${currentDir.absolutePath}")
             command.add("-cp"); command.add(classpath)
             command.add("com.mezze.interpreter.standalone.RuntimeServer")
@@ -1635,11 +1628,17 @@ internal class WireSession private constructor(
             return command
         }
 
-        /** JVM options + merged engine options for [appName] from the validated config (none when there is none). */
-        internal fun runtimeOptions(appName: String?): Pair<List<String>, Map<String, String>> {
+        /**
+         * The runtime JVM's options: the ones it needs, then the app's configured
+         * ones (Mezze.toml `jvm`, then MEZZE_JAVA_OPTS, then `--jvm-opt` — later
+         * wins), then its engine options as `-Dpolyglot.<opt>=<v>`, which
+         * RuntimeServer applies last. [appName] null → the selected app.
+         */
+        internal fun runtimeJvmArgs(appName: String?): List<String> {
             val config = com.mezze.language.cli.config.ActiveConfig.current
-                ?: return System.getenv("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() } to emptyMap()
-            return config.runtimeFor(appName ?: config.selectedApp?.name?.value)
+                ?: return jvmArgs() + System.getenv("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val (userJvm, engine) = config.runtimeFor(appName ?: config.selectedApp?.name?.value)
+            return jvmArgs() + userJvm + engine.map { (k, v) -> "-Dpolyglot.$k=$v" }
         }
 
         fun start(
@@ -1698,7 +1697,7 @@ internal class WireSession private constructor(
         /**
          * The runtime's JVM options. No fixed heap size: the program a user runs is as large as it is, so the heap may
          * grow to a share of the machine's memory (the JVM's own default is a quarter of it). The app's own options
-         * ([runtimeOptions]: Mezze.toml `jvm`, MEZZE_JAVA_OPTS, `--jvm-opt`) come after these, and the JVM takes the
+         * ([runtimeJvmArgs]: Mezze.toml `jvm`, MEZZE_JAVA_OPTS, `--jvm-opt`) come after these, and the JVM takes the
          * last word on an option given twice.
          */
         internal fun jvmArgs(): List<String> = listOf(
