@@ -555,6 +555,48 @@ Kernels 4 and 5 are SEMANTICALLY IDENTICAL — `R` has exactly `a` and `b`, so
 spread is 96% of the cost and the ceiling is kernel 4, in the same case at the
 same n: 24x.**
 
+**LOCALISED, 2026-12-12 — THE SHAPE-CACHED FAST PATH NEVER RUNS.** Four
+candidate causes, three eliminated by measurement and the fourth confirmed:
+
+  * NOT the loop-carried allocation — see below.
+  * NOT the TIER. `MEZZE_TRACE_SELFTAIL` gives kernels 4 and 5 identical
+    outcomes: `params=3 tier=not-fused`, declined at `3P:update-rhs`. Both run
+    the same per-iteration dispatch.
+  * NOT PRIMARILY THE BOXING, though the boxing is real.
+    `SpreadRecord.doCachedShape` and `UpdateRecord.doCached` both end
+    `new MezzeRecord(resultShape, EMPTY_LONGS, EMPTY_DOUBLES, values)` with
+    `computeResultShape` returning `getOrCreateAllObjects(...)` UNCONDITIONALLY,
+    while `MakeRecord2.doLongLong` builds `new long[]{a, b}`. So a spread of an
+    all-long record boxes every field. Kernels 7 and 8 repeat the pair with STR
+    fields, where neither spelling has primitive storage to lose: the spread is
+    STILL 8 270 against 411, 20x. So boxing is at most the 10 055 -> 8 270
+    difference, ~18% of the gap. Building the primitive-storage fix off the
+    source reading alone would have won 18% of a 24x and left the headline
+    standing — the `iter::unfold` trap, where fusion was worth 6.5x of 700x.
+  * IT IS THE GENERIC MERGE, RUNNING PER CALL. A counter on
+    `SpreadRecord.doGeneric` prints on the first call for BOTH kernels:
+    `[spreadop] GENERIC path taken (LinkedHashMap merge)`. So every iteration
+    builds a `LinkedHashMap`, merges the spread source into it, and hands off —
+    and the `doCachedShape` specialisation whose own comment says it exists to
+    "skip the LinkedHashMap merge entirely" never activates. The GC counts said
+    so before the counter did: 279 collections for the Str spread against 34 for
+    the explicit spelling, which is what a per-call map allocates and the cached
+    path would not.
+
+NOT a `limit = "3"` exhaustion: the Str kernel has ONE stable source shape from
+its first iteration and still goes generic. The suspect is structural — that
+specialisation's `@Cached` initialisers read `@Variadic Object[] values`
+(`@Cached("getSpreadSource(entryNames, values).getShape()")`), and a cache
+initialised from a variadic operand may not be instantiable, in which case the
+DSL silently prefers the `replaces = "doCachedShape"` generic. Restructuring it —
+guarding on `entryNames` identity and taking the spread source as its own
+operand — is the next step, and it is a Bytecode DSL change that deserves its own
+pass rather than being bolted onto this measurement.
+
+THE PROBE, so it need not be rediscovered: a boundaried counter on `doGeneric`
+behind `MEZZE_TRACE_SPREADOP`. Reverted after use — it costs a boundary call on
+the generic path, which is the path to delete.
+
 **AND IT IS NOT THE LOOP-CARRIED ALLOCATION, which item 6 below blames.** Kernel
 4 carries its record through the loop phi, outlives every expression, and
 allocates for real — 128 young collections against the control's 2 — and costs

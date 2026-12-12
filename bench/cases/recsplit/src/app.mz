@@ -39,6 +39,7 @@ use std::effects::time::{ SystemTime, monotonic }
 use std::datetime::{ duration_to_nanos, sub_duration }
 use std::effects::args::{ SystemArgs, argv }
 use std::int
+use std::str
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
   Some { val } -> match int::from_str { s = val } is
@@ -123,6 +124,30 @@ let go_3 = { i, acc, p } ->
   else go_3 { i = i - 1, acc = acc + i, p = p }
 let k_arity = { n } -> go_3 { i = n, acc = 0, p = 7 }
 
+## 7/8. THE SAME PAIR WITH STR FIELDS, to ask whether the spread's cost is the
+##      BOXING or something else.
+##
+## `MakeRecord2.doLongLong` builds `{ a = i, b = r.b }` with `new long[]{a, b}`
+## and primitive storage. `SpreadRecord.doCachedShape` and `UpdateRecord.doCached`
+## both build `getOrCreateAllObjects(...)` with `EMPTY_LONGS`, so a spread of an
+## all-long record boxes every field. That is a real difference and it is visible
+## in the GC counts (981 against 128 for kernels 5 and 4).
+##
+## BUT TWO BOXES AN ITERATION IS NOT 9 500 ps, so boxing cannot be assumed to be
+## the whole story. With STR fields there is no primitive storage for either
+## spelling to lose, so the boxing difference disappears while everything else
+## about the spread path stays. If k8 - k7 is still ~24x, the cost is NOT the
+## boxing; if the two come together, it is.
+let go_su = { i, acc, r } ->
+  if i <= 0 then acc
+  else go_su { i = i - 1, acc = acc + str::size { s = r.a }, r = { ...r, a = "xy" } }
+let k_str_spread = { n } -> go_su { i = n, acc = 0, r = { a = "xy", b = "zz" } }
+
+let go_se = { i, acc, r } ->
+  if i <= 0 then acc
+  else go_se { i = i - 1, acc = acc + str::size { s = r.a }, r = { a = "xy", b = r.b } }
+let k_str_explicit = { n } -> go_se { i = n, acc = 0, r = { a = "xy", b = "zz" } }
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -163,10 +188,24 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
     report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
     report { name = "5 carried, spread  ", n = n, r = time_it { f = {} -> k_spread { n = n } } }
+  else if k == 6 then do
+    k_arity { n = n }
+    k_arity { n = n }
+    k_arity { n = n }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+  else if k == 7 then do
+    k_str_explicit { n = n }
+    k_str_explicit { n = n }
+    k_str_explicit { n = n }
+    report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
+    report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
+    report { name = "7 Str, explicit    ", n = n, r = time_it { f = {} -> k_str_explicit { n = n } } }
   else do
-    k_arity { n = n }
-    k_arity { n = n }
-    k_arity { n = n }
-    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
-    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
-    report { name = "6 arity control x3 ", n = n, r = time_it { f = {} -> k_arity { n = n } } }
+    k_str_spread { n = n }
+    k_str_spread { n = n }
+    k_str_spread { n = n }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
+    report { name = "8 Str, spread      ", n = n, r = time_it { f = {} -> k_str_spread { n = n } } }
