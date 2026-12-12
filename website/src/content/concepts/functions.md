@@ -141,14 +141,14 @@ for it, and you do not annotate it:
 <!--mezze-editor
 use std::effects::log::{ Console, println }
 
-let swap = { pair } -> { first = pair.second, second = pair.first }
+let swap = { fst, snd } -> { fst = snd, snd = fst }
 
 let main = {} -> perform Console in do
-  let flipped = swap { pair = { first = 1, second = "two" } }
-  println { msg = flipped.first }
+  let flipped = swap { fst = 1, snd = "two" }
+  println { msg = flipped.fst }
 -->
 
-Hover `swap` and its type reads `{ pair: { second: 'b, first: 'a } } -> { first: 'b, second: 'a }`.
+Hover `swap` and its type reads `{ fst: 'a, snd: 'b } -> { fst: 'b, snd: 'a }`.
 Two different variables, because the two fields need not match. `'a` and `'b`
 are inferred, not written. The one call above fixes them to `Int` and `Str`,
 and a different call fixes them to something else. One definition, every pair.
