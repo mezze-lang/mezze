@@ -27,8 +27,10 @@ fun main(args: Array<String>) {
         }
     }
 
-    // Start the language server
-    startServer(System.`in`, System.out)
+    // Start the language server, with a log of its own on disk
+    val log = ServerLog.openDefault()
+    log?.install("dev", args.toList())
+    startServer(System.`in`, System.out, log = log)
 }
 
 private fun printHelp() {
@@ -63,7 +65,7 @@ private fun printHelp() {
  * Callers from the CLI pass `BuildInfo.VERSION` so it matches
  * `mez --version`; tests / direct main() default to "dev".
  */
-fun startServer(input: InputStream, output: OutputStream, version: String = "dev") {
+fun startServer(input: InputStream, output: OutputStream, version: String = "dev", log: ServerLog? = null) {
     // Register the SQLite-backed store opener so PrecompiledStdlib can
     // hydrate from `stdlib.sqlite` without reflection. See CLI Main for
     // the full rationale (#168). Safe to call repeatedly when the LSP is
@@ -76,8 +78,9 @@ fun startServer(input: InputStream, output: OutputStream, version: String = "dev
     // (Cursor / VS Code / Neovim) doesn't surface the LSP-channel
     // logInfo() messages prominently — stderr typically lands in the
     // editor's "Output" panel under the LSP server name.
-    System.err.println("[mezze-lsp] booting $version")
+    System.err.println("[mezze-lsp] booting $version" + (log?.let { ", log: ${it.file}" } ?: ""))
     val server = MezzeLanguageServer(version)
+    server.serverLog = log
 
     val executor = Executors.newCachedThreadPool { runnable ->
         // A large stack, as the CLI's: checking recurses once per level of an expression.
@@ -91,12 +94,25 @@ fun startServer(input: InputStream, output: OutputStream, version: String = "dev
         input,
         output,
         executor,
-        null  // No message consumer wrapper
+        // With a log, every message passes through it: requests in flight and the last few are what a crash report shows.
+        log?.let { l ->
+            java.util.function.Function<org.eclipse.lsp4j.jsonrpc.MessageConsumer, org.eclipse.lsp4j.jsonrpc.MessageConsumer> { next ->
+                org.eclipse.lsp4j.jsonrpc.MessageConsumer { msg -> l.observe(msg); next.consume(msg) }
+            }
+        }
     )
 
     val client = launcher.remoteProxy
     server.connect(client)
 
     // Start listening
-    launcher.startListening().get()
+    try {
+        launcher.startListening().get()
+        log?.info("input closed: the message loop ended")
+    } catch (t: Throwable) {
+        log?.crash("the message loop ended with an error", Thread.currentThread(), t)
+        throw t
+    } finally {
+        log?.shutdown("message loop ended")
+    }
 }

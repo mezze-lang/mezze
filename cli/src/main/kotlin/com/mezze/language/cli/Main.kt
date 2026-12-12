@@ -559,6 +559,11 @@ private fun showCommandHelp(command: String) {
             println("  --stdio            Use stdio for communication (default)")
             println("  -v, --version      Print version and exit")
             println("  -h, --help         Show this help message")
+            println("  --logs             Print where the server writes its log, and the newest one")
+            println()
+            println("The server keeps a log of every run (crashes, how it ended, a heartbeat) in")
+            println("~/.mezze/logs/lsp, the newest 10. Set MEZZE_LSP_LOG_DIR to move it, or")
+            println("MEZZE_LSP_LOG=off to turn it off.")
             println()
             println("FEATURES:")
             println("  - Diagnostics (parse errors, type errors)")
@@ -915,10 +920,20 @@ private fun handleLspCommand(args: List<String>) {
         return
     }
 
+    if (args.contains("--logs")) {
+        val dir = com.mezze.language.lsp.ServerLog.defaultDir()
+        println("Language server logs: $dir")
+        println("Newest: ${com.mezze.language.lsp.ServerLog.latest(dir) ?: "none yet"}")
+        return
+    }
+
     // Start the LSP server (communicates via stdin/stdout). Pass
     // BuildInfo.VERSION so the version reported via LSP `initialize`'s
     // ServerInfo matches `mez --version`.
-    com.mezze.language.lsp.startServer(System.`in`, System.out, BuildInfo.VERSION)
+    // A log of its own on disk: an editor shows a server's stderr only sometimes, and not at all once it is gone.
+    val log = com.mezze.language.lsp.ServerLog.openDefault()
+    log?.install(BuildInfo.VERSION, args)
+    com.mezze.language.lsp.startServer(System.`in`, System.out, BuildInfo.VERSION, log)
 }
 
 /**

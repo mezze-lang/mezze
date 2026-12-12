@@ -300,7 +300,11 @@ class MezzeLanguageServer(
     /**
      * Log an info message to the client.
      */
+    /** This run's log on disk, when the server was started with one: every line sent to the editor is kept there too. */
+    @Volatile var serverLog: ServerLog? = null
+
     fun logInfo(message: String) {
+        serverLog?.info(message)
         if (::client.isInitialized) {
             client.logMessage(MessageParams(MessageType.Info, message))
         }
@@ -310,6 +314,7 @@ class MezzeLanguageServer(
      * Log a warning message to the client.
      */
     fun logWarning(message: String) {
+        serverLog?.warn(message)
         if (::client.isInitialized) {
             client.logMessage(MessageParams(MessageType.Warning, message))
         }
@@ -319,6 +324,7 @@ class MezzeLanguageServer(
      * Log an error message to the client.
      */
     fun logError(message: String) {
+        serverLog?.write("ERROR", message)
         if (::client.isInitialized) {
             client.logMessage(MessageParams(MessageType.Error, message))
         }
