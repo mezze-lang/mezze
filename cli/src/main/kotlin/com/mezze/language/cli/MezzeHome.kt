@@ -15,9 +15,17 @@ import java.io.File
  */
 object MezzeHome {
 
-    /** `~/.mezze`, or `MEZZE_HOME` if set. */
-    val home: File =
-        System.getenv("MEZZE_HOME")?.takeIf { it.isNotBlank() }?.let { File(it) }
+    /**
+     * Set by the config layer from `--mezze-home` > `MEZZE_HOME` > `[paths] home`
+     * (see `config.ActiveConfig`). Null = not configured.
+     */
+    @Volatile
+    var homeOverride: File? = null
+
+    /** The configured home, else `MEZZE_HOME`, else `~/.mezze`. */
+    val home: File
+        get() = homeOverride
+            ?: System.getenv("MEZZE_HOME")?.takeIf { it.isNotBlank() }?.let { File(it) }
             ?: File(System.getProperty("user.home"), ".mezze")
 
     /** The `lib/` dir of the toolchain this binary belongs to. */

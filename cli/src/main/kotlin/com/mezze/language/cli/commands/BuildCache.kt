@@ -66,7 +66,7 @@ object BuildCache {
     /** The flags the key covers, for the test that holds the list honest. */
     internal fun loweringFlagNames(): List<String> = LOWERING_FLAGS
 
-    private fun keyFile(projectDir: File) = File(File(projectDir, ".mez"), "lowering.key")
+    private fun keyFile(projectDir: File) = File(com.mezze.language.store.ProjectLayout.projectDir(projectDir), "lowering.key")
 
     /**
      * Record the configuration the cache was written under. Called after a fresh

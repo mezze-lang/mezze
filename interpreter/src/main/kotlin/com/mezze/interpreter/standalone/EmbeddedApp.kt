@@ -50,4 +50,32 @@ object EmbeddedApp {
 
     @JvmStatic
     var appName: String = ""
+
+    /** Engine options baked from Mezze.toml (below the run-time MEZZE_ENGINE_OPTS). */
+    @JvmStatic
+    var engineOptions: Map<String, String> = emptyMap()
+
+    /** Engine options baked from `--engine-opt` (above the run-time MEZZE_ENGINE_OPTS). */
+    @JvmStatic
+    var engineOverrides: Map<String, String> = emptyMap()
+
+    /**
+     * Install a decoded app. The one place the descriptor's fields are copied —
+     * the image-build loader, the tail-appended binary and the sidecar all
+     * call it, so a new field cannot be set by one path and forgotten by another.
+     */
+    @JvmStatic
+    fun install(functions: List<FunctionIR>, desc: com.mezze.language.store.StoreSerialization.DeserializedEmbeddedAppMeta) {
+        this.functions = functions
+        appName = desc.appName
+        // Entry identity is the content HASH (D1/D2). Must be set or
+        // PipelineRunner falls back to name/positional (functions.last()) —
+        // the wrong entry runs when main isn't the last hash-sorted decl.
+        entryHash = desc.entryHash
+        entryName = desc.entryName
+        performerRecords = desc.performerRecords
+        engineOptions = desc.engineOptions
+        engineOverrides = desc.engineOverrides
+        present = true
+    }
 }

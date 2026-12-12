@@ -42,7 +42,7 @@ run_case() {
   local dir="$1" expect="$2" args="${3:-}"
   local name
   name="$(basename "$dir")"
-  ( cd "$dir" && rm -rf .mez .build && MEZZE_HOME= "$MEZ" build >/dev/null 2>&1 ) || {
+  ( cd "$dir" && rm -rf .mez .build && env -u MEZZE_HOME "$MEZ" build >/dev/null 2>&1 ) || {
     echo "❌ $name: build failed"; fail=1; return
   }
   local got

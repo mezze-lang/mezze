@@ -42,7 +42,7 @@ object CliContext {
  * the exception escape: it guarantees the graceful-by-default, trace-behind-
  * verbose contract without each command re-implementing it.
  */
-class MezzeCliError(
+open class MezzeCliError(
     override val message: String,
     val hint: String? = null,
     cause: Throwable? = null,

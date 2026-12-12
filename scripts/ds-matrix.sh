@@ -29,7 +29,7 @@ N="${1:-1000000}"
 ROWS=12
 
 if [ ! -x "$BIN" ]; then
-  echo "build it first:  cd bench/cases/ds_matrix && MEZZE_HOME= mez build"
+  echo "build it first:  cd bench/cases/ds_matrix && env -u MEZZE_HOME mez build"
   exit 1
 fi
 

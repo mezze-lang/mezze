@@ -91,6 +91,7 @@ class SyncInstallTemplateTest {
             [[app]]
             name  = "app"
             path  = "src/app.mz"
+            entry = "main"
 
             [polyglot.$lang]
             packages = [${packages.joinToString(", ") { "\"$it\"" }}]
@@ -246,6 +247,7 @@ class SyncInstallTemplateTest {
             [[app]]
             name  = "app"
             path  = "src/app.mz"
+            entry = "main"
             [path-dependencies]
             mezze_python = "${provider.absolutePath}"
             """.trimIndent(),

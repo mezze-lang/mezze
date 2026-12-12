@@ -55,6 +55,11 @@ class DevCommand {
             return
         }
 
+        // Validate the whole configuration up front (main already did; a direct
+        // call does it here), before the decode, so every problem is reported
+        // with its source at once.
+        com.mezze.language.cli.config.ActiveConfig.forProject(root, args)
+
         val tomlContent = mezzeToml.readText()
         val manifest = try {
             Toml.decodeFromString(MezzeToml.serializer(), tomlContent)

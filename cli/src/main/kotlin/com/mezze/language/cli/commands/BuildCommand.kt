@@ -44,6 +44,11 @@ class BuildCommand {
             return
         }
 
+        // The validated configuration (main resolved it up front; a direct call
+        // resolves it here) — BEFORE the decode, so a missing or malformed key is
+        // reported with its line, all problems at once, never as a decode error.
+        val config = com.mezze.language.cli.config.ActiveConfig.forProject(currentDir, args)
+
         val manifest = try {
             Toml.decodeFromString(MezzeToml.serializer(), mezzeToml.readText())
         } catch (e: Exception) {
@@ -55,25 +60,22 @@ class BuildCommand {
             System.err.println(msg.noApp(manifest.`package`.name))
             return
         }
-
         val appName = args.find { it.startsWith("--app=") }?.substringAfter("=")
             ?: args.indexOf("--app").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
                 ?.takeIf { !it.startsWith("-") }
 
         // `--native` / `-n` produces a standalone executable next to the JAR.
         //
-        // Optimization levels (inspired by gcc -O):
-        //   -O1 (default): shell + CBOR tail-append. Builds in seconds by
-        //       copying a prebuilt "shell" native binary and appending the
-        //       app's serialized IR as a footer. Runtime is the same Truffle
+        // Native level — `-O1`/`-O2`, else the app's `native.level`, else 1:
+        //   1: shell + CBOR tail-append. Builds in seconds by copying a
+        //       prebuilt "shell" native binary and appending the app's
+        //       serialized IR as a footer. Runtime is the same Truffle
         //       interpreter + JIT; only startup has a small CBOR-deserialize
-        //       cost (~10-50ms). Shell binary is built once and cached at
-        //       ~/.mezze/lib/mez-shell-native.
-        //   -O2: full native-image AOT compilation (~70s). Everything baked
+        //       cost (~10-50ms).
+        //   2: full native-image AOT compilation (~70s). Everything baked
         //       into the image heap — fastest cold start, no deserialization.
-        //       Requires GraalVM native-image on PATH.
+        //       `native.options` are appended to its native-image command.
         val nativeBuild = args.contains("--native") || args.contains("-n")
-        val nativeO2 = args.contains("-O2")
         // Legacy compat: --quick mapped to the old quick-build mode; now -O2
         // is the explicit full-rebuild flag. Treat --quick as -O2 quick-mode
         // (native-image with -Ob instead of -O2 optimization).
@@ -81,15 +83,7 @@ class BuildCommand {
 
         if (nativeBuild) NativeBuildPath.setProjectDir(currentDir)
 
-        // Output directory precedence (highest first):
-        //   1. CLI flag:    --out=<path> or --out <path>
-        //   2. Mezze.toml:  [build] out = "..."
-        //   3. Default:     BuildConfig.DEFAULT_OUT (".build")
-        val cliOut = args.find { it.startsWith("--out=") }?.substringAfter("=")
-            ?: args.indexOf("--out").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-                ?.takeIf { !it.startsWith("-") }
-        val outDirName = cliOut ?: manifest.build.out
-
+        val effectiveApp = (if (appName != null) config.app(appName) else config.apps.firstOrNull())
         val appConfig = if (appName != null) {
             manifest.app.find { it.name == appName } ?: run {
                 System.err.println(msg.appNotFound(appName, manifest.app.map { it.name }))
@@ -98,6 +92,13 @@ class BuildCommand {
         } else {
             manifest.app.first()
         }
+        // The resolver returns no app only for an invalid one, and it threw for that.
+        checkNotNull(effectiveApp) { "validated config has no app '${appConfig.name}'" }
+        val nativeO2 = effectiveApp.nativeLevel.value == 2
+
+        // Output directory: --out-dir > MEZZE_OUT_DIR > [paths] out > .build
+        // (resolved and validated by the config layer; always absolute).
+        val outRootDir = config.paths.out.value
 
         val appFile = File(currentDir, appConfig.path)
         if (!appFile.exists()) {
@@ -116,7 +117,16 @@ class BuildCommand {
         // When this build began looking at its sources: a source written after it
         // is not vouched for by its file times next time (BuildInputs).
         val began = CheckReplay.now()
-        val buildOptions = BuildStamp.options(args, findRuntimeJar())
+        // The configuration the artifacts were written under is part of what they are: the launcher holds
+        // the app's jvm options, the jar its engine options, a native build its options, and flags and
+        // env vars reach those too — while only Mezze.toml is among the build's input files.
+        val configured = listOf(
+            "jvm=" + effectiveApp.jvm.joinToString("\u0002") { it.value },
+            "native=" + effectiveApp.nativeLevel.value + "\u0002" + effectiveApp.nativeOptions.joinToString("\u0002") { it.value },
+            "engine=" + effectiveApp.engineEntries.joinToString("\u0002") { (k, v) -> "$k=${v.value}@${v.source.javaClass.simpleName}" },
+            "out=" + config.paths.out.value.path,
+        )
+        val buildOptions = BuildStamp.options(args + configured, findRuntimeJar())
         val inputsNow = BuildInputs.unchanged(currentDir, appConfig.name, manifestText)
         if (inputsNow != null) {
             BuildStamp.upToDate(currentDir, appConfig.name, inputsNow.inputs, buildOptions)?.let { artifacts ->
@@ -306,7 +316,10 @@ class BuildCommand {
             // runtime selection. FunctionIR.hash == the entry decl's hash.
             val entryHash = loweredFunctions.firstNamed(appConfig.entry)?.hash
             if (entryHash == null) {
-                println("Error: App must define a '${appConfig.entry}' function with type {} -> {} <*>")
+                println(EntryPointCheck.Diagnostic(
+                    com.mezze.language.parsedast.diagnostics.ErrorCode.V0512_ENTRY_SIGNATURE,
+                    EntryPointCheck.missingEntryMessage(appConfig.entry, loweredFunctions.map { it.name }),
+                ).render())
                 kotlin.system.exitProcess(4)
             }
 
@@ -366,7 +379,7 @@ class BuildCommand {
             //      single app:  <out>/<package>.jar + <out>/<package> launcher
             //      multi app:   <out>/<app-name>/<app-name>.jar + ../<app-name>
             //                   (nested so multiple apps don't collide flat)
-            val outRoot = File(currentDir, outDirName)
+            val outRoot = outRootDir
             val targetDir = if (manifest.app.size > 1) File(outRoot, appConfig.name) else outRoot
             targetDir.mkdirs()
 
@@ -404,7 +417,8 @@ class BuildCommand {
             // The app, serialized once for the jar.
             val packed = com.mezze.language.typechecker.PhaseTiming.phase(null, "jar-cbor") {
                 fun meta(sizes: List<Int>) =
-                    NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords, irElementSizes = sizes)
+                    NativeBuildPath.packEmbeddedAppMeta(appConfig.name, entryHash.hex, appConfig.entry, embedded.performerRecords, irElementSizes = sizes,
+                        engine = NativeBuildPath.EngineLayers(effectiveApp.engineFromToml, effectiveApp.engineFromFlags))
                 // The CBOR list as its slices — the list's two framing bytes around its elements — never
                 // joined, and STORED in the jar: no deflate at build, no inflate at the app's start.
                 val open = byteArrayOf(0x9F.toByte()); val close = byteArrayOf(0xFF.toByte())
@@ -471,9 +485,13 @@ class BuildCommand {
             File(targetDir, "lib/mezze-runtime.jar").delete()
 
             val unixLauncher = File(targetDir, outputJarName)
-            writeUnixLauncher(unixLauncher, jarFile.name, launcherExtraCp)
+            val launcherOpts = LauncherOpts(effectiveApp.jvmFromToml, effectiveApp.jvmFromFlags)
+            unixLauncher.writeText(unixLauncherScript(jarFile.name, launcherExtraCp, launcherOpts))
+            unixLauncher.setExecutable(true, false)
             val winLauncher = File(targetDir, "$outputJarName.bat")
-            writeWindowsLauncher(winLauncher, jarFile.name, launcherExtraCp)
+            winLauncher.writeText(windowsLauncherScript(jarFile.name, launcherExtraCp, launcherOpts))
+            // A .jsa an older mez trained would be stale beside this jar; nothing reads it now.
+            File(targetDir, "$outputJarName.jsa").delete()
             if (timing) System.err.println("[${ms()}ms] launchers written")
 
             // 8. Optional: produce a native executable.
@@ -488,9 +506,9 @@ class BuildCommand {
                 if (nativeO2) {
                     val optimizedNI = !quickBuild
                     if (optimizedNI) {
-                        println("Compiling native binary -O2 (full AOT, ~2 min — pass --quick for ~30-50s build)...")
+                        println("Compiling native binary, level 2 (full AOT, ~2 min — pass --quick for ~30-50s build)...")
                     } else {
-                        println("Compiling native binary -O2 (quick mode, ~30-50s)...")
+                        println("Compiling native binary, level 2 (quick mode, ~30-50s)...")
                     }
                     if (polyglot.enablePython) {
                         println("  [polyglot.python] detected — building with --language:python + bundling venv")
@@ -511,11 +529,13 @@ class BuildCommand {
                         optimized = optimizedNI,
                         polyglot = polyglot,
                         extraClasspath = polyglotJars,
+                        engine = engineLayers,
+                        nativeOptions = effectiveApp.nativeOptions.map { it.value },
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )
                 } else {
-                    println("Building native binary -O1 (shell + CBOR append)...")
+                    println("Building native binary, level 1 (shell + CBOR append)...")
                     if (polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty()) {
                         println("  [polyglot.*] declared — bundling venv / classpath jars next to binary")
                     }
@@ -531,6 +551,7 @@ class BuildCommand {
                         codebase = codebase,
                         polyglot = polyglot,
                         extraClasspath = polyglotJars,
+                        engine = engineLayers,
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )
@@ -733,25 +754,19 @@ class BuildCommand {
     }
 
     /**
-     * Write a Unix shell launcher that invokes `java` with production-grade
-     * flags. Sits next to the jar; user runs `./target/<app>` instead of
-     * remembering the right -XX flags themselves.
+     * The `java` options a built app's launcher passes, in order:
      *
-     * Flags chosen for FP-style workloads (high allocation, short-lived
-     * values, recursive call patterns):
-     *   -XX:+UseZGC                     → <2ms GC pauses (generational by
-     *                                     default on JDK 24+; older flag
-     *                                     +ZGenerational was removed in 24).
-     *   -XX:MaxRAMPercentage=80         → the heap may grow to most of the machine's
-     *                                     memory: a program's data is as large as it is,
-     *                                     and no fixed size is written into the launcher
-     *   --enable-native-access=ALL-...  → silences the SQLite + sun.misc.Unsafe
-     *                                     warnings that otherwise print on every
-     *                                     JVM start. Truffle and SQLite both use
-     *                                     JNI/Unsafe legitimately.
+     *  1. [LAUNCHER_REQUIRED_OPTS] — what the runtime cannot run without;
+     *  2. the app's Mezze.toml `jvm`;
+     *  3. `$MEZZE_JAVA_OPTS`, read when the launcher RUNS (it APPENDS — it no
+     *     longer replaces anything);
+     *  4. `--jvm-opt` values given to `mez build`.
      *
-     * Users override with env var MEZZE_JAVA_OPTS for one-off tuning.
+     * The JVM lets a later option win, so this is the precedence flag > env >
+     * Mezze.toml > default, applied at launch time.
      */
+    data class LauncherOpts(val fromToml: List<String>, val fromFlags: List<String>)
+
     companion object {
         /**
          * How large a built app's heap may grow, when `MEZZE_JAVA_OPTS` does not say: a share of the machine's
@@ -762,6 +777,34 @@ class BuildCommand {
 
         /** Main class of the standalone jar (see createStandaloneJar's MANIFEST). */
         const val APP_MAIN_CLASS = "com.mezze.interpreter.standalone.MezzeAppMain"
+
+        /**
+         * The options a built app cannot run without — not tuning. No heap cap,
+         * GC choice or CDS: those belong in the app's `jvm`.
+         *
+         *  - `--enable-native-access` / `--sun-misc-unsafe-memory-access=allow`:
+         *    SQLite (JNI) and Truffle (sun.misc.Unsafe) use both legitimately;
+         *    without them the JVM warns on every start.
+         *  - `--add-modules=jdk.incubator.vector,jdk.internal.vm.ci`: VectorOps
+         *    (SIMD seq kernels, loaded eagerly) and the Graal JIT that Truffle
+         *    compiles Mezze code with.
+         *  - `CUSTOMIZE_THRESHOLD=-1`: BUG 78 — Truffle 25.0.2's virtual-thread
+         *    mount hook recurses through MethodHandle customisation
+         *    (InternalError: StackOverflowError on a ForkJoinPool worker);
+         *    customisation off removes the recursion. A correctness flag.
+         *
+         * NOTE: the JVM prints "WARNING: Using incubator modules:
+         * jdk.incubator.vector" at startup whenever that module is added. It is
+         * unsuppressible, and piping stderr through a filter would cost the
+         * `exec` (signals would reach the shell, not the JVM). Never add
+         * -XX:TieredStopAtLevel=1: it disables the Graal JIT Truffle needs.
+         */
+        val LAUNCHER_REQUIRED_OPTS = listOf(
+            "-Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1",
+            "--enable-native-access=ALL-UNNAMED",
+            "--sun-misc-unsafe-memory-access=allow",
+            "--add-modules=jdk.incubator.vector,jdk.internal.vm.ci",
+        )
 
         /**
          * The launcher's `exec java …` line. With NO extra jars, keep the exact
@@ -797,32 +840,28 @@ class BuildCommand {
 
         /** Windows .bat counterpart of [unixLaunchLine]. */
         fun windowsLaunchLine(extraCp: List<String>): String = if (extraCp.isEmpty()) {
-            "\"%MEZZE_JAVA%\" %MEZZE_JAVA_OPTS% -jar \"%JAR%\" %*"
+            "\"%MEZZE_JAVA%\" %OPTS% -jar \"%JAR%\" %*"
         } else {
             val cp = (listOf("%JAR%") + extraCp.map { "%DIR%${it.replace('/', '\\')}" }).joinToString(";")
-            "\"%MEZZE_JAVA%\" %MEZZE_JAVA_OPTS% -cp \"$cp\" $APP_MAIN_CLASS %*"
+            "\"%MEZZE_JAVA%\" %OPTS% -cp \"$cp\" $APP_MAIN_CLASS %*"
         }
-    }
 
-    internal fun writeUnixLauncher(
-        launcher: File, jarName: String,
-        extraCp: List<String> = emptyList(),
-    ) {
-        // No class-data archive (-XX:SharedArchiveFile): `mez build` writes the
-        // jar and its launchers only (user decision, 2026-12). JVM options for a
-        // built app will come from Mezze.toml.
-        val launchExec = unixLaunchLine(extraCp)
-        val quietIncubator = incubatorNoticeFilter().replace("\n", "\n            ")
-        val script = """
+        /** One sh single-quoted word holding [opts] separated by spaces (validated: no option holds whitespace). */
+        private fun shWord(opts: List<String>): String =
+            "'" + opts.joinToString(" ").replace("'", "'\\''") + "'"
+
+        /** The Unix launcher. Pure — unit-tested. */
+        fun unixLauncherScript(jarName: String, extraCp: List<String>, opts: LauncherOpts): String = """
             #!/usr/bin/env sh
-            # Auto-generated by `mez build`. Production launcher with sane JVM flags.
-            # To override flags for a single run:
-            #   MEZZE_JAVA_OPTS='-Xmx2g -XX:+UseZGC' ./<app>
+            # Auto-generated by `mez build`.
+            # JVM options, later wins: required, then Mezze.toml `jvm`, then
+            # ${'$'}MEZZE_JAVA_OPTS (read now, at launch), then `mez build --jvm-opt`.
+            #   MEZZE_JAVA_OPTS='-Dmy.option=1' ./<app>
             # To override the java binary:
             #   MEZZE_JAVA=/path/to/java ./<app>
 
             set -e
-            DIR="$(cd "$(dirname "$0")" && pwd)"
+            DIR="${'$'}(cd "${'$'}(dirname "${'$'}0")" && pwd)"
             JAR="${'$'}DIR/$jarName"
 
             if [ ! -f "${'$'}JAR" ]; then
@@ -831,68 +870,37 @@ class BuildCommand {
             fi
 
             JAVA="${'$'}{MEZZE_JAVA:-java}"
-            # --add-modules: jdk.incubator.vector is required by VectorOps,
-            # which SIMD-optimizes LongSeqStorage.sum/min/max/indexOf and
-            # is class-loaded eagerly. jdk.internal.vm.ci is required by
-            # the Graal JIT compiler (Truffle). Both must be listed at both
-            # CDS dump time and runtime — a mismatch disables AppCDS.
-            # Serial GC: avoids G1's worker-thread creation overhead (~14ms
-            # saved). Short-lived CLI programs rarely GC at all; Serial's
-            # single-threaded stop-the-world is never noticeable. CDS and
-            # Serial GC are compatible (only ZGC is not).
-            # NewRatio=1: 50% of heap for young gen (default 33%). FP-style
-            # code allocates many short-lived values; a larger nursery keeps
-            # minor GC frequency low.
-            # MaxRAMPercentage: no fixed heap size. The heap may grow to that share
-            # of the machine's memory (the JVM's own default is a quarter of it).
-            # NOTE: the JVM prints "WARNING: Using incubator modules:
-            # jdk.incubator.vector" at startup whenever that module is added, and
-            # no flag turns it off (-Xlog:disable, -Xlog:all=off and
-            # -XX:-PrintWarnings were all measured against it). Dropping
-            # --add-modules would silently disable the SIMD path. So the launcher
-            # filters that ONE line from stderr below, through a named pipe, and
-            # still `exec`s java: signals reach the JVM, not a wrapping shell.
-            # MEZZE_SHOW_JVM_WARNINGS=1 keeps the line.
-            # CUSTOMIZE_THRESHOLD=-1: BUG 78: Truffle 25.0.2's virtual-thread mount hook recurses through MethodHandle customisation (InternalError: StackOverflowError on a ForkJoinPool worker, 2 in 33 runs of the idle probe); customisation off removes the recursion.
-            # NOTE: Do NOT use -XX:TieredStopAtLevel=1 here. While it saves
-            # ~100ms startup, it disables the Graal/JVMCI JIT compiler that
-            # Truffle uses for Mezze code — causing a 10-20× regression on
-            # compute-heavy workloads (e.g. 12ms → 139ms for a 20M-iteration
-            # tail loop). The Graal JIT requires at least tier 4 (C2 level).
-            DEFAULT_OPTS="$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 -Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
-            OPTS="${'$'}{MEZZE_JAVA_OPTS:-${'$'}DEFAULT_OPTS}"
+            REQUIRED_OPTS=${shWord(LAUNCHER_REQUIRED_OPTS + HEAP_OPT)}
+            TOML_OPTS=${shWord(opts.fromToml)}
+            FLAG_OPTS=${shWord(opts.fromFlags)}
+            # Split OPTS on whitespace below, but never glob an option like -Dx=*.
+            set -f
+            OPTS="${'$'}REQUIRED_OPTS ${'$'}TOML_OPTS ${'$'}{MEZZE_JAVA_OPTS:-} ${'$'}FLAG_OPTS"
 
-            $quietIncubator
-            $launchExec
+            ${incubatorNoticeFilter().replace("\n", "\n            ")}
+            ${unixLaunchLine(extraCp)}
         """.trimIndent() + "\n"
-        launcher.writeText(script)
-        launcher.setExecutable(true, false)
-    }
 
-    /** Windows .bat counterpart of [writeUnixLauncher]. */
-    internal fun writeWindowsLauncher(
-        launcher: File, jarName: String,
-        extraCp: List<String> = emptyList(),
-    ) {
-        val launchExec = windowsLaunchLine(extraCp)
-        val script = """
-            @echo off
-            REM Auto-generated by `mez build`. Production launcher with sane JVM flags.
-            REM Override:
-            REM   set MEZZE_JAVA_OPTS=-Xmx2g
-            REM   <app>.bat
-            setlocal
-            set "DIR=%~dp0"
-            set "JAR=%DIR%$jarName"
-            if not exist "%JAR%" (
-                echo Error: %JAR% not found 1>&2
-                exit /b 1
-            )
-            if "%MEZZE_JAVA%"=="" set "MEZZE_JAVA=java"
-            if "%MEZZE_JAVA_OPTS%"=="" set "MEZZE_JAVA_OPTS=$HEAP_OPT -XX:+UseSerialGC -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 -XX:NewRatio=1 -Xlog:cds=off --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow --add-modules=jdk.incubator.vector,jdk.internal.vm.ci"
-            $launchExec
-        """.trimIndent() + "\r\n"
-        launcher.writeText(script)
+        /** The Windows launcher. Pure — unit-tested. */
+        fun windowsLauncherScript(jarName: String, extraCp: List<String>, opts: LauncherOpts): String {
+            val required = (LAUNCHER_REQUIRED_OPTS + HEAP_OPT).joinToString(" ")
+            return """
+                @echo off
+                REM Auto-generated by `mez build`.
+                REM JVM options, later wins: required, then Mezze.toml `jvm`, then
+                REM %MEZZE_JAVA_OPTS% (read at launch), then `mez build --jvm-opt`.
+                setlocal
+                set "DIR=%~dp0"
+                set "JAR=%DIR%$jarName"
+                if not exist "%JAR%" (
+                    echo Error: %JAR% not found 1>&2
+                    exit /b 1
+                )
+                if "%MEZZE_JAVA%"=="" set "MEZZE_JAVA=java"
+                set "OPTS=$required ${opts.fromToml.joinToString(" ")} %MEZZE_JAVA_OPTS% ${opts.fromFlags.joinToString(" ")}"
+                ${windowsLaunchLine(extraCp)}
+            """.trimIndent() + "\r\n"
+        }
     }
 
     /**

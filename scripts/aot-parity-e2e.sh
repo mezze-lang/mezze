@@ -81,9 +81,9 @@ parity() {
   printf '%s\n' "$src" > "$proj/src/app.mz"
 
   local jvm_out native_out
-  # MEZZE_HOME= forces the dev runtime rather than an installed toolchain.
-  jvm_out="$(cd "$proj" && MEZZE_HOME= "$JVM_MEZ" dev --no-watch 2>&1 || true)"
-  native_out="$(cd "$proj" && MEZZE_HOME= "$NATIVE_MEZ" dev --no-watch 2>&1 || true)"
+  # `env -u MEZZE_HOME` forces the dev runtime rather than an installed toolchain.
+  jvm_out="$(cd "$proj" && env -u MEZZE_HOME "$JVM_MEZ" dev --no-watch 2>&1 || true)"
+  native_out="$(cd "$proj" && env -u MEZZE_HOME "$NATIVE_MEZ" dev --no-watch 2>&1 || true)"
 
   # Two empty outputs are not agreement — that is how this script first
   # reported three green cases that had never run. A case must PRODUCE

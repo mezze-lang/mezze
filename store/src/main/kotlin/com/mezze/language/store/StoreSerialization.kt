@@ -225,6 +225,17 @@ object StoreSerialization {
          * (native images decode the whole list at build time; eval closures).
          */
         val irElementSizes: List<Int>? = null,
+        /**
+         * Truffle engine options from the app's Mezze.toml `engine = { … }`.
+         * The runtime applies them over its own defaults, then the run-time
+         * `MEZZE_ENGINE_OPTS`, then [engineOverrides] — the same precedence
+         * `mez dev` gives (flag > env > Mezze.toml > default). Empty — and
+         * then absent from the CBOR, so the bytes of an app without engine
+         * options are unchanged — for most apps.
+         */
+        val engineOptions: Map<String, String> = emptyMap(),
+        /** Engine options from `--engine-opt` at build time; win over the run-time env. */
+        val engineOverrides: Map<String, String> = emptyMap(),
     )
 
     fun serializeEmbeddedAppMeta(meta: EmbeddedAppMeta): ByteArray =
@@ -245,6 +256,8 @@ object StoreSerialization {
             performerRecords = raw.performerRecords.map { it.toTypedArray() },
             resultPrintType = raw.resultPrintType,
             irElementSizes = raw.irElementSizes?.toIntArray(),
+            engineOptions = raw.engineOptions,
+            engineOverrides = raw.engineOverrides,
         )
     }
 
@@ -259,6 +272,10 @@ object StoreSerialization {
         val resultPrintType: com.mezze.language.truffleir.PrintType? = null,
         /** See [EmbeddedAppMeta.irElementSizes]. */
         val irElementSizes: IntArray? = null,
+        /** See [EmbeddedAppMeta.engineOptions]. */
+        val engineOptions: Map<String, String> = emptyMap(),
+        /** See [EmbeddedAppMeta.engineOverrides]. */
+        val engineOverrides: Map<String, String> = emptyMap(),
     )
 
     fun serializeTypedLetDecl(decl: com.mezze.language.typedast.TypedLetDecl): ByteArray =

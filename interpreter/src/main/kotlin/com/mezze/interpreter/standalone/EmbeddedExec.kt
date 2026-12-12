@@ -341,10 +341,14 @@ object EmbeddedExec {
                     option("compiler.InliningRecursionDepth", "4")
                 }
             }
+            // The app's own engine options, in the precedence `mez dev` uses:
+            // Mezze.toml `engine = { … }` (baked at build time), then the
+            // run-time MEZZE_ENGINE_OPTS, then `--engine-opt` (baked). Each
+            // layer OVERRIDES the defaults above and the layers below it.
+            .apply { for ((k, v) in EmbeddedApp.engineOptions) option(k, v) }
             // MEZZE_ENGINE_OPTS="key1=val1,key2=val2" → pass arbitrary engine
             // options through to Truffle. For perf experimentation without
             // recompiling (e.g. "engine.Inlining=false,engine.SingleTierCompilationThreshold=50000").
-            // Options set here OVERRIDE the defaults above.
             .apply {
                 System.getenv("MEZZE_ENGINE_OPTS")?.takeIf { it.isNotBlank() }?.let { raw ->
                     for (pair in raw.split(",")) {
@@ -359,6 +363,7 @@ object EmbeddedExec {
                     }
                 }
             }
+            .apply { for ((k, v) in EmbeddedApp.engineOverrides) option(k, v) }
             // Polyglot routes engine.Trace* output through its own logger. Pin
             // it to stderr so users see the trace events without needing
             // --log.file=...; safe always since options are off by default.

@@ -65,7 +65,7 @@ BIN="$DIR/.build/surface"
 FLOOR_N=400000000
 
 if [ ! -x "$BIN" ]; then
-  echo "build it first:  cd bench/cases/surface && MEZZE_HOME= mez build"
+  echo "build it first:  cd bench/cases/surface && env -u MEZZE_HOME mez build"
   exit 1
 fi
 

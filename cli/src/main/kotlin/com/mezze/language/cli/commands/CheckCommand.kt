@@ -391,6 +391,15 @@ class CheckCommand {
                 "Run 'mez init' to create a project, or 'mez check <file>' for a single file.", 1)
         }
 
+        // The whole configuration, validated before the decode (main already
+        // did; a direct call does it here). Problems print with their sources.
+        try {
+            com.mezze.language.cli.config.ActiveConfig.forProject(root)
+        } catch (e: com.mezze.language.cli.config.ConfigError) {
+            if (jsonMode) bail(e.message, 1)
+            throw e
+        }
+
         val manifest = try {
             Toml.decodeFromString(MezzeToml.serializer(), mezzeToml.readText())
         } catch (e: Exception) {

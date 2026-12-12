@@ -38,6 +38,16 @@ import java.util.jar.Manifest
 object NativeBuildPath {
 
     /**
+     * An app's engine options as they are baked into a built artifact: the
+     * Mezze.toml layer and the `--engine-opt` layer, kept apart so the runtime
+     * can put the run-time `MEZZE_ENGINE_OPTS` between them (flag > env > toml).
+     */
+    data class EngineLayers(val fromToml: Map<String, String>, val fromFlags: Map<String, String>) {
+        companion object { val NONE = EngineLayers(emptyMap(), emptyMap()) }
+    }
+
+
+    /**
      * -O1 native build: copy a prebuilt "shell" native binary and append
      * this app's CBOR payload as a footer. The shell binary reads the
      * footer at startup via [MezzeAppMain.readTailFromBinary].
@@ -67,6 +77,8 @@ object NativeBuildPath {
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
         /** Language jars to bake into the shell (see build's extraClasspath). */
         extraClasspath: List<File> = emptyList(),
+        /** Engine options, appended with the app (the shell itself is shared). */
+        engine: EngineLayers = EngineLayers.NONE,
         timing: Boolean,
         relativeTime: () -> Long,
     ): File? {
@@ -110,7 +122,7 @@ object NativeBuildPath {
         val outBinary = File(outputDir, outputName)
         outputDir.mkdirs()
         val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
-        val (fnBytes, metaBytes) = packEmbeddedAppCbor(embedded.functions, appName, entryHash, entryName, embedded.performerRecords)
+        val (fnBytes, metaBytes) = packEmbeddedAppCbor(embedded.functions, appName, entryHash, entryName, embedded.performerRecords, engine = engine)
         shell.copyTo(outBinary, overwrite = true)
         outBinary.setExecutable(true, false)
         appendCborTrailer(outBinary, fnBytes, metaBytes)
@@ -132,7 +144,7 @@ object NativeBuildPath {
     private var projectShellDir: File? = null
 
     fun setProjectDir(projectDir: File) {
-        projectShellDir = File(projectDir, ".mez/shell")
+        projectShellDir = File(com.mezze.language.store.ProjectLayout.projectDir(projectDir), "shell")
     }
 
     /**
@@ -222,6 +234,14 @@ object NativeBuildPath {
          *  these via ResolvedJarsClasspath; the native build must too or polyglot
          *  degrades in the AOT binary. Empty for non-polyglot projects. */
         extraClasspath: List<File> = emptyList(),
+        /** Engine options baked into the image with the app. */
+        engine: EngineLayers = EngineLayers.NONE,
+        /**
+         * The app's raw `native.options` (Mezze.toml, MEZZE_NATIVE_OPTS,
+         * `--native-opt`, in that order), appended after every flag mez sets so
+         * they win. Only a level-2 build passes them; the shell build never does.
+         */
+        nativeOptions: List<String> = emptyList(),
         timing: Boolean,
         relativeTime: () -> Long,
     ): File? {
@@ -237,7 +257,7 @@ object NativeBuildPath {
         val embedded = finalizeClosure(loweredFunctions, performerRecords, codebase)
         val closure = embedded.functions
         if (timing) System.err.println("[${relativeTime()}ms] native: closure computed (${closure.size} fns, ${embedded.performerRecords.size} performers)")
-        val (fnBytes, metaBytes) = packEmbeddedAppCbor(closure, appName, entryHash, entryName, embedded.performerRecords)
+        val (fnBytes, metaBytes) = packEmbeddedAppCbor(closure, appName, entryHash, entryName, embedded.performerRecords, engine = engine)
 
         // Native-image cache: hash everything that determines the produced
         // binary; on cache hit, copy the prior binary and skip the 70s
@@ -253,7 +273,7 @@ object NativeBuildPath {
         // keys so user code that didn't change still picks up a fresh
         // build automatically after upgrade.
         invalidateOnRuntimeShift(cacheDir, findRuntimeJar(), timing, relativeTime)
-        val cacheKey = computeNativeCacheKey(fnBytes, metaBytes, nativeImage, optimized, polyglot, extraClasspath)
+        val cacheKey = computeNativeCacheKey(fnBytes, metaBytes, nativeImage, optimized, polyglot, extraClasspath, nativeOptions)
         val cacheFile = cacheDir?.let { File(it, "$cacheKey.bin") }
         if (cacheFile != null && cacheFile.exists()) {
             if (timing) System.err.println("[${relativeTime()}ms] native: cache hit ($cacheKey) — copying instead of building")
@@ -294,7 +314,7 @@ object NativeBuildPath {
             logbackConfig = logbackConfig,
             polyglot = polyglot,
             extraClasspath = extraClasspath,
-        )
+        ) + nativeOptions
 
         if (timing) System.err.println("[${relativeTime()}ms] invoking native-image (${cmd.size} args)")
 
@@ -430,8 +450,12 @@ object NativeBuildPath {
         optimized: Boolean,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
         extraClasspath: List<File> = emptyList(),
+        nativeOptions: List<String> = emptyList(),
     ): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
+        // The user's native-image options change the binary; an app without
+        // any hashes exactly as before.
+        for (o in nativeOptions) { digest.update(o.toByteArray()); digest.update(0) }
         digest.update(fnBytes)
         digest.update(metaBytes)
         digest.update(nativeImage.absolutePath.toByteArray())
@@ -513,13 +537,14 @@ object NativeBuildPath {
      * directory (created by SQLiteMezzeStore.openProject). Returns null
      * if outside any Mezze project.
      *
-     * Env-override fast path: when MEZZE_CACHE_DIR is set, projectDir is
+     * Configured-store fast path: when the store is redirected (`[paths]
+     * store`, MEZZE_STORE_DIR, --store-dir), projectDir is
      * project-independent — there's nothing to walk, just probe the
-     * override path directly.
+     * configured path directly.
      */
     private fun findProjectMzDir(outputDir: File): File? {
-        // Env-override path is absolute and project-independent.
-        if (System.getenv(com.mezze.language.store.ProjectLayout.CACHE_DIR_ENV)?.isNotBlank() == true) {
+        // A configured store is absolute and project-independent.
+        if (com.mezze.language.store.ProjectLayout.isRedirected()) {
             val overrideDir = com.mezze.language.store.ProjectLayout.projectDir(outputDir)
             return if (overrideDir.isDirectory) overrideDir else null
         }
@@ -560,9 +585,11 @@ object NativeBuildPath {
          * back from — see `StoreSerialization.EmbeddedAppMeta.resultPrintType`.
          */
         resultPrintType: com.mezze.language.truffleir.PrintType? = null,
+        /** The app's engine options, by layer — see [EngineLayers]. */
+        engine: EngineLayers = EngineLayers.NONE,
     ): Pair<ByteArray, ByteArray> {
         val fnBytes = StoreSerialization.serializeFunctionIRList(closure)
-        return fnBytes to packEmbeddedAppMeta(appName, entryHash, entryName, performerRecords, resultPrintType)
+        return fnBytes to packEmbeddedAppMeta(appName, entryHash, entryName, performerRecords, resultPrintType, engine = engine)
     }
 
     /** The metadata half of [packEmbeddedAppCbor]: entry identity and performer records. */
@@ -574,6 +601,8 @@ object NativeBuildPath {
         resultPrintType: com.mezze.language.truffleir.PrintType? = null,
         /** Each IR element's byte length, for a jar: the app finds a function without reading through the list. */
         irElementSizes: List<Int>? = null,
+        /** The app's engine options, by layer — see [EngineLayers]. */
+        engine: EngineLayers = EngineLayers.NONE,
     ): ByteArray = StoreSerialization.serializeEmbeddedAppMeta(
         StoreSerialization.EmbeddedAppMeta(
             appName = appName,
@@ -582,6 +611,8 @@ object NativeBuildPath {
             performerRecords = performerRecords.map { it.toList() },
             resultPrintType = resultPrintType,
             irElementSizes = irElementSizes,
+            engineOptions = engine.fromToml,
+            engineOverrides = engine.fromFlags,
         )
     )
 

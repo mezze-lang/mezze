@@ -23,11 +23,11 @@ class SyncCommand {
         args: List<String>,
         currentDir: File = File(System.getProperty("user.dir")),
         storeRootOverride: File? = null,
-        /** Where `github:` deps are `git clone`d to. Defaults to `<MezzeHome>/cache/git`. Tests use a temp dir. */
+        /** Where `github:` deps are `git clone`d to. Defaults to `<deps>/git`. Tests use a temp dir. */
         githubCacheOverride: File? = null,
         /** Replaces `https://github.com/` when composing clone URLs. Tests point this at a local bare repo. */
         githubBaseUrlOverride: String? = null,
-        /** Where Aether writes the maven cache. Defaults to `<MezzeHome>/cache/maven`. Tests use a temp dir. */
+        /** Where Aether writes the maven cache. Defaults to `<deps>/maven`. Tests use a temp dir. */
         mavenCacheOverride: File? = null,
     ): Int {
         // Walk up to the nearest Mezze.toml so `mez sync` works from any
@@ -116,16 +116,13 @@ class SyncCommand {
         // where ModuleResolver.resolveModuleFile searches — so `use <name>::...`
         // resolves with no further wiring.
         val packagesDir = File(root, ".deps/mezze")
-        // Download staging for fetched tarballs — under the global mezze home
-        // (honors MEZZE_HOME), NOT a stray ~/.mez/cache. `cleanInstall` wipes
-        // ~/.mezze/cache, so this is now the one it actually cleans.
-        val cacheDir = File(com.mezze.language.cli.MezzeHome.home, "cache")
+        // Download staging for fetched tarballs — the shared dependency cache
+        // (`[paths] deps`, MEZZE_DEPS_DIR, --deps-dir; default <home>/cache).
+        val cacheDir = com.mezze.language.cli.config.DepsDirs.root
 
         // Global content store: extracted registry packages keyed by sha256, shared
-        // across ALL projects (fetch once, ever). Override with MEZZE_STORE_DIR (tests).
-        val storeRoot = storeRootOverride
-            ?: System.getenv("MEZZE_STORE_DIR")?.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?: File(System.getProperty("user.home"), ".mezze/store")
+        // across ALL projects (fetch once, ever) — `<deps>/store`. Tests pass storeRootOverride.
+        val storeRoot = storeRootOverride ?: com.mezze.language.cli.config.DepsDirs.store
 
         if (isClean && packagesDir.exists()) {
             println("${Glyphs.BROOM} Cleaning .deps/mezze/...")
@@ -139,7 +136,7 @@ class SyncCommand {
         // Per-`(owner,repo,ref)` clone cache. Shared across all projects (like
         // the content store) since a github ref resolves to the same bytes for
         // everyone. Tests inject a temp dir to keep runs hermetic.
-        val gitCacheDir = githubCacheOverride ?: File(cacheDir, "git")
+        val gitCacheDir = githubCacheOverride ?: com.mezze.language.cli.config.DepsDirs.git
         gitCacheDir.mkdirs()
         val githubFetcher = GithubDepFetcher(gitCacheDir, githubBaseUrlOverride)
         val nodes = mutableListOf<LockedNode>()
@@ -798,12 +795,11 @@ class SyncCommand {
 
         if (coords.isEmpty()) return emptyList()
 
-        // Cache is under MezzeHome ("~/.mezze/cache/maven/"), NOT
-        // MEZZE_STORE_DIR — the store is for content-addressed dep
-        // archives keyed on sha256; maven artifacts live in a
-        // conventional maven-layout dir shared across projects. Tests
-        // pass `mavenCacheOverride` to keep runs hermetic.
-        val cacheDir = (mavenCacheOverride ?: File(com.mezze.language.cli.MezzeHome.home, "cache/maven")).apply { mkdirs() }
+        // `<deps>/maven/`, beside — not inside — the content store: the store
+        // is for content-addressed dep archives keyed on sha256; maven
+        // artifacts live in a conventional maven-layout dir shared across
+        // projects. Tests pass `mavenCacheOverride` to keep runs hermetic.
+        val cacheDir = (mavenCacheOverride ?: com.mezze.language.cli.config.DepsDirs.maven).apply { mkdirs() }
 
         val coordList = coords.entries.map { (ga, entry) -> "$ga:${entry.version}" }
         val declaredByCoord = coords.entries.associate { (ga, entry) -> "$ga:${entry.version}" to entry.declaredBy }

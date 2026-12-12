@@ -105,16 +105,27 @@ object EntryPointCheck {
         performerEffects: Map<String, Set<String>> = emptyMap(),
     ): Diagnostic? {
         val decl = decls.find { it.name == entryName }
-            ?: return Diagnostic(
-                ErrorCode.V0512_ENTRY_SIGNATURE,
-                "App must define a '$entryName' function with type `{} -> {} <*>` " +
-                    "(the entry named by Mezze.toml's `entry = \"$entryName\"`)",
-            )
+            ?: return Diagnostic(ErrorCode.V0512_ENTRY_SIGNATURE, missingEntryMessage(entryName, decls.map { it.name }))
         val result = check(decl)
         val message = errorMessage(result, entryName, metadataByHash, allEffects, performerEffects) ?: return null
         val code = if (result is Result.UnhandledEffects) ErrorCode.V0501_EFFECT_NOT_HANDLED
             else ErrorCode.V0512_ENTRY_SIGNATURE
         return Diagnostic(code, message)
+    }
+
+    /**
+     * The entry Mezze.toml names is not defined. Says which key and line named it
+     * (from the validated config), what the app file does define that is close,
+     * and how to fix it — the same shape as every other configuration error.
+     */
+    fun missingEntryMessage(entryName: String, defined: Collection<String>): String {
+        val app = com.mezze.language.cli.config.ActiveConfig.current?.apps?.find { it.entry.value == entryName }
+        val where = app?.let { " (Mezze.toml `entry = \"$entryName\"` at ${it.entry.source.label}, [[app]] \"${it.name.value}\", path ${it.path.value})" }
+            ?: " (the entry named by Mezze.toml's `entry = \"$entryName\"`)"
+        val near = com.mezze.language.cli.config.Suggest.closest(entryName, defined.toSet())
+        val fix = if (near != null) "did you mean `$near`? fix: entry = \"$near\""
+            else "fix: define `let $entryName = {} -> …`, or point `entry` at an existing function"
+        return "App must define a '$entryName' function with type `{} -> {} <*>`$where — $fix"
     }
 
     /** Format a [Result] into a one-line user-facing error, or null if Ok. */

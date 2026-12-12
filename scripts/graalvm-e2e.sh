@@ -104,6 +104,7 @@ version = "0.1.0"
 [[app]]
 name = "proj"
 path = "src/app.mz"
+entry = "main"
 EOF
 printf 'let main = {} -> 0\n' > "$PROJ/src/app.mz"
 req() { # <name> <flag> <graalvm-home>

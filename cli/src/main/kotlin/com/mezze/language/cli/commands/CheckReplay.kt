@@ -384,8 +384,10 @@ internal object CheckReplay {
 
     /** The project's `.mz` files and manifest. */
     private fun walk(root: File): Sequence<File> {
+        // The project store may be configured to a name the skip rules do not know.
+        val store = com.mezze.language.store.ProjectLayout.projectDir(root).name
         return root.walkTopDown()
-            .onEnter { it == root || !skipped(root.toPath(), it.toPath()) }
+            .onEnter { it == root || (it.name != store && !skipped(root.toPath(), it.toPath())) }
             .filter { it.isFile && (it.name.endsWith(".mz") || it.name == "Mezze.toml") }
     }
 

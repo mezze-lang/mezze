@@ -8,7 +8,7 @@ import java.io.File
  *
  * Every consumer that reads or writes anywhere under `.mez/` MUST route
  * through here. Hard-coded path literals in callers are bugs: they bypass
- * the [CACHE_DIR_ENV] override and they decouple the layout from this
+ * the [STORE_DIR_ENV] override and they decouple the layout from this
  * file, so future restructures end up missing call sites.
  *
  * ## Layout
@@ -26,9 +26,12 @@ import java.io.File
  *
  * ## Override
  *
- * Setting [CACHE_DIR_ENV] (`MEZZE_CACHE_DIR`) redirects the entire `.mez/`
- * tree to that path. Useful for CI shared mounts, Docker volumes, or
- * sandboxing tests so they don't fight over the same per-project files.
+ * The project store is `[paths] store` in Mezze.toml, `MEZZE_STORE_DIR`, or
+ * `--store-dir` (the CLI's config layer resolves those and sets
+ * [storeDirOverride]). A child process the CLI spawns gets the resolved
+ * directory as [STORE_DIR_ENV]. Either redirects the entire `.mez/` tree —
+ * useful for CI shared mounts, Docker volumes, or sandboxing tests. The store's
+ * contents never record where it lives: every path inside stays project-relative.
  *
  * ## Why `:store` lives this low
  *
@@ -41,8 +44,16 @@ object ProjectLayout {
 
     // ───── env override ─────
 
-    /** When set + non-blank, redirects `.mez/` to that absolute path. */
-    const val CACHE_DIR_ENV = "MEZZE_CACHE_DIR"
+    /** When set + non-blank, redirects `.mez/` to that path. */
+    const val STORE_DIR_ENV = "MEZZE_STORE_DIR"
+
+    /**
+     * Set by the CLI from the resolved configuration; wins over [STORE_DIR_ENV].
+     * Null means "not configured" (the env var, then `<projectRoot>/.mez`).
+     */
+    @Volatile
+    @JvmStatic
+    var storeDirOverride: File? = null
 
     // ───── top-level layout ─────
 
@@ -91,13 +102,18 @@ object ProjectLayout {
     // ───── resolvers ─────
 
     /**
-     * Resolve `<projectRoot>/.mez/`, honoring [CACHE_DIR_ENV]. Used by
-     * every other resolver here — do not bypass it.
+     * Resolve `<projectRoot>/.mez/`, honoring [storeDirOverride] and
+     * [STORE_DIR_ENV]. Used by every other resolver here — do not bypass it.
      */
     fun projectDir(projectRoot: File): File {
-        val override = System.getenv(CACHE_DIR_ENV)?.takeIf { it.isNotBlank() }
-        return if (override != null) File(override) else File(projectRoot, PROJECT_DIR)
+        storeDirOverride?.let { return it }
+        val env = System.getenv(STORE_DIR_ENV)?.takeIf { it.isNotBlank() }
+        return if (env != null) File(env) else File(projectRoot, PROJECT_DIR)
     }
+
+    /** True when the store is redirected away from `<projectRoot>/.mez`. */
+    fun isRedirected(): Boolean =
+        storeDirOverride != null || System.getenv(STORE_DIR_ENV)?.isNotBlank() == true
 
     fun storeDir(projectRoot: File): File =
         File(projectDir(projectRoot), STORE_DIR)

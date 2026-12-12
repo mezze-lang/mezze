@@ -1,0 +1,122 @@
+package com.mezze.language.cli.config
+
+/**
+ * The configuration flags, accepted by every command and in any position
+ * before a `--` (after it, arguments belong to the user's program):
+ *
+ *     -O1 / -O2                native level (the last one wins)
+ *     --jvm-opt <opt>          one JVM option, repeatable
+ *     --native-opt <opt>       one native-image option, repeatable
+ *     --engine-opt <k>=<v>     one Truffle engine option, repeatable
+ *     --store-dir <dir>  --out-dir <dir>  --deps-dir <dir>  --mezze-home <dir>
+ *     --app <name>
+ *
+ * Every value flag takes `--flag=value` or `--flag value`. [parse] strips these
+ * from the argument list ([rest]) — except `--app`, which commands still read
+ * themselves — and records anything malformed as a [ConfigProblem] rather than
+ * failing, so the up-front validation reports it with everything else.
+ */
+data class ConfigFlags(
+    val nativeLevel: Sourced<Int>? = null,
+    val jvmOpts: List<Sourced<String>> = emptyList(),
+    val nativeOpts: List<Sourced<String>> = emptyList(),
+    /** `key=value` exactly as given; split and checked by the resolver. */
+    val engineOpts: List<Sourced<String>> = emptyList(),
+    val storeDir: Sourced<String>? = null,
+    val outDir: Sourced<String>? = null,
+    val depsDir: Sourced<String>? = null,
+    val mezzeHome: Sourced<String>? = null,
+    val app: Sourced<String>? = null,
+    val problems: List<ConfigProblem> = emptyList(),
+    /** The arguments with every config flag but `--app` removed. */
+    val rest: List<String> = emptyList(),
+) {
+    companion object {
+        val EMPTY = ConfigFlags()
+
+        private const val JVM = "--jvm-opt"
+        private const val NATIVE = "--native-opt"
+        private const val ENGINE = "--engine-opt"
+        private const val STORE = "--store-dir"
+        private const val OUT = "--out-dir"
+        private const val DEPS = "--deps-dir"
+        private const val HOME = "--mezze-home"
+        private const val APP = "--app"
+
+        private val VALUE_FLAGS = listOf(JVM, NATIVE, ENGINE, STORE, OUT, DEPS, HOME, APP)
+
+        /** Flags that once existed and were renamed; using one is an error that names the new spelling. */
+        private val RENAMED = mapOf("--out" to OUT)
+
+        fun parse(args: List<String>): ConfigFlags {
+            var level: Sourced<Int>? = null
+            val jvm = mutableListOf<Sourced<String>>()
+            val native = mutableListOf<Sourced<String>>()
+            val engine = mutableListOf<Sourced<String>>()
+            var store: Sourced<String>? = null
+            var out: Sourced<String>? = null
+            var deps: Sourced<String>? = null
+            var home: Sourced<String>? = null
+            var app: Sourced<String>? = null
+            val problems = mutableListOf<ConfigProblem>()
+            val rest = mutableListOf<String>()
+
+            var i = 0
+            while (i < args.size) {
+                val a = args[i]
+                if (a == "--") { rest.addAll(args.subList(i, args.size)); break }
+                if (a == "-O1" || a == "-O2") {
+                    level = Sourced(if (a == "-O1") 1 else 2, Source.Flag(a))
+                    i++; continue
+                }
+                val renamedTo = RENAMED.entries.firstOrNull { (old, _) -> a == old || a.startsWith("$old=") }?.value
+                if (renamedTo != null) {
+                    val old = a.substringBefore('=')
+                    problems += ConfigProblem(
+                        key = old, source = Source.Flag(old), value = null,
+                        message = "`$old` was renamed",
+                        fix = "use `$renamedTo <dir>` (or [paths] out = \"<dir>\" in Mezze.toml)",
+                    )
+                    // Consume its value too, so it is not mistaken for a positional.
+                    i += if (a.contains('=') || i + 1 >= args.size) 1 else 2
+                    continue
+                }
+                val flag = VALUE_FLAGS.firstOrNull { a == it || a.startsWith("$it=") }
+                if (flag == null) { rest += a; i++; continue }
+
+                val value: String? = if (a.startsWith("$flag=")) {
+                    a.substring(flag.length + 1)
+                } else {
+                    // `--jvm-opt -Xmx2g`: the value of an option flag starts with
+                    // `-` by nature, so take the next argument whatever it is. For
+                    // the others, a following flag means the value was left out.
+                    val next = args.getOrNull(i + 1)
+                    val takesDash = flag == JVM || flag == NATIVE
+                    if (next != null && next != "--" && (takesDash || !next.startsWith("-"))) { i++; next } else null
+                }
+                i++
+                if (flag == APP) rest += if (value != null) "$APP=$value" else APP
+                if (value == null) {
+                    problems += ConfigProblem(
+                        key = flag, source = Source.Flag(flag), value = null,
+                        message = "`$flag` needs a value",
+                        fix = "write `$flag=<value>` or `$flag <value>`",
+                    )
+                    continue
+                }
+                val s = Sourced(value, Source.Flag(flag))
+                when (flag) {
+                    JVM -> jvm += s
+                    NATIVE -> native += s
+                    ENGINE -> engine += s
+                    STORE -> store = s
+                    OUT -> out = s
+                    DEPS -> deps = s
+                    HOME -> home = s
+                    APP -> app = s
+                }
+            }
+            return ConfigFlags(level, jvm, native, engine, store, out, deps, home, app, problems, rest)
+        }
+    }
+}

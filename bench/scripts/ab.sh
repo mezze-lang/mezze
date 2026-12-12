@@ -110,7 +110,7 @@ cli_id() {
 build_one() { # dir  [ENV=value ...]
   local d="$1"; shift
   rm -rf "$d/.build" "$d/.mez"
-  ( cd "$d" && MEZZE_HOME= env "$@" "$MEZ" build >/dev/null 2>&1 ) || return 1
+  ( cd "$d" && env -u MEZZE_HOME "$@" "$MEZ" build >/dev/null 2>&1 ) || return 1
   # The stamp is the whole point of rule 3: a `.build` without one was made by
   # some other compiler and its numbers are about that compiler, not this tree.
   printf '%s\n' "$(cli_id)" > "$d/.build/.ab-cli"

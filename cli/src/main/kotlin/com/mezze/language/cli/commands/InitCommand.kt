@@ -370,7 +370,7 @@ class InitCommand {
 
         private val GITIGNORE_CONTENT = """
             # Mezze build artifacts (default — change `out` in Mezze.toml's
-            # [build] section if you use a different output directory).
+            # [paths] section if you use a different output directory).
             .build/
             *.jar
 

@@ -225,6 +225,15 @@ object RuntimeServer {
             .allowExperimentalOptions(true)
             .option("engine.WarnInterpreterOnly", "false")
         if (jitCapable) engineBuilder.option("engine.Compilation", jitEnabled.toString())
+        // The app's engine options — Mezze.toml `engine`, MEZZE_ENGINE_OPTS and
+        // `--engine-opt`, already merged by the CLI — arrive as
+        // `-Dpolyglot.<option>=<value>`. The builder reads those itself, but an
+        // explicit `.option(...)` above would beat them; re-applying them here,
+        // last, lets the user's value win over the runtime's own default.
+        for (name in System.getProperties().stringPropertyNames().sorted()) {
+            if (!name.startsWith("polyglot.")) continue
+            engineBuilder.option(name.removePrefix("polyglot."), System.getProperty(name))
+        }
         if (devFlags.traceJit && jitCapable) {
             engineBuilder.option("engine.TraceCompilation", "true")
             engineBuilder.option("engine.TraceCompilationDetails", "true")

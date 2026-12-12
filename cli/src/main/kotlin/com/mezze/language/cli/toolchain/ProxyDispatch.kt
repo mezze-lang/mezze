@@ -38,13 +38,21 @@ object ProxyDispatch {
 
     /** Entry point: called first thing in `main`. Dispatches and exits, or returns to run in-process. */
     fun maybeReexecAndExit(args: Array<String>) {
+        // The proxy runs before any configuration is resolved, so it honours the
+        // home the user names for this invocation (`--mezze-home`, MEZZE_HOME) but
+        // not a project's `[paths] home`: that one applies inside the dispatched
+        // toolchain, once the project is in scope. (The flag is forwarded with the
+        // rest of the args, so the toolchain sees it too.)
+        val home = com.mezze.language.cli.config.ConfigFlags.parse(args.toList()).mezzeHome
+            ?.value?.takeIf { it.isNotBlank() }?.let { File(it).absoluteFile }
+            ?: MezzeHome.home
         val action = decide(
             self = MezzeHome.executable,
-            home = MezzeHome.home,
+            home = home,
             cwd = File(System.getProperty("user.dir")),
             env = System.getenv("MEZ_VERSION"),
             args = args.toList(),
-            paths = ToolchainPaths.resolve(MezzeHome.home),
+            paths = ToolchainPaths.resolve(home),
         )
         when (action) {
             is Action.RunInProcess -> return

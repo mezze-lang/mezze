@@ -9,7 +9,7 @@ import java.io.File
  *       toolchains/<version>/     one dir per installed toolchain
  *       settings.toml             default = "<channel>"
  *
- * `MEZZE_HOME` overrides `~/.mezze` (used by tests, and by anyone relocating it).
+ * `--mezze-home` / `MEZZE_HOME` / `[paths] home` override `~/.mezze` (see MezzeHome).
  */
 class ToolchainPaths(val home: File) {
     val toolchainsDir = File(home, "toolchains")
@@ -41,10 +41,6 @@ class ToolchainPaths(val home: File) {
         private val DEFAULT_RE = Regex("""^\s*default\s*=\s*"([^"]+)"\s*$""")
 
         fun resolve(homeOverride: File? = null): ToolchainPaths =
-            ToolchainPaths(
-                homeOverride
-                    ?: System.getenv("MEZZE_HOME")?.takeIf { it.isNotBlank() }?.let { File(it) }
-                    ?: File(System.getProperty("user.home"), ".mezze"),
-            )
+            ToolchainPaths(homeOverride ?: com.mezze.language.cli.MezzeHome.home)
     }
 }

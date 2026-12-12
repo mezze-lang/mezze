@@ -70,6 +70,7 @@ class CliMessages(private val color: Boolean = System.console() != null) {
         "  [[app]]",
         "  name = \"$packageName\"",
         "  path = \"src/app.mz\"",
+        "  entry = \"main\"",
     )
 
     fun appNotFound(name: String, available: List<String>): String = error(

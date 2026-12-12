@@ -55,6 +55,8 @@ object EmbeddedAppLoader {
             EmbeddedApp.entryHash = desc.entryHash
             EmbeddedApp.entryName = desc.entryName
             EmbeddedApp.performerRecords = desc.performerRecords
+            EmbeddedApp.engineOptions = desc.engineOptions
+            EmbeddedApp.engineOverrides = desc.engineOverrides
 
             EmbeddedApp.present = true
         } catch (e: Throwable) {

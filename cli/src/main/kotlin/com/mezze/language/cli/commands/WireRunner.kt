@@ -144,7 +144,7 @@ object WireRunner {
         if (!depsFetchedOrReport(currentDir)) return 4
         val compile = compile(currentDir, appFile, entryName, appName, timing, t0) ?: return 4
 
-        val session = WireSession.start(currentDir, timing, t0, devFlags) ?: return 1
+        val session = WireSession.start(currentDir, timing, t0, devFlags, appName = appName) ?: return 1
         return try {
             val outcome = session.runOnce(compile, appArgs = appArgs)
             outcome.exitCode
@@ -231,7 +231,7 @@ object WireRunner {
         val events = java.util.concurrent.LinkedBlockingQueue<DevEvent>()
         fun watchRuntime(s: WireSession) = s.onUnexpectedExit { code -> events.add(DevEvent.RuntimeStopped(s, code)) }
 
-        var session = WireSession.start(currentDir, timing, t0, devFlagsWithListen) ?: return 1
+        var session = WireSession.start(currentDir, timing, t0, devFlagsWithListen, appName = appName) ?: return 1
         watchRuntime(session)
         var prevHashes: Set<Hash> = emptySet()
 
@@ -261,7 +261,7 @@ object WireRunner {
          *  fails (subprocess won't start, etc); caller should bail. */
         fun restartSession(): Boolean {
             try { session.close() } catch (_: Exception) {}
-            val fresh = WireSession.start(currentDir, timing, System.nanoTime(), devFlagsWithListen)
+            val fresh = WireSession.start(currentDir, timing, System.nanoTime(), devFlagsWithListen, appName = appName)
                 ?: return false
             session = fresh
             prevHashes = emptySet()  // child has no cached state anymore
@@ -302,7 +302,7 @@ object WireRunner {
         // `kill()` rather than `close()` — otherwise reload would hang.
         fun killAndRestart(): Boolean {
             try { session.kill() } catch (_: Exception) {}
-            val fresh = WireSession.start(currentDir, timing, System.nanoTime(), devFlagsWithListen)
+            val fresh = WireSession.start(currentDir, timing, System.nanoTime(), devFlagsWithListen, appName = appName)
                 ?: return false
             session = fresh
             prevHashes = emptySet()
@@ -1569,7 +1569,12 @@ internal class WireSession private constructor(
          * socket-listening `mez serve`. Null (with a message) when no JDK is
          * found.
          */
-        fun buildRuntimeCommand(currentDir: File, extraArgs: List<String> = emptyList()): List<String>? {
+        fun buildRuntimeCommand(
+            currentDir: File,
+            extraArgs: List<String> = emptyList(),
+            /** The [[app]] being run: its `jvm` and `engine` settings apply. Null → the selected app. */
+            appName: String? = null,
+        ): List<String>? {
             val resolved = com.mezze.language.cli.GraalvmResolver.resolve()
             com.mezze.language.cli.GraalvmResolver.runFailure(resolved)?.let { failure ->
                 System.err.println("${Glyphs.CROSS} ${failure.message}")
@@ -1616,6 +1621,13 @@ internal class WireSession private constructor(
             }
             val command = mutableListOf(java.absolutePath)
             command.addAll(jvmArgs())
+            // The app's configured JVM options (Mezze.toml `jvm`, then
+            // MEZZE_JAVA_OPTS, then `--jvm-opt` — later wins) after the ones the
+            // runtime needs, and its engine options as `-Dpolyglot.<opt>=<v>`,
+            // which RuntimeServer applies last.
+            val (userJvm, engine) = runtimeOptions(appName)
+            command.addAll(userJvm)
+            for ((k, v) in engine) command.add("-Dpolyglot.$k=$v")
             command.add("-Dmezze.project.root=${currentDir.absolutePath}")
             command.add("-cp"); command.add(classpath)
             command.add("com.mezze.interpreter.standalone.RuntimeServer")
@@ -1623,17 +1635,25 @@ internal class WireSession private constructor(
             return command
         }
 
+        /** JVM options + merged engine options for [appName] from the validated config (none when there is none). */
+        internal fun runtimeOptions(appName: String?): Pair<List<String>, Map<String, String>> {
+            val config = com.mezze.language.cli.config.ActiveConfig.current
+                ?: return System.getenv("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() } to emptyMap()
+            return config.runtimeFor(appName ?: config.selectedApp?.name?.value)
+        }
+
         fun start(
             currentDir: File,
             timing: Boolean,
             t0: Long,
             devFlags: List<String> = emptyList(),
+            appName: String? = null,
         ): WireSession? {
             fun ms() = (System.nanoTime() - t0) / 1_000_000
 
             // Build the child command the same way a socket host does, so the
             // one classpath/JDK-resolution path serves both transports.
-            val command = buildRuntimeCommand(currentDir, devFlags) ?: return null
+            val command = buildRuntimeCommand(currentDir, devFlags, appName) ?: return null
 
             // PIPE (not INHERIT) the child's stderr: the child's normal user
             // output rides the wire as STDERR_DATA frames, so fd 2 only ever
@@ -1643,6 +1663,8 @@ internal class WireSession private constructor(
             // of dumping a JVM stack trace straight to the terminal.
             val process = ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.PIPE)
+                // A configured project store reaches the runtime (profile output) as MEZZE_STORE_DIR.
+                .apply { environment().putAll(com.mezze.language.cli.config.ActiveConfig.childEnv()) }
                 .start()
             val hook = Thread { if (process.isAlive) process.destroy() }
             Runtime.getRuntime().addShutdownHook(hook)
@@ -1675,10 +1697,11 @@ internal class WireSession private constructor(
 
         /**
          * The runtime's JVM options. No fixed heap size: the program a user runs is as large as it is, so the heap may
-         * grow to a share of the machine's memory (the JVM's own default is a quarter of it). `MEZZE_JAVA_OPTS`, when
-         * set, comes last, and the JVM takes the last word on an option given twice.
+         * grow to a share of the machine's memory (the JVM's own default is a quarter of it). The app's own options
+         * ([runtimeOptions]: Mezze.toml `jvm`, MEZZE_JAVA_OPTS, `--jvm-opt`) come after these, and the JVM takes the
+         * last word on an option given twice.
          */
-        internal fun jvmArgs(env: (String) -> String? = System::getenv): List<String> = listOf(
+        internal fun jvmArgs(): List<String> = listOf(
             BuildCommand.HEAP_OPT,
             "--enable-native-access=ALL-UNNAMED",
             "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -1687,7 +1710,7 @@ internal class WireSession private constructor(
             "--add-modules=jdk.incubator.vector",
             "--sun-misc-unsafe-memory-access=allow",
             "-Dpolyglot.engine.WarnInterpreterOnly=false",
-        ) + env("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }
+        )
     }
 
     /** Send HELLO, await WELCOME. Returns the agreed capability set, or null on failure. */

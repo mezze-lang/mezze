@@ -123,9 +123,8 @@ object ResolvedJarsClasspath {
         return Report(distinct, warnings, missing.distinctBy { it.coord })
     }
 
-    /** Where Aether wrote the maven-layout cache (`~/.mezze/cache/maven/`). */
-    private fun defaultMavenCacheDir(): File =
-        File(com.mezze.language.cli.MezzeHome.home, "cache/maven")
+    /** Where Aether wrote the maven-layout cache (`<deps>/maven/`). */
+    private fun defaultMavenCacheDir(): File = com.mezze.language.cli.config.DepsDirs.maven
 
     private fun collectFromLockMaven(
         maven: List<LockedMaven>,
@@ -156,10 +155,8 @@ object ResolvedJarsClasspath {
         }
     }
 
-    /** Where extracted jars live (`~/.mezze/store/jars/<sha>/…`). */
-    fun defaultStoreRoot(): File =
-        System.getenv("MEZZE_STORE_DIR")?.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?: File(System.getProperty("user.home"), ".mezze/store")
+    /** Where extracted packages and jars live (`<deps>/store/`, jars under `jars/<sha>/…`). */
+    fun defaultStoreRoot(): File = com.mezze.language.cli.config.DepsDirs.store
 
     // ─── internals ─────────────────────────────
 

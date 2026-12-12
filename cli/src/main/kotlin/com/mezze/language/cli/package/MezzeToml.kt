@@ -24,6 +24,7 @@ import kotlinx.serialization.encoding.Encoder
  * [[app]]
  * name = "http_client"
  * path = "src/app.mz"
+ * entry = "main"
  *
  * [dependencies]
  * json = "https://github.com/mezze-lang/json/releases/download/v1.2.3/json.tar.gz#sha256:abc123..."
@@ -37,7 +38,8 @@ data class MezzeToml(
     val `package`: PackageMetadata,
     val lib: LibraryConfig? = null,
     val app: List<AppConfig>? = null,
-    val build: BuildConfig = BuildConfig(),
+    /** `[paths]` — where the project store, build output, dependency cache and mez home live. See config.ConfigResolver. */
+    val paths: PathsConfig? = null,
     val dependencies: Map<String, String> = emptyMap(),
     @SerialName("dev-dependencies")
     val devDependencies: Map<String, String> = emptyMap(),
@@ -308,26 +310,25 @@ data class ContributesEntry(
 )
 
 /**
- * Build-output configuration. `mez build` writes JARs / launchers under
- * the [out] directory. Override with `--out=<path>` on the CLI or with
- * a `[build]` section in Mezze.toml:
+ * `[paths]` — every key optional; each overrides one built-in location:
  *
- *     [build]
- *     out = "dist"
+ *     [paths]
+ *     store = ".mez"           # project store
+ *     out   = ".build"         # jars / launchers / native binaries
+ *     deps  = "~/.mezze/cache" # shared dependency cache
+ *     home  = "~/.mezze"       # toolchains + shells
  *
- * The default lives in [BuildConfig.DEFAULT_OUT] — single source of
- * truth, so callers that want to display "the default would be X" can
- * reference it instead of hard-coding the string.
+ * Read (with line numbers, and validated) by `config.ManifestScan` /
+ * `config.ConfigResolver`; the field exists here so the manifest decode accepts
+ * the section. Precedence: flag > env > Mezze.toml > default.
  */
 @Serializable
-data class BuildConfig(
-    val out: String = DEFAULT_OUT,
-) {
-    companion object {
-        /** Default directory `mez build` writes to when no override is set. */
-        const val DEFAULT_OUT: String = ".build"
-    }
-}
+data class PathsConfig(
+    val store: String? = null,
+    val out: String? = null,
+    val deps: String? = null,
+    val home: String? = null,
+)
 
 @Serializable
 data class PackageMetadata(
@@ -340,12 +341,40 @@ data class LibraryConfig(
     val path: String = "src/lib.mz"
 )
 
+/**
+ * One `[[app]]`. `name`, `path` and `entry` are REQUIRED — there is no default
+ * for any of them; a missing one is a configuration error naming the key and its
+ * line (config.ConfigResolver), never a silent fallback. The rest are optional
+ * overrides:
+ *
+ *     [[app]]
+ *     name   = "server"
+ *     path   = "src/server.mz"
+ *     entry  = "main"
+ *     jvm    = ["-XX:+UseZGC", "-Xmx2g"]
+ *     native = { level = 2, options = ["-march=native"] }
+ *     engine = { "engine.Mode" = "latency" }
+ *
+ * Commands read the merged, validated values from config.ActiveConfig — this
+ * data class is the decode shape only.
+ */
 @Serializable
 data class AppConfig(
     val name: String,
-    val path: String = "src/app.mz",
-    /** Entry point function name. Defaults to "main". */
-    val entry: String = "main"
+    val path: String,
+    /** Entry point function name. */
+    val entry: String,
+    val jvm: List<String> = emptyList(),
+    val native: NativeConfig? = null,
+    /** Truffle engine options; ktoml keeps the quotes of a quoted key — read them via config.ManifestScan. */
+    val engine: Map<String, String> = emptyMap(),
+)
+
+/** `native = { level = 1|2, options = [...] }` inside an `[[app]]`. */
+@Serializable
+data class NativeConfig(
+    val level: Int? = null,
+    val options: List<String> = emptyList(),
 )
 
 /**

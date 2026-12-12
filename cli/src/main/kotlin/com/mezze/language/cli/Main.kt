@@ -91,6 +91,9 @@ private fun detectProjectRoot(): File? {
  */
 private const val MAIN_STACK_BYTES = 1L shl 30
 
+/** Commands that take no configuration (see the resolve step in [runMain]). */
+private val COMMANDS_WITHOUT_CONFIG = setOf("init", "lsp", "fmt")
+
 fun main(rawArgs: Array<String>) {
     // A type too large to write out in memory is written out as it is printed (LargeTypes): whatever
     // prints a diagnostic, the process's output writes the full type in place of its stand-in.
@@ -160,7 +163,7 @@ private fun runMain(rawArgs: Array<String>) {
     }
 
     val command = args[0]
-    val remainingArgs = args.drop(1)
+    val commandArgs = args.drop(1)
 
     // Handle global flags - only when they are the first argument (no command)
     if (command == "--help" || command == "-h") {
@@ -174,18 +177,34 @@ private fun runMain(rawArgs: Array<String>) {
     }
 
     if (command == "--explain") {
-        com.mezze.language.cli.commands.ExplainCommand().execute(remainingArgs)
+        com.mezze.language.cli.commands.ExplainCommand().execute(commandArgs)
         return
     }
 
     // Handle command-specific help
-    if (remainingArgs.contains("--help") || remainingArgs.contains("-h")) {
+    if (commandArgs.contains("--help") || commandArgs.contains("-h")) {
         showCommandHelp(command)
         return
     }
 
     try {
+        // Configuration: parse the config flags (any command, any position before
+        // `--`), then resolve Mezze.toml + env + flags and validate ALL of it once,
+        // before any command does work. Every problem is reported at once.
+        // `init` (makes the Mezze.toml; its `--app` is a switch), `lsp` (its
+        // projects come from the editor, not the cwd) and `fmt` (formats text)
+        // take no configuration.
+        val remainingArgs = if (command in COMMANDS_WITHOUT_CONFIG) commandArgs else {
+            val flags = com.mezze.language.cli.config.ConfigFlags.parse(commandArgs)
+            val cwd = File(System.getProperty("user.dir"))
+            val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
+            val config = com.mezze.language.cli.config.ActiveConfig.resolve(root, flags, cwd)
+            com.mezze.language.cli.config.ActiveConfig.installFromMain(config, flags)
+            flags.rest
+        }
         when (command) {
+            "config" -> com.mezze.language.cli.config.ConfigCommand.execute(
+                remainingArgs, com.mezze.language.cli.config.ActiveConfig.current!!)
             "check" -> handleCheckCommand(remainingArgs)
             "dev" -> handleDevCommand(remainingArgs)
             "exec" -> handleExecCommand(remainingArgs)
@@ -214,6 +233,9 @@ private fun runMain(rawArgs: Array<String>) {
         }
     } catch (e: TypeCheckError) {
         printTypeError(e)
+        kotlin.system.exitProcess(1)
+    } catch (e: com.mezze.language.cli.config.ConfigError) {
+        System.err.println(com.mezze.language.cli.config.ConfigReport.render(e.problems))
         kotlin.system.exitProcess(1)
     } catch (e: com.mezze.language.cli.MezzeCliError) {
         printCliError(e)
@@ -248,6 +270,7 @@ private fun showHelp() {
     println("  dev       Run app — watches files and hot-reloads (--no-watch to run once)")
     println("  build     Build app to a standalone JAR")
     println("  check     Type check the project")
+    println("  config    Show every setting and where it came from (`mez config explain <key>`)")
     println("  eval      Evaluate one expression in the app module's scope")
     println("  repl      Interactive session where definitions accumulate")
     println()
@@ -265,6 +288,18 @@ private fun showHelp() {
     println("  -v, --version     Show version information")
     println("  -V, --verbose     Show full error traces + diagnostic output")
     println("  --explain <CODE>  Show long-form docs for an error code (e.g. T0201)")
+    println()
+    println("CONFIGURATION (any command; precedence: flag > env > Mezze.toml > default):")
+    println("  --app <name>              Pick an [[app]]")
+    println("  -O1, -O2                  Native level for `build --native`   [[app]] native.level")
+    println("  --jvm-opt=<opt>           JVM option (repeatable)    MEZZE_JAVA_OPTS    [[app]] jvm")
+    println("  --native-opt=<opt>        native-image option, -O2   MEZZE_NATIVE_OPTS  [[app]] native.options")
+    println("  --engine-opt <k>=<v>      Truffle engine option      MEZZE_ENGINE_OPTS  [[app]] engine")
+    println("  --store-dir=<dir>         Project store (.mez)       MEZZE_STORE_DIR    [paths] store")
+    println("  --out-dir=<dir>           Build output (.build)      MEZZE_OUT_DIR      [paths] out")
+    println("  --deps-dir=<dir>          Dependency cache           MEZZE_DEPS_DIR     [paths] deps")
+    println("  --mezze-home=<dir>        mez home (~/.mezze)        MEZZE_HOME         [paths] home")
+    println("  `mez config` shows the effective values; `mez config explain <key>` documents one.")
     println()
     println("EXAMPLES:")
     println("  mez init my_app                 # Create an app package")
@@ -305,7 +340,7 @@ private fun showUsage() {
     println("  mez <command> [options]")
     println()
     println("COMMANDS:")
-    println("  Project:  init, dev, exec, build, check")
+    println("  Project:  init, dev, exec, build, check, config")
     println("  Tools:    fmt, lsp, index, search, doc, eval, repl, sample")
     println("  Env:      doctor, toolchain")
     println()
@@ -522,16 +557,20 @@ private fun showCommandHelp(command: String) {
             println()
             println("OPTIONS:")
             println("  --app <name>       Build a specific app by name")
-            println("  --out <path>       Write artifacts to <path> instead of .build/")
-            println("  -o <path>          Alias for --out")
-            println("  --native, -n       Also produce an AOT-compiled native binary")
-            println("                     (requires native-image; ~60s build cost)")
+            println("  --out-dir <path>   Write artifacts to <path> instead of .build/")
+            println("  --native, -n       Also produce a native binary")
+            println("  -O1 / -O2          Native level: 1 = shell + appended app (seconds),")
+            println("                     2 = full native-image AOT (default: [[app]] native.level, else 1)")
+            println("  --jvm-opt=<opt>    JVM option baked into the launcher (repeatable)")
+            println("  --native-opt=<opt> native-image option for a level-2 build (repeatable)")
+            println("  --engine-opt k=v   Truffle engine option baked into the app (repeatable)")
             println("  -h, --help         Show this help message")
             println()
             println("EXAMPLES:")
             println("  mez build                      # Build default app to .build/")
             println("  mez build --app server         # Build a specific app")
-            println("  mez build --out dist           # Write to dist/ instead")
+            println("  mez build --out-dir dist       # Write to dist/ instead")
+            println("  mez build --native -O2         # Full AOT native binary")
             println("  mez build --native             # Also build native binary")
             println()
             println("FLAGS:")
@@ -541,10 +580,24 @@ private fun showCommandHelp(command: String) {
             println("ENV VARS:")
             println("  MEZZE_NATIVE_VERBOSE=1  Alias for --verbose (native-image output)")
             println()
-            println("OUTPUT DIR (precedence: --out flag > [build].out in Mezze.toml > .build/):")
+            println("OUTPUT DIR (precedence: --out-dir > MEZZE_OUT_DIR > [paths] out > .build/):")
             println("  Single app:    <out>/<package-name>.jar + launcher")
             println("  Multiple apps: <out>/<app-name>/<app-name>.jar + launcher")
             println()
+        }
+
+        "config" -> {
+            println("USAGE: mez config [--app <name>] | mez config explain <key>")
+            println()
+            println("Show every effective setting and where it came from: default,")
+            println("Mezze.toml:<line>, env <NAME> or flag <--flag>. Precedence, highest")
+            println("first: flag > env > Mezze.toml > default.")
+            println()
+            println("  mez config                  every setting")
+            println("  mez config --app server     one app's settings")
+            println("  mez config explain <key>    what a key does, its default, an example")
+            println()
+            println("KEYS: " + com.mezze.language.cli.config.ConfigCommand.KEYS.joinToString(", ") { it.key })
         }
 
         "lsp" -> {
