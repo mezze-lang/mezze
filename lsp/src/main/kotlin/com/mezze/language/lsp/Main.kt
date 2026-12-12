@@ -70,8 +70,10 @@ fun startServer(input: InputStream, output: OutputStream, version: String = "dev
     // hydrate from `stdlib.sqlite` without reflection. See CLI Main for
     // the full rationale (#168). Safe to call repeatedly when the LSP is
     // launched via `mez lsp` (CLI Main already registered).
-    com.mezze.language.store.MezzeStoreOpener.register { file ->
-        com.mezze.language.codebase.SQLiteMezzeStore.readOnly(file)
+    if (com.mezze.language.store.MezzeStoreOpener.current() == null) {
+        com.mezze.language.store.MezzeStoreOpener.register { file ->
+            com.mezze.language.codebase.SQLiteMezzeStore.readOnly(file)
+        }
     }
 
     // Echo version + git sha to stderr at boot. Useful when an editor
@@ -108,7 +110,6 @@ fun startServer(input: InputStream, output: OutputStream, version: String = "dev
     // Start listening
     try {
         launcher.startListening().get()
-        log?.info("input closed: the message loop ended")
     } catch (t: Throwable) {
         log?.crash("the message loop ended with an error", Thread.currentThread(), t)
         throw t

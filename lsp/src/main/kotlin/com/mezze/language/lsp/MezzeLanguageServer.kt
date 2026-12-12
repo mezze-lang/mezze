@@ -304,7 +304,6 @@ class MezzeLanguageServer(
     @Volatile var serverLog: ServerLog? = null
 
     fun logInfo(message: String) {
-        serverLog?.info(message)
         if (::client.isInitialized) {
             client.logMessage(MessageParams(MessageType.Info, message))
         }

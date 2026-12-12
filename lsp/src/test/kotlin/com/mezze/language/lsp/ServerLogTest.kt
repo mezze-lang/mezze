@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -102,6 +103,49 @@ class ServerLogTest {
         assertTrue("clean: the editor sent exit" in text(log), text(log))
     }
 
+    @Test fun `a clean ending is one short line`() {
+        val log = open()
+        log.observe(request("1", "textDocument/hover"))
+        log.observe(request("2", "shutdown"))
+        log.observe(notification("exit"))
+        log.shutdown("process exit")
+        val t = text(log)
+        assertTrue("clean: the editor sent exit" in t, t)
+        assertFalse("heap:" in t || "last " in t || "in flight" in t, "a clean ending should not dump memory and messages: $t")
+    }
+
+    @Test fun `an idle server writes no heartbeat`() {
+        val log = open()
+        log.observe(request("1", "workspace/symbol"))
+        log.observe(ResponseMessage().apply { id = "1" })
+        log.heartbeat()
+        val after = text(log).lines().count { "heartbeat" in it }
+        log.heartbeat(); log.heartbeat()
+        assertEquals(1, after, text(log))
+        assertEquals(after, text(log).lines().count { "heartbeat" in it }, "nothing happened, so nothing is written: ${text(log)}")
+    }
+
+    @Test fun `a request that never gets a response keeps the heartbeat going`() {
+        val log = open()
+        log.observe(request("1", "textDocument/hover"))
+        log.heartbeat(); log.heartbeat()
+        assertEquals(2, text(log).lines().count { "heartbeat" in it }, text(log))
+    }
+
+    @Test fun `the boot line on stderr is not repeated in the log`() {
+        val original = System.err
+        try {
+            System.setErr(PrintStream(java.io.ByteArrayOutputStream(), true))
+            val fresh = ServerLog.open(dir.resolve("boot"))!!
+            fresh.installStderrCopy()
+            System.err.println("[mezze-lsp] booting 1.0, log: x")
+            System.err.println("a real problem")
+            System.err.flush()
+            assertFalse("booting" in text(fresh), text(fresh))
+            assertTrue("a real problem" in text(fresh), text(fresh))
+        } finally { System.setErr(original) }
+    }
+
     @Test fun `a run told to shut down that never gets exit says so`() {
         val log = open()
         log.observe(request("1", "shutdown"))
@@ -180,6 +224,8 @@ class ServerLogTest {
     /** The case that mattered: an editor that just closes the pipe, with no shutdown and no exit. */
     @Test fun `an editor that closes the pipe is recorded as ending without a request`() {
         val log = open()
+        val opener = com.mezze.language.store.MezzeStoreOpener { _ -> com.mezze.language.store.InMemoryMezzeStore() }
+        com.mezze.language.store.MezzeStoreOpener.register(opener)
         val clientToServer = PipedOutputStream()
         val serverIn = PipedInputStream(clientToServer)
         val serverToClient = PipedOutputStream()
@@ -207,7 +253,8 @@ class ServerLogTest {
 
         val t = text(log)
         assertTrue("request" in t && "initialize" in t, "the initialize request should be recorded: $t")
-        assertTrue("input closed: the message loop ended" in t, t)
-        assertTrue("NO shutdown or exit request was received" in t, t)
+        assertTrue("ended (message loop ended)" in t && "NO shutdown or exit request was received" in t, t)
+        assertFalse("Root file exists" in t && "Looking for Mezze.toml" in t, "the server's startup chatter belongs on the editor channel, not in the crash log: $t")
+        assertSame(opener, com.mezze.language.store.MezzeStoreOpener.current(), "the server must not replace a store opener that is already registered")
     }
 }

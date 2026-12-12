@@ -55,6 +55,8 @@ class ServerLog private constructor(
     private val recent = ArrayDeque<String>()
     private val inFlight = ConcurrentHashMap<String, Pair<String, Long>>()
     private val finished = AtomicBoolean(false)
+    private val messages = java.util.concurrent.atomic.AtomicLong()
+    private var heartbeatAt = 0L
 
     @Volatile var shutdownSeen = false
         private set
@@ -99,6 +101,7 @@ class ServerLog private constructor(
         try {
             // The server's own log lines to the editor would fill the ring and push out the requests that matter.
             if (msg is NotificationMessage && msg.method == "window/logMessage") return
+            messages.incrementAndGet()
             when (msg) {
                 is RequestMessage -> {
                     val note = "${msg.method}${uriOf(msg.params)?.let { " $it" } ?: ""}"
@@ -108,7 +111,7 @@ class ServerLog private constructor(
                 }
                 is NotificationMessage -> {
                     remember("notify ${msg.method}${uriOf(msg.params)?.let { " $it" } ?: ""}")
-                    if (msg.method == "exit") { exitSeen = true; write("INFO", "received exit") }
+                    if (msg.method == "exit") exitSeen = true
                 }
                 is ResponseMessage -> {
                     val started = inFlight.remove(msg.id.toString())
@@ -167,8 +170,15 @@ class ServerLog private constructor(
             "uptime: ${(System.nanoTime() - startedNanos) / 1_000_000_000}s"
     }
 
-    /** A line with the process's vital signs. The last one before a silent death shows its trend. */
+    /**
+     * A line with the process's vital signs; the last one before a silent death (the OS killing it for memory leaves nothing else)
+     * shows its trend. Only when messages have passed since the last one: an idle server writes nothing, so a log that sits open
+     * all day does not fill with identical lines.
+     */
     fun heartbeat() {
+        val seen = messages.get()
+        if (seen == heartbeatAt && inFlight.isEmpty()) return
+        heartbeatAt = seen
         val last = synchronized(recent) { recent.lastOrNull() }
         write("INFO", "heartbeat ${memory()}; in flight: ${inFlight.size}${last?.let { "; last: ${it.substringAfter(' ')}" } ?: ""}")
     }
@@ -182,7 +192,7 @@ class ServerLog private constructor(
             else -> "NO shutdown or exit request was received. The editor closed our input, a signal arrived, or the process died. " +
                 "If this was not expected, the heartbeat and the messages below show what it was doing."
         }
-        write("INFO", "ended ($reason): $how\n${memory()}\n${activity()}", force = true)
+        write("INFO", if (exitSeen) "ended ($reason): $how" else "ended ($reason): $how\n${memory()}\n${activity()}", force = true)
         synchronized(lock) { try { out.flush(); out.close() } catch (_: IOException) { } }
     }
 
@@ -192,7 +202,7 @@ class ServerLog private constructor(
      * Take over what a crashed server would otherwise lose: uncaught exceptions, the stderr stream, lsp4j's own warnings, a
      * shutdown hook, TERM/HUP/INT, and a heartbeat. Call once, in the process that IS the server (not in a test).
      */
-    fun install(version: String, args: List<String>, heartbeatMillis: Long = 30_000) {
+    fun install(version: String, args: List<String>, heartbeatMillis: Long = 300_000) {
         banner(version, args)
         installUncaughtHandler()
         installStderrCopy()
@@ -277,7 +287,7 @@ class ServerLog private constructor(
         private fun emit() {
             val text = line.toString(StandardCharsets.UTF_8).trimEnd('\r')
             line.reset()
-            if (text.isNotEmpty()) log.write("STDERR", text)
+            if (text.isNotEmpty() && !text.startsWith("[mezze-lsp] booting")) log.write("STDERR", text)
         }
     }
 
