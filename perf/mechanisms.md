@@ -65,7 +65,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallDirect1` | in a fold callback, pure | 729 |  | contsurface:2 |
 | `CallDirect1` | top-level fn, one arg | 636 |  | coresurface:6 |
 | `CallDirect1` | via ability, concrete receiver | 629 |  | coresurface:8 |
-| `CallDirect1` | top-level fn, one arg (second case) [UPPER BOUND: still falling 38% at this window] | 531 |  | effectsurface:8 |
+| `CallDirect1` | top-level fn, one arg; NET of k2, converged — EQUALS PerformD (raw 421) | 8 |  | effectsurface:8 |
 | `CallDirect2` | — | | | emitted, no number |
 | `CallDirect3` | — | | | emitted, no number |
 | `CallDirectN` | — | | | emitted, no number |
@@ -91,8 +91,8 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `LookupParameterizedHandlerByHash` | — | | | emitted, no number |
 | `Perform` | **UNMEASURED** | | | no emit site found |
 | `PerformD` | in a fold callback, effectful [UPPER BOUND: still falling 25% at this window] | 949 |  | contsurface:3 |
-| `PerformD` | one op, handler installed outside the loop [UPPER BOUND: still falling 25% at this window] | 469 |  | coresurface:2 |
-| `PerformD` | one op, 1 install; RAW k3 — read as k3-k2 = 43 ps [UPPER BOUND: still falling 17%] | 471 |  | effectsurface:3 |
+| `PerformD` | one op, handler installed; NET of k5 tier control, converged (raw 418) | 9 |  | coresurface:2 |
+| `PerformD` | one op, 1 install; NET of k2 tier control, converged (raw 421) | 8 |  | effectsurface:3 |
 | `PerformMutMutateAct` | — | | | emitted, no number |
 | `PopHandlerChain` | **UNMEASURED** | | | no emit site found |
 | `PopHandlerChainScoped` | — | | | emitted, no number |

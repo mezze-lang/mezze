@@ -174,6 +174,35 @@ InlineStringSize	O(1) length	1126	2e5	1	surface:1	2026-12-10
 # The raw values are kept in the rows below because they are what the kernels
 # printed; the regimes now name the subtraction each one needs.
 #
+#
+# ══ CORRECTION, 2026-12-12: "THESE FOUR CASES NEED MORE WARMUP" IS REFUTED. ══
+#
+# The note above prescribes "MORE WARMUP, not a larger n" for the sixteen
+# kernels still falling at 16n. Measured both, with the controls holding in every
+# run, and it is the wrong way round.
+#
+# WARMUP, ISOLATED (coresurface:2, n held at 2e8, warmup passes 3 -> 16):
+#   3 warmups   473 ps/iter    controls 213 / 416
+#  16 warmups   709 ps/iter    controls 207 / 409      <- 1.5x WORSE
+# More warmup does not converge this kernel; it makes it slower. Warmup is
+# `3 x n` iterations, so the two were never separable by raising n alone — which
+# is why this had to be tested by holding n and changing only the passes.
+#
+# WINDOW, ISOLATED (3 warmups throughout):
+#   coresurface   N=2e8 / 8e8 / 3.2e9 : k2 473 -> 431 -> 418, k2-k5 57 -> 18 -> 9
+#   effectsurface N=8e7 / 3.2e8 / 1.28e9: k3 530 -> 442 -> 421, k3-k2 115 -> 27 -> 8
+#                                         k8 533 -> 438 -> 421, k8-k2 118 -> 23 -> 8
+# Raw values fall, the controls hold, and the DIFFERENCES converge. So the owed
+# fix is a LARGER WINDOW plus reading the difference — not a 63-kernel edit
+# adding warmup passes, which would have made several kernels worse.
+#
+# AND THE CONVERGED ANSWERS ARE MUCH SMALLER THAN THE ROWS SAY. An effect
+# operation with its handler already installed is ~8 ps net, a plain direct call
+# is ~8 ps net, and THEY ARE EQUAL at every window measured — k3 and k8 track
+# each other to within 4 ps across a 16x range. The UPPER BOUND rows below read
+# 469-531 and are raw, unconverged, and not these operations' cost. Corrected
+# rows carry the net figure and the window it converged at.
+#
 # THE CONTROLS, which everything here is read against. coresurface documents
 # the arithmetic itself: k1 is a FUSED TAIL LOOP and k5 is the same loop kept
 # off that tier by a helper too big to inline, so a kernel that leaves tier 1
@@ -193,7 +222,7 @@ DirectAdd	nested, grounded	907	7e6	1	allocsurface:24	2026-12-11
 DirectAdd	nested, seeded	773	7e6	1	allocsurface:25	2026-12-11
 CallDirect1	in a fold callback, pure	729	2e8	1	contsurface:2	2026-12-11
 PerformD	in a fold callback, effectful [UPPER BOUND: still falling 25% at this window]	949	2e8	1	contsurface:3	2026-12-11
-PerformD	one op, handler installed outside the loop [UPPER BOUND: still falling 25% at this window]	469	2e8	1	coresurface:2	2026-12-11
+PerformD	one op, handler installed; NET of k5 tier control, converged (raw 418)	9	3.2e9	1	coresurface:2	2026-12-12
 ReadVariantTag	composite: prelude Option built AND matched	207	1e9	1	coresurface:3	2026-12-11
 VariantTagEquals	3-constructor user variant, one arm taken	224	4e8	1	coresurface:4	2026-12-11
 CallDirect1	top-level fn, one arg	636	6e8	1	coresurface:6	2026-12-11
@@ -233,11 +262,11 @@ CallIndirect	ability call in a do-block let loop, UNANNOTATED (was 3027 before t
 CallIndirect	ability call, top-level loop, annotated	615	2e8	1	coresurface:10	2026-12-12
 CallIndirect	ability call in a do-block let loop, annotated	614	2e8	1	coresurface:11	2026-12-12
 CallIndirect	ability call, top-level loop, unannotated	615	2e8	1	coresurface:12	2026-12-12
-PerformD	one op, 1 install; RAW k3 — read as k3-k2 = 43 ps [UPPER BOUND: still falling 17%]	471	3e8	1	effectsurface:3	2026-12-11
+PerformD	one op, 1 install; NET of k2 tier control, converged (raw 421)	8	1.28e9	1	effectsurface:3	2026-12-12
 PushHandlerChainSimple	install AND pop per iter; RAW k5 — read as k5-k3 = 20 942 ps	21413	4e7	1	effectsurface:5	2026-12-11
 UnwrapAbortValue	abort per iter; RAW k6 — read as k6-k5 = 75 806 ps, the largest here	97642	7e6	1	effectsurface:6	2026-12-11
 LookupHandlerByHash	chain depth 4; RAW k7 — k7-k3 = -22 ps, so depth 4 is FREE	449	3e8	1	effectsurface:7	2026-12-11
-CallDirect1	top-level fn, one arg (second case) [UPPER BOUND: still falling 38% at this window]	531	8e7	1	effectsurface:8	2026-12-11
+CallDirect1	top-level fn, one arg; NET of k2, converged — EQUALS PerformD (raw 421)	8	1.28e9	1	effectsurface:8	2026-12-12
 LookupHandlerByHash	after churning same effect; RAW k9 — k9-k3 = 59 ps, noise [UPPER BOUND 36%]	530	2e8	1	effectsurface:9	2026-12-11
 LookupHandlerByHash	after churning another effect; RAW k10 — k10-k3 = -17 ps, noise [UB 25%]	454	3e8	1	effectsurface:10	2026-12-11
 PushHandlerChainSimple	install and pop, no parameters	21211	1e8	1	effectsurface:11	2026-12-11
