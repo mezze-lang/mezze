@@ -747,7 +747,7 @@ class BuildCommand {
         }
 
         return CompiledApp(
-            loweredFunctions = typeCheckResult.loweredFunctions,
+            loweredFunctions = asStored(store, typeCheckResult.loweredFunctions),
             performerRecords = typeCheckResult.performerRecords,
             typedModule = typeCheckResult.typedModule,
             metadataByHash = typeCheckResult.metadataByHash,
@@ -756,6 +756,24 @@ class BuildCommand {
             warningCount = typeCheckResult.warnings.size,
             persist = persist,
         )
+    }
+
+    /**
+     * [fresh], each function as the store now holds it under its hash.
+     *
+     * A hash names a function's CONTENT; where it was written is not part of it.
+     * So two functions can share one — a user's `{} -> {}` and the identical one
+     * in `std::effects::http` — while differing in their source positions, and
+     * the store keeps whichever it was given first. A build from the cache reads
+     * the store's copy; a fresh compile used to carry its own, so the same
+     * sources packed different bytes on the first build after a recompile and a
+     * native build's up-to-date check missed. Taking the stored copy here makes
+     * the fresh build the cached one, byte for byte.
+     */
+    internal fun asStored(store: SQLiteMezzeStore, fresh: List<FunctionIR>): List<FunctionIR> = fresh.map { fn ->
+        val stored = store.getIR(fn.hash) ?: return@map fn
+        if (stored.contentEquals(StoreSerialization.serializeFunctionIR(fn))) fn
+        else StoreSerialization.deserializeFunctionIR(stored)
     }
 
     /**
