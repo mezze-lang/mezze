@@ -133,6 +133,32 @@ class GraalvmResolverTest {
         }
     }
 
+    @Test fun `the GraalVM release is read, not the JDK version it carries`() {
+        val newer = "openjdk version \"25.0.5.1\" 2026-11-17\n" +
+            "OpenJDK Runtime Environment GraalVM CE 25.6.5.1+2.1 (build 25.0.5.1+2-jvmci-25.6-b29)"
+        val matching = "openjdk version \"25.0.2\" 2026-01-20\n" +
+            "OpenJDK Runtime Environment GraalVM CE 25.0.2+10.1 (build 25.0.2+10-jvmci-b01)"
+        val oracle = "java version \"25.0.2\"\nJava(TM) SE Runtime Environment Oracle GraalVM 25.0.2+10.1"
+        assertEquals("25.6.5.1", GraalvmResolver.graalReleaseOf(newer))
+        assertEquals("25.0.2", GraalvmResolver.graalReleaseOf(matching))
+        assertEquals("25.0.2", GraalvmResolver.graalReleaseOf(oracle))
+    }
+
+    @Test fun `a cross-line GraalVM fails with both versions named`() {
+        val failure = GraalvmResolver.runFailure(
+            resolved(GraalvmResolver.Kind.GRAALVM_OTHER_LINE, jit = false, native = true, version = "25.6.5.1"),
+        )
+        assertNotNull(failure)
+        assertTrue("25.6.5.1" in failure!!.message, failure.message)
+        assertTrue(BuildInfo.GRAAL_VERSION in failure.message, failure.message)
+        assertNotNull(failure.hint)
+    }
+
+    @Test fun `a matching GraalVM and a plain JDK are not failures`() {
+        assertNull(GraalvmResolver.runFailure(resolved(GraalvmResolver.Kind.GRAALVM_MATCHING, true, true)))
+        assertNull(GraalvmResolver.runFailure(resolved(GraalvmResolver.Kind.PLAIN_JDK, false, false)))
+    }
+
     @Test fun `resolve on this machine returns a runnable JDK`() {
         // The dev/CI machine always has a JDK 21+ (GraalVM). Sanity-check the
         // happy path end-to-end without asserting a specific version.

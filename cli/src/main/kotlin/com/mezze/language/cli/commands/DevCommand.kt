@@ -103,6 +103,7 @@ class DevCommand {
                     "or set MEZZE_GRAALVM_HOME",
             )
         }
+        com.mezze.language.cli.GraalvmResolver.runFailure(resolved)?.let { throw it }
         com.mezze.language.cli.GraalvmResolver.requirementFailure(
             resolved, requireJit = args.contains("--require-jit"), requireNative = false,
         )?.let { throw com.mezze.language.cli.MezzeCliError(it, hint = "see `mez doctor`") }

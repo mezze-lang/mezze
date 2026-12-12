@@ -1570,7 +1570,13 @@ internal class WireSession private constructor(
          * found.
          */
         fun buildRuntimeCommand(currentDir: File, extraArgs: List<String> = emptyList()): List<String>? {
-            val java = com.mezze.language.cli.GraalvmResolver.resolve().javaExe
+            val resolved = com.mezze.language.cli.GraalvmResolver.resolve()
+            com.mezze.language.cli.GraalvmResolver.runFailure(resolved)?.let { failure ->
+                System.err.println("${Glyphs.CROSS} ${failure.message}")
+                System.err.println("    ${failure.hint}")
+                return null
+            }
+            val java = resolved.javaExe
                 ?: JvmLauncher.findJava()
                 ?: run {
                     System.err.println("${Glyphs.CROSS} no JDK 21+ found — see `mez doctor`")

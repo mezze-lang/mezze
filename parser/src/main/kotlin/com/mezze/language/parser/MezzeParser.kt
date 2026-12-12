@@ -288,7 +288,7 @@ internal class ParseSession {
                 val afterDecl = res.remaining
                 val nextToken = afterDecl.current()
                 stream = if (nextToken?.type == TokenType.COMMENT &&
-                    nextToken.line == getLastDeclLine(decl) &&
+                    nextToken.line == getLastDeclLine(decl) && followsCode(afterDecl) &&
                     !nextToken.text.startsWith("##")) {
                     val text = nextToken.text
                     val loc = Loc(file, nextToken.line, nextToken.column, nextToken.line, nextToken.column + text.length - 1)
@@ -521,7 +521,7 @@ internal class ParseSession {
                         // do-block decl's loc bled onto the next line's `##`)
                         // silently stole the next decl's doc comment.
                         if (nextToken?.type == TokenType.COMMENT &&
-                            nextToken.line == getLastDeclLine(decl) &&
+                            nextToken.line == getLastDeclLine(decl) && followsCode(afterDecl) &&
                             !nextToken.text.startsWith("##")) {
                             val text = nextToken.text
                             val isDoc = text.startsWith("##")
@@ -665,7 +665,7 @@ internal class ParseSession {
                     // Only a regular `#` same-line comment trails a decl; a `##`
                     // doc block leads the NEXT decl (see the sibling site above).
                     if (nextToken?.type == TokenType.COMMENT &&
-                        nextToken.line == getLastDeclLine(decl) &&
+                        nextToken.line == getLastDeclLine(decl) && followsCode(afterDecl) &&
                         !nextToken.text.startsWith("##")) {
                         val text = nextToken.text
                         val isDoc = text.startsWith("##")
@@ -706,6 +706,14 @@ internal class ParseSession {
     }
 
     internal fun getLastDeclLine(decl: ParsedDecl): Int = decl.loc.endLine
+
+    /**
+     * Whether the token at [at] has code before it on its own line. A declaration ending in a
+     * `match` reports the following line as its last, so the line number alone calls a comment
+     * on that line a trailing one.
+     */
+    private fun followsCode(at: TokenStream): Boolean =
+        at.position > 0 && at.buffer.array[at.position - 1].type != TokenType.NEWLINE
 
     internal fun attachAnnotationsToDecl(decl: ParsedDecl, block: AnnotationBlock): ParsedDecl {
         val (comments, doc, meta) = block

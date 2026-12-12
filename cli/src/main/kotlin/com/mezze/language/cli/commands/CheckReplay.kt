@@ -341,7 +341,7 @@ internal object CheckReplay {
                 val name = entry.fileName.toString()
                 val mz = name.endsWith(".mz")
                 if (Files.isDirectory(entry)) {
-                    if (name !in SKIP) visit(entry)
+                    if (!skipped(base, entry)) visit(entry)
                 } else if (mz || name == "Mezze.toml") {
                     val stat = Stat.of(entry) ?: continue
                     stats[entry.toAbsolutePath().normalize().toString()] = stat
@@ -354,7 +354,18 @@ internal object CheckReplay {
         return Scan(sha256(names.joinToString("\n")), stats)
     }
 
-    private val SKIP = setOf(".mez", ".git", "build", "node_modules", "target")
+    private val SKIP = setOf("build", "node_modules", "target")
+
+    /**
+     * Whether the project's files leave out [dir] and all under it. Hidden directories are tools' own
+     * (`.mez`, `.git`, `.devenv`), and a link outside `src/` can lead anywhere — into the whole nix
+     * store. A link under `src/` is the project's.
+     */
+    private fun skipped(root: java.nio.file.Path, dir: java.nio.file.Path): Boolean {
+        val name = dir.fileName.toString()
+        return name in SKIP || name.startsWith(".") ||
+            (Files.isSymbolicLink(dir) && !root.relativize(dir).startsWith("src"))
+    }
 
     private fun key(app: String, quiet: Boolean) = "$KEY$app:${if (quiet) "quiet" else "text"}"
 
@@ -374,7 +385,7 @@ internal object CheckReplay {
     /** The project's `.mz` files and manifest. */
     private fun walk(root: File): Sequence<File> {
         return root.walkTopDown()
-            .onEnter { it == root || it.name !in SKIP }
+            .onEnter { it == root || !skipped(root.toPath(), it.toPath()) }
             .filter { it.isFile && (it.name.endsWith(".mz") || it.name == "Mezze.toml") }
     }
 

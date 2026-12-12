@@ -127,9 +127,14 @@ object ProxyDispatch {
         }
         // Forward termination to the dispatched toolchain. An interactive Ctrl-C
         // already signals the whole foreground process group (proxy + child + its
-        // JVM), but if the proxy is killed by PID alone the child would orphan —
-        // so tear it down on shutdown. Long-running children (mez dev, mez lsp)
-        // then always stop with the proxy.
+        // JVM), but a proxy signalled by PID alone (an editor's stop button, `kill`,
+        // a task runner) would die and leave `mez dev`'s server holding its port.
+        // A native image runs no shutdown hook on a signal (the CLI is built with
+        // -H:-InstallExitHandlers), so TERM and HUP are handled here; the hook covers
+        // every other way out.
+        for (name in listOf("TERM", "HUP")) {
+            runCatching { sun.misc.Signal.handle(sun.misc.Signal(name)) { proc.destroy() } }
+        }
         val hook = Thread {
             proc.destroy()
             if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) proc.destroyForcibly()

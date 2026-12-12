@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * The distribution ladder this classification drives:
  *   - any JDK 21+            → run in the interpreter (always works, no JIT)
  *   - GraalVM, matching line → JIT + native-image
- *   - GraalVM, other line    → runs, but JIT/native may misbehave → warn
+ *   - GraalVM, other line    → cannot run; an error naming the version to install
  *   - < 21 / none            → cannot run; a clear error, not a trace
  */
 object GraalvmResolver {
@@ -131,7 +131,8 @@ object GraalvmResolver {
             ?: return null
         val major = parseMajor(versionStr) ?: return null
         val isGraal = output.contains("GraalVM", ignoreCase = true)
-        val line = if (isGraal) versionStr.split(".").take(2).joinToString(".") else null
+        val graalRelease = if (isGraal) graalReleaseOf(output) ?: versionStr else null
+        val line = graalRelease?.split(".")?.take(2)?.joinToString(".")
 
         if (major < 21) {
             return Resolved(
@@ -149,28 +150,19 @@ object GraalvmResolver {
                 jit = true, native = hasNativeImage(candidate.home),
                 degradeReason = null, source = candidate.source,
             )
-            // A CROSS-LINE GraalVM runs mez in the INTERPRETER, like a plain JDK.
-            //
-            // `jit = true` here was the bug. A host GraalVM on a different line
-            // has a libgraal locked to ITS line, and mez's bundled Truffle cannot
-            // initialize against it: the child JVM dies with "Could not initialize
-            // class com.oracle.truffle.api.Truffle". The resolver warned and then
-            // handed the caller a JIT it knew might not work, so the warning was
-            // followed by a crash instead of a slower run. Turning JIT off makes
-            // the degrade real — the same path a plain JDK already takes, which
-            // works.
+            // A CROSS-LINE GraalVM cannot run mez at all: its libgraal is locked
+            // to its own line, and the child JVM dies with "Could not initialize
+            // class com.oracle.truffle.api.Truffle". See [runFailure].
             //
             // `native` stays as found: `native-image` is a separate binary that
             // does not go through Truffle init, so a cross-line one is not known
             // to be broken, and claiming otherwise would block a build that works.
             isGraal -> Resolved(
                 kind = Kind.GRAALVM_OTHER_LINE, home = candidate.home, javaExe = java,
-                version = versionStr, majorVersion = major, graalLine = line,
+                version = graalRelease, majorVersion = major, graalLine = line,
                 jit = false, native = hasNativeImage(candidate.home),
-                degradeReason = "GraalVM $versionStr is line $line, but mez bundles line " +
-                    "${BuildInfo.GRAAL_LINE} — running in the interpreter (no JIT), " +
-                    "because a cross-line libgraal cannot initialize mez's Truffle. " +
-                    "Install GraalVM ${BuildInfo.GRAAL_LINE} for full speed.",
+                degradeReason = "GraalVM $graalRelease does not match the GraalVM mez was built with " +
+                    "(${BuildInfo.GRAAL_VERSION}); `mez dev` needs a ${BuildInfo.GRAAL_LINE}.x",
                 source = candidate.source,
             )
             else -> Resolved(
@@ -182,6 +174,24 @@ object GraalvmResolver {
                 source = candidate.source,
             )
         }
+    }
+
+    /**
+     * The GraalVM release `java -version` names ("GraalVM CE 25.6.5.1+2.1" → "25.6.5.1"),
+     * which is not the JDK version it prints first: that GraalVM calls its JDK 25.0.5.1.
+     */
+    internal fun graalReleaseOf(versionOutput: String): String? =
+        Regex("""GraalVM (?:CE |EE |Community )?(\d+(?:\.\d+)+)""").find(versionOutput)?.groupValues?.get(1)
+
+    /** Why the runtime cannot start on [resolved], and what to do; null if it can. */
+    fun runFailure(resolved: Resolved): MezzeCliError? {
+        if (resolved.kind != Kind.GRAALVM_OTHER_LINE) return null
+        return MezzeCliError(
+            "GraalVM version mismatch: mez was built with GraalVM ${BuildInfo.GRAAL_VERSION}, " +
+                "but found ${resolved.version} at ${resolved.home} (from ${resolved.source})",
+            hint = "install GraalVM ${BuildInfo.GRAAL_LINE}.x with `mez setup graalvm`, " +
+                "or set MEZZE_GRAALVM_HOME to one you have",
+        )
     }
 
     /** Does this GraalVM home ship native-image? (needed for `mez build --native`) */

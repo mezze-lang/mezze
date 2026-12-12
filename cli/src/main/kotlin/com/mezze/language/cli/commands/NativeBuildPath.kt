@@ -749,8 +749,6 @@ object NativeBuildPath {
      *     work tightens dispatch, drop truffle-runtime → native binary
      *     uses DefaultTruffleRuntime (interpreter-only, no JIT). See
      *     #184.
-     *   - sqlite-jdbc: native binary loads stdlib + user IR from CBOR
-     *     snapshots, never opens SQLite at runtime.
      *   - chromeinspector-tool, dap-tool, profiler-tool, coverage-tool,
      *     insight-tool: Truffle debugging instruments. Useful for
      *     `mez dev`, dead weight in a production native binary.
@@ -794,7 +792,6 @@ object NativeBuildPath {
             // non-polyglot user builds; keeping the jar on the classpath is
             // required for the macro's PE hooks to resolve at build time.
             // (Re-added conditionally above for polyglot.python builds.)
-            "sqlite-jdbc-",
             "chromeinspector-tool-",
             "dap-tool-",
             "profiler-tool-",
@@ -849,9 +846,6 @@ object NativeBuildPath {
      * fat-jar that demand a `ForceOnModulePath` module-info.class
      * shadowJar has already stripped. The real (working) directives
      * come from the extracted per-library jars on the classpath.
-     *
-     * Also drops sqlite-jdbc's directive — its Feature class lives in
-     * sqlite-jdbc.jar, which we no longer ship.
      */
     private fun sanitiseUserJar(
         jarFile: File,
@@ -1197,8 +1191,8 @@ object NativeBuildPath {
         "META-INF/native-image/org.graalvm.sdk/word/native-image.properties",
         "META-INF/native-image/org.graalvm.sdk/nativeimage/native-image.properties",
         "META-INF/native-image/org.graalvm.sdk/collections/native-image.properties",
-        // sqlite-jdbc's Feature class lives in the jar we no longer
-        // ship — the directive would resolve to nothing.
+        // The sqlite-jdbc jar on the classpath carries this directive, with the
+        // Feature that bundles SQLite's native library (`std::effects::db`).
         "META-INF/native-image/org.xerial/sqlite-jdbc/native-image.properties",
         // #402: mezze-runtime.jar ships the shaded org.graalvm.truffle:
         // truffle-runtime jar, which registers HotSpotTruffleRuntimeAccess
