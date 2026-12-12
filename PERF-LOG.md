@@ -12858,9 +12858,18 @@ on this exact loop and both times in the same direction: time parked in a
 monitor-enter gets credited to whatever frame sits beside it.
 
 `abort/iter` does not move, 0.98-0.99x, and is reported rather than quietly
-dropped: its 87 ns is dominated by throwing `AbortPerformException`, so an
-install that got 1.43x cheaper is a small part of it. That is also the next
-thing to look at on this surface.
+dropped: ~~its 87 ns is dominated by throwing `AbortPerformException`, so an
+install that got 1.43x cheaper is a small part of it~~ — an install that got
+1.43x cheaper is a small part of it, and the install being a small part is the
+only half of that sentence which survived. **CORRECTED 2026-12-12: the exception
+is NOT what it pays.** The open-items entry below profiles this row and puts the
+cost "across the churned perform tier re-resolving per call, `ThreadLocal.get`,
+and the unwind, with the exception itself nowhere — it is already stackless",
+and `AbortPerformException`'s constructor passes `super(null, null, 0, null)` to
+suppress stack capture (#57) which is what makes that true.
+`UnwrapAbortValue`'s `@TruffleBoundary` is ~4 196 ps at the outside, ~5% of the
+number. Two passages in this file disagreed; the profiled one is right. That is
+also the next thing to look at on this surface.
 
 WHY A LOCK-FREE READ IS NO WEAKER THAN THE MONITOR, which is the only claim that
 matters: the monitor never ordered an arbitrary `get()` on one thread against an

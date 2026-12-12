@@ -114,6 +114,66 @@ InlineStringSize	O(1) length	1126	2e5	1	surface:1	2026-12-10
 # than 471 ps and falling" settles the question these rows exist to answer —
 # but they are not the operation's cost and the regime says so.
 #
+#
+# ══ CORRECTION, 2026-12-12: THE effectsurface ROWS RECORDED RAW KERNEL VALUES
+#    WHERE THE CASE SAYS ONLY DIFFERENCES MEAN ANYTHING. ══
+#
+# The case's own header states the arithmetic and I did not apply it:
+#
+#   "Absolute numbers here are not comparable to any other case; the
+#    DIFFERENCES are what this case measures, between kernels that share the
+#    regime:  k3-k2 one effect operation ... k5-k3 installing the handler per
+#    iteration ... k6-k5 aborting instead of resuming ... k7-k3 three more
+#    handlers between the perform and its handler"
+#
+# With k1/k2 = 217/428, the rows below should read:
+#
+#   PerformD              k3-k2 =   471 -   428 =      43 ps   (not 471)
+#   PushHandlerChainSimple k5-k3 = 21836 -   471 =  21 365 ps   (not 21 836)
+#   UnwrapAbortValue      k6-k5 = 97642 - 21836 =  75 806 ps   (not 97 642)
+#   LookupHandlerByHash   k7-k3 =   449 -   471 =     -22 ps   (not 449)
+#
+# TWO OF THOSE CHANGE THE ANSWER, NOT JUST THE NUMBER:
+#
+#   * A HANDLER CHAIN OF DEPTH 4 COSTS NOTHING MEASURABLE. The row said
+#     `LookupHandlerByHash` 449 ps, which reads as a real per-lookup cost;
+#     k7-k3 is -22 ps. Three extra handlers between a perform and the one that
+#     answers it are free at this depth. Both kernels are UPPER BOUNDs so the
+#     difference is noise-level either way — which is the point: the honest
+#     statement is "not measurably more than depth 1", and that is a stronger
+#     result than a 449 ps cost.
+#   * AN EFFECT OPERATION IS ~43 ps, NOT 471. And k3 was still falling 17% at
+#     its window, so the true difference is smaller still, possibly nothing.
+#
+# k9-k3 (churn, same effect) = 59 ps and k10-k3 (churn, another effect) = -17 ps
+# are also noise-level, so CHURN IS FREE TOO — but the case's header does not
+# list those two, so they are read against k3 by analogy rather than by its
+# instruction, and both operands are UPPER BOUNDs.
+#
+# THE ABORT IS STILL THE LARGEST NUMBER IN THIS LEDGER at 75 806 ps net, and
+# PERF-LOG was already reading it as a difference ("3.7x the install it sits on
+# top of") while this file was not. It is also NOT a new item: PERF-LOG tracks
+# it from 334 ns down through 130, 110, 107 to ~86 ns across several rounds, and
+# its open-items entry says what matters — "no cliff in it: its profile is
+# spread across the churned perform tier re-resolving per call,
+# `ThreadLocal.get`, and the unwind, with the exception itself nowhere — it is
+# already stackless". The exception is NOT the cost; `AbortPerformException`
+# already passes `super(null, null, 0, null)` to suppress stack capture (#57),
+# and `UnwrapAbortValue`'s `@TruffleBoundary` is ~4 196 ps at most, ~5% of it.
+#
+# So this row is a re-measurement of a profiled, diffuse item, one of whose
+# three named components (`ThreadLocal.get`) is a recorded dead end
+# ([[monitor_outranks]]). NOT a fresh lever, and nothing here attempts one.
+#
+# NOTE A CONTRADICTION INSIDE PERF-LOG, left for whoever next touches it: one
+# passage says the 87 ns "is dominated by throwing `AbortPerformException`" and
+# the profiled open-items entry says the exception is "nowhere". The profiled
+# statement is the later and better-evidenced one, and the stackless
+# constructor supports it.
+#
+# The raw values are kept in the rows below because they are what the kernels
+# printed; the regimes now name the subtraction each one needs.
+#
 # THE CONTROLS, which everything here is read against. coresurface documents
 # the arithmetic itself: k1 is a FUSED TAIL LOOP and k5 is the same loop kept
 # off that tier by a helper too big to inline, so a kernel that leaves tier 1
@@ -143,13 +203,13 @@ CallIndirect	dictionary passed as a VALUE	3027	2e8	1	coresurface:9	2026-12-11
 CallIndirect	dictionary, top-level loop	629	7e8	1	coresurface:10	2026-12-11
 CallIndirect	dictionary, do-block + annotation	627	5e8	1	coresurface:11	2026-12-11
 CallIndirect	dictionary, top-level, no annotation	624	5e8	1	coresurface:12	2026-12-11
-PerformD	one op, one install outside the loop [UPPER BOUND: still falling 17% at this window]	471	3e8	1	effectsurface:3	2026-12-11
-PushHandlerChainSimple	install AND pop per iteration	21413	4e7	1	effectsurface:5	2026-12-11
-UnwrapAbortValue	abort per iteration	97642	7e6	1	effectsurface:6	2026-12-11
-LookupHandlerByHash	chain depth 4 [UPPER BOUND: still falling 15% at this window]	449	3e8	1	effectsurface:7	2026-12-11
+PerformD	one op, 1 install; RAW k3 — read as k3-k2 = 43 ps [UPPER BOUND: still falling 17%]	471	3e8	1	effectsurface:3	2026-12-11
+PushHandlerChainSimple	install AND pop per iter; RAW k5 — read as k5-k3 = 20 942 ps	21413	4e7	1	effectsurface:5	2026-12-11
+UnwrapAbortValue	abort per iter; RAW k6 — read as k6-k5 = 75 806 ps, the largest here	97642	7e6	1	effectsurface:6	2026-12-11
+LookupHandlerByHash	chain depth 4; RAW k7 — k7-k3 = -22 ps, so depth 4 is FREE	449	3e8	1	effectsurface:7	2026-12-11
 CallDirect1	top-level fn, one arg (second case) [UPPER BOUND: still falling 38% at this window]	531	8e7	1	effectsurface:8	2026-12-11
-LookupHandlerByHash	after churning the same effect [UPPER BOUND: still falling 36% at this window]	530	2e8	1	effectsurface:9	2026-12-11
-LookupHandlerByHash	after churning another effect [UPPER BOUND: still falling 25% at this window]	454	3e8	1	effectsurface:10	2026-12-11
+LookupHandlerByHash	after churning same effect; RAW k9 — k9-k3 = 59 ps, noise [UPPER BOUND 36%]	530	2e8	1	effectsurface:9	2026-12-11
+LookupHandlerByHash	after churning another effect; RAW k10 — k10-k3 = -17 ps, noise [UB 25%]	454	3e8	1	effectsurface:10	2026-12-11
 PushHandlerChainSimple	install and pop, no parameters	21211	1e8	1	effectsurface:11	2026-12-11
 #
 # CORRECTED IN PLACE, not appended: the five nested-arithmetic rows above were
@@ -199,7 +259,7 @@ PushHandlerChainSimple	install and pop, no parameters	21211	1e8	1	effectsurface:
 # specialized perform site holding cached dispatch across a handler change: the
 # WRONG handler, not merely a slow one. It stays in the tree as the instrument
 # that ranks the fix, never as the fix.
-PushHandlerChainSimple	install AND pop per iteration	21836	4e7	1	effectsurface:5	2026-12-11
+PushHandlerChainSimple	install AND pop per iter; RAW k5 — read as k5-k3 = 21 365 ps	21836	4e7	1	effectsurface:5	2026-12-11
 PushHandlerChainSimple	install and pop, invalidation skipped (UNSOUND probe)	12007	4e7	1	effectsurface:5	2026-12-11
 PushHandlerChainSimple	install and pop, no parameters	21264	4e7	1	effectsurface:11	2026-12-11
 #

@@ -85,27 +85,27 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 |---|---|---|---|---|
 | `BindHandlerChainIntoResult` | — | | | emitted, no number |
 | `EffectBinding` | — | | | emitted, no number |
-| `LookupHandlerByHash` | chain depth 4 [UPPER BOUND: still falling 15% at this window] | 449 |  | effectsurface:7 |
-| `LookupHandlerByHash` | after churning the same effect [UPPER BOUND: still falling 36% at this window] | 530 |  | effectsurface:9 |
-| `LookupHandlerByHash` | after churning another effect [UPPER BOUND: still falling 25% at this window] | 454 |  | effectsurface:10 |
+| `LookupHandlerByHash` | chain depth 4; RAW k7 — k7-k3 = -22 ps, so depth 4 is FREE | 449 |  | effectsurface:7 |
+| `LookupHandlerByHash` | after churning same effect; RAW k9 — k9-k3 = 59 ps, noise [UPPER BOUND 36%] | 530 |  | effectsurface:9 |
+| `LookupHandlerByHash` | after churning another effect; RAW k10 — k10-k3 = -17 ps, noise [UB 25%] | 454 |  | effectsurface:10 |
 | `LookupParameterizedHandlerByHash` | — | | | emitted, no number |
 | `Perform` | **UNMEASURED** | | | no emit site found |
 | `PerformD` | in a fold callback, effectful [UPPER BOUND: still falling 25% at this window] | 949 |  | contsurface:3 |
 | `PerformD` | one op, handler installed outside the loop [UPPER BOUND: still falling 25% at this window] | 469 |  | coresurface:2 |
-| `PerformD` | one op, one install outside the loop [UPPER BOUND: still falling 17% at this window] | 471 |  | effectsurface:3 |
+| `PerformD` | one op, 1 install; RAW k3 — read as k3-k2 = 43 ps [UPPER BOUND: still falling 17%] | 471 |  | effectsurface:3 |
 | `PerformMutMutateAct` | — | | | emitted, no number |
 | `PopHandlerChain` | **UNMEASURED** | | | no emit site found |
 | `PopHandlerChainScoped` | — | | | emitted, no number |
 | `PopHandlerChainSimple` | — | | | emitted, no number |
 | `PushHandlerChain` | **UNMEASURED** | | | no emit site found |
 | `PushHandlerChainScoped` | — | | | emitted, no number |
-| `PushHandlerChainSimple` | install AND pop per iteration | 21 413 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install AND pop per iter; RAW k5 — read as k5-k3 = 20 942 ps | 21 413 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, no parameters | 21 211 |  | effectsurface:11 |
-| `PushHandlerChainSimple` | install AND pop per iteration | 21 836 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install AND pop per iter; RAW k5 — read as k5-k3 = 21 365 ps | 21 836 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, invalidation skipped (UNSOUND probe) | 12 007 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, no parameters | 21 264 |  | effectsurface:11 |
 | `PushHandlerChainSimple` | install and pop, NO boundary (probe, 4.6x WORSE) | 100 146 |  | effectsurface:5 |
-| `UnwrapAbortValue` | abort per iteration | 97 642 |  | effectsurface:6 |
+| `UnwrapAbortValue` | abort per iter; RAW k6 — read as k6-k5 = 75 806 ps, the largest here | 97 642 |  | effectsurface:6 |
 
 ## Suspension and continuations (0 of 5 numbered)
 
