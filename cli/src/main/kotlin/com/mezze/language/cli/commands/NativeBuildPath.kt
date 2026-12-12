@@ -218,7 +218,7 @@ object NativeBuildPath {
             java.io.RandomAccessFile(File(target.parentFile, ".build.lock"), "rw").use { raf ->
                 raf.channel.lock().use {
                     if (target.isFile) return target
-                    val what = if (isPolyglot(polyglot, extraClasspath)) "a polyglot shell for this language set" else "the shell"
+                    val what = if (isPolyglot(polyglot, extraClasspath)) "a polyglot shell for this language set" else "a shell"
                     println("This toolchain has no $what yet — building it once (native-image, ~1-2 min)")
                     println("  → ${target.absolutePath}")
                     pruneOtherVersions()
@@ -1587,9 +1587,14 @@ object NativeBuildPath {
                 java.util.jar.JarOutputStream(target.outputStream().buffered())
             }
             out.use {
+                // A shaded jar can hold the same name twice (the runtime jar has
+                // several `META-INF/versions/9/module-info.class`); the first wins,
+                // as it does on a classpath.
+                val written = HashSet<String>()
                 while (true) {
                     val entry = jin.nextJarEntry ?: break
                     val name = entry.name
+                    if (!written.add(name)) { jin.closeEntry(); continue }
                     val excluded = name in excludePaths
                             || excludePrefixes.any { name.startsWith(it) }
                     if (excluded) {
