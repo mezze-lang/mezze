@@ -325,7 +325,10 @@ object PipelineRunner {
             // Run __entry__ (binds all globals via RegisterGlobal). Its return
             // value — the last decl's closure — is discarded by the enclosing
             // BlockNode; only the side effect (global registration) matters.
-            val bindGlobalsNode = bodyOf(mainFn)
+            // With no wrapper there are no globals to bind and nothing stands in
+            // for that step: running the entry's own body here and then
+            // invoking the entry below ran the program twice.
+            val bindGlobalsNode = wrapperFn?.let { bodyOf(it) }
 
             // Read the entry function by hash (no auto-eval), then invoke with {}.
             val entryFnNode = com.mezze.interpreter.nodes.ReadGlobalFnByHashNode(namedEntry.hash)
@@ -343,7 +346,7 @@ object PipelineRunner {
                 entryFnNode, arrayOf(emptyRecordNode)
             )
             bodyNode = com.mezze.interpreter.nodes.control.BlockNode(
-                arrayOf(bindGlobalsNode, invokeEntryNode)
+                listOfNotNull(bindGlobalsNode, invokeEntryNode).toTypedArray()
             )
         } else {
             // No named entry — fall back to __entry__ (tests/REPL) or last function
