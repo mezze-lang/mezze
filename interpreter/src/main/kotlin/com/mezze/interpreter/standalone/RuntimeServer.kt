@@ -69,7 +69,7 @@ import kotlin.concurrent.withLock
  * `docs/wire-protocol/00-design.md` for the design.
  *
  * Lifecycle:
- *   - Read [Hello] from stdin → reply [Welcome] with negotiated
+ *   - Read [Hello] from the control channel → reply [Welcome] with negotiated
  *     capabilities + runtime info.
  *   - Loop on incoming frames: dispatch by [MessageType], maintain
  *     state machine (HANDSHAKING / IDLE / ACTIVE / INTERRUPTING /
@@ -84,8 +84,9 @@ import kotlin.concurrent.withLock
  *
  * User program stdout/stderr is captured by replacing
  * [System.setOut] / [System.setErr] with streams that wrap writes in
- * [StdoutData] / [StderrData] frames. The original real-stdout fd 1
- * is used exclusively for control frames.
+ * [StdoutData] / [StderrData] frames. Control frames travel on a loopback
+ * socket the runtime dials back to (`--connect`, see
+ * [com.mezze.wire.WireConnectBack]) — or, without it, on the real stdin/stdout.
  */
 object RuntimeServer {
 
@@ -152,9 +153,24 @@ object RuntimeServer {
         // below, so an editor can attach to this same warm runtime and EVAL
         // without disturbing the primary driver. Both transports feed ONE
         // shared eval worker, so all execution stays serialized on one thread.
-        val controlOut: OutputStream =
-            BufferedOutputStream(java.io.FileOutputStream(java.io.FileDescriptor.out))
-        val controlIn = BufferedInputStream(System.`in`)
+        //
+        // Which pipe: `--connect=<port>` (what `mez` passes) dials back to the
+        // parent over loopback and leaves fd 1 alone — the JVM itself prints there
+        // (`-XX:+PrintCommandLineFlags`, `-Xlog`) before any of this runs, and one
+        // stray byte in a frame stream breaks it for good. Without it, stdin/stdout
+        // as before, for a client that spawns the runtime itself.
+        val connectPort = com.mezze.wire.WireConnectBack.portFromArgs(args)
+        val controlSocket = connectPort?.let { port ->
+            val token = System.getenv(com.mezze.wire.WireConnectBack.TOKEN_ENV)
+            if (token.isNullOrEmpty()) {
+                System.err.println("[mezze] ${com.mezze.wire.WireConnectBack.ARG} needs ${com.mezze.wire.WireConnectBack.TOKEN_ENV} in the environment")
+                kotlin.system.exitProcess(2)
+            }
+            com.mezze.wire.WireConnectBack.dial(port, token)
+        }
+        val controlOut: OutputStream = BufferedOutputStream(
+            controlSocket?.getOutputStream() ?: java.io.FileOutputStream(java.io.FileDescriptor.out))
+        val controlIn = BufferedInputStream(controlSocket?.getInputStream() ?: System.`in`)
         // Null on stdio — the pipe was inherited from the process that forked
         // us, so the OS already decided who may write to it. The socket path
         // (acceptor) demands the session token instead.

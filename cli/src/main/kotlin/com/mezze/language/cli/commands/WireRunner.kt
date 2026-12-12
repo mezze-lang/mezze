@@ -998,38 +998,51 @@ internal class WireSession private constructor(
      * crash we can show a graceful message by default and the raw trace only
      * under --verbose. Bounded so a runaway child can't exhaust memory.
      */
-    private val childStderr = StringBuilder()
-    private val childStderrLock = Any()
+    private var childStderr: StderrTail? = null
 
-    /** Attach a drain thread to the child's piped stderr. Called from start(). */
-    private fun captureStderr(errStream: InputStream) {
-        thread(isDaemon = true, name = "mez-child-stderr") {
-            try {
-                errStream.bufferedReader().forEachLine { line ->
-                    synchronized(childStderrLock) {
-                        if (childStderr.length < 64 * 1024) childStderr.append(line).append('\n')
-                    }
-                }
-            } catch (_: Exception) { /* stream closed on child exit — done */ }
-        }
-    }
+    /** Keep the drain [start] attached to the child's piped stderr. */
+    private fun captureStderr(tail: StderrTail) { childStderr = tail }
 
-    /** The captured child stderr tail, trimmed; empty if the child said nothing on fd 2. */
-    private fun childStderrText(): String = synchronized(childStderrLock) { childStderr.toString().trim() }
+    private fun reportChildStderr() { childStderr?.report() }
 
     /**
-     * Print the reason a child crash occurred, honouring --verbose: the raw
-     * captured stderr (usually a JVM/Truffle trace) only when verbose, otherwise
-     * a one-line pointer. Keeps a hard child crash from ever dumping a trace by
-     * default while still making it one flag away.
+     * The tail of a child's piped stderr, drained on a daemon thread from the
+     * moment the child starts — before there is a session, so a child that dies
+     * before it connects still says why.
      */
-    private fun reportChildStderr() {
-        val captured = childStderrText()
-        if (captured.isEmpty()) return
-        if (com.mezze.language.cli.CliContext.verbose) {
-            System.err.println(captured)
-        } else {
-            System.err.println("    (re-run with --verbose for the underlying error)")
+    internal class StderrTail(errStream: InputStream) {
+        private val text = StringBuilder()
+        private val lock = Any()
+
+        init {
+            thread(isDaemon = true, name = "mez-child-stderr") {
+                try {
+                    errStream.bufferedReader().forEachLine { line ->
+                        synchronized(lock) {
+                            if (text.length < 64 * 1024) text.append(line).append('\n')
+                        }
+                    }
+                } catch (_: Exception) { /* stream closed on child exit — done */ }
+            }
+        }
+
+        /** The captured tail, trimmed; empty if the child said nothing on fd 2. */
+        fun text(): String = synchronized(lock) { text.toString().trim() }
+
+        /**
+         * Print the reason a child crash occurred, honouring --verbose: the raw
+         * captured stderr (usually a JVM/Truffle trace) only when verbose, otherwise
+         * a one-line pointer. Keeps a hard child crash from ever dumping a trace by
+         * default while still making it one flag away.
+         */
+        fun report() {
+            val captured = text()
+            if (captured.isEmpty()) return
+            if (com.mezze.language.cli.CliContext.verbose) {
+                System.err.println(captured)
+            } else {
+                System.err.println("    (re-run with --verbose for the underlying error)")
+            }
         }
     }
 
@@ -1562,6 +1575,13 @@ internal class WireSession private constructor(
 
     companion object {
         /**
+         * How long a spawned runtime may take to dial back. Waiting stops at once
+         * when the child exits; this only bounds a child that hangs before it
+         * connects. A cold JVM on a loaded machine takes seconds, not minutes.
+         */
+        private const val CONNECT_TIMEOUT_MS = 180_000L
+
+        /**
          * The `java … com.mezze.interpreter.standalone.RuntimeServer` command,
          * built exactly as [start] does, with [extraArgs] appended as the
          * RuntimeServer's own args (dev-instrumentation flags, or `--listen=…`
@@ -1574,6 +1594,8 @@ internal class WireSession private constructor(
             extraArgs: List<String> = emptyList(),
             /** The [[app]] being run: its `jvm` and `engine` settings apply. Null → the selected app. */
             appName: String? = null,
+            /** How the runtime reaches its parent (`--connect=<port>`); after [extraArgs], and no tools jars. */
+            transportArgs: List<String> = emptyList(),
         ): List<String>? {
             val resolved = com.mezze.language.cli.GraalvmResolver.resolve()
             com.mezze.language.cli.GraalvmResolver.runFailure(resolved)?.let { failure ->
@@ -1625,6 +1647,7 @@ internal class WireSession private constructor(
             command.add("-cp"); command.add(classpath)
             command.add("com.mezze.interpreter.standalone.RuntimeServer")
             command.addAll(extraArgs)
+            command.addAll(transportArgs)
             return command
         }
 
@@ -1650,9 +1673,16 @@ internal class WireSession private constructor(
         ): WireSession? {
             fun ms() = (System.nanoTime() - t0) / 1_000_000
 
+            // The protocol runs on a loopback socket the child dials back to,
+            // never on its stdout: the JVM prints there on its own
+            // (`-XX:+PrintCommandLineFlags`, `-Xlog`), and those bytes in a frame
+            // stream failed the handshake (PROTO_TOO_LARGE). See WireConnectBack.
+            val acceptor = com.mezze.wire.WireConnectBack.Acceptor.open()
+
             // Build the child command the same way a socket host does, so the
             // one classpath/JDK-resolution path serves both transports.
-            val command = buildRuntimeCommand(currentDir, devFlags, appName) ?: return null
+            val command = buildRuntimeCommand(currentDir, devFlags, appName,
+                transportArgs = listOf(acceptor.childArg())) ?: run { acceptor.close(); return null }
 
             // PIPE (not INHERIT) the child's stderr: the child's normal user
             // output rides the wire as STDERR_DATA frames, so fd 2 only ever
@@ -1660,19 +1690,42 @@ internal class WireSession private constructor(
             // Truffle/libgraal init failure). Capturing it lets us show a graceful
             // message by default and the raw trace only under --verbose, instead
             // of dumping a JVM stack trace straight to the terminal.
+            //
+            // The child's STDOUT is the user's: the program's own output arrives
+            // as STDOUT_DATA frames, so what reaches fd 1 directly is what the JVM
+            // printed (an option the user asked for), passed straight through.
             val process = ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.PIPE)
+                .redirectOutput(ProcessBuilder.Redirect.INHERIT)
                 // A configured project store reaches the runtime (profile output) as MEZZE_STORE_DIR.
                 .apply { environment().putAll(com.mezze.language.cli.config.ActiveConfig.childEnv()) }
+                .apply { environment()[com.mezze.wire.WireConnectBack.TOKEN_ENV] = acceptor.token }
                 .start()
             val hook = Thread { if (process.isAlive) process.destroy() }
             Runtime.getRuntime().addShutdownHook(hook)
+            // Nothing reads the child's stdin; its input arrives as STDIN_DATA frames.
+            try { process.outputStream.close() } catch (_: java.io.IOException) {}
 
-            val toChild = BufferedOutputStream(process.outputStream)
-            val fromChild = BufferedInputStream(process.inputStream)
+            val stderrTail = StderrTail(process.errorStream)
+            val socket = try {
+                acceptor.accept(process::isAlive, CONNECT_TIMEOUT_MS)
+            } finally {
+                acceptor.close()
+            }
+            if (socket == null) {
+                try { process.onExit().get(500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+                if (process.isAlive) process.destroyForcibly()
+                System.err.println("${Glyphs.CROSS} the runtime failed to start")
+                stderrTail.report()
+                try { Runtime.getRuntime().removeShutdownHook(hook) } catch (_: IllegalStateException) {}
+                return null
+            }
+
+            val toChild = BufferedOutputStream(socket.getOutputStream())
+            val fromChild = BufferedInputStream(socket.getInputStream())
 
             val session = WireSession(process, toChild, fromChild, hook, timing)
-            session.captureStderr(process.errorStream)
+            session.captureStderr(stderrTail)
             if (timing) System.err.println("[${ms()}ms] RuntimeServer spawned")
 
             // Perform handshake before returning. A handshake failure is the
