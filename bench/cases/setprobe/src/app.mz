@@ -1,0 +1,192 @@
+## WHAT AN EARLY-EXIT SET OPERATION COSTS, AND THE REAL FOLD NOBODY HAS PRICED.
+##
+## TWO HOLES THIS FILLS.
+##
+## 1. `set::any`, `all`, `none`, `find` and `count` have NO ledger row at all —
+##    and no-coverage is the shape that hid `bytes::to_hex` calling
+##    `String.format` once per byte (56.7x). `SetNatives` walks all five with
+##    `for (Object elem : set)`, and `MezzeSet.iterator()` opens with
+##    `storage.toArray()`: an n-element array, allocated and thrown away, before
+##    the first element is tested. `MezzeSet.forEachUntil` — a storage-level walk
+##    that STOPS — was built and overridden on both tries for exactly these four
+##    operations and none of them calls it.
+##
+##    So `set::any` over a 200 000-element set whose first element matches is
+##    expected to do O(n) work and O(n) allocation for an O(1) answer. That is
+##    asymptotic, not a constant factor, which is why it gets a case rather than
+##    a guess. `sorted_set` is `Object[] elements` walked by index with no copy,
+##    so its rows are the CEILING, in this case, at the same n.
+##
+## 2. NO COLLECTION HAS A REAL FOLD NUMBER. `collfold` spells every fold
+##    `{ acc, x } -> acc + x` with `init = 0`, which `FoldToSumRewriter` rewrites
+##    into the collection's own `sum` — verified with `MEZZE_DUMP_FN`, and five
+##    rows of coverage.tsv were corrected for it. `init = 1` is refused by that
+##    rule, so kernels 7 and 14 below are the first per-element fold costs with
+##    the guest callback actually in them.
+##
+## FUSION PRE-CHECK, DONE BEFORE THE KERNELS WERE WRITTEN. `ChainCanonicalizer`
+## has `HofKind.ANY/ALL/FIND/COUNT/NONE`, so these ops CAN be fused, and a fused
+## chain would measure a different thing — PERF-LOG records `promoteOpaqueSource`
+## once materialising a set into a Seq just to fuse it. Read the pass instead of
+## guessing: `promoteOpaqueSource` has `!hasStages -> null` ("a copy with nothing
+## to fuse is pure loss"), and for a SET the promotion it would otherwise do is
+## `wrapAsSeqSource(expr, set::to_seq)`. So a BARE `set::any { s = s, p = ... }`
+## over a set bound outside the loop has no stages, is refused, and reaches
+## `SetNatives.any`. The `PREDICATE_OPS` table those HofKinds live in is for
+## classifying a stage INSIDE a chain, not for fusing a bare sink.
+##
+## Which is why every kernel here calls ONE operation on a set bound at the top.
+## Put one of these in a chain and the number is about fusion instead.
+##
+## PREDICATES ARE ORDER-INDEPENDENT ON PURPOSE. A set iterates in its trie's
+## order, not insertion order, so "matches the first element" is not something a
+## kernel can arrange. `x >= 0` is true of every element and `x < 0` of none, so
+## "exits immediately" and "scans everything" hold whatever order the walk uses.
+##
+## ps/op, NOT ps/elem. An early-exit `any` does O(1) guest work whatever the set
+## holds, so dividing by the element count would report a number that falls as
+## the set grows while nothing got faster.
+##
+## PER-KERNEL n. argv is <kernel> <ops> <setsize>: `ops` is the timed loop and
+## the set is built ONCE outside it. The early-exit kernels need many ops and the
+## full-scan ones few, which is one N per GROUP and therefore two ab.sh runs —
+## the alternative is a table where half the rows took 0.2s and half took 40s.
+## ONE KERNEL PER PROCESS — see bench/scripts/ab.sh.
+use std::collections::seq
+use std::collections::set
+use std::collections::sorted_set
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, ops, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / ops }) ps/op  sum=$(int::to_str { n = r.result })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let thrice = { f } -> do
+  f {}
+  f {}
+  f {}
+
+## Repeat INSIDE the timed region, as collfold does: a single early-exit `any` is
+## nanoseconds against a warm-up window near a second, and at that ratio the
+## arithmetic control moved 1.7x between two builds of identical source.
+let rep_bool = { f, k, acc } ->
+  if k <= 0 then acc else rep_bool { f = f, k = k - 1, acc = acc + (if f {} then 1 else 0) }
+let rep_int = { f, k, acc } ->
+  if k <= 0 then acc else rep_int { f = f, k = k - 1, acc = acc + f {} }
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let ops = arg_at { args = args, i = 1, def = 1000000 }
+  let sz = arg_at { args = args, i = 2, def = 200000 }
+  let base = seq::range { start = 0, end = sz }
+  let s = set::from_seq { xs = base }
+  let ss = sorted_set::from_seq { xs = base }
+
+  if k == 1 then do
+    ## Control: the repeat harness itself, with no collection touched.
+    let f = {} -> True
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "1  control (no coll) ", ops = ops, r = time_it { f = g } }
+    report { name = "1  control (no coll) ", ops = ops, r = time_it { f = g } }
+    report { name = "1  control (no coll) ", ops = ops, r = time_it { f = g } }
+  else if k == 2 then do
+    let f = {} -> set::any { s = s, p = { val } -> val >= 0 }
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "2  set::any  EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "2  set::any  EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "2  set::any  EXIT    ", ops = ops, r = time_it { f = g } }
+  else if k == 3 then do
+    let f = {} -> set::all { s = s, p = { val } -> val < 0 }
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "3  set::all  EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "3  set::all  EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "3  set::all  EXIT    ", ops = ops, r = time_it { f = g } }
+  else if k == 4 then do
+    let f = {} -> match set::find { s = s, p = { val } -> val >= 0 } is
+      Some { ... } -> True
+      None -> False
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "4  set::find EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "4  set::find EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "4  set::find EXIT    ", ops = ops, r = time_it { f = g } }
+  else if k == 5 then do
+    let f = {} -> sorted_set::any { s = ss, p = { val } -> val >= 0 }
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "5  sset::any EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "5  sset::any EXIT    ", ops = ops, r = time_it { f = g } }
+    report { name = "5  sset::any EXIT    ", ops = ops, r = time_it { f = g } }
+  else if k == 6 then do
+    let f = {} -> match sorted_set::find { s = ss, p = { val } -> val >= 0 } is
+      Some { ... } -> True
+      None -> False
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "6  sset::find EXIT   ", ops = ops, r = time_it { f = g } }
+    report { name = "6  sset::find EXIT   ", ops = ops, r = time_it { f = g } }
+    report { name = "6  sset::find EXIT   ", ops = ops, r = time_it { f = g } }
+  else if k == 7 then do
+    ## FULL SCAN from here down: run these with a much smaller <ops>.
+    let f = {} -> set::any { s = s, p = { val } -> val < 0 }
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "7  set::any  SCAN    ", ops = ops, r = time_it { f = g } }
+    report { name = "7  set::any  SCAN    ", ops = ops, r = time_it { f = g } }
+    report { name = "7  set::any  SCAN    ", ops = ops, r = time_it { f = g } }
+  else if k == 8 then do
+    let f = {} -> set::count { s = s, p = { val } -> val >= 0 }
+    let g = {} -> rep_int { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "8  set::count SCAN   ", ops = ops, r = time_it { f = g } }
+    report { name = "8  set::count SCAN   ", ops = ops, r = time_it { f = g } }
+    report { name = "8  set::count SCAN   ", ops = ops, r = time_it { f = g } }
+  else if k == 9 then do
+    let f = {} -> sorted_set::any { s = ss, p = { val } -> val < 0 }
+    let g = {} -> rep_bool { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "9  sset::any SCAN    ", ops = ops, r = time_it { f = g } }
+    report { name = "9  sset::any SCAN    ", ops = ops, r = time_it { f = g } }
+    report { name = "9  sset::any SCAN    ", ops = ops, r = time_it { f = g } }
+  else if k == 10 then do
+    let f = {} -> sorted_set::count { s = ss, p = { val } -> val >= 0 }
+    let g = {} -> rep_int { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "10 sset::count SCAN  ", ops = ops, r = time_it { f = g } }
+    report { name = "10 sset::count SCAN  ", ops = ops, r = time_it { f = g } }
+    report { name = "10 sset::count SCAN  ", ops = ops, r = time_it { f = g } }
+  else if k == 11 then do
+    ## A REAL FOLD. `init = 1` is refused by FoldToSumRewriter, so the guest
+    ## callback stays in the loop and this is the first number that prices it.
+    let f = {} -> set::fold { s = s, init = 1, f = { acc, x } -> acc + x }
+    let g = {} -> rep_int { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "11 set::fold REAL    ", ops = ops, r = time_it { f = g } }
+    report { name = "11 set::fold REAL    ", ops = ops, r = time_it { f = g } }
+    report { name = "11 set::fold REAL    ", ops = ops, r = time_it { f = g } }
+  else do
+    let f = {} -> sorted_set::fold { s = ss, init = 1, f = { acc, x } -> acc + x }
+    let g = {} -> rep_int { f = f, k = ops, acc = 0 }
+    thrice { f = g }
+    report { name = "12 sset::fold REAL   ", ops = ops, r = time_it { f = g } }
+    report { name = "12 sset::fold REAL   ", ops = ops, r = time_it { f = g } }
+    report { name = "12 sset::fold REAL   ", ops = ops, r = time_it { f = g } }

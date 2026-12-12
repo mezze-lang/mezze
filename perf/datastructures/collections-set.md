@@ -4,25 +4,25 @@
 
 # set
 
-`std::collections::set` · 52 operations · 14 with a bench row · 11 with a number · walk floor `set::sum` = 2 202 ps/elem
+`std::collections::set` · 52 operations · 18 with a bench row · 16 with a number · walk floor `set::sum` = 2 202 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
-| `any` | **UNMEASURED** | | | | |
+| `all` | 31 476 |  |  | — | setprobe:3 |
+| `any` | 1 650 879 726 | 200000 | 8 254 | 3.7x walk | setprobe:7 |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
 | `contains_with_evidence` | **UNMEASURED** | | | | |
-| `count` | **UNMEASURED** | | | | |
+| `count` | 1 790 683 458 | 200000 | 8 953 | 4.1x walk | setprobe:8 |
 | `difference` | 11 694 266 | 1000 | 11 694 | 5.3x walk | mapsurface:30 |
 | `empty` | — | | | | called in mapsurface, no number |
 | `equals` | **UNMEASURED** | | | | |
 | `filter` | 15 915 961 | 1000 | 15 915 | 7.2x walk | mapsurface:26 |
 | `filter_map` | **UNMEASURED** | | | | |
-| `find` | **UNMEASURED** | | | | |
+| `find` | 37 053 |  |  | — | setprobe:4 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
+| `fold` | 2 451 826 000 | 200000 | 12 259 | 5.6x walk | setprobe:11 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
@@ -61,6 +61,6 @@
 | `to_sorted_set` | **UNMEASURED** | | | | |
 | `union` | 8 660 089 | 1000 | 8 660 | 3.9x walk | mapsurface:28 |
 
-## Unmeasured (38 of 52)
+## Unmeasured (34 of 52)
 
-`all`, `any`, `collect_list`, `collect_seq`, `contains_with_evidence`, `count`, `equals`, `filter_map`, `find`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_seq_with_evidence`, `from_sorted_set`, `group_by`, `insert_all`, `insert_with_evidence`, `is_disjoint`, `is_empty`, `is_subset`, `is_superset`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `reduce`, `remove`, `remove_all`, `remove_with_evidence`, `singleton`, `sum_float`, `to_list`, `to_sorted_set`
+`collect_list`, `collect_seq`, `contains_with_evidence`, `equals`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_seq_with_evidence`, `from_sorted_set`, `group_by`, `insert_all`, `insert_with_evidence`, `is_disjoint`, `is_empty`, `is_subset`, `is_superset`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `reduce`, `remove`, `remove_all`, `remove_with_evidence`, `singleton`, `sum_float`, `to_list`, `to_sorted_set`

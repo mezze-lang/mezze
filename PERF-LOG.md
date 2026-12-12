@@ -475,6 +475,66 @@ walk ignore its stop — exactly those two tests failed and the three that shoul
 not care did not. Recorded in the test header, because a future rewrite onto the
 non-stopping walk would not be caught there.
 
+### 5c. The long trie's UNBOXED storage is a liability for every callback op — 2.3x, ~40x the allocation, kind C
+
+OPEN, and deliberately not attempted: the lever is a primitive callback ABI.
+
+`setprobe`, 2026-12-12, set size 200 000, `sorted_set` as the in-case ceiling
+because it is `Object[] elements` walked by index while the set is a trie, and
+both hand elements to the same guest callback through the same `ScalarCall`:
+
+| op | ps/elem | young GC | vs sorted |
+|---|---|---|---|
+| `set::any` full scan | 8 254 | **205** | 2.14x |
+| `sorted_set::any` full scan | 3 858 | **4** | — |
+| `set::count` | 8 953 | **217** | 2.31x |
+| `sorted_set::count` | 3 876 | **5** | — |
+| `set::fold` (real) | 12 259 | 79 | 1.59x |
+| `sorted_set::fold` (real) | 7 728 | 47 | — |
+
+**THE GC COLUMN IS THE FINDING.** 205 collections against 4 over the same 2e8
+element visits is ~40x the allocation per element, and the arithmetic names the
+cause exactly: 2e8 x 24 bytes is 4.8 GB, over 205 collections that is ~23 MB
+each — ONE `java.lang.Long` per element. `LongTrieSetStorage.walkAll` calls
+`Long.valueOf(e)` on every element, because the trie stores `long[]`;
+`MezzeSortedSet` stores `Object[]` and hands the same reference over for free.
+This is rule 5 doing exactly what it is for — the timings are from a box at load
+5 and the GC counts do not care.
+
+**IT IS NOT A DEFECT IN THE WALK.** `ScalarCall.call1` takes an `Object` and has
+no primitive overload, so an element must be boxed to reach guest code at all.
+So the long trie's unboxed storage, which exists to make lookups and `sumLongs`
+fast, is a NET LIABILITY for every operation that calls back into Mezze — which
+is most of the set's surface. The sorted set wins these rows by storing the
+boxes it will have to hand over anyway.
+
+CEILING: the `sorted_set` rows above, in the same case at the same n. LEVER: a
+primitive scalar-ABI path that passes an unboxed `long` to a guest callback —
+see `project_native_hof_scalar_abi_fusion`. That is a different and much larger
+piece of work than anything in item 5b, and nothing here attempts it.
+
+WHAT WAS ALREADY KNOWN AND WHAT IS NEW. The set/deque row below records the same
+mechanism for `set::sum` — "that walk was BOXING ... reading the array directly
+gives 7 447 -> 4 938 (1.5x)" — and the fix there was `sumLongs()`, a primitive
+scan with NO callback. That is available only to operations that do not call
+guest code. What is new is the measurement for the ones that DO, and that the
+cost is ~40x in allocation rather than the 1.5x a callback-free op saw.
+
+AND THE EARLY-EXIT OPS ARE FINE NOW. Net of a 1 109 ps control: `set::any`
+30 515 against `sorted_set`'s 20 859 (1.46x), `set::find` 35 944 against 23 280
+(1.54x). Item 5b's rewrite took those from O(n) work and O(n) allocation for an
+O(1) answer — 2 054 ns and 5.6 MB a call — down to a ~1.5x gap. A scan has no
+early exit to win, which is why the rows above are the ones left.
+
+INSTRUMENT NOTE, worth more than the rows. The arithmetic control CANNOT be
+shared between an early-exit kernel and a full scan: one costs ~32 ns and the
+other ~1.7 ms, so no single ops count gives both a usable window. At 1e3 ops the
+scans were right and the control read 4 493 880 ps/op, 1 300x its own value,
+because a 4.5 ms timed region is mostly warm-up; raising the early-exit group
+from 1e6 to 2e7 ops moved the control from 3 419 to 1 109. **A control is only a
+control at an n that gives IT a real window** — otherwise the tier control is the
+`sorted_set` twin, which is ab.sh rule 6.
+
 ### 6. A loop-carried allocation materialises — 23x, kind C
 
 A record built in a callee and consumed immediately costs 159 ps net

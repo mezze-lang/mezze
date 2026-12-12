@@ -4,29 +4,29 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 7 with a bench row · 3 with a number · walk floor `sorted_set::sum` = 471 ps/elem
+`std::collections::sorted_set` · 46 operations · 10 with a bench row · 7 with a number · walk floor `sorted_set::sum` = 471 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 13 552 |  |  | — | dsmore:6 |
 | `all` | **UNMEASURED** | | | | |
-| `any` | **UNMEASURED** | | | | |
+| `any` | 771 655 254 | 200000 | 3 858 | 8.2x walk | setprobe:9 |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
 | `contains` | 12 334 |  |  | — | dsmore:5 |
-| `count` | **UNMEASURED** | | | | |
+| `count` | 775 177 377 | 200000 | 3 875 | 8.2x walk | setprobe:10 |
 | `difference` | **UNMEASURED** | | | | |
 | `drop` | **UNMEASURED** | | | | |
 | `empty` | — | | | | called in dsmore, no number |
 | `equals` | **UNMEASURED** | | | | |
 | `filter` | **UNMEASURED** | | | | |
 | `filter_map` | **UNMEASURED** | | | | |
-| `find` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, no number |
+| `find` | 24 389 |  |  | — | setprobe:6 |
+| `fold` | 1 545 506 915 | 200000 | 7 727 | 16.4x walk | setprobe:12 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, seq_reconstruct, no number |
+| `from_seq` | — | | | | called in collfold, seq_reconstruct, setprobe, no number |
 | `from_set` | **UNMEASURED** | | | | |
 | `head_set` | **UNMEASURED** | | | | |
 | `intersect` | **UNMEASURED** | | | | |
@@ -55,6 +55,6 @@
 | `to_set` | **UNMEASURED** | | | | |
 | `union` | **UNMEASURED** | | | | |
 
-## Unmeasured (39 of 46)
+## Unmeasured (36 of 46)
 
-`all`, `any`, `collect_list`, `collect_seq`, `count`, `difference`, `drop`, `equals`, `filter`, `filter_map`, `find`, `for_each`, `from_iter`, `from_list`, `from_set`, `head_set`, `intersect`, `is_empty`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `range`, `reduce`, `singleton`, `sum`, `sum_float`, `symmetric_difference`, `tail_set`, `take`, `to_list`, `to_seq`, `to_set`, `union`
+`all`, `collect_list`, `collect_seq`, `difference`, `drop`, `equals`, `filter`, `filter_map`, `for_each`, `from_iter`, `from_list`, `from_set`, `head_set`, `intersect`, `is_empty`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `range`, `reduce`, `singleton`, `sum`, `sum_float`, `symmetric_difference`, `tail_set`, `take`, `to_list`, `to_seq`, `to_set`, `union`

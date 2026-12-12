@@ -908,3 +908,67 @@ nonemptylist	size	11827	2e4	1	nelsort	2026-11-13
 # The 7 547 here and the 11 827 above are not the same measurement: that one was
 # at n=2e4 in a deleted case, this at n=1e8. 7 547 is the honest before.
 nonemptylist	size	669	1e8	1	allocsurface:30	2026-12-11
+# setprobe, 2026-12-12. ELEVEN OPS THAT HAD NO ROW AT ALL — `set::any`, `all`,
+# `find`, `count` and `fold`, against the `sorted_set` twins as the in-case
+# ceiling. Set size 200 000 in every kernel, built OUTSIDE the timed call, one
+# PROCESS per kernel, min of 3, and the operation repeated inside the window.
+#
+# ps/op, NOT ps/elem, and `per` says which. An early-exit `any` does O(1) guest
+# work whatever the set holds, so dividing by the element count would report a
+# number that falls as the set grows while nothing got faster. The SCAN rows
+# visit all 200 000, so those carry per=200000.
+#
+# PER-GROUP n, AND THE ARITHMETIC CONTROL CANNOT BE SHARED. An early-exit op
+# costs ~32 ns and a full scan ~1.7 ms, so no single ops count gives both a
+# usable window: at 1e6 ops the control read 3 419 ps/op and at 1e6 ops the scans
+# took 1.6 s each; at 1e3 ops the scans were right and the CONTROL read
+# 4 493 880 ps/op — 1 300x its own value, because a 4.5 ms timed region is
+# mostly warm-up. Raising the early-exit group to 2e7 ops dropped the control
+# from 3 419 to 1 109 ps/op, which is the same lesson again.
+#
+# SO THE TIER CONTROL FOR A SCAN ROW IS ITS `sorted_set` TWIN, not kernel 1 —
+# ab.sh rule 6 in practice. The sorted set is `Object[] elements` walked by
+# index; the set is a trie. Both hand elements to the same guest callback
+# through the same `ScalarCall`.
+#
+# EARLY EXIT IS NO LONGER ASYMPTOTIC, which is what the walk rewrite bought.
+# `SetNatives` used to reach these through `MezzeSet.iterator()`, whose
+# `storage.toArray()` materialised all 200 000 elements plus a `Long` each
+# before testing one — 2 054 ns and 5.6 MB a call in `SetWalkProbe`. Net of the
+# 1 109 control: set::any 30 515 against sorted_set's 20 859, 1.46x; set::find
+# 35 944 against 23 280, 1.54x. A modest gap, not an order.
+set	any	31624	2e5	1	setprobe:2	2026-12-12
+set	all	31476	2e5	1	setprobe:3	2026-12-12
+set	find	37053	2e5	1	setprobe:4	2026-12-12
+sorted_set	any	21968	2e5	1	setprobe:5	2026-12-12
+sorted_set	find	24389	2e5	1	setprobe:6	2026-12-12
+# THE FULL SCANS, AND A 40x ALLOCATION GAP THE GC COLUMN FOUND. Per element:
+# set::any 8 254 against sorted_set's 3 858 (2.14x), set::count 8 953 against
+# 3 876 (2.31x). Young collections are the part that matters: 205 and 217 for the
+# set against 4 and 5 for the sorted set over the same 2e8 element visits.
+#
+# That is ~40x the allocation per element, and the arithmetic pins the cause
+# exactly: 2e8 elements x 24 bytes is 4.8 GB, which over 205 collections is
+# ~23 MB each — ONE `java.lang.Long` per element. `LongTrieSetStorage.walkAll`
+# calls `Long.valueOf(e)` on every element because the trie stores `long[]`,
+# while `MezzeSortedSet` stores `Object[]` and hands the same reference over for
+# nothing.
+#
+# AND IT IS NOT A DEFECT IN THE WALK — `ScalarCall.call1` takes an `Object` and
+# has no primitive overload, so an element MUST be boxed to reach guest code.
+# The long trie's UNBOXED STORAGE IS A LIABILITY for every operation that calls
+# back into Mezze, and a win only for the few with a primitive fast path
+# (`sumLongs`). The lever is a primitive callback ABI, which is a different and
+# much larger piece of work; NOT attempted. CEILING: the sorted_set rows here.
+set	any	1650879726	2e5	200000	setprobe:7	2026-12-12
+set	count	1790683458	2e5	200000	setprobe:8	2026-12-12
+sorted_set	any	771655254	2e5	200000	setprobe:9	2026-12-12
+sorted_set	count	775177377	2e5	200000	setprobe:10	2026-12-12
+# A REAL FOLD, THE FIRST ONE ANY COLLECTION HAS. `init = 1` is refused by
+# `FoldToSumRewriter`, so the guest callback stays in the loop — every `fold` row
+# elsewhere in this file is a rewritten `sum`. 12 259 ps/elem against the sorted
+# set's 7 728, 1.59x, young GC 79 against 47 over 4e7 element visits. The gap is
+# narrower than the scans' because a fold's own accumulator boxing is paid by
+# both sides.
+set	fold	2451826000	2e5	200000	setprobe:11	2026-12-12
+sorted_set	fold	1545506915	2e5	200000	setprobe:12	2026-12-12
