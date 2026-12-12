@@ -189,7 +189,7 @@ class SampleCommand {
                 val unreached = compiled.sites.filter { it.id !in reached }
                 if (json) println(sampleJson(name, seed, shown, unreached, moduleFile, target.unwrapped.map { it.name }, whyOf))
                 else {
-                    printSample(target, seed, shown, whyOf)
+                    printSample(target, seed, shown, whyOf, asked = count, size = config.size)
                     SampleCoverageReport.lines(name, moduleFile.readLines(), compiled.sites, unreached).forEach { println(it) }
                 }
 
@@ -414,6 +414,18 @@ class SampleCommand {
      */
     internal fun rowSize(row: Int, config: Config): Int = minOf(row, config.size)
 
+    /**
+     * Said when fewer rows come back than were asked for: values at a small size come from a short list, so the
+     * duplicates dropped leave a short table, and a table that is quietly shorter than `--count` reads as "that is all
+     * this function does". Null when nothing is missing, or when branch rows already explain it.
+     */
+    internal fun fewerRowsNote(asked: Int, shown: Int, pinned: Int, size: Int): String? {
+        if (shown >= asked || pinned > shown) return null
+        val head = "  ${Glyphs.WARN} asked for $asked rows, $shown distinct at size $size"
+        return if (size < STRESS_SIZE) "$head — raise --size ($STRESS_SIZE+ adds extremes: quotes, newlines, non-ASCII, markup) for more varied values"
+        else "$head"
+    }
+
     /** How many rows to draw so [count] survive [distinctRows]. */
     internal fun drawnFor(count: Int): Int = minOf(MAX_COUNT, count * 2 + 2).coerceAtLeast(count)
 
@@ -595,7 +607,7 @@ class SampleCommand {
         EXTRA_IMPORTS + target.scripts.mapNotNull { it.importLine } +
             (if (target.scripts.any { sc -> sc.ops.any { it.valued } }) setOf(SampleScripts.IMPORT) else emptySet())
 
-    private fun printSample(target: SampleTarget.Result.Ready, seed: Int, rows: List<RowOutcome>, whyOf: (Int) -> String?) {
+    private fun printSample(target: SampleTarget.Result.Ready, seed: Int, rows: List<RowOutcome>, whyOf: (Int) -> String?, asked: Int, size: Int) {
         // A pinned row says WHICH branch it was built to reach. Without it, a row
         // with `n = 101` reads as a coincidence; with it, as the `then` side of
         // `n > max_value (= 100)`. Shown only when some row is pinned.
@@ -650,6 +662,7 @@ class SampleCommand {
             println("  ${Glyphs.WARN} $pinned branch rows found, ${rows.size} shown$cap — " +
                 "rerun with --count=${minOf(pinned, MAX_COUNT)} to see them")
         }
+        fewerRowsNote(asked = asked, shown = rows.size, pinned = pinned, size = size)?.let { println(it) }
         unwrappedNote(target).forEach { println(it) }
         println("  seed $seed — rerun with: mez sample ${target.name} --seed=$seed")
     }
@@ -852,6 +865,8 @@ class SampleCommand {
         const val DEFAULT_COUNT = 3
         /** `SampleConfig` defaults — the same values as `std::effects::sample::default_config`. */
         const val DEFAULT_SIZE = 5
+        /** The size from which the generators draw extremes: `stress_size` in `std::abilities::arbitrary`. */
+        const val STRESS_SIZE = 50
         const val DEFAULT_ENUMERATE = 12
         val EXTRA_IMPORTS = SampleGen.IMPORTS
     }

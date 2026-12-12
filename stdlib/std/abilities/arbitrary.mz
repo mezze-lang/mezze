@@ -144,14 +144,17 @@ let arbitrary_char_from: { letters: [Char], awkward: [Char], def: Char } -> Char
       }
       else one_of { xs = letters, def = def }
 
-## A string: mostly readable and empty values; ~15% hostile (quote, newline, non-ASCII) at stress.
+## A string: mostly readable and empty values, with a few everyday troublemakers (markup, an ampersand, quotes) so a
+## table of a handful of rows can show a function that mishandles them; ~15% hostile (quote, newline, non-ASCII) at stress.
 let arbitrary_str: {} -> Str <Sample> = {} ->
   if at_stress {} then hostile_str {}
   else frequency {
     choices = [
       { weight = 15, gen = {} -> one_of { xs = ["", "a"], def = "" } },
-      { weight = 85, gen = {} ->
+      { weight = 70, gen = {} ->
         one_of { xs = ["alpha", "beta", "gamma", "mezze", "sample", "hello", "world"], def = "" } },
+      { weight = 15, gen = {} ->
+        one_of { xs = ["a&b", "<b>", "x > y", "say \"hi\"", "it's", "50%"], def = "" } },
     ],
     def = "",
   }
