@@ -46,8 +46,10 @@ function at a time, Helidon warmed on its own thread) is in its history.
 
 ## The heap
 
-A built app sets no heap cap (main's launcher default is a share of the
-machine, `-XX:MaxRAMPercentage=80`). A hello jar starts in a 7 MiB heap; below
+A built app's launcher sets no heap cap or share of its own (no
+`-XX:MaxRAMPercentage`, GC or young-generation tuning); the JVM's default
+applies unless the app's `jvm`, `MEZZE_JAVA_OPTS` or `--jvm-opt` says
+otherwise. A hello jar starts in a 7 MiB heap; below
 that it prints the limit in force and where to raise it (`jvm` in Mezze.toml,
 `MEZZE_JAVA_OPTS`) instead of a stack trace. Under ~4 MiB the JVM's own
 launcher cannot open the jar, before any Mezze code runs.

@@ -78,7 +78,7 @@ class BuildLauncherTest {
     @Test fun `unix launcher passes required, toml, env, flag options in that order, then the jar`(@TempDir dir: File) {
         val argv = launch(dir, BuildCommand.unixLauncherScript("app.jar", emptyList(), opts),
             mapOf("MEZZE_JAVA_OPTS" to "-Xmx2g -Denv=1"))
-        val required = BuildCommand.LAUNCHER_REQUIRED_OPTS + BuildCommand.HEAP_OPT
+        val required = BuildCommand.LAUNCHER_REQUIRED_OPTS
         assertEquals(
             required + listOf("-XX:+UseZGC", "-Xmx1g", "-Dq='quoted'", "-Xmx2g", "-Denv=1", "-Xmx3g", "-jar", File(dir, "app.jar").absolutePath, "user-arg"),
             argv.map { it.replace(dir.canonicalPath, dir.absolutePath) },
@@ -92,14 +92,14 @@ class BuildLauncherTest {
 
     @Test fun `unix launcher without MEZZE_JAVA_OPTS`(@TempDir dir: File) {
         val argv = launch(dir, BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())), emptyMap())
-        val defaults = BuildCommand.LAUNCHER_REQUIRED_OPTS + BuildCommand.HEAP_OPT
+        val defaults = BuildCommand.LAUNCHER_REQUIRED_OPTS
         assertEquals(defaults + listOf("-jar"), argv.take(defaults.size + 1))
     }
 
-    @Test fun `the launcher adds no tuning - no CDS, no heap cap, no GC choice - only the heap's share`() {
+    @Test fun `the launcher adds no tuning - no CDS, no heap size or share, no GC choice`() {
         val script = BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())) +
             BuildCommand.windowsLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList()))
-        for (banned in listOf("-Xmx", "UseSerialGC", "NewRatio", "SharedArchiveFile", "Xlog:cds", "UseZGC")) {
+        for (banned in listOf("-Xmx", "-Xms", "MaxRAMPercentage", "RAMPercentage", "UseSerialGC", "NewRatio", "SharedArchiveFile", "Xlog:cds", "UseZGC")) {
             assertFalse(script.contains(banned), "launcher must not add $banned:\n$script")
         }
     }
@@ -115,8 +115,8 @@ class BuildLauncherTest {
 
 /**
  * No launcher writes a fixed heap size. A built app's default was `-Xmx4g`: a program whose data is larger than that
- * died of memory on a machine with plenty. The heap may grow to a share of the machine's memory; an `-Xmx` the
- * app sets (Mezze.toml `jvm`, `MEZZE_JAVA_OPTS`, `--jvm-opt`) comes later and wins.
+ * died of memory on a machine with plenty. A built app's launcher now sets no heap at all (the app's `jvm` may), and
+ * the `mez dev` runtime lets the heap grow to a share of the machine's memory; `MEZZE_JAVA_OPTS` has the last word.
  */
 class LauncherHeapTest {
     private val fixedHeap = Regex("-Xmx|-Xms|MaxHeapSize")
@@ -129,10 +129,12 @@ class LauncherHeapTest {
         setExecutable(true)
     }
 
+    private val none = BuildCommand.LauncherOpts(emptyList(), emptyList())
+
     private fun launch(env: Map<String, String>): String {
         val launcher = java.io.File(dir, "app")
         java.io.File(dir, "app.jar").writeText("")
-        launcher.writeText(BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList()))); launcher.setExecutable(true)
+        launcher.writeText(BuildCommand.unixLauncherScript("app.jar", emptyList(), none)); launcher.setExecutable(true)
         val pb = ProcessBuilder(launcher.absolutePath, "arg").redirectErrorStream(true)
         pb.environment()["MEZZE_JAVA"] = echoJava().absolutePath
         pb.environment().remove("MEZZE_JAVA_OPTS")
@@ -141,23 +143,23 @@ class LauncherHeapTest {
         return p.inputStream.bufferedReader().readText().also { p.waitFor() }
     }
 
-    @Test fun `a built app's heap is a share of the machine's memory, not a fixed size`() {
+    @Test fun `a built app's launcher writes no fixed heap size`() {
         val opts = launch(emptyMap())
         assertFalse(fixedHeap.containsMatchIn(opts), "no fixed heap size: $opts")
-        assertTrue("-XX:MaxRAMPercentage=80" in opts, opts)
+        assertFalse("MaxRAMPercentage" in opts, "no heap share of its own either: $opts")
     }
 
-    @Test fun `MEZZE_JAVA_OPTS comes after the heap default, so a -Xmx there wins`() {
+    @Test fun `MEZZE_JAVA_OPTS reaches a built app, after the launcher's own options`() {
         val opts = launch(mapOf("MEZZE_JAVA_OPTS" to "-Xmx123m"))
-        assertTrue(opts.indexOf("-Xmx123m") > opts.indexOf("-XX:MaxRAMPercentage=80"), opts)
+        assertTrue("-Xmx123m" in opts, opts)
+        assertTrue(opts.indexOf("-Xmx123m") > opts.indexOf(BuildCommand.LAUNCHER_REQUIRED_OPTS.last()), opts)
     }
 
     @Test fun `the windows launcher writes no fixed heap size either`() {
-        val launcher = java.io.File(dir, "app.bat")
-        launcher.writeText(BuildCommand.windowsLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())))
-        val opts = launcher.readLines().single { it.trimStart().startsWith("set \"OPTS=") }
+        val bat = BuildCommand.windowsLauncherScript("app.jar", emptyList(), none)
+        val opts = bat.lines().single { "set \"OPTS=" in it }
         assertFalse(fixedHeap.containsMatchIn(opts), opts)
-        assertTrue(opts.indexOf("%MEZZE_JAVA_OPTS%") > opts.indexOf("-XX:MaxRAMPercentage=80"), opts)
+        assertTrue("%MEZZE_JAVA_OPTS%" in opts, opts)
     }
 
     @Test fun `the runtime a program is run in has no fixed heap size`() {
@@ -189,7 +191,8 @@ class LauncherIncubatorNoticeTest {
     private fun launch(env: Map<String, String> = emptyMap()): Ran {
         val launcher = java.io.File(dir, "app")
         java.io.File(dir, "app.jar").writeText("")
-        launcher.writeText(BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList()))); launcher.setExecutable(true)
+        launcher.writeText(BuildCommand.unixLauncherScript("app.jar", emptyList(), BuildCommand.LauncherOpts(emptyList(), emptyList())))
+        launcher.setExecutable(true)
         val err = java.io.File(dir, "stderr.txt")
         val tmp = java.io.File(dir, "tmp").apply { mkdirs() }
         val pb = ProcessBuilder(launcher.absolutePath).redirectError(err)

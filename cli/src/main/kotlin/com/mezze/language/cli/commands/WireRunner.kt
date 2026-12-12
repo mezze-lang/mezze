@@ -1661,6 +1661,7 @@ internal class WireSession private constructor(
             val config = com.mezze.language.cli.config.ActiveConfig.current
                 ?: return jvmArgs() + System.getenv("MEZZE_JAVA_OPTS").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }
             val (userJvm, engine) = config.runtimeFor(appName ?: config.selectedApp?.name?.value)
+            // userJvm already holds MEZZE_JAVA_OPTS in its place (between Mezze.toml and the flags).
             return jvmArgs() + userJvm + engine.map { (k, v) -> "-Dpolyglot.$k=$v" }
         }
 
