@@ -866,15 +866,13 @@ plugin and what to do about it — its natives are missing, so the program is
 about to fail somewhere far from the cause. A fresh `mez dev --no-watch` is
 clean.
 
-*The incubator notice is NOT ours and was deliberately left alone.* `WARNING:
+*The incubator notice is hidden by a built app's launcher (2026-12).* `WARNING:
 Using incubator modules: jdk.incubator.vector` is written to stderr by
-ModuleBootstrap before any Mezze code runs. Measured against `-Xlog:disable`,
-`-Xlog:all=off`, `-XX:-PrintWarnings` and `--enable-preview`: none suppress it.
-Both workarounds cost more than the line is worth — piping the launcher's stderr
-through a filter gives up the `exec`, so signals reach the wrapping shell rather
-than the JVM (Ctrl-C breaks) and every launch grows a process; dropping
-`--add-modules` silently disables the SIMD path. The reasoning is recorded in the
-generated launcher's own comments so it is not re-litigated.
+ModuleBootstrap before any Mezze code runs, and no flag turns it off (`-Xlog:disable`,
+`-Xlog:all=off`, `-XX:-PrintWarnings`, `--enable-preview` were all measured). Dropping
+`--add-modules` would silently disable the SIMD path. The launcher reads stderr through a
+named pipe, drops that one line, and still `exec`s java, so signals reach the JVM.
+`MEZZE_SHOW_JVM_WARNINGS=1` keeps it. A pipe, not a shell pipeline, is what keeps the `exec`.
 
 ### Original report
 
