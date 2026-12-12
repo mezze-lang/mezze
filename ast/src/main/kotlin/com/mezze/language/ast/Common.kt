@@ -373,9 +373,15 @@ data class RowVar(val name: String) {
         fun fresh(): RowVar = RowVar("row${counter.getAndIncrement()}")
 
         fun userOpen(): RowVar = RowVar("userOpen_row${counter.getAndIncrement()}")
+
+        /** A row the program wrote with a name, `...'person`: open as [userOpen], and printed under that name. */
+        fun userNamed(written: String): RowVar = RowVar("userOpen_row${counter.getAndIncrement()}~${written.removePrefix("'")}")
     }
 
     fun isUserSpecified(): Boolean = name.startsWith("userOpen_")
+
+    /** The name the program wrote this row with (`person` for `...'person`), if it wrote one. */
+    val writtenName: String? get() = name.substringAfter('~', "").ifEmpty { null }
 }
 
 

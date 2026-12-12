@@ -39,7 +39,8 @@ internal object RowNames {
 /** The name each record row written out more than once in [roots] prints as. */
 internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map<RowVar, String> {
     val shared = sharedRows(roots)
-    if (shared.isEmpty()) return emptyMap()
+    val written = writtenRows(roots)
+    if (shared.isEmpty() && written.isEmpty()) return emptyMap()
     val used = HashSet<String>(taken)
     val names = LinkedHashMap<RowVar, String>()
     fun claim(row: RowVar, base: String) {
@@ -50,6 +51,8 @@ internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map
         used += n
         names[row] = n
     }
+    // A row the program wrote a name for keeps it (`...'person`), written once or more.
+    for (row in written) claim(row, row.writtenName!!)
     // Shared rows under a parameter, in reading order, take that parameter's (or the holding field's) name.
     val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
     fun walk(t: MezzeType, field: String?) {
@@ -97,6 +100,22 @@ internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map
         }
     }
     return names
+}
+
+/** The record rows in [roots] the program wrote a name for, in reading order. */
+private fun writtenRows(roots: List<MezzeType>): Set<RowVar> {
+    val out = LinkedHashSet<RowVar>()
+    val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+    fun walk(t: MezzeType) {
+        if (!visited.add(t)) return
+        if (t is MezzeType.RecordType) {
+            if (t.identity.displayNameOrNull() != null) { t.typeArgs.forEach(::walk); return }
+            t.fields.values.forEach(::walk)
+            t.rowVar?.let { if (it.writtenName != null) out += it }
+        } else printedChildren(t, ::walk)
+    }
+    roots.forEach(::walk)
+    return out
 }
 
 /** 'r, 's, … 'z, then 'r1, 's1, … */

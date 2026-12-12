@@ -118,6 +118,29 @@ class RecordRowPrintingTest {
         assertTrue("{ r: { name: 'a, ... } } -> 'a" in message, message)
     }
 
+    @Test fun `a row the program names keeps its name, written once or twice`() {
+        assertEquals(
+            "{ r: { name: Str, ...'person } } -> { name: Str, ...'person }",
+            typeOf("let f: { r: { name: Str, ...'person } } -> { name: Str, ...'person } = { r } -> { ...r, name = \"x\" }", "f"),
+        )
+        assertEquals("{ r: { name: Str, ...'only } } -> Str", typeOf("let g: { r: { name: Str, ...'only } } -> Str = { r } -> r.name", "g"))
+    }
+
+    @Test fun `two bare rows a signature writes are two rows, and the message says to name one`() {
+        val src = "let two: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }"
+        val r = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(src, "t.mz"), Paths.get("."), null, true)
+        val e = (r as TypeChecker.TypeCheckResult.Failure).errors.single()
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals(
+            "This spread returns the other fields of `r`, but the type it is returned as writes a different `...`: " +
+                "two `...` in one signature are two rows, each standing for any fields at all.",
+            e.message,
+        )
+        assertEquals(listOf("name the row, and write that name in both places: `...'r` in the parameter's type and in the result's"), e.hints)
+        val col = src.indexOf("...r,") + 4
+        assertEquals(listOf(1, col, 1, col), listOf(e.loc!!.startLine, e.loc!!.startCol, e.loc!!.endLine, e.loc!!.endCol))
+    }
+
     @Test fun `a printed row name reaches no stored type and no hash`() {
         val src = "let update_name = { person, new_name } -> { ...person, name = new_name }"
         val one = decl(checked(src, "one.mz"), "update_name")

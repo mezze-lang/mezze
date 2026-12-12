@@ -8,13 +8,11 @@ import kotlin.test.assertTrue
  * Record specification, §11.8–11.9: what a spread produces, and when it is not
  * allowed at all.
  *
- * The sharpest rule in the section: **you may READ an unknown record, but you
- * may not REBUILD one.** A record literal always produces a closed record, and
- * you cannot close over fields you cannot name — so spreading a source whose
- * field set is open has no legitimate result type (V0714), and that is an error
- * at the spread rather than at some later use. "Open" here means DECLARED open:
- * a source whose fields inference learns from use spreads to that source's own
- * type, one row on both sides, which each caller's record binds.
+ * The rule (USER, 2026-12-12): a spread's result is its SOURCE'S OWN TYPE. It
+ * never adds a field (T0203) and never changes one's type (T0201); the fields it
+ * does not name are the source's row, carried — learned from use or written
+ * (`...`, `...'r`) — so a caller's record comes back whole. Two rows a signature
+ * writes are two rows: a spread of one is not the other.
  *
  * And a spread of a NAMED record keeps the name, because the spread names its
  * source and the identity is right there. Without that, named records would be
@@ -79,30 +77,18 @@ class RecordSpecUpdateTest : VariantSpecBase() {
         )
     }
 
-    // ========================================== 11.9 an open row is not carried
+    // ============================================== 11.9 an open row is carried
 
     /**
-     * 11.9 — A ROW IS NOT CARRIED FORWARD (V0714).
+     * 11.9 — A ROW IS CARRIED (USER, 2026-12-12; this section said "not carried",
+     * V0714, until then).
      *
-     * This section has now said three different things, so it is worth being
-     * exact about which one is the rule and why the other two were wrong.
-     *
-     *  1. "an open record is not spreadable" — the heading, and too strong: it
-     *     refuses a spread whose source a caller DOES pin.
-     *  2. "openness is CARRIED, not closed over" — the body below this comment
-     *     used to say that, and it is the feature the author has ruled out. The
-     *     result wore the source's row, and a row on a RESULT is a type that
-     *     answers for fields nobody wrote: measured, `(bump { r = { x = 1, y = 2
-     *     } }).zzz` type-checked and read `'a`.
-     *  3. The rule: a spread's result is the fields it can NAME, and the row
-     *     does not travel. What decides legality is whether the source's fields
-     *     are knowable at all.
-     *
-     * A DECLARED-open source (`type Loose = { x: Int, ... }`) is refused: its
-     * extra fields have no names anywhere, so no honest result type exists.
-     * A source that is merely unresolved WHERE THE SPREAD IS WRITTEN is fine --
-     * the call site pins it, which is ordinary bidirectional inference and not
-     * openness at all.
+     * The hazard the old rule answered was real: a row on a RESULT that answers
+     * for fields nobody wrote — `(bump { r = { x = 1, y = 2 } }).zzz` read `'a`.
+     * That came from a row pinned open and then left unbound. Carried, the result's
+     * row IS the parameter's, so a caller's closed literal binds it and the result
+     * is exactly that literal's type: `zzz` is refused, `y` comes back (the test
+     * after the next).
      */
     @Test fun `a spread of an inferred source is the source's own type`() {
         val t = printedType(
@@ -163,21 +149,35 @@ class RecordSpecUpdateTest : VariantSpecBase() {
     }
 
     /** 11.9 — a DECLARED-open source is the shape with no honest answer. */
-    @Test fun `spreading a declared-open record is refused`() {
-        rejects(
+    @Test fun `spreading a declared-open record is its own type`() {
+        // USER 2026-12-12: a row written open is carried by a spread — the result is the source's type, here the
+        // declared `Loose` it was given as (11.8 keeps the name). Closing it would drop fields the value still has.
+        val t = printedType(
             """
             use std::int
             type Loose = { x: Int, ... }
             pub let bump2 = { r: Loose } -> { ...r, x = r.x + 1 }
             $MAIN
             """,
-            "V0714",
-            "`Loose`'s other fields are named NOWHERE, so neither answer is honest: " +
-                "carrying the row puts a row on a result (case 2 above), and closing it " +
-                "drops fields the value still has -- which is what this DID, inferring " +
-                "`{ x: Int }` and silently discarding the rest. This case asserted " +
-                "acceptance, on the reasoning that `Loose` \"names the row, so 11.8 " +
-                "carries it\" -- the name is not the problem, the carrying is.",
+            "bump2",
+        )
+        assertEquals("{ r: Loose } -> Loose", t)
+    }
+
+    /** 11.9 — a written row is carried, named or bare; into another written row it is not. */
+    @Test fun `a written row is carried by a spread, and two written rows are two rows`() {
+        assertEquals(
+            "{ r: { name: Str, ...'r } } -> { name: Str, ...'r }",
+            printedType("pub let f = { r: { name: Str, ... } } -> { ...r, name = \"x\" }\n$MAIN", "f"),
+        )
+        assertEquals(
+            "{ r: { name: Str, ...'p } } -> { name: Str, ...'p }",
+            printedType("pub let f: { r: { name: Str, ...'p } } -> { name: Str, ...'p } = { r } -> { ...r, name = \"x\" }\n$MAIN", "f"),
+        )
+        rejects(
+            "pub let f: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }\n$MAIN",
+            "T0201",
+            "the parameter's `...` and the result's are two rows: the result of the spread has the parameter's",
         )
     }
 

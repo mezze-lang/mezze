@@ -28,6 +28,10 @@ class SpreadUpdateAcrossModulesTest {
         pub let update_name = { r, new_name } -> { ...r, name = new_name }
         pub let update_age = { r, new_age } -> { ...r, age = new_age }
         pub let get_name = { r } -> r.name
+        pub let named: { r: { name: Str, ...'p } } -> { name: Str, ...'p } = { r } -> { ...r, name = "x" }
+        pub let bare = { r: { name: Str, ... } } -> { ...r, name = "y" }
+        pub let wrapped = { r } -> { inner = { ...r, name = "w" } }
+        pub let rename_owner = { r, n } -> { ...r, owner = update_name { r = r.owner, new_name = n } }
     """
 
     private fun write(module: String, body: String) {
@@ -65,6 +69,26 @@ class SpreadUpdateAcrossModulesTest {
             use people::{ update_name }
             let p = update_name { r = { name = "Al", age = 3, city = "Oslo" }, new_name = "Bo" }
             "${'$'}(p.name) ${'$'}(p.age.to_str {}) ${'$'}(p.city)"
+        """))
+    }
+
+    @Test
+    fun `a written row, named or bare, carries the caller's fields through an import`() {
+        assertEquals("x 1 y 2", run("""
+            use people::{ named, bare }
+            let a = named { r = { name = "a", n = 1 } }
+            let b = bare { r = { name = "b", n = 2 } }
+            "${'$'}(a.name) ${'$'}(a.n.to_str {}) ${'$'}(b.name) ${'$'}(b.n.to_str {})"
+        """))
+    }
+
+    @Test
+    fun `a record returned inside another, and a nested update, keep the caller's fields`() {
+        assertEquals("w 3 B e", run("""
+            use people::{ wrapped, rename_owner }
+            let w = wrapped { r = { name = "a", age = 3 } }
+            let o = rename_owner { r = { id = 1, owner = { name = "A", email = "e" } }, n = "B" }
+            "${'$'}(w.inner.name) ${'$'}(w.inner.age.to_str {}) ${'$'}(o.owner.name) ${'$'}(o.owner.email)"
         """))
     }
 

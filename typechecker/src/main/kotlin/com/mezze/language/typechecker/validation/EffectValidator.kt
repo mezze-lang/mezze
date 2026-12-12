@@ -173,7 +173,8 @@ class EffectValidator(
                     )
                 },
                 isOpen = annotation.isOpen,
-                loc = annotation.loc
+                loc = annotation.loc,
+                rowName = annotation.rowName,
             )
             is ParsedTypeApp -> ParsedTypeApp(
                 constructor = annotation.constructor,

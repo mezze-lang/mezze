@@ -586,9 +586,13 @@ class InferenceTest {
                 """,
             ),
         )
-        // A row the program wrote open is not carried forward: refused,.
+        // A row the program wrote open is carried: the result is the source's own type (USER, 2026-12-12).
         assertNull(internalFailure("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
-        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }")?.code)
+        assertNull(refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
+        // …but not into another row the signature writes: two `...` are two rows.
+        val twoRows = "let f: { r: { x: Int, ... } } -> { x: Int, ... } = { r } -> { ...r, x = 1 }"
+        assertNull(internalFailure(twoRows))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(twoRows)?.code)
         assertTrue(
             outcomes("""
                 let bump = { r } -> { ...r, v = r.v + 1 }
@@ -2091,7 +2095,7 @@ class InferenceTest {
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(asked)?.code)
     }
 
-    /** A field its annotation does not list is not one an open-written record has; nor may such a record be spread. */
+    /** A field its annotation does not list is not one an open-written record has; such a record spreads to its own type. */
     @Test
     fun `an open-written record has the fields it lists`() {
         val read = "type OpenPoint = {x: Int, y: Int, ...}\nlet p: OpenPoint = {x = 10, y = 20}\nlet result = p.z\n"
@@ -2099,7 +2103,7 @@ class InferenceTest {
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING, refusal(read)?.code)
         val spread = "type Loose = { x: Int, ... }\npub let bump2 = { r: Loose } -> { ...r, x = r.x + 1 }\n"
         assertNull(internalFailure(spread))
-        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0714_OPEN_ROW_NOT_CARRIED, refusal(spread)?.code)
+        assertNull(refusal(spread))
     }
 
     /** A scope hook's written result is held to its shape; `@` outside a pipe, an unknown ability in a `with`, and a decode nothing says the target of are refused. */

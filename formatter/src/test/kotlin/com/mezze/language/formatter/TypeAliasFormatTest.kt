@@ -16,6 +16,11 @@ class TypeAliasFormatTest {
         assertEquals(input, formatter.format(input))
     }
 
+    @Test fun `a named record row roundtrips`() {
+        val input = "let f: { r: { name: Str, ...'r } } -> { name: Str, ...'r } = { r } -> { ...r, name = \"x\" }\n"
+        assertEquals(input, formatter.format(input))
+    }
+
     @Test fun `type X = Seq Int generic alias roundtrips`() {
         val input = "type Ids = Seq Int\n"
         assertEquals(input, formatter.format(input))

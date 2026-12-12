@@ -53,6 +53,15 @@ class ParseTypeAnnotationTest {
     }
 
     @Test
+    fun `parses an open record whose row has a name`() {
+        val named = parse("{ x: Int, ...'r }") as ParsedRecordType
+        assertTrue(named.isOpen)
+        assertEquals("'r", named.rowName)
+        assertEquals(null, (parse("{ x: Int, ... }") as ParsedRecordType).rowName, "a bare `...` names no row")
+        assertEquals("'rest", (parse("{ ...'rest }") as ParsedRecordType).rowName)
+    }
+
+    @Test
     fun `parses a sequence`() {
         assertTrue(parse("[Int]") is ParsedSeqType)
     }

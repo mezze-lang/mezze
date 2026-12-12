@@ -3229,13 +3229,21 @@ class Checker(internal val input: CoreInput) {
                 val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record").worded {
                     Faults.spreadOfNonRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(base))
                 }
-                // A row is not carried forward: the other fields of a record whose type is written open are named nowhere.
-                if (r.rowVar != null) throw TypeError("spread", "a spread of a record whose type is written open").worded {
-                    Faults.spreadOfOpenRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(en.expr.ty))
-                }
                 for ((k, v) in explicit) s.into(r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
                     Faults.fieldAddedBySpread(e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }, r.fields.keys.toList())
                 }, v)
+                val row = r.rowVar
+                if (row != null) {
+                    // A record whose type is written open: its other fields are the row it was written with, and the result
+                    // carries that row — the source's own type. A different row the program wrote where the result goes is
+                    // another record's other fields, which this one's are not.
+                    val asked = (expected?.let { s.prune(it) } as? RecordType)?.let { s.record(it) }?.rowVar
+                    if (asked != null && asked != row && !s.isMeta(asked) && !s.isMeta(row)) throw TypeError("spread", "a spread into a record of another written row").worded {
+                        Faults.spreadIntoAnotherRow(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), row)
+                    }
+                    s.drain()
+                    return DRecord(entries, e.loc, RecordType(r.fields, row, r.identity, r.typeArgs)).also { it.open = true }
+                }
                 fields.putAll(r.fields)
             }
             is DFieldEntry -> Unit

@@ -303,7 +303,9 @@ object TypeAnnotationConverter {
             is ParsedRecordType -> {
                 MezzeType.RecordType(
                     fields = annotation.entries.associate { e -> e.name to recurse(e.type) },
-                    rowVar = if (config.honorOpenRowVars && annotation.isOpen) RowVar.userOpen() else null
+                    // `...'r` is one row wherever the signature writes it; each bare `...` a row of its own.
+                    rowVar = if (!config.honorOpenRowVars || !annotation.isOpen) null
+                        else annotation.rowName?.let(sharedRowVar::named) ?: RowVar.userOpen()
                 )
             }
 
@@ -495,7 +497,12 @@ object TypeAnnotationConverter {
         // so callers of an annotated binding see the polymorphic
         // signature. Use userOpen() rather than fresh().
         fun getOrCreate(): RowVar = rowVar ?: RowVar.userOpen().also { rowVar = it }
-        fun reset() { rowVar = null }
+        fun reset() { rowVar = null; rows.clear() }
+
+        private val rows = HashMap<String, RowVar>()
+
+        /** The record row the signature writes `...'[name]` for: one row however many places write it. */
+        fun named(name: String): RowVar = rows.getOrPut(name) { RowVar.userNamed(name) }
     }
 
     fun validateUnknownEffects(

@@ -333,16 +333,23 @@ internal object Faults {
         ),
     )
 
-    /** A spread of a record whose [type] is written open: its other fields are named nowhere, so no result type could carry them. */
-    fun spreadOfOpenRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(
-        message = "Cannot spread `${prettyPrintType(type)}`: its row is " +
-            "open, so this spread would carry fields no type can name. " +
-            "A row is not carried forward — spread a source whose " +
-            "fields are known.",
-        loc = entry.expr.loc,
-        errorType = ErrorType.TYPE_MISMATCH,
-        code = ErrorCode.V0714_OPEN_ROW_NOT_CARRIED,
-    )
+    /**
+     * A spread of a record whose row was written open (`{ r: { name: Str, ... } }`), into a place whose type writes
+     * another open row (`-> { name: Str, ... }`): two `...` in one signature are two rows, and the spread's result has
+     * the source's, not that one.
+     */
+    fun spreadIntoAnotherRow(entry: ParsedRecordEntry.Spread, source: com.mezze.language.ast.RowVar): TypeCheckError {
+        val of = (entry.expr as? ParsedIdentifier)?.localName
+        val name = source.writtenName ?: of ?: "r"
+        return TypeCheckError(
+            message = "This spread returns the other fields of ${of?.let { "`$it`" } ?: "its source"}, but the type it is returned as " +
+                "writes a different `...`: two `...` in one signature are two rows, each standing for any fields at all.",
+            loc = entry.expr.loc,
+            errorType = ErrorType.TYPE_MISMATCH,
+            code = ErrorCode.T0201_TYPE_MISMATCH,
+            hints = listOf("name the row, and write that name in both places: `...'$name` in the parameter's type and in the result's"),
+        )
+    }
 
     fun spreadOfNonRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(
         message = "Cannot spread non-record value of type ${prettyPrintType(type)}",

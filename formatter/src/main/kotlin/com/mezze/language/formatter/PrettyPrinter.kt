@@ -1182,6 +1182,7 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
         if (type.isOpen) {
             if (type.entries.isNotEmpty()) append(", ")
             append("...")
+            type.rowName?.let { append(it) }
         }
         append(" }")
     }

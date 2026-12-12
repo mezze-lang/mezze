@@ -660,13 +660,14 @@ fun ErrorCode.explain(): String = when (this) {
 
 
     ErrorCode.V0714_OPEN_ROW_NOT_CARRIED ->
-        "An open row is not carried forward. `{ age: Int, ... }` as a PARAMETER means " +
-        "\"at least these fields\" — a lower bound on what a caller may pass — and that is " +
-        "all it means. Nothing names the extra fields, so a RESULT cannot promise them and " +
-        "a spread of an open-row value cannot be given a type: its result would be the " +
-        "source's fields with some replaced, which only a carried row variable could " +
-        "express. Spread a record whose fields are all known instead, or build the result " +
-        "explicitly — `{ p } -> { age = p.age + 1 }` names what it returns."
+        "An open effect row is not carried where it would have to be. A `<...>` written in a " +
+        "signature stands for whatever its CALLER chooses, so a function that performs what " +
+        "two different such rows stand for has no one row to carry both, and a scheduler " +
+        "hook that calls a function whose row is left open runs outside the code that " +
+        "installed its handlers, where nothing handles what that row may hold. Leave the " +
+        "inner function unannotated so its row is inferred, pass the outer callback to it " +
+        "as an argument, or give the function a closed row. (A record's open row is " +
+        "carried: a spread of `{ name: Str, ...'r }` is `{ name: Str, ...'r }`.)"
     ErrorCode.V0712_NOT_A_TYPE_NAME ->
 
         "An ability or an effect was written where a type belongs. Types, " +

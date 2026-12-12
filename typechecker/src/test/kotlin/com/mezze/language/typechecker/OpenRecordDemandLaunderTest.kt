@@ -67,13 +67,21 @@ class OpenRecordDemandLaunderTest {
 
     @Test
     fun `a nested open argument missing an inner field is rejected`() {
+        // `gives_other` passes `r` where `inner.y` is demanded and reads `inner.x` itself: it takes any `r` whose `inner`
+        // has BOTH (USER 2026-12-12: an open parameter, written or inferred, is any record with at least those fields).
+        // The launder would be a caller whose `inner` lacks `y` getting through: that is what must be refused.
         assertRejected(
             "nested call argument", """
             let needs_inner = { r: { inner: { y: Int, ... }, ... } } -> r.inner.y
             let gives_other = { r } -> needs_inner { r = r } + r.inner.x
-            let main = {} -> gives_other { r = { inner = { x = 1, y = 2 } } }
+            let main = {} -> gives_other { r = { inner = { x = 1 } } }
         """
         )
+        assertTrue(check("""
+            let needs_inner = { r: { inner: { y: Int, ... }, ... } } -> r.inner.y
+            let gives_other = { r } -> needs_inner { r = r } + r.inner.x
+            let main = {} -> gives_other { r = { inner = { x = 1, y = 2 } } }
+        """) == null, "a caller whose `inner` has both fields is accepted")
     }
 
     // ---- paths with no caller/callee direction ----

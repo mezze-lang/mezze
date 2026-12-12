@@ -79,12 +79,15 @@ data class ParsedTypeApp(
  * Examples:
  * - `{ x: Int, y: Str }` → entries=[x:Int, y:Str], isOpen=false
  * - `{ x: Int, ... }` → entries=[x:Int], isOpen=true
+ * - `{ x: Int, ...'r }` → entries=[x:Int], isOpen=true, rowName="'r": the other fields are a row named
+ *   `'r`, the same row wherever the signature writes `...'r`
  */
 @Serializable
 data class ParsedRecordType(
     val entries: List<ParsedRecordTypeEntry>,
     val isOpen: Boolean = false,
-    override val loc: Loc
+    override val loc: Loc,
+    val rowName: String? = null,
 ) : ParsedTypeAnnotation
 
 @Serializable

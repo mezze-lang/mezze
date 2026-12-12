@@ -530,10 +530,13 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
 
                             val isOpen = afterComma.current()?.type == TokenType.ELLIPSIS
 
-                            val stream3 = if (isOpen) {
-                                skipNewlines(afterComma.advance())
-                            } else {
-                                afterComma
+                            val afterEllipsis = if (isOpen) afterComma.advance() else afterComma
+                            // `...'r`: the other fields are a row with a name, the same row wherever the signature writes it.
+                            val named = afterEllipsis.current()?.takeIf { isOpen && it.type == TokenType.IDENTIFIER && it.text.startsWith("'") }?.text
+                            val stream3 = when {
+                                named != null -> skipNewlines(afterEllipsis.advance())
+                                isOpen -> skipNewlines(afterEllipsis)
+                                else -> afterComma
                             }
 
                             val rbrace = tok(TokenType.RBRACE)(stream3)
@@ -541,7 +544,7 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
                             when (rbrace) {
                                 is ParseResult.Success -> {
                                     val loc = spanLoc(lbrace.value, rbrace.value, file)
-                                    ParseResult.Success(ParsedRecordType(entries.value, isOpen, loc), rbrace.remaining)
+                                    ParseResult.Success(ParsedRecordType(entries.value, isOpen, loc, named), rbrace.remaining)
                                 }
                                 is ParseResult.Failure -> {
                                     val currentToken = stream3.current()

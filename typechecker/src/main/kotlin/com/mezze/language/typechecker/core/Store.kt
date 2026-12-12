@@ -1171,7 +1171,38 @@ class Store(private val registry: DeclarationRegistry) {
      * variable the program wrote in it: a finished declaration's or an import's
      * type, used from outside.
      */
-    fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any> = HashMap()): MezzeType = walking { instantiate(t, all, map, it) }
+    fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any> = HashMap()): MezzeType {
+        val outer = supplied
+        supplied = if (all) suppliedRows(t) else null
+        try { return walking { instantiate(t, all, map, it) } } finally { supplied = outer }
+    }
+
+    /** In the type [instantiate] is copying for a use: the record rows a caller supplies. */
+    private var supplied: Set<RowVar>? = null
+
+    /**
+     * The record rows [t] writes where its user supplies the value — a function's parameter, or a callback's result —
+     * not only where the type hands one out. Such a row is the user's choice, as a generic row is: whatever record the
+     * user passes, with whatever more it has. A row only handed out (`let p: { x: Int, ... }`, a result alone) is the
+     * maker's: a user reads the fields it lists and no others.
+     */
+    private fun suppliedRows(t: MezzeType): Set<RowVar> {
+        val out = HashSet<RowVar>()
+        val seen = HashSet<Pair<MezzeType, Boolean>>()
+        fun walk(x0: MezzeType, given: Boolean) {
+            val x = if (x0 is VarType) return else x0
+            if (x.isGround || !seen.add(x to given)) return
+            when (x) {
+                is RecordType -> { if (given) x.rowVar?.let { if (!isMeta(it)) out += it }; for (f in x.fields.values) walk(f, given) }
+                is FunctionType -> { walk(x.paramType, !given); walk(x.returnType, given) }
+                is VariantType -> { for (p in x.constructors.values) if (p != null) walk(p, given); for (a in x.typeArgs) walk(a, given) }
+                is TypeApplication -> for (a in x.args) walk(a, given)
+                else -> Unit
+            }
+        }
+        walk(t, false)
+        return out
+    }
 
     private fun instantiate(t: MezzeType, all: Boolean, map: HashMap<Any, Any>, w: Walk): MezzeType {
         val x = prune(t)
@@ -1227,8 +1258,11 @@ class Store(private val registry: DeclarationRegistry) {
     private fun instRow(r: RowVar?, all: Boolean, map: HashMap<Any, Any>, kind: Byte): RowVar? = when {
         r == null -> null
         isMeta(r) -> if (rowLevels[index(r)] == GENERIC) map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = rowUser[index(r)]; rowKept[index(it)] = rowKept[index(r)]; if (index(r) in projected) projected += index(it) } } as RowVar else r
-        // A record row a scheme generalised, for this use: as a generic row is copied for a use in its own module.
-        all && kind == RECORD && !r.isUserSpecified() -> map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true } } as RowVar
+        // A record row the user supplies — one a scheme generalised, or one its annotation wrote (`...`, `...'r`) — for this
+        // use: as a generic row is copied for a use in its own module. A signature written as the inferred one is used as
+        // the inferred one is.
+        all && kind == RECORD && supplied?.contains(r) == true ->
+            map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = r.isUserSpecified() } } as RowVar
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
