@@ -743,14 +743,38 @@ behind `MEZZE_TRACE_SPREADOP`. Reverted after use. **PRINT A COUNT, NOT A
 FLAG** — the first version printed "taken" on its first call and misled me into
 a published wrong cause within the hour.
 
-**AND IT IS NOT THE LOOP-CARRIED ALLOCATION, which item 6 below blames.** Kernel
-4 carries its record through the loop phi, outlives every expression, and
-allocates for real — 128 young collections against the control's 2 — and costs
-411 ps against the arity control's 414. Carrying a record costs NOTHING
-MEASURABLE IN TIME. Item 6's 23x is 159 ps in `variantcost` against ~3 769 in
-`surface`, which is a CROSS-CASE comparison; `perf/coverage.tsv`'s own note says
-two rows mean something together only when they share a case, an n and a
-control. In one case they do not differ. Item 6 needs rewriting around this.
+**~~AND IT IS NOT THE LOOP-CARRIED ALLOCATION, which item 6 below blames.~~
+CORRECTED 2026-12-12: THAT WAS A JVM-ONLY RESULT AND THE PRODUCTION TARGET
+DISAGREES.** On the JVM, kernel 4 carries its record through the loop phi,
+allocates for real (128 young collections against the control's 2) and costs
+411 ps against the arity control's 414 — so carrying looked free and item 6
+looked refuted. `ab.sh` builds with `mez build`, which is a JAR on the JVM, and
+[[benchmark_with_native]] says to measure the NATIVE binary because "native
+(SVM JIT) is the production target and JVM mode has different JIT
+characteristics". It does:
+
+| kernel | JVM | SVM | net of control |
+|---|---|---|---|
+| arity control | 417 | 513 | — |
+| carried, EXPLICIT | 422 | **1 987** | 5 / **1 470** |
+| carried, spread | 3 081 | 8 082 | 2 664 / 7 569 |
+| spread, dropped | 1 067 | 1 457 | 650 / 944 |
+
+Converged on SVM across a 4x window (control 527 -> 513, explicit 1 973 ->
+2 027, spread 8 082 -> 8 242, dropped 1 457 -> 1 457, all within 3%).
+
+**A CARRIED RECORD COSTS ~1 470 ps NET ON SVM AND ~0 ON THE JVM.** C2 scalarises
+it; SVM's escape analysis does not. So item 6's claim — a loop-carried
+allocation materialises — HOLDS on the target that ships, and the refutation
+above was an artefact of the harness. What survives of it is only the
+METHODOLOGICAL half: item 6's 23x compares 159 ps in `variantcost` against
+~3 769 in `surface`, which is still a cross-case comparison that
+`perf/coverage.tsv`'s own note forbids. The number needs re-deriving in ONE case
+on SVM; the phenomenon is real.
+
+AND THE RATIO THIS ENTRY IS ABOUT CHANGES WITH THE TARGET: the spread is 7.3x
+the explicit spelling on the JVM and 4.0x on SVM. Same direction, different size,
+and the JVM figure is the one that flatters the spread fix.
 
 Kernel 3 confirms the other half of item 6 and costs nothing either: a record
 built and dead inside the iteration is scalarised, and the GC count proves it —

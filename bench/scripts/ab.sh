@@ -128,6 +128,32 @@
 #     allocation and heap size and 8 -> 7 measures neither. See
 #     `SumValuesWalkProbe` and PERF-LOG item 5.
 #
+#  9. THIS SCRIPT MEASURES THE JVM, AND THE PROJECT'S RULE SAYS MEASURE NATIVE.
+#     `build_one` runs `mez build`, which produces a JAR and a launcher that
+#     starts a JVM — every number this harness has ever printed is JVM-JIT, not
+#     SVM. The standing rule is the opposite: "always benchmark with the native
+#     binary, not JVM JIT or interpreter mode — native (SVM JIT) is the
+#     production target and JVM mode has different JIT characteristics".
+#
+#     IT IS NOT A SMALL DIFFERENCE. `bench/cases/recsplit`, the same kernels,
+#     converged on both targets:
+#
+#                                    JVM      SVM    net of control
+#       arity control .............. 417      513          —
+#       carried, EXPLICIT record ... 422    1 987     5 / 1 470
+#       carried, SPREAD ........... 3 081    8 082   2 664 / 7 569
+#
+#     A loop-carried record is FREE on the JVM and costs ~1 470 ps on SVM,
+#     because C2 scalarises it and SVM's escape analysis does not. A conclusion
+#     drawn from the JVM column ("carrying a record costs nothing") is false on
+#     the target that ships, and one was published from this harness before
+#     anybody checked — see PERF-LOG item 5d.
+#
+#     `mez build --native` costs ~1m20s for a bench case and writes
+#     `.build/<case>-native` beside the JVM launcher, so this is cheap to do
+#     properly. Until this script grows a native mode, a row measured here is a
+#     JVM row and the ledger should say so.
+#
 # ── USAGE ───────────────────────────────────────────────────────────────────
 #
 #   ab.sh build  <case> <ENV=value>    two builds from one CLI; ENV disables
@@ -171,8 +197,18 @@ binary_in() {
   # `pipefail` the writer takes SIGPIPE and the pipeline reports 141 (see
   # scripts/lint-shell.sh, whose self-test measures exactly that). sed without
   # `q` drains stdin, so the status stays 0.
-  b="$(ls "$d/.build" 2>/dev/null | grep -vE '\.(jar|jsa|bat)$' | sed -n '1p')"
-  [ -n "$b" ] && echo "$d/.build/$b"
+  #
+  # AB_NATIVE=1 selects `<case>-native`, the AOT binary, over the JVM launcher.
+  # AND THE JVM BRANCH HAS TO EXCLUDE IT TOO, along with the `native-stubs`
+  # DIRECTORY `--native` leaves behind: both sort before the launcher, so a
+  # plain "first entry that is not a jar" picked a directory as the binary the
+  # moment a case had ever been built natively.
+  if [ "${AB_NATIVE:-0}" = 1 ]; then
+    b="$(ls "$d/.build" 2>/dev/null | grep -E -- '-native$' | sed -n '1p')"
+  else
+    b="$(ls "$d/.build" 2>/dev/null | grep -vE '\.(jar|jsa|bat)$|-native$|^native-stubs$' | sed -n '1p')"
+  fi
+  [ -n "$b" ] && [ -f "$d/.build/$b" ] && echo "$d/.build/$b"
 }
 
 # Which compiler this is. The CLI's own jars are version-named, so the ast jar's
@@ -185,7 +221,15 @@ cli_id() {
 build_one() { # dir  [ENV=value ...]
   local d="$1"; shift
   rm -rf "$d/.build" "$d/.mez"
-  ( cd "$d" && env -u MEZZE_HOME "$@" "$MEZ" build >/dev/null 2>&1 ) || return 1
+  # AB_NATIVE=1 also produces the AOT binary (~1m20s a case). Rule 9: the
+  # project's standing rule is to measure SVM, not the JVM.
+  local nat=""; [ "${AB_NATIVE:-0}" = 1 ] && nat="--native"
+  # `env -u MEZZE_HOME` (upstream) rather than `MEZZE_HOME=`: the first UNSETS
+  # it, the second sets it to empty, and a launcher that tests for presence
+  # behaves differently. Kept with the native flag — both sides were right
+  # about different things.
+  # shellcheck disable=SC2086 -- $nat is one optional flag, deliberately unquoted
+  ( cd "$d" && env -u MEZZE_HOME "$@" "$MEZ" build $nat >/dev/null 2>&1 ) || return 1
   # The stamp is the whole point of rule 3: a `.build` without one was made by
   # some other compiler and its numbers are about that compiler, not this tree.
   printf '%s\n' "$(cli_id)" > "$d/.build/.ab-cli"
@@ -240,7 +284,13 @@ best() { # binary kernel
   done
   [ "$b" = 99999999999 ] && echo FAIL || echo "$b"
 }
-gcs() { MEZZE_JAVA_OPTS="-Xlog:gc" timeout "$RUNT" "$1" "$2" "$N" 2>&1 | grep -cE "Pause Young"; }
+# GC counts come from `-Xlog:gc`, which a native binary does not take — and
+# rule 5 leans on them, so this says `n/a` rather than silently printing 0 and
+# letting a reader take it for "nothing allocated".
+gcs() {
+  if [ "${AB_NATIVE:-0}" = 1 ]; then echo "n/a"; return 0; fi
+  MEZZE_JAVA_OPTS="-Xlog:gc" timeout "$RUNT" "$1" "$2" "$N" 2>&1 | grep -cE "Pause Young"
+}
 sum() { timeout "$RUNT" "$1" "$2" "$N" 2>/dev/null | grep -oE 'sum=-?[0-9]+' | sed -n '1p'; }
 # Which unit this case prints, so the column head states it instead of assuming.
 unit() { timeout "$RUNT" "$1" "$2" 1000 2>/dev/null | grep -oE 'ps/(iter|elem|op)' | sed -n '1p'; }
@@ -251,7 +301,7 @@ if [ "$mode" = "one" ]; then
   [ -z "$bin" ] && { echo "$case_name is not built — run: ab.sh build1 $case_name" >&2; exit 1; }
   require_stamp "$CASE_DIR"
   u="$(unit "$bin" "$1")"; u="${u:-ps/?}"
-  echo "# $case_name  N=$N  REPS=$REPS  (single build)"
+  echo "# $case_name  N=$N  REPS=$REPS  (single build, target=$([ "${AB_NATIVE:-0}" = 1 ] && echo SVM-native || echo JVM))"
   printf '%-24s %10s %8s   %s\n' kernel "$u" young_gc checksum
   for k in "$@"; do
     printf '%-24s %10s %8s   %s\n' "$(label "$bin" "$k")" "$(best "$bin" "$k")" "$(gcs "$bin" "$k")" "$(sum "$bin" "$k")"
@@ -263,7 +313,7 @@ off="$(binary_in "$WORK/$case_name/off")"; on="$(binary_in "$WORK/$case_name/on"
 [ -z "$off" ] || [ -z "$on" ] && { echo "run ab.sh build $case_name <KILL=0> first" >&2; exit 1; }
 
 u="$(unit "$on" "$1")"; u="${u:-ps/?}"
-echo "# $case_name  N=$N  REPS=$REPS  min of REPS, one process per kernel ($u)"
+echo "# $case_name  N=$N  REPS=$REPS  min of REPS, one process per kernel ($u, target=$([ "${AB_NATIVE:-0}" = 1 ] && echo SVM-native || echo JVM))"
 printf '%-22s %10s %10s %8s   %6s %6s   %s\n' kernel off on change gc_off gc_on checksum
 ctrl_off=""; ctrl_on=""
 for k in "$@"; do

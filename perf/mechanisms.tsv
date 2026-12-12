@@ -1,4 +1,32 @@
 # MEASURED COSTS OF THE LANGUAGE'S OWN OPERATIONS — the core half of the
+# ══ EVERY NUMBER IN THIS FILE IS A JVM NUMBER UNLESS ITS REGIME SAYS SVM. ══
+#
+# `bench/scripts/ab.sh` built with `mez build`, which produces a JAR and a
+# launcher that starts a JVM, so every row ever recorded here is JVM-JIT. The
+# project's standing rule is the opposite — benchmark the NATIVE binary, because
+# SVM is the production target and "JVM mode has different JIT characteristics".
+#
+# THE DIFFERENCE IS NOT COSMETIC. `bench/cases/recsplit`, same kernels, both
+# targets converged:
+#
+#                                JVM      SVM     net of control
+#   arity control .............. 418      514           —
+#   carried, EXPLICIT record ... 420    1 968      2 / 1 454
+#   carried, SPREAD ........... 3 027    8 058   2 609 / 7 544
+#
+# A loop-carried record is FREE on the JVM and costs ~1 450 ps on SVM: C2
+# scalarises it, SVM's escape analysis does not. A conclusion drawn from the JVM
+# column was published from this ledger before anyone checked — PERF-LOG item 5d
+# said "carrying a record costs nothing measurable in time" and that is false on
+# the target that ships.
+#
+# `ab.sh` takes `AB_NATIVE=1` now, which builds with `--native` (~1m20s a case)
+# and measures `.build/<case>-native`; its table header states the target. New
+# rows should say SVM in the regime and be measured that way. The JVM rows are
+# kept — they are real measurements of a real JIT, and the RATIOS mostly hold
+# direction even where the magnitudes do not — but they are not production
+# numbers and must not be read as such.
+#
 # ledger, the peer of coverage.tsv. Hand-edited; perf/mechanisms.md is generated
 # from it by scripts/mech-status.py.
 #
