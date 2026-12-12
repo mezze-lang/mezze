@@ -370,6 +370,79 @@ it sits under every whole-collection operation on the map page, where `keys`,
 
 </details>
 
+### 5b. ~~Every whole-set operation materialised the set first~~ — SOLVED, 2026-12-12
+
+`MezzeSet.iterator()` opens with `storage.toArray()`. So every
+`for (Object e : set)` in `SetNatives` — eighteen operations — built an
+n-element `Object[]` AND, on the long trie, a `Long` per element from
+`collect()`, before testing or folding a single one. `MezzeSet.walkElemsUntil`
+existed, was overridden on BOTH tries, was exposed on `MezzeSet`, and its javadoc
+already read "for `any`, `all`, `none` and `find`". Nothing called it.
+
+MEASURED (`SetWalkProbe`, one 200 000-element `LongTrieSetStorage`, one JVM,
+bytes allocated beside the time):
+
+| route | cost | allocated |
+|---|---|---|
+| full walk, iterator | 11 852 ps/elem | **28.0 bytes/elem** |
+| full walk, storage walk | **2 375 ps/elem** | 0.0 |
+| `any` EARLY-EXIT, iterator | 2 054 **ns/call** | **5 596 996 bytes/call** |
+| `any` EARLY-EXIT, `walkElemsUntil` | **0 ns/call** | 28 bytes/call |
+
+**5.0x on a full walk, and the early exit is not a constant factor at all**: ~2
+microseconds and 5.6 MB of garbage to answer what costs 28 bytes and no
+measurable time. `set::any` over a set whose first element matches was doing O(n)
+work and O(n) allocation for an O(1) answer, and `any`, `all`, `none` and `find`
+all have that shape.
+
+THE DEFECT IS UNCONDITIONAL, and the contrast with item 5 is the evidence.
+Polluting the walk's consumer sites with eight distinct lambda classes moved
+these numbers NOT AT ALL — 28.0 bytes/elem and 5 596 996 bytes/call either side
+of the boundary — because an array whose length is a runtime value, escaping into
+an iterator object, is not a scalar-replacement candidate at any polymorphism.
+The map's key box in item 5 only exists when the shared site is megamorphic. Two
+allocations, two completely different regimes, which is why the probe now reports
+both and why "measure the mechanism" has to mean measuring it under the
+conditions that produce it.
+
+CONVERTED: `any`, `all`, `none`, `find`, `count`, `fold`, `for_each`. TWELVE
+ITERATOR SITES REMAIN — `min_by`, `max_by`, `partition`, `group_by`, `flat_map`,
+`product`, `sum_float`, `product_float`, the `sum` fallback and the collect
+helpers. Each builds a result and needs its own accumulator, so they are a
+follow-up rather than one unreviewable batch. `set::sum` already has a
+`LongTrieSetStorage.sumLongs()` fast path and only its fallback is on the
+iterator.
+
+NONE OF THESE FIVE PREDICATE OPS HAD A LEDGER ROW — `set::any`, `all`, `none`,
+`find`, `count`, and also `product`, `min_by`, `max_by`, `partition`, `group_by`
+and `flat_map`. No-coverage is the shape that hid `bytes::to_hex` calling
+`String.format` once per byte (56.7x). A guest-level bench case (`setprobe`,
+drafted: order-independent predicates, ps/op not ps/elem because an early exit
+does O(1) guest work, `sorted_set` rows as the in-case ceiling since its iterator
+walks an `Object[]` in place) and the ledger rows are owed.
+
+FUSION PRE-CHECK, done before any of this was written, because
+`ChainCanonicalizer` has `HofKind.ANY/ALL/FIND/COUNT/NONE` and a fused chain
+would measure something else: `promoteOpaqueSource` has `!hasStages -> null` ("a
+copy with nothing to fuse is pure loss"), and for a SET the promotion it would
+otherwise do is `wrapAsSeqSource(expr, set::to_seq)`. So a bare
+`set::any { s = s, p = ... }` over a set bound outside the loop is refused and
+reaches the native. Those `HofKind`s live in `PREDICATE_OPS`, which classifies a
+stage INSIDE a chain, not a bare sink.
+
+WHAT THE TESTS DO AND DO NOT GUARD. `SetPredicateTrieTest` (12) checks answers at
+trie size — the existing `CollectionNativeCoverageTest` covers all five
+predicates on a FOUR-element set, which is a flat tier the rewrite does not
+change — using `sorted_set` as an independent oracle, since its natives are
+untouched. But those tests would pass against the old iterator code too. Nothing
+at the guest level proves short-circuiting: counting predicate invocations from
+Mezze needs mutable state or a state-threading handler, and trie order cannot be
+arranged. `SetWalkContractTest` (6) counts invocations in Java and proves
+`walkElemsUntil` stops at every tier, VERIFIED ARMED by making the long trie's
+walk ignore its stop — exactly those two tests failed and the three that should
+not care did not. Recorded in the test header, because a future rewrite onto the
+non-stopping walk would not be caught there.
+
 ### 6. A loop-carried allocation materialises — 23x, kind C
 
 A record built in a callee and consumed immediately costs 159 ps net

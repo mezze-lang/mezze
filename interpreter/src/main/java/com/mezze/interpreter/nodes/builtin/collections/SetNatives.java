@@ -267,14 +267,24 @@ public final class SetNatives {
         return MezzeSet.fromElements(out, size);
     }
 
+    /**
+     * THE STORAGE WALK, not the iterator — see the note on the predicate ops
+     * below for the 5.0x and the 28 bytes an element that buys. The accumulator
+     * lives in a one-element array because a {@code Consumer} cannot assign a
+     * local, which is the same shape {@code MapNatives.fold} carries.
+     *
+     * <p>NOTE FOR ANYONE BENCHING THIS: a summing fold never reaches here.
+     * {@code FoldToSumRewriter} turns `fold { init = 0, f = { acc, x } -> acc + x }`
+     * into `set::sum`, which is why five rows of `perf/coverage.tsv` named an op
+     * that does not run and why no collection has a real fold number. Pricing
+     * this function needs an `init` the rewriter refuses, or a compound body.
+     */
     public static Object fold(MezzeSet set, Object init, MezzeFunction folder,
                               com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare2(folder, "acc", "x");
-        Object acc = init;
-        for (Object element : set) {
-            acc = ctx.call2(callNode, acc, element);
-        }
-        return acc;
+        Object[] acc = {init};
+        set.walkElems(element -> acc[0] = ctx.call2(callNode, acc[0], element));
+        return acc[0];
     }
 
     // ==================== Conversion ====================
@@ -290,29 +300,52 @@ public final class SetNatives {
     }
 
     // ==================== Predicate Operations ====================
+    //
+    // ALL FIVE WALK THE STORAGE, NOT THE ITERATOR, AND THAT IS THE WHOLE POINT.
+    // `MezzeSet.iterator()` opens with `storage.toArray()`, so a
+    // `for (Object e : set)` loop materialises the entire set — the array AND a
+    // `Long` per element from the trie's `collect()` — before testing anything.
+    // `MezzeSet.walkElemsUntil`'s javadoc already said "for `any`, `all`, `none`
+    // and `find`"; it was built, overridden on both tries, exposed, and called
+    // by nothing.
+    //
+    // MEASURED (`SetWalkProbe`, one 200 000-element LongTrieSetStorage, one JVM,
+    // bytes allocated beside the time):
+    //
+    //   full walk, iterator        11 852 ps/elem   28.0 bytes/elem
+    //   full walk, storage walk     2 375             0.0
+    //   any EARLY-EXIT, iterator    2 054 ns/call    5 596 996 bytes/call
+    //   any EARLY-EXIT, until           0 ns/call           28 bytes/call
+    //
+    // So the full walk is 5.0x, and an early exit is not a constant factor at
+    // all: ~2 microseconds and 5.6 MB to answer what costs 28 bytes and no
+    // measurable time. `any` over a set whose first element matches was doing
+    // O(n) work and O(n) allocation for an O(1) answer.
+    //
+    // AND THIS DEFECT IS UNCONDITIONAL, unlike the map's key box in PERF-LOG
+    // item 5, which only exists when the shared consumer site is megamorphic.
+    // Polluting the call sites with eight distinct lambda classes moved these
+    // numbers not at all (28.0 bytes/elem and 5 596 996 bytes/call either side)
+    // because an array whose length is a runtime value, escaping into an
+    // iterator object, is not a scalar-replacement candidate at any
+    // polymorphism. That contrast is why both regimes are in the probe.
+    //
+    // A PREDICATE RESULT THAT IS NOT A BOOLEAN COUNTS AS FALSE, which is what
+    // the loops below did by `result instanceof Boolean && (Boolean) result` and
+    // is preserved exactly; the declared type keeps non-Booleans out anyway.
 
     public static boolean any(MezzeSet set, MezzeFunction predicate,
                               com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(predicate, "val");
-        for (Object element : set) {
-            Object result = ctx.call1(callNode, element);
-            if (result instanceof Boolean && (Boolean) result) {
-                return true;
-            }
-        }
-        return false;
+        // walkElemsUntil returns false iff the predicate STOPPED it, so "keep
+        // going while the element does not match" inverts into "found one".
+        return !set.walkElemsUntil(element -> !isTrue(ctx.call1(callNode, element)));
     }
 
     public static boolean all(MezzeSet set, MezzeFunction predicate,
                               com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(predicate, "val");
-        for (Object element : set) {
-            Object result = ctx.call1(callNode, element);
-            if (!(result instanceof Boolean) || !(Boolean) result) {
-                return false;
-            }
-        }
-        return true;
+        return set.walkElemsUntil(element -> isTrue(ctx.call1(callNode, element)));
     }
 
     public static boolean none(MezzeSet set, MezzeFunction predicate,
@@ -323,36 +356,44 @@ public final class SetNatives {
     public static MezzeVariant find(MezzeSet set, MezzeFunction predicate,
                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(predicate, "val");
-        for (Object element : set) {
-            Object result = ctx.call1(callNode, element);
-            if (result instanceof Boolean && (Boolean) result) {
-                return MezzeVariant.some(element);
+        // One cell, written at most once — the match, if there is one. A
+        // Predicate cannot assign a local, which is the same reason
+        // `MapNatives.fold` carries its accumulator in an array.
+        Object[] hit = new Object[1];
+        boolean ranToEnd = set.walkElemsUntil(element -> {
+            if (isTrue(ctx.call1(callNode, element))) {
+                hit[0] = element;
+                return false;   // stop: found it
             }
-        }
-        return MezzeVariant.none();
+            return true;
+        });
+        return ranToEnd ? MezzeVariant.none() : MezzeVariant.some(hit[0]);
     }
 
     public static long count(MezzeSet set, MezzeFunction predicate,
                              com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(predicate, "val");
-        long cnt = 0;
-        for (Object element : set) {
-            Object result = ctx.call1(callNode, element);
-            if (result instanceof Boolean && (Boolean) result) {
-                cnt++;
-            }
-        }
-        return cnt;
+        // No early exit to be had — a count reads every element by definition —
+        // so this takes the non-stopping walk and pays one accumulator cell.
+        long[] cnt = {0L};
+        set.walkElems(element -> {
+            if (isTrue(ctx.call1(callNode, element))) cnt[0]++;
+        });
+        return cnt[0];
+    }
+
+    /** The predicate-result test the five loops above shared, in one place. */
+    private static boolean isTrue(Object result) {
+        return result instanceof Boolean b && b;
     }
 
     // ==================== ForEach ====================
 
+    /** The storage walk; nothing here needs an element's index or an array. */
     public static Object forEach(MezzeSet set, MezzeFunction f,
                                  com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(f, "val");
-        for (Object element : set) {
-            ctx.call1(callNode, element);
-        }
+        set.walkElems(element -> ctx.call1(callNode, element));
         return MezzeRecord.empty();
     }
 
