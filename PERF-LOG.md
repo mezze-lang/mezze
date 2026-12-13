@@ -553,6 +553,49 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5p. `abort` HAD NO FAST PATH WHERE `resume` HAS ONE — fixed, 1.09x, and the chain has more links than one
+
+The Java baseline put the abort at ~3 760x Java, the largest gap on the surface,
+so this is where the work went. Reading `CallIndirectScalar1` found an asymmetry
+nobody had written down:
+
+**`resume` has had a FALL-THROUGH specialization since Path D** —
+`doFallThroughResume` recognises the singleton by identity and `return arg`,
+calling nothing. That is why `effectsurface` prices a resume at 832 against an
+op's 833: free. **`abort` had no peer.** It went through a real indirect call
+into `effect-handler-abort`, a hand-built root node whose body throws — so the
+throw landed in a DIFFERENT compilation unit from the `TryCatchOtherwise` that
+catches it, and Graal cannot fold a pair it cannot see. Java reaches 20 ps for
+exactly the opposite reason: C2 inlines the throwing method into the catching one
+and compiles the pair to a branch.
+
+`doAbortDirect` mirrors the resume path: same identity guard against the
+singleton, same `val` field-name guard, both resolved once at specialization
+time, and it throws `AbortPerformException` FROM THE OPERATION so the throw sits
+in the caller's tree. Anything else falls through to the ordinary call.
+
+**MEASURED, JVM: the abort proper (k6 − k5) goes 75 181 -> 69 043, a 1.09x.**
+`:interpreter:test` green.
+
+**SO ONE LINK OF THE CHAIN IS GONE AND THE REST REMAIN.** Between the throw and
+the catch there are still the handler impl's call target (`stop = {} ->
+cont.abort ..`) and the op dispatch, each its own compilation unit, and the GC
+column still shows ~204 collections for the kernel, so the exception is still
+thrown and unwound for real. 1.09x is what removing one frame from the unwind is
+worth; the remaining ~69 000 ps is the other frames. **The inliner refusing
+handler impls is the next link**, and it is the one the case comment already
+blamed: "a handler is not in the inliner's whitelist".
+
+**TWO PROBES WERE WRONG BEFORE ONE WAS RIGHT, both my own recorded traps.**
+First a one-shot flag in the builtin printed "the fast path did NOT take over" —
+but it fired on the COLD call, before the node specialised, and a flag cannot
+distinguish "ran once during warm-up" from "runs every time". This file already
+says *print a count, not a flag*, from a spread probe this morning. Second, the
+guard print showed `match=true` while the flag said otherwise, which is what
+sent me back to look. A COUNTER settled it: of ~600 000 aborts, invocations #1
+and #2 reach the builtin and #100 and #10 000 never do — the fast path owns the
+steady state.
+
 ### 5o. THE JAVA BASELINE — and it re-ranks everything, because four of the first five Java kernels measured nothing
 
 **102 bench cases and not one external comparand.** Every number in this file was

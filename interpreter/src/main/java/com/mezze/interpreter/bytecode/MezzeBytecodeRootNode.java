@@ -2359,6 +2359,63 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
 
         /**
+         * `cont.abort { val = X }` THROWN FROM HERE, instead of calling the
+         * abort builtin that throws.
+         *
+         * <p>THE ASYMMETRY THIS FIXES. `resume` has had the fall-through
+         * specialization above since Path D: it recognises the singleton and
+         * returns the argument without calling anything, which is why
+         * `effectsurface` prices a resume at 832 against an op's 833 — free.
+         * `abort` had no peer, so it went through a real indirect call into
+         * `effect-handler-abort`, a hand-built root node whose body throws.
+         * **Throw and catch therefore landed in DIFFERENT compilation units**,
+         * and Graal cannot fold a pair it cannot see: the abort measured
+         * ~75 181 ps against the Java baseline's 20 ps for the same shape —
+         * ~3 760x, the largest gap in `bench/java/README.md`.
+         *
+         * <p>Java reaches 20 ps for one reason: C2 inlines the throwing method
+         * into the catching one, sees both ends and compiles the pair to a
+         * BRANCH. Throwing from this operation puts the throw in the CALLER's
+         * tree, where the enclosing `perform`'s `TryCatchOtherwise` already is,
+         * so the same folding becomes available without changing the abort
+         * protocol.
+         *
+         * <p>Guarded exactly as the resume path is: identity against the
+         * singleton, resolved ONCE at specialization time so the volatile read
+         * is not repeated per call, plus the `val` field name the builtin reads.
+         * Anything else — a different function, a different field — falls
+         * through to the ordinary call path, which still works and still throws.
+         */
+        @Specialization(guards = {
+            "fn == cachedFn",
+            "isAbort",
+            "isValField"
+        }, limit = "1", excludeForUncached = true)
+        public static Object doAbortDirect(
+                String fieldName,
+                MezzeFunction fn,
+                Object arg,
+                @Cached("fn") MezzeFunction cachedFn,
+                @Cached("isAbortFn(fn)") boolean isAbort,
+                @Cached("isValFieldName(fieldName)") boolean isValField) {
+            throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver
+                .AbortPerformException(arg);
+        }
+
+        /**
+         * Identity test against the abort singleton, evaluated ONCE at
+         * specialization time for the same reason as the resume test below. The
+         * builtin is created lazily by `EffectHandlerDriver.makeAbortFunction`
+         * and cached on the language, and the `EffectBinding` that produced
+         * `fn` has already gone through it — so by the time a call site
+         * specialises, `abortFn` is set.
+         */
+        static boolean isAbortFn(MezzeFunction fn) {
+            Object abort = com.mezze.interpreter.runtime.MezzeLanguage.get(null).abortFn;
+            return abort != null && fn == abort;
+        }
+
+        /**
          * Identity test against the fall-through resume singleton, evaluated
          * ONCE at specialization time so the result is a compilation constant.
          * Doing it in the guard itself would read a volatile field per call.
