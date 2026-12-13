@@ -181,12 +181,18 @@ class BuildCommand {
             }
             listOf(bundle!!.jar)
         }
+        // native-image takes the jars as resolved, NOT the merged one: a GraalVM
+        // language's jars are Java modules native-image loads by their module
+        // descriptors (`ForceOnModulePath`), and one merged jar can hold none of
+        // them — with it the build failed: "Module descriptor for the module
+        // com.oracle.truffle.truffle_nfi was not found in class-path entry: …/deps.jar".
+        val nativeImageJars: List<File> = resolvedJarsReport.jars.map { it.jarPath }
 
         // A full build always needs native-image; a quick one only when the toolchain has
         // no shell for this language set yet (it is then built once, into the
         // toolchain's home — see NativeBuildPath.ToolchainShell).
         val needsNativeImage = nativeBuild &&
-            (fullBuild || NativeBuildPath.ToolchainShell.locate(polyglot, polyglotJars) == null)
+            (fullBuild || NativeBuildPath.ToolchainShell.locate(polyglot, nativeImageJars) == null)
         if (needsNativeImage && !resolved.native) {
             throw com.mezze.language.cli.MezzeCliError(
                 "mez build --native needs GraalVM ${com.mezze.language.cli.BuildInfo.GRAAL_LINE} " +
@@ -551,7 +557,7 @@ class BuildCommand {
                         fnBytes = fnBytes,
                         metaBytes = metaBytes,
                         polyglot = polyglot,
-                        extraClasspath = polyglotJars,
+                        extraClasspath = nativeImageJars,
                         nativeOptions = effectiveApp.nativeOptions.map { it.value },
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
@@ -567,7 +573,7 @@ class BuildCommand {
                         fnBytes = fnBytes,
                         metaBytes = metaBytes,
                         polyglot = polyglot,
-                        extraClasspath = polyglotJars,
+                        extraClasspath = nativeImageJars,
                         timing = timing,
                         relativeTime = { (System.nanoTime() - startTime) / 1_000_000 },
                     )

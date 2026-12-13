@@ -395,9 +395,9 @@ object NativeBuildPath {
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
         /** The project's [jars]/[maven] jars for the native-image classpath:
-         *  the ONE merged jar (JarSet) `mez dev` runs with; the native build must
-         *  carry it too or polyglot degrades in the AOT binary. Empty for a
-         *  project without jars. */
+         *  the jars AS RESOLVED (not the merged JarSet jar `mez dev` runs with:
+         *  native-image loads a guest language's jars as Java modules, by their
+         *  descriptors, which a merged jar cannot carry). Empty without jars. */
         extraClasspath: List<File> = emptyList(),
         /**
          * The app's raw `native.options` (Mezze.toml, MEZZE_NATIVE_OPTS,
@@ -1088,8 +1088,8 @@ object NativeBuildPath {
         // separately-installed JAR.
         val userJvmCpFiles = polyglot.jvmClasspath
             .mapNotNull { p -> File(p).takeIf { it.exists() } }
-        // The project's merged dependency jar (JarSet) — on the image classpath
-        // so guest languages work in the AOT binary, as they do under `mez dev`.
+        // The project's dependency jars, as resolved — on the image classpath so
+        // guest languages work in the AOT binary, as they do under `mez dev`.
         val extraCpFiles = extraClasspath.filter { it.exists() }
         val cpFiles = classpathJars + sanitisedUserJar + listOfNotNull(embeddedJar) + userJvmCpFiles + extraCpFiles
         val cp = cpFiles.joinToString(File.pathSeparator) { it.absolutePath }

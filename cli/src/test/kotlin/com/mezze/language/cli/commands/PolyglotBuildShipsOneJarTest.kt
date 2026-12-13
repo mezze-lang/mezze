@@ -40,8 +40,10 @@ class PolyglotBuildShipsOneJarTest {
         return p.exitValue() to out
     }
 
-    @Test
-    fun `a python app's build ships one merged jar and runs`() {
+    private class Setup(val root: File, val project: File, val home: File, val deps: File, val env: Map<String, String>)
+
+    /** A python app, its lock, the cached jars and a home with the runtime jar: what `mez sync` leaves. */
+    private fun setup(): Setup {
         val jars = GraalPyJars.assumeAvailable()
         val root = tmp.toFile()
         // A home holding the real runtime jar (the app jar is a copy of it), and a
@@ -96,6 +98,13 @@ class PolyglotBuildShipsOneJarTest {
         File(project, ".build/lib/python-language-25.0.3.jar").apply { parentFile.mkdirs(); writeText("stale") }
 
         val env = mapOf("MEZZE_HOME" to home.absolutePath, "MEZZE_DEPS_DIR" to deps.absolutePath)
+        return Setup(root, project, home, deps, env)
+    }
+
+    @Test
+    fun `a python app's build ships one merged jar and runs`() {
+        val s = setup()
+        val root = s.root; val project = s.project; val home = s.home; val deps = s.deps; val env = s.env
         val (rc, out) = run(project, listOf(java(), "-cp", System.getProperty("java.class.path"),
             "com.mezze.language.cli.MainKt", "build"), env)
         assertEquals(0, rc, out)
@@ -117,4 +126,39 @@ class PolyglotBuildShipsOneJarTest {
         assertEquals(0, rc2, out2)
         assertTrue(out2.lines().contains("py42"), out2)
     }
+
+    /**
+     * native-image gets the python jars as resolved, never the merged jar: a GraalVM
+     * language's jars are Java modules native-image loads by their descriptors, which
+     * one merged jar cannot carry. With deps.jar the real build failed:
+     * "Module descriptor for the module com.oracle.truffle.truffle_nfi was not found
+     * in class-path entry: …/deps.jar".
+     */
+    @Test
+    fun `a native build compiles the jars as resolved, not the merged one`() {
+        val s = setup()
+        val fakeBin = File(s.root, "fakebin").apply { mkdirs() }
+        val argsLog = File(s.root, "ni-args.txt")
+        File(fakeBin, "native-image").apply {
+            writeText(
+                "#!/usr/bin/env bash\n" +
+                    "if [ \"\$1\" = \"--version\" ]; then echo \"native-image 25.0.2\"; echo \"GraalVM Runtime Environment GraalVM CE 25.0.2\"; exit 0; fi\n" +
+                    "printf '%s\\n' \"\$@\" > '${argsLog.absolutePath}'\n" +
+                    "out=\"\"; prev=\"\"; for a in \"\$@\"; do [ \"\$prev\" = \"-o\" ] && out=\"\$a\"; prev=\"\$a\"; done\n" +
+                    "printf 'FAKE' > \"\$out\"\n",
+            )
+            setExecutable(true)
+        }
+        val env = s.env + mapOf("PATH" to fakeBin.absolutePath + File.pathSeparator + (System.getenv("PATH") ?: ""))
+        val (rc, out) = run(s.project, listOf(java(), "-cp", System.getProperty("java.class.path"),
+            "com.mezze.language.cli.MainKt", "build", "--native=full"), env)
+        assertEquals(0, rc, out)
+        val args = argsLog.readLines()
+        val cp = args.getOrNull(args.indexOf("-cp") + 1) ?: args.getOrNull(args.indexOf("--class-path") + 1)
+            ?: error("no classpath on the native-image command line: $args")
+        val entries = cp.split(File.pathSeparator).map { File(it).name }
+        assertTrue(entries.any { it.startsWith("python-language") }, "the python language jar itself: $entries")
+        assertTrue(JarSet.JAR_NAME !in entries, "never the merged jar: $entries")
+    }
 }
+
