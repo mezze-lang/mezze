@@ -189,8 +189,20 @@ class SyncCommand {
             // Only meaningful when the resolve phase itself succeeded —
             // a provider dep that failed to materialize can't have its
             // install template read.
+            // The lock this sync resolved, before it is written: the install
+            // templates need its jars ({graalpy}'s classpath), and on a fresh
+            // project Mezze.lock does not exist until after they have run.
+            val freshLock = MezzeLock(
+                version = 2,
+                root = manifest.`package`.name,
+                ir = com.mezze.language.store.StoreSerialization.IR_VERSION,
+                packages = graph,
+                jars = lockedJars,
+                maven = lockedMaven,
+            )
+
             if (failures.isEmpty()) {
-                runProviderInstalls(root, manifest, graph, storeRoot, isLocked, failures)
+                runProviderInstalls(root, manifest, graph, storeRoot, isLocked, failures, freshLock)
             }
 
             // Config contributions: each installed dep may ship `[[contributes]]`
@@ -200,15 +212,6 @@ class SyncCommand {
             if (failures.isEmpty() && !isLocked) {
                 applyConfigContributions(root)
             }
-
-            val freshLock = MezzeLock(
-                version = 2,
-                root = manifest.`package`.name,
-                ir = com.mezze.language.store.StoreSerialization.IR_VERSION,
-                packages = graph,
-                jars = lockedJars,
-                maven = lockedMaven,
-            )
 
             val lockFile = File(root, "Mezze.lock")
             if (isLocked) {
@@ -958,6 +961,7 @@ class SyncCommand {
         storeRoot: File,
         isLocked: Boolean,
         failures: MutableList<String>,
+        installLock: MezzeLock,
     ) {
         // Discover every provider on the graph, keyed by language. A
         // fresh miss is fine (no packages of that language declared);
@@ -1081,8 +1085,7 @@ class SyncCommand {
             val graalpyCmd: String? = run {
                 val java = com.mezze.language.cli.JvmLauncher.findJava() ?: return@run null
                 val runtimeJar = com.mezze.language.cli.JvmLauncher.findRuntimeJar() ?: return@run null
-                val resolved = com.mezze.language.cli.`package`.ResolvedJarsClasspath
-                    .collect(projectRoot, storeRoot).asClasspath()
+                val resolved = installClasspath(projectRoot, storeRoot, installLock)
                 val cp = listOf(runtimeJar.absolutePath, resolved)
                     .filter { it.isNotBlank() }.joinToString(File.pathSeparator)
                 "${shellQuote(java.absolutePath)} -cp ${shellQuote(cp)} com.oracle.graal.python.shell.GraalPythonMain"
@@ -1116,6 +1119,15 @@ class SyncCommand {
             println("  ${Glyphs.OK} [polyglot.$lang] installed ${packages.size} package${if (packages.size == 1) "" else "s"} → ${destDir.absolutePath}")
         }
     }
+
+    /**
+     * The resolved jars an install template's `{graalpy}` runs with: those of
+     * [lock], the graph this sync just resolved, not of the Mezze.lock on disk,
+     * which a fresh project does not have yet and a re-pinned one has stale.
+     */
+    internal fun installClasspath(projectRoot: File, storeRoot: File, lock: MezzeLock): String =
+        com.mezze.language.cli.`package`.ResolvedJarsClasspath
+            .collect(projectRoot, storeRoot, lock).asClasspath()
 
     /** Providers keyed on manifest language — enough to run one install. */
     private data class ProviderRef(

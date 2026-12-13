@@ -83,8 +83,12 @@ object ResolvedJarsClasspath {
      * resolved package, and verify each one against the local store.
      * Also reads the root project's own `[jars]` from its Mezze.toml —
      * user projects contribute their own JVM deps here too.
+     *
+     * [lock] stands in for the on-disk Mezze.lock. `mez sync` passes the lock
+     * it is ABOUT to write: a provider's install template runs before the
+     * file exists, so on a fresh project reading it found nothing.
      */
-    fun collect(projectRoot: File, storeRoot: File? = null): Report {
+    fun collect(projectRoot: File, storeRoot: File? = null, lock: MezzeLock? = null): Report {
         val warnings = mutableListOf<String>()
         val missing = mutableListOf<Missing>()
         val entries = mutableListOf<JarEntry>()
@@ -95,7 +99,7 @@ object ResolvedJarsClasspath {
         collectFromToml(File(projectRoot, "Mezze.toml"), store, entries, warnings, missing)
 
         // Every resolved dep's own jars.
-        val lock = try {
+        val lock = lock ?: try {
             readLockFile(File(projectRoot, "Mezze.lock"))
         } catch (e: Exception) {
             warnings += "Mezze.lock: unreadable — ${e.message ?: e.javaClass.simpleName}"
