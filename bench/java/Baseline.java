@@ -167,6 +167,40 @@ public final class Baseline {
         return acc;
     }
 
+    /** Four implementations, so the call site goes MEGAMORPHIC and C2 cannot
+     *  inline the thrower into the catcher. */
+    interface Thrower { long go(long i); }
+
+    static final Thrower[] THROWERS = {
+        i -> { throw new Signal(1); },
+        i -> { throw new Signal(1); },
+        i -> { throw new Signal(1); },
+        i -> { throw new Signal(1); },
+    };
+
+    /** 10. THROW AND CATCH THAT CANNOT BE ELIDED — the HONEST peer of Mezze's
+     *  abort, and the reason kernel 9 is not it.
+     *
+     *  Kernel 9 reports 20 ps because C2 inlines the throwing method into the
+     *  catching one, sees both ends and compiles the pair to a branch. Mezze's
+     *  abort cannot be elided — BDSL catches through a handler table inside the
+     *  generated interpreter — so comparing Mezze against an elided throw
+     *  measures the ELISION, not the throw, and would report ~3 760x where the
+     *  real figure is whatever a genuine unwind costs. Here the thrower is
+     *  reached through a megamorphic interface call, so the pair survives. */
+    static long throwCatchMegamorphic(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) {
+            Thrower t = THROWERS[(int) (i & 3)];
+            try {
+                acc += t.go(i);
+            } catch (Signal s) {
+                acc += s.value;
+            }
+        }
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
@@ -182,7 +216,8 @@ public final class Baseline {
             case 7 -> { label = "7 record escaping"; f = Baseline::carriedRecordEscaping; }
             case 8 -> { label = "8 random draw    "; f = Baseline::randomDraw; }
             case 9 -> { label = "9 throw/catch    "; f = Baseline::throwCatch; }
-            default -> { System.out.println("usage: Baseline <1-9> <n>"); return; }
+            case 10 -> { label = "10 throw megamorph"; f = Baseline::throwCatchMegamorphic; }
+            default -> { System.out.println("usage: Baseline <1-10> <n>"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);

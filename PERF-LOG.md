@@ -606,7 +606,7 @@ runs with the min reported, under the SAME GC options the Mezze launcher uses.
 
 | what | Mezze (JVM) | Java | ratio | Mezze kernel |
 |---|---|---|---|---|
-| **abort** | **75 181** | **20** | **~3 760x** | `effectsurface` k6 − k5 |
+| **abort** | **69 043** | **2 284** | **30x** | `effectsurface` k6 − k5 (Java k10) |
 | carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
 | **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
 | counted loop | 208 | 50 | 4.2x | `coresurface` k1 |
@@ -632,14 +632,18 @@ comparand, and it failed three times out of four.
 
 **WHAT THE TABLE CHANGES.** Against Mezze's own control, `random` read as 49x and
 the abort as merely large. Against Java: **strings, records and maps are within
-2x and close to done**, while the **abort is ~3 760x Java** and is by a wide
-margin the thing to fix. Kernel 9 is deliberately left naive, because C2 turning
-an inlined throw into a branch IS the comparison: Mezze's abort cannot be elided
-since its throw and catch sit in different compilation units, and Java's 20 ps
-shows what the same shape costs when they do not. That is the clearest argument
-yet for the sentinel-return redesign — and the second clearest is that Java
-reaches 20 ps without one, by inlining the pair into a single unit, which may be
-the cheaper route for Mezze too.
+2x and close to done**, while the abort, the spread and random are the real
+queue.
+
+**AND THE ABORT ROW WAS WRONG WHEN FIRST PUBLISHED — BY TWO ORDERS OF MAGNITUDE,
+through the fifth instance of this file's own trap.** It compared Mezze against
+kernel 9, a Java throw/catch measuring **49 ps**, and 49 ps is C2 inlining the
+thrower into the catcher and folding the pair into a branch — the elision, not a
+throw. Kernel 10 makes the pair unfoldable by reaching the thrower through a
+megamorphic interface call: **2 284 ps**, which is what a real unwind costs. So
+the abort is **30x Java, not ~3 760x**. Elision alone is worth 47x, and I
+published the elided figure one commit after writing the section of
+`bench/java/README.md` that warns about exactly this.
 
 ### 5n. THE REVERTED PRIMITIVE SPREAD IS A 2.9x WIN ON SVM — same experiment, right target, and the counter-case does not exist there
 

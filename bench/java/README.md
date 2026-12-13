@@ -37,15 +37,21 @@ So a new kernel needs all three of: an input that varies with the loop, a result
 that reaches `SINK` or the checksum, and a sanity check that ps/iter is above
 roughly 0.3 cycles — below that the JIT has removed something.
 
-Kernel 9 is kept NAIVE on purpose: the throw being elided into a branch is
-precisely the comparison, because Mezze's abort cannot be elided (its throw and
-catch are in different compilation units) and that is the gap being priced.
+KERNEL 9 IS NOT A COMPARAND — IT IS THE FIFTH TRAP, AND IT WAS PUBLISHED BEFORE
+IT WAS CAUGHT. At 49 ps it measures C2 inlining the thrower into the catcher and
+folding the pair into a branch. Mezze's abort cannot be elided, so comparing
+against kernel 9 prices THE ELISION and reports ~3 760x. **Kernel 10 is the
+honest peer**: the thrower is reached through a megamorphic interface call, so
+the pair survives, and a real unwind costs **2 284 ps**. Against that, Mezze's
+abort is **30x** — still the largest gap on the surface, and two orders of
+magnitude smaller than the figure this file first carried. Kernel 9 is kept only
+to show what elision is worth (47x) and as the cautionary example.
 
 ## Mezze against Java, JVM, 2026-12-13
 
 | what | Mezze | Java | ratio | Mezze kernel |
 |---|---|---|---|---|
-| **abort** | **75 181** | **20** | **~3 760x** | `effectsurface` k6 − k5 |
+| **abort** | **69 043** | **2 284** | **30x** | `effectsurface` k6 − k5 (Java: k10) |
 | carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
 | **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
 | counted loop | 208 | 50 | 4.2x | `coresurface` k1 |
@@ -61,6 +67,7 @@ kernel against Java's varying-input one, because Java folds the constant form an
 Mezze does not.
 
 **What the table changed.** Measured against Mezze's own control, `random` looked
-49x off and the abort looked merely large. Against Java, strings, records and
-maps are within 2x — close to done — while the abort is nearly four thousand
-times Java and is, by a wide margin, the thing to fix.
+49x off and the abort merely large. Against Java: strings, records and maps are
+within 2x and close to done, while the abort at 30x, the spread at 14.9x and
+random at 10.8x are the real queue — in that order, and much closer together than
+the first version of this table claimed.
