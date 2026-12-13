@@ -1,0 +1,66 @@
+# The Java baseline
+
+**Java is the yardstick: parity is the target, beating it is the win.** Before
+this directory, `bench/cases/` held 102 cases and ZERO external comparands —
+every number in `PERF-LOG.md` was ps/iter against Mezze's own loop control, so
+nothing said whether a row was 2x or 50x off what is achievable. That absence is
+why triage was slow: you cannot rank rows you cannot place.
+
+Run one kernel per process, as `ab.sh` does:
+
+```
+bash bench/java/run.sh <kernel 1-9> <n>
+```
+
+`run.sh` passes the same GC and heap options the Mezze launcher uses. That is
+deliberate: four of these kernels allocate per iteration, and SerialGC with
+`NewRatio=1` changes what an allocation costs — Mezze under SerialGC against Java
+under G1 would measure the collector and call it a language difference.
+
+## FOUR OF THE FIRST FIVE KERNELS MEASURED NOTHING. Read this before adding one.
+
+The naive spellings were all optimised away, and the failure is silent: every
+checksum was CORRECT, because the JIT computed the right answer without doing the
+work.
+
+| naive | hardened | what the naive one actually measured |
+|---|---|---|
+| 1 counted loop — 50 | 5 dependent chain — **782** | vectorisation: 50 ps/iter is 0.16 CPU cycles |
+| 2 carried record — 54 | 7 record escaping — **210** | escape analysis deleting the allocation |
+| 3 str concat — 19 | 6 str concat varying — **5 806** | constant folding of a loop-invariant expression |
+| 9 throw/catch — **20** | (kept, see below) | C2 turning an inlined throw into a branch |
+
+Reporting the naive numbers would have claimed Mezze is **243x** slower at string
+concatenation. Against a kernel that actually builds a string it is **1.6x**.
+
+So a new kernel needs all three of: an input that varies with the loop, a result
+that reaches `SINK` or the checksum, and a sanity check that ps/iter is above
+roughly 0.3 cycles — below that the JIT has removed something.
+
+Kernel 9 is kept NAIVE on purpose: the throw being elided into a branch is
+precisely the comparison, because Mezze's abort cannot be elided (its throw and
+catch are in different compilation units) and that is the gap being priced.
+
+## Mezze against Java, JVM, 2026-12-13
+
+| what | Mezze | Java | ratio | Mezze kernel |
+|---|---|---|---|---|
+| **abort** | **75 181** | **20** | **~3 760x** | `effectsurface` k6 − k5 |
+| carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
+| **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
+| counted loop | 208 | 50 | 4.2x | `coresurface` k1 |
+| carried record, explicit | 423 | 210 | 2.0x | `recsplit` k4 |
+| map get | 2 873 | 1 575 | 1.8x | `allocsurface` k5 |
+| string concat | 9 226 | 5 806 | 1.6x | `allocsurface` k3 |
+
+Caveats that belong next to the numbers: the loop row compares the SAME SOURCE,
+where Java vectorises and Mezze cannot, so part of 4.2x is that capability; the
+map row is a persistent trie against a mutable `HashMap<Long,Long>` that boxes
+its keys; and the string row compares work for work, Mezze's constant-input
+kernel against Java's varying-input one, because Java folds the constant form and
+Mezze does not.
+
+**What the table changed.** Measured against Mezze's own control, `random` looked
+49x off and the abort looked merely large. Against Java, strings, records and
+maps are within 2x — close to done — while the abort is nearly four thousand
+times Java and is, by a wide margin, the thing to fix.

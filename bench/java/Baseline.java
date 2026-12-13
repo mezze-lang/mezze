@@ -1,0 +1,200 @@
+// THE JAVA BASELINE. Mezze's target is Java: parity is the goal, beating it is
+// the win (user, 2026-12-13). Before this file, 102 bench cases carried ZERO
+// external comparands — every number was ps/iter against Mezze's own loop
+// control, so nothing said whether a row was 2x or 50x off what is achievable.
+//
+// EACH KERNEL MIRRORS A SPECIFIC MEZZE KERNEL, named in its comment, at the SAME
+// n, so the ratio is a comparison and not an impression.
+//
+// METHOD, matched to bench/scripts/ab.sh and the cases' own harness:
+//   - one kernel per process (selected by argv[0]), so no kernel's warm-up
+//     pollutes another's call sites;
+//   - 3 warmup passes then 3 timed, MIN reported, because the minimum is the
+//     least-disturbed run on a shared box;
+//   - every kernel returns a checksum that is printed, so nothing is dead code
+//     the JIT may delete — the failure this guards is a kernel that reads as
+//     infinitely fast because its result was never used.
+//
+// FLAGS: run through run.sh, which passes the SAME GC and heap options the Mezze
+// launcher uses. That is deliberate: SerialGC and NewRatio=1 change what an
+// allocation costs, and three of these kernels allocate per iteration. Comparing
+// Mezze-under-SerialGC against Java-under-G1 would measure the collector.
+public final class Baseline {
+
+    /** 1. COUNTED LOOP — `recsplit` kernel 6 / `coresurface` kernel 1.
+     *  Mezze spells this as a self tail call, which its compiler turns into a
+     *  loop; Java spells it as a loop. Both are loops, so this is the floor
+     *  comparison: what one iteration of nothing costs in each language. */
+    static long loop(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += i;
+        return acc;
+    }
+
+    /** A two-long record, the peer of Mezze's `{ a, b }`. Final fields, so the
+     *  JIT may scalar-replace it exactly as Graal may for a MezzeRecord. */
+    static final class Rec {
+        final long a;
+        final long b;
+        Rec(long a, long b) { this.a = a; this.b = b; }
+    }
+
+    /** 2. CARRIED RECORD — `recsplit` kernel 4 ("carried, explicit") and kernel
+     *  5 ("carried, spread"). Java has no spread, so this ONE kernel is the
+     *  comparand for BOTH Mezze spellings: k4 is Mezze written the way Java has
+     *  to be written, and k5 is the idiom a Mezze program actually uses. The
+     *  record is carried across iterations, so it cannot be erased as a dead
+     *  temporary. */
+    static long carriedRecord(long n) {
+        long acc = 0;
+        Rec r = new Rec(0, 7);
+        for (long i = n; i > 0; i--) {
+            acc += r.a;
+            r = new Rec(i, r.b);
+        }
+        return acc + r.a;
+    }
+
+    /** 3. STRING CONCAT — `allocsurface` kernel 3. Two one-character literals
+     *  joined and the length taken, so the result is used. `concat` rather than
+     *  `+`: Mezze's native calls `String.concat` because `+`'s
+     *  `StringConcatHelper` is on native-image's blocklist, and the point here
+     *  is to compare the same operation. */
+    static long strConcat(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += "a".concat("b").length();
+        return acc;
+    }
+
+    /** 4. MAP GET — `allocsurface` kernel 5. A map built ONCE outside the loop
+     *  and one lookup per iteration, which is the shape that case measures.
+     *  `HashMap` is Java's idiomatic answer; Mezze's is a persistent trie, so
+     *  this ratio is partly a data-structure choice and the README says so. */
+    static long mapGet(long n) {
+        java.util.HashMap<Long, Long> m = new java.util.HashMap<>();
+        m.put(1L, 1L);
+        long acc = 0;
+        for (long i = n; i > 0; i--) {
+            Long v = m.get(1L);
+            acc += (v == null ? 0 : v);
+        }
+        return acc;
+    }
+
+    /** A sink the JIT cannot reason about, so a result cannot be folded away
+     *  and an object cannot be scalar-replaced merely because it stays local. */
+    public static volatile long SINK;
+
+    /** 8. SEEDED RANDOM DRAW — the peer of `random_cost` kernel 3
+     *  (`random_int` over a wide range). Mezze's only `impl Random` is
+     *  `SeededRandom`, which is `java.util.Random` seeded and held per context,
+     *  so this is the same generator doing the same work: the ratio is Mezze's
+     *  call path, not its algorithm. The generator is built ONCE, as Mezze's is
+     *  installed once outside the loop. */
+    static long randomDraw(long n) {
+        java.util.Random rng = new java.util.Random(42);
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += rng.nextLong(0, 1_000_001L) >= 0 ? 1 : 0;
+        return acc;
+    }
+
+    /** 5. DEPENDENT CHAIN — the HONEST floor comparison, and the reason kernel 1
+     *  is not it. `acc += i` is vectorisable: C2 turns kernel 1 into a SIMD sum
+     *  and reports 53 ps/iter, which is 0.16 CPU cycles an iteration. Mezze's
+     *  loop cannot vectorise, so comparing the two measures vectorisation and
+     *  calls it a language gap. Here each iteration DEPENDS on the previous
+     *  result, so neither side can vectorise and the ratio is about dispatch. */
+    static long dependentChain(long n) {
+        long acc = 1;
+        for (long i = n; i > 0; i--) acc = acc * 31 + i;
+        return acc;
+    }
+
+    /** 6. STRING CONCAT, NON-CONSTANT — the honest peer of `allocsurface` k3.
+     *  Kernel 3 joins two LITERALS, so the whole expression is loop-invariant
+     *  and 38 ps/iter is the JIT having hoisted it. Here one side varies with
+     *  the loop, so a string is really built every iteration. */
+    static long strConcatVarying(long n) {
+        long acc = 0;
+        String[] alphabet = {"a", "b", "c", "d", "e", "f", "g", "h"};
+        for (long i = n; i > 0; i--) acc += alphabet[(int) (i & 7)].concat("b").length();
+        return acc;
+    }
+
+    /** 7. CARRIED RECORD THAT ESCAPES — the honest peer of `recsplit` k4. Kernel
+     *  2 reports 51 ps/iter because the record never leaves the method and
+     *  escape analysis deletes it; Mezze allocates for real there (37 young
+     *  collections in the same shape). Publishing one side's allocation against
+     *  the other side's elided allocation is not a comparison. Writing the field
+     *  to a volatile sink forces the object to exist. */
+    static long carriedRecordEscaping(long n) {
+        long acc = 0;
+        Rec r = new Rec(0, 7);
+        for (long i = n; i > 0; i--) {
+            acc += r.a;
+            r = new Rec(i, r.b);
+            SINK = r.a;
+        }
+        return acc + r.a;
+    }
+
+    /** A stackless control-flow exception, the shape Mezze's
+     *  `AbortPerformException` already is (it passes `super(null, null, 0, null)`
+     *  to suppress capture). */
+    static final class Signal extends RuntimeException {
+        final long value;
+        Signal(long value) { super(null, null, false, false); this.value = value; }
+    }
+
+    static long thrower(long i) { throw new Signal(1); }
+
+    /** 9. THROW AND CATCH PER ITERATION — the peer of `effectsurface` kernel 6
+     *  minus kernel 5, which is what Mezze's `abort` costs. Mezze's abort throws
+     *  a stackless Truffle exception from one call target and catches it in
+     *  another; this is the same shape in plain Java, and it is the number that
+     *  decides whether replacing the throw with a sentinel return is worth a
+     *  redesign of the effect runtime, or whether Mezze's abort is already
+     *  within reach of what a JVM throw costs. */
+    static long throwCatch(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) {
+            try {
+                acc += thrower(i);
+            } catch (Signal s) {
+                acc += s.value;
+            }
+        }
+        return acc;
+    }
+
+    public static void main(String[] args) {
+        int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
+        String label;
+        java.util.function.LongUnaryOperator f;
+        switch (k) {
+            case 1 -> { label = "1 counted loop   "; f = Baseline::loop; }
+            case 2 -> { label = "2 carried record "; f = Baseline::carriedRecord; }
+            case 3 -> { label = "3 str concat     "; f = Baseline::strConcat; }
+            case 4 -> { label = "4 map get        "; f = Baseline::mapGet; }
+            case 5 -> { label = "5 dependent chain"; f = Baseline::dependentChain; }
+            case 6 -> { label = "6 str concat vary"; f = Baseline::strConcatVarying; }
+            case 7 -> { label = "7 record escaping"; f = Baseline::carriedRecordEscaping; }
+            case 8 -> { label = "8 random draw    "; f = Baseline::randomDraw; }
+            case 9 -> { label = "9 throw/catch    "; f = Baseline::throwCatch; }
+            default -> { System.out.println("usage: Baseline <1-9> <n>"); return; }
+        }
+        long checksum = 0;
+        for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 3; r++) {
+            long t0 = System.nanoTime();
+            checksum = f.applyAsLong(n);
+            long dt = System.nanoTime() - t0;
+            if (dt < best) best = dt;
+        }
+        // ps/iter, the unit every Mezze case reports, so the two are comparable
+        // without arithmetic at the reader's end.
+        System.out.printf("%s %8d ps/iter  sum=%d%n", label, (best * 1000L) / n, checksum);
+    }
+}

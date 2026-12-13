@@ -553,6 +553,51 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5o. THE JAVA BASELINE — and it re-ranks everything, because four of the first five Java kernels measured nothing
+
+**102 bench cases and not one external comparand.** Every number in this file was
+ps/iter against Mezze's own loop control, so nothing said whether a row was 2x or
+50x off what is achievable — which is why triage was slow. `bench/java/` fixes
+that: the same kernels in Java, one per process, three warmups and three timed
+runs with the min reported, under the SAME GC options the Mezze launcher uses.
+
+| what | Mezze (JVM) | Java | ratio | Mezze kernel |
+|---|---|---|---|---|
+| **abort** | **75 181** | **20** | **~3 760x** | `effectsurface` k6 − k5 |
+| carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
+| **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
+| counted loop | 208 | 50 | 4.2x | `coresurface` k1 |
+| carried record, explicit | 423 | 210 | 2.0x | `recsplit` k4 |
+| map get | 2 873 | 1 575 | 1.8x | `allocsurface` k5 |
+| string concat | 9 226 | 5 806 | 1.6x | `allocsurface` k3 |
+
+**FOUR OF THE FIRST FIVE JAVA KERNELS MEASURED NOTHING, and every checksum was
+correct while they did it** — the JIT computed the right answer without doing the
+work:
+
+| naive | hardened | what the naive one measured |
+|---|---|---|
+| counted loop 50 | dependent chain **782** | vectorisation — 0.16 cycles an iteration |
+| carried record 54 | record escaping **210** | escape analysis deleting the allocation |
+| str concat 19 | str concat varying **5 806** | constant folding, 306x |
+
+Publishing the first run would have claimed Mezze is **243x** slower at string
+concatenation. Against a kernel that actually builds a string it is **1.6x**. The
+same discipline this file applies to Mezze kernels — does it do the work, is the
+result used, is the number physically possible — had to be applied to the
+comparand, and it failed three times out of four.
+
+**WHAT THE TABLE CHANGES.** Against Mezze's own control, `random` read as 49x and
+the abort as merely large. Against Java: **strings, records and maps are within
+2x and close to done**, while the **abort is ~3 760x Java** and is by a wide
+margin the thing to fix. Kernel 9 is deliberately left naive, because C2 turning
+an inlined throw into a branch IS the comparison: Mezze's abort cannot be elided
+since its throw and catch sit in different compilation units, and Java's 20 ps
+shows what the same shape costs when they do not. That is the clearest argument
+yet for the sentinel-return redesign — and the second clearest is that Java
+reaches 20 ps without one, by inlining the pair into a single unit, which may be
+the cheaper route for Mezze too.
+
 ### 5n. THE REVERTED PRIMITIVE SPREAD IS A 2.9x WIN ON SVM — same experiment, right target, and the counter-case does not exist there
 
 **A verdict reached on the JVM was wrong for the target that ships, and this is
