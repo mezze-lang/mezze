@@ -46,7 +46,7 @@ use std::effects::log::{println, Console, Log}
 use std::effects::time::{ monotonic, Time, SystemTime }
 use std::datetime::{ Duration, sub_duration, duration_to_nanos }
 use std::polyglot::core::{ InteropError }
-use mezze_js::js::{ Js, GraalJs, JsForeign }
+use mezze_js::js::{ Js, GraalJs }
 use std::collections::seq
 use std::str
 use std::int
@@ -58,12 +58,15 @@ let build: { i: Int, n: Int, acc: [Int] } -> [Int] =
   { i, n, acc } -> if i > n then acc else build { i = i + 1, n = n, acc = seq::push { xs = acc, x = i } }
 
 ## THE WORKAROUND: print the seq into JS source, then make the guest parse it.
-let cross_via_source: { xs: [Int] } -> Result JsForeign InteropError <Js> =
+## Ends in `.check {}`: mezze-js 0.6.0's `Js.eval` yields a bare foreign, and
+## check is the crossing <= 0.5.1 made inside eval (its `lift`), so the work per
+## crossing is unchanged: eval_raw + check.
+let cross_via_source: { xs: [Int] } -> Result {} InteropError <Js> =
   { xs } -> do
     let parts = seq::map { xs = xs, f = { x } -> int::to_str { n = x } }
     let joined = str::join { strings = parts, separator = "," }
     let src = "[$(joined)]"
-    Js.eval { source = src }
+    Js.eval { source = src }.check {}
 
 let repeat_source: { xs: [Int], n: Int, acc: Int } -> Int <Js> =
   { xs, n, acc } ->

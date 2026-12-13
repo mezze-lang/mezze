@@ -56,7 +56,6 @@
 use std::effects::log::{println, Console, Log}
 use std::effects::time::{ monotonic, Time, SystemTime }
 use std::datetime::{ Duration, sub_duration, duration_to_nanos }
-use std::polyglot::core::{ InteropError }
 use mezze_js::js::{ Js, GraalJs, JsForeign }
 use std::int
 use std::str
@@ -128,7 +127,10 @@ let eval_loop: { n: Int, src: Str } -> Int <Js> =
   { n, src } ->
     if n <= 0 then 0
     else do
-      Js.eval { source = src }
+      # `.check {}` is the crossing mezze-js <= 0.5.1 made inside `Js.eval` (its
+      # `lift`); 0.6.0's eval yields a bare foreign, so it is spelled here to
+      # keep each iteration's work the same: eval_raw + check.
+      Js.eval { source = src }.check {}
       eval_loop { n = n - 1, src = src }
 
 ## CONTROL — the same SHAPE with no guest at all: two natives that return a
@@ -209,7 +211,7 @@ let main = {} -> perform Console in perform SystemTime in perform GraalJs in do
   println { msg = "polyglot_interop: $(int::to_str { n = iters }) iterations per workload" }
 
   let e0 = monotonic {}
-  let warm = Js.eval { source = "1" }
+  Js.eval { source = "1" }.check {}
   let e1 = monotonic {}
   println { msg = "  guest init (first eval)       $(int::to_str { n = duration_to_nanos { d = sub_duration { a = e1, b = e0 } } / 1000000 }) ms" }
   # Same source 200x: if parsed Sources are cached, this is ~free after the
@@ -219,8 +221,11 @@ let main = {} -> perform Console in perform SystemTime in perform GraalJs in do
   let e3 = monotonic {}
   println { msg = "  eval (same source)          $(int::to_str { n = duration_to_nanos { d = sub_duration { a = e3, b = e2 } } / (eval_iters * 1000) }) us/iter" }
 
-  match Js.eval { source = "({ v: 7, get: function () { return 7; } })" } is
-    Ok { val = obj } -> do
+  # mezze-js 0.6.0: `Js.eval` yields a bare, error-carrying foreign; `.check {}`
+  # (untimed setup) is where a failed eval surfaces.
+  let obj = Js.eval { source = "({ v: 7, get: function () { return 7; } })" }
+  match obj.check {} is
+    Ok { ... } -> do
       # The dot-chain against the matched spelling — that comparison IS #92 —
       # each as the BEST of 5 timed runs, interleaved with the no-guest control
       # so all three see the same machine. A single run each cannot tell a real
@@ -244,8 +249,9 @@ let main = {} -> perform Console in perform SystemTime in perform GraalJs in do
   # (the control row is reported above, inside the best-of-5 block, so that it
   # is measured under the same conditions as the two rows it is subtracted from)
 
-  match Js.eval { source = "Array.from({length: 1000}, function (_, i) { return i; })" } is
-    Ok { val = arr } -> do
+  let arr = Js.eval { source = "Array.from({length: 1000}, function (_, i) { return i; })" }
+  match arr.check {} is
+    Ok { ... } -> do
       let x0 = monotonic {}
       let d  = index_loop { arr = arr, i = 0, n = iters, acc = 0 }
       let x1 = monotonic {}
