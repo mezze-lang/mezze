@@ -1617,6 +1617,123 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
          * operand, and the body indexes `values` directly. No element of
          * `entryNames` is touched per call.
          */
+        /**
+         * THE ALL-LONG RESULT, re-tried on SVM after a JVM-only verdict.
+         *
+         * <p>`computeResultShape` returns `getOrCreateAllObjects` unconditionally,
+         * so spreading a record of longs BOXES every field, while the same record
+         * written field by field reaches `MakeRecord2.doLongLong` and keeps
+         * `long[]`. That is most of why `bench/cases/recsplit` reads 8 058 ps for
+         * a carried spread against 1 968 for the explicit spelling on SVM.
+         *
+         * <p>TRIED ON 2026-12-12 AND REVERTED ON JVM NUMBERS: the dropped spread
+         * went 1 059 -> 414 (2.6x better, at the control) and the CARRIED one
+         * 3 160 -> 4 617 (1.45x worse), so the common shape regressed. Re-tried
+         * because that verdict was measured on the wrong target — the change
+         * removes a `Long` allocation per field, SVM is worse at per-operation
+         * work, and the JVM's counter-case leaned on escape analysis SVM does
+         * less well. The fused tail loop inverted between targets the same way.
+         *
+         * <p>GUARDED FOUR WAYS, because an unboxed result is sound only when
+         * every value really is a long: one spread entry, the source shape
+         * all-LONG, the result adding NO field (a new field's value is an
+         * arbitrary Object), and every explicitly written value a `Long` at
+         * runtime. Anything else falls through to {@link #doCachedShape}.
+         */
+        @Specialization(guards = {
+            "spreadIdx >= 0",
+            "longResultShape != null",
+            "shapeMatches(values, spreadIdx, cachedSrcShape)",
+            "allExplicitAreLongs(values, fieldMap)"
+        }, limit = "3", excludeForUncached = true)
+        public static MezzeRecord doCachedAllLong(
+                String[] entryNames, @Variadic Object[] values,
+                @Cached("singleSpreadIndex(entryNames)") int spreadIdx,
+                @Cached("shapeAtOrNull(values, singleSpreadIndex(entryNames))") com.mezze.interpreter.values.MezzeRecord.Shape cachedSrcShape,
+                @Cached("computeResultShapeAllLong(entryNames, shapeAtOrNull(values, singleSpreadIndex(entryNames)))") com.mezze.interpreter.values.MezzeRecord.Shape longResultShape,
+                @Cached(value = "computeFieldMap(entryNames, cachedSrcShape)", dimensions = 1) int[] fieldMap) {
+            MezzeRecord src = (MezzeRecord) values[spreadIdx];
+            long[] out = new long[fieldMap.length];
+            for (int i = 0; i < out.length; i++) {
+                int mapping = fieldMap[i];
+                // An all-LONG shape puts field i at long slot i, so the field
+                // index IS the slot index — true of the source by the guard and
+                // of the result by construction.
+                out[i] = mapping >= 0
+                    ? src.getLongField(mapping)
+                    : (long) (Long) values[-mapping - 1];
+            }
+            return new MezzeRecord(longResultShape, out, EMPTY_DOUBLES, EMPTY_OBJECTS);
+        }
+
+        /** Every field of [s] in LONG storage; false for null or fieldless. */
+        static boolean isAllLong(com.mezze.interpreter.values.MezzeRecord.Shape s) {
+            if (s == null || s.getFieldCount() == 0) return false;
+            for (int i = 0; i < s.getFieldCount(); i++) {
+                if (s.getFieldLocation(i).storageType
+                        != com.mezze.interpreter.values.MezzeRecord.FieldLocation.StorageType.LONG) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Each explicitly written value is a `Long`, so the result can be unboxed. */
+        static boolean allExplicitAreLongs(Object[] values, int[] fieldMap) {
+            for (int mapping : fieldMap) {
+                if (mapping < 0 && !(values[-mapping - 1] instanceof Long)) return false;
+            }
+            return true;
+        }
+
+        /**
+         * The all-LONG result shape, or null when one is not available: the
+         * source must be all-LONG and the spread must not ADD a field, since a
+         * field the source does not have cannot be read out of its `long[]`.
+         */
+        @CompilerDirectives.TruffleBoundary
+        static com.mezze.interpreter.values.MezzeRecord.Shape computeResultShapeAllLong(
+                String[] entryNames, com.mezze.interpreter.values.MezzeRecord.Shape srcShape) {
+            // AOT ONLY, and the asymmetry is MEASURED on both targets rather
+            // than assumed. `bench/cases/recsplit`, interleaved, controls steady:
+            //
+            //                        JVM                      SVM
+            //   spread, DROPPED   1 051 -> 418  2.5x better   1 469 -> 509  2.9x better
+            //   spread, CARRIED   3 107 -> 4 578 1.48x WORSE  8 035 -> 7 918  neutral
+            //
+            // The dropped shape wins on both: with `long[]` storage the record
+            // never escapes and is removed outright, landing on the control. The
+            // CARRIED shape is where the targets part — the JVM regresses 1.48x
+            // and SVM does not move at all, so on the target that ships this is
+            // a 2.9x with no counter-case, and on the JVM it is a trade this
+            // declines to make. Same shape of decision as the fused tail loop,
+            // and the same resolution.
+            //
+            // `MEZZE_FORCE_LONG_SPREAD=1` forces it on anywhere, so the JVM
+            // counter-case stays re-measurable when Graal or the shape economics
+            // change. Read here rather than in a `static final`: this method is
+            // already boundaried and runs once per specialization, and SVM folds
+            // static initialisers at image build time.
+            if (!com.oracle.truffle.api.TruffleOptions.AOT
+                    && System.getenv("MEZZE_FORCE_LONG_SPREAD") == null) {
+                return null;
+            }
+            if (!isAllLong(srcShape)) return null;
+            java.util.LinkedHashMap<String, Object> fieldOrder = new java.util.LinkedHashMap<>();
+            for (String name : entryNames) {
+                if ("__spread__".equals(name)) {
+                    for (int j = 0; j < srcShape.getFieldCount(); j++) {
+                        fieldOrder.put(srcShape.getFieldName(j), null);
+                    }
+                } else {
+                    fieldOrder.put(name, null);
+                }
+            }
+            if (fieldOrder.size() != srcShape.getFieldCount()) return null;
+            String[] resultNames = fieldOrder.keySet().toArray(new String[0]);
+            return com.mezze.interpreter.values.ShapeCache.getOrCreateAllLong(resultNames);
+        }
+
         @Specialization(guards = {
             "spreadIdx >= 0",
             "shapeMatches(values, spreadIdx, cachedSrcShape)"

@@ -553,6 +553,49 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5n. THE REVERTED PRIMITIVE SPREAD IS A 2.9x WIN ON SVM — same experiment, right target, and the counter-case does not exist there
+
+**A verdict reached on the JVM was wrong for the target that ships, and this is
+the second time today.** `computeResultShape` returns `getOrCreateAllObjects`
+unconditionally, so spreading a record of longs BOXES every field while the same
+record written out field by field keeps `long[]`. An all-long result shape was
+tried on 2026-12-12 and REVERTED because the common shape regressed — on JVM
+numbers. Re-measured on both targets, `bench/cases/recsplit`, interleaved twice,
+controls steady:
+
+| | JVM | SVM |
+|---|---|---|
+| spread, DROPPED | 1 051 -> 418 — **2.5x better** | 1 469 -> 509 — **2.9x better** |
+| spread, CARRIED | 3 107 -> 4 578 — **1.48x WORSE** | 8 035 -> 7 918 — **neutral** |
+| carried, explicit (control) | 414-422, unmoved | 1 951-1 973, unmoved |
+
+**The dropped shape wins on both targets and lands exactly on the arity
+control** (509 against 509-518): with `long[]` storage the record never escapes
+and is removed outright. **The carried shape is where the targets part** — the
+JVM gives up 1.48x and SVM does not move at all. So on the production target this
+is a 2.9x with no counter-case, and the reason the original verdict said
+otherwise is that it was measured on the other target.
+
+SHIPPED GATED ON `TruffleOptions.AOT`, the same resolution as the fused tail
+loop, with `MEZZE_FORCE_LONG_SPREAD=1` to force it anywhere so the JVM's
+counter-case stays re-measurable. Verified in both directions: SVM 1 469/1 473 ->
+516/509, and the JVM is UNCHANGED from the pre-change build (carried
+3 092/3 112 against 3 043/3 101, dropped 1 062/1 063 against 1 069/1 058).
+`:interpreter:test` green, 8 007 tests.
+
+GUARDED FOUR WAYS, because an unboxed result is sound only when every value is
+really a long: one spread entry, the source shape all-LONG, the result adding NO
+field (a field the source lacks cannot be read out of its `long[]`), and every
+explicitly written value a `Long` at RUNTIME. Anything else falls through to the
+boxed path.
+
+**WHAT THIS DOES NOT FIX, stated plainly: the carried spread is still 7 918
+against 1 951 for the explicit spelling — the 4x that made this row interesting
+is untouched.** The win is confined to the shape whose result is discarded, which
+is the rarer one. What the measurement does establish is that the boxing was
+never the carried shape's problem on SVM: removing it entirely moved that row by
+1%. Whatever the remaining 4x is, it is not the `Long` allocations.
+
 ### 5m. A RANDOM DRAW COSTS 51 ns — 79x the loop control, and the effects group's first measured op outside `mutation`
 
 `std::effects::random` has 18 public operations and had ZERO rows. It sits in the
