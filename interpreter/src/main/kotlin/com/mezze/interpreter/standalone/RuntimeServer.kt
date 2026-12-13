@@ -388,7 +388,9 @@ object RuntimeServer {
             val py = guestOptions.getOrPut("python") { linkedMapOf() }
             py["python.PosixModuleBackend"] = "java"
             py["python.WarnExperimentalFeatures"] = "false"
-            polyglot.pythonPath?.takeIf { it.isNotBlank() }?.let { py["python.PythonPath"] = it }
+            com.mezze.interpreter.polyglot.PolyglotManifest
+                .pythonPathRoot(projectRoot, polyglot.pythonPath)
+                ?.let { py["python.PythonPath"] = it }
             for ((k, v) in polyglot.pythonOptions) py["python.$k"] = v
         }
         if (enableJs) {

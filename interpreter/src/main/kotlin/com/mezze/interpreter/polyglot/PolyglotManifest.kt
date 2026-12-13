@@ -172,6 +172,22 @@ object PolyglotManifest {
         return candidate.takeIf { File(it).isDirectory }
     }
 
+    /**
+     * The `python.PythonPath` GraalPy should import from, or null for none.
+     *
+     * An explicit `[polyglot.python] python_path` wins, as given. Otherwise
+     * the python provider's `runtime_dir` — where its install template put
+     * `[polyglot.python] packages` (`pip install --target .deps/python …`) —
+     * when that directory EXISTS. Without this fallback sync installed numpy
+     * into `.deps/python` and nothing ever told GraalPy to look there, so
+     * `import numpy` failed with ModuleNotFoundError: the same gap
+     * [commonJsRoot] closes for `require`.
+     */
+    fun pythonPathRoot(projectRoot: File, explicitPythonPath: String?): String? {
+        explicitPythonPath?.takeIf { it.isNotBlank() }?.let { return it }
+        return findProviderRuntimeDir(projectRoot, "python")?.takeIf { File(it).isDirectory }
+    }
+
     fun findProviderRuntimeDir(projectRoot: File, language: String): String? {
         val depsDir = File(projectRoot, ".deps/mezze")
         if (!depsDir.isDirectory) return null

@@ -589,7 +589,11 @@ object EmbeddedExec {
             // resource lib. The manifest may override via [polyglot.python.options].
             py["python.PosixModuleBackend"] = "java"
             py["python.WarnExperimentalFeatures"] = "false"
-            polyglot.pythonPath?.takeIf { it.isNotBlank() }?.let { py["python.PythonPath"] = it }
+            // The explicit python_path (or the binary's venv sidecar), else
+            // the python provider's runtime_dir that `mez sync` pip-installed into.
+            com.mezze.interpreter.polyglot.PolyglotManifest
+                .pythonPathRoot(File("."), polyglot.pythonPath)
+                ?.let { py["python.PythonPath"] = it }
             for ((k, v) in polyglot.pythonOptions) py["python.$k"] = v
         }
         if (enableJs) {
