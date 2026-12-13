@@ -553,6 +553,47 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5q. THE SENTINEL DESIGN IS WORTH 21x, MEASURED — the abort would go from 30x Java to ~1.4x
+
+Priced the design before building it, which is this file's own rule. The probe is
+one line: `doAbortDirect` RETURNS its argument instead of throwing. That is
+semantically wrong in general and exactly right for `effectsurface` k6 — because
+abort is TAIL-POSITION-ONLY, returning the value is equivalent whenever the
+perform body IS the op call, and k6's checksum comes back correct
+(`sum=200000010000000`), which is the equivalence verified rather than assumed.
+
+| | abort/iter | net of the install | young GC |
+|---|---|---|---|
+| with the throw (shipped) | 91 224 | **68 589** | **204** |
+| returning instead | **25 852** | **3 217** | **2** |
+
+**THE THROW IS 65 372 ps — 21x everything else on the row put together.** And
+against `bench/java` kernel 10, a Java throw that C2 cannot elide at 2 284 ps:
+**the abort goes from 30x Java to ~1.4x Java, which is parity.** The GC column
+confirms the mechanism independently — 204 collections become 2, so the
+`AbortPerformException` allocation disappears along with the unwind.
+
+THE DESIGN, now justified by a number rather than an argument. `cont.abort`
+returns an internal sentinel carrying the value and the owner slot; the op
+dispatch checks for it with a type test on a value already in a register and
+returns it onward; the enclosing `perform` unwraps it. An unwind becomes a
+branch, and it lands in one compilation unit where Graal can fold it — which is
+exactly how Java reaches 2 284 ps on kernel 10 and 49 ps on kernel 9.
+
+WHAT STILL HAS TO BE SOLVED, and why this entry stops at the ceiling rather than
+shipping a protocol: a sentinel is only sound where the abort is in tail position
+AND the value cannot be mistaken for a user value. Non-tail aborts,
+cross-thread aborts through `SpawnSupport`, nested performs, and
+`finalize_scope` (which already SWALLOWS aborts, per
+`HandlerTailPositionValidator`) each need a decision. The realistic shape is a
+HYBRID: sentinel on the common path, the exception retained as the fallback —
+which also means the 21x is an upper bound that the fallback's share will reduce.
+
+Two things that make this cheaper than it looks: `OpCallNode` already
+force-inlines the handler impl through a PIC, so the frames are already
+collapsed; and `doAbortDirect` already identifies the abort singleton at
+specialization time, so the place to return a sentinel from is already written.
+
 ### 5p. `abort` HAD NO FAST PATH WHERE `resume` HAS ONE — fixed, 1.09x, and the chain has more links than one
 
 The Java baseline put the abort at ~3 760x Java, the largest gap on the surface,
