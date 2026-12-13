@@ -553,6 +553,55 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5j. THE ABORT IS ~91% UNWIND AND ~9% ALLOCATION — the largest row in this file finally has a cause
+
+The abort is 106 180 ps over the install on SVM (the case prescribes k6 minus k5),
+and until now it had only a list of eliminations. A `resume` through the same
+handler is FREE — kernel 4 is 832 against kernel 3's 833 — so the whole gap is
+what throwing costs.
+
+PROBE: throw a PRE-ALLOCATED exception instead of a fresh one, keeping the
+unwind identical. Interleaved, on a box at load 10 so the absolutes are inflated
+and only the ratio is claimed:
+
+| | abort/iter |
+|---|---|
+| a fresh exception per abort (shipped) | 143 931 / 141 321 |
+| one pre-allocated instance | **131 843 / 127 236** |
+
+**The allocation is ~9% (8.4% and 10.0% across the two pairs). The other ~91% is
+the THROW AND CATCH ITSELF.** Everything else on this path was already
+eliminated: stack-trace capture is suppressed in the constructor
+(`super(null, null, 0, null)`, "costs ~1-5us per abort. #57"), `routeAbort`
+allocates nothing on the handled path, the lookup route is within 1.1% (kernel
+11), the assumption invalidation is 20%, and the fused tier is gated off on SVM.
+
+WHY THE UNWIND CANNOT FOLD, as far as reading shows: the abort is thrown inside
+`effect-handler-abort`, a hand-built `MezzeRootNode`, reached by an indirect call
+from the handler's operation body, and caught by the BDSL `Handle` operation's
+`TryCatchOtherwise` several frames up. Throw and catch are in DIFFERENT
+compilation units, so Graal cannot turn the pair into a branch, and the note in
+kernel 5's comment says a handler "cannot be inlined (a handler is not in the
+inliner's whitelist)".
+
+**AND THE EXCEPTION CANNOT SIMPLY BE SHARED, which the probe proved by failing
+first.** `AbortPerformException.owner` is MUTATED by `routeAbort`
+(`abort.owner = slot`), so a reused instance arrives carrying a stale slot and
+the abort is delivered to the wrong `perform` — the build died with
+`Expected record for field 'ns', got: Long`. The probe only became valid once it
+reset `owner` before throwing, which is sound for ONE kernel (single-threaded,
+one handler, never nested) and not in general. So the 9% is not free to collect:
+it needs a per-thread instance or a reset protocol, for a ninth of the row.
+
+**THE 91% IS WHERE THE WORK IS, AND `abort` BEING TAIL-POSITION-ONLY IS WHAT
+MAKES A FIX THINKABLE.** `project_resume_abort_tail_position_only` holds that an
+abort can only appear in tail position of an operation body — so the handler
+could RETURN a sentinel that the perform site interprets, instead of throwing
+through frames that cannot inline. That is a redesign of the abort protocol
+touching the BDSL `Handle`, `OpCallNode` and the spawned-thread dispatch, not an
+afternoon's edit, and it should be costed against the ceiling: a free abort would
+take this kernel from ~141 000 to near the install's ~34 600, about 4x.
+
 ### 5i. SHARING THE FIELDLESS RECORD IS 1.5x SLOWER — the allocation was already free, and this is the counter-case to the `Some` cache
 
 TRIED AND REVERTED. Every zero-argument call in Mezze is written `f {}`, and
