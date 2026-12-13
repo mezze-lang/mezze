@@ -1000,3 +1000,7 @@ sorted_set	count	775177377	2e5	200000	setprobe:10	2026-12-12
 # both sides.
 set	fold	2451826000	2e5	200000	setprobe:11	2026-12-12
 sorted_set	fold	1545506915	2e5	200000	setprobe:12	2026-12-12
+mutation	string_char_at	9502	2e7	1	mutabi:7 SVM	2026-12-13
+mutation	string_len	2392	2e7	1	mutabi:8 SVM	2026-12-13
+mutation	get	7701	2e7	1	mutabi:6 SVM	2026-12-13
+mutation	read_int	646	2e7	1	mutabi:3 SVM	2026-12-13

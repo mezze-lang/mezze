@@ -475,6 +475,53 @@ walk ignore its stop — exactly those two tests failed and the three that shoul
 not care did not. Recorded in the test header, because a future rewrite onto the
 non-stopping walk would not be caught there.
 
+### 5g. `char_at` was the last op off the typed native ABI — 2.05x on SVM, and it was somebody's negative control
+
+`bench/cases/mutabi` on the production target found one row far out of line:
+
+| kernel | JVM | SVM | |
+|---|---|---|---|
+| 2 call baseline | 663 | 789 | |
+| 3 `read_int` (typed) | 640 | 646 | the ABI holds on SVM |
+| 6 `seq::get` (typed, returns an Option) | 5 921 | 7 701 | |
+| **7 `char_at` (NOT typed)** | 8 906 | **19 437** | **25x the baseline** |
+| 8 `string_len` (typed) | 1 953 | 2 392 | |
+
+The typed-ABI ops land at or below the call baseline on SVM, so that work holds
+on the target that ships. `char_at` was the one op never ported, and it was
+2.2x worse on SVM than on the JVM.
+
+PORTED — a named `charAt(Any, Long)` plus `registerOLO`, the shape six other ops
+already use. **19 437 -> 9 502 on SVM (2.05x), 8 906 -> 6 326 on the JVM
+(1.41x)**, checksums identical, controls steady, `:interpreter:test` green.
+
+IT LANDS AT `seq::get`, NOT AT THE BASELINE, AND THAT WAS PREDICTED: the op
+allocates a variant AND a String per call, and `seq::get` — typed, also
+returning an Option — sits at 7 701. The Option is the remaining floor and
+removing it is a different change.
+
+**IT WAS A NEGATIVE CONTROL AND I SPENT IT DELIBERATELY.**
+`ObjectReceiverTypedShapeTest` held `char_at` unported on purpose, asserting
+`assertNull` on its shape, so that the other ops' gains could be read against an
+op that did NOT move (9 692 through the boundary against 8 906 once everything
+else was ported). That experiment is concluded and both its columns are
+preserved in that file's header and here. Keeping a 19 437 ps op slow to protect
+a control for finished work is the wrong trade — but the role is not vacated:
+`__native_mut_string_read` is still on no shape and the test now carries the
+control there, with a message saying what is lost if it ever gains one.
+
+AND THE ARMED-NESS CHECK CORRECTED THE COMMENT I WROTE WITH IT. Making the typed
+handler return `None` unconditionally failed exactly TWO tests of 93 — the new
+one and `MutationRuntimeTest.test MutString char_at`. That second test is a
+SINGLE call, so a loop is not what makes the compiler emit the typed shape; any
+call it reaches gets it, and my first draft claimed otherwise. What the new value
+test adds over the existing one is the out-of-range half, which nothing covered
+for the mut op, and the loop regime the benchmark measures. The REGISTRATION test
+is the only genuinely new guard, because no value test can see which of the two
+paths produced the answer.
+
+First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
+
 ### 5f. THE TWO LARGEST OPEN ROWS ARE 2.2x WORSE ON SVM — and the two conclusions I corrected into them both survive
 
 `bench/cases/effectsurface` on the production target, n=2e7, read as the case
@@ -8655,12 +8702,26 @@ it is paying deoptimisation, not just bookkeeping.~~
 > that may `grow()`, three or five array stores, three counter updates, and
 > `invalidateAssumptions` — all behind the boundary. With the invalidation
 > skipped the row is 12 007, and the only expensive thing left in that list is
-> THE CROSSING ITSELF: `project_native_boundary_is_the_per_op_floor` prices a
+> THE CROSSING ITSELF: ~~`project_native_boundary_is_the_per_op_floor` prices a
 > boundaried native call at 4 196 ps, and a push and a pop are TWO crossings an
-> iteration, so ~8 400 of the 12 007. That is an inference from a figure measured
-> elsewhere, not a measurement of this site, and it is the only candidate in the
-> list whose scale fits — five array stores and six counter updates are tens of
-> picoseconds.
+> iteration, so ~8 400 of the 12 007.~~
+>
+> **WITHDRAWN 2026-12-13 — I MISREAD THE FIGURE I BUILT THAT ON.** The 4 196 ps
+> is `bench/cases/mutabi` kernel 3 BEFORE the native-ABI fix, where the call was
+> boundaried AND variadic-boxed through an `Object[]`; the same call with a typed
+> shape and no boundary is **640**, which is the ordinary-Mezze-call baseline of
+> 658. So that row prices BOUNDARY PLUS BOXING PLUS THE OLD ABI TOGETHER
+> (~3 556 ps between the two spellings) and says nothing about what a crossing
+> costs on its own. **There is no per-crossing price anywhere in this ledger**, so
+> the "~8 400 of the 12 007 is two crossings" arithmetic has no support and is
+> withdrawn. The honest position is the one this entry started from: the 12 007
+> has no identified mechanism.
+>
+> What the list still establishes is a NEGATIVE: five array stores and six
+> counter updates are tens of picoseconds, so the cost is not the bookkeeping
+> those lines perform. Whether it is the crossing, the `STATE.get()` under PE, or
+> something not in the list is open — and pricing a crossing cleanly needs a
+> kernel pair differing ONLY by the annotation, which does not exist yet.
 >
 > So the lever is not removing the boundary, which is 4.6x worse, nor removing
 > the `ThreadLocal`, which reached 21 639 on its own. **It is removing BOTH, and

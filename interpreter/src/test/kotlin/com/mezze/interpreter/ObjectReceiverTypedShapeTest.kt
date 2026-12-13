@@ -27,7 +27,7 @@ import kotlin.test.assertNull
  * | 4 `incr` | 4 710 | **774** | 13 → 3 |
  * | 5 `seq::size` | 4 209 | **1 774** | → 3 |
  * | 6 `seq::get` | 7 850 | **5 921** | 19 — it allocates an Option |
- * | 7 `char_at` NOT ported | 9 692 | 8 906 | the negative control |
+ * | 7 `char_at` then unported | 9 692 | 8 906 | PORTED 2026-12-13: see below |
  * | 8 `string_len` | 3 962 | **1 953** | 13 → 3 |
  *
  * `read_int` and `incr` land AT the ordinary-call baseline, 6.6x and 6.1x, with
@@ -115,16 +115,112 @@ class ObjectReceiverTypedShapeTest {
     }
 
     /**
-     * The NEGATIVE CONTROL for the whole change. `string_char_at` allocates a
-     * variant and a String per call, is on no shape, and does not move:
-     * 9 692 ps through the boundary against 8 906 with every other op ported.
-     * If it ever moved, the measurement would be reading something other than
-     * the shape.
+     * THE NEGATIVE CONTROL, which is now `string_read` ALONE.
+     *
+     * `string_char_at` held this role: on no shape, allocating a variant and a
+     * String per call, and not moving — 9 692 ps through the boundary against
+     * 8 906 with every other op ported. **It was ported on 2026-12-13 and the
+     * control was spent deliberately**, because once `ab.sh` could measure SVM
+     * it turned out to be the worst row in `mutabi` on the target that ships:
+     * 19 437 ps/iter against a 771 ps call baseline, and 2.2x its own JVM cost.
+     * Keeping an op that slow in order to preserve a control for a concluded
+     * experiment is the wrong trade; the experiment's numbers are preserved in
+     * this file's header and in PERF-LOG, which is what a concluded control is
+     * for.
+     *
+     * `__native_mut_string_read` still carries the role: it is on no shape, so
+     * if a future measurement credits the typed shape with something, this
+     * assertion still says what an unported op looks like.
      */
     @Test
     fun `an unported op stays on no shape`() {
-        assertNull(TypedNativeHandlers.lookupOLO("__native_mut_string_char_at"))
-        assertNull(TypedNativeHandlers.lookupOL("__native_mut_string_read"))
+        assertNull(
+            TypedNativeHandlers.lookupOL("__native_mut_string_read"),
+            "string_read gained a shape — the negative control is gone and the " +
+                "typed-shape measurements have nothing left to be read against",
+        )
+    }
+
+    /**
+     * `char_at`'s wiring. Lose it and the op returns to `CallNativeScalar`'s
+     * boundary, which measured 19 437 ps on SVM against 9 502 on the shape —
+     * 2.05x — and 8 906 against 6 326 on the JVM.
+     *
+     * The floor is NOT the call baseline, and the test says so rather than
+     * implying a better number is available: the op allocates a variant and a
+     * String per call, and `__native_mut_seq_get` — typed, also returning an
+     * Option — sits at 7 701 on SVM. Removing the Option is a different change.
+     */
+    @Test
+    fun `mut_string_char_at is registered in the OLO shape`() {
+        assertNotNull(
+            TypedNativeHandlers.lookupOLO("__native_mut_string_char_at"),
+            "lost the (Object, long) -> Object registration; char_at is back on " +
+                "CallNativeScalar's boundary and 2.05x slower on SVM",
+        )
+    }
+
+    /** It must also stay on the ordinary registry, like every other port. */
+    @Test
+    fun `mut_string_char_at keeps its ordinary handler too`() {
+        assertNotNull(NativeHandlers.handlerOf("__native_mut_string_char_at"))
+    }
+
+    /**
+     * THE VALUE, IN A LOOP, INCLUDING THE OUT-OF-RANGE CONVENTION — which is
+     * the part a port can silently change. The old op read its receiver and
+     * index out of a `NativeArgs`; the typed one takes them as positional
+     * parameters, so getting the order wrong would index the string by the
+     * character and still typecheck. A NUL from `charAt` means out of range and
+     * becomes `None`, which is the record handler's convention and is kept.
+     *
+     * 'c' is at index 2 of "abcde" and `char::to_int` makes it 99, so the value
+     * proves the parameters did not swap; index 99 returns `None` and adds 1000,
+     * proving the NUL convention survived. 99 x 99 + 1000 = 10 801.
+     *
+     * UNLIKE a `@Cached` specialisation, this IS reachable from
+     * `MezzeTestHelper.run`: the typed shape is chosen by the BYTECODE COMPILER
+     * when it emits the call, not by a Truffle specialisation that only arms
+     * under the JIT, so the interpreter executes whichever path was emitted.
+     *
+     * VERIFIED ARMED by making `charAt` return `None` unconditionally: exactly
+     * TWO tests of 93 failed — this one (10 801 against 100 000, every lookup
+     * missing) and `MutationRuntimeTest.test MutString char_at` (98 against -1).
+     *
+     * WHICH MEANS THE OVERLAP IS WORTH STATING: that existing test is a SINGLE
+     * call and it caught the same break, so a loop is NOT what makes the
+     * compiler emit the typed shape — any call it reaches gets it, and an
+     * earlier draft of this comment claimed otherwise. What this case adds over
+     * the existing one is the OUT-OF-RANGE half, which nothing covered for the
+     * mut op (`StringIntegrationTest` covers it for `str::char_at`, a different
+     * native), plus the loop regime the benchmark actually measures. The
+     * REGISTRATION test above is the genuinely new guard: no value test can see
+     * which of the two paths produced the answer.
+     */
+    @Test
+    fun `char_at indexes correctly and reports out of range in a compiled loop`() {
+        assertEquals(
+            10801L,
+            MezzeTestHelper.run(
+                """
+                use std::effects::mutation::{ LocalMut, string_to_mut, string_char_at }
+                use std::char
+
+                let main = {} -> perform LocalMut in do
+                  let s = string_to_mut { s = "abcde" }
+                  let hit = { i } ->
+                    match string_char_at { s = s, i = i } is
+                      Some { val } -> char::to_int { c = val }
+                      None -> 1000
+                  let go = { i, acc } ->
+                    if i <= 0 then acc
+                    else go { i = i - 1, acc = acc + hit { i = 2 } }
+                  go { i = 99, acc = 0 } + hit { i = 99 }
+
+                main {}
+                """.trimIndent(),
+            ),
+        )
     }
 
     /** The value, through the path the bytecode compiler actually emits. */

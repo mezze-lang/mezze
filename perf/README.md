@@ -57,7 +57,7 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [mutation](effects/effects-mutation.md) | 123 | 0 | 0 | 0% |
+| [mutation](effects/effects-mutation.md) | 123 | 0 | 4 | 0% |
 | [http](effects/effects-http.md) | 115 | 0 | 0 | 0% |
 | [async](effects/effects-async.md) | 78 | 0 | 0 | 0% |
 | [stm](effects/effects-stm.md) | 34 | 0 | 0 | 0% |
@@ -89,7 +89,7 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **0** | **0** | **0%** |
+| **subtotal** | **566** | **0** | **4** | **0%** |
 
 ## Codecs
 
@@ -146,12 +146,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 176 | 131 | 28% |
-| Effects | 566 | 0 | 0 | 0% |
+| Effects | 566 | 0 | 4 | 0% |
 | Numbers and math | 102 | 4 | 1 | 4% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **204** | **149** | **14%** |
+| **TOTAL** | **1474** | **204** | **153** | **14%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

@@ -230,6 +230,7 @@ object MutOps {
         TypedNativeHandlers.registerOLO("__native_mut_seq_get", ::seqGet)
         TypedNativeHandlers.registerOOB("__native_mut_set_contains", ::setContains)
         TypedNativeHandlers.registerOL("__native_mut_set_size", ::setSize)
+        TypedNativeHandlers.registerOLO("__native_mut_string_char_at", ::charAt)
         TypedNativeHandlers.registerOL("__native_mut_string_len", ::stringLen)
     }
 
@@ -408,14 +409,29 @@ object MutOps {
         UNIT
     }
 
-    /** NUL means out of range here, which is the record handler's own
-     *  convention and is kept rather than improved. */
+    /**
+     * NUL means out of range here, which is the record handler's own
+     * convention and is kept rather than improved.
+     *
+     * EXTRACTED SO IT CAN BE A METHOD REFERENCE on the typed path. It was the
+     * only op in `bench/cases/mutabi` left off that path and it was the case's
+     * worst row BY FAR on the production target: 19 437 ps/iter against a
+     * 771 ps call baseline, and 2.2x its own JVM cost of 8 906. The typed
+     * `OLO` shape it needs already existed and six other ops use it.
+     *
+     * The Option it returns still allocates, and that part is not fixed here —
+     * `__native_mut_seq_get` is on the typed path, returns an Option too, and
+     * still costs 7 721 on SVM. So the ceiling for this op is about that, not
+     * the call baseline.
+     */
+    private fun charAt(o: Any, v: Long): Any {
+        val ch = mstr(o, "__native_mut_string_char_at").charAt(v.toInt())
+        return if (ch == '\u0000') MezzeVariant.none() else MezzeVariant.some(ch.toString())
+    }
+
     private val STRING_CHAR_AT = NativeOp("__native_mut_string_char_at",
         listOf(Param("s", SlotKind.OBJECT), Param("i", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a ->
-        val ch = mutStr(a, "__native_mut_string_char_at").charAt(a.long(1).toInt())
-        if (ch == '\u0000') MezzeVariant.none() else MezzeVariant.some(ch.toString())
-    }
+    ) { a -> charAt(a.obj(0), a.long(1)) }
 
     private val STRING_SET_CHAR_AT = NativeOp("__native_mut_string_set_char_at",
         listOf(

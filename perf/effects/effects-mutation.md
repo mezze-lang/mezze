@@ -4,7 +4,7 @@
 
 # mutation
 
-`std::effects::mutation` · 123 operations · 0 with a bench row · 0 with a number
+`std::effects::mutation` · 123 operations · 0 with a bench row · 4 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -57,7 +57,7 @@
 | `float_to_mut` | **UNMEASURED** | | | | |
 | `for_range` | **UNMEASURED** | | | | |
 | `for_range1` | **UNMEASURED** | | | | |
-| `get` | **UNMEASURED** | | | | |
+| `get` | 7 701 |  |  | — | mutabi:6 SVM |
 | `incr` | **UNMEASURED** | | | | |
 | `incr1` | **UNMEASURED** | | | | |
 | `insert` | **UNMEASURED** | | | | |
@@ -83,7 +83,7 @@
 | `read_bool` | **UNMEASURED** | | | | |
 | `read_char` | **UNMEASURED** | | | | |
 | `read_float` | **UNMEASURED** | | | | |
-| `read_int` | **UNMEASURED** | | | | |
+| `read_int` | 646 |  |  | — | mutabi:3 SVM |
 | `read_str` | **UNMEASURED** | | | | |
 | `remove` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
@@ -107,12 +107,12 @@
 | `sort` | **UNMEASURED** | | | | |
 | `sort_by` | **UNMEASURED** | | | | |
 | `string_append` | **UNMEASURED** | | | | |
-| `string_char_at` | **UNMEASURED** | | | | |
+| `string_char_at` | 9 502 |  |  | — | mutabi:7 SVM |
 | `string_clear` | **UNMEASURED** | | | | |
 | `string_delete` | **UNMEASURED** | | | | |
 | `string_insert` | **UNMEASURED** | | | | |
 | `string_is_empty` | **UNMEASURED** | | | | |
-| `string_len` | **UNMEASURED** | | | | |
+| `string_len` | 2 392 |  |  | — | mutabi:8 SVM |
 | `string_prepend` | **UNMEASURED** | | | | |
 | `string_reverse` | **UNMEASURED** | | | | |
 | `string_set_char_at` | **UNMEASURED** | | | | |
