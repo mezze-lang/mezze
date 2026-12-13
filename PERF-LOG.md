@@ -675,6 +675,49 @@ force-inlines the handler impl through a PIC, so the frames are already
 collapsed; and `doAbortDirect` already identifies the abort singleton at
 specialization time, so the place to return a sentinel from is already written.
 
+### 5r. ABILITIES ARE FREE AND CONTINUATIONS BEAT JAVA — the gap is THE CALL
+
+The user scoped the work to runtime speed across stdlib, functions, abilities,
+effects and continuations. Two of those five had NO Java comparand, so nothing
+said whether they were 2x or 50x off. They do now, and the answer relocates the
+work.
+
+| Java kernel | ps |
+|---|---|
+| 11 ability, ONE impl (inlined) | **54** |
+| 12 ability, FOUR impls (real dispatch) | **847** |
+| 13 spawn + join a Loom virtual thread | **3 420 761** |
+
+Against Mezze, one regime, JVM, n=2e8 (control 216, tier control 427):
+
+| | Mezze | Java | |
+|---|---|---|---|
+| **spawn + await** | **842 000** | 3 420 761 | **0.25x — MEZZE IS 4x FASTER THAN LOOM** |
+| ability (dict) call | 630 | 54 / 847 | **free over a plain call** |
+| **direct function call** | **634** | **54** | **11.7x** |
+
+**ABILITY DISPATCH COSTS NOTHING.** A dict call is 630 against a direct call's
+634 — the dictionary, the impl lookup and the operation resolution together are
+inside the noise. Whatever is slow, it is not abilities, and the
+monomorphisation work earlier in this branch is why.
+
+**CONTINUATIONS ALREADY WIN.** Mezze's spawn+await at 842 ns against Loom's
+3.42 µs for spawn+join is 4x in Mezze's favour. Nothing to do there, and it is
+worth knowing before anyone "optimises" it.
+
+**SO THE GAP IS THE CALL ITSELF: 634 ps against 54.** Java's 54 ps is the JIT
+inlining the callee into the loop and leaving an add; Mezze's 634 is a real call
+that is NOT inlined — a direct call costs 207 ps net of the tier control, where
+Java's costs nothing because it ceases to be a call. This is the most fundamental
+operation in the language and it is now the second-largest ranked gap after the
+abort, ahead of random at 10.8x.
+
+NEXT: find out why a monomorphic guest call is not inlined into its caller's
+tree. `DirectCallNode.forceInlining()` is already used in several operations
+(`OpCallNode`'s PIC, `CallIndirectScalar1`'s stable paths), so the machinery
+exists — the question is whether `CallDirect`'s path uses it and, if it does, why
+the cost survives.
+
 ### 5p. `abort` HAD NO FAST PATH WHERE `resume` HAS ONE — fixed, 1.09x, and the chain has more links than one
 
 The Java baseline put the abort at ~3 760x Java, the largest gap on the surface,

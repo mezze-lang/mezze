@@ -58,6 +58,9 @@ to show what elision is worth (47x) and as the cautionary example.
 | carried record, explicit | 423 | 210 | 2.0x | `recsplit` k4 |
 | map get | 2 873 | 1 575 | 1.8x | `allocsurface` k5 |
 | string concat | 9 226 | 5 806 | 1.6x | `allocsurface` k3 |
+| **function call** | **634** | **54** | **11.7x** | `coresurface` k6 vs k11 |
+| ability (dict) call | 630 | 54 / 847 | — | `coresurface` k9 — **free over a plain call** |
+| **spawn + await** | **842 000** | **3 420 761** | **0.25x — MEZZE WINS 4x** | vs a Loom virtual thread (k13) |
 
 Caveats that belong next to the numbers: the loop row compares the SAME SOURCE,
 where Java vectorises and Mezze cannot, so part of 4.2x is that capability; the

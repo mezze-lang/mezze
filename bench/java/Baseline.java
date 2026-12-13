@@ -201,6 +201,58 @@ public final class Baseline {
         return acc;
     }
 
+    // ---- ABILITY DISPATCH comparands -------------------------------------
+    // Mezze's `Ability.op {}` resolves an impl and calls its operation. Java's
+    // nearest equivalent is an interface call, and the ratio depends entirely on
+    // whether the call site is monomorphic, so BOTH are measured: a Mezze
+    // ability site with one impl should be compared with 11, and one with many
+    // impls with 12.
+
+    interface Adder { long add(long a, long b); }
+
+    static final Adder ONE_IMPL = (a, b) -> a + b;
+
+    static final Adder[] MANY_IMPLS = {
+        (a, b) -> a + b,
+        (a, b) -> a + b + 0,
+        (a, b) -> (a + b) | 0,
+        (a, b) -> (a + b) ^ 0,
+    };
+
+    /** 11. ONE IMPL — the peer of a Mezze ability with a single impl, where the
+     *  call site is monomorphic and the JIT can inline through it. */
+    static long abilityMono(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc = ONE_IMPL.add(acc, i);
+        return acc;
+    }
+
+    /** 12. FOUR IMPLS — megamorphic, so the JIT cannot inline the callee and
+     *  must dispatch. This is the honest upper bound for ability dispatch, and
+     *  the pair 11/12 brackets whatever Mezze does. */
+    static long abilityMega(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc = MANY_IMPLS[(int) (i & 3)].add(acc, i);
+        return acc;
+    }
+
+    /** 13. SPAWN AND JOIN a virtual thread — the peer of Mezze's spawn/await,
+     *  which `project_bdsl_yield_vs_boxing_elimination` prices at 842 ns. Loom
+     *  is the right comparand because Mezze's tasks are not OS threads either.
+     *  n is small by necessity: this allocates a thread per iteration. */
+    static long spawnJoin(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) {
+            final long v = i;
+            final long[] box = new long[1];
+            Thread t = Thread.ofVirtual().unstarted(() -> box[0] = v);
+            t.start();
+            try { t.join(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+            acc += box[0];
+        }
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
@@ -217,7 +269,10 @@ public final class Baseline {
             case 8 -> { label = "8 random draw    "; f = Baseline::randomDraw; }
             case 9 -> { label = "9 throw/catch    "; f = Baseline::throwCatch; }
             case 10 -> { label = "10 throw megamorph"; f = Baseline::throwCatchMegamorphic; }
-            default -> { System.out.println("usage: Baseline <1-10> <n>"); return; }
+            case 11 -> { label = "11 ability mono   "; f = Baseline::abilityMono; }
+            case 12 -> { label = "12 ability mega   "; f = Baseline::abilityMega; }
+            case 13 -> { label = "13 spawn+join vthr"; f = Baseline::spawnJoin; }
+            default -> { System.out.println("usage: Baseline <1-13> <n>"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);
