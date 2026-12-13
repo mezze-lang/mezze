@@ -475,6 +475,45 @@ walk ignore its stop — exactly those two tests failed and the three that shoul
 not care did not. Recorded in the test header, because a future rewrite onto the
 non-stopping walk would not be caught there.
 
+### 5f. THE TWO LARGEST OPEN ROWS ARE 2.2x WORSE ON SVM — and the two conclusions I corrected into them both survive
+
+`bench/cases/effectsurface` on the production target, n=2e7, read as the case
+prescribes (DIFFERENCES, never raw kernels), against the JVM rows in
+`perf/mechanisms.tsv`:
+
+| row | JVM | SVM | |
+|---|---|---|---|
+| effect op MINUS direct call | 8-9 ps | **15 ps** | an effect op is still about a direct call |
+| depth-4 chain MINUS 1 install | ~0 | **1 ps** | a handler chain's DEPTH is still free |
+| **handler install, net of the tier control** | 21 365 | **48 144** | **2.25x worse** |
+| **abort, net of the tier control** | 75 806 | **166 213** | **2.19x worse** |
+
+Raw kernels for the record: control 512, tier control 521, op+1 install 833,
+explicit resume 832, install/iter 48 665, abort/iter 166 734, chain depth 4 834,
+direct call 818.
+
+**THE TWO FINDINGS THIS FILE ALREADY CORRECTED HOLD ON BOTH TARGETS.** The
+depth-4 handler chain is free (1 ps, against ~0 on the JVM) and an effect
+operation costs about what a direct call costs (15 ps more, against 8-9). Those
+were the two claims the `effectsurface` rows were rewritten around, and changing
+target does not touch either — unlike `coresurface`'s option and variant rows,
+which turned out to be measuring the fused tier (5e). The difference is that
+these two are DIFFERENCES between kernels that share a regime, which is exactly
+why the case insists on them.
+
+**BUT THE BACKLOG RE-RANKS.** The install and the abort were the two largest open
+rows at 21 365 and 75 806; on the target that ships they are 48 144 and 166 213.
+The abort is now the single largest measured cost anywhere in this file, by a
+wide margin, and the install is second. Both roughly doubled, so the ORDER did
+not change — but the size of the prize did, and the `ThreadLocal`-plus-boundary
+analysis in the install entry was derived from JVM figures, including the 4 196 ps
+boundary-crossing price it leans on. That price needs an SVM version before the
+arithmetic there is trusted.
+
+Also worth noting for anyone pricing calls: a direct call is ~300 ps net of the
+tier control on SVM against ~8 on the JVM, so the ABSOLUTE cost of a call is far
+higher here while the RELATIVE placement of effects against calls is unchanged.
+
 ### 5e. THE FUSED TAIL LOOP IS A 4.2-4.7x PESSIMISATION ON THE PRODUCTION TARGET — A/B'd, and it is the largest measured gap in this file
 
 `MEZZE_NO_FUSED_TAIL=1` declines all three fused tail-loop tiers, so this is ONE
