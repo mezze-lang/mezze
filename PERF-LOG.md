@@ -553,6 +553,56 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5m. A RANDOM DRAW COSTS 51 ns — 79x the loop control, and the effects group's first measured op outside `mutation`
+
+`std::effects::random` has 18 public operations and had ZERO rows. It sits in the
+effects group: 600 operations, almost no coverage, which is where an unmeasured
+100x can hide. New case `bench/cases/random_cost`, n=2e6, every kernel summing to
+n so a dropped draw is visible:
+
+| kernel | JVM | SVM | vs control |
+|---|---|---|---|
+| 1 control | 274 | 652 | — |
+| **2 random_int 1..1** | 26 459 | **51 357** | **79x** |
+| 3 random_int wide | 38 273 | 62 665 | 96x |
+| 4 random_float | 21 417 | 35 227 | 54x |
+
+**A PRNG DRAW COSTS 51 ns ON SVM AND 26 ns ON THE JVM, against a floor of one or
+two.** This is the largest multiple over a control anywhere in this file.
+
+THE MECHANISM WAS READ OFF THE SOURCE BEFORE MEASURING, and the case records the
+prediction so the number could refute it. The only `impl Random` in the stdlib is
+`SeededRandom { seed: Int }`, so EVERY draw in EVERY program goes through
+`__native_seeded_random_*`, and each does:
+
+1. cross a `@TruffleBoundary`;
+2. take its arguments as a `MezzeRecord` — the RECORD ABI, so a record is built
+   per call instead of the typed scalar one;
+3. read `seed`, `min` and `max` out of it BY NAME — three string-keyed lookups;
+4. resolve per-context state, then `ConcurrentHashMap.get` on a BOXED `Long`
+   seed to find the generator;
+5. draw, which is the only step anybody asked for.
+
+Predicted 25-40 ns; measured 51. **AND THE ROWS CONFIRM THE FIELD-READ HALF
+INDEPENDENTLY: `random_float` reads ONE field and costs 35 227, `random_int`
+reads THREE and costs 51 357** — ~8 ns per extra string-keyed read, which is far
+too much for a field access and exactly what a name-keyed lookup behind a
+boundary costs. The wide-range row adds a further 11 308, so `nextInRange` does
+real work beyond the draw too.
+
+THE FIX IS MECHANICAL AND IN TWO PARTS, neither attempted yet: put these natives
+on the typed scalar ABI (removing the record and all three name-keyed reads, as
+`char_at`'s port did for 2.05x), and hold the generator rather than finding it by
+boxed key on every call. The ceiling is the ~1 ns a `ThreadLocalRandom` draw
+actually takes, so this is a 10-25x row, not a 20% one.
+
+WORTH NOTING ABOUT THE CASE ITSELF: the draws are CONSTRAINED so their answers
+are deterministic — `random_int { min = 1, max = 1 }` can only return 1 — which
+is what lets every row share the control's checksum. That guards the arithmetic,
+not the draw: a kernel that skipped its draw entirely would print the same
+checksum. What guards the draw is that removing it changes the TIME, which is the
+measurement itself. Said plainly in the case rather than implied.
+
 ### 5l. SVM IS FASTER AT BULK WORK AND SLOWER PER OPERATION — four measurements, one shape; and "the callback is free" survives the target change
 
 Four independent results today point the same way, and together they are more

@@ -1,0 +1,12 @@
+[package]
+name = "random_cost"
+version = "0.1.0"
+
+[[app]]
+name = "random_cost"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

@@ -4,7 +4,7 @@
 
 # random
 
-`std::effects::random` · 18 operations · 0 with a bench row · 0 with a number
+`std::effects::random` · 18 operations · 0 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@
 | `normal_pdf` | **UNMEASURED** | | | | |
 | `random_boolean` | **UNMEASURED** | | | | |
 | `random_element` | **UNMEASURED** | | | | |
-| `random_float` | **UNMEASURED** | | | | |
-| `random_int` | **UNMEASURED** | | | | |
+| `random_float` | 35 227 |  |  | — | random_cost:4 SVM |
+| `random_int` | 51 357 |  |  | — | random_cost:2 SVM |
 | `random_nat` | **UNMEASURED** | | | | |
 | `random_range` | **UNMEASURED** | | | | |
 | `seed_random` | **UNMEASURED** | | | | |

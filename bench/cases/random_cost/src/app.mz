@@ -1,0 +1,109 @@
+## WHAT A RANDOM DRAW COSTS — the first number for `std::effects::random`.
+##
+## WHY THIS CASE EXISTS. `std::effects::random` has 18 public operations and
+## ZERO rows in `perf/coverage.tsv`. It sits in the effects group, which carries
+## 600 operations and almost no coverage, and it is the part of that group most
+## likely to be hot in real code AND cheap to measure: a PRNG draw is pure
+## computation, so there is a hard floor to compare against — a few nanoseconds
+## at most, and arguably a few hundred picoseconds.
+##
+## WHAT READING THE IMPLEMENTATION PREDICTS, written down BEFORE measuring so
+## the number can refute it. The only `impl Random` in the stdlib is
+## `SeededRandom { seed: Int }`, so every draw in every program goes through
+## `__native_seeded_random_*`, and each of those does:
+##
+##   1. cross a `@TruffleBoundary`;
+##   2. take its arguments as a `MezzeRecord` — the RECORD ABI, so a record is
+##      built per call rather than the typed scalar one;
+##   3. read `seed`, `min` and `max` out of it BY NAME, three string-keyed
+##      field lookups;
+##   4. resolve per-context state and then `ConcurrentHashMap.get` on a BOXED
+##      `Long` seed to find the generator;
+##   5. and finally draw, which is the only step that was asked for.
+##
+## A per-call boundaried `ConcurrentHashMap` lookup measured ~29 700 ps on SVM
+## elsewhere in this ledger, so the prediction is 25-40 ns a draw against a
+## floor of about one. If the rows come back near the control instead, then
+## something already folds that path away and the reading above is wrong.
+##
+## EVERY KERNEL SUMS TO n, which is what makes the rows comparable and a dropped
+## draw visible. The draws are CONSTRAINED so their answers are deterministic
+## while the call path stays fully exercised: `random_int { min = 1, max = 1 }`
+## can only return 1, and `random_float` is reduced by a predicate that always
+## holds. A kernel that skipped its draw would still print the same checksum —
+## so the checksum guards arithmetic, not the draw; what guards the draw is that
+## removing it changes the TIME, which is the measurement itself.
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::effects::random::{ SeededRandom, random_int, random_float }
+use std::int
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+## Three warmups then two timed passes, as every other case in this directory
+## does: one row per process, min taken by the harness that reads them.
+let bench = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+## ── 1. CONTROL: the loop and one add. No draw, no effect operation.
+let go_ctrl = { i, acc } -> if i <= 0 then acc else go_ctrl { i = i - 1, acc = acc + 1 }
+
+## ── 2. random_int, THE SUBJECT. `min == max` so the answer can only be 1 and
+##      the checksum matches the control; the call, the record, the three
+##      string-keyed reads and the generator lookup all still happen.
+let go_rint = { i, acc } ->
+  if i <= 0 then acc
+  else go_rint { i = i - 1, acc = acc + random_int { min = 1, max = 1 } }
+
+## ── 3. random_int over a WIDE range, in case the range costs something — a
+##      rejection loop in `nextInRange` would show up here and not in row 2.
+let go_rwide = { i, acc } ->
+  if i <= 0 then acc
+  else go_rwide { i = i - 1, acc = acc + (if random_int { min = 0, max = 1000000 } >= 0 then 1 else 0) }
+
+## ── 4. random_float: a different native on the same path, reduced to a
+##      deterministic 1. `[0, 1)` means `>= 0.0` always holds.
+let go_rfloat = { i, acc } ->
+  if i <= 0 then acc
+  else go_rfloat { i = i - 1, acc = acc + (if random_float {} >= 0.0 then 1 else 0) }
+
+## NO `random_nat` ROW, deliberately. Its `max` is a `Nat` and a bare `0` is an
+## `Int`, so the call needs a conversion — which would sit INSIDE the timed loop
+## and be charged to the draw. It is the same native path as rows 2-4 anyway, so
+## the row would add a conversion's worth of noise and no new information.
+
+## NO outer `perform SystemTime`: `time_it` installs its own, so an outer one
+## never fires and the checker says so (W0401).
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 2000000 }
+  ## The handler is installed OUTSIDE the timed loop, so no row pays for the
+  ## install — `bench/cases/effectsurface` prices that separately and it is
+  ## 34 637 ps on SVM, which would swamp everything here.
+  perform SeededRandom { seed = 42 } in
+    if k == 1 then bench { name = "1 control        ", n = n, f = {} -> go_ctrl { i = n, acc = 0 } }
+    else if k == 2 then bench { name = "2 random_int 1..1", n = n, f = {} -> go_rint { i = n, acc = 0 } }
+    else if k == 3 then bench { name = "3 random_int wide", n = n, f = {} -> go_rwide { i = n, acc = 0 } }
+    else if k == 4 then bench { name = "4 random_float   ", n = n, f = {} -> go_rfloat { i = n, acc = 0 } }
+    else println { msg = "usage: random_cost <kernel 1-4> <n>" }
