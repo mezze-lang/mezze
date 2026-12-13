@@ -712,12 +712,45 @@ read does not box either. Both of the mechanisms the profile pointed at are
 therefore innocent on the primary target, which is why removing them changed
 nothing.
 
-**WHAT IS LEFT IS THE OPERATION BODY ITSELF**, and the honest position is that it
-needs a different tool than another variant: an IGV graph dump or a C2 inlining
-log for `SpreadRecord.doCachedShape` against `MakeRecord2.doLongLong`, to see
-whether it is being compiled at all comparably. Four variants have now been built
-and measured on a row that has not moved; a fifth is worth less than one look at
-the compiled graph.
+#### The compiler diagnostics: no cliff. THIS ROW IS DIFFUSE — treat it as closed.
+
+Took the different tool rather than a fifth variant. Three diagnostics, all on
+the JVM, all comparing kernel 5 against kernel 4:
+
+- **DEOPT IS NOT IT.** `MEZZE_TRACE_TTI=1` reports SIX transfers to interpreter
+  for each kernel — identical. No deopt loop.
+- **INLINING IS NOT REFUSED.** `-Djdk.graal.TraceInlining=true` shows
+  `SpreadRecord` with 37 `inline method` decisions and `MakeRecord` with 13, and
+  NO bailout, cutoff or "too large" anywhere. The spread is inlined; it is just
+  bigger.
+- **WHAT THE TRACE IS FULL OF** is `UnsafeByteArraySupport.getInt` x12 (bytecode
+  operand reads) and `FrameExtensionsUnsafe.setObject`/`setInt` x7 each (frame
+  traffic) — the variadic operand collection, not the record build.
+
+Together with the GC column above, every candidate is now eliminated: not
+allocation (kernel 4 allocates 37 collections' worth for free), not boxing on
+read (kernel 2 is the control), not the result storage, not the operand arity,
+not all three together, not deopt, not an inlining refusal.
+
+**SO THE 2 700 ps IS ACCUMULATED PER-OPERATION WORK WITH NO SINGLE CLIFF IN IT** —
+operand collection, frame stores, a shape guard and a field loop, all inlined and
+all executed, against `MakeRecord2.doLongLong`'s two primitive operands and a
+constructor. That is the same verdict the abort's profile reached by a different
+route, and it is worth stating plainly: **this row is DIFFUSE, and the next
+person should not spend a cycle looking for the thing that is wrong with it.**
+Arity-only measured 1.10x, which is what an incremental component is worth here;
+a genuinely tight 2-field spread (fixed arity AND unrolled AND no fieldMap) might
+collect two or three such components, and that is the realistic shape of any
+future win — not the 7.4x the ratio advertises.
+
+**A PROCESS ERROR THIS CAUGHT, worth more than the row: the first trace mentioned
+`SpreadRecordOne`, code reverted two commits earlier.** The SOURCE had been
+reverted and the CLI never rebuilt, so the binary under the microscope contained
+code that no longer existed in the tree. The GC measurements predate the
+re-application and stand; the first TTI and inlining runs do not, and were
+retaken after rebuilding. **Reverting a source file is not reverting the build** —
+`ab.sh`'s stamp check catches a stale CASE build and says so, but nothing catches
+a stale CLI.
 
 JFR also inflated k5 from 3 091 to 9 522 ps while leaving k4 at 429, which is the
 same conclusion arriving as instrument overhead: allocation sampling charges per
