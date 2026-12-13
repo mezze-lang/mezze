@@ -845,7 +845,33 @@ changed sequence at all. Kernel 5 was added to sum UNCONSTRAINED draws, making
 its checksum the sequence itself: `sum=99979776270` from the original code and
 from the fixed code, byte for byte.
 
-WHAT REMAINS. 32 574 is still 51x the control, and the rest is structural rather
+**AND A THIRD CACHE, 2026-12-13 (JVM — the primary target per the user's
+correction that GraalVM with JIT is the general use case):** the per-call
+`MezzeContext.get(null).nativeState(State.class, ..)` lookup.
+
+| kernel | before today | after the first two | **+ state cache** |
+|---|---|---|---|
+| random_int 1..1 | 26 459 | 18 914 | **16 081** |
+| random_float | 21 417 | 17 531 | **14 917** |
+
+**1.65x cumulative on `random_int` for the day on the primary target**, sequence
+verified identical (`sum=99979776270` at n=2e5, byte for byte with the original
+code), `:interpreter:test` green.
+
+TWO PROBES SIZED IT BEFORE IT WAS BUILT, and the second one mattered. Skipping
+the whole lookup gave 15 145 — about 4 ns a draw, a quarter of the row. But a
+CORRECT cache must still fetch the context to key on it, so a second probe kept
+the fetch and cached only `nativeState`: 15 257, within 112 ps of skipping both.
+**So the entire win is the state lookup and none of it is the context fetch**,
+which is what made a sound implementation worth writing rather than a shortcut.
+
+Keyed on context IDENTITY, since the state is per context and handing one
+program's generators to another breaks what a seed promises. The context is held
+WEAKLY: a static field holding a `MezzeContext` strongly would pin it after close
+and leak everything it reaches, so a dead reference reads as a miss and at most
+one stale `State` survives.
+
+WHAT REMAINS. 16 081 is still 49x the control, and the rest is structural rather
 than mechanical: a `@TruffleBoundary` crossing (~22 ns on SVM by 5k's slope
 measurement), the argument record, and the per-context state lookup. Removing the
 boundary needs the draw to be PE-safe — no context lookup and no map — which

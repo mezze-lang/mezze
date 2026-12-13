@@ -71,10 +71,49 @@ public final class RandomNatives {
         SeedEntry(long seed, Random rng) { this.seed = seed; this.rng = rng; }
     }
 
+    /**
+     * The last (context, state) pair, so a draw does not repeat
+     * `nativeState(State.class, ..)` on every call.
+     *
+     * <p>MEASURED on `bench/cases/random_cost`, JVM, n=2e6, control steady:
+     * `random_int` 18 914 -> 15 145 and `random_float` 17 531 -> 13 119 when the
+     * lookup is skipped — about 4 ns a draw, a quarter of the row. Two probes
+     * separated the halves: keeping the CONTEXT fetch and caching only
+     * `nativeState` gives 15 257, within 112 ps of skipping both, so the whole
+     * win is the state lookup and a correct cache can take all of it.
+     *
+     * <p>KEYED ON CONTEXT IDENTITY, because the state is per context and handing
+     * one program's generators to another would break the reproducibility a seed
+     * promises. An immutable pair behind one volatile, for the same reason as
+     * {@link State#last}: two mutable fields could pair one context with
+     * another's state.
+     *
+     * <p>THE CONTEXT IS HELD WEAKLY. A static field holding a `MezzeContext`
+     * strongly would pin it after close and leak everything it reaches. A dead
+     * reference reads as a miss and is overwritten, so at most one stale `State`
+     * — a handful of `Random` objects — survives, and never a context.
+     */
+    private static final class StateEntry {
+        final java.lang.ref.WeakReference<com.mezze.interpreter.runtime.MezzeContext> ctx;
+        final State state;
+
+        StateEntry(com.mezze.interpreter.runtime.MezzeContext ctx, State state) {
+            this.ctx = new java.lang.ref.WeakReference<>(ctx);
+            this.state = state;
+        }
+    }
+
+    private static volatile StateEntry LAST_STATE;
+
     @TruffleBoundary
     private static State state() {
-        return com.mezze.interpreter.runtime.MezzeContext.get(null)
-            .nativeState(State.class, State::new);
+        com.mezze.interpreter.runtime.MezzeContext ctx =
+            com.mezze.interpreter.runtime.MezzeContext.get(null);
+        StateEntry cached = LAST_STATE;
+        if (cached != null && cached.ctx.get() == ctx) return cached.state;
+        State st = ctx.nativeState(State.class, State::new);
+        LAST_STATE = new StateEntry(ctx, st);
+        return st;
     }
 
     @TruffleBoundary
