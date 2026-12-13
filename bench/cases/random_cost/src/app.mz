@@ -94,6 +94,18 @@ let go_rfloat = { i, acc } ->
 
 ## NO outer `perform SystemTime`: `time_it` installs its own, so an outer one
 ## never fires and the checker says so (W0401).
+## ── 5. THE SEQUENCE ITSELF AS A CHECKSUM. Rows 2-4 constrain their draws so
+##      the answer is deterministic, which means they CANNOT detect a change to
+##      the generated sequence — and the natives behind them read their
+##      arguments by name, so reading the wrong slot would produce wrong values
+##      SILENTLY. This row sums unconstrained draws, so its checksum is the
+##      sequence: any change to which field is read, or to how the generator is
+##      found, changes this number. Not a timing row; a correctness row that
+##      happens to be timed.
+let go_rseq = { i, acc } ->
+  if i <= 0 then acc
+  else go_rseq { i = i - 1, acc = acc + random_int { min = 0, max = 1000000 } }
+
 pub let main = {} -> perform Console in perform SystemArgs in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -106,4 +118,5 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     else if k == 2 then bench { name = "2 random_int 1..1", n = n, f = {} -> go_rint { i = n, acc = 0 } }
     else if k == 3 then bench { name = "3 random_int wide", n = n, f = {} -> go_rwide { i = n, acc = 0 } }
     else if k == 4 then bench { name = "4 random_float   ", n = n, f = {} -> go_rfloat { i = n, acc = 0 } }
-    else println { msg = "usage: random_cost <kernel 1-4> <n>" }
+    else if k == 5 then bench { name = "5 draw sequence  ", n = n, f = {} -> go_rseq { i = n, acc = 0 } }
+    else println { msg = "usage: random_cost <kernel 1-5> <n>" }

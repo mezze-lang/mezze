@@ -45,6 +45,30 @@ public final class RandomNatives {
     private static final class State {
         final ConcurrentHashMap<Long, Random> seeded = new ConcurrentHashMap<>();
         final ConcurrentHashMap<Long, long[]> covering = new ConcurrentHashMap<>();
+
+        /**
+         * The last (seed, generator) pair, so the common case does not touch
+         * the map at all. MEASURED: a draw cost 51 357 ps on SVM and 26 459 on
+         * the JVM — 79x the loop control — and `computeIfAbsent` on a BOXED
+         * `Long` key was one of the two halves (`bench/cases/random_cost`).
+         * Virtually every program draws from ONE seed, so a single entry hits
+         * every time after the first.
+         *
+         * AN IMMUTABLE PAIR BEHIND ONE VOLATILE, not two mutable fields, and
+         * that is a correctness point rather than a style one: two threads
+         * drawing from different seeds could otherwise leave `lastSeed` from
+         * one and `lastRandom` from the other, handing a generator to the wrong
+         * seed and silently breaking the reproducibility this class exists to
+         * promise. Reading an immutable pair through a volatile cannot tear.
+         */
+        volatile SeedEntry last;
+    }
+
+    /** An immutable (seed, generator) pair; see {@link State#last}. */
+    private static final class SeedEntry {
+        final long seed;
+        final Random rng;
+        SeedEntry(long seed, Random rng) { this.seed = seed; this.rng = rng; }
     }
 
     @TruffleBoundary
@@ -137,9 +161,43 @@ public final class RandomNatives {
         return z ^ (z >>> 31);
     }
 
-    /** A `Random` for [seed], keyed by the seed the PROGRAM used, scrambled inside. */
+    /**
+     * A `Random` for [seed], keyed by the seed the PROGRAM used, scrambled
+     * inside.
+     *
+     * <p>The one-entry cache in {@link State} is checked first: it removes a
+     * `computeIfAbsent` and a `Long` box from every draw after the first, which
+     * `bench/cases/random_cost` exists to price. A miss falls through to the map
+     * and refreshes the entry, so two alternating seeds still work — they just
+     * pay the map each time, as they did before.
+     */
+    /**
+     * Install a generator for [seed], KEEPING THE ONE-ENTRY CACHE HONEST.
+     *
+     * <p>EVERY reset path must come through here. `State.last` would otherwise
+     * survive a reset and keep handing back the OLD generator, which is exactly
+     * what `SeededRandomTest` caught when the cache was added: entering
+     * `perform SeededRandom { seed }` calls `reset_seeded_random`, so a second
+     * block with the same seed must REPEAT the first one's sequence — and with a
+     * stale cache it CONTINUED it instead. Three tests failed
+     * (`sameSeedProducesSameSequence`,
+     * `sequentialPerformBlocksWithSameSeedAreIdentical`,
+     * `randomFloatIsDeterministic`) and `bench/cases/random_cost` could not see
+     * any of it, because a benchmark enters its handler once.
+     */
+    private static void putSeededRandom(long seed, Random rng) {
+        State st = state();
+        st.seeded.put(seed, rng);
+        st.last = new SeedEntry(seed, rng);
+    }
+
     private static Random seededRandom(long seed) {
-        return seededRandoms().computeIfAbsent(seed, s -> new Random(scrambleSeed(s)));
+        State st = state();
+        SeedEntry cached = st.last;
+        if (cached != null && cached.seed == seed) return cached.rng;
+        Random rng = st.seeded.computeIfAbsent(seed, s -> new Random(scrambleSeed(s)));
+        st.last = new SeedEntry(seed, rng);
+        return rng;
     }
 
     /**
@@ -167,7 +225,7 @@ public final class RandomNatives {
         long seed = getLong(args, "seed");
         // Scrambled the same way as the lazy path, or a reset and a first use of the
         // same seed would hand back different streams.
-        seededRandoms().put(seed, new Random(scrambleSeed(seed)));
+        putSeededRandom(seed, new Random(scrambleSeed(seed)));
         return MezzeRecord.empty();
     }
 
@@ -180,7 +238,7 @@ public final class RandomNatives {
         long seed = getLong(args, "seed");
         long run = getLong(args, "run");
         long depth = getLong(args, "depth");
-        seededRandoms().put(seed, new Random(scrambleSeed(seed)));
+        putSeededRandom(seed, new Random(scrambleSeed(seed)));
         coveringDraws().put(seed, new long[]{ run, 0, depth });
         return MezzeRecord.empty();
     }
@@ -222,22 +280,24 @@ public final class RandomNatives {
 
     @TruffleBoundary
     public static double seededRandomFloat(MezzeRecord args) {
-        long seed = getLong(args, "seed");
+        long seed = getLongAt(args, layoutFor(args, SEED_NAMES)[0], "seed");
         return seededRandom(seed).nextDouble();
     }
 
     @TruffleBoundary
     public static long seededRandomInt(MezzeRecord args) {
-        long seed = getLong(args, "seed");
-        long min = getLong(args, "min");
-        long max = getLong(args, "max");
+        int[] at = layoutFor(args, INT_NAMES);
+        long seed = getLongAt(args, at[0], "seed");
+        long min = getLongAt(args, at[1], "min");
+        long max = getLongAt(args, at[2], "max");
         return nextInRange(seededRandom(seed), min, max);
     }
 
     @TruffleBoundary
     public static long seededRandomNat(MezzeRecord args) {
-        long seed = getLong(args, "seed");
-        long max = getLong(args, "max");
+        int[] at = layoutFor(args, NAT_NAMES);
+        long seed = getLongAt(args, at[0], "seed");
+        long max = getLongAt(args, at[1], "max");
         return nextInRange(seededRandom(seed), 0, max);
     }
 
@@ -245,11 +305,77 @@ public final class RandomNatives {
     public static Object updateSeed(MezzeRecord args) {
         long oldSeed = getLong(args, "old_seed");
         long newSeed = getLong(args, "new_seed");
-        seededRandoms().put(oldSeed, new Random(scrambleSeed(newSeed)));
+        putSeededRandom(oldSeed, new Random(scrambleSeed(newSeed)));
         return MezzeRecord.empty();
     }
 
     // ============== Helpers ==============
+
+    /**
+     * FIELD NAMES COST ~5.9 ns EACH HERE, so the index is resolved once per
+     * SHAPE instead of once per call.
+     *
+     * <p>MEASURED on `bench/cases/random_cost` (SVM, n=2e6): a `random_int`
+     * draw cost 51 357 ps against a 652 ps loop control — 79x — and reading its
+     * three arguments positionally instead of by name took it to 28 701. That is
+     * ~17 600 ps for three lookups, because each one is
+     * `Shape.findFieldIndexSmall`, a linear scan comparing Strings, and all of
+     * it sits behind a `@TruffleBoundary` where nothing optimises it away.
+     * `random_float` reads ONE field and cost 35 227, which prices the same
+     * thing from the other direction.
+     *
+     * <p>NOT POSITIONAL READS, which is what the probe did. A record's field
+     * ORDER is a property of how it was built, so hard-coding indices would read
+     * the wrong slots the moment the stdlib's `impl Random` listed its fields
+     * differently — and the failure mode is SILENT WRONG RANDOM VALUES, not a
+     * crash. The layout is therefore keyed on the SHAPE: one volatile read and a
+     * pointer compare per call, and any unexpected shape falls back to resolving
+     * by name and caching that instead. An immutable holder behind a single
+     * volatile, so a racing reader can never pair one shape's identity with
+     * another's indices.
+     */
+    private static final class ArgLayout {
+        final MezzeRecord.Shape shape;
+        final int[] at;
+        ArgLayout(MezzeRecord.Shape shape, int[] at) { this.shape = shape; this.at = at; }
+    }
+
+    private static final String[] INT_NAMES = {"seed", "min", "max"};
+    private static final String[] NAT_NAMES = {"seed", "max"};
+    private static final String[] SEED_NAMES = {"seed"};
+
+    private static volatile ArgLayout INT_LAYOUT;
+    private static volatile ArgLayout NAT_LAYOUT;
+    private static volatile ArgLayout SEED_LAYOUT;
+
+    private static int[] layoutFor(MezzeRecord r, String[] names) {
+        ArgLayout cached =
+            names == INT_NAMES ? INT_LAYOUT : names == NAT_NAMES ? NAT_LAYOUT : SEED_LAYOUT;
+        MezzeRecord.Shape shape = r.getShape();
+        if (cached != null && cached.shape == shape) return cached.at;
+        int[] at = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            at[i] = r.getFieldIndex(names[i]);
+            if (at[i] < 0) {
+                throw new NativeTypeMismatchException("Missing field '" + names[i] + "'");
+            }
+        }
+        ArgLayout fresh = new ArgLayout(shape, at);
+        if (names == INT_NAMES) INT_LAYOUT = fresh;
+        else if (names == NAT_NAMES) NAT_LAYOUT = fresh;
+        else SEED_LAYOUT = fresh;
+        return at;
+    }
+
+    /** {@link #getLong} with the index already known. Same coercions. */
+    private static long getLongAt(MezzeRecord r, int index, String name) {
+        Object val = r.getField(index);
+        if (val instanceof Long l) return l;
+        if (val instanceof Integer i) return i.longValue();
+        if (val instanceof Double d) return d.longValue();
+        throw new NativeTypeMismatchException("Expected Long for field '" + name + "', got: "
+            + (val == null ? "null" : val.getClass().getSimpleName()));
+    }
 
     private static long getLong(MezzeRecord r, String name) {
         int index = r.getFieldIndex(name);

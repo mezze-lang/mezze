@@ -590,11 +590,57 @@ too much for a field access and exactly what a name-keyed lookup behind a
 boundary costs. The wide-range row adds a further 11 308, so `nextInRange` does
 real work beyond the draw too.
 
-THE FIX IS MECHANICAL AND IN TWO PARTS, neither attempted yet: put these natives
-on the typed scalar ABI (removing the record and all three name-keyed reads, as
-`char_at`'s port did for 2.05x), and hold the generator rather than finding it by
-boxed key on every call. The ceiling is the ~1 ns a `ThreadLocalRandom` draw
-actually takes, so this is a 10-25x row, not a 20% one.
+**FIXED IN PART THE SAME DAY — 1.57x, and the gate caught a bug the benchmark
+structurally could not.** Two changes, both measured separately, interleaved
+twice with the control steady at 613-643:
+
+| kernel | before | after | |
+|---|---|---|---|
+| random_int 1..1 | 51 216 / 51 692 | **32 574 / 32 861** | **1.57x** |
+| random_float | 35 049 / 34 845 | **27 225 / 27 259** | **1.28x** |
+
+1. **A ONE-ENTRY GENERATOR CACHE** (~10%, 51 559 -> 46 345 on its own): virtually
+   every program draws from ONE seed, so the per-call `computeIfAbsent` on a
+   boxed `Long` key is replaced by a shape-immutable `(seed, generator)` pair
+   behind a single volatile. The pair is immutable on purpose — two mutable
+   fields could leave one thread's seed beside another's generator and hand a
+   generator to the wrong seed, which breaks the reproducibility this class
+   exists to promise.
+2. **A SHAPE-GUARDED ARGUMENT LAYOUT** (the larger half): the three name-keyed
+   reads cost ~17 600 ps — about 5.9 ns each, because each is
+   `Shape.findFieldIndexSmall`, a linear scan comparing Strings behind a
+   boundary. A probe reading them POSITIONALLY measured 28 701, which is how the
+   half was priced. Positional reads are NOT the fix: field order is a property
+   of how the record was built, so hard-coding indices would silently read the
+   wrong slots if the stdlib's `impl Random` ever listed its fields differently.
+   The layout is keyed on the SHAPE instead — one volatile read and a pointer
+   compare, with a by-name fallback for any other shape.
+
+**THE GATE CAUGHT WHAT THE BENCHMARK COULD NOT, which is the lesson worth
+keeping.** The first version failed three `SeededRandomTest` cases:
+`sameSeedProducesSameSequence`,
+`sequentialPerformBlocksWithSameSeedAreIdentical` and
+`randomFloatIsDeterministic`. Entering `perform SeededRandom { seed }` calls
+`reset_seeded_random`, so a second block with the same seed must REPEAT the
+sequence — and the stale cache made it CONTINUE instead. **A benchmark enters its
+handler once, so no row in this case could ever have shown it.** Every reset path
+now goes through one `putSeededRandom` helper that refreshes the cache, and all
+three sites that replace a generator use it.
+
+**AND THE DRAWN SEQUENCE IS PROVEN UNCHANGED, not argued.** Rows 2-4 constrain
+their draws so the answer is deterministic, which means they cannot detect a
+changed sequence at all. Kernel 5 was added to sum UNCONSTRAINED draws, making
+its checksum the sequence itself: `sum=99979776270` from the original code and
+from the fixed code, byte for byte.
+
+WHAT REMAINS. 32 574 is still 51x the control, and the rest is structural rather
+than mechanical: a `@TruffleBoundary` crossing (~22 ns on SVM by 5k's slope
+measurement), the argument record, and the per-context state lookup. Removing the
+boundary needs the draw to be PE-safe — no context lookup and no map — which
+means holding the generator somewhere a compiled node can reach, and that is a
+design change rather than an afternoon's edit. The typed scalar ABI would take
+the record too, but these natives would still need the boundary for the state
+lookup, so it is worth less here than it was for `char_at`.
 
 WORTH NOTING ABOUT THE CASE ITSELF: the draws are CONSTRAINED so their answers
 are deterministic — `random_int { min = 1, max = 1 }` can only return 1 — which
