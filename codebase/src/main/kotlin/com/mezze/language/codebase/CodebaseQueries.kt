@@ -120,7 +120,7 @@ class CodebaseQueries(private val store: MezzeStore) {
     fun source(hash: Hash): String? {
         val row = store.findDeclByHash(hash) ?: return null
         val info = get(hash) ?: return null
-        val file = info.span.file?.let { File(it) }?.takeIf { it.isFile } ?: return null
+        val file = info.span.file?.let(store::fileOf)?.takeIf { it.isFile } ?: return null
         // By its offsets, where its row has them: the text between, if it is still the text it was.
         if (row.startOffset >= 0) {
             val text = file.readText()

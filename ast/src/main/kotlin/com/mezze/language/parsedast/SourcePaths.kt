@@ -58,6 +58,16 @@ object SourcePaths {
         file
     }
 
+    /**
+     * [name] of a path as something recorded it: an absolute path is named; one that is a name
+     * already (relative, `<…>`, empty) is kept as it is — never resolved against the working directory.
+     */
+    fun nameOf(file: String, root: Path?): String {
+        if (file.isEmpty() || file.startsWith("<")) return file
+        val p = try { Paths.get(file) } catch (_: Exception) { return file }
+        return if (p.isAbsolute) name(p, root) else file
+    }
+
     /** `pkg@ver/rest` for a file under a `.deps/<registry>/<pkg>-<ver>/` directory; null otherwise. */
     private fun dependencyName(abs: Path): String? {
         val parts = abs.map { it.toString() }

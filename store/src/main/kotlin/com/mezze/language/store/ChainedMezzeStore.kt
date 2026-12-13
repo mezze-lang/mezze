@@ -28,6 +28,8 @@ class ChainedMezzeStore(
     val fallbacks: List<MezzeStore> = emptyList(),
 ) : MezzeStore {
 
+    override val projectRoot: java.nio.file.Path? get() = primary.projectRoot
+
     private val all: List<MezzeStore> = buildList {
         add(primary)
         addAll(fallbacks)

@@ -211,7 +211,7 @@ object StorePopulator {
                 // it is the same, without encoding the tree to compare it.
                 // The imports rows are the exception (they resolve names against
                 // OTHER modules), and are cheap: written regardless.
-                val stamp = "${src.filePath}|$sha256|${loadedTyped.hash.hex}"
+                val stamp = "${com.mezze.language.parsedast.SourcePaths.nameOf(src.filePath, store.projectRoot)}|$sha256|${loadedTyped.hash.hex}"
                 if (indexed[INDEXED + loadedPath] == stamp) {
                     parsedImports[loadedPath]?.let { depParsed -> scatterImports(store, depParsed, loadedPath) }
                     continue

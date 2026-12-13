@@ -146,8 +146,9 @@ class SearchCommand {
             if (json) {
                 // The file path lives on the module, not the decl. An agent needs
                 // somewhere to open, so resolve it here rather than emitting null.
+                // The row names the file (src/app.mz); what opens it wants it where the project is now.
                 val files = hits.map { it.decl.modulePath }.distinct()
-                    .associateWith { store.getModule(it)?.filePath }
+                    .associateWith { m -> store.getModule(m)?.filePath?.let { store.fileOf(it).path } }
                 printJson(query, hits, files, mode)
                 return
             }
@@ -329,7 +330,8 @@ class SearchCommand {
             println("  \"references\": [")
             usages.forEachIndexed { i, u ->
                 val comma = if (i == usages.lastIndex) "" else ","
-                println("    {\"file\": \"${u.filePath}\", \"line\": ${u.startLine}, " +
+                val file = store.fileOf(u.filePath).path.replace("\\", "\\\\").replace("\"", "\\\"")
+                println("    {\"file\": \"$file\", \"line\": ${u.startLine}, " +
                     "\"column\": ${u.startCol}}$comma")
             }
             println("  ]")
@@ -415,7 +417,7 @@ class SearchCommand {
     ) {
         fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
         val files = rows.map { it.first.modulePath }.distinct()
-            .associateWith { store.getModule(it)?.filePath }
+            .associateWith { m -> store.getModule(m)?.filePath?.let { store.fileOf(it).path } }
         println("{")
         println("  \"kind\": \"$kind\",")
         if (subject != null) println("  \"subject\": \"${esc(subject)}\",")

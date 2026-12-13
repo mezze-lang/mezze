@@ -278,7 +278,7 @@ class InitCommand {
         try {
             val source = appFile.readText()
             val ast = com.mezze.language.parser.MezzeParser()
-                .parseParsedModule(source, file = appFile.name)
+                .parseParsedModule(source, file = com.mezze.language.parsedast.SourcePaths.name(appFile.toPath(), projectDir.toPath()))
 
             val typeChecker = com.mezze.language.typechecker.TypeChecker()
             val result = typeChecker.typeCheck(ast, projectDir.toPath(), enablePrelude = true)

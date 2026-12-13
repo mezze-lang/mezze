@@ -74,7 +74,7 @@ class IndexCommand {
                 val parser = MezzeParser()
                 // parseWithRecovery: gather every parse error across the
                 // app file in one pass, then still typecheck the partial AST.
-                val parseResult = parser.parseWithRecovery(source, file = entryFile.name)
+                val parseResult = parser.parseWithRecovery(source, file = com.mezze.language.parsedast.SourcePaths.name(entryFile.toPath(), currentDir.toPath()))
                 val ast = parseResult.module
                 if (parseResult.errors.isNotEmpty()) {
                     println("  ${entry.path}: ${parseResult.errors.size} parse error(s)")

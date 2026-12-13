@@ -114,7 +114,9 @@ object CheckedModuleCache {
             check(cached.modulePath == path) { "the checked interface kept for $path is ${cached.modulePath}'s; delete .mez/store" }
             cached
         }
-        return Stored(module.modulePath, kept.identity, kept.filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), KeptWarnings(module.modulePath, key, kept.filePath, kept.warned)) {
+        // Kept under its file's NAME (src/app.mz — SourcePaths), as everything kept is: the file is the one read now.
+        val filePath = module.filePath.takeIf { kept.filePath != null }
+        return Stored(module.modulePath, kept.identity, filePath, kept.sourceHash, kept.lowered, kept.headers, interfaceOf, Cutoff(kept.iface, kept.trace, cachedBytes, kept.headers), KeptWarnings(module.modulePath, key, filePath, kept.warned)) {
             // The interface was there, so the body is: one that cannot be read now
             // is a broken store, said so rather than taken as an empty module.
             val body = PhaseTiming.phase(module.modulePath, "cache-body") {
@@ -127,7 +129,8 @@ object CheckedModuleCache {
     /** [result]'s interface without its parsed tree, encoded — what is kept, and what re-pointing rewrites. */
     internal fun encodeInterface(result: TypedModuleResult, ops: InherentImplOps? = null): ByteArray? =
         // Its identities in its table: re-pointing rewrites the table (Interfaces.replace).
-        CachedModule.of(result, ops)?.let { write(CachedModule.serializer(), it.copy(parsedModule = null), rawHashes = true) }
+        // Its file by name (SourcePaths), as everything kept: a reader takes the file it read ([read]).
+        CachedModule.of(result, ops)?.let { write(CachedModule.serializer(), it.copy(parsedModule = null, filePath = it.filePath?.let(ModuleResolver::sourceName)), rawHashes = true) }
 
     /** [decls] with every identity in [map] replaced, as [Interfaces.replace] does the interface they are part of. */
     internal fun repointed(decls: List<com.mezze.language.parsedast.ParsedDecl>, map: Map<String, String>): List<com.mezze.language.parsedast.ParsedDecl> {
@@ -163,7 +166,7 @@ object CheckedModuleCache {
                 pending.add(com.mezze.language.typechecker.StorePuts.submit { cacheStore.value.also { it.putCheckedWarnings(path, key, warned) } })
                 return@submit
             }
-            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath, result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size), rawHashes = true)) }
+            val iface = PhaseTiming.phase(module.modulePath, "save-encode") { Interfaces.envelope(cutoff.cached, write(Kept.serializer(), Kept(cutoff.iface, cutoff.trace, result.identity, result.filePath?.let(ModuleResolver::sourceName), result.sourceHash, result.loweredFunctions.isNotEmpty(), result.effectAndAbilityHeaders, warned.size), rawHashes = true)) }
             // Its identities (Hash or text) in its table, a third of their text.
             val body = PhaseTiming.phase(module.modulePath, "save-encode") { write(Body.serializer(), Body(typed), rawHashes = true) }
             // A run that will not lower holds the typed body no longer than it takes to keep it: read

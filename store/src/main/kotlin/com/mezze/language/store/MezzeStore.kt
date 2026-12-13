@@ -56,6 +56,23 @@ fun refuseDifferentContent(hash: Hash, part: String, stored: ByteArray?, incomin
 interface MezzeStore : AutoCloseable {
 
     // ====================================================================
+    // SOURCE FILES — every path a row records is a NAME (SourcePaths)
+    // ====================================================================
+
+    /**
+     * The project whose files this store's rows name ([com.mezze.language.parsedast.SourcePaths]):
+     * `modules.file_path`, `usages.file_path`, an app's `source_file`… each hold a file's path from
+     * here (`src/app.mz`), a dependency's as `pkg@ver/…`, a standard library file's as `std/…` —
+     * never where the project is on disk, so a project copied or moved keeps a store that names
+     * its own files. Null for a store of no project (in memory, the stdlib's own).
+     */
+    val projectRoot: java.nio.file.Path? get() = null
+
+    /** The file a path this store recorded ([projectRoot]) stands for — what opens it resolves it here. */
+    fun fileOf(name: String): java.io.File =
+        com.mezze.language.parsedast.SourcePaths.resolve(name, projectRoot).toFile()
+
+    // ====================================================================
     // BLOBS — content-addressed storage (the only table with actual data)
     // ====================================================================
 

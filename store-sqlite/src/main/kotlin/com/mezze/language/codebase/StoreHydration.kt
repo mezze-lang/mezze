@@ -72,7 +72,7 @@ object StoreHydration {
                 mod.sourceHash
             } else {
                 val filePath = mod.filePath ?: run { misses++; continue }
-                val file = File(filePath).takeIf { it.exists() } ?: run { misses++; continue }
+                val file = store.fileOf(filePath).takeIf { it.exists() } ?: run { misses++; continue }
                 // Content hash is the ground truth. Cheap enough for the
                 // file sizes we see (~1ms per file); not worth the
                 // correctness hole of mtime-based shortcuts.

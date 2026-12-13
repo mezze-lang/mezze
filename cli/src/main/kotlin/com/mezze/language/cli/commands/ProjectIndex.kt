@@ -52,7 +52,7 @@ internal object ProjectIndex {
     private fun index(store: MezzeStore, projectRoot: File, module: String, file: File, text: String, sha: String) {
         val where = file.relativeTo(projectRoot).path
         val parsed = try {
-            MezzeParser().parseParsedModule(text, file.name)
+            MezzeParser().parseParsedModule(text, com.mezze.language.parsedast.SourcePaths.name(file.toPath(), projectRoot.toPath()))
         } catch (e: Exception) {
             // Answering from the rest would read as "the codebase has none of
             // these", which is false; say which module is in the way instead.

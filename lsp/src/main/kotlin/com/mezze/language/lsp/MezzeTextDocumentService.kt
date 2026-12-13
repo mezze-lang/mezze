@@ -2737,7 +2737,7 @@ class MezzeTextDocumentService(
                     if (defDecl != null) locations.add(locToLocation(uri, defDecl.loc))
                 }
                 for (row in store.getUsages(targetHash)) {
-                    val rowUri = File(row.filePath).toURI().toString()
+                    val rowUri = store.fileOf(row.filePath).toURI().toString()
                     locations.add(Location(rowUri, Range(
                         Position(row.startLine - 1, row.startCol - 1),
                         Position(row.endLine - 1, row.endCol)
@@ -3049,7 +3049,8 @@ class MezzeTextDocumentService(
         val store = projectStore ?: return null
         val decl = store.findDeclByHash(hash) ?: return null
         val module = store.getModule(decl.modulePath) ?: return null
-        val filePath = module.filePath ?: return null
+        // The row names the file (SourcePaths): the file is where this project is now.
+        val filePath = module.filePath?.let { store.fileOf(it).path } ?: return null
         val itemUri = File(filePath).toURI().toString()
         val range = Range(
             Position(decl.startLine - 1, decl.startCol - 1),
@@ -3206,7 +3207,8 @@ class MezzeTextDocumentService(
         val store = projectStore ?: return null
         val decl = store.findDeclByHash(hash) ?: return null
         val module = store.getModule(decl.modulePath) ?: return null
-        val filePath = module.filePath ?: return null
+        // The row names the file (SourcePaths): the file is where this project is now.
+        val filePath = module.filePath?.let { store.fileOf(it).path } ?: return null
         val itemUri = File(filePath).toURI().toString()
         val range = Range(
             Position(decl.startLine - 1, decl.startCol - 1),
@@ -5875,7 +5877,7 @@ class MezzeTextDocumentService(
                 }
 
                 for (row in store.getUsages(targetHash)) {
-                    val rowUri = File(row.filePath).toURI().toString()
+                    val rowUri = store.fileOf(row.filePath).toURI().toString()
                     val edit = TextEdit(
                         Range(
                             Position(row.startLine - 1, row.startCol - 1),

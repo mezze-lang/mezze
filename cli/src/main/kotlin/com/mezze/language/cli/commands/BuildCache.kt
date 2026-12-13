@@ -159,7 +159,7 @@ object BuildCache {
         for (mod in store.getAllModules()) {
             if (mod.path.startsWith(com.mezze.language.parsedast.STDLIB_NAMESPACE_PREFIX)) continue
             val filePath = mod.filePath ?: continue
-            val file = File(filePath)
+            val file = store.fileOf(filePath)
             if (!file.exists()) return true
             if (sha256(file.readText()) != mod.sourceHash) return true
         }

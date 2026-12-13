@@ -39,7 +39,7 @@ class DocCommand {
             val decl = DeclResolver.resolveOrExplain(store, name, command = "mez doc")
                 ?: kotlin.system.exitProcess(1)
             val page = DocPages.of(store, decl)
-            if (json) printJson(page) else printHuman(page)
+            if (json) printJson(page, store) else printHuman(page)
         }
     }
 
@@ -111,7 +111,7 @@ class DocCommand {
         println()
     }
 
-    private fun printJson(page: DocPage) {
+    private fun printJson(page: DocPage, store: com.mezze.language.store.MezzeStore) {
         fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
             .replace("\n", "\\n").replace("\r", "").replace("\t", "\\t")
         fun str(s: String?) = s?.let { "\"${esc(it)}\"" } ?: "null"
@@ -131,7 +131,8 @@ class DocCommand {
         // Raw, because it is already JSON — quoting it would make a consumer parse
         // a string to reach an object.
         println("  \"metadata\": ${page.metadata ?: "null"},")
-        println("  \"file\": ${str(page.file)},")
+        // The row names the file (src/app.mz); a reader opens it where the project is now.
+        println("  \"file\": ${str(page.file?.let { store.fileOf(it).path })},")
         println("  \"line\": ${d.startLine},")
         println("  \"column\": ${d.startCol},")
         println("  \"constraints\": [${arr(page.constraints)}],")
@@ -156,7 +157,7 @@ class DocCommand {
         println("  \"references\": [")
         page.references.forEachIndexed { i, u ->
             val comma = if (i == page.references.lastIndex) "" else ","
-            println("    {\"file\": ${str(u.filePath)}, \"line\": ${u.startLine}, \"column\": ${u.startCol}}$comma")
+            println("    {\"file\": ${str(store.fileOf(u.filePath).path)}, \"line\": ${u.startLine}, \"column\": ${u.startCol}}$comma")
         }
         println("  ]")
         println("}")

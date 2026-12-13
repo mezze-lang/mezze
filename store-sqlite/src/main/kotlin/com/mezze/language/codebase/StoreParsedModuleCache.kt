@@ -40,7 +40,9 @@ class StoreParsedModuleCache(
      */
     private fun resolveModulePath(filePath: String): String? {
         pathCache[filePath]?.let { return it }
-        val match = store.getAllModules().firstOrNull { it.filePath == filePath } ?: return null
+        // The row names the file ([MezzeStore.projectRoot]); the parser asks by the file it read.
+        val name = com.mezze.language.parsedast.SourcePaths.nameOf(filePath, store.projectRoot)
+        val match = store.getAllModules().firstOrNull { it.filePath == name } ?: return null
         pathCache[filePath] = match.path
         return match.path
     }

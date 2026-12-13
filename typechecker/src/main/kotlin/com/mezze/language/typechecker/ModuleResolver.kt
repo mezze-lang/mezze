@@ -1328,7 +1328,7 @@ class ModuleResolver(
         val row = StampRecords.closures(c.epoch)[modulePath] ?: return null
         if (row.compiler != compilerTag) return null
         val src = readSource(modulePath) ?: return null
-        if (row.sourceHash != src.hash.hex || row.filePath != src.filePath) return null
+        if (row.sourceHash != src.hash.hex || row.filePath != nameOf(src.filePath)) return null
         val info = ClosureInfo(row.impls.associate { (k, n) -> Hash(k) to n }, lazy {
             ResolverStats.implsRead.add(modulePath)
             StampRecords.loadImpls(modulePath, row.treeKey)
@@ -1637,8 +1637,10 @@ class ModuleResolver(
         try {
             val src = readSource(modulePath) ?: return null
             val rec = StampRecords.load(modulePath) ?: return null
-            if (rec.sourceHash != src.hash.hex || rec.filePath != src.filePath) return null
+            // A record names its file ([nameOf]), as everything the store keeps does; the file is the source read now.
+            if (rec.sourceHash != src.hash.hex || rec.filePath != nameOf(src.filePath)) return null
             val own = resolverFor(src.filePath)
+            val fileOf = hashMapOf(modulePath to src.filePath)
 
             val members = LinkedHashMap<String, StampRecord>().apply { put(modulePath, rec) }
             for ((mate, hash) in rec.groupSources) {
@@ -1646,8 +1648,9 @@ class ModuleResolver(
                 held += mate
                 val mateSource = own.readSource(mate) ?: return null
                 val mateRec = StampRecords.load(mate) ?: return null
-                if (mateSource.hash.hex != hash || mateRec.sourceHash != hash || mateRec.filePath != mateSource.filePath) return null
+                if (mateSource.hash.hex != hash || mateRec.sourceHash != hash || mateRec.filePath != nameOf(mateSource.filePath)) return null
                 members[mate] = mateRec
+                fileOf[mate] = mateSource.filePath
             }
             // Every member names the same group, and each other's sources as they are.
             for ((m, r) in members) {
@@ -1659,7 +1662,7 @@ class ModuleResolver(
             for ((m, r) in members) {
                 // Stamped against modules this check knows unchanged: what it was stamped against is what is there.
                 if (members.size == 1 && trusted(m)) continue
-                val via = resolverFor(r.filePath)
+                val via = resolverFor(fileOf.getValue(m))
                 var same = true
                 for ((dep, was) in r.against) {
                     if (dep in members) return null
@@ -1692,7 +1695,7 @@ class ModuleResolver(
                 }, r.dependencies.map { ModulePath.parse(it) }))
                 putInCache(world, m, Module(
                     path = ModulePath.parse(m),
-                    filePath = r.filePath,
+                    filePath = fileOf.getValue(m),
                     exports = emptyMap(),
                     dependencies = emptyList(),
                     sourceHash = Hash(r.sourceHash),
@@ -2339,7 +2342,7 @@ class ModuleResolver(
             announce?.invoke(path)
             if (recordable) StampRecords.save(path, StampRecord(
                 compiler = compilerTag,
-                filePath = built.filePath,
+                filePath = nameOf(built.filePath),
                 sourceHash = built.sourceHash!!.hex,
                 groupSources = (sources - path).mapValues { it.value.hex },
                 against = againstTokens.toMap(),

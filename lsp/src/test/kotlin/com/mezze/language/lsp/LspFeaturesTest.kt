@@ -1155,6 +1155,46 @@ class LspFeaturesTest {
         )
     }
 
+    /**
+     * A project copied to another directory, store and all: the references the store holds name
+     * the copy's files, never the original's — the rows name a file from the project (`src/app.mz`),
+     * resolved where the project is now.
+     */
+    @Test
+    fun `references in a copied project name the copy's files`() {
+        val src = """
+            let helper = {x: Int} -> x + 1
+            let main = {} -> helper { x = 4 }
+        """.trimIndent()
+        val first = mkProject("app.mz" to src)
+        openProject(first)
+        val firstUri = first.resolve("src/app.mz").toUri().toString()
+        openFile(firstUri, first.resolve("src/app.mz").toFile().readText())
+        client.awaitDiagnostics(firstUri, 5_000)
+        // Ended, so its store is closed and every write is in it.
+        tearDown()
+        val usages = java.sql.DriverManager.getConnection("jdbc:sqlite:${first.resolve(".mez/store/src.sqlite")}").use { c ->
+            c.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM usages").use { rs -> rs.next(); rs.getInt(1) } }
+        }
+        assertTrue(usages > 0, "opening the file recorded no usage in the store")
+
+        val copy = tempDir.resolve("moved/copy")
+        first.toFile().copyRecursively(copy.toFile())
+        setUp()
+        openProject(copy)
+        val uri = copy.resolve("src/app.mz").toUri().toString()
+        openFile(uri, copy.resolve("src/app.mz").toFile().readText())
+        client.awaitDiagnostics(uri, 5_000)
+        val refs = server.textDocumentService.references(ReferenceParams().apply {
+            textDocument = TextDocumentIdentifier(uri)
+            position = Position(1, 17)
+            context = ReferenceContext(true)
+        }).get(5, TimeUnit.SECONDS)
+        assertTrue(refs.size >= 2, "expected the decl and its use, got: $refs")
+        val elsewhere = refs.filter { java.nio.file.Paths.get(java.net.URI(it.uri)).toFile().canonicalFile != copy.resolve("src/app.mz").toFile().canonicalFile }
+        assertTrue(elsewhere.isEmpty(), "references outside the copy: ${elsewhere.map { it.uri }}")
+    }
+
     @Test
     fun `references returns nothing on plain text that merely shares a name`() {
         // Bug: references fired on a word in invalid/prose text if it happened to

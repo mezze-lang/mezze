@@ -54,7 +54,7 @@ class MezzeWorkspaceService(
             // build-time temp dirs; we skip them anyway.
             val moduleFilePaths = store.getAllModules()
                 .filterNot { it.path.startsWith(STDLIB_NAMESPACE_PREFIX) }
-                .associate { it.path to it.filePath }
+                .associate { m -> m.path to m.filePath?.let { store.fileOf(it).path } }
 
             val query = params.query.trim()
             val results = mutableListOf<SymbolInformation>()

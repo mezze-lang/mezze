@@ -37,9 +37,54 @@ class RelativeSourcePathsTest {
     }
 
     private fun mezBuild(dir: Path, vararg args: String) {
-        val (rc, out) = run(dir, listOf(java(), "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "build") + args)
-        assertEquals(0, rc, out)
+        mez(dir, "build", *args)
     }
+
+    /** `mez <args>` in [dir], which must succeed; its output. */
+    private fun mez(dir: Path, vararg args: String): String {
+        val (rc, out) = run(dir, listOf(java(), "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt") + args)
+        assertEquals(0, rc, out)
+        return out
+    }
+
+    /** Every TEXT or BLOB value of every table of each store under [dir]'s `.mez` holding one of [needles], as `store/table.column`. */
+    private fun valuesNaming(dir: Path, vararg needles: String): List<String> {
+        val out = ArrayList<String>()
+        val stores = Files.walk(dir.resolve(".mez")).use { s -> s.filter { it.toString().endsWith(".sqlite") }.toList() }
+        for (db in stores) java.sql.DriverManager.getConnection("jdbc:sqlite:${db.toAbsolutePath()}").use { c ->
+            val tables = c.createStatement().use { st -> st.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table'").use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } } }
+            for (t in tables) {
+                val cols = c.createStatement().use { st -> st.executeQuery("PRAGMA table_info('$t')").use { rs -> buildList { while (rs.next()) add(rs.getString("name")) } } }
+                for (col in cols) runCatching {
+                    c.createStatement().use { st ->
+                        st.executeQuery("SELECT \"$col\" FROM \"$t\" WHERE typeof(\"$col\") IN ('text', 'blob')").use { rs ->
+                            while (rs.next()) {
+                                val v = String(rs.getBytes(1) ?: continue, Charsets.ISO_8859_1)
+                                needles.firstOrNull { it in v }?.let { out.add("${db.fileName}/$t.$col names $it: ${v.take(120)}") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** The rows of the project store's index tables that name a source file, sorted. */
+    private fun indexRows(dir: Path): List<String> =
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${dir.resolve(".mez/store/src.sqlite").toAbsolutePath()}").use { c ->
+            buildList {
+                for (q in listOf(
+                    "SELECT path, file_path, source_hash FROM modules",
+                    "SELECT target_hash, file_path, start_line, start_col, from_hash FROM usages",
+                    "SELECT name, entry_module, source_file FROM apps",
+                    "SELECT module_path, file_path, source_hash FROM module_closures",
+                    "SELECT module_path, kind, symbol, file_path, start_line, start_col FROM syntax_occurrences",
+                )) c.createStatement().use { st ->
+                    st.executeQuery(q).use { rs -> while (rs.next()) add((1..rs.metaData.columnCount).joinToString("|") { rs.getString(it) ?: "null" }) }
+                }
+            }.sorted()
+        }
 
     /** A stand-in for `mezze-runtime.jar`: the app's runtime is the test's class path, behind the built jar. */
     private fun runtimeJar() {
@@ -189,6 +234,67 @@ class RelativeSourcePathsTest {
         val common = one.keys intersect two.keys
         assertTrue(common.isNotEmpty())
         for (h in common) assertTrue(one.getValue(h).contentEquals(two.getValue(h)), "the shared function $h is different bytes in the two apps")
+    }
+
+    private val appUsingLib = """
+        use std::effects::log::{ Console, println }
+        use lib
+
+        pub let main = {} -> perform Console in println { msg = (lib::scale { n = 4 }).to_str {} }
+    """
+
+    /**
+     * The store's index tables (modules, usages, apps, module closures, occurrences) and what it keeps
+     * of a check (stamp records, checked interfaces) name files as the blobs do: no value of any store
+     * names where the project is or where the standard library was unpacked, and the same project
+     * checked, indexed and built in two directories records the same index rows.
+     */
+    @Test
+    fun `no store row names where the project is on disk`() {
+        runtimeJar()
+        val a = tmp.resolve("one/place").also { Files.createDirectories(it) }
+        val b = tmp.resolve("another/place/entirely").also { Files.createDirectories(it) }
+        for (d in listOf(a, b)) {
+            Files.writeString(d.resolve("Mezze.toml"), manifest("rel" to "src/app.mz"))
+            write(d, mapOf("src/lib.mz" to lib, "src/app.mz" to appUsingLib))
+            mez(d, "check")
+            mez(d, "index")
+            mezBuild(d)
+        }
+        val named = valuesNaming(a, a.toString(), "mezze-stdlib-cache")
+        assertTrue(named.isEmpty(), "store values naming where the project or the library is on disk:\n${named.take(10).joinToString("\n")}")
+        val rowsA = indexRows(a)
+        assertTrue(rowsA.any { "src/app.mz" in it } && rowsA.any { "src/lib.mz" in it }, "the index names no project file: $rowsA")
+        assertEquals(rowsA, indexRows(b), "the same project in two directories recorded different index rows")
+    }
+
+    /**
+     * A project copied to another directory keeps a store whose rows name ITS files: what the
+     * editor opens (a module's file) and what `mez search --json` gives an agent to open are the
+     * copy's, never the original's.
+     */
+    @Test
+    fun `a copied project's store names the copy's files`() {
+        runtimeJar()
+        val first = tmp.resolve("original").also { Files.createDirectories(it) }
+        Files.writeString(first.resolve("Mezze.toml"), manifest("rel" to "src/app.mz"))
+        write(first, mapOf("src/lib.mz" to lib, "src/app.mz" to appUsingLib))
+        mezBuild(first)
+        val copy = tmp.resolve("moved/copy")
+        first.toFile().copyRecursively(copy.toFile())
+        mez(copy, "check")
+
+        com.mezze.language.codebase.SQLiteMezzeStore.openProject(copy.toFile(), parseCache = false).use { store ->
+            for ((module, file) in listOf("lib" to "src/lib.mz", "rel" to "src/app.mz")) {
+                val name = store.getModule(module)?.filePath ?: error("no module row for $module in the copy's store")
+                assertEquals(copy.resolve(file).toFile().canonicalFile, store.fileOf(name).canonicalFile, "$module's row names a file outside the copy")
+            }
+        }
+        val search = mez(copy, "search", "--json", "scale")
+        assertTrue(copy.resolve("src/lib.mz").toString() in search, "search names no file of the copy:\n$search")
+        val refs = mez(copy, "search", "--refs", "--json", "scale")
+        assertTrue(copy.resolve("src/app.mz").toString() in refs, "--refs names no file of the copy:\n$refs")
+        for (out in listOf(search, refs)) assertFalse(first.toString() + "/" in out, "search names the original project's files:\n$out")
     }
 
     @Test

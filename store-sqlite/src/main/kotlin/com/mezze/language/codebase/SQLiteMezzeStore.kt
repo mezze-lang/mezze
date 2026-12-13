@@ -35,6 +35,17 @@ class SQLiteMezzeStore private constructor(
     private var schemaRebuilt = false
 
     /**
+     * The project this store's rows name files against ([MezzeStore.projectRoot]): set by
+     * [openProject] / [forProject]; null for a store of no project ([forFile], [inMemory]),
+     * whose rows still name a standard library file `std/…` and a dependency's `pkg@ver/…`.
+     */
+    override var projectRoot: java.nio.file.Path? = null
+        private set
+
+    /** [path] as this store records it: its name ([com.mezze.language.parsedast.SourcePaths.nameOf]). */
+    private fun named(path: String): String = com.mezze.language.parsedast.SourcePaths.nameOf(path, projectRoot)
+
+    /**
      * The project file a second, read-only connection opens ([reading]); null for a store
      * that is not one file of its own (in memory, a test's), whose reads share [conn].
      */
@@ -208,7 +219,12 @@ class SQLiteMezzeStore private constructor(
         //    checked_modules keeps a module's last few states (module_path, key), not one:
         //    a process keeping one state no longer takes away the body another still reads.
         //    stamped_modules likewise (module_path, key); a module's record is its newest row's.
-        const val SCHEMA_VERSION = 33
+        // 34: the index tables name files as the blobs do (SourcePaths, [projectRoot]): modules,
+        //    usages, apps, module_closures, syntax_occurrences hold `src/app.mz`, `std/…`,
+        //    `pkg@ver/…`, and the stamp records and checked interfaces likewise. A store from
+        //    before held where the project was on disk — a copied project's store named the
+        //    original's files — and is rebuilt, as any store of another schema is.
+        const val SCHEMA_VERSION = 34
 
         /** Metadata values at least this long are stored deflated. */
         private const val LARGE_METADATA = 4096
@@ -271,6 +287,7 @@ class SQLiteMezzeStore private constructor(
             dbFile.parentFile?.mkdirs()
             val conn = DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}")
             return SQLiteMezzeStore(conn, readOnly = false).also {
+                it.projectRoot = projectRoot.toPath().toAbsolutePath().normalize()
                 it.configurePragmas()
                 it.initSchema()
                 it.attachInMemoryAux()
@@ -326,6 +343,7 @@ class SQLiteMezzeStore private constructor(
             return try {
                 val store = SQLiteMezzeStore(conn, readOnly = false)
                 store.readerFile = srcFile
+                store.projectRoot = projectRoot.toPath().toAbsolutePath().normalize()
                 PhaseTiming.phase("app", "store-pragmas") { store.configurePragmas() }
                 PhaseTiming.phase("app", "store-schema") { store.initSchema() }
                 // Both attached files were created in advance by ensureStdlib /
@@ -1998,13 +2016,14 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun putModule(path: String, filePath: String?, sourceHash: String) {
+        val name = filePath?.let(::named)
         putModuleStmt.apply {
             setString(1, path)
-            setString(2, filePath)
+            setString(2, name)
             setString(3, sourceHash)
             executeUpdate()
         }
-        l1Modules[path] = ModuleRow(path, filePath, sourceHash)
+        l1Modules[path] = ModuleRow(path, name, sourceHash)
     }
 
     private val getModuleStmt: PreparedStatement by lazy {
@@ -2093,7 +2112,7 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun isFileStale(filePath: String, currentSourceHash: String): Boolean {
-        isFileStaleStmt.setString(1, filePath)
+        isFileStaleStmt.setString(1, named(filePath))
         isFileStaleStmt.setString(2, currentSourceHash)
         return !isFileStaleStmt.executeQuery().use { it.next() }
     }
@@ -2524,7 +2543,7 @@ class SQLiteMezzeStore private constructor(
     ) {
         putUsageStmt.apply {
             setString(1, targetHash.hex)
-            setString(2, filePath)
+            setString(2, named(filePath))
             setInt(3, startLine)
             setInt(4, startCol)
             setInt(5, endLine)
@@ -2583,7 +2602,7 @@ class SQLiteMezzeStore private constructor(
 
     @Synchronized
     override fun clearUsagesForFile(filePath: String) {
-        clearUsagesStmt.setString(1, filePath)
+        clearUsagesStmt.setString(1, named(filePath))
         clearUsagesStmt.executeUpdate()
     }
 
@@ -2813,7 +2832,7 @@ class SQLiteMezzeStore private constructor(
             }
             putClosureStmt.setString(1, modulePath)
             putClosureStmt.setString(2, row.compiler)
-            putClosureStmt.setString(3, row.filePath)
+            putClosureStmt.setString(3, named(row.filePath))
             putClosureStmt.setString(4, row.sourceHash)
             putClosureStmt.setString(5, row.treeKey)
             putClosureStmt.setString(6, row.dependencies.joinToString("\n"))
@@ -3194,7 +3213,7 @@ class SQLiteMezzeStore private constructor(
                 st.setString(2, r.ownerHash.hex)
                 st.setString(3, r.kind)
                 st.setString(4, r.symbol)
-                st.setString(5, r.filePath)
+                st.setString(5, r.filePath?.let(::named))
                 st.setInt(6, r.startLine)
                 st.setInt(7, r.startCol)
                 st.setInt(8, r.endLine)
@@ -3313,7 +3332,7 @@ class SQLiteMezzeStore private constructor(
             setString(2, entryHash.hex)
             if (entryName != null) setString(3, entryName) else setNull(3, java.sql.Types.VARCHAR)
             setString(4, entryModule)
-            if (sourceFile != null) setString(5, sourceFile) else setNull(5, java.sql.Types.VARCHAR)
+            if (sourceFile != null) setString(5, named(sourceFile)) else setNull(5, java.sql.Types.VARCHAR)
             executeUpdate()
         }
     }
