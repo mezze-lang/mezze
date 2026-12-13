@@ -871,6 +871,36 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### Two more eliminated, and a wiring limit that blocks the obvious next fix
+
+**THE `@TruffleBoundary` IS NOT THE COST.** Removing it from `seededRandomInt`
+measured **16 463** against 16 081 with it — nothing, or marginally worse. That is
+the same answer the string-concat boundary gave from the other direction, and it
+means the crossing is cheaper than partially evaluating what is behind it.
+Combined with `recsplit`'s finding that a record allocated per iteration costs
+exactly its control on this target, neither the boundary nor the allocation is
+what this row pays for.
+
+**WHICH LEAVES THE ROUTE — and it cannot be tested without a prerequisite.**
+These natives are registered through `NativeDispatch.reg(..)` and take a
+`MezzeRecord`, and `CallNativeRecord` is priced at ~20 544 ps in
+`perf/mechanisms.tsv`, the same order as this row. The port looked free:
+`seededRandomFloat` is `(long) -> double`, the `LD` shape already exists, and
+`BytecodeCompiler` already emits it at line 4092. Registering it changed the row
+by 1.8% — and A LIVENESS PROBE SHOWED THE TYPED HANDLER IS NEVER CALLED.
+
+**The reason is structural: `NativeBootstrap.ensureLoadedFor` resolves a name
+through an index built ONLY from the DSL declaration files** (`parts[0] !in FILES
+→ continue`), so a native declared in Java and registered with `reg(..)` can
+never be found on the typed path. That is why all 106 typed registrations live in
+the five `*Ops.kt` files and not one lives in a Java natives file.
+
+So the route hypothesis is **UNTESTED, not refuted**, and the prerequisite is
+converting `RandomNatives`' ops to the `NativeOp` DSL so they can be indexed —
+a bigger change than the registration it looked like. Written down because the
+registration appears to be a two-line fix and measures as a no-op, which is
+indistinguishable from a refutation unless the handler's liveness is checked.
+
 WHAT REMAINS. 16 081 is still 49x the control, and the rest is structural rather
 than mechanical: a `@TruffleBoundary` crossing (~22 ns on SVM by 5k's slope
 measurement), the argument record, and the per-context state lookup. Removing the
