@@ -50,6 +50,18 @@ subprojects {
         "implementation"(kotlin("stdlib"))
         "testImplementation"(kotlin("test"))
         "testImplementation"("org.junit.jupiter:junit-jupiter:5.10.1")
+        // HangWatchdog (below) is a launcher listener.
+        "testImplementation"("org.junit.platform:junit-platform-launcher")
+    }
+
+    // A test past its time limit names itself: HangWatchdog dumps every thread of the test JVM, to the test's
+    // stderr and to build/test-hangs/, and halts the JVM if the test still does not return. JUnit's own limit
+    // only interrupts the test, and a test blocked where an interrupt does not reach hung a gate silently.
+    extensions.configure<SourceSetContainer> {
+        named("test") {
+            java.srcDir(rootProject.file("gradle/test-watchdog/java"))
+            resources.srcDir(rootProject.file("gradle/test-watchdog/resources"))
+        }
     }
 
     tasks.withType<Test> {
@@ -71,6 +83,7 @@ subprojects {
         // flake without hiding a genuine hang.
         systemProperty("junit.jupiter.execution.timeout.default", "120s")
         systemProperty("junit.jupiter.execution.timeout.mode", "disabled_on_debug")
+        systemProperty("mezze.test.hangDir", layout.buildDirectory.dir("test-hangs").get().asFile.absolutePath)
 
         // Every declaration a test indexes is held against what the store already
         // has under its hash, including the ones a build skips as already stored
