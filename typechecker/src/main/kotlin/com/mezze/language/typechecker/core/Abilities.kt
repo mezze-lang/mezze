@@ -391,7 +391,7 @@ class Abilities(
     /** Each use left open over a record still being found, whose fields are all found now: answered by an impl for it, or the program's fault. */
     fun regrown() {
         val waiting = open.filter { it.grew && !it.resolved }
-        for (o in waiting) if (o.args.none { growingHead(s.resolve(it)) }) { o.grew = false; attempt(o) }
+        for (o in waiting) if (o.args.none { growing(it) }) { o.grew = false; attempt(o) }
     }
 
     /** While [close] runs. */
@@ -648,7 +648,9 @@ class Abilities(
                     o.unmatched = true; o.waited = true; return
                 }
                 // Everything about the use is known and nothing written fits: it has the ability by its structure, or by an impl generated for it.
-                if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site)) { done(o); return }
+                // A record whose other fields are still to be found is not yet the shape an impl is written for: an impl for
+                // `{ name: Str }` is not one for a record that has a `name` and may have more.
+                if (deriving().checkAbilityImplementation(o.ability.name, known, o.ability.hash, o.site, byImpl = o.args.none { s.holdsOpenRecord(it) })) { done(o); return }
                 // With a group in it still being built, the use waits: such a group may yet be given the constructors that decide it.
                 if (!closing && o.args.size == 1 && !growingHead(known[0]) && building(known[0])) { o.unmatched = true; o.waited = true; return }
             } else if (o.args.size == 1 && shapeUnsettled(o.ability.hash, known[0])) {
@@ -676,7 +678,7 @@ class Abilities(
             // No impl written for these types — one may be derived for them, which is not handled yet.
             // A record whose fields are still being found may yet be the shape an impl is for: not a fault yet.
             // It stays open: its function's to ask of whoever calls it, as a use over a variable is.
-            if (o.args.any { growingHead(s.resolve(it)) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
+            if (o.args.any { growing(it) }) { o.unmatched = true; o.waited = true; o.grew = true; return }
             // Over types not all known yet, none a function, the use is not judged here: it waits for the rest, and is asked of
             // its function's caller where a parameter decides it.
             val shown = o.args.map { s.resolve(it) }
@@ -699,6 +701,8 @@ class Abilities(
                 throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${shown.joinToString(" ") { com.mezze.language.ast.prettyPrintType(it) }}`, but the annotation does not declare that constraint.")
                     .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY).also { it.use = o }
             }
+            // A record with fields its holder cannot see: no impl is chosen for the listed fields alone, and none for what is hidden.
+            if (shown.none { holdsFunction(it) }) for (a in o.args) s.hiddenRecord(a)?.let { hidden -> throw hiddenFields(o, hidden) }
             val u = unmet ?: throw TypeError("no-impl", "no impl of ${o.ability.name} is for these types")
             if (u(o)) { done(o); return }
             if (shown.none { it is FunctionType } && shown.any { it.holdsTypeVar() }) { done(o); return }
@@ -888,6 +892,29 @@ class Abilities(
 
     /** Whether [t] holds a record or variant whose row inference has not closed. */
     /** Whether [t] is itself a record or a group of constructors still being found: what it holds says nothing of which impl is for it. */
+    /** [o] asked of [hidden], a record whose row its maker hides: the program's fault, said so. V0402. */
+    private fun hiddenFields(o: Obligation, hidden: RecordType): com.mezze.language.typechecker.TypeCheckError {
+        var root = o
+        while (true) root = root.parent ?: break
+        val shown = com.mezze.language.ast.prettyPrintType(s.resolve(hidden))
+        val listed = hidden.fields.keys.joinToString(", ") { "`$it`" }.ifEmpty { "none" }
+        return com.mezze.language.typechecker.TypeCheckError(
+            "'${root.ability.name}' is needed at `$shown`, a record whose other fields are hidden from here: what made it lists " +
+                "only $listed and keeps the rest to itself (`...`), and an impl is chosen by the whole record, so none can be chosen for this one.",
+            root.site, code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+            hints = listOf(
+                "have what makes the record say all its fields (`-> { name: Str, age: Int }` rather than `-> { name: Str, ... }`)",
+                "or use '${root.ability.name}' where the whole record is known: inside what makes it",
+            ),
+        )
+    }
+
+    /**
+     * Whether [t] is, or holds, a record whose fields beyond those listed are still open to whoever supplies it: an unbound
+     * row, inferred or a parameter's written `...`. Which impl is for it is the record's whole shape's to say.
+     */
+    private fun growing(t: MezzeType): Boolean = growingHead(s.resolve(t)) || s.holdsUnboundRecordRow(t)
+
     private fun growingHead(t: MezzeType): Boolean = when (t) {
         is RecordType -> s.rowIsInferred(t.rowVar)
         is VariantType -> s.rowIsInferred(t.rowVar)

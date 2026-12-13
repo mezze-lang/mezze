@@ -7163,24 +7163,33 @@ survive by carrying the row, and told the author the rule needed real record-row
 unification (#268 Stage 2). It needed nothing of the kind. **When a field seems
 to need carrying, check whether something READS it.**
 
-### V0714, and the one spelling that has no honest answer
-
-A source whose row is DECLARED open cannot be spread:
+### A source whose row is WRITTEN open: refused for a while (V0714), carried since 1ac54f69e
 
     type Loose = { x: Int, ... }
-    pub let widen = { v: Loose } -> { ...v, x = 1 }    ## V0714
+    pub let widen = { v: Loose } -> { ...v, x = 1 }
+    ## widen : { v: { x: Int, ...'r } } -> { x: Int, ...'r }
 
-Its other fields are named nowhere, so carrying the row puts a row on a result and
-closing it discards fields the value still has — which is what this DID, inferring
-`{ x: Int }` silently. `RecordSpecUpdateTest` asserted that acceptance on the
-reasoning that `Loose` "names the row, so 11.8 carries it"; the name was never the
-problem.
+This was refused with V0714 ("cannot spread an open row") for a while: its other
+fields are named nowhere, so the spread seemed to have only two answers, carry the
+row onto a result or close it and drop fields the value still has. The second is
+what it did before the refusal, inferring `{ x: Int }` silently.
+`RecordSpecUpdateTest` had asserted that acceptance.
 
-A FIRST VERSION OF V0714 ALSO REFUSED AN UNRESOLVED SOURCE, on the reasoning that
-its fields were not known. That is a different question — not knowing a type WHERE
-THE SPREAD IS WRITTEN is ordinary bidirectional inference — and it took out four
-cases whose sources were plain record literals. Measured, not reasoned: the four
-failures were the tell.
+Since 1ac54f69e (2026-12-12) neither is needed. A spread is the source's own type,
+so a written-open source is that record with its row carried. The row is one the
+CALLER supplies (a parameter's `...` or `...'r`), so each use gets its own copy and
+a caller gets its own other fields back. `{ r: { name: Str, ... } } -> { ...r,
+name = "x" }` and `{ r: { name: Str, ...'r } } -> { name: Str, ...'r }` both
+check. A row only handed out (a result's or a value annotation's `...`, rule of
+536a22fdf) stays its maker's: a spread of it keeps it hidden. V0714 no longer
+refers to records at all. It is the code of the two effect-row faults that use it,
+and `mez --explain V0714` describes those.
+
+A first version of the refusal also refused an UNRESOLVED source, on the
+reasoning that its fields were not known. That is a different question (not
+knowing a type where the spread is written is ordinary bidirectional inference),
+and it broke four cases whose sources were plain record literals. Those four
+failures are what showed it: they were measured, not reasoned about.
 
 ### NOT this bug: `.zzz` on the result
 

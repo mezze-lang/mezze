@@ -157,7 +157,7 @@ private fun sharedRows(roots: List<MezzeType>): Set<RowVar> {
 }
 
 /** The constraints a function type is printed with: those over a variable. */
-private fun printedConstraints(t: MezzeType.FunctionType) = t.abilityConstraints.filter { c -> c.typeArgs.any { it is MezzeType.VarType } }
+private fun printedConstraints(t: MezzeType.FunctionType) = t.abilityConstraints.filter(::isPrintedConstraint)
 
 /** The parts of [t] the printer writes out, a record's fields aside. */
 private fun printedChildren(t: MezzeType, each: (MezzeType) -> Unit) {

@@ -269,6 +269,15 @@ private fun prettyPrintSchemeShared(type: MezzeType, constraints: List<MezzeType
 }
 
 /** ` with Ability 'a, …` for [constraints], or nothing. */
+/**
+ * Whether a function's constraint is printed: one over a type its caller chooses — a variable, or a record with fields
+ * beyond those listed that the caller's record has (`Label { name: Str, ...'r }`). One over types all known is the
+ * function's own business.
+ */
+fun isPrintedConstraint(c: MezzeType.FunctionAbilityConstraint): Boolean = c.typeArgs.any { it is MezzeType.VarType || openRecord(it) }
+
+private fun openRecord(t: MezzeType): Boolean = t is MezzeType.RecordType && (t.rowVar != null || t.fields.values.any(::openRecord))
+
 private fun withClause(constraints: List<MezzeType.FunctionAbilityConstraint>, typeVarMapping: MutableMap<TypeVar, String>): String {
     if (constraints.isEmpty()) return ""
     return " with " + constraints.joinToString(", ") { constraint ->
@@ -527,10 +536,7 @@ private fun prettyPrintTypeWithMapping(type: MezzeType, typeVarMapping: MutableM
             prettyPrintTypeWithMapping(type.paramType, typeVarMapping)
         }
 
-        // Only show constraints with unresolved type variables
-        val filteredConstraints = type.abilityConstraints.filter { constraint ->
-            constraint.typeArgs.any { arg -> arg is MezzeType.VarType }
-        }
+        val filteredConstraints = type.abilityConstraints.filter(::isPrintedConstraint)
 
         val abilityConstraints = withClause(filteredConstraints, typeVarMapping)
 
@@ -744,10 +750,7 @@ private fun prettyPrintTypeWithAliasesRecursive(
             prettyPrintWithAliasCheck(type.paramType, typeAliases, showExpansion, typeVarMapping)
         }
 
-        // Only show constraints with unresolved type variables
-        val filteredConstraints = type.abilityConstraints.filter { constraint ->
-            constraint.typeArgs.any { arg -> arg is MezzeType.VarType }
-        }
+        val filteredConstraints = type.abilityConstraints.filter(::isPrintedConstraint)
 
         val abilityConstraints = if (filteredConstraints.isNotEmpty()) {
             " with " + filteredConstraints.joinToString(", ") { constraint ->

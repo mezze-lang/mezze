@@ -656,7 +656,7 @@ class Checker(internal val input: CoreInput) {
         // Mutually recursive functions share their constraints: each takes those over the variables its own type mentions,
         if (members.size > 1) {
             // One that reaches none of their types, or a receiver-less operation at a type none of them settles, has no caller to choose its impl.
-            val mine = abilities.open.filter { o -> o.asked || (o.args + o.assoc.values).any { s.mentionsGeneric(it) } }
+            val mine = abilities.open.filter { o -> o.asked || (o.args + o.assoc.values).any { s.mentionsGeneric(it) || s.genericRecordRows(it).isNotEmpty() } }
             mine.firstOrNull { it !in shared }?.let { throw staticUndetermined(asked(it)) }
             abilities.open.firstOrNull { o -> o.static != null && o.seq >= groupFrom && !o.resolved && o !in shared && s.prune(o.args[0]).let { it is VarType && s.isUnbound(it) && s.mentionsDeeper(it) } }
                 ?.let { throw staticUndetermined(it) }
@@ -939,16 +939,24 @@ class Checker(internal val input: CoreInput) {
         }
         // An obligation over a variable this binding made is the binding's, whether or
         // not the variable reaches its type.
-        var mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
+        // A record whose fields beyond those read are still to be found — a parameter's `{ name: Str, ... }` — is the binding's
+        // as a variable is: the caller's record chooses the impl, as for `'a` (USER 2026-12-13).
+        fun ours(o: Obligation) = o.asked || o.args.any { s.mentionsDeeper(it) || s.mentionsDeeperRow(it) }
+        var mine = abilities.open.filter(::ours)
         if (mine.isEmpty()) return ty
         // A use at a type the binding's own type does not reach is settled here or never: no caller can say more of it. With
         // something known of each argument and one impl it can still be for, the value's structure chose that impl.
         run {
             val reachable = HashSet<Int>().also { s.metas(ty, it) }
-            val stuck = mine.filter { o -> !o.asked && o.static == null && (o.args + o.assoc.values).none { a -> HashSet<Int>().also { s.metas(a, it) }.any { it in reachable } } }
+            val rows = HashSet<Int>().also { s.recordRows(ty, it) }
+            val stuck = mine.filter { o ->
+                !o.asked && o.static == null && (o.args + o.assoc.values).none { a ->
+                    HashSet<Int>().also { s.metas(a, it) }.any { it in reachable } || HashSet<Int>().also { s.recordRows(a, it) }.any { it in rows }
+                }
+            }
             if (stuck.isNotEmpty()) {
                 abilities.close(stuck) { s.deeper(it) && it !in reachable }; s.drain()
-                mine = abilities.open.filter { o -> o.asked || o.args.any { s.mentionsDeeper(it) } }
+                mine = abilities.open.filter(::ours)
                 if (mine.isEmpty()) return ty
             }
         }
@@ -975,7 +983,7 @@ class Checker(internal val input: CoreInput) {
         // One over types its function does not mention reaches them through another constraint, or not at all: a use answers it
         // when it can. One reaching none of them has no caller to settle it.
         // In a group of mutually recursive functions it may be another member's: each takes those its own type reaches.
-        var reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> (o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn) } || linked(o, mine, fn) }
+        var reached = mine.filter { o -> (o.args + o.assoc.values).any { a -> ((o.asked || s.mentionsGeneric(a)) && sharesGeneric(a, fn)) || sharesGenericRow(a, fn) } || linked(o, mine, fn) }
         if (reached.size < mine.size) {
             // One that takes a value of a type the function neither is given nor makes has none to take: no value of it reaches the use.
             val gone = neverGiven(abilities.open) { v -> s.isGeneric(v) && mine.none { o -> o in reached && (o.args + o.assoc.values).any { a -> HashSet<Int>().also { s.metas(a, it) }.contains(v.variable.id) } } && !sharesGeneric(v, fn) }
@@ -1138,10 +1146,11 @@ class Checker(internal val input: CoreInput) {
 
     /** Whether [o] shares a variable with a constraint of [all] that its function mentions, through any chain of them. */
     private fun linked(o: Obligation, all: List<Obligation>, fn: FunctionType): Boolean {
-        fun vars(x: Obligation): Set<Int> = HashSet<Int>().also { into -> (x.args + x.assoc.values).forEach { s.metas(it, into) } }
+        // A record row's index is never negative, a variable's id always is: one set holds both.
+        fun vars(x: Obligation): Set<Int> = HashSet<Int>().also { into -> (x.args + x.assoc.values).forEach { s.metas(it, into); s.recordRows(it, into) } }
         val reached = HashSet<Obligation>()
         val frontier = ArrayDeque<Obligation>()
-        for (x in all) if ((x.args + x.assoc.values).any { a -> s.mentionsGeneric(a) && sharesGeneric(a, fn) }) { reached += x; frontier += x }
+        for (x in all) if ((x.args + x.assoc.values).any { a -> (s.mentionsGeneric(a) && sharesGeneric(a, fn)) || sharesGenericRow(a, fn) }) { reached += x; frontier += x }
         val seen = HashSet<Int>()
         while (frontier.isNotEmpty()) {
             val x = frontier.removeFirst()
@@ -1149,6 +1158,14 @@ class Checker(internal val input: CoreInput) {
             for (y in all) if (y !in reached && vars(y).any { it in seen }) { reached += y; frontier += y }
         }
         return o in reached
+    }
+
+    /** Whether a record row of [a] made generic occurs in [fn]'s parameters or result: the caller's record has the fields it stands for. */
+    private fun sharesGenericRow(a: MezzeType, fn: FunctionType): Boolean {
+        val mine = s.genericRecordRows(a)
+        if (mine.isEmpty()) return false
+        val theirs = HashSet<Int>().also { s.recordRows(fn.paramType, it); s.recordRows(fn.returnType, it) }
+        return mine.any { it in theirs }
     }
 
     /** Whether a generic variable of [a] occurs in [fn]'s parameters or result. */

@@ -204,7 +204,7 @@ private fun compileModule(
     /** Per-call-site instantiated callee arrows — see `TypedASTCompiler.callSiteArrows`. */
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),
 ): CompileResult {
-    val unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
+    var unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
     DeferredTrace.start()
     // One table of hashes for this lowering and what packs it: each hash its kept rows name is made once.
     com.mezze.language.typedast.HashIntern.open()
@@ -272,6 +272,11 @@ private fun compileModule(
         importedModules[i] = com.mezze.language.typechecker.tree.DecodeTargetResolver.process(m, importedModules.filter { it !== m }).module
     }
 
+    // A constraint over the record a parameter is dispatches as one over a variable does: lowering's own form.
+    com.mezze.language.typechecker.compiler.OpenRecordConstraints.lowered(listOf(unthunked) + importedModules).let { all ->
+        unthunked = all[0]
+        for (i in importedModules.indices) importedModules[i] = all[i + 1]
+    }
     // A constrained value is built as a function taking the dictionaries, and each use calls it: lowering's own form.
     val constrainedValues = PhaseTiming.phase(null, "emit-cv") { com.mezze.language.typechecker.compiler.ConstrainedValues.of(listOf(unthunked) + importedModules + PrecompiledStdlib.stdlibTypedModules.values) }
     val thunkArrows = HashMap<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType>()

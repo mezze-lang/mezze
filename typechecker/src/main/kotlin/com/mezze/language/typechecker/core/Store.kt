@@ -1174,6 +1174,47 @@ class Store(private val registry: DeclarationRegistry) {
         w.keep(t, t)
     }
 
+    /**
+     * Each unbound record row inference made that [t0] mentions, by its index (never negative, so it never meets an id
+     * [metas] gives): the fields a record a function reads may have beyond the ones it reads. [metas] does not see them.
+     */
+    fun recordRows(t0: MezzeType, into: MutableSet<Int>) {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+        fun walk(x0: MezzeType) {
+            val x = prune(x0)
+            if (x is VarType || x.isGround || !seen.add(x)) return
+            if (x is RecordType) {
+                val r = record(x)
+                r.rowVar?.let { if (isMeta(it) && rowBound[index(it)] == null) into += index(it) }
+                r.fields.values.forEach(::walk); r.typeArgs.forEach(::walk)
+                return
+            }
+            resolveShallow(x).anyChild { walk(it); false }
+        }
+        walk(t0)
+    }
+
+    /** Whether a record in [t0] is open: it has fields beyond those it lists, still to be found or not seen. */
+    fun holdsOpenRecord(t0: MezzeType): Boolean {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+        fun walk(x0: MezzeType): Boolean {
+            val x = prune(x0)
+            if (x is VarType || x.isGround || !seen.add(x)) return false
+            if (x is RecordType) { val r = record(x); return r.rowVar != null || r.fields.values.any(::walk) }
+            return resolveShallow(x).anyChild(::walk)
+        }
+        return walk(t0)
+    }
+
+    /** Whether a record in [t0] has fields its supplier decides: an unbound row, inferred or a copy of a written one. */
+    fun holdsUnboundRecordRow(t0: MezzeType): Boolean = HashSet<Int>().also { recordRows(t0, it) }.isNotEmpty()
+
+    /** Whether [t0] mentions an unbound record row [generalize] would make generic, or has: one deeper than the current level. */
+    fun mentionsDeeperRow(t0: MezzeType): Boolean = HashSet<Int>().also { recordRows(t0, it) }.any { rowLevels[it] > level }
+
+    /** Each record row of [t0] [generalize] made generic, by index. */
+    fun genericRecordRows(t0: MezzeType): Set<Int> = HashSet<Int>().also { recordRows(t0, it) }.filterTo(HashSet()) { rowLevels[it] == GENERIC }
+
     /** A variable inside [t0] that nothing has bound yet, if there is one. */
     fun someMeta(t0: MezzeType): VarType? {
         val ids = HashSet<Int>()
@@ -1208,6 +1249,29 @@ class Store(private val registry: DeclarationRegistry) {
 
     /** A row written bare (`...`) that no caller supplies: fields that exist and no one sees. */
     private fun hidden(r: RowVar): Boolean = r.writtenName == null && r !in callerRows
+
+    /**
+     * A record in [t0] whose row is [hidden] — its maker's `...`, fields that exist and that the code holding it cannot
+     * see — if there is one: nothing here knows the whole record, so nothing here can choose an impl by it.
+     */
+    fun hiddenRecord(t0: MezzeType): RecordType? {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+        fun walk(x0: MezzeType): RecordType? {
+            val x = prune(x0)
+            if (x is VarType || !seen.add(x)) return null
+            if (x is RecordType) {
+                val r = record(x)
+                val row = r.rowVar
+                if (row != null && !isMeta(row) && hidden(row)) return r
+                for (f in r.fields.values) walk(f)?.let { return it }
+                return null
+            }
+            var found: RecordType? = null
+            resolveShallow(x).anyChild { walk(it)?.also { r -> found = r } != null }
+            return found
+        }
+        return walk(t0)
+    }
 
     /** [t] is the annotation of a function about to be typed: the rows its callers supply are theirs ([callerRows]). */
     fun suppliedByCaller(t: MezzeType) { if (t is FunctionType) callerRows += suppliedRows(t) }

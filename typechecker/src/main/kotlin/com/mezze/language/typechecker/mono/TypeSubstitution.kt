@@ -85,12 +85,31 @@ object TypeSubstitution {
         try { return applyExpr(expr, emptyMap()) } finally { varHook.set(was) }
     }
 
+    /** While [mapTypes] runs: what each type in the tree becomes. */
+    private val typeHook = ThreadLocal<((MezzeType) -> MezzeType)?>()
+
+    /** While [mapTypes] runs: whether a call keeps the instantiation it has. */
+    private val instantiationHook = ThreadLocal<((TypedCall) -> Boolean)?>()
+
+    /**
+     * [expr] with every type in it — each node's, each parameter's and pattern's — as [f] makes it, and each call's
+     * instantiation dropped where [keeps] says no, the tree's shape as it is.
+     */
+    fun mapTypes(expr: TypedExpr, keeps: ((TypedCall) -> Boolean)? = null, f: (MezzeType) -> MezzeType): TypedExpr {
+        val was = typeHook.get()
+        val wasKeeps = instantiationHook.get()
+        typeHook.set(f)
+        instantiationHook.set(keeps)
+        try { return applyExpr(expr, emptyMap()) } finally { typeHook.set(was); instantiationHook.set(wasKeeps) }
+    }
+
     /** Apply the substitution to a single MezzeType. Public so the worklist
      *  can rewrite TypeInstantiation entries and specialization keys.
      *
      *  Delegates to [com.mezze.language.ast.solving.Substitution.apply]
      *  which handles cycle detection and effect-row substitution. */
     fun applyType(type: MezzeType, substitution: Map<TypeVar, MezzeType>): MezzeType {
+        typeHook.get()?.let { return it(type) }
         if (substitution.isEmpty()) return type
         return com.mezze.language.ast.solving.Substitution(substitution).apply(type)
     }
@@ -98,7 +117,7 @@ object TypeSubstitution {
     /** Apply substitution to a TypedExpr, rewriting every `type:` field and
      *  any TypeInstantiation type-arg lists. Tree shape is preserved. */
     fun applyExpr(expr: TypedExpr, sub: Map<TypeVar, MezzeType>): TypedExpr {
-        if (sub.isEmpty() && varHook.get() == null) return expr
+        if (sub.isEmpty() && varHook.get() == null && typeHook.get() == null) return expr
         return when (expr) {
             is TypedIntLit -> expr.copy(type = applyType(expr.type, sub))
             is TypedNatLit -> expr.copy(type = applyType(expr.type, sub))
@@ -124,7 +143,7 @@ object TypeSubstitution {
             is TypedCall -> expr.copy(
                 function = applyExpr(expr.function, sub),
                 arg = applyExpr(expr.arg, sub),
-                instantiation = expr.instantiation?.let { applyInstantiation(it, sub) },
+                instantiation = expr.instantiation?.takeUnless { instantiationHook.get()?.invoke(expr) == false }?.let { applyInstantiation(it, sub) },
                 type = applyType(expr.type, sub)
             )
 
@@ -202,7 +221,7 @@ object TypeSubstitution {
     }
 
     fun applyPattern(pat: TypedPattern, sub: Map<TypeVar, MezzeType>): TypedPattern {
-        if (sub.isEmpty()) return pat
+        if (sub.isEmpty() && typeHook.get() == null) return pat
         return when (pat) {
             is TypedVarPattern -> pat.copy(type = applyType(pat.type, sub))
             is TypedWildcardPattern -> pat.copy(type = applyType(pat.type, sub))

@@ -1,0 +1,130 @@
+package com.mezze.interpreter
+
+import com.mezze.interpreter.runtime.MezzeLanguage
+import com.mezze.language.parser.MezzeParser
+import com.mezze.language.typechecker.ModuleResolver
+import com.mezze.language.typechecker.TypeCheckResult
+import com.mezze.language.typechecker.TypeChecker
+import com.mezze.language.typechecker.module.ModuleTypeChecker
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.Engine
+import org.graalvm.polyglot.Source
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * A function that reads fields of its parameter and asks an ability of it is `{ r: { name: Str, ...'r } } with Label
+ * { name: Str, ...'r } -> …`: the caller's whole record chooses the impl (USER 2026-12-13). Run, the impl chosen for the
+ * record passed is the one that runs — `Person`'s for `{ name, age }`, `Owner`'s for `{ name }` — through an import, through
+ * a caller that is itself general, and in the functions' own module. The definition was refused (T0215).
+ */
+class OpenRecordAbilityRuntimeTest {
+
+    @TempDir lateinit var root: Path
+
+    private val labels = """
+        use std::int
+        ability Label for 'a where {
+          label : {it: 'a} -> Str
+        }
+        ability Card for 'a where {
+          title : {it: 'a} -> Str,
+          rank : {it: 'a} -> Int
+        }
+        ability Bump for 'a where {
+          bump : {it: 'a} -> 'a
+        }
+        pub type Person = { name: Str, age: Int }
+        pub type Owner = { name: Str }
+        pub type Pet = { name: Str, owner: Owner }
+        impl Label for Person where { label = {it} -> "person $(it.name)" }
+        impl Label for Owner where { label = {it} -> "owner $(it.name)" }
+        impl Label for Pet where { label = {it} -> "pet $(it.name)" }
+        impl Card for Person where {
+          title = {it} -> "card $(it.name)",
+          rank = {it} -> it.age * 10,
+        }
+        impl Bump for Person where { bump = {it} -> { name = it.name, age = it.age + 1 } }
+        pub let solo = { r } -> "$(r.name): $(r.label {})"
+        pub let one_let = { r } -> do
+          let n = r.name
+          r.label {}
+        pub let inner = { r } -> "$(r.owner.name) / $(r.owner.label {})"
+        pub let both = { r } -> "$(r.name) $(r.title {}) $(int::to_str { n = r.rank {} })"
+        pub let bumped = { r } -> do
+          let n: Str = r.name
+          r.bump {}
+        pub let passed = { r } -> solo { r }
+    """
+
+    private fun write(module: String, body: String) {
+        val file = root.resolve("src").resolve("$module.mz")
+        Files.createDirectories(file.parent)
+        Files.writeString(file, body.trimIndent())
+    }
+
+    private fun run(main: String): Any? {
+        ModuleResolver.clearCache()
+        TypeChecker.clearCache()
+        ModuleTypeChecker.clearCache()
+        ModuleTypeChecker.clearTypeCheckingStack()
+        write("labels", labels)
+        write("main", main)
+        val parsed = MezzeParser().parseParsedModule(main.trimIndent(), root.resolve("src/main.mz").toString())
+        val checked: TypeCheckResult = TypeChecker().typeCheck(parsed, root.resolve("src"), true, null)
+        val engine = Engine.newBuilder().allowExperimentalOptions(true)
+            .option("engine.WarnInterpreterOnly", "false").option("engine.Compilation", "false").build()
+        val context = Context.newBuilder(MezzeLanguage.ID).engine(engine).allowAllAccess(true).allowExperimentalOptions(true).build()
+        try {
+            MezzeLanguage.clearLastResult()
+            MezzeLanguage.setFunctionsForDirectExecution(checked.loweredFunctions, checked.performerRecords, root)
+            context.eval(Source.newBuilder(MezzeLanguage.ID, "", "<test>").buildLiteral())
+            return MezzeLanguage.getLastExecutionResult()
+        } finally {
+            try { context.close(true) } catch (_: Exception) {}
+            try { engine.close() } catch (_: Exception) {}
+        }
+    }
+
+    private val d = '$'
+
+    @Test
+    fun `the impl chosen for the record passed runs, through an import`() {
+        assertEquals("a: person a | b: owner b | person c | o / owner o", run("""
+            use labels::{ Label, solo, one_let, inner }
+            "$d(solo { r = { name = "a", age = 1 } }) | $d(solo { r = { name = "b" } }) | $d(one_let { r = { name = "c", age = 2 } }) | $d(inner { r = { name = "p", owner = { name = "o" } } })"
+        """))
+    }
+
+    @Test
+    fun `an ability of several operations, and one that gives the record back`() {
+        assertEquals("a card a 30 | 4", run("""
+            use labels::{ Card, Bump, both, bumped }
+            let b = bumped { r = { name = "x", age = 3 } }
+            "$d(both { r = { name = "a", age = 3 } }) | $d(b.age.to_str {})"
+        """))
+    }
+
+    @Test
+    fun `a caller that is itself general passes it up, and its caller's record chooses`() {
+        assertEquals("a: person a | b: owner b | q: person q", run("""
+            use labels::{ Label, solo, passed }
+            let g = { r } -> passed { r }
+            "$d(g { r = { name = "a", age = 1 } }) | $d(g { r = { name = "b" } }) | $d(passed { r = { name = "q", age = 9 } })"
+        """))
+    }
+
+    @Test
+    fun `the same programs run in the functions' own module`() {
+        assertEquals("a: person a | b: owner b | a card a 30 | 4 | o / owner o", run(labels.trimIndent() + "\n" + """
+            let g = { r } -> passed { r }
+            let main_value = do
+                let b = bumped { r = { name = "x", age = 3 } }
+                "$d(g { r = { name = "a", age = 1 } }) | $d(solo { r = { name = "b" } }) | $d(both { r = { name = "a", age = 3 } }) | $d(b.age.to_str {}) | $d(inner { r = { name = "p", owner = { name = "o" } } })"
+            main_value
+        """.trimIndent()))
+    }
+}

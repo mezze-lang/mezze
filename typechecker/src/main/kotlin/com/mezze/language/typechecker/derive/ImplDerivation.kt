@@ -84,6 +84,11 @@ class ImplDerivation(
          * served both and could only answer one.
          */
         preCloseArgs: List<MezzeType>? = null,
+        /**
+         * Whether an impl written for a type may answer. False for an open record: an impl for `{ name: Str }` is not one
+         * for a record that has a `name` and may have more — the record's whole shape chooses its impl, where it is known.
+         */
+        byImpl: Boolean = true,
     ): Boolean {
         val effectiveHash = abilityHash ?: registry.resolveAbilityHash(abilityName)
         val deriveArgs = preCloseArgs ?: typeArgs
@@ -94,11 +99,11 @@ class ImplDerivation(
         // the closed record's `true` answer be replayed for the open one — the
         // cache would reintroduce exactly what this parameter exists to stop.
         val key = if (typeArgs.all { it.isGround } && deriveArgs.all { it.isGround }) {
-            listOf(abilityName, effectiveHash, typeArgs, deriveArgs)
+            listOf(abilityName, effectiveHash, typeArgs, deriveArgs, byImpl)
         } else null
         if (key != null && key in provedImplemented) return true
         val implemented = checkAbilityImplementationUncached(
-            abilityName, typeArgs, effectiveHash, abilityHash, loc, seen, deriveArgs,
+            abilityName, typeArgs, effectiveHash, abilityHash, loc, seen, deriveArgs, byImpl,
         )
         if (implemented && key != null) provedImplemented += key
         return implemented
@@ -112,6 +117,7 @@ class ImplDerivation(
         loc: com.mezze.language.parsedast.Loc?,
         seen: MutableSet<Any>,
         deriveArgs: List<MezzeType> = typeArgs,
+        byImpl: Boolean = true,
     ): Boolean {
         if (typeArgs.size == 1) {
             // Derivation is asked of the PRE-CLOSE argument, so an open record
@@ -153,6 +159,7 @@ class ImplDerivation(
         // THIS ability. That is the path a cross-module same-name collision took —
         // `show_b`'s impl for `B` discharged a demand for `show_a::Show`, because the
         // fix applied to `abilityImpls` never ran here.
+        if (!byImpl) return false
         val impls = abilityImpls(abilityName, effectiveHash)
 
         val unwrappedTypeArgs = typeArgs

@@ -466,8 +466,9 @@ internal class Diagnosis(private val c: Checker) {
             val closed = args.map(::closeOpenRecords)
             if (!closed.all(::isConcreteType)) return null
             val (hints, fixes) = faults.abilityImportAdvice(name, closed, o.site)
-            // Found once solving is done, with no constraint of its own to show: it is given a placeholder one.
-            SolveFault(faults.generateAbilityErrorMessage(name, closed, o.site), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
+            // Found once solving is done, with no constraint of its own to show: it is given a placeholder one. An open record is
+            // printed as it is, `{ name: Str, ... }`: closed, it read as a record of the listed fields alone, which it is not.
+            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
                 left = IntType, right = IntType)
         }
         return fault
