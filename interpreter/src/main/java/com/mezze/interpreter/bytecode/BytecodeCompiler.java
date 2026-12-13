@@ -211,6 +211,59 @@ public final class BytecodeCompiler {
         return System.getenv("MEZZE_NO_FUSED_TAIL") != null;
     }
 
+    /**
+     * Whether to decline all three fused tail-loop tiers for this compilation.
+     *
+     * <p>**THE TIER IS DECLINED BY DEFAULT WHEN RUNNING AOT**, because it is an
+     * optimisation on the JVM and a large pessimisation on SVM. A/B'd with ONE
+     * binary measured twice (`MEZZE_NO_FUSED_TAIL`), every checksum identical:
+     *
+     * <pre>
+     *   coresurface, n=2e7            SVM on   SVM off        JVM on   JVM off
+     *     control, positional loop     2 416       519           211       415
+     *     option match                 2 472       521
+     *     variant match                2 243       531
+     *     tier control (already off)     534       520           416       413
+     *
+     *   dispatch_probe, 20M iters, ms  SVM on   SVM off
+     *     direct (2P)                     48        15
+     *     via_3p (3P)                     82        12
+     *     via_ability (2P)                48        13
+     *     via_hof (never fused)           96       102
+     * </pre>
+     *
+     * So the tier saves ~2x on the JVM and costs 3.2x-6.8x on SVM, which is the
+     * target that ships. Confirmed for the 2P and 3P tiers; **the 1P tier is
+     * gated on the same mechanism without its own A/B, because no bench case in
+     * 60 reaches it** — a scan of every built case found FUSED functions only at
+     * params=2 and params=3.
+     *
+     * <p>SUSPECTED MECHANISM, still a hypothesis: the tier's purpose is to run
+     * the loop in Java with no per-iteration BDSL dispatch, and SVM AOT-compiles
+     * Java once with no profile while its runtime JIT compiles TRUFFLE trees. The
+     * fused loop therefore never gets optimised, where the bytecode loop it
+     * replaced does. If that is the cause, the real repair is to make the fused
+     * loop Truffle-compilable rather than to decline it, and this gate is the
+     * measured stopgap — it recovers 3.2x-6.8x today without touching semantics.
+     *
+     * <p>BOTH OVERRIDES EXIST SO THE INVERSION STAYS RE-MEASURABLE when Truffle
+     * or SVM changes: `MEZZE_FORCE_FUSED_TAIL=1` puts the tier back on under AOT,
+     * `MEZZE_NO_FUSED_TAIL=1` takes it off anywhere. Read inline rather than from
+     * a `static final`, because SVM folds class initialisers at image build time
+     * and a `static final` env read is frozen to whatever the builder saw.
+     *
+     * <p>KNOWN GAP: this is evaluated wherever the COMPILER runs, so any function
+     * whose bytecode was produced ahead of time on the JVM and carried into the
+     * image keeps its fused form. The kernels above are compiled at runtime, so
+     * they are covered; the precompiled stdlib snapshot needs checking
+     * separately.
+     */
+    private static boolean fusedTailDeclined() {
+        if (System.getenv("MEZZE_FORCE_FUSED_TAIL") != null) return false;
+        if (System.getenv("MEZZE_NO_FUSED_TAIL") != null) return true;
+        return com.oracle.truffle.api.TruffleOptions.AOT;
+    }
+
     private static final String[] VAL_FIELD =
         new String[] { com.mezze.language.ast.BuiltinTypes.VAL_FIELD };
 
@@ -1618,7 +1671,7 @@ public final class BytecodeCompiler {
                 boolean emittedDirect = false;
                 NodeIR body = ir.getBody();
 
-                if (!noFusedTail() && body instanceof IfIR ifBody) {
+                if (!fusedTailDeclined() && body instanceof IfIR ifBody) {
                     if (paramCount == 1) {
                         emittedDirect = tryEmitFusedLongTailLoop1P(
                                 ifBody, ir, captureCount,
@@ -1646,7 +1699,7 @@ public final class BytecodeCompiler {
                     System.err.println("[selftail] " + ir.getName()
                             + " params=" + paramCount
                             + " tier=" + (emittedDirect ? "FUSED"
-                                    : noFusedTail() ? "not-fused(MEZZE_NO_FUSED_TAIL)"
+                                    : fusedTailDeclined() ? "not-fused(declined: AOT or MEZZE_NO_FUSED_TAIL)"
                                     : "not-fused"));
                 }
                 // The tier a shape lands on is worth 75x and was only

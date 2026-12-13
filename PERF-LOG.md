@@ -534,8 +534,37 @@ Two native binaries and four measurement runs went into an A/B that could not
 vary. The check that caught it: with the switch set, COUNT the fused functions
 and require ZERO.
 
-NEXT: decline the tier when running AOT. The arity tested here is 2P; 1P and 3P
-share the mechanism and should be confirmed before all three are gated.
+**FIXED THE SAME DAY — the tier is now DECLINED WHEN RUNNING AOT**
+(`BytecodeCompiler.fusedTailDeclined()`, keyed on `TruffleOptions.AOT`). The
+shipped SVM default against the old behaviour forced back on, checksums
+identical:
+
+| kernel | SVM now | SVM old | |
+|---|---|---|---|
+| 1 control | **520** | 2 465 | **4.7x** |
+| 3 option match | **524** | 2 466 | **4.7x** |
+| 4 variant match | **525** | 2 436 | **4.6x** |
+| 5 tier control | 518 | 529 | unchanged |
+
+JVM unchanged at 221 / 419 — it keeps its 2x, because the gate is
+target-conditional and `TruffleOptions.AOT` is false there. `:interpreter:test`
+green.
+
+CONFIRMED FOR 3P TOO before gating, on `dispatch_probe` at 20M iterations:
+`via_3p` 82 ms -> 12 ms (6.8x), `direct` 48 -> 15, `via_ability` 48 -> 13, while
+`via_hof` and `via_iterfold` — which never fuse — stayed at 96/102 and 8/9.
+**The 1P tier is gated WITHOUT its own A/B: a scan of all 60 built bench cases
+found FUSED functions only at params=2 and params=3, so nothing measures it.**
+That is a gap, stated rather than hidden.
+
+`MEZZE_FORCE_FUSED_TAIL=1` puts the tier back on under AOT so the inversion stays
+re-measurable when Truffle or SVM changes.
+
+STILL OPEN, and the gate is a stopgap rather than the repair: if the mechanism is
+that SVM never optimises the Java loop, the real fix makes the fused loop
+Truffle-compilable and would beat BOTH current numbers. Also unchecked — this is
+evaluated wherever the COMPILER runs, so any function precompiled on the JVM and
+carried into the image keeps its fused form; the stdlib snapshot needs a look.
 
 ### 5c. The long trie's UNBOXED storage is a liability for every callback op — 2.3x, ~40x the allocation, kind C
 
