@@ -1,6 +1,7 @@
 package com.mezze.interpreter.standalone
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -35,6 +36,19 @@ class OutOfMemoryExitTest {
         val task = FutureTask { "built" }
         val t = Thread(task).apply { start(); join() }
         assertEquals("built", EmbeddedExec.EngineAhead(task, t).get())
+    }
+
+    @Test
+    fun `a heap below the floor is refused on the JVM and never in a native image`() {
+        val mib = 1024L * 1024
+        assertTrue(MezzeAppMain.OutOfMemory.belowFloor(6 * mib, nativeImage = false))
+        assertFalse(MezzeAppMain.OutOfMemory.belowFloor(7 * mib, nativeImage = false))
+        assertFalse(MezzeAppMain.OutOfMemory.belowFloor(7 * mib + mib / 2, nativeImage = false)) // -Xmx7m under Parallel GC
+        assertFalse(MezzeAppMain.OutOfMemory.belowFloor(6 * mib, nativeImage = true))
+        assertEquals(
+            "Error: out of memory — the JVM's heap limit is 6 MiB, and an app needs at least 7 MiB to start. " +
+                "Raise it with a larger -Xmx: `jvm = [\"-Xmx512m\"]` under [[app]] in Mezze.toml, or MEZZE_JAVA_OPTS=-Xmx512m.",
+            MezzeAppMain.OutOfMemory.floorMessage(6 * mib))
     }
 
     @Test

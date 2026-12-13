@@ -90,6 +90,11 @@ class JarHeapFloorTest {
         val r = launch("6m")
         assertNotEquals(0, r.code, r.out + r.err)
         assertTrue(r.err.contains("out of memory") && r.err.contains("-Xmx"), r.err)
+        // Refused up front, every time: a start at this size used to race the JVM's own start-up
+        // (a hang, a crash file and core dump, or a raw trace, some runs in a hundred).
+        assertTrue(r.err.contains("needs at least 7 MiB to start"), r.err)
+        assertFalse(File(launcher.parentFile, "core").exists() || launcher.parentFile.list()!!.any { it.startsWith("hs_err") },
+            "no JVM crash file")
         assertFalse(r.err.contains("Exception in thread") || r.err.contains("\tat "), "no stack trace:\n${r.err}")
     }
 }
