@@ -573,6 +573,21 @@ against `bench/java` kernel 10, a Java throw that C2 cannot elide at 2 284 ps:
 confirms the mechanism independently — 204 collections become 2, so the
 `AbortPerformException` allocation disappears along with the unwind.
 
+**THE ABORT IS NOW FULLY DECOMPOSED, from three independent directions:**
+
+| component | ps | share | how it was priced |
+|---|---|---|---|
+| raw throw/unwind through BDSL | ~55 800 | **~81%** | by removing the throw (below) |
+| `routeAbort` + `ownsAbort` bookkeeping | 6 635 | 10% | short-circuited both; checksum held |
+| exception allocation | ~6 100 | ~9% | pre-allocated instance probe |
+| **everything else** | **3 217** | | what is left with the throw gone |
+
+And two candidates eliminated without spending a build: `Hash.equals` is already
+identity-first with a cached-int fast reject, so the chain walk's compare is free
+when the hashes are the same object, which they are; and `ownsAbort` already
+skips its `STATE.get()` when the abort is unowned. **There is no micro-work left
+on this row — 81% is the unwind, and only the protocol removes it.**
+
 THE DESIGN, now justified by a number rather than an argument. `cont.abort`
 returns an internal sentinel carrying the value and the owner slot; the op
 dispatch checks for it with a type test on a value already in a register and
