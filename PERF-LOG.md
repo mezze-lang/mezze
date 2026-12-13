@@ -553,6 +553,62 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5h. REPAIRING THE INVALIDATION PROBE MADE THE INSTALL 1.34x FASTER — and it is the first decomposition of this row on the target that ships
+
+**THE PROBE FOR THIS ROW'S LARGEST KNOWN COMPONENT WAS DEAD ON SVM.**
+`HandlerChainRegistry.SKIP_INVALIDATE` was
+`private static final boolean = "1".equals(System.getenv(..))`, and SVM
+initialises classes during the image build and folds what they produce — so the
+flag read the BUILDER's environment and no runtime variable could move it. The
+decomposition it supports (21 911 ps against 12 183 with invalidation skipped)
+was therefore a JVM-only result, and the largest component of the largest row
+was unmeasurable on the production target. Same mistake as `MEZZE_NO_FUSED_TAIL`
+the same morning, in code that predates it.
+
+**IT COULD NOT BE FIXED THE SAME WAY EITHER.** The fused-tail switch became an
+inline `System.getenv` because it is consulted once per function COMPILED. This
+one sits in `pushSimple`/`popSimple` — twice per iteration of any loop that
+installs a handler — so a map lookup there would be charged to the number the
+probe exists to measure. It now reads the environment ONCE on first use into a
+volatile, leaving one volatile read in the hot path: the shape
+`MezzeVariant.none()` already uses.
+
+**THE DECOMPOSITION, finally, on SVM** (one binary, two runs, control steady at
+525/516):
+
+| | invalidation ON | skipped | the invalidation |
+|---|---|---|---|
+| install/iter | 36 660 | 22 275 | **14 385 — 39%** |
+| abort/iter | 150 440 | 120 144 | **30 296 — 20%** |
+
+So on the production target the assumption invalidation is 39% of the install and
+20% of the abort. The JVM figure was 45% of the install, so the share is
+comparable and the absolute cost is roughly double.
+
+**AND THE REPAIR ITSELF WAS WORTH 1.34x, WHICH NOBODY WAS LOOKING FOR.** The
+install read 48 665 / 48 861 / 48 315 across three runs before the change and
+36 660 after, while the tier control sat at 528/521/525/516 throughout — a steady
+control rules out the box. Self-A/B with two native binaries, interleaved:
+
+```
+  es-staticfinal ..... 48 832    then 48 991     control 521 / 519
+  es-lazyvolatile .... 36 490    then 36 340     control 517 / 525
+```
+
+**Replacing a constant-folded `false` with a volatile read made the handler
+install 1.34x FASTER.** `:interpreter:test` green, checksums identical.
+
+MECHANISM UNPROVEN, and the hypothesis is worth more than the accident: with
+`static final false` the branch folds and `invalidateAssumptions`'s whole body
+INLINES into `pushSimple`/`popSimple`; with a volatile read the compiler cannot
+prove the early return and plausibly stops inlining it, leaving two small
+AOT-compiled boundary methods instead of two large ones. If that is the cause,
+then the lever on this row is the SIZE of what inlines into the push/pop pair,
+not the bookkeeping inside it — and the clean test is to keep the flag a plain
+constant and prevent the inlining explicitly, which should reproduce the 1.34x
+without the probe in the way. That is the next probe, and it is a different
+answer from every suspect this entry has eliminated.
+
 ### 5f. THE TWO LARGEST OPEN ROWS ARE 2.2x WORSE ON SVM — and the two conclusions I corrected into them both survive
 
 `bench/cases/effectsurface` on the production target, n=2e7, read as the case

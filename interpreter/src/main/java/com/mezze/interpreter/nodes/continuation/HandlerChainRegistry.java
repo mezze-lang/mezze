@@ -433,12 +433,52 @@ public final class HandlerChainRegistry {
      * a loop-invariant install out of the loop, which is a compiler
      * transformation) can be ranked against the work it costs.
      */
-    private static final boolean SKIP_INVALIDATE =
-        "1".equals(System.getenv("MEZZE_SKIP_HANDLER_INVALIDATE"));
+    /**
+     * -1 unknown, 0 off, 1 on. See {@link #skipInvalidate()}.
+     */
+    private static volatile int SKIP_INVALIDATE_STATE = -1;
+
+    /**
+     * `MEZZE_SKIP_HANDLER_INVALIDATE=1` — PROBE ONLY, semantics deliberately
+     * broken: a stale cached handler can be used after the chain changed.
+     *
+     * <p>READ LAZILY INTO A VOLATILE, AND THAT SHAPE IS LOAD-BEARING TWICE OVER.
+     *
+     * <p>It was `private static final boolean = "1".equals(System.getenv(..))`,
+     * which works on the JVM and is FROZEN AT IMAGE BUILD TIME ON SVM: that
+     * runtime initialises classes during the build and folds what they produce,
+     * so the flag read whatever the builder's environment said and no runtime
+     * variable could move it. The probe that decomposed this row — 21 911 ps
+     * against 12 183 with invalidation skipped — therefore worked only on the
+     * JVM, and the row's largest known component was UNMEASURABLE on the target
+     * that ships. The same mistake cost two native binaries and four
+     * measurement runs on `MEZZE_NO_FUSED_TAIL` the same morning.
+     *
+     * <p>AND IT CANNOT BE AN INLINE `getenv` EITHER, which is how the fused-tail
+     * switch was fixed: that one is consulted once per function COMPILED, while
+     * this sits in `pushSimple`/`popSimple` — twice per iteration of any loop
+     * that installs a handler. A map lookup there would be charged to the very
+     * number the probe exists to measure. So the environment is read ONCE on
+     * first use and cached, leaving one volatile read in the hot path, which is
+     * the shape `MezzeVariant.none()` already uses for its singleton.
+     */
+    private static boolean skipInvalidate() {
+        int v = SKIP_INVALIDATE_STATE;
+        if (v < 0) {
+            v = "1".equals(System.getenv("MEZZE_SKIP_HANDLER_INVALIDATE")) ? 1 : 0;
+            if (v == 1) {
+                System.err.println("[handler] MEZZE_SKIP_HANDLER_INVALIDATE=1 — "
+                    + "assumption invalidation SKIPPED; this is a probe and the "
+                    + "semantics are broken, a stale handler can be reused");
+            }
+            SKIP_INVALIDATE_STATE = v;
+        }
+        return v == 1;
+    }
 
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
-        if (SKIP_INVALIDATE) return;
+        if (skipInvalidate()) return;
         noteEffectStateThread();
         HANDLER_CHAIN_STABLE.invalidate();
         if (effectHash == null) return;
