@@ -219,7 +219,7 @@ object NativeBuildPath {
             java.io.RandomAccessFile(File(target.parentFile, ".build.lock"), "rw").use { raf ->
                 raf.channel.lock().use {
                     if (target.isFile) return target
-                    val what = if (isPolyglot(polyglot, extraClasspath)) "a polyglot shell for this language set" else "a shell"
+                    val what = if (isPolyglot(polyglot, extraClasspath)) "polyglot shell for this language set" else "shell"
                     println("This toolchain has no $what yet — building it once (native-image, ~1-2 min)")
                     println("  → ${target.absolutePath}")
                     pruneOtherVersions()
