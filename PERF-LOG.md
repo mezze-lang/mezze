@@ -675,9 +675,49 @@ the storage half, and neither alone can win because the other side then boxes �
 which is why both measured flat on SVM and why the JVM, whose reads are hotter
 here, actively prefers Object storage.
 
-So the fix is all three together, the way `MakeRecord2.doLongLong` already is:
-read the source's longs unboxed, take the written value as a primitive, and store
-into `long[]`. Any two of the three is what has been measured, and measured flat.
+~~So the fix is all three together~~ **— BUILT, AND REFUTED AS WELL. FOUR
+STRUCTURAL INTERVENTIONS NOW, NONE OF WHICH MOVES THE CARRIED SHAPE.**
+
+All three at once on the JVM, which the user has since confirmed is the PRIMARY
+target (`AB_NATIVE=1` is a second opinion, not the verdict):
+
+| kernel | baseline | arity only | ALL THREE |
+|---|---|---|---|
+| carried, explicit | 423 | 426 | 423 |
+| **carried, spread** | **3 127** | 2 837 | **4 265** |
+| spread, dropped | 1 061 | 1 265 | **419** |
+
+Long storage makes the carried shape WORSE whatever accompanies it, and no
+configuration is uniformly better: the baseline wins on dropped, arity-only wins
+1.10x on carried while losing 1.19x on dropped, and all-three wins 2.5x on
+dropped while losing 1.36x on carried. All reverted except the AOT-gated result
+shape, which stays because it is a 2.9x on SVM's dropped shape and provably
+JVM-neutral.
+
+**AND THE GC COLUMN RULES OUT ALLOCATION ALTOGETHER ON THIS TARGET, which is the
+most useful thing this cycle found:**
+
+| kernel | ps | young GC |
+|---|---|---|
+| control | 423 | 2 |
+| field read only | **426** | 3 |
+| temp, not carried | 423 | 3 |
+| **carried, explicit** | **423** | **37** |
+| carried, spread | 3 127 | 216 |
+
+**Kernel 4 allocates 37 collections' worth of records and costs EXACTLY the
+control.** So on the JVM a record allocation per iteration is free, which
+eliminates allocation as the spread's cost outright — and kernel 2 shows a field
+read does not box either. Both of the mechanisms the profile pointed at are
+therefore innocent on the primary target, which is why removing them changed
+nothing.
+
+**WHAT IS LEFT IS THE OPERATION BODY ITSELF**, and the honest position is that it
+needs a different tool than another variant: an IGV graph dump or a C2 inlining
+log for `SpreadRecord.doCachedShape` against `MakeRecord2.doLongLong`, to see
+whether it is being compiled at all comparably. Four variants have now been built
+and measured on a row that has not moved; a fifth is worth less than one look at
+the compiled graph.
 
 JFR also inflated k5 from 3 091 to 9 522 ps while leaving k4 at 429, which is the
 same conclusion arriving as instrument overhead: allocation sampling charges per
