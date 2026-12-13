@@ -47,7 +47,7 @@ pub let cents : { m: Money } -> Int = { m } -> match m is
   Money.(n) -> n
 
 # No pub: an implementation detail, invisible outside this file.
-let double = { m: Money } -> Money.(cents { m = m } * 2)
+let double = { m: Money } -> Money.(cents { m } * 2)
 -->
 
 Reaching for `double` from another module is a compile error that says what to

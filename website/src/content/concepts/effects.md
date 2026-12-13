@@ -160,7 +160,7 @@ use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem, write_text, read_t
 # Two effects on one arrow: it fetches, then writes what it got.
 let cache = { url, path } -> do
   let body = request { url }.send {}.text_or { def = "offline" }
-  write_text { path = path, text = body }
+  write_text { path, text = body }
   body
 
 let main = {} -> perform Console, MemoryDisk, MemoryFileSystem in

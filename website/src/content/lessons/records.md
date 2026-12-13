@@ -26,5 +26,6 @@ let main = {} -> perform Console in do
 
   # Take one apart. `...` says: ignore the fields I did not name.
   let { name, grams, ... } = chickpeas
-  println { msg = "for two: $(name), $(scale { grams = grams, servings = 2 }.to_str {})g" }
+  # `grams` alone is short for `grams = grams`.
+  println { msg = "for two: $(name), $(scale { grams, servings = 2 }.to_str {})g" }
 -->

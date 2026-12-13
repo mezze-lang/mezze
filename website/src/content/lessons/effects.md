@@ -37,7 +37,7 @@ let main = {} -> perform Console in do
   # The same function, from a fixture. The encoder is inferred too, from `reply`-s shape.
   let product = { product = { product_name = "Pitted Black Olives (mock)" } }
   let rules = mock_get { body = product.to_json_str {}, url = "*" }
-  perform MockHttpClient { rules = rules } in
+  perform MockHttpClient { rules } in
     println { msg = name_of { body = lookup { code } } }
 -->
 

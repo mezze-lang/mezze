@@ -287,7 +287,7 @@ use std::effects::log::{ Console, println }
 type Status = | Queued, Shipped { days: Int } |
 
 # The whole binding annotated: params, return, and effect row.
-let shout : { msg: Str } -> {} <Log> = { msg } -> println { msg = msg }
+let shout : { msg: Str } -> {} <Log> = { msg } -> println { msg }
 
 # Or just the parameters, letting the rest be inferred.
 let area = { w: Int, h: Int } -> w * h
