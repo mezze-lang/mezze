@@ -553,6 +553,70 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5l. SVM IS FASTER AT BULK WORK AND SLOWER PER OPERATION — four measurements, one shape; and "the callback is free" survives the target change
+
+Four independent results today point the same way, and together they are more
+useful than any one of them:
+
+| | SVM vs JVM | kind of work |
+|---|---|---|
+| string copy, per character | **1.68x FASTER** (21.7 against 36.3) | bulk, array |
+| `seq::fold` over 2e6 longs | **1.3x FASTER** (220 against 290) | bulk, array |
+| string concat, FIXED per call | 2.60x worse (22 073 against 8 495) | per-op crossing |
+| boundaried native, fixed | ~2.6x worse | per-op crossing |
+| `list::fold_left`, cons-cell walk | 1.4x worse (2 052 against 1 462) | pointer-dependent loads |
+| handler install | ~1.4x worse before the fix | per-op bookkeeping |
+
+**SVM IS FASTER AT ARRAY AND COPY WORK AND SLOWER AT PER-OPERATION OVERHEAD.**
+Anything that crosses a boundary, chases a pointer or does bookkeeping per call
+is worse there; anything that streams over contiguous memory is better. That
+single sentence predicts every row above, and it is why the fused tail loop
+inverts (it trades bytecode dispatch for a Java loop SVM never re-optimises)
+while `str::concat`'s copy does not.
+
+#### And the cons-cell finding holds on the production target
+
+`project_list_walk_is_the_cost_not_the_callback` established on the JVM that
+List is ~6x Seq and that ALL of it is the walk — the per-element guest callback
+being FREE, since the version WITH a call per element was marginally cheaper
+than the native one. Re-measured on SVM in ONE case, one regime
+(`bench/cases/ds_matrix` at n=2e6, min of 3):
+
+| row | JVM | SVM |
+|---|---|---|
+| `list::sum` (native, no callback) | 1 598 | 2 657 |
+| `list::fold_left` (guest callback) | **1 462** | **2 052** |
+| `list::count` (guest callback) | 1 609 | 2 164 |
+| `seq` reference rows | 290 / 299 | **220 / 221** |
+
+**The callback is still free: the version with a call per element is CHEAPER on
+both targets.** What changes is the representation penalty — list against seq
+goes from 5.0x on the JVM to **9.3x on SVM**, because seq gets faster and list
+gets slower, exactly as the bulk-versus-per-op shape predicts. A cons cell is
+~32 bytes against 8 and every step's address depends on the previous load, so
+the structure SVM is worse at is precisely the one List is built from.
+
+**AND MY OWN CROSS-CASE INFERENCE WAS WRONG, WHICH IS WHY THE RULE EXISTS.**
+`collfold`'s list row (1 357, a rewritten sum with no callback) against
+`listwalk`'s list fold (4 324, a real callback) implied the callback costs ~3 ns
+an element on SVM. Two different cases, which `perf/coverage.tsv`'s own note
+forbids comparing — I flagged it before testing it, and the in-case measurement
+refutes it outright. `listwalk`'s 20.9x list/seq ratio is likewise not the
+comparable number; 9.3x from `ds_matrix` is.
+
+#### Not worth doing: porting the 118 untyped natives
+
+Sized because the string finding seemed to imply it. 118 `NativeOp`s carry no
+typed-ABI registration (StringOps 24, DequeOps 22, SeqOps 17, CharOps 14,
+ListOps 12, BytesOps 12, MapOps 10, SetOps 7) against 106 that do, all in the
+numeric and `Mut` files. **But the hot ops are already off the boundary by a
+different route:** 22 `Inline*` operations exist in `MezzeBytecodeRootNode` —
+`InlineMapGet`, `InlineMapSize`, `InlineSeqGetRaw`, `InlineStringSize`,
+`InlineListGetRaw`, `InlineDequeGetRaw` and friends. That is why `map::get` is
+3 632 ps and `str::size` 509 on SVM: neither pays a crossing at all. So the 2.6x
+penalty lands mostly on ops that already avoid it, and a bulk porting job would
+buy little. The check cost one grep; the job would have cost a day.
+
 ### 5k. SVM'S STRING PENALTY IS ALL FIXED COST — it copies 1.68x FASTER and pays 2.60x per crossing, which generalises to every boundaried native
 
 `bench/cases/allocsurface` at n=2e7 put strings among the worst SVM/JVM ratios on
