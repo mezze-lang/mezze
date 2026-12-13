@@ -123,9 +123,37 @@ object EmbeddedExec {
     @JvmStatic
     fun startEngine(args: List<String>, timing: Boolean, t0: Long): java.util.concurrent.Future<Engine> {
         val f = java.util.concurrent.FutureTask { buildEngine(args, timing, t0) }
-        Thread(f, "mezze-engine").apply { isDaemon = true; start() }
-        return f
+        val t = Thread(f, "mezze-engine").apply { isDaemon = true; start() }
+        return EngineAhead(f, t)
     }
+
+    /**
+     * The engine being built on [thread]; [get] also returns when that thread dies
+     * without a result.
+     *
+     * The task records what its build throws, but a failure can still kill the
+     * thread before the task is complete: out of heap, recording the error itself
+     * allocates. `main` then waited on the task forever (a `-Xmx6m` start hung
+     * about one run in twenty after printing its out-of-memory line).
+     */
+    internal class EngineAhead<T>(
+        private val task: java.util.concurrent.FutureTask<T>,
+        private val thread: Thread,
+    ) : java.util.concurrent.Future<T> by task {
+        override fun get(): T {
+            while (true) {
+                try {
+                    return task.get(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    // A dead thread can still have completed the task just before; the next get returns it.
+                    if (!thread.isAlive && !task.isDone) throw EngineThreadDied()
+                }
+            }
+        }
+    }
+
+    /** The engine's thread ended without building the engine or recording why. */
+    internal class EngineThreadDied : IllegalStateException("the engine's thread ended without building the engine")
 
     /**
      * Load and link (verify) the runtime's largest classes while the engine is
