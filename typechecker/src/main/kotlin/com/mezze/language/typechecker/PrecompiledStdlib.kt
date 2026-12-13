@@ -33,6 +33,13 @@ internal fun readStoredTypedModule(bytes: ByteArray): TypedAstModule =
 
 object PrecompiledStdlib {
 
+    /**
+     * The set-up below numbers its type variables apart from every check's: it runs once, on whichever
+     * thread first touches this (a check, or the warm-up racing it), and numbered from the check's
+     * counter it shifted every id that check minted by however much of it ran there.
+     */
+    private val numberingBefore = com.mezze.language.ast.TypeVar.enterNumbering(com.mezze.language.ast.TypeVar.STDLIB_SETUP)
+
     private const val STDLIB_MODULES_RESOURCE = "mezze-stdlib-modules.cbor"
     private const val STDLIB_SQLITE_RESOURCE = "stdlib.sqlite"
 
@@ -465,6 +472,7 @@ object PrecompiledStdlib {
             preloweredPerformerRecords = preloweredPerformerRecords,
             dependencyGraph = stdlibDependencyGraph,
         )
+        com.mezze.language.ast.TypeVar.leaveNumbering(numberingBefore)
     }
 
     /**

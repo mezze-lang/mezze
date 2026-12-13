@@ -163,13 +163,57 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
          * name variables (`'a`, `'b`, …) belong to the check a thread is doing.
          */
         private val ids = java.util.concurrent.atomic.AtomicInteger()
-        private class Scopes {
+
+        /**
+         * Where a run of ids comes from. [ids] is the check's; work whose type
+         * variables no check's bytes should depend on — a warm-up that races
+         * the check, the shared stdlib's one-time set-up, which whichever
+         * thread gets there first does — numbers its own from a range [ids]
+         * never reaches. Minted from [ids] they shifted every id the check
+         * minted after them by however far the other thread had got, so the
+         * same project checked twice kept different bytes. It names its
+         * variables with counters of its own too: named from the thread's, the
+         * set-up moved every later `'a`, `'b`, … of the check that ran it.
+         */
+        class Numbering internal constructor(base: Int) {
+            internal val next = java.util.concurrent.atomic.AtomicInteger(base)
+            private val threadScopes = ThreadLocal.withInitial { Scopes() }
+            internal val scopes: Scopes get() = threadScopes.get()
+        }
+
+        /** The `mez check` warm-up, whose result is dropped. */
+        @JvmField val WARMUP = Numbering(0x60000000)
+
+        /** The stdlib's one-time set-up (PrecompiledStdlib), shared by every check in the process. */
+        @JvmField val STDLIB_SETUP = Numbering(0x70000000)
+
+        /** The built-in abilities' one-time set-up. */
+        @JvmField val BUILTIN_ABILITIES = Numbering(0x78000000)
+
+        private val numbering = ThreadLocal<Numbering?>()
+
+        private fun nextId(): Int = (numbering.get()?.next ?: ids).getAndIncrement()
+
+        /** Run [block] with this thread's type variables numbered from [from]. */
+        fun <T> numberedFrom(from: Numbering, block: () -> T): T {
+            val was = enterNumbering(from)
+            try { return block() } finally { leaveNumbering(was) }
+        }
+
+        /** Number this thread's type variables from [from] until [leaveNumbering]; what it numbered from before. */
+        fun enterNumbering(from: Numbering): Numbering? = numbering.get().also { numbering.set(from) }
+
+        /** Back to what [enterNumbering] returned. */
+        fun leaveNumbering(was: Numbering?) = numbering.set(was)
+
+        internal class Scopes {
             var level = 0
             val counters = mutableMapOf<Int, Int>()
         }
-        private val scopes = ThreadLocal.withInitial { Scopes() }
-        private val thisLevel: Int get() = scopes.get().level
-        private val scopeCounters: MutableMap<Int, Int> get() = scopes.get().counters
+        private val ownScopes = ThreadLocal.withInitial { Scopes() }
+        private fun currentScopes(): Scopes = numbering.get()?.scopes ?: ownScopes.get()
+        private val thisLevel: Int get() = currentScopes().level
+        private val scopeCounters: MutableMap<Int, Int> get() = currentScopes().counters
 
         fun fresh(level: Int = thisLevel): TypeVar {
             // Get or initialize counter for this level, starting from 0
@@ -182,7 +226,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
 
             // Increment counters
             scopeCounters[level] = scopeCounter + 1
-            val id = ids.getAndIncrement()
+            val id = nextId()
 
             return TypeVar(name, level, id)
         }
@@ -191,7 +235,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
             val scopeCounter = scopeCounters.getOrPut(level) { 0 }
             val name = "'${baseName}${scopeCounter}"
             scopeCounters[level] = scopeCounter + 1
-            val id = ids.getAndIncrement()
+            val id = nextId()
             return TypeVar(name, level, id)
         }
 
@@ -212,7 +256,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
          * `'` from a real type var) silently changes instantiation behavior.
          */
         fun freshWithName(name: String, level: Int = thisLevel): TypeVar {
-            val id = ids.getAndIncrement()
+            val id = nextId()
             return TypeVar(name, level, id)
         }
 
@@ -264,7 +308,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
         const val UNKNOWN_NAME = "unknown"
 
         fun unknown(reason: String, level: Int = thisLevel): TypeVar {
-            val id = ids.getAndIncrement()
+            val id = nextId()
             unknownMinted.add(reason)
             return TypeVar(UNKNOWN_NAME, level, id)
         }
@@ -296,7 +340,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
 
         /** Restart this thread's naming. Ids are never reset: one reused would alias two variables. */
         fun resetCounter() {
-            scopes.get().level = 0
+            currentScopes().level = 0
             scopeCounters.clear()
         }
 
@@ -306,7 +350,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
         }
 
         fun enterScope(): Int {
-            val s = scopes.get()
+            val s = currentScopes()
             s.level++
             // Each new scope starts fresh with 'a
             s.counters[s.level] = 0
@@ -314,7 +358,7 @@ data class TypeVar(val name: String, val level: Int = 0, val id: Int) {
         }
 
         fun exitScope() {
-            val s = scopes.get()
+            val s = currentScopes()
             if (s.level > 0) {
                 s.counters.remove(s.level)
                 s.level--

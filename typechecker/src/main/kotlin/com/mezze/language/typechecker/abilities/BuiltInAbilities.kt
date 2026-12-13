@@ -12,7 +12,10 @@ object BuiltInAbilities {
     private val boolType = PrimitiveTypes.BOOL_TYPE
 
     /** Stands for the implementing type in an operation's converted signature. */
-    private val SELF = MezzeType.VarType(com.mezze.language.ast.TypeVar.freshInternal("self"))
+    // Numbered apart: this runs once, on whichever thread first needs it (a check, or the warm-up racing it).
+    private val SELF = MezzeType.VarType(com.mezze.language.ast.TypeVar.numberedFrom(com.mezze.language.ast.TypeVar.BUILTIN_ABILITIES) {
+        com.mezze.language.ast.TypeVar.freshInternal("self")
+    })
 
         private val abilities: Map<String, Map<String, (MezzeType.VarType) -> MezzeType>> by lazy {
         buildAbilitiesFromMzFiles()

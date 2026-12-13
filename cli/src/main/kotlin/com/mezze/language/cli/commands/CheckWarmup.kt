@@ -31,10 +31,14 @@ internal object CheckWarmup {
         if (Runtime.getRuntime().availableProcessors() < 4 || com.mezze.language.typechecker.module.ParallelModuleChecker.threads <= 1) return
         Thread({
             try {
-                val parsed = MezzeParser().parseParsedModule(program, "warmup.mz")
-                // Nowhere near a project: nothing of it is read.
-                TypeChecker(world = World.fresh("warmup"))
-                    .checkParsedModule(parsed, Paths.get(System.getProperty("java.io.tmpdir")), enablePrelude = true)
+                // Its type variables numbered apart: from the shared counter, they would shift the real
+                // check's by however far this got first, and the same project would keep other bytes.
+                com.mezze.language.ast.TypeVar.numberedFrom(com.mezze.language.ast.TypeVar.WARMUP) {
+                    val parsed = MezzeParser().parseParsedModule(program, "warmup.mz")
+                    // Nowhere near a project: nothing of it is read.
+                    TypeChecker(world = World.fresh("warmup"))
+                        .checkParsedModule(parsed, Paths.get(System.getProperty("java.io.tmpdir")), enablePrelude = true)
+                }
             } catch (_: Throwable) {
             }
         }, "check-warmup").also { it.isDaemon = true; it.start() }
