@@ -553,6 +553,52 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5i. SHARING THE FIELDLESS RECORD IS 1.5x SLOWER — the allocation was already free, and this is the counter-case to the `Some` cache
+
+TRIED AND REVERTED. Every zero-argument call in Mezze is written `f {}`, and
+every `perform X {}` and handler `{}` builds one too — the abort kernel's IR dump
+shows THREE fieldless `MakeRecordIR`s per iteration, each allocating a
+`MezzeRecord` whose only distinguishing feature was its address. A fieldless
+record has NO SLOT TO WRITE, so sharing one is safer than any other cache here.
+It is also slower.
+
+Three native binaries, `effectsurface` kernel 3, interleaved, control steady:
+
+| variant | ps/iter |
+|---|---|
+| one specialization, allocates (shipped) | 831 / 842 |
+| two specializations, shape `@Cached`, **allocates** | **817 / 849** |
+| two specializations, shape `@Cached`, **shares the record** | **1 284 / 1 279** |
+
+**ADDING A SPECIALIZATION TO `MakeRecord` IS FREE; SHARING THE RECORD COSTS
++440 ps.** The guard `fieldNames.length == 0` folds, as
+`project_constantoperand_array_is_not_constant_contents` says a `length` read
+does, so the second specialization costs nothing measurable. What costs is the
+share: a fieldless record consumed immediately by the call it feeds never
+escapes, so escape analysis was already removing it, and replacing a removed
+allocation with a volatile read of a shared object is strictly worse — a real
+memory read where there had been nothing, and EA defeated for the consumer too.
+The abort kernel moved ~2% the other way (139 200 against 142 000) and kernel 5
+not at all, so there is no regime where it pays.
+
+**IT IS THE EXACT COUNTER-CASE TO THE ASCII `Some` CACHE, which won 2.3x the same
+day, and the difference is principled rather than lucky.** `char_at`'s variant
+and its one-character `String` ESCAPE — they are returned through a native call
+and matched by guest code later — so EA cannot remove them and a cache is pure
+gain. `{}` is consumed on the spot. **So the rule is not "cache small immutable
+objects": it is "cache the ones that escape".** Caching a non-escaping
+allocation removes nothing and adds a load.
+
+AND A MEASUREMENT FAULT OF MINE WORTH KEEPING, because the number is useful. The
+first discriminator build was meant to isolate the specialization and read
+30 578 ps — 36x the control. It was invalid: `doAllObjects` resolves its shape
+ONCE through `@Cached("resolveShape(fieldNames)")`, and my version called
+`resolveShape` per execution, which is a `@TruffleBoundary` into a
+`ConcurrentHashMap`. So it changed two things at once and measured the one I did
+not intend. **Incidentally it prices a per-call boundaried shape lookup at
+~29 700 ps on SVM**, which is why that `@Cached` matters and what forgetting it
+costs. The valid separation needed the shape cached in BOTH specializations.
+
 ### 5h. REPAIRING THE INVALIDATION PROBE MADE THE INSTALL 1.34x FASTER — and it is the first decomposition of this row on the target that ships
 
 **THE PROBE FOR THIS ROW'S LARGEST KNOWN COMPONENT WAS DEAD ON SVM.**
