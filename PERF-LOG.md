@@ -595,14 +595,43 @@ returns it onward; the enclosing `perform` unwraps it. An unwind becomes a
 branch, and it lands in one compilation unit where Graal can fold it — which is
 exactly how Java reaches 2 284 ps on kernel 10 and 49 ps on kernel 9.
 
+**A BETTER DESIGN THAN THE SENTINEL, found by reading the emit shape — no new
+machinery at all.** `HandleIR` compiles to `PushHandlerChain / body /
+PopHandlerChain` wrapped in `TryCatchOtherwise` with `UnwrapAbortValue` in the
+catch. And the ceiling probe already proved the key equivalence:
+
+**WHEN THE PERFORM BODY IS EXACTLY THE OP CALL, `cont.abort { val = v }` AND
+`cont.resume { val = v }` ARE THE SAME PROGRAM.** Both make the block evaluate to
+`v`: resume returns `v` from the op, the body is the op, so the block is `v`;
+abort says the block is `v`. There is nothing to distinguish.
+
+So in that shape the push can bind `abort` to the **fall-through resume
+singleton** that already exists. `cont.abort` then resolves to it,
+`doFallThroughResume` fires — the path that is ALREADY free, which is why a
+resume costs 832 against an op's 833 — and the `TryCatchOtherwise` never runs.
+**No sentinel, no 12 interception points, no risk of an internal value leaking
+into user code**, which is the whole danger of the sentinel protocol.
+
+Three changes, all contained: `HandleIR`'s emit detects
+`body instanceof PerformOpIR` whose effect hash matches one of this handle's
+binds; the push records that flag on the chain entry; and the
+`EffectBinding("abort")` path returns the fall-through function when the
+dispatching entry carries it. The tail-position validator already guarantees the
+abort is the last thing the op body does, so nothing can run after it.
+
 WHAT STILL HAS TO BE SOLVED, and why this entry stops at the ceiling rather than
 shipping a protocol: a sentinel is only sound where the abort is in tail position
 AND the value cannot be mistaken for a user value. Non-tail aborts,
 cross-thread aborts through `SpawnSupport`, nested performs, and
 `finalize_scope` (which already SWALLOWS aborts, per
 `HandlerTailPositionValidator`) each need a decision. The realistic shape is a
-HYBRID: sentinel on the common path, the exception retained as the fallback —
-which also means the 21x is an upper bound that the fallback's share will reduce.
+HYBRID: the fall-through binding above for the tail shape, the exception retained
+everywhere else — which also means the 21x is an upper bound that the fallback's
+share will reduce. **And the honest caveat on coverage: `std::effects::exception`
+calls `throw` wherever an error arises, usually NOT as the whole perform body, so
+the tail shape may cover the benchmark and a minority of real code.** Measuring
+that share is the first thing to do, before the implementation rather than
+after.
 
 Two things that make this cheaper than it looks: `OpCallNode` already
 force-inlines the handler impl through a PIC, so the frames are already
