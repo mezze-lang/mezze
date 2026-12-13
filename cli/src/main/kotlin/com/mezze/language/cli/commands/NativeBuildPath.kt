@@ -158,7 +158,7 @@ object NativeBuildPath {
         fun isPolyglot(
             polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
             extraClasspath: List<File>,
-        ): Boolean = polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty() || extraClasspath.isNotEmpty()
+        ): Boolean = polyglot.hasGuests || polyglot.jvmClasspath.isNotEmpty() || extraClasspath.isNotEmpty()
 
         fun fileName(
             polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
@@ -168,7 +168,8 @@ object NativeBuildPath {
             if (!isPolyglot(polyglot, extraClasspath)) return "mez-shell-${platform()}$exe"
             val d = java.security.MessageDigest.getInstance("SHA-256")
             d.update(com.mezze.language.cli.BuildInfo.GRAAL_VERSION.toByteArray())
-            d.update(if (polyglot.enablePython) 1 else 0)
+            for (id in polyglot.languages.keys.sorted()) { d.update(id.toByteArray()); d.update(0) }
+            d.update(if (polyglot.nativeRuntimeCompilation) 1 else 0)
             for (p in extraClasspath.map { it.absolutePath }.sorted()) { d.update(p.toByteArray()); d.update(0) }
             d.update(2)
             for (p in polyglot.jvmClasspath.sorted()) { d.update(p.toByteArray()); d.update(0) }
@@ -393,10 +394,10 @@ object NativeBuildPath {
         metaBytes: ByteArray,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved =
             com.mezze.language.cli.`package`.PolyglotResolver.Resolved.NONE,
-        /** Polyglot/[jars]/[maven] language jars (from <deps>/maven +
-         *  store/jars) to add to the native-image classpath. `mez dev` sees
-         *  these via ResolvedJarsClasspath; the native build must too or polyglot
-         *  degrades in the AOT binary. Empty for non-polyglot projects. */
+        /** The project's [jars]/[maven] jars for the native-image classpath:
+         *  the ONE merged jar (JarSet) `mez dev` runs with; the native build must
+         *  carry it too or polyglot degrades in the AOT binary. Empty for a
+         *  project without jars. */
         extraClasspath: List<File> = emptyList(),
         /**
          * The app's raw `native.options` (Mezze.toml, MEZZE_NATIVE_OPTS,
@@ -421,7 +422,8 @@ object NativeBuildPath {
             text(nativeImage.absolutePath)
             text(com.mezze.language.cli.BuildInfo.VERSION)
             runtimeJar?.let { text(it.absolutePath); long(it.length()); long(it.lastModified()) }
-            text(if (polyglot.enablePython) "python" else "-")
+            for (id in polyglot.languages.keys.sorted()) text(id)
+            text(if (polyglot.nativeRuntimeCompilation) "jit" else "no-jit")
             for (cp in polyglot.jvmClasspath.sorted()) text(cp)
             text("--")
             for (cp in extraClasspath.map { it.absolutePath }.sorted()) text(cp)
@@ -508,7 +510,7 @@ object NativeBuildPath {
         val classpathJars = extractRuntimeClasspath(workDir, timing, relativeTime, polyglot)
         val sanitisedUserJar = sanitiseUserJar(
             userJar, workDir, timing, relativeTime,
-            enablePolyglot = polyglot.enablePython,
+            enablePolyglot = polyglot.hasGuests,
         )
         val logbackConfig = writeSilentLogbackConfig(workDir)
 
@@ -900,18 +902,16 @@ object NativeBuildPath {
             "Native classpath resource not found inside mez. " +
             "Did you build this `mez` with `./gradlew :cli:installNative`?"
         )
-        // Polyglot python builds: drop truffle-runtime so the resulting
-        // binary uses DefaultTruffleRuntime (interpreter-only). GraalPy
-        // 25.0.3's static analysis surface reaches ~300 JDK blocklist
-        // methods via Truffle runtime compilation registration, and any
-        // truffle-svm-enabled build aborts with "compilation blocklist
-        // violations". Interpreter-only mode sidesteps the blocklist
-        // check entirely. Mezze code is slower without PE, but the
-        // binary at least builds and runs — same trade-off #401 had
-        // before it was fixed for non-polyglot builds. Upstream GraalPy
-        // needs to trim its runtime-compilable surface before we can
-        // re-enable truffle-svm for python.
-        val polyglotDrops = if (polyglot.enablePython) listOf(
+        // A provider that declares `native_runtime_compilation = false`: drop
+        // truffle-runtime so the binary uses DefaultTruffleRuntime
+        // (interpreter-only). A language whose static-analysis surface
+        // reaches JDK methods on native-image's runtime-compilation
+        // blocklist aborts a truffle-svm build ("compilation blocklist
+        // violations"); the provider knows whether its language does, mez
+        // does not. Mezze code is slower without PE, but the binary builds
+        // and runs — the trade-off #401 had before it was fixed for
+        // non-polyglot builds.
+        val polyglotDrops = if (!polyglot.nativeRuntimeCompilation) listOf(
             "truffle-runtime-",
         ) else emptyList()
         val drop = polyglotDrops + listOf(
@@ -920,7 +920,7 @@ object NativeBuildPath {
             // was off for user builds. Both are now on by default for
             // non-polyglot user builds; keeping the jar on the classpath is
             // required for the macro's PE hooks to resolve at build time.
-            // (Re-added conditionally above for polyglot.python builds.)
+            // (Re-added conditionally above when a provider turns runtime compilation off.)
             "chromeinspector-tool-",
             "dap-tool-",
             "profiler-tool-",
@@ -1011,58 +1011,37 @@ object NativeBuildPath {
         // `CodeUnit.toString` through `Formatter`, and once `Formatter` is
         // reachable the analysis must treat every `toString` as a candidate.
         // Ours is a LEAF of the chain, not its head.
-        val prefixes = if (enablePolyglot) BUILDER_CLASS_PREFIXES_TO_STRIP
-                       else BUILDER_CLASS_PREFIXES_TO_STRIP + LANGUAGE_PROVIDER_PREFIXES_TO_STRIP
-        val stripped = stripJarEntries(jarFile, out, FAT_JAR_DIRECTIVES_TO_STRIP + EMBEDDED_APP_ENTRIES, prefixes)
+        stripJarEntries(jarFile, out, FAT_JAR_DIRECTIVES_TO_STRIP + EMBEDDED_APP_ENTRIES, BUILDER_CLASS_PREFIXES_TO_STRIP)
         if (timing) System.err.println("[${relativeTime()}ms] native: user jar sanitised")
 
-        // Stripping these keeps the IMAGE correct, but their presence means the
-        // runtime jar this build read is carrying language providers the project
-        // never asked for — and that jar is also what `mez build` fat-jars onto
-        // the JVM path, where nothing strips it. Say so rather than silently
-        // absorbing it: it is why app jars come out ~100MB instead of ~20MB.
-        //
-        // The usual cause is a STALE unversioned install. `installRuntime`
-        // writes `~/.mezze/toolchains/<version>/lib/`, but the launcher looks in
-        // the unversioned `~/.mezze/lib/` FIRST — so a provider-bundled jar left
-        // there by an older release shadows every newer one, permanently.
-        if (!enablePolyglot && stripped > 0) {
-            System.err.println(
-                "[mezze] note: the runtime jar bundled $stripped Truffle "
-                + "language-provider entries, but this project declares no "
-                + "`[polyglot.*]`. They were left out of the native image. If "
-                + "`~/.mezze/lib/mezze-runtime.jar` is much larger than ~20MB it "
-                + "is a stale install shadowing the versioned one under "
-                + "`~/.mezze/toolchains/`; deleting it also shrinks the JVM jar, "
-                + "which this does not touch."
+        // A runtime jar that registers guest languages of its own (mez's runtime
+        // registers only Mezze's) is one an older release left behind: that is
+        // what put 19,157 language classes into every image, and their
+        // blocklisted JDK methods aborted a non-polyglot build. mez cannot know
+        // which classes belong to which language — the languages are the
+        // providers' — so it does not guess at stripping them: it names the
+        // stale jar. The usual cause is the unversioned `~/.mezze/lib/`
+        // shadowing the versioned toolchain the launcher should have used.
+        if (!enablePolyglot) {
+            val foreign = foreignLanguageProviders(out)
+            if (foreign.isNotEmpty()) throw com.mezze.language.cli.MezzeCliError(
+                "the runtime jar ${jarFile.name} registers guest languages (${foreign.joinToString()}) " +
+                    "but this project declares no `[polyglot.*]` — it is a stale install",
+                hint = "delete `~/.mezze/lib/mezze-runtime.jar` if it is much larger than ~20MB (it shadows " +
+                    "the versioned one under `~/.mezze/toolchains/`), or reinstall mez",
             )
         }
         return out
     }
 
-    /**
-     * The bundled Truffle language providers, stripped from a NON-polyglot
-     * app's image.
-     *
-     * Classes and their `META-INF/native-image` directives both: a surviving
-     * directive is honoured by native-image on its own (the wasm one was,
-     * turning on `-H:+VectorAPISupport` in a build that uses no wasm).
-     *
-     * `com/oracle/truffle/api/` is deliberately NOT here — that is the Truffle
-     * framework the Mezze interpreter itself is built on. Only LANGUAGES go.
-     */
-    private val LANGUAGE_PROVIDER_PREFIXES_TO_STRIP = listOf(
-        "com/oracle/graal/python/",
-        "META-INF/native-image/org.graalvm.python/",
-        "com/oracle/truffle/js/",
-        "META-INF/native-image/org.graalvm.js/",
-        "org/graalvm/wasm/",
-        "META-INF/native-image/org.graalvm.wasm/",
-        "com/oracle/truffle/llvm/",
-        "META-INF/native-image/org.graalvm.llvm/",
-        "com/oracle/truffle/regex/",
-        "META-INF/native-image/org.graalvm.regex/",
-    )
+    /** The Truffle language providers [jar] registers that are not Mezze's own. */
+    internal fun foreignLanguageProviders(jar: File): List<String> =
+        java.util.zip.ZipFile(jar).use { z ->
+            val e = z.getEntry("META-INF/services/com.oracle.truffle.api.provider.TruffleLanguageProvider") ?: return emptyList()
+            z.getInputStream(e).readBytes().decodeToString().lines()
+                .map { it.substringBefore('#').trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("com.mezze.") }
+        }
 
     /**
      * Step 5: assemble the full native-image command. [embeddedJar] is null for
@@ -1109,9 +1088,8 @@ object NativeBuildPath {
         // separately-installed JAR.
         val userJvmCpFiles = polyglot.jvmClasspath
             .mapNotNull { p -> File(p).takeIf { it.exists() } }
-        // Polyglot/[jars]/[maven] language jars resolved from the store/cache —
-        // put them on the image classpath so guest languages work in the AOT
-        // binary, matching what `mez dev` does. (See ResolvedJarsClasspath.)
+        // The project's merged dependency jar (JarSet) — on the image classpath
+        // so guest languages work in the AOT binary, as they do under `mez dev`.
         val extraCpFiles = extraClasspath.filter { it.exists() }
         val cpFiles = classpathJars + sanitisedUserJar + listOfNotNull(embeddedJar) + userJvmCpFiles + extraCpFiles
         val cp = cpFiles.joinToString(File.pathSeparator) { it.absolutePath }
@@ -1127,10 +1105,10 @@ object NativeBuildPath {
         }
 
         val cmd = mutableListOf(nativeImage.absolutePath)
-        val commonFlags = if (polyglot.enablePython) {
-            // Drop --macro:truffle-svm for polyglot python builds (see
-            // block comment above). Interpreter-only Truffle avoids the
-            // blocklist violations that upstream GraalPy trips.
+        val commonFlags = if (!polyglot.nativeRuntimeCompilation) {
+            // A provider turned runtime compilation off (see the block comment
+            // above): interpreter-only Truffle avoids the blocklist violations
+            // its language trips.
             NativeImageFlags.common.filterNot { it == "--macro:truffle-svm" }
         } else {
             NativeImageFlags.common
@@ -1398,19 +1376,18 @@ object NativeBuildPath {
      * Place polyglot assets next to the produced [outBinary] so it can
      * run from any directory:
      *
-     *   - `<binary-stem>-venv/lib/python3.12/site-packages/…` — full
-     *     copy of the venv's site-packages. `EmbeddedExec`'s runtime
-     *     discovery falls back to this path when no `Mezze.toml` is
-     *     found in cwd, so a `cp binary` (with its sibling dir) is a
-     *     working deploy.
+     *   - `<binary-stem>-polyglot/<id>/` for every declared language: its
+     *     provider's `Mezze.toml` and a copy of that provider's `runtime_dir`
+     *     (what `mez sync` installed) as `runtime/`. `PolyglotManifest
+     *     .sidecarLookup` reads these when no `Mezze.toml` is found in cwd,
+     *     so a `cp binary` (with its sibling dir) is a working deploy; a
+     *     language with no provider gets an empty dir, which still enables it.
      *   - `<binary-stem>-jvm/…jar` — user JVM classpath jars.
-     *     `EmbeddedExec` adds these to the polyglot Context's host
-     *     classpath at runtime.
      *
      * On repeat builds we clean the sibling dirs first so removals in
-     * the source venv don't linger in the target.
+     * the source don't linger in the target.
      */
-    private fun bundlePolyglotAssets(
+    internal fun bundlePolyglotAssets(
         outBinary: File,
         polyglot: com.mezze.language.cli.`package`.PolyglotResolver.Resolved,
         timing: Boolean,
@@ -1418,53 +1395,25 @@ object NativeBuildPath {
     ) {
         val stem = outBinary.nameWithoutExtension.takeIf { it.isNotEmpty() } ?: outBinary.name
 
-        // 1) Python venv site-packages. python_path in Mezze.toml
-        //    typically points at `.../lib/pythonX.Y/site-packages/`;
-        //    we mirror that structure so the runtime can auto-discover.
-        //
-        //    When `[polyglot.python]` is declared WITHOUT `python_path`
-        //    (pure-stdlib usage), we still create an empty `<stem>-venv/`
-        //    directory as a marker so `PolyglotManifest.sidecarLookup`
-        //    can enable Python without a site-packages path. This is
-        //    what lets a demo like `polyglot_python_pure` (math /
-        //    statistics only, no wheels) run relocated from the
-        //    project tree.
-        if (polyglot.enablePython) {
-            val destVenv = File(outBinary.parentFile, "$stem-venv")
-            if (destVenv.isDirectory) destVenv.deleteRecursively()
-            destVenv.mkdirs()
-            val srcSitePackages = polyglot.pythonPath?.let { File(it) }
-            if (srcSitePackages != null && srcSitePackages.isDirectory) {
-                // Recover the python version segment from the source
-                // path, defaulting to python3.12. Path shape:
-                //   .../venv/lib/pythonX.Y/site-packages
-                val pyDirName = srcSitePackages.parentFile?.name?.takeIf { it.startsWith("python") }
-                    ?: "python3.12"
-                val destSitePackages = File(destVenv, "lib/$pyDirName/site-packages")
-                destSitePackages.mkdirs()
-                if (timing) System.err.println(
-                    "[${relativeTime()}ms] polyglot: bundling venv → ${destSitePackages.absolutePath}"
+        // 1) One dir per declared language, holding what its provider declared
+        //    and installed.
+        val sidecar = File(outBinary.parentFile, "$stem-polyglot")
+        if (sidecar.isDirectory) sidecar.deleteRecursively()
+        for (id in polyglot.languages.keys) {
+            val dest = File(sidecar, id).apply { mkdirs() }
+            val prov = polyglot.providers[id] ?: continue
+            prov.dir?.let { File(it, "Mezze.toml") }?.takeIf { it.isFile }?.copyTo(File(dest, "Mezze.toml"), overwrite = true)
+            val root = polyglot.manifestDir ?: continue
+            val src = File(prov.runtimeDir).let { if (it.isAbsolute) it else File(root, prov.runtimeDir) }
+            if (!src.isDirectory) continue
+            if (timing) System.err.println("[${relativeTime()}ms] polyglot: bundling [polyglot.$id] ${src.absolutePath} → ${dest.absolutePath}/runtime")
+            try {
+                copyDirectoryFast(src, File(dest, "runtime"))
+            } catch (e: Exception) {
+                System.err.println(
+                    "Warning: could not bundle ${src.absolutePath} for [polyglot.$id]: ${e.message}. " +
+                    "The binary will only find it when run inside the project."
                 )
-                try {
-                    copyDirectoryFast(srcSitePackages, destSitePackages)
-                } catch (e: Exception) {
-                    System.err.println(
-                        "Warning: could not bundle venv from ${srcSitePackages.absolutePath}: ${e.message}. " +
-                        "Binary will only run in project directories with Mezze.toml pointing at a valid venv."
-                    )
-                }
-            } else {
-                // Pure-stdlib marker: an empty venv dir is enough for
-                // sidecarLookup to enable python without a path.
-                if (timing) System.err.println(
-                    "[${relativeTime()}ms] polyglot: python enabled, no python_path — writing empty marker at ${destVenv.absolutePath}"
-                )
-                if (polyglot.pythonPath != null && !srcSitePackages!!.isDirectory) {
-                    System.err.println(
-                        "Warning: [polyglot.python].python_path='${polyglot.pythonPath}' does not exist. " +
-                        "Binary will run without a site-packages path."
-                    )
-                }
             }
         }
 
@@ -1588,14 +1537,13 @@ object NativeBuildPath {
 
     /** Copy [source] to [target], dropping entries whose name is in
      *  [excludePaths] OR starts with any entry in [excludePrefixes]. */
-    /** Copies [source] to [target] minus the excluded entries; returns how
-     *  many LANGUAGE-PROVIDER entries were dropped (see the caller's note). */
+    /** Copies [source] to [target] minus the excluded entries. */
     private fun stripJarEntries(
         source: File,
         target: File,
         excludePaths: Set<String>,
         excludePrefixes: List<String> = emptyList(),
-    ): Int {
+    ) {
         // A class removed from the jar must also lose its SERVICE REGISTRATION,
         // or the loader fails on a provider it can no longer find:
         //   ServiceConfigurationError: InternalResourceProvider:
@@ -1607,7 +1555,6 @@ object NativeBuildPath {
         val dottedPrefixes = excludePrefixes
             .filter { it.endsWith("/") && !it.startsWith("META-INF/") }
             .map { it.replace('/', '.') }
-        var providerEntries = 0
 
         java.util.jar.JarInputStream(source.inputStream().buffered()).use { jin ->
             val manifest = jin.manifest
@@ -1627,12 +1574,7 @@ object NativeBuildPath {
                     if (!written.add(name)) { jin.closeEntry(); continue }
                     val excluded = name in excludePaths
                             || excludePrefixes.any { name.startsWith(it) }
-                    if (excluded) {
-                        if (LANGUAGE_PROVIDER_PREFIXES_TO_STRIP.any { name.startsWith(it) }) {
-                            providerEntries++
-                        }
-                        jin.closeEntry(); continue
-                    }
+                    if (excluded) { jin.closeEntry(); continue }
 
                     if (dottedPrefixes.isNotEmpty()
                         && name.startsWith("META-INF/services/")
@@ -1660,7 +1602,6 @@ object NativeBuildPath {
                 }
             }
         }
-        return providerEntries
     }
 
     /** Minimal jar writer — manifest + supplied resource entries. */

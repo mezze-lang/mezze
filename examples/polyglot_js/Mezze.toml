@@ -13,19 +13,19 @@ entry = "main"
 #     and `polyglot-js-natives` — put on the wire child's classpath by
 #     `mez sync` so `[polyglot.js]` boots successfully.
 [dependencies]
-mezze-js = "github:mezze-lang/mezze-js@0.6.0"
+mezze-js = "github:mezze-lang/mezze-js@0.7.0"
 
 # `[polyglot.js]` opts this project in to the GraalJS Truffle language.
 # GraalJS ships with no external prerequisites — pure ECMAScript is
 # available out of the box once `mez sync` has fetched the jars.
 #
-# For CommonJS `require(...)` support, set `node_modules`:
+# CommonJS `require(...)` is the provider's: mezze-js turns it on, rooted
+# at `.deps/node`, once `[polyglot.js] packages` have been installed
+# there. To root it elsewhere, set the option yourself:
 #
-#   [polyglot.js]
-#   node_modules = "./node_modules"
-#
-# The runtime enables `js.commonjs-require = true` + points GraalJS's
-# module resolver at that path when present.
+#   [polyglot.js.options]
+#   commonjs-require = "true"
+#   commonjs-require-cwd = "./node_modules"
 [polyglot.js]
 
 # Additional `js.<KEY>` Context options forwarded to Truffle. Example:

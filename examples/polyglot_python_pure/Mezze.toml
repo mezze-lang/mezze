@@ -17,11 +17,9 @@ entry = "main"
 #     launcher) and `polyglot-python-natives` — put on the wire child's
 #     classpath by `mez sync` so `[polyglot.python]` boots successfully.
 [dependencies]
-mezze-python = "github:mezze-lang/mezze-python@0.7.0"
+mezze-python = "github:mezze-lang/mezze-python@0.8.0"
 
-# The presence of `[polyglot.python]` alone opts the run in; we do NOT
-# set `python_path` because there are no site-packages to point at.
+# The presence of `[polyglot.python]` alone opts the run in; there are no
+# packages for the provider to install.
 [polyglot.python]
 
-[polyglot.python.options]
-PosixModuleBackend = "java"

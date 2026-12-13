@@ -163,7 +163,24 @@ class BuildCommand {
             throw com.mezze.language.cli.MezzeCliError(msg.substringBefore('\n'),
                 hint = msg.substringAfter('\n', "").trim().ifEmpty { "run `mez sync`" })
         }
-        val polyglotJars = resolvedJarsReport.jars.map { it.jarPath }
+        // The resolved jars as ONE merged jar (JarSet) — what `mez dev` runs
+        // with and what `mez sync`'s GraalPy ran: a jar build ships it, a native
+        // build compiles it in (and keys its shell on it). Empty: no jars.
+        val polyglotJars: List<File> = if (resolvedJarsReport.jars.isEmpty()) emptyList() else {
+            val runtimeJar = findRuntimeJar() ?: throw com.mezze.language.cli.MezzeCliError(
+                "mezze-runtime.jar not found — the dependency jars are packed against it",
+                hint = "reinstall mez (`./gradlew :cli:installNative`, or `:cli:installDist` for a dev build)",
+            )
+            val bundle = try {
+                com.mezze.language.cli.`package`.JarSet.ensure(resolvedJarsReport.jars, runtimeJar) { System.err.println("[mez] $it") }
+            } catch (e: java.io.IOException) {
+                throw com.mezze.language.cli.MezzeCliError(
+                    "could not pack the dependency jars into one: ${e.message ?: e.javaClass.simpleName}",
+                    hint = "run `mez sync --clean` to re-fetch them",
+                )
+            }
+            listOf(bundle!!.jar)
+        }
 
         // A full build always needs native-image; a quick one only when the toolchain has
         // no shell for this language set yet (it is then built once, into the
@@ -460,18 +477,26 @@ class BuildCommand {
             //    (LAUNCHER_REQUIRED_OPTS) and then the app's configured ones —
             //    Mezze.toml `jvm`, the run-time MEZZE_JAVA_OPTS, `--jvm-opt` —
             //    so the later one wins. No CDS, heap cap or GC choice of our own.
-            // Polyglot / [jars] / [maven] language jars (e.g. graalpy, graaljs)
-            // resolved from <deps>/maven and <deps>/store/jars. `mez
-            // dev` puts these on the child JVM classpath via the SAME helper; a
-            // jar build must too, or polyglot silently stops working once you
-            // ship the jar. Copy them next to the launcher and add to its -cp so
-            // the built app is self-contained. Empty for non-polyglot projects.
-            // (polyglotJars resolved once up front.)
-            val bundledLibDir = if (polyglotJars.isNotEmpty()) File(targetDir, "lib").apply { mkdirs() } else null
-            val launcherExtraCp = polyglotJars.mapNotNull { src ->
-                val dest = File(bundledLibDir, src.name)
-                runCatching { src.copyTo(dest, overwrite = true) }.getOrNull()?.let { "lib/${src.name}" }
+            // The project's [jars] / [maven] jars (graalpy, graaljs, …) as the ONE
+            // merged jar `mez dev` runs with (polyglotJars, resolved up front):
+            // shipped as `lib/deps.jar` beside the launcher, which names it
+            // relative to itself, so the built app is self-contained and
+            // relocatable. Jars an older build copied in one by one are removed.
+            // Nothing for a project without jars.
+            val bundledLib = File(targetDir, "lib")
+            val launcherExtraCp = polyglotJars.map { src ->
+                bundledLib.mkdirs()
+                val dest = File(bundledLib, com.mezze.language.cli.`package`.JarSet.JAR_NAME)
+                // The store's jar is content-addressed: same size and time is the same jar.
+                if (dest.length() != src.length() || dest.lastModified() != src.lastModified()) {
+                    java.nio.file.Files.copy(src.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                }
+                "lib/${dest.name}"
             }
+            bundledLib.listFiles { f -> f.isFile && f.name.endsWith(".jar") && "lib/${f.name}" !in launcherExtraCp }
+                ?.forEach { it.delete() }
+            if (bundledLib.isDirectory && bundledLib.list()?.isEmpty() == true) bundledLib.delete()
 
             // No class-data archive: a build is the jar and its launchers (user
             // decision). One an earlier build left would be stale — removed.
@@ -487,6 +512,10 @@ class BuildCommand {
             // A .jsa an older mez trained would be stale beside this jar; nothing reads it now.
             File(targetDir, "$outputJarName.jsa").delete()
             if (timing) System.err.println("[${ms()}ms] launchers written")
+            // The jar's sidecars — each declared language's provider manifest and
+            // install, as a native binary gets them — so the built app finds its
+            // guests' configuration wherever it is copied, not only in the project.
+            NativeBuildPath.bundlePolyglotAssets(jarFile, polyglot, timing) { ms() }
 
             // 8. Optional: produce a native executable.
             //    quick (default): shell + CBOR tail-append. Seconds.
@@ -506,11 +535,11 @@ class BuildCommand {
                 )
                 // polyglot config resolved once up front. NativeBuildPath uses it
                 // to (a) enable the guest language at native-image time and (b)
-                // bundle the venv + JVM classpath next to the binary.
+                // bundle the providers' installs + JVM classpath next to the binary.
                 if (fullBuild) {
                     println("Building native binary, full (native-image builds a runtime for this app, ~77 s)...")
-                    if (polyglot.enablePython) {
-                        println("  [polyglot.python] detected — building with --language:python + bundling venv")
+                    for (id in polyglot.languages.keys) {
+                        println("  [polyglot.$id] declared — building it in + bundling its provider's install")
                     }
                     if (polyglot.jvmClasspath.isNotEmpty()) {
                         println("  [polyglot.jvm] detected — embedding ${polyglot.jvmClasspath.size} classpath jar(s)")
@@ -529,8 +558,8 @@ class BuildCommand {
                     )
                 } else {
                     println("Building native binary, quick (the toolchain's prebuilt runtime + this app)...")
-                    if (polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty()) {
-                        println("  [polyglot.*] declared — bundling venv / classpath jars next to binary")
+                    if (polyglot.hasGuests || polyglot.jvmClasspath.isNotEmpty()) {
+                        println("  [polyglot.*] declared — bundling provider installs / classpath jars next to binary")
                     }
                     nativeBinary = NativeBuildPath.buildQuick(
                         outputDir = targetDir,
@@ -574,7 +603,7 @@ class BuildCommand {
             // Nothing to do next time, unless something here changes (BuildStamp).
             // Not for `comptime` (it may read the world when it runs) nor polyglot
             // (its sidecar assets are not tracked file by file).
-            val polyglotProject = polyglot.enablePython || polyglot.jvmClasspath.isNotEmpty() || polyglotJars.isNotEmpty()
+            val polyglotProject = polyglot.hasGuests || polyglot.jvmClasspath.isNotEmpty() || polyglotJars.isNotEmpty()
             if (inputsDigest != null && !embedded.hadComptime && !polyglotProject) {
                 val written = buildList {
                     add(jarFile); add(unixLauncher); add(winLauncher)

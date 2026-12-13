@@ -13,9 +13,9 @@ mez sync
 
 `[polyglot.python] packages = ["numpy==2.2.4"]` makes `mez sync` run the
 `mezze-python` provider's install template, `pip install --target
-.deps/python numpy==2.2.4`, with a GraalPy that mez assembles from the jars
-it already resolved — no `graalpy` on `PATH`. The runtime then points
-`python.PythonPath` at `.deps/python`.
+.deps/python numpy==2.2.4`, through the `graalpy` launcher the provider declares
+(mez writes it beside the merged dependency jar) — no `graalpy` on `PATH`. The provider
+then points `python.PythonPath` at `.deps/python`.
 
 numpy is pinned to 2.2.4 because that is the version GraalPy 25.0 has a
 prebuilt wheel for (from `https://www.graalvm.org/python/wheels/`), so the

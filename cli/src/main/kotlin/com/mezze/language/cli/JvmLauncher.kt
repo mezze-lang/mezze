@@ -39,36 +39,13 @@ object JvmLauncher {
     }
 
     /**
-     * Build the classpath for the RuntimeServer JVM subprocess.
-     *
-     * Always includes the slim `mezze-runtime.jar`. Adds polyglot JARs
-     * if the project declares them. Falls back to the dev-build output
-     * if no user install exists.
+     * The base classpath of the RuntimeServer JVM subprocess: the slim
+     * `mezze-runtime.jar`. A project's language jars join it as the merged
+     * dependency jar (JarSet), never one by one.
      */
-    fun buildClasspath(polyglotDeps: Map<String, String> = emptyMap()): String {
-        val jars = mutableListOf<String>()
-
-        val runtimeJar = findRuntimeJar()
-            ?: error("mezze-runtime.jar not found in ~/.mezze/lib/ or sibling locations. Reinstall mez.")
-        jars.add(runtimeJar.absolutePath)
-
-        val mezLib = MezzeHome.libDir
-        for ((language, version) in polyglotDeps) {
-            val jarName = when (language) {
-                "python" -> "graalpy-$version.jar"
-                "javascript", "js" -> "graaljs-$version.jar"
-                else -> "$language-$version.jar"
-            }
-            val jar = File(mezLib, jarName)
-            if (jar.exists()) {
-                jars.add(jar.absolutePath)
-            } else {
-                System.err.println("Warning: Polyglot JAR not found: $jar")
-                System.err.println("  Install with: mez polyglot add $language $version")
-            }
-        }
-        return jars.joinToString(File.pathSeparator)
-    }
+    fun buildClasspath(): String =
+        (findRuntimeJar() ?: error("mezze-runtime.jar not found in ~/.mezze/lib/ or sibling locations. Reinstall mez."))
+            .absolutePath
 
     private fun findOnPath(executable: String): File? {
         val pathEnv = System.getenv("PATH") ?: return null

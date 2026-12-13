@@ -62,9 +62,9 @@ data class MezzeToml(
      * `PolyglotManifest` — the field lives here purely so `mez check`
      * and friends can validate schema shape. Absence == no polyglot.
      *
-     * User project schema — one field per language, `packages`, whose
-     * entries are language-native specifiers interpreted by that
-     * language's provider package (mezze-python / mezze-js / …):
+     * User project schema — one table per language id, any id: mez knows
+     * none (see [PolyglotTable]). `packages` are specifiers interpreted by
+     * that language's provider package; for example:
      *
      *     [polyglot.python]
      *     packages = ["numpy>=1.24.0", "requests"]
@@ -79,14 +79,10 @@ data class MezzeToml(
      *     packages = ["https://repo1.maven.org/.../commons-lang3-3.14.0.jar#sha256:..."]
      *
      * Provider packages (mezze-python etc.) declare `[polyglot.provider]`
-     * with the install command template + runtime env; user projects
-     * never write this section.
-     *
-     * Legacy fields (`python_path`, `classpath`, `node_modules`, `modules`)
-     * stay parseable so pre-migration projects and bundled examples keep
-     * running while the provider ecosystem grows.
+     * with everything mez does for that language ([ProviderSection]);
+     * user projects never write this section.
      */
-    val polyglot: PolyglotSection? = null,
+    val polyglot: Map<String, PolyglotTable>? = null,
     /**
      * Package config CONTRIBUTIONS — `[[contributes]]` entries a package ships
      * so that installing it scaffolds default config into the CONSUMER's
@@ -179,122 +175,126 @@ data class ToolchainConfig(
 )
 
 /**
- * Manifest-level polyglot block. Each language sub-section is optional.
- * `provider` is only meaningful in a provider package (mezze-python,
- * mezze-js, …); user projects leave it null.
+ * One table under `[polyglot]`. Every `[polyglot.<x>]` decodes into this one
+ * shape so that a table for ANY language id decodes — mez knows no language.
+ * Which keys are allowed in which table is checked with line numbers by
+ * `config.ManifestScan` (and the semantics by [PolyglotValidator]):
+ *
+ *  - `[polyglot.<id>]` (a user project opting in to the Truffle language
+ *    `<id>`): `packages` (specifiers the language's provider installs) and
+ *    `[polyglot.<id>.options]` (`Key = "value"`, set on the context as
+ *    `<id>.Key`, over the provider's own options);
+ *  - `[polyglot.jvm]` (the host JVM's own classpath, not a guest):
+ *    `packages` (`url#sha256:hex64` jars) and `classpath` (local jars);
+ *  - `[polyglot.provider]` (a provider package only) — see [ProviderSection].
  */
 @Serializable
-data class PolyglotSection(
-    val python: PythonSection? = null,
-    val jvm: JvmSection? = null,
-    val js: JsSection? = null,
-    val wasm: WasmSection? = null,
-    val provider: ProviderSection? = null,
-)
-
-/**
- * `[polyglot.python]`. Presence of the section itself opts the run in
- * to the `python` Truffle language — no boolean flag needed.
- *
- * `packages` is the new user-facing field: a list of pip specifiers
- * (`"numpy>=1.24.0"`, `"requests==2.31.0"`, …) that the provider
- * package's install template turns into a real install at sync time.
- *
- * `python_path` is legacy — pre-provider projects that ship their own
- * venv still use it. Resolved relative to this manifest's directory;
- * absolute paths pass through.
- */
-@Serializable
-data class PythonSection(
-    /** Pip-style package specifiers; the mezze-python provider installs them. */
+data class PolyglotTable(
     val packages: List<String> = emptyList(),
-    @SerialName("python_path")
-    val pythonPath: String? = null,
     val options: Map<String, String> = emptyMap(),
-)
-
-/**
- * `[polyglot.jvm]`. `packages` are `url#sha256:hex64` JAR URLs (the new
- * scheme); `classpath` is the legacy list of local jar paths. Both
- * appear on the wire-child JVM's `-cp` so `java::type("com.foo.Bar")`
- * resolves. Legacy paths follow the same resolution rules as
- * [PythonSection.pythonPath].
- */
-@Serializable
-data class JvmSection(
-    /** URL#sha256 jar entries fetched into `<deps>/store/jars/<sha>/`. */
-    val packages: List<String> = emptyList(),
+    // [polyglot.jvm]
     val classpath: List<String> = emptyList(),
+    // [polyglot.provider]
+    val language: String? = null,
+    val install: String? = null,
+    @SerialName("runtime_env") val runtimeEnv: String? = null,
+    @SerialName("runtime_dir") val runtimeDir: String? = null,
+    @SerialName("min_toolchain") val minToolchain: String? = null,
+    @SerialName("keep_context_on") val keepContextOn: List<String> = emptyList(),
+    @SerialName("native_runtime_compilation") val nativeRuntimeCompilation: Boolean? = null,
+    @SerialName("options_if_installed") val optionsIfInstalled: Map<String, String> = emptyMap(),
+    val launchers: Map<String, LauncherSpec> = emptyMap(),
+    val eval: EvalSpec? = null,
+    @SerialName("install_hints") val installHints: Map<String, String> = emptyMap(),
 )
 
-/**
- * `[polyglot.js]`. Presence enables the `js` Truffle language.
- * `packages` are npm-style specifiers (`"lodash@4.17.21"`), interpreted
- * by the mezze-js provider. `node_modules` is legacy — pre-provider
- * projects that ship their own `node_modules/` still use it.
- */
+/** `[polyglot.provider.launchers.<name>]`. See [ProviderSection]. */
 @Serializable
-data class JsSection(
-    /** npm-style specifiers; the mezze-js provider installs them. */
-    val packages: List<String> = emptyList(),
-    @SerialName("node_modules")
-    val nodeModules: String? = null,
-    val options: Map<String, String> = emptyMap(),
+data class LauncherSpec(
+    /** The java main class, in the provider's jars, the launcher runs. */
+    val main: String? = null,
+    /** The argument that tells the program its own path; `{self}` is the launcher's absolute path. */
+    val self: String? = null,
 )
 
-/**
- * `[polyglot.wasm]`. Presence enables the `wasm` Truffle language.
- * `packages` are `url#sha256:hex64` entries pointing at `.wasm` modules;
- * `modules` is legacy — pre-provider projects that hand-list local
- * modules still use it.
- */
+/** `[polyglot.provider.eval]`. See [ProviderSection]. */
 @Serializable
-data class WasmSection(
-    /** URL#sha256 .wasm module entries. */
-    val packages: List<String> = emptyList(),
-    val modules: List<String> = emptyList(),
-    val options: Map<String, String> = emptyMap(),
+data class EvalSpec(
+    /** The source a bare expression is evaluated as; `{source}` is the expression. */
+    val wrap: String? = null,
+    /** The member of the evaluated value that holds the expression's value. */
+    val result: String? = null,
 )
 
+/** `[polyglot]`: the reserved tables, and every guest language's. */
+val Map<String, PolyglotTable>?.provider: ProviderSection? get() = this?.get("provider")?.let(::ProviderSection)
+val Map<String, PolyglotTable>?.jvm: PolyglotTable? get() = this?.get("jvm")
+
+/** The user's `[polyglot.<id>]` tables — every one but `jvm` and `provider` — by language id. */
+val Map<String, PolyglotTable>?.languages: Map<String, PolyglotTable>
+    get() = this.orEmpty().filterKeys { it !in POLYGLOT_RESERVED }
+
+val POLYGLOT_RESERVED = setOf("jvm", "provider")
+
 /**
- * `[polyglot.provider]` — declared ONLY in a provider package's
- * `Mezze.toml`. Tells `mez sync` how to install the user's declared
- * `packages` and tells the runtime how to expose the install location
- * to the underlying Graal language. User projects never write this.
+ * `[polyglot.provider]` — declared ONLY in a provider package's `Mezze.toml`.
+ * EVERYTHING mez does for a guest language comes from here; mez itself knows
+ * no language. The contract:
  *
  *     [polyglot.provider]
- *     language     = "python"                                                     # graalvm language id
- *     install      = "{prefix}/bin/graalpy -m pip install --target {dest} {packages}"
- *     runtime_env  = "PYTHONPATH"
- *     runtime_dir  = ".deps/python"
+ *     language     = "<id>"            # the Truffle language id the provider's jars register
+ *     install      = "{launcher.<name>} … --target {dest} {packages}"
+ *     runtime_env  = "<ENV>"
+ *     runtime_dir  = ".deps/<dir>"     # where `install` puts the user's packages
+ *     min_toolchain = "0.4.0"           # optional
+ *     keep_context_on = ["macos"]       # optional: OSes where `mez dev` keeps ONE context across reloads
+ *     native_runtime_compilation = false  # optional: a full native build turns Truffle's runtime JIT off
  *
- * `install` MUST contain both `{packages}` and `{dest}` placeholders;
- * `{prefix}` is optional (expands to the provider's install prefix).
+ *     [polyglot.provider.launchers.<name>]   # optional, any number
+ *     main = "<java main class in the provider's jars>"
+ *     self = "--flag={self}"             # optional: how the program learns its own path
+ *
+ *     [polyglot.provider.options]        # context options, always set (`<id>.<Option>` keys)
+ *     "<id>.<Option>" = "value, may hold {runtime_dir} / {project}"
+ *
+ *     [polyglot.provider.options_if_installed]   # set only when runtime_dir EXISTS
+ *     "<id>.<Option>" = "{runtime_dir}"
+ *
+ *     [polyglot.provider.eval]           # optional: how a bare expression is evaluated
+ *     wrap   = "… {source} …"
+ *     result = "<member of the evaluated value holding the result>"
+ *
+ *     [polyglot.provider.install_hints]  # optional: install-failure text → what to do
+ *     "<text in the failing install's stderr>" = "<one-line remedy>"
+ *
+ * `install` must contain `{packages}` and `{dest}`; it may use `{prefix}` (the
+ * provider package's directory) and `{launcher.<name>}` for its own launchers:
+ * `mez sync` writes `bin/<name>` (and `bin/<name>.bat`) beside the project's
+ * merged dependency jar (`JarSet`) — java + runtime jar + that jar, running
+ * `main`, passing `self` with `{self}` = the launcher's own path — and expands
+ * the token to that file. Unknown keys, unknown `{tokens}`, an option key
+ * outside `<id>.` are manifest errors.
  */
-@Serializable
-data class ProviderSection(
-    /** GraalVM language id (`"python"`, `"js"`, `"wasm"`, `"java"`). */
-    val language: String? = null,
-    /** Shell install command template with `{packages}` + `{dest}` placeholders. */
-    val install: String? = null,
-    /** Env-var name the runtime sets to the resolved install dir. */
-    @SerialName("runtime_env")
-    val runtimeEnv: String? = null,
-    /** Relative dir where installed packages land (under project root). */
-    @SerialName("runtime_dir")
-    val runtimeDir: String? = null,
-    /**
-     * Minimum `mez` toolchain version this provider's generated code needs,
-     * as `MAJOR.MINOR.PATCH` (e.g. the first release shipping `lift` / the
-     * bulk scalar-seq verbs / the ScalarSequence codec hooks). `mez sync`
-     * refuses to proceed when the running toolchain is an OLDER release, so a
-     * consumer on a stale `mez` fails loudly here instead of hitting confusing
-     * "no variant tag matched" / "Field 'encode_int_seq' not found" errors at
-     * run time. Omitted, or a dev (`nightly-*`) toolchain, skips the check.
-     */
-    @SerialName("min_toolchain")
-    val minToolchain: String? = null,
-)
+class ProviderSection(private val t: PolyglotTable) {
+    val language: String? get() = t.language
+    val install: String? get() = t.install
+    val runtimeEnv: String? get() = t.runtimeEnv
+    val runtimeDir: String? get() = t.runtimeDir
+    val minToolchain: String? get() = t.minToolchain
+    val keepContextOn: List<String> get() = t.keepContextOn
+    val nativeRuntimeCompilation: Boolean? get() = t.nativeRuntimeCompilation
+    val options: Map<String, String> get() = t.options.mapKeys { (k, _) -> unquoteKey(k) }
+    val optionsIfInstalled: Map<String, String> get() = t.optionsIfInstalled.mapKeys { (k, _) -> unquoteKey(k) }
+    val launchers: Map<String, LauncherSpec> get() = t.launchers
+    val eval: EvalSpec? get() = t.eval
+    val installHints: Map<String, String> get() = t.installHints.mapKeys { (k, _) -> unquoteKey(k) }
+    /** `packages` / `classpath` written in a provider table: not keys a provider has. */
+    val table: PolyglotTable get() = t
+}
+
+/** ktoml keeps a quoted key's quotes (`"js.foo"`); strip them once at the model boundary. */
+internal fun unquoteKey(s: String): String =
+    if (s.length >= 2 && ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'")))) s.substring(1, s.length - 1) else s
 
 /**
  * One `[[contributes]]` entry — default config a package scaffolds into a

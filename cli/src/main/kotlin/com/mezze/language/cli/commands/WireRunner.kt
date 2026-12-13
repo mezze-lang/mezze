@@ -1629,7 +1629,20 @@ internal class WireSession private constructor(
                 System.err.println("${Glyphs.CROSS} $msg")
                 return null
             }
-            val resolvedJarsCp = resolvedJarsReport.asClasspath()
+            // The resolved jars go on as ONE merged jar (JarSet) — the same jar
+            // `mez sync`'s GraalPy and `mez build`'s app run with.
+            val resolvedJarsCp = if (resolvedJarsReport.jars.isEmpty()) "" else {
+                val runtimeJar = JvmLauncher.findRuntimeJar()
+                    ?: error("mezze-runtime.jar not found in ~/.mezze/lib/ or sibling locations. Reinstall mez.")
+                try {
+                    com.mezze.language.cli.`package`.JarSet.ensure(resolvedJarsReport.jars, runtimeJar) {
+                        System.err.println("[mez] $it")
+                    }!!.jar.absolutePath
+                } catch (e: java.io.IOException) {
+                    System.err.println("${Glyphs.CROSS} could not pack the dependency jars into one: ${e.message ?: e.javaClass.simpleName}")
+                    return null
+                }
+            }
             val classpath = buildString {
                 append(withTools)
                 if (polyglotJvmCp.isNotEmpty()) {

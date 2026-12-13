@@ -192,7 +192,7 @@ class PolyglotValidatorTest {
         val err = report.errors.find { it.location.fieldPath == "[polyglot.python].packages" }
         assertNotNull(err, "expected cross-check error, got: ${report.renderAll()}")
         assertTrue(err!!.message.contains("no provider found for language 'python'"))
-        assertTrue(err.message.contains("mezze-python"))
+        assertTrue(err.message.contains("provides 'python'"))
     }
 
     // ─── did-you-mean ─────────────────────────
@@ -357,5 +357,121 @@ class PolyglotValidatorTest {
         assertTrue("[polyglot.provider].install" in paths, "expected missing install; paths=$paths")
         assertTrue("[polyglot.provider].runtime_env" in paths)
         assertTrue("[polyglot.provider].runtime_dir" in paths)
+    }
+
+    // ─── the provider contract (everything mez does for a language is declared) ─
+
+    private fun provider(extra: String, install: String = "{launcher.run} {dest} {packages}") = """
+        [package]
+        name = "mezze-made-up"
+        version = "1.0.0"
+
+        [polyglot.provider]
+        language    = "made_up"
+        install     = "$install"
+        runtime_env = "MADE_UP_PATH"
+        runtime_dir = ".deps/made_up"
+
+    """.trimIndent() + "\n" + extra.trimIndent() + "\n"
+
+    private fun errorsOf(text: String) = PolyglotValidator.validate(parse(text), rawText = text).errors
+
+    @Test
+    fun `a complete provider contract validates ok`() {
+        val text = provider("""
+            [polyglot.provider.launchers.run]
+            main = "made.up.Main"
+            self = "--me={self}"
+
+            [polyglot.provider.options]
+            "made_up.Home" = "{project}/x"
+
+            [polyglot.provider.options_if_installed]
+            "made_up.Root" = "{runtime_dir}"
+
+            [polyglot.provider.eval]
+            wrap = "r = ({source})"
+            result = "r"
+        """)
+        assertEquals(emptyList(), errorsOf(text).map { it.render() })
+    }
+
+    @Test
+    fun `an install token that names no launcher is an error`() {
+        val errs = errorsOf(provider("", install = "{launcher.nope} {dest} {packages}"))
+        assertTrue(errs.any { it.location.fieldPath == "[polyglot.provider].install" && it.message.contains("{launcher.nope}") }, "$errs")
+    }
+
+    @Test
+    fun `an unknown install token is an error`() {
+        val errs = errorsOf(provider("", install = "{graalpy} -m pip {dest} {packages}"))
+        assertTrue(errs.any { it.message.contains("unknown token {graalpy}") }, "$errs")
+    }
+
+    @Test
+    fun `a launcher needs a main class, and self needs {self}`() {
+        val errs = errorsOf(provider("""
+            [polyglot.provider.launchers.run]
+            self = "--me={me}"
+        """))
+        val paths = errs.map { it.location.fieldPath to it.message }
+        assertTrue(paths.any { it.first == "[polyglot.provider.launchers.run].main" }, "$paths")
+        assertTrue(paths.any { it.first == "[polyglot.provider.launchers.run].self" && it.second.contains("{me}") }, "$paths")
+        assertTrue(paths.any { it.first == "[polyglot.provider.launchers.run].self" && it.second.contains("must contain {self}") }, "$paths")
+    }
+
+    @Test
+    fun `an option of another language, or with an unknown token, is an error`() {
+        val errs = errorsOf(provider("""
+            [polyglot.provider.launchers.run]
+            main = "made.up.Main"
+
+            [polyglot.provider.options]
+            "other.Opt" = "x"
+
+            [polyglot.provider.options_if_installed]
+            "made_up.Root" = "{runtime-dir}"
+        """))
+        assertTrue(errs.any { it.message.contains("'made_up.<Option>'") }, "$errs")
+        assertTrue(errs.any { it.message.contains("unknown token {runtime-dir}") }, "$errs")
+    }
+
+    @Test
+    fun `an eval wrapper without the expression, and an unknown OS, are errors`() {
+        val errs = errorsOf(provider("""
+            [polyglot.provider.launchers.run]
+            main = "made.up.Main"
+
+            [polyglot.provider.eval]
+            wrap = "r = 1"
+        """).replace("runtime_dir = \".deps/made_up\"", "runtime_dir = \".deps/made_up\"\nkeep_context_on = [\"plan9\"]"))
+        assertTrue(errs.any { it.message.contains("must contain {source}") }, "$errs")
+        assertTrue(errs.any { it.message.contains("unknown OS 'plan9'") }, "$errs")
+    }
+
+    @Test
+    fun `any language id is a polyglot table — mez knows none`() {
+        val text = """
+            [package]
+            name = "demo"
+            version = "0.1.0"
+
+            [polyglot.made_up]
+            packages = ["thing==1"]
+
+            [polyglot.made_up.options]
+            Root = "/x"
+        """.trimIndent()
+        val toml = parse(text)
+        assertEquals(listOf("thing==1"), toml.polyglot.languages["made_up"]?.packages)
+        assertEquals(mapOf("Root" to "/x"), toml.polyglot.languages["made_up"]?.options)
+        val errs = PolyglotValidator.validate(toml, rawText = text, providerLanguagesInDeps = setOf("made_up")).errors
+        assertEquals(emptyList(), errs.map { it.render() })
+    }
+
+    @Test
+    fun `a shell variable in an install is the shell's, not a token`() {
+        val text = provider("", install = "mkdir -p {dest} && for u in {packages}; do url=\${u%%#*}; echo \${HOME}; done")
+        assertEquals(emptyList(), errorsOf(text).map { it.render() })
     }
 }

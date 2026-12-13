@@ -11,10 +11,10 @@ entry = "main"
 # jars.  `packages = ["numpy"]` under `[polyglot.python]` asks
 # `mez sync` to invoke the provider's install template
 # (`graalpy -m pip install --target .deps/python numpy`), landing
-# numpy site-packages under `.deps/python/` — the runtime points
+# numpy site-packages under `.deps/python/` — the provider points
 # `python.PythonPath` there automatically.
 [dependencies]
-mezze-python = "github:mezze-lang/mezze-python@0.7.0"
+mezze-python = "github:mezze-lang/mezze-python@0.8.0"
 
 # `[polyglot.python]` opts this project in to the GraalPy Truffle
 # language. The `packages` list drives the provider's install phase;
@@ -24,9 +24,3 @@ mezze-python = "github:mezze-lang/mezze-python@0.7.0"
 [polyglot.python]
 packages = ["numpy==2.2.4"]
 
-# Additional `python.<KEY>` Context options forwarded to Truffle. The
-# Java POSIX backend keeps embedded GraalPy off host libc — required
-# when running inside the same JVM as Mezze without a POSIX resource
-# lib set up.
-[polyglot.python.options]
-PosixModuleBackend = "java"

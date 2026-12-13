@@ -2,7 +2,7 @@
 
 The bare-minimum polyglot example. Uses only Python's built-in
 `math`, `statistics`, and `functools` — no third-party packages, no
-`python_path`, no venv setup. GraalPy ships the stdlib inside its
+options, no venv setup. GraalPy ships the stdlib inside its
 own resource jars, so this demo works end-to-end on any machine
 where mez is installed.
 
@@ -39,7 +39,7 @@ Python stdlib (which lives inside the binary itself).
 
 ## What's demonstrated
 
-- `[polyglot.python]` alone opts into GraalPy — no `python_path`.
+- `[polyglot.python]` alone opts into GraalPy — no options, no packages.
 - `math` / `statistics` / `functools` — Python stdlib callable
   from Mezze through the generic `Foreign` surface.
 - Floats and ints round-trip: Python computes, coerces to `Float` /

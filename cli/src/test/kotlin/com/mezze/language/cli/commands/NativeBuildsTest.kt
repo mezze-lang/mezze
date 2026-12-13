@@ -302,7 +302,7 @@ class NativeBuildsTest {
     @Test fun `the shell name is the platform, plus a key only for a language set`() {
         val pure = NativeBuildPath.ToolchainShell.fileName(PolyglotResolver.Resolved.NONE, emptyList())
         assertEquals("mez-shell-${NativeBuildPath.ToolchainShell.platform()}", pure.removeSuffix(".exe"))
-        val py = PolyglotResolver.Resolved.NONE.copy(enablePython = true)
+        val py = PolyglotResolver.Resolved.NONE.copy(languages = mapOf("python" to PolyglotResolver.Language("python", emptyList(), emptyMap())))
         val a = NativeBuildPath.ToolchainShell.fileName(py, listOf(File("/deps/python-language-25.0.3.jar")))
         val b = NativeBuildPath.ToolchainShell.fileName(py, listOf(File("/deps/python-language-25.0.4.jar")))
         assertTrue(a.startsWith(pure.removeSuffix(".exe") + "-"))

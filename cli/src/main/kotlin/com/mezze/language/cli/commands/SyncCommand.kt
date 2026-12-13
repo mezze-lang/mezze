@@ -73,13 +73,11 @@ class SyncCommand {
         }
 
         // Semantic validation of `[polyglot.*]` and `[jars]` — surface every
-        // failure in one pass with a source-location + did-you-mean hint. The
-        // cross-check (packages declared but no provider on deps) reads the
-        // literal `mezze-<lang>` naming convention out of the [dependencies]
-        // table, so a well-authored user manifest that maps `mezze-python →
-        // github:…` satisfies the check without any manual provider hint.
-        val providerLangs = inferProviderLanguages(manifest)
-        val validation = PolyglotValidator.validate(manifest, rawText = tomlContent, providerLanguagesInDeps = providerLangs)
+        // failure in one pass with a source-location + did-you-mean hint. Which
+        // package provides a language is known only once the graph is resolved
+        // (any package may, whatever it is called), so "packages but no
+        // provider" is checked then, in runProviderInstalls.
+        val validation = PolyglotValidator.validate(manifest, rawText = tomlContent, crossCheck = false)
         if (!validation.ok) {
             println("${Glyphs.ERROR} Error: Mezze.toml has ${validation.errors.size} problem(s):")
             for (e in validation.errors) println("  - ${e.render()}")
@@ -98,8 +96,7 @@ class SyncCommand {
             manifest.pathDependencies.isNotEmpty() ||
             manifest.maven.isNotEmpty() ||
             manifest.jars.isNotEmpty() ||
-            manifest.polyglot?.python?.packages?.isNotEmpty() == true ||
-            manifest.polyglot?.js?.packages?.isNotEmpty() == true
+            manifest.polyglot.orEmpty().any { (k, t) -> k != "provider" && t.packages.isNotEmpty() }
         if (!hasDeps) {
             println("${Glyphs.OK} No dependencies to sync.")
             println()
@@ -190,7 +187,7 @@ class SyncCommand {
             // a provider dep that failed to materialize can't have its
             // install template read.
             // The lock this sync resolved, before it is written: the install
-            // templates need its jars ({graalpy}'s classpath), and on a fresh
+            // templates need its jars (their `{launcher.<name>}`s run them), and on a fresh
             // project Mezze.lock does not exist until after they have run.
             val freshLock = MezzeLock(
                 version = 2,
@@ -879,23 +876,13 @@ class SyncCommand {
      * nothing recognisable.
      *
      * The install template belongs to the provider package, so mez cannot fix the
-     * command — but it can stop handing back a bare subprocess tail for a failure
-     * with a known, one-line answer. nixpkgs' GraalPy ships without pip, so a
-     * `graalpy -m pip install …` template dies "No module named pip" and the user
-     * is left reading a Python traceback about a mez command they did not write.
-     *
-     * Matched on the INTERPRETER's own words. The provider's template is data
-     * from another package and may say anything, so it is not consulted.
+     * command — and mez knows no language, so it cannot know what the failure
+     * means either. The PROVIDER can: its `[polyglot.provider.install_hints]` maps
+     * text that appears in a failing install's stderr to a one-line remedy, and
+     * the first one found in [stderrTail] is shown under it.
      */
-    internal fun installFailureHint(stderrTail: String): String? = when {
-        stderrTail.contains("No module named pip") ->
-            "This GraalVM's Python ships without pip (nixpkgs does this). Run " +
-                "`graalpy -m ensurepip` once, then `mez sync` again."
-        stderrTail.contains("No module named ensurepip") ->
-            "This Python has neither pip nor ensurepip — install a Python distribution " +
-                "that bundles pip, or point the provider's prefix at one."
-        else -> null
-    }
+    internal fun installFailureHint(stderrTail: String, hints: Map<String, String>): String? =
+        hints.entries.firstOrNull { (text, _) -> text.isNotEmpty() && stderrTail.contains(text) }?.value
 
     /**
      * Execute every `[polyglot.provider].install` template that
@@ -972,7 +959,16 @@ class SyncCommand {
         for (node in graph) {
             if (node.source == "root") continue
             val depToml = tomlForNode(projectRoot, node, storeRoot) ?: continue
-            val p = depToml.polyglot?.provider ?: continue
+            val p = depToml.polyglot.provider ?: continue
+            // A provider's contract is checked like the user's manifest: a bad
+            // token or a launcher without a main class is a manifest error.
+            val providerErrors = PolyglotValidator.validate(depToml, crossCheck = false, requirePlaceholders = false).errors
+                .filter { it.location.fieldPath.startsWith("[polyglot.provider") }
+            if (providerErrors.isNotEmpty()) {
+                for (e in providerErrors) println("  ${Glyphs.ERROR} ${node.name}: ${e.render()}")
+                failures.add("[polyglot.${p.language ?: "provider"}] ${node.name}")
+                continue
+            }
             val lang = p.language ?: continue
             val install = p.install ?: continue
             val env = p.runtimeEnv ?: continue
@@ -1009,6 +1005,7 @@ class SyncCommand {
                 install = install,
                 runtimeEnv = env,
                 runtimeDir = dir,
+                section = p,
             )
         }
         if (duplicates.isNotEmpty()) {
@@ -1044,10 +1041,13 @@ class SyncCommand {
         for ((lang, packages) in declared) {
             val prov = providers[lang]
             if (prov == null) {
-                // Cross-check in the validator already surfaces this, but
-                // guard again in case a manifest slipped through with a
-                // custom-named provider dep that resolves at runtime.
-                println("  ${Glyphs.WARN}  [polyglot.$lang].packages declared but no provider on graph — skipping install")
+                // The check that a language with packages has a provider is made
+                // HERE, on the resolved graph — a provider is whatever package
+                // declares `[polyglot.provider] language = "<id>"`, whatever it
+                // is called.
+                println("  ${Glyphs.ERROR} [polyglot.$lang].packages declared but no package on the dependency graph " +
+                    "provides '$lang' (a `[polyglot.provider]` with language = \"$lang\") — add one to [dependencies]")
+                failures.add("[polyglot.$lang]")
                 continue
             }
 
@@ -1078,20 +1078,20 @@ class SyncCommand {
             // {prefix}/{dest} are already absolute paths; quote them
             // too so a project living under a path with a space stays
             // valid.
-            // {graalpy}: a self-contained GraalPy launcher assembled from the jars
-            // mez ALREADY has — the runtime jar (truffle/polyglot/sdk) + the
-            // resolved [maven] python jars — so a provider's install template runs
-            // GraalPy without requiring a `graalpy` on PATH. mez IS the toolchain.
-            val graalpyCmd: String? = run {
-                val java = com.mezze.language.cli.JvmLauncher.findJava() ?: return@run null
-                val runtimeJar = com.mezze.language.cli.JvmLauncher.findRuntimeJar() ?: return@run null
-                val resolved = installClasspath(projectRoot, storeRoot, installLock)
-                val cp = listOf(runtimeJar.absolutePath, resolved)
-                    .filter { it.isNotBlank() }.joinToString(File.pathSeparator)
-                "${shellQuote(java.absolutePath)} -cp ${shellQuote(cp)} com.oracle.graal.python.shell.GraalPythonMain"
+            // {launcher.<name>}: a launcher the provider declares
+            // (`[polyglot.provider.launchers.<name>]`), written beside this
+            // graph's merged dependency jar (JarSet) — one file running the
+            // runtime jar + that jar, told its own path, so whatever it
+            // installs can run it again as itself. Nothing on PATH is needed.
+            val launchers: Map<String, File> = if (prov.section.launchers.isEmpty()) emptyMap() else try {
+                installJarSet(projectRoot, storeRoot, installLock, prov.section.launchers)?.launchers.orEmpty()
+            } catch (e: Exception) {
+                println("${Glyphs.ERROR} mez sync: could not write the launchers for [polyglot.$lang]: ${e.message ?: e.javaClass.simpleName}")
+                failures.add("[polyglot.$lang]")
+                continue
             }
             val substituted = prov.install
-                .let { if (graalpyCmd != null) it.replace("{graalpy}", graalpyCmd) else it }
+                .let { t -> launchers.entries.fold(t) { acc, (name, f) -> acc.replace("{launcher.$name}", shellQuote(f.absolutePath)) } }
                 .replace("{prefix}", shellQuote(prov.prefix.absolutePath))
                 .replace("{dest}", shellQuote(destDir.absolutePath))
                 .replace("{packages}", packages.joinToString(" ") { shellQuote(it) })
@@ -1107,7 +1107,7 @@ class SyncCommand {
             if (execResult.exitCode != 0) {
                 val tail = execResult.stderrTail(20)
                 println("${Glyphs.ERROR} mez sync: provider install failed for [polyglot.$lang] (exit ${execResult.exitCode}): $tail")
-                installFailureHint(tail)?.let { println("   $it") }
+                installFailureHint(tail, prov.section.installHints)?.let { println("   $it") }
                 failures.add("[polyglot.$lang]")
                 continue
             }
@@ -1121,16 +1121,33 @@ class SyncCommand {
     }
 
     /**
-     * The resolved jars an install template's `{graalpy}` runs with: those of
-     * [lock], the graph this sync just resolved, not of the Mezze.lock on disk,
-     * which a fresh project does not have yet and a re-pinned one has stale.
+     * The merged dependency jar of [lock] — the graph this sync just resolved,
+     * not the Mezze.lock on disk, which a fresh project does not have yet and a
+     * re-pinned one has stale — with [launchers] written beside it. The java
+     * baked into a launcher is the one `mez dev` runs on. Null when there is no
+     * java, no runtime jar or no jar.
      */
-    internal fun installClasspath(projectRoot: File, storeRoot: File, lock: MezzeLock): String =
-        com.mezze.language.cli.`package`.ResolvedJarsClasspath
-            .collect(projectRoot, storeRoot, lock).asClasspath()
+    internal fun installJarSet(
+        projectRoot: File,
+        storeRoot: File,
+        lock: MezzeLock,
+        launchers: Map<String, com.mezze.language.cli.`package`.LauncherSpec>,
+        runtimeJar: File? = com.mezze.language.cli.JvmLauncher.findRuntimeJar(),
+        java: File? = com.mezze.language.cli.GraalvmResolver.resolve().javaExe
+            ?: com.mezze.language.cli.JvmLauncher.findJava(),
+    ): com.mezze.language.cli.`package`.JarSet.Bundle? {
+        if (runtimeJar == null || java == null) return null
+        val jars = com.mezze.language.cli.`package`.ResolvedJarsClasspath.collect(projectRoot, storeRoot, lock).jars
+        val specs = launchers.map { (name, l) -> com.mezze.language.cli.`package`.JarSet.Launcher(name, l.main ?: error("[polyglot.provider.launchers.$name] has no main class"), l.self) }
+        return com.mezze.language.cli.`package`.JarSet.ensure(jars, runtimeJar, specs, java, storeRoot) {
+            println("  ${Glyphs.GEAR} $it")
+        }
+    }
 
     /** Providers keyed on manifest language — enough to run one install. */
     private data class ProviderRef(
+        /** The provider's whole `[polyglot.provider]`: its launchers and install hints. */
+        val section: com.mezze.language.cli.`package`.ProviderSection,
         val declaringNodeName: String,
         val declaringNodeCommit: String?,
         val declaringNodeChecksum: String?,
@@ -1169,14 +1186,10 @@ class SyncCommand {
     }
 
     /** User's `[polyglot.<lang>].packages` map — only non-empty entries. */
-    private fun collectDeclaredPackages(toml: MezzeToml): Map<String, List<String>> {
-        val out = LinkedHashMap<String, List<String>>()
-        toml.polyglot?.python?.packages?.takeIf { it.isNotEmpty() }?.let { out["python"] = it }
-        toml.polyglot?.js?.packages?.takeIf { it.isNotEmpty() }?.let { out["js"] = it }
-        toml.polyglot?.wasm?.packages?.takeIf { it.isNotEmpty() }?.let { out["wasm"] = it }
-        toml.polyglot?.jvm?.packages?.takeIf { it.isNotEmpty() }?.let { out["jvm"] = it }
-        return out
-    }
+    private fun collectDeclaredPackages(toml: MezzeToml): Map<String, List<String>> =
+        toml.polyglot.orEmpty()
+            .filter { (k, t) -> k != "provider" && t.packages.isNotEmpty() }
+            .mapValuesTo(LinkedHashMap()) { it.value.packages }
 
     /** One process invocation — stdout streams to the parent, stderr is buffered so we can tail it on failure. */
     private data class ExecResult(val exitCode: Int, val stderr: String) {
@@ -1284,19 +1297,5 @@ class SyncCommand {
         }
     }
 
-    private fun inferProviderLanguages(manifest: com.mezze.language.cli.`package`.MezzeToml): Set<String> {
-        val names = manifest.dependencies.keys +
-            manifest.devDependencies.keys +
-            manifest.pathDependencies.keys
-        // Accept both `mezze-<lang>` (github repo-style, e.g. `mezze-python`) and
-        // `mezze_<lang>` (Mezze module-name-style, e.g. `mezze_python`) as the
-        // provider-package convention. Package keys become Mezze module segments
-        // and thus can't contain hyphens; users writing `use mezze_python::...`
-        // must use the underscore form as their `[dependencies]` key.
-        return names.mapNotNull { n ->
-            val stripped = n.removePrefix("mezze-").let { if (it == n) it.removePrefix("mezze_") else it }
-            stripped.takeIf { it != n && it.isNotEmpty() }
-        }.toSet()
-    }
 
 }

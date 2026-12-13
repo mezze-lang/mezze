@@ -86,6 +86,12 @@ object EmbeddedExec {
      * privates. Returns null when the JVM refuses to disclose argv[0]
      * (rare — every mainstream JDK 17+ implements ProcessHandle).
      */
+    /** The jar this class was loaded from, when it is a jar (a built app); null in a native image. */
+    private fun appJar(): File? = try {
+        EmbeddedExec::class.java.protectionDomain?.codeSource?.location?.toURI()
+            ?.let { File(it) }?.takeIf { it.isFile && it.name.endsWith(".jar") }
+    } catch (_: Throwable) { null }
+
     private fun resolveSelfExe(): File? {
         try {
             val cmd = java.lang.ProcessHandle.current().info().command().orElse(null)
@@ -579,22 +585,24 @@ object EmbeddedExec {
         // otherwise the builder throws at build() time. Filtering here
         // keeps a stray `[polyglot.python]` in a bare-`mez` project a
         // recoverable warning rather than a hard boot failure.
-        val selfExe = try { resolveSelfExe() } catch (_: Throwable) { null }
+        // The artifact the sidecars sit beside: the app's jar when this runs from
+        // one (`java -cp <app>.jar …`), else the native binary itself.
+        val selfExe = appJar() ?: try { resolveSelfExe() } catch (_: Throwable) { null }
         val polyglot = com.mezze.interpreter.polyglot.PolyglotManifest
             .loadForBinary(File("."), selfExe)
 
-        val installedLanguages = engine.languages.keys
-        val requested = buildList {
-            if (polyglot.enablePython) add("python")
-            if (polyglot.enableJs) add("js")
-            if (polyglot.enableWasm) add("wasm")
-        }
-        val extraLanguages = requested.filter { it in installedLanguages }
-        for (missing in requested - extraLanguages.toSet()) {
+        // Which languages, with which options, is DECLARED — by the project's
+        // `[polyglot.<id>]` tables (or the binary's sidecars) and by each
+        // language's provider package. mez names no language here.
+        val polyglotRoot = com.mezze.interpreter.polyglot.PolyglotManifest.discover(File("."))?.parentFile ?: File(".")
+        val setup = com.mezze.interpreter.polyglot.PolyglotManifest
+            .guestSetup(polyglot, polyglotRoot, engine.languages.keys)
+        val extraLanguages = setup.languages
+        for (missing in setup.missing) {
             System.err.println(
                 "[mezze] [polyglot.$missing] declared but no provider on the " +
-                "classpath — install the mezze-$missing package (see " +
-                "`docs/polyglot/packages.md`) and rerun `mez sync`."
+                "classpath — add the package that provides '$missing' to [dependencies] " +
+                "(see `docs/polyglot/packages.md`) and rerun `mez sync`."
             )
         }
         val languageIds = (listOf(MezzeLanguage.ID) + extraLanguages).toTypedArray()
@@ -602,53 +610,17 @@ object EmbeddedExec {
             .engine(engine)
             .allowAllAccess(true)
             .allowCreateThread(true)
-        val enablePython = "python" in extraLanguages
-        val enableJs = "js" in extraLanguages
-        val enableWasm = "wasm" in extraLanguages
-        // Build the guest-language options ONCE, then apply them to the ambient
-        // Context AND hand them to MezzePolyglotSupport so the per-thread inner
-        // Contexts get the same options (A4 — newInnerContextBuilder does not
-        // inherit them). Keyed `languageId → {fullOptionKey → value}`.
-        val guestOptions = HashMap<String, MutableMap<String, String>>()
-        if (enablePython) {
-            val py = guestOptions.getOrPut("python") { linkedMapOf() }
-            // Java posix backend keeps the embedded GraalPy off host libc —
-            // required when running inside the same JVM as Mezze without a POSIX
-            // resource lib. The manifest may override via [polyglot.python.options].
-            py["python.PosixModuleBackend"] = "java"
-            py["python.WarnExperimentalFeatures"] = "false"
-            // The explicit python_path (or the binary's venv sidecar), else
-            // the python provider's runtime_dir that `mez sync` pip-installed into.
-            com.mezze.interpreter.polyglot.PolyglotManifest
-                .pythonPathRoot(File("."), polyglot.pythonPath)
-                ?.let { py["python.PythonPath"] = it }
-            for ((k, v) in polyglot.pythonOptions) py["python.$k"] = v
-        }
-        if (enableJs) {
-            val js = guestOptions.getOrPut("js") { linkedMapOf() }
-            // js.ecmascript-version = 2024 pins behaviour predictably across GraalJS
-            // bumps. `latest` (the default) silently changes when users update.
-            js["js.ecmascript-version"] = "2024"
-            // CommonJS require: the user's node_modules override, else the JS
-            // provider's runtime_dir — only when that directory EXISTS.
-            val jsCwd = com.mezze.interpreter.polyglot.PolyglotManifest
-                .commonJsRoot(File("."), polyglot.jsNodeModules)
-            if (jsCwd != null) {
-                js["js.commonjs-require"] = "true"
-                js["js.commonjs-require-cwd"] = jsCwd
-            }
-            for ((k, v) in polyglot.jsOptions) js["js.$k"] = v
-        }
-        if (enableWasm) {
-            val wasm = guestOptions.getOrPut("wasm") { linkedMapOf() }
-            for ((k, v) in polyglot.wasmOptions) wasm["wasm.$k"] = v
-        }
+        // The guest options are built ONCE, then applied to the ambient Context
+        // AND handed to MezzePolyglotSupport so the per-thread inner Contexts get
+        // the same options (A4 — newInnerContextBuilder does not inherit them).
+        val guestOptions = setup.options
         if (guestOptions.isNotEmpty()) {
             contextBuilder.allowExperimentalOptions(true)
             for ((_, opts) in guestOptions) for ((k, v) in opts) contextBuilder.option(k, v)
-            com.mezze.interpreter.runtime.MezzePolyglotSupport
-                .setGuestLanguageOptions(guestOptions.mapValues { it.value.toMap() })
+            com.mezze.interpreter.runtime.MezzePolyglotSupport.setGuestLanguageOptions(guestOptions)
         }
+        com.mezze.interpreter.runtime.MezzePolyglotSupport.setEvalWrappers(
+            setup.evalWrappers.mapValues { (_, w) -> arrayOf(w.wrap, w.result) })
         val context = contextBuilder.build()
         mark("Context built")
 

@@ -5,106 +5,115 @@ import java.io.File
 /**
  * Runtime-side reader for the `[polyglot.*]` sections of `Mezze.toml`.
  *
- * The rest of the manifest (package / app / dependencies) is the CLI's
- * concern; the runtime only needs to know:
+ * mez knows NO guest language. Everything language-specific is DECLARED:
  *
- *   1. Whether to enable the `python` language on the Truffle Context
- *      (`[polyglot.python]` declared)
- *   2. Where GraalPy should look for `sys.path` (`python_path`)
- *   3. Extra `python.<KEY> = <VALUE>` Context options
- *      (`[polyglot.python.options]`)
- *   4. Extra JVM classpath entries `mez dev/exec`'s parent adds when
- *      spawning the wire child (`[polyglot.jvm]` `classpath`)
+ *  - by the user project: `[polyglot.<id>]` opts the run in to the Truffle
+ *    language `<id>` (whatever id the language's own jars register), with
+ *    `packages` for its provider to install and `[polyglot.<id>.options]`
+ *    (`Key = "value"`, applied as `<id>.Key`);
+ *  - by the PROVIDER package of that language (its `[polyglot.provider]`,
+ *    found under `.deps/mezze/<dep>/Mezze.toml`): the context options it
+ *    needs (`[polyglot.provider.options]`, and
+ *    `[polyglot.provider.options_if_installed]`, applied only when its
+ *    `runtime_dir` exists), how a bare expression is evaluated
+ *    (`[polyglot.provider.eval]`), and on which OSes a `mez dev` reload must
+ *    keep the context (`keep_context_on`).
  *
- * Kept out of the CLI's `MezzeToml.kt` (ktoml) because interpreter code
- * — `EmbeddedExec` (native binary) and `RuntimeServer` (wire child) —
- * must read this at runtime without pulling in ktoml.
+ * `[polyglot.jvm]` is not a guest language: it is the host JVM's own classpath.
  *
- * The parser is deliberately narrow: it ignores every table outside
- * `polyglot.*` and every value shape it doesn't understand, so it can
- * skip past the rest of the manifest without a full TOML implementation.
+ * Kept out of the CLI's `MezzeToml.kt` (ktoml) because interpreter code —
+ * `EmbeddedExec` (native binary / built jar) and `RuntimeServer` (wire child) —
+ * must read this at runtime without pulling in ktoml. The CLI's
+ * `PolyglotResolver` reads the same tables; `PolyglotConfigContractTest`
+ * keeps the two in step.
  */
 data class ResolvedPolyglot(
-    /** True iff `[polyglot.python]` is present in the manifest. */
-    val enablePython: Boolean,
-    /** Absolute `python.PythonPath` value (venv site-packages, etc.), or null. */
-    val pythonPath: String?,
-    /** Additional `python.<KEY>` options (KEY as declared in `[polyglot.python.options]`). */
-    val pythonOptions: Map<String, String>,
-    /** User-declared pip-style specifiers (`packages = [...]`) for the mezze-python provider. */
-    val pythonPackages: List<String> = emptyList(),
+    /** Every `[polyglot.<id>]` the manifest declares (not `jvm`, not `provider`), in file order. */
+    val languages: Map<String, GuestLanguage> = emptyMap(),
     /** Absolute JVM classpath entries appended before spawning the wire child. */
-    val jvmClasspath: List<String>,
+    val jvmClasspath: List<String> = emptyList(),
     /** URL#sha256 JAR entries under `[polyglot.jvm].packages` — verified/fetched by `mez sync`. */
     val jvmPackages: List<String> = emptyList(),
-    /** True iff `[polyglot.js]` is present in the manifest. */
-    val enableJs: Boolean = false,
-    /** Absolute path to `node_modules/` for CommonJS require, or null. */
-    val jsNodeModules: String? = null,
-    /** Additional `js.<KEY>` options (KEY as declared in `[polyglot.js.options]`). */
-    val jsOptions: Map<String, String> = emptyMap(),
-    /** User-declared npm-style specifiers (`packages = [...]`) for the mezze-js provider. */
-    val jsPackages: List<String> = emptyList(),
-    /** True iff `[polyglot.wasm]` is present in the manifest. */
-    val enableWasm: Boolean = false,
-    /** Absolute paths to `.wasm` modules the manifest asked us to preload. */
-    val wasmModules: List<String> = emptyList(),
-    /** Additional `wasm.<KEY>` options (KEY as declared in `[polyglot.wasm.options]`). */
-    val wasmOptions: Map<String, String> = emptyMap(),
-    /** URL#sha256 `.wasm` entries under `[polyglot.wasm].packages`. */
-    val wasmPackages: List<String> = emptyList(),
-    /**
-     * `[polyglot.provider]` — populated ONLY in provider-package manifests
-     * (`mezze-python`, `mezze-js`, `mezze-wasm`, `mezze-jvm`). Runtime
-     * consumers ignore this; `mez sync` reads it to invoke the install
-     * template and pass the runtime env-var + dir back to the child.
-     */
+    /** This manifest's OWN `[polyglot.provider]` (a provider package); null in a user project. */
     val provider: ResolvedProvider? = null,
     /**
-     * Universal `[jars]` map — `name → "url#sha256:hex64"`. Works both in
-     * user projects (extra JVM classpath) and in provider packages (the
-     * graal-language jars to fetch).
+     * The providers of the project's dependencies, by the language they
+     * declare — read from `.deps/mezze/<dep>/Mezze.toml`, or from a shipped
+     * binary's `<stem>-polyglot/<id>/` sidecar.
      */
+    val providers: Map<String, ResolvedProvider> = emptyMap(),
+    /** Universal `[jars]` map — `name → "url#sha256:hex64"`. */
     val jars: Map<String, String> = emptyMap(),
 ) {
     companion object {
-        val NONE = ResolvedPolyglot(
-            enablePython = false,
-            pythonPath = null,
-            pythonOptions = emptyMap(),
-            pythonPackages = emptyList(),
-            jvmClasspath = emptyList(),
-            jvmPackages = emptyList(),
-            enableJs = false,
-            jsNodeModules = null,
-            jsOptions = emptyMap(),
-            jsPackages = emptyList(),
-            enableWasm = false,
-            wasmModules = emptyList(),
-            wasmOptions = emptyMap(),
-            wasmPackages = emptyList(),
-            provider = null,
-            jars = emptyMap(),
-        )
+        val NONE = ResolvedPolyglot()
+
+        /** The tables under `[polyglot]` that are not guest languages. */
+        val RESERVED = setOf("jvm", "provider")
     }
 }
 
-/** Provider-package `[polyglot.provider]` view. See [ResolvedPolyglot.provider]. */
+/** One user-declared guest language. */
+data class GuestLanguage(
+    /** The Truffle language id — the `<id>` of `[polyglot.<id>]`. */
+    val id: String,
+    /** Specifiers the language's provider installs (`mez sync`). */
+    val packages: List<String> = emptyList(),
+    /** `[polyglot.<id>.options]` as written: keys WITHOUT the `<id>.` prefix. */
+    val options: Map<String, String> = emptyMap(),
+)
+
+/** A provider package's `[polyglot.provider]`. See [ResolvedPolyglot.providers]. */
 data class ResolvedProvider(
-    /** GraalVM language id (`"python"`, `"js"`, `"wasm"`, `"java"`). */
+    /** The Truffle language id this provider supplies. */
     val language: String,
-    /** Shell install template — must contain `{packages}` and `{dest}`. */
+    /** Shell install template. */
     val install: String,
     /** Env-var the runtime sets to the resolved install dir. */
     val runtimeEnv: String,
-    /** Relative dir where installed packages land (under project root). */
+    /** Dir where installed packages land: relative to the project root, or absolute (a sidecar). */
     val runtimeDir: String,
+    /** `[polyglot.provider.options]`: full option keys (`<id>.<Option>`), values may hold `{runtime_dir}`. */
+    val options: Map<String, String> = emptyMap(),
+    /** `[polyglot.provider.options_if_installed]`: as [options], applied only when `runtime_dir` exists. */
+    val optionsIfInstalled: Map<String, String> = emptyMap(),
+    /** `[polyglot.provider.eval] wrap`: the source an expression is evaluated as, with `{source}`. */
+    val evalWrap: String? = null,
+    /** `[polyglot.provider.eval] result`: the member of the evaluated value that holds the result. */
+    val evalResult: String? = null,
+    /** OSes (`linux` / `macos` / `windows`) where a `mez dev` reload keeps the guest's context. */
+    val keepContextOn: List<String> = emptyList(),
+)
+
+/** How a provider evaluates a bare expression ([ResolvedProvider.evalWrap]). */
+data class EvalWrapper(val wrap: String, val result: String?)
+
+/**
+ * The guest setup a runtime builds its Context from: the languages to enable,
+ * each one's options, its eval wrapper, and the ones a reload must not replace.
+ */
+data class GuestSetup(
+    val languages: List<String>,
+    /** `languageId → {fullOptionKey → value}` — provider options, then the user's (which win). */
+    val options: Map<String, Map<String, String>>,
+    val evalWrappers: Map<String, EvalWrapper>,
+    /** Languages whose provider keeps the context across reloads on THIS OS. */
+    val keepContext: Set<String>,
+    /** Declared but not installed on this engine. */
+    val missing: List<String>,
 )
 
 object PolyglotManifest {
 
     /** Filename of the manifest we walk up looking for. */
     private const val MANIFEST_NAME = "Mezze.toml"
+
+    /** A shipped binary's polyglot sidecar: `<stem>-polyglot/<id>/{Mezze.toml,runtime/}`. */
+    const val SIDECAR_SUFFIX = "-polyglot"
+    const val SIDECAR_RUNTIME = "runtime"
+
+    /** The tokens an option value may hold. */
+    val OPTION_TOKENS = setOf("{runtime_dir}", "{project}")
 
     /**
      * Find the nearest `Mezze.toml` at [startDir] or any ancestor. Returns
@@ -121,223 +130,125 @@ object PolyglotManifest {
     }
 
     /**
-     * Read + parse + resolve. Returns `ResolvedPolyglot.NONE` when no
-     * manifest exists in the ancestor chain (nothing to enable) OR when
-     * the manifest has no `[polyglot.*]` sections.
+     * Read + parse + resolve, with the providers of the project's synced
+     * dependencies. [ResolvedPolyglot.NONE] when no manifest exists in the
+     * ancestor chain.
      */
     fun load(startDir: File): ResolvedPolyglot {
         val manifest = discover(startDir) ?: return ResolvedPolyglot.NONE
         return loadFrom(manifest)
     }
 
-    /**
-     * Walk every subdirectory of `<projectRoot>/.deps/mezze/` looking for
-     * a package whose `[polyglot.provider]` claims [language], and return
-     * that provider's `runtime_dir` resolved to an absolute path under
-     * [projectRoot].
-     *
-     * Used by the runtime to auto-derive language-specific config
-     * (e.g. `js.commonjs-require-cwd`) from the provider that installed
-     * the packages — so a user project that opts in via
-     * `[polyglot.<lang>].packages = [...]` doesn't also have to
-     * hand-write a path pointing at wherever the provider decided to
-     * put them.
-     */
-    /**
-     * The directory GraalJS should resolve `require(…)` from, or null when
-     * CommonJS support must stay OFF.
-     *
-     * Null when the directory DOES NOT EXIST — a backstop, not the mechanism.
-     * `mez sync` creates every provider's declared `runtime_dir`, so in a
-     * synced project it is there; this covers the project that was never
-     * synced, or whose `.deps` was removed by hand.
-     *
-     * The guarantee used to be neither: sync created `.deps/node` only as a
-     * side effect of npm running, which needs a non-empty `packages`, and the
-     * callers enabled `js.commonjs-require-cwd` on the declared path
-     * regardless. So a project opting in to plain ECMAScript with a bare
-     * `[polyglot.js]` had EVERY eval fail, including `1 + 1`:
-     *
-     *     Error: Invalid CommonJS root folder: <root>/.deps/node
-     *
-     * An explicit `node_modules` is checked the same way. If the user names a
-     * directory that is not there, `require` cannot work either way; the
-     * choice is whether that breaks one call or the whole context, and one
-     * call is strictly better.
-     */
-    fun commonJsRoot(projectRoot: File, explicitNodeModules: String?): String? {
-        val candidate = explicitNodeModules?.takeIf { it.isNotBlank() }
-            ?: findProviderRuntimeDir(projectRoot, "js")
-            ?: return null
-        return candidate.takeIf { File(it).isDirectory }
+    /** Read + parse + resolve against an explicit manifest file. */
+    fun loadFrom(manifest: File): ResolvedPolyglot {
+        val text = try { manifest.readText() } catch (_: Exception) { return ResolvedPolyglot.NONE }
+        val dir = manifest.absoluteFile.parentFile ?: File(".").absoluteFile
+        return resolve(parse(text), dir).copy(providers = depProviders(dir))
     }
 
     /**
-     * The `python.PythonPath` GraalPy should import from, or null for none.
-     *
-     * An explicit `[polyglot.python] python_path` wins, as given. Otherwise
-     * the python provider's `runtime_dir` — where its install template put
-     * `[polyglot.python] packages` (`pip install --target .deps/python …`) —
-     * when that directory EXISTS. Without this fallback sync installed numpy
-     * into `.deps/python` and nothing ever told GraalPy to look there, so
-     * `import numpy` failed with ModuleNotFoundError: the same gap
-     * [commonJsRoot] closes for `require`.
+     * Every provider under `<projectRoot>/.deps/mezze/<dep>/Mezze.toml`, by the
+     * language it declares. The first one wins when two claim one language
+     * (`mez sync` refuses that graph, so a synced project has one).
      */
-    fun pythonPathRoot(projectRoot: File, explicitPythonPath: String?): String? {
-        explicitPythonPath?.takeIf { it.isNotBlank() }?.let { return it }
-        return findProviderRuntimeDir(projectRoot, "python")?.takeIf { File(it).isDirectory }
-    }
-
-    fun findProviderRuntimeDir(projectRoot: File, language: String): String? {
-        val depsDir = File(projectRoot, ".deps/mezze")
-        if (!depsDir.isDirectory) return null
-        val entries = depsDir.listFiles() ?: return null
+    fun depProviders(projectRoot: File): Map<String, ResolvedProvider> {
+        val entries = File(projectRoot, ".deps/mezze").listFiles()?.sortedBy { it.name } ?: return emptyMap()
+        val out = LinkedHashMap<String, ResolvedProvider>()
         for (entry in entries) {
-            val depManifest = File(entry, MANIFEST_NAME)
-            if (!depManifest.isFile) continue
-            val text = try { depManifest.readText() } catch (_: Exception) { continue }
-            val sections = try { parse(text) } catch (_: Exception) { continue }
-            val prov = sections.provider ?: continue
-            if (prov.language != language) continue
-            val dir = prov.runtimeDir ?: continue
-            return resolvePath(dir, projectRoot.absoluteFile)
+            val f = File(entry, MANIFEST_NAME)
+            if (!f.isFile) continue
+            val text = try { f.readText() } catch (_: Exception) { continue }
+            val prov = try { resolveProvider(parse(text).provider) } catch (_: Exception) { null } ?: continue
+            out.putIfAbsent(prov.language, prov)
         }
-        return null
+        return out
     }
 
     /**
-     * As [load], but for a native binary that may have been shipped
-     * outside its build tree. Falls back to sidecar assets next to
-     * [selfExe] when the manifest is missing OR present but omits a
-     * required section. Two sidecars are recognised:
+     * As [load], but for a binary or jar that may have been shipped outside its
+     * build tree: an explicit `Mezze.toml` in the ancestor chain of [cwd] wins
+     * (developers `cd project && ./binary` to iterate against a live install);
+     * otherwise the sidecars next to [selfExe] — what `NativeBuildPath`
+     * writes — take effect, so the shipped binary works from any cwd:
      *
-     *   - `<stem>-venv/lib/pythonX.Y/site-packages` for GraalPy
-     *   - `<stem>-jvm/` containing JVM classpath jars
-     *
-     * where `<stem>` is the binary's file-name stem. Both are what
-     * `NativeBuildPath.bundlePolyglotAssets` emits at build time.
-     *
-     * Priority: an explicit `Mezze.toml` in the ancestor chain wins.
-     * That mirrors dev-mode behaviour: developers may `cd project && ./binary`
-     * to iterate against a live venv without redeploying the sidecar.
-     * When no manifest is discovered the sidecars take effect — the
-     * shipped binary "just works" from any cwd.
+     *   - `<stem>-polyglot/<id>/` — one per declared language; holding its
+     *     provider's `Mezze.toml` and that provider's `runtime_dir` as `runtime/`;
+     *   - `<stem>-jvm/` — JVM classpath jars.
      */
     fun loadForBinary(cwd: File, selfExe: File?): ResolvedPolyglot {
         val fromManifest = load(cwd)
-        val sidecar = sidecarLookup(selfExe)
-        return merge(fromManifest, sidecar)
+        if (fromManifest != ResolvedPolyglot.NONE) return fromManifest
+        return sidecarLookup(selfExe)
     }
 
-    /**
-     * Look for `<stem>-venv/` and `<stem>-jvm/` next to the binary.
-     * Returns `ResolvedPolyglot.NONE` when the binary path is unknown
-     * or neither sidecar directory exists.
-     */
+    /** The sidecars next to [selfExe]; [ResolvedPolyglot.NONE] when there are none. */
     fun sidecarLookup(selfExe: File?): ResolvedPolyglot {
         if (selfExe == null) return ResolvedPolyglot.NONE
         val parent = selfExe.parentFile ?: return ResolvedPolyglot.NONE
         val stem = selfExe.nameWithoutExtension.takeIf { it.isNotEmpty() } ?: selfExe.name
 
-        var enablePython = false
-        var pythonPath: String? = null
-        val venvDir = File(parent, "$stem-venv")
-        if (venvDir.isDirectory) {
-            // The venv dir's presence alone is the "python enabled"
-            // marker: NativeBuildPath writes an empty `<stem>-venv/`
-            // even for pure-stdlib builds that don't need a
-            // `python_path`. Then we look inside for a specific
-            // pythonX.Y/site-packages to feed as `python.PythonPath`.
-            enablePython = true
-            val libDir = File(venvDir, "lib")
-            val pyLibDir = libDir.listFiles { f -> f.isDirectory && f.name.startsWith("python") }
-                ?.maxByOrNull { it.name }
-            val siteDir = pyLibDir?.let { File(it, "site-packages") }
-            if (siteDir?.isDirectory == true) {
-                pythonPath = try { siteDir.canonicalPath } catch (_: Exception) { siteDir.absolutePath }
-            }
+        val languages = LinkedHashMap<String, GuestLanguage>()
+        val providers = LinkedHashMap<String, ResolvedProvider>()
+        File(parent, "$stem$SIDECAR_SUFFIX").listFiles { f -> f.isDirectory }?.sortedBy { it.name }?.forEach { dir ->
+            val id = dir.name
+            languages[id] = GuestLanguage(id)
+            val manifest = File(dir, MANIFEST_NAME)
+            val prov = if (manifest.isFile) {
+                try { resolveProvider(parse(manifest.readText()).provider) } catch (_: Exception) { null }
+            } else null
+            if (prov != null) providers[id] = prov.copy(runtimeDir = canonical(File(dir, SIDECAR_RUNTIME)))
         }
 
-        val jvmClasspath = mutableListOf<String>()
-        val jvmDir = File(parent, "$stem-jvm")
-        if (jvmDir.isDirectory) {
-            jvmDir.listFiles { f -> f.isFile && f.name.endsWith(".jar") }
-                ?.sortedBy { it.name }
-                ?.forEach { f ->
-                    jvmClasspath.add(try { f.canonicalPath } catch (_: Exception) { f.absolutePath })
-                }
-        }
+        val jvmClasspath = File(parent, "$stem-jvm").listFiles { f -> f.isFile && f.name.endsWith(".jar") }
+            ?.sortedBy { it.name }?.map { canonical(it) }.orEmpty()
 
-        if (!enablePython && jvmClasspath.isEmpty()) return ResolvedPolyglot.NONE
-        return ResolvedPolyglot(
-            enablePython = enablePython,
-            pythonPath = pythonPath,
-            pythonOptions = emptyMap(),
-            pythonPackages = emptyList(),
-            jvmClasspath = jvmClasspath,
-            jvmPackages = emptyList(),
-            enableJs = false,
-            jsNodeModules = null,
-            jsOptions = emptyMap(),
-            jsPackages = emptyList(),
-        )
+        if (languages.isEmpty() && jvmClasspath.isEmpty()) return ResolvedPolyglot.NONE
+        return ResolvedPolyglot(languages = languages, jvmClasspath = jvmClasspath, providers = providers)
     }
 
     /**
-     * Merge two resolved views: explicit [manifest] config wins on any
-     * field it declares; [sidecar] fills the gaps. This gives dev-mode
-     * (running from a project directory) the ability to iterate on
-     * python_path without moving the sidecar, and shipped-binary mode
-     * (`cp` binary + sidecar to /usr/local/bin) full autonomy.
+     * What a runtime builds its Context from: every declared language that is
+     * [installed] on the engine, with its provider's options (tokens expanded,
+     * `options_if_installed` only when the runtime dir exists), then the user's
+     * `[polyglot.<id>.options]` over them.
      */
-    private fun merge(manifest: ResolvedPolyglot, sidecar: ResolvedPolyglot): ResolvedPolyglot {
-        // If the manifest already enabled python with a path, use its
-        // values verbatim. Otherwise let the sidecar contribute.
-        val enablePython = manifest.enablePython || sidecar.enablePython
-        val pythonPath = manifest.pythonPath ?: sidecar.pythonPath
-        val pythonOptions = if (manifest.pythonOptions.isNotEmpty()) manifest.pythonOptions
-        else sidecar.pythonOptions
-        // JVM classpaths concat (sidecar first — user-supplied wins on
-        // duplicate class resolution via Java's usual last-writer rules;
-        // both contribute).
-        val jvm = if (manifest.jvmClasspath.isEmpty()) sidecar.jvmClasspath
-        else (sidecar.jvmClasspath + manifest.jvmClasspath).distinct()
-        // JS mirrors Python: manifest wins on every declared field.
-        val enableJs = manifest.enableJs || sidecar.enableJs
-        val jsNodeModules = manifest.jsNodeModules ?: sidecar.jsNodeModules
-        val jsOptions = if (manifest.jsOptions.isNotEmpty()) manifest.jsOptions
-        else sidecar.jsOptions
-        // Wasm mirrors JS: manifest wins on every declared field.
-        val enableWasm = manifest.enableWasm || sidecar.enableWasm
-        val wasmModules = if (manifest.wasmModules.isEmpty()) sidecar.wasmModules
-        else (sidecar.wasmModules + manifest.wasmModules).distinct()
-        val wasmOptions = if (manifest.wasmOptions.isNotEmpty()) manifest.wasmOptions
-        else sidecar.wasmOptions
-        return ResolvedPolyglot(
-            enablePython = enablePython,
-            pythonPath = pythonPath,
-            pythonOptions = pythonOptions,
-            pythonPackages = if (manifest.pythonPackages.isNotEmpty()) manifest.pythonPackages else sidecar.pythonPackages,
-            jvmClasspath = jvm,
-            jvmPackages = if (manifest.jvmPackages.isNotEmpty()) manifest.jvmPackages else sidecar.jvmPackages,
-            enableJs = enableJs,
-            jsNodeModules = jsNodeModules,
-            jsOptions = jsOptions,
-            jsPackages = if (manifest.jsPackages.isNotEmpty()) manifest.jsPackages else sidecar.jsPackages,
-            enableWasm = enableWasm,
-            wasmModules = wasmModules,
-            wasmOptions = wasmOptions,
-            wasmPackages = if (manifest.wasmPackages.isNotEmpty()) manifest.wasmPackages else sidecar.wasmPackages,
-            provider = manifest.provider ?: sidecar.provider,
-            jars = if (manifest.jars.isNotEmpty()) manifest.jars else sidecar.jars,
-        )
+    fun guestSetup(polyglot: ResolvedPolyglot, projectRoot: File, installed: Set<String>, osName: String = currentOs()): GuestSetup {
+        val requested = polyglot.languages.keys.toList()
+        val enabled = requested.filter { it in installed }
+        val options = LinkedHashMap<String, Map<String, String>>()
+        val wrappers = LinkedHashMap<String, EvalWrapper>()
+        val keep = LinkedHashSet<String>()
+        for (id in enabled) {
+            val opts = LinkedHashMap<String, String>()
+            val prov = polyglot.providers[id]
+            if (prov != null) {
+                val dir = runtimeDir(prov, projectRoot)
+                for ((k, v) in prov.options) opts[k] = expand(v, dir, projectRoot)
+                if (File(dir).isDirectory) for ((k, v) in prov.optionsIfInstalled) opts[k] = expand(v, dir, projectRoot)
+                prov.evalWrap?.let { wrappers[id] = EvalWrapper(it, prov.evalResult) }
+                if (osName in prov.keepContextOn) keep += id
+            }
+            for ((k, v) in polyglot.languages.getValue(id).options) opts["$id.$k"] = v
+            if (opts.isNotEmpty()) options[id] = opts
+        }
+        return GuestSetup(enabled, options, wrappers, keep, requested - enabled.toSet())
     }
 
-    /** Read + parse + resolve against an explicit manifest file. */
-    fun loadFrom(manifest: File): ResolvedPolyglot {
-        val text = try { manifest.readText() } catch (_: Exception) { return ResolvedPolyglot.NONE }
-        val sections = parse(text)
-        return resolve(sections, manifest.parentFile ?: File("."))
+    /** The absolute runtime dir of [prov] for the project at [projectRoot]. */
+    fun runtimeDir(prov: ResolvedProvider, projectRoot: File): String = resolvePath(prov.runtimeDir, projectRoot.absoluteFile)
+
+    private fun expand(v: String, runtimeDir: String, projectRoot: File): String =
+        v.replace("{runtime_dir}", runtimeDir).replace("{project}", canonical(projectRoot))
+
+    /** `linux`, `macos`, `windows`, or the JVM's os.name lowercased — the words `keep_context_on` uses. */
+    fun currentOs(): String {
+        val os = System.getProperty("os.name").orEmpty().lowercase()
+        return when {
+            os.startsWith("mac") || os.contains("darwin") -> "macos"
+            os.startsWith("windows") -> "windows"
+            os.startsWith("linux") -> "linux"
+            else -> os
+        }
     }
 
     /**
@@ -345,85 +256,50 @@ object PolyglotManifest {
      * production code goes through [load] / [loadFrom].
      */
     fun parse(tomlText: String): PolyglotSections {
-        val parser = MiniTomlParser(tomlText)
-        parser.parse()
-        val provider = if (parser.providerLanguage != null || parser.providerInstall != null ||
-                parser.providerRuntimeEnv != null || parser.providerRuntimeDir != null) {
-            RawProviderSection(
-                language = parser.providerLanguage,
-                install = parser.providerInstall,
-                runtimeEnv = parser.providerRuntimeEnv,
-                runtimeDir = parser.providerRuntimeDir,
-            )
-        } else null
+        val p = MiniTomlParser(tomlText)
+        p.parse()
         return PolyglotSections(
-            pythonPresent = parser.pythonPresent,
-            pythonPath = parser.pythonPath,
-            pythonOptions = parser.pythonOptions.toMap(),
-            pythonPackages = parser.pythonPackages.toList(),
-            jvmClasspath = parser.jvmClasspath.toList(),
-            jvmPackages = parser.jvmPackages.toList(),
-            jsPresent = parser.jsPresent,
-            jsNodeModules = parser.jsNodeModules,
-            jsOptions = parser.jsOptions.toMap(),
-            jsPackages = parser.jsPackages.toList(),
-            wasmPresent = parser.wasmPresent,
-            wasmModules = parser.wasmModules.toList(),
-            wasmOptions = parser.wasmOptions.toMap(),
-            wasmPackages = parser.wasmPackages.toList(),
-            provider = provider,
-            jars = parser.jars.toMap(),
+            languages = p.languages.mapValues { (id, raw) -> RawLanguage(id, raw.packages.toList(), raw.options.toMap()) },
+            jvmClasspath = p.jvmClasspath.toList(),
+            jvmPackages = p.jvmPackages.toList(),
+            provider = p.provider.takeIf { p.providerSeen },
+            jars = p.jars.toMap(),
+        )
+    }
+
+    /** Resolve raw section values against [manifestDir]. */
+    fun resolve(sections: PolyglotSections, manifestDir: File): ResolvedPolyglot {
+        val base = manifestDir.absoluteFile
+        return ResolvedPolyglot(
+            languages = sections.languages.mapValues { (id, raw) -> GuestLanguage(id, raw.packages, raw.options) },
+            jvmClasspath = sections.jvmClasspath.map { resolvePath(it, base) },
+            jvmPackages = sections.jvmPackages,
+            provider = resolveProvider(sections.provider),
+            jars = sections.jars,
         )
     }
 
     /**
-     * Resolve raw section values against [manifestDir]:
-     *
-     *   - `python_path` and every `classpath` entry pass through if
-     *     absolute; expand `~` / `~/` to the user home; otherwise
-     *     resolve relative to [manifestDir]. The result is always an
-     *     absolute, canonical path so the runtime can point GraalPy /
-     *     the JVM launcher at it regardless of the child's cwd.
-     *
-     *   - Python options are opaque strings — no path resolution; they
-     *     forward straight to the Truffle Context builder.
+     * A provider is used only when every required field is present; the CLI
+     * validator rejects partial ones with a source-location error, so a real
+     * sync never produces one.
      */
-    fun resolve(sections: PolyglotSections, manifestDir: File): ResolvedPolyglot {
-        val base = manifestDir.absoluteFile
-        val resolvedPython = sections.pythonPath?.let { resolvePath(it, base) }
-        val resolvedClasspath = sections.jvmClasspath.map { resolvePath(it, base) }
-        val resolvedJsNodeModules = sections.jsNodeModules?.let { resolvePath(it, base) }
-        val resolvedWasmModules = sections.wasmModules.map { resolvePath(it, base) }
-        // Provider is treated as fully-declared only when every required
-        // field is present; the CLI-side validator rejects partial ones
-        // with a source-location error so we never see a half-populated
-        // section here during a real sync.
-        val provider = sections.provider?.let { raw ->
-            val lang = raw.language ?: return@let null
-            val inst = raw.install ?: return@let null
-            val env = raw.runtimeEnv ?: return@let null
-            val dir = raw.runtimeDir ?: return@let null
-            ResolvedProvider(language = lang, install = inst, runtimeEnv = env, runtimeDir = dir)
-        }
-        return ResolvedPolyglot(
-            enablePython = sections.pythonPresent,
-            pythonPath = resolvedPython,
-            pythonOptions = sections.pythonOptions,
-            pythonPackages = sections.pythonPackages,
-            jvmClasspath = resolvedClasspath,
-            jvmPackages = sections.jvmPackages,
-            enableJs = sections.jsPresent,
-            jsNodeModules = resolvedJsNodeModules,
-            jsOptions = sections.jsOptions,
-            jsPackages = sections.jsPackages,
-            enableWasm = sections.wasmPresent,
-            wasmModules = resolvedWasmModules,
-            wasmOptions = sections.wasmOptions,
-            wasmPackages = sections.wasmPackages,
-            provider = provider,
-            jars = sections.jars,
+    private fun resolveProvider(raw: RawProviderSection?): ResolvedProvider? {
+        raw ?: return null
+        return ResolvedProvider(
+            language = raw.language ?: return null,
+            install = raw.install ?: return null,
+            runtimeEnv = raw.runtimeEnv ?: return null,
+            runtimeDir = raw.runtimeDir ?: return null,
+            options = raw.options,
+            optionsIfInstalled = raw.optionsIfInstalled,
+            evalWrap = raw.evalWrap,
+            evalResult = raw.evalResult,
+            keepContextOn = raw.keepContextOn,
         )
     }
+
+    private fun canonical(f: File): String = try { f.canonicalPath } catch (_: Exception) { f.absolutePath }
 
     /** Expand `~` / `~/…` and resolve relative paths against [base]. */
     private fun resolvePath(raw: String, base: File): String {
@@ -434,45 +310,32 @@ object PolyglotManifest {
             else -> raw
         }
         val f = File(expanded)
-        val abs = if (f.isAbsolute) f else File(base, expanded)
-        return try { abs.canonicalPath } catch (_: Exception) { abs.absolutePath }
+        return canonical(if (f.isAbsolute) f else File(base, expanded))
     }
 }
 
-/**
- * Raw section values as they appeared in the TOML — no path resolution,
- * no `~` expansion. [PolyglotManifest.resolve] turns this into a
- * [ResolvedPolyglot] the runtime can point Truffle at.
- */
+/** Raw `[polyglot.*]` values as they appeared in the TOML — no path resolution. */
 data class PolyglotSections(
-    val pythonPresent: Boolean,
-    val pythonPath: String?,
-    val pythonOptions: Map<String, String>,
-    val pythonPackages: List<String> = emptyList(),
-    val jvmClasspath: List<String>,
+    val languages: Map<String, RawLanguage> = emptyMap(),
+    val jvmClasspath: List<String> = emptyList(),
     val jvmPackages: List<String> = emptyList(),
-    val jsPresent: Boolean = false,
-    val jsNodeModules: String? = null,
-    val jsOptions: Map<String, String> = emptyMap(),
-    val jsPackages: List<String> = emptyList(),
-    val wasmPresent: Boolean = false,
-    val wasmModules: List<String> = emptyList(),
-    val wasmOptions: Map<String, String> = emptyMap(),
-    val wasmPackages: List<String> = emptyList(),
     val provider: RawProviderSection? = null,
     val jars: Map<String, String> = emptyMap(),
 )
 
-/**
- * `[polyglot.provider]` values as they appeared in the TOML — before
- * validation. Every field is nullable; the CLI validator (Commit 2)
- * rejects manifests where any required field is missing.
- */
+data class RawLanguage(val id: String, val packages: List<String>, val options: Map<String, String>)
+
+/** `[polyglot.provider]` values as written — before validation. */
 data class RawProviderSection(
-    val language: String? = null,
-    val install: String? = null,
-    val runtimeEnv: String? = null,
-    val runtimeDir: String? = null,
+    var language: String? = null,
+    var install: String? = null,
+    var runtimeEnv: String? = null,
+    var runtimeDir: String? = null,
+    val options: LinkedHashMap<String, String> = LinkedHashMap(),
+    val optionsIfInstalled: LinkedHashMap<String, String> = LinkedHashMap(),
+    var evalWrap: String? = null,
+    var evalResult: String? = null,
+    var keepContextOn: List<String> = emptyList(),
 )
 
 /**
@@ -482,36 +345,57 @@ data class RawProviderSection(
  * robust to whatever else lives in the manifest (package, app, deps).
  *
  * Not a compliant TOML parser: it deliberately doesn't understand
- * inline tables, dates, integers, booleans, multi-line strings, etc.
- * If future polyglot sections grow richer value shapes, extend here.
+ * inline tables, dates, integers, multi-line strings, etc.
  */
 private class MiniTomlParser(private val text: String) {
-    var pythonPresent = false
-    var pythonPath: String? = null
-    val pythonOptions = LinkedHashMap<String, String>()
-    val pythonPackages = mutableListOf<String>()
+    class Lang { val packages = mutableListOf<String>(); val options = LinkedHashMap<String, String>() }
+
+    val languages = LinkedHashMap<String, Lang>()
     val jvmClasspath = mutableListOf<String>()
     val jvmPackages = mutableListOf<String>()
-    var jsPresent = false
-    var jsNodeModules: String? = null
-    val jsOptions = LinkedHashMap<String, String>()
-    val jsPackages = mutableListOf<String>()
-    var wasmPresent = false
-    val wasmModules = mutableListOf<String>()
-    val wasmOptions = LinkedHashMap<String, String>()
-    val wasmPackages = mutableListOf<String>()
-    var providerLanguage: String? = null
-    var providerInstall: String? = null
-    var providerRuntimeEnv: String? = null
-    var providerRuntimeDir: String? = null
+    var providerSeen = false
+    val provider = RawProviderSection()
     val jars = LinkedHashMap<String, String>()
 
-    private enum class Section {
-        OUTSIDE, PYTHON, PYTHON_OPTIONS, JVM, JS, JS_OPTIONS, WASM, WASM_OPTIONS, PROVIDER, JARS,
+    private sealed interface Section {
+        data object Outside : Section
+        data class Language(val lang: Lang) : Section
+        data class LanguageOptions(val lang: Lang) : Section
+        data object Jvm : Section
+        data object Provider : Section
+        data object ProviderOptions : Section
+        data object ProviderOptionsIfInstalled : Section
+        data object ProviderEval : Section
+        data object Jars : Section
+    }
+
+    private fun lang(id: String) = languages.getOrPut(id) { Lang() }
+
+    private fun sectionFor(header: String): Section {
+        if (header == "jars") return Section.Jars
+        if (!header.startsWith("polyglot.")) return Section.Outside
+        val parts = header.removePrefix("polyglot.").split('.').map { it.trim().trim('"') }
+        return when {
+            parts == listOf("jvm") -> Section.Jvm
+            parts[0] == "provider" -> {
+                providerSeen = true
+                when (parts.drop(1)) {
+                    emptyList<String>() -> Section.Provider
+                    listOf("options") -> Section.ProviderOptions
+                    listOf("options_if_installed") -> Section.ProviderOptionsIfInstalled
+                    listOf("eval") -> Section.ProviderEval
+                    else -> Section.Outside  // launchers, install_hints: the CLI's
+                }
+            }
+            parts[0] == "jvm" -> Section.Outside
+            parts.size == 1 -> Section.Language(lang(parts[0]))
+            parts.size == 2 && parts[1] == "options" -> Section.LanguageOptions(lang(parts[0]))
+            else -> Section.Outside
+        }
     }
 
     fun parse() {
-        var section = Section.OUTSIDE
+        var section: Section = Section.Outside
         var pending: String? = null  // continuation buffer for multi-line arrays
 
         for (rawLine in text.lines()) {
@@ -527,28 +411,14 @@ private class MiniTomlParser(private val text: String) {
                 continue
             }
 
-            if (line.startsWith("[") && line.endsWith("]")) {
-                val header = line.substring(1, line.length - 1).trim()
-                section = when (header) {
-                    "polyglot.python" -> { pythonPresent = true; Section.PYTHON }
-                    "polyglot.python.options" -> { pythonPresent = true; Section.PYTHON_OPTIONS }
-                    "polyglot.jvm" -> Section.JVM
-                    "polyglot.js" -> { jsPresent = true; Section.JS }
-                    "polyglot.js.options" -> { jsPresent = true; Section.JS_OPTIONS }
-                    "polyglot.wasm" -> { wasmPresent = true; Section.WASM }
-                    "polyglot.wasm.options" -> { wasmPresent = true; Section.WASM_OPTIONS }
-                    "polyglot.provider" -> Section.PROVIDER
-                    "jars" -> Section.JARS
-                    else -> Section.OUTSIDE
-                }
+            if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+                section = sectionFor(line.substring(1, line.length - 1).trim())
                 continue
             }
+            if (line.startsWith("[[")) { section = Section.Outside; continue }
 
-            if (section == Section.OUTSIDE) continue
+            if (section == Section.Outside) continue
 
-            // Assignment. May be a single-line value or the opening of a
-            // multi-line array. Detect the array-multiline case: an
-            // opening `[` on the RHS with no matching `]` on this line.
             val eq = line.indexOf('=')
             if (eq <= 0) continue
             val rhs = line.substring(eq + 1).trim()
@@ -567,80 +437,58 @@ private class MiniTomlParser(private val text: String) {
         val rhs = line.substring(eq + 1).trim()
 
         when (section) {
-            Section.PYTHON -> {
-                when (key) {
-                    "python_path" -> pythonPath = parseString(rhs) ?: pythonPath
-                    "packages" -> pythonPackages.addAll(parseStringArray(rhs))
+            is Section.Language -> if (key == "packages") section.lang.packages.addAll(parseStringArray(rhs))
+            is Section.LanguageOptions -> parseString(rhs)?.let { section.lang.options[key] = it }
+            Section.Jvm -> when (key) {
+                "classpath" -> jvmClasspath.addAll(parseStringArray(rhs))
+                "packages" -> jvmPackages.addAll(parseStringArray(rhs))
+            }
+            Section.Provider -> when (key) {
+                "keep_context_on" -> provider.keepContextOn = parseStringArray(rhs)
+                else -> {
+                    val v = parseString(rhs) ?: return
+                    when (key) {
+                        "language" -> provider.language = v
+                        "install" -> provider.install = v
+                        "runtime_env" -> provider.runtimeEnv = v
+                        "runtime_dir" -> provider.runtimeDir = v
+                    }
                 }
             }
-            Section.PYTHON_OPTIONS -> {
-                val v = parseString(rhs) ?: return
-                pythonOptions[key] = v
-            }
-            Section.JVM -> {
-                when (key) {
-                    "classpath" -> jvmClasspath.addAll(parseStringArray(rhs))
-                    "packages" -> jvmPackages.addAll(parseStringArray(rhs))
-                }
-            }
-            Section.JS -> {
-                when (key) {
-                    "node_modules" -> jsNodeModules = parseString(rhs) ?: jsNodeModules
-                    "packages" -> jsPackages.addAll(parseStringArray(rhs))
-                }
-            }
-            Section.JS_OPTIONS -> {
-                val v = parseString(rhs) ?: return
-                jsOptions[key] = v
-            }
-            Section.WASM -> {
-                when (key) {
-                    "modules" -> wasmModules.addAll(parseStringArray(rhs))
-                    "packages" -> wasmPackages.addAll(parseStringArray(rhs))
-                }
-            }
-            Section.WASM_OPTIONS -> {
-                val v = parseString(rhs) ?: return
-                wasmOptions[key] = v
-            }
-            Section.PROVIDER -> {
+            Section.ProviderOptions -> parseString(rhs)?.let { provider.options[key] = it }
+            Section.ProviderOptionsIfInstalled -> parseString(rhs)?.let { provider.optionsIfInstalled[key] = it }
+            Section.ProviderEval -> {
                 val v = parseString(rhs) ?: return
                 when (key) {
-                    "language" -> providerLanguage = v
-                    "install" -> providerInstall = v
-                    "runtime_env" -> providerRuntimeEnv = v
-                    "runtime_dir" -> providerRuntimeDir = v
+                    "wrap" -> provider.evalWrap = v
+                    "result" -> provider.evalResult = v
                 }
             }
-            Section.JARS -> {
-                val v = parseString(rhs) ?: return
-                jars[key] = v
-            }
-            Section.OUTSIDE -> Unit
+            Section.Jars -> parseString(rhs)?.let { jars[key] = it }
+            Section.Outside -> Unit
         }
     }
 
     private fun stripComment(line: String): String {
-        // Strip `#` comments except inside a "..." string. Simple state
-        // machine — no escape handling since TOML basic strings that
-        // matter here (paths, option names) don't need it.
+        // Strip `#` comments except inside a "..." string.
         val sb = StringBuilder()
         var inStr = false
+        var prev = ' '
         for (ch in line) {
-            if (ch == '"') { inStr = !inStr; sb.append(ch); continue }
+            if (ch == '"' && prev != '\\') { inStr = !inStr; sb.append(ch); prev = ch; continue }
             if (ch == '#' && !inStr) break
             sb.append(ch)
+            prev = ch
         }
         return sb.toString()
     }
 
-    /** Parse a TOML basic string `"..."`. Returns null if malformed. */
+    /** Parse a TOML basic string `"..."` (or literal `'...'`). Returns null if malformed. */
     private fun parseString(raw: String): String? {
         val s = raw.trim()
+        if (s.length >= 2 && s.startsWith('\'') && s.endsWith('\'')) return s.substring(1, s.length - 1)
         if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return null
         val inner = s.substring(1, s.length - 1)
-        // Handle the small set of escapes callers might reasonably
-        // write in a path or option value.
         val sb = StringBuilder(inner.length)
         var i = 0
         while (i < inner.length) {
@@ -670,7 +518,6 @@ private class MiniTomlParser(private val text: String) {
         val out = mutableListOf<String>()
         var i = 0
         while (i < inner.length) {
-            // Skip whitespace / commas.
             while (i < inner.length && (inner[i].isWhitespace() || inner[i] == ',')) i++
             if (i >= inner.length) break
             if (inner[i] != '"') { i++; continue }

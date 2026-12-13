@@ -61,8 +61,8 @@ object ManifestScan {
     // ─── schema ────────────────────────────────────────────────────────────
 
     sealed interface Schema {
-        /** A table with exactly these keys. */
-        data class Table(val keys: Map<String, Schema>) : Schema
+        /** A table with exactly these keys — and, when [rest] is set, any other key with that shape. */
+        data class Table(val keys: Map<String, Schema>, val rest: Schema? = null) : Schema
         /** An array of tables (`[[x]]`), each with this shape. */
         data class Tables(val element: Table) : Schema
         /** A table whose keys are the user's own. */
@@ -81,7 +81,22 @@ object ManifestScan {
     val PATHS_KEYS = listOf("store", "out", "deps", "home")
     val TOOL_KEYS = listOf("options")
 
+    /** `[polyglot.<id>]` — any language id; mez knows none. */
     private val polyglotLanguage = table("packages" to V, "options" to F)
+
+    /** `[polyglot.provider]` — the provider contract (see `MezzeToml.ProviderSection`). */
+    val PROVIDER_KEYS = listOf(
+        "language", "install", "runtime_env", "runtime_dir", "min_toolchain",
+        "keep_context_on", "native_runtime_compilation",
+        "options", "options_if_installed", "launchers", "eval", "install_hints",
+    )
+    private val polyglotProvider = Schema.Table(
+        PROVIDER_KEYS.associateWith { V } + mapOf(
+            "options" to F, "options_if_installed" to F, "install_hints" to F,
+            "launchers" to Schema.Table(emptyMap(), rest = table("main" to V, "self" to V)),
+            "eval" to table("wrap" to V, "result" to V),
+        ),
+    )
     private val ROOT: Schema.Table = table(
         "package" to table("name" to V, "version" to V),
         "lib" to table("path" to V),
@@ -96,15 +111,12 @@ object ManifestScan {
         "dev-dependencies" to F,
         "path-dependencies" to F,
         "toolchain" to table("channel" to V),
-        "polyglot" to table(
-            "python" to table("packages" to V, "python_path" to V, "options" to F),
-            "jvm" to table("packages" to V, "classpath" to V),
-            "js" to table("packages" to V, "node_modules" to V, "options" to F),
-            "wasm" to table("packages" to V, "modules" to V, "options" to F),
-            "provider" to table(
-                "language" to V, "install" to V, "runtime_env" to V,
-                "runtime_dir" to V, "min_toolchain" to V,
+        "polyglot" to Schema.Table(
+            mapOf(
+                "jvm" to table("packages" to V, "classpath" to V),
+                "provider" to polyglotProvider,
             ),
+            rest = polyglotLanguage,
         ),
         "contributes" to Schema.Tables(table("section" to V, "values" to F, "subsections" to F)),
         "jars" to F,
@@ -168,7 +180,7 @@ object ManifestScan {
             is Schema.Table -> for (child in node.children) {
                 if (child is TomlStubEmptyNode) continue
                 val name = child.name
-                val sub = schema.keys[name]
+                val sub = schema.keys[name] ?: schema.rest
                 if (sub == null) {
                     problems += unknownKey(name, path, schema.keys.keys, child.lineNo)
                     continue

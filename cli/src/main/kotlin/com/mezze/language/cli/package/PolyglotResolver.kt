@@ -12,66 +12,70 @@ import java.io.File
  * BUILD-TIME native-image plumbing has to see the same config from the
  * CLI side, where :interpreter isn't on the compile classpath.
  *
- * :cli intentionally does not link against :interpreter (see
- * `cli/build.gradle.kts`), so this small helper lives here rather than
- * being imported across the boundary.
+ * mez knows no guest language: a project's languages are the ids of its
+ * `[polyglot.<id>]` tables, and everything done for one comes from its
+ * provider's `[polyglot.provider]` (see [ProviderSection]).
  */
 object PolyglotResolver {
 
+    /** One user-declared `[polyglot.<id>]`. */
+    data class Language(val id: String, val packages: List<String>, val options: Map<String, String>)
+
     /**
      * The resolved shape of `[polyglot.*]` — the shared fields mirror the
-     * interpreter's `ResolvedPolyglot`, kept in sync but not shared (see
-     * class-level rationale above: the CLI never links the interpreter).
-     * `PolyglotConfigContractTest` parses one fixture through both resolvers
-     * and asserts every overlapping field agrees — the guard against drift.
+     * interpreter's `ResolvedPolyglot`, kept in sync but not shared (the CLI
+     * never links the interpreter). `PolyglotConfigContractTest` parses one
+     * fixture through both resolvers and asserts every overlapping field agrees.
      */
     data class Resolved(
-        /** True iff `[polyglot.python]` is present in the manifest. */
-        val enablePython: Boolean,
-        /** Absolute `python.PythonPath` value, or null. */
-        val pythonPath: String?,
-        /** Additional `python.<KEY>` options. */
-        val pythonOptions: Map<String, String>,
-        /** User-declared pip-style specifiers under `[polyglot.python].packages`. */
-        val pythonPackages: List<String>,
-        /** Absolute JVM classpath entries from `[polyglot.jvm].classpath` (legacy). */
+        /** Every `[polyglot.<id>]` but `jvm` / `provider`, by id. */
+        val languages: Map<String, Language>,
+        /** Absolute JVM classpath entries from `[polyglot.jvm].classpath`. */
         val jvmClasspath: List<String>,
-        /** URL#sha256 JAR entries under `[polyglot.jvm].packages` (new). */
+        /** URL#sha256 JAR entries under `[polyglot.jvm].packages`. */
         val jvmPackages: List<String>,
-        /** User-declared npm-style specifiers under `[polyglot.js].packages`. */
-        val jsPackages: List<String>,
-        /** URL#sha256 `.wasm` entries under `[polyglot.wasm].packages`. */
-        val wasmPackages: List<String>,
         /** Universal `[jars]` map — `name → "url#sha256:hex64"`. */
         val jars: Map<String, String>,
-        /** `[polyglot.provider]` section (only in provider packages). */
+        /** This manifest's own `[polyglot.provider]` (only in provider packages). */
         val provider: ProviderResolved?,
-        /** Absolute path to the manifest directory (for resolving venv location). */
+        /** The providers of the synced dependencies (`.deps/mezze/<dep>/`), by language. */
+        val providers: Map<String, ProviderResolved>,
+        /** Absolute path to the manifest directory. */
         val manifestDir: File?,
     ) {
+        /** True when the project runs any guest language. */
+        val hasGuests: Boolean get() = languages.isNotEmpty()
+
+        /**
+         * False when a declared language's provider says a full native build
+         * must turn Truffle's runtime compilation off (`native_runtime_compilation = false`).
+         */
+        val nativeRuntimeCompilation: Boolean
+            get() = languages.keys.none { providers[it]?.nativeRuntimeCompilation == false }
+
         companion object {
             val NONE = Resolved(
-                enablePython = false,
-                pythonPath = null,
-                pythonOptions = emptyMap(),
-                pythonPackages = emptyList(),
+                languages = emptyMap(),
                 jvmClasspath = emptyList(),
                 jvmPackages = emptyList(),
-                jsPackages = emptyList(),
-                wasmPackages = emptyList(),
                 jars = emptyMap(),
                 provider = null,
+                providers = emptyMap(),
                 manifestDir = null,
             )
         }
     }
 
-    /** Resolved `[polyglot.provider]` — all four fields non-null (validated). */
+    /** Resolved `[polyglot.provider]` — the four required fields non-null (validated). */
     data class ProviderResolved(
         val language: String,
         val install: String,
         val runtimeEnv: String,
         val runtimeDir: String,
+        val nativeRuntimeCompilation: Boolean? = null,
+        val launchers: Map<String, LauncherSpec> = emptyMap(),
+        /** The provider package's directory (its `Mezze.toml` is there). */
+        val dir: File? = null,
     )
 
     /**
@@ -92,33 +96,39 @@ object PolyglotResolver {
         } catch (_: Exception) {
             return Resolved.NONE
         }
-        val py = toml.polyglot?.python
-        val enablePython = py != null
-        val resolvedPy = py?.pythonPath?.let { resolvePath(it, manifestDir) }
-        val jvm = toml.polyglot?.jvm?.classpath.orEmpty()
-        // Provider is fully-populated only when all four required fields
-        // are present. Commit 2's validator surfaces missing ones as a
-        // source-location error; here we simply drop half-declared blocks.
-        val prov = toml.polyglot?.provider?.let { p ->
-            val l = p.language ?: return@let null
-            val i = p.install ?: return@let null
-            val e = p.runtimeEnv ?: return@let null
-            val d = p.runtimeDir ?: return@let null
-            ProviderResolved(language = l, install = i, runtimeEnv = e, runtimeDir = d)
-        }
+        val poly = toml.polyglot
         return Resolved(
-            enablePython = enablePython,
-            pythonPath = resolvedPy,
-            pythonOptions = py?.options.orEmpty(),
-            pythonPackages = py?.packages.orEmpty(),
-            jvmClasspath = jvm.map { resolvePath(it, manifestDir) },
-            jvmPackages = toml.polyglot?.jvm?.packages.orEmpty(),
-            jsPackages = toml.polyglot?.js?.packages.orEmpty(),
-            wasmPackages = toml.polyglot?.wasm?.packages.orEmpty(),
+            languages = poly.languages.mapValues { (id, t) -> Language(id, t.packages, t.options) },
+            jvmClasspath = poly.jvm?.classpath.orEmpty().map { resolvePath(it, manifestDir) },
+            jvmPackages = poly.jvm?.packages.orEmpty(),
             jars = toml.jars,
-            provider = prov,
+            provider = poly.provider?.let { providerOf(it, manifestDir.absoluteFile) },
+            providers = depProviders(manifestDir),
             manifestDir = manifestDir.absoluteFile,
         )
+    }
+
+    /** A provider section with its four required fields, or null. */
+    fun providerOf(p: ProviderSection, dir: File?): ProviderResolved? { return ProviderResolved(
+        language = p.language ?: return null,
+        install = p.install ?: return null,
+        runtimeEnv = p.runtimeEnv ?: return null,
+        runtimeDir = p.runtimeDir ?: return null,
+        nativeRuntimeCompilation = p.nativeRuntimeCompilation,
+        launchers = p.launchers,
+        dir = dir,
+    ) }
+
+    /** Every provider under `<projectRoot>/.deps/mezze/<dep>/Mezze.toml`, by language (first wins). */
+    fun depProviders(projectRoot: File): Map<String, ProviderResolved> {
+        val out = LinkedHashMap<String, ProviderResolved>()
+        for (entry in File(projectRoot, ".deps/mezze").listFiles()?.sortedBy { it.name }.orEmpty()) {
+            val f = File(entry, "Mezze.toml").takeIf { it.isFile } ?: continue
+            val toml = try { Toml.decodeFromString(MezzeToml.serializer(), f.readText()) } catch (_: Exception) { continue }
+            val p = toml.polyglot.provider?.let { providerOf(it, entry.absoluteFile) } ?: continue
+            out.putIfAbsent(p.language, p)
+        }
+        return out
     }
 
     /**

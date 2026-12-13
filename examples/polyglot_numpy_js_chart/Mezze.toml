@@ -25,14 +25,14 @@ entry = "main"
 # so npm's natural layout applies and no `node_modules` override is
 # needed on the consumer side.
 [dependencies]
-mezze_python = "github:mezze-lang/mezze-python@0.7.0"
-mezze_js     = "github:mezze-lang/mezze-js@0.6.0"
+mezze_python = "github:mezze-lang/mezze-python@0.8.0"
+mezze_js     = "github:mezze-lang/mezze-js@0.7.0"
 
 # `[polyglot.python]` opts this project in to GraalPy. `packages` is
 # the "polyglot-as-a-package" surface: `mez sync` runs the
 # `mezze-python` provider's install template
 # (`graalpy -m pip install --target .deps/python <packages>`) so
-# numpy lands under `.deps/python/`, and the runtime points
+# numpy lands under `.deps/python/`, and the provider points
 # `python.PythonPath` there. mez supplies GraalPy itself, so no
 # `graalpy` is needed on `PATH`. numpy is pinned to 2.2.4, the version
 # GraalPy 25.0 has a prebuilt wheel for; any other version is built from
@@ -40,17 +40,13 @@ mezze_js     = "github:mezze-lang/mezze-js@0.6.0"
 [polyglot.python]
 packages    = ["numpy==2.2.4"]
 
-# GraalPy embedded in the JVM must use the Java POSIX backend to
-# avoid clashing with the host runtime's `libc` state.
-[polyglot.python.options]
-PosixModuleBackend = "java"
 
 # `[polyglot.js]` opts this project in to GraalJS. `packages` drives
 # the `mezze-js` provider's install template
 # (`npm install --prefix .deps/node <packages>`) so modules land
 # at the natural `.deps/node/node_modules/<pkg>/`. mezze-js 0.2.1
-# pins `runtime_dir = .deps/node`; the runtime auto-derives
-# `js.commonjs-require-cwd` from the JS provider, so no
+# pins `runtime_dir = .deps/node` and sets
+# `js.commonjs-require-cwd` to it once installed, so no
 # `node_modules = ...` override is needed here.
 [polyglot.js]
 packages     = ["asciichart"]

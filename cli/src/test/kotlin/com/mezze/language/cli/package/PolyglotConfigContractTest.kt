@@ -24,9 +24,8 @@ import kotlin.test.assertEquals
  * assert every overlapping field agrees.
  *
  * Fields that are legitimately one-sided are NOT compared:
- *   - CLI-only:        `manifestDir`     (a resolution concern)
- *   - interpreter-only: `enableJs`, `jsNodeModules`, `jsOptions`,
- *                        `enableWasm`, `wasmModules`, `wasmOptions`
+ *   - CLI-only:        `manifestDir`, a provider's launchers and native flag
+ *   - interpreter-only: a provider's options / eval / keep_context_on
  *                        (Truffle Context concerns the CLI never needs)
  * If you add a SHARED field to one resolver, add it here too.
  */
@@ -43,12 +42,13 @@ class PolyglotConfigContractTest {
             version = "0.0.1"
 
             [polyglot.python]
-            python_path = "./venv/site-packages"
             packages = ["numpy>=1.26", "pandas"]
 
             [polyglot.python.options]
             PosixModuleBackend = "java"
             SomeOtherKey = "value"
+
+            [polyglot.made_up]
 
             [polyglot.jvm]
             classpath = ["./libs/a.jar", "./libs/b.jar"]
@@ -72,6 +72,27 @@ class PolyglotConfigContractTest {
         """.trimIndent()
         val f = File(dir, "Mezze.toml")
         f.writeText(toml)
+        // A synced dependency that provides one of the languages.
+        File(dir, ".deps/mezze/dep_provider-1.0.0").mkdirs()
+        File(dir, ".deps/mezze/dep_provider-1.0.0/Mezze.toml").writeText(
+            """
+            [package]
+            name = "dep_provider"
+            version = "1.0.0"
+
+            [polyglot.provider]
+            language = "made_up"
+            install = "{launcher.mk} {dest} {packages}"
+            runtime_env = "MADE_UP_PATH"
+            runtime_dir = ".deps/made_up"
+
+            [polyglot.provider.launchers.mk]
+            main = "x.Main"
+
+            [polyglot.provider.options]
+            "made_up.Root" = "{runtime_dir}"
+            """.trimIndent(),
+        )
         return f
     }
 
@@ -87,19 +108,25 @@ class PolyglotConfigContractTest {
         // would fall back to NONE and every assertion below would pass
         // falsely. Pin a few values so a silent both-sides-empty regression
         // (e.g. `discover()` breaking) still fails here.
-        assertEquals(true, cli.enablePython, "fixture should enable python (non-vacuity)")
-        assertEquals(listOf("numpy>=1.26", "pandas"), cli.pythonPackages, "fixture pythonPackages (non-vacuity)")
+        assertEquals(listOf("python", "made_up", "js", "wasm"), cli.languages.keys.toList(), "fixture languages (non-vacuity)")
+        assertEquals(listOf("numpy>=1.26", "pandas"), cli.languages["python"]?.packages, "fixture packages (non-vacuity)")
         assertEquals(2, cli.jars.size, "fixture jars (non-vacuity)")
+        assertEquals(setOf("made_up"), cli.providers.keys, "fixture dep provider (non-vacuity)")
 
-        assertEquals(cli.enablePython, rt.enablePython, "enablePython")
-        assertEquals(cli.pythonPath, rt.pythonPath, "pythonPath (resolved absolute)")
-        assertEquals(cli.pythonOptions, rt.pythonOptions, "pythonOptions")
-        assertEquals(cli.pythonPackages, rt.pythonPackages, "pythonPackages")
+        assertEquals(cli.languages.keys.toList(), rt.languages.keys.toList(), "languages (ids, in file order)")
+        for (id in cli.languages.keys) {
+            assertEquals(cli.languages.getValue(id).packages, rt.languages.getValue(id).packages, "[polyglot.$id].packages")
+            assertEquals(cli.languages.getValue(id).options, rt.languages.getValue(id).options, "[polyglot.$id.options]")
+        }
         assertEquals(cli.jvmClasspath, rt.jvmClasspath, "jvmClasspath (resolved absolute)")
         assertEquals(cli.jvmPackages, rt.jvmPackages, "jvmPackages")
-        assertEquals(cli.jsPackages, rt.jsPackages, "jsPackages")
-        assertEquals(cli.wasmPackages, rt.wasmPackages, "wasmPackages")
         assertEquals(cli.jars, rt.jars, "jars")
+        assertEquals(cli.providers.keys, rt.providers.keys, "dependency providers")
+        for ((id, cp) in cli.providers) {
+            val rp = rt.providers.getValue(id)
+            assertEquals(cp.install, rp.install, "providers[$id].install")
+            assertEquals(cp.runtimeDir, rp.runtimeDir, "providers[$id].runtimeDir")
+        }
 
         // Provider block — all four fields, compared individually so a
         // mismatch names the offending one.
@@ -128,11 +155,8 @@ class PolyglotConfigContractTest {
         val cli = PolyglotResolver.resolve(dir)
         val rt = PolyglotManifest.load(dir)
 
-        assertEquals(cli.enablePython, rt.enablePython, "enablePython (bare)")
-        assertEquals(cli.pythonPath, rt.pythonPath, "pythonPath (bare)")
-        assertEquals(cli.pythonPackages, rt.pythonPackages, "pythonPackages (bare)")
-        assertEquals(cli.jsPackages, rt.jsPackages, "jsPackages (bare)")
-        assertEquals(cli.wasmPackages, rt.wasmPackages, "wasmPackages (bare)")
+        assertEquals(cli.languages.keys, rt.languages.keys, "languages (bare)")
+        assertEquals(emptySet(), cli.languages.keys, "languages (bare)")
         assertEquals(cli.jvmClasspath, rt.jvmClasspath, "jvmClasspath (bare)")
         assertEquals(cli.jars, rt.jars, "jars (bare)")
         assertEquals(cli.provider == null, rt.provider == null, "provider absent (bare)")

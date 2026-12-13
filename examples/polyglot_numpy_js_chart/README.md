@@ -56,7 +56,7 @@ Expected stdout (seed = 42 → reproducible byte-for-byte):
 
 - **numpy via pip** — `mez sync` runs the `mezze-python` provider
   template, `pip install --target .deps/python numpy==2.2.4`, with a
-  GraalPy mez assembles from its own jars, and the runtime points
+  GraalPy launcher the provider declares, and the provider points
   `python.PythonPath` at `.deps/python`. 2.2.4 is the version GraalPy
   25.0 has a prebuilt wheel for; see `examples/polyglot_numpy/README.md`
   for why, and for the `libstdc++.so.6` note.

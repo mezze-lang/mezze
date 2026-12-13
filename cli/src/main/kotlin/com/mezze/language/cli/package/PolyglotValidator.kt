@@ -76,18 +76,21 @@ object PolyglotValidator {
         toml: MezzeToml,
         rawText: String? = null,
         providerLanguagesInDeps: Set<String> = emptySet(),
+        /** False: skip the up-front "packages but no provider" check (sync checks the resolved graph instead). */
+        crossCheck: Boolean = true,
+        /** False: skip install `{packages}`/`{dest}` presence — a dependency's provider is checked for the contract's tokens only. */
+        requirePlaceholders: Boolean = true,
     ): Report {
         val errors = mutableListOf<Error>()
         val lineIndex = rawText?.let { buildLineIndex(it) }
 
         // ─── Per-language `packages` shape ─────────────────
-        toml.polyglot?.python?.let { validatePackages("python", it.packages, errors, lineIndex) }
-        toml.polyglot?.js?.let { validatePackages("js", it.packages, errors, lineIndex) }
-        toml.polyglot?.wasm?.let { validatePackages("wasm", it.packages, errors, lineIndex) }
-        toml.polyglot?.jvm?.let { validatePackages("jvm", it.packages, errors, lineIndex) }
+        for ((lang, t) in toml.polyglot.orEmpty()) {
+            if (lang != "provider") validatePackages(lang, t.packages, errors, lineIndex)
+        }
 
         // ─── `[polyglot.provider]` completeness + install template ────
-        toml.polyglot?.provider?.let { p -> validateProvider(p, errors, lineIndex) }
+        toml.polyglot?.provider?.let { p -> validateProvider(p, errors, lineIndex, requirePlaceholders) }
 
         // ─── `[jars]` URL shape ─────────────────────────────
         toml.jars.forEach { (name, spec) -> validateJarSpec(name, spec, errors, lineIndex) }
@@ -100,7 +103,7 @@ object PolyglotValidator {
         validateMavenRepos(toml.mavenRepos, errors, lineIndex)
 
         // ─── Cross-check: packages declared but no provider on deps ───
-        if (providerLanguagesInDeps.isNotEmpty() || dependsOnProviderCheck(toml)) {
+        if (crossCheck && (providerLanguagesInDeps.isNotEmpty() || dependsOnProviderCheck(toml))) {
             crossCheckProviders(toml, providerLanguagesInDeps, errors, lineIndex)
         }
 
@@ -127,11 +130,19 @@ object PolyglotValidator {
 
     // ─── `[polyglot.provider]` completeness + install template ─────
 
+    /** A `{name}` token; a shell `${...}` is the shell's, not ours. */
+    private val TOKEN = Regex("""(?<!\$)\{[A-Za-z_][A-Za-z0-9_.-]*\}""")
+    private val LAUNCHER_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
+    private val OS_NAMES = setOf("linux", "macos", "windows")
+
     private fun validateProvider(
         p: ProviderSection,
         errors: MutableList<Error>,
         lineIndex: LineIndex?,
+        requirePlaceholders: Boolean = true,
     ) {
+        val section = "[polyglot.provider]"
+        fun loc(key: String, sub: String = section) = Location("$sub.$key", lineIndex?.locate(sub, key) ?: -1)
         val required = mapOf(
             "language" to p.language,
             "install" to p.install,
@@ -139,27 +150,67 @@ object PolyglotValidator {
             "runtime_dir" to p.runtimeDir,
         )
         for ((name, value) in required) {
-            if (value.isNullOrBlank()) {
-                errors += Error(
-                    Location("[polyglot.provider].$name", lineIndex?.locate("[polyglot.provider]", name) ?: -1),
-                    "is required",
-                )
+            if (value.isNullOrBlank()) errors += Error(loc(name), "is required")
+        }
+        val t = p.table
+        if (t.packages.isNotEmpty()) errors += Error(loc("packages"), "is not a provider key — packages are the user's, in [polyglot.<id>]")
+        if (t.classpath.isNotEmpty()) errors += Error(loc("classpath"), "is not a provider key — host jars go in [polyglot.jvm] or [maven]")
+
+        // Launchers: a name the install can use, and a main class.
+        for ((name, l) in p.launchers) {
+            val sub = "[polyglot.provider.launchers.$name]"
+            if (!LAUNCHER_NAME.matches(name)) errors += Error(Location(sub, lineIndex?.locate(sub, "main") ?: -1),
+                "launcher name must be letters, digits, '_', '-', '.' — got '$name'")
+            if (l.main.isNullOrBlank()) errors += Error(loc("main", sub), "is required: the java main class the launcher runs")
+            l.self?.let { self ->
+                val bad = TOKEN.findAll(self).map { it.value }.filter { it != "{self}" }.toList()
+                if (bad.isNotEmpty()) errors += Error(loc("self", sub), "unknown token${if (bad.size > 1) "s" else ""} ${bad.joinToString()} — only {self} (the launcher's own path)")
+                if (!self.contains("{self}")) errors += Error(loc("self", sub), "must contain {self}, the launcher's own path")
             }
         }
+
         val install = p.install
         if (install != null && install.isNotBlank()) {
             val missing = buildList {
                 if (!install.contains("{packages}")) add("{packages}")
                 if (!install.contains("{dest}")) add("{dest}")
             }
-            if (missing.isNotEmpty()) {
-                errors += Error(
-                    Location("[polyglot.provider].install", lineIndex?.locate("[polyglot.provider]", "install") ?: -1),
-                    "must contain " + missing.joinToString(" and ") + " placeholder" + (if (missing.size > 1) "s" else ""),
-                )
+            if (requirePlaceholders && missing.isNotEmpty()) {
+                errors += Error(loc("install"),
+                    "must contain " + missing.joinToString(" and ") + " placeholder" + (if (missing.size > 1) "s" else ""))
+            }
+            for (tok in TOKEN.findAll(install).map { it.value }.distinct()) {
+                val known = tok in setOf("{packages}", "{dest}", "{prefix}") ||
+                    (tok.startsWith("{launcher.") && tok.removePrefix("{launcher.").removeSuffix("}") in p.launchers)
+                if (!known) errors += Error(loc("install"),
+                    if (tok.startsWith("{launcher.")) "$tok names no [polyglot.provider.launchers.${tok.removePrefix("{launcher.").removeSuffix("}")}]"
+                    else "unknown token $tok — known: {packages}, {dest}, {prefix}, {launcher.<name>}")
             }
         }
+
+        // Options: `<id>.<Option>` keys of THIS provider's language, values with known tokens.
+        val lang = p.language
+        for ((tableName, opts) in listOf("options" to p.options, "options_if_installed" to p.optionsIfInstalled)) {
+            val sub = "[polyglot.provider.$tableName]"
+            for ((k, v) in opts) {
+                if (lang != null && !k.startsWith("$lang.")) errors += Error(Location("$sub.\"$k\"", lineIndex?.locate(sub, "\"$k\"") ?: -1),
+                    "option keys are '$lang.<Option>' — the options of the language this provider supplies")
+                val bad = TOKEN.findAll(v).map { it.value }.filter { it !in OPTION_TOKENS }.toList()
+                if (bad.isNotEmpty()) errors += Error(Location("$sub.\"$k\"", lineIndex?.locate(sub, "\"$k\"") ?: -1),
+                    "unknown token ${bad.joinToString()} — known: ${OPTION_TOKENS.joinToString()}")
+            }
+        }
+        p.eval?.let { e ->
+            if (e.wrap.isNullOrBlank()) errors += Error(loc("wrap", "[polyglot.provider.eval]"), "is required when [polyglot.provider.eval] is declared")
+            else if (!e.wrap.contains("{source}")) errors += Error(loc("wrap", "[polyglot.provider.eval]"), "must contain {source}, the expression")
+        }
+        for (os in p.keepContextOn) {
+            if (os !in OS_NAMES) errors += Error(loc("keep_context_on"), "unknown OS '$os' — known: ${OS_NAMES.joinToString()}")
+        }
     }
+
+    /** The tokens a provider option value may hold (kept equal to the runtime's `PolyglotManifest.OPTION_TOKENS`). */
+    val OPTION_TOKENS = setOf("{runtime_dir}", "{project}")
 
     // ─── `[jars]` URL#sha256:<hex64> ────────────────────────
 
@@ -262,15 +313,8 @@ object PolyglotValidator {
 
     // ─── Cross-check: user declared packages but no provider on deps ─
 
-    private val PROVIDER_LANGS = listOf("python", "js", "wasm", "jvm")
-
     private fun dependsOnProviderCheck(toml: MezzeToml): Boolean =
-        listOfNotNull(
-            toml.polyglot?.python?.packages,
-            toml.polyglot?.js?.packages,
-            toml.polyglot?.wasm?.packages,
-            toml.polyglot?.jvm?.packages,
-        ).any { it.isNotEmpty() }
+        toml.polyglot.orEmpty().any { (k, t) -> k != "provider" && t.packages.isNotEmpty() }
 
     private fun crossCheckProviders(
         toml: MezzeToml,
@@ -278,17 +322,12 @@ object PolyglotValidator {
         errors: MutableList<Error>,
         lineIndex: LineIndex?,
     ) {
-        val declared = mapOf(
-            "python" to (toml.polyglot?.python?.packages ?: emptyList()),
-            "js" to (toml.polyglot?.js?.packages ?: emptyList()),
-            "wasm" to (toml.polyglot?.wasm?.packages ?: emptyList()),
-            "jvm" to (toml.polyglot?.jvm?.packages ?: emptyList()),
-        )
+        val declared = toml.polyglot.orEmpty().filterKeys { it != "provider" }.mapValues { it.value.packages }
         for ((lang, pkgs) in declared) {
             if (pkgs.isNotEmpty() && lang !in providerLanguagesInDeps) {
                 errors += Error(
                     Location("[polyglot.$lang].packages", lineIndex?.locate("[polyglot.$lang]", "packages") ?: -1),
-                    "declared but no provider found for language '$lang' — add mezze-$lang to [dependencies]",
+                    "declared but no provider found for language '$lang' — add the package that provides '$lang' to [dependencies]",
                 )
             }
         }
@@ -303,7 +342,7 @@ object PolyglotValidator {
      * and pass the unknown key here for a friendlier hint).
      */
     fun suggestProviderKey(unknown: String): String? {
-        val known = listOf("language", "install", "runtime_env", "runtime_dir")
+        val known = com.mezze.language.cli.config.ManifestScan.PROVIDER_KEYS
         val lower = unknown.lowercase()
         val best = known.minByOrNull { levenshtein(lower, it) } ?: return null
         val dist = levenshtein(lower, best)
