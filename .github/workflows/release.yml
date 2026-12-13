@@ -126,6 +126,14 @@ jobs:
           out=$("$APP/.build/smoke-native")
           echo "$out"
           [ "$out" = "smoke-ok" ] || { echo "the quick native binary printed: $out"; exit 1; }
+          # On macOS the appended app breaks the shell's signature, so the build
+          # re-signs it ad hoc (`codesign --force -s -`). The run above shows the
+          # binary execs (Apple Silicon kills a badly signed one); this shows the
+          # signature it carries verifies, which nothing else here checks.
+          if [ "$(uname -s)" = Darwin ]; then
+            codesign -dv "$APP/.build/smoke-native"
+            codesign -v --strict --verbose=2 "$APP/.build/smoke-native"
+          fi
 
       - name: Upload the platform tarball
         uses: actions/upload-artifact@v7
