@@ -612,6 +612,43 @@ resume costs 832 against an op's 833 — and the `TryCatchOtherwise` never runs.
 **No sentinel, no 12 interception points, no risk of an internal value leaking
 into user code**, which is the whole danger of the sentinel protocol.
 
+**THE PROPERTIES THAT ANY ABORT OPTIMISATION MUST PRESERVE — verified by reading,
+2026-12-13, because the user asked whether abort composes with the `cont`
+primitives and with third-party async.** It does, and the reason is that the
+protocol is UNIFORM across every boundary: `Handle`, `SpawnSupport`,
+`MezzeSuspend.force` and `YieldDispatch` each compare `abort.owner` against their
+own depth, either OWN it (return `abort.value`) or RETHROW, and restore the chain
+in a `finally`. Three specific guards:
+
+1. **A floor on the chain walk** — `routeAbort` computes
+   `floor = s.taskChain != null ? s.taskChainBaseDepth : 0` and never searches
+   below it, so an abort inside a task cannot bind to a handler belonging to the
+   parent's frame.
+2. **Conversion at the task boundary** — `SpawnSupport` rethrows when a BDSL
+   `Handle` is on the D8 stack and otherwise converts to
+   `TaskUnhandledOpException`, which the task machinery stashes on the promise
+   for `Async.await` to re-issue on the parent. Its own comment says diverging
+   from `YieldDispatch` here would let an abort escape.
+3. **Inherited chains** — `installTaskChain` records the parent's entries plus a
+   base depth, so a task sees enclosing handlers without being able to abort past
+   its base.
+
+**So anything built from `cont.park`/`resume`/`abort` inherits this, because it
+lives in the runtime below any library.** `installTaskChain` has exactly one
+caller (`TaskMachine`), so the guarantee follows Mezze's own task machinery;
+polyglot threads created outside it are explicitly out of scope.
+
+**AND THE FALL-THROUGH DESIGN PRESERVES ALL OF IT BY CONSTRUCTION: in the shape
+where it applies, NO ABORT IS EVER RAISED**, so there is nothing to route, own,
+rethrow or floor. That is its main advantage over the sentinel, which would have
+to be intercepted at all twelve sites and could leak.
+
+COST OF IMPLEMENTING IT, measured by reading the emit: the flag has to travel
+`PushHandlerChainSimple` -> `HandlerChainRegistry.pushSimple` -> the chain entry
+-> `EffectBinding("abort")`. Four files, and one of them is the operation whose
+cost this file spent a day measuring — so the install row has to be re-measured
+alongside it, not assumed unchanged.
+
 Three changes, all contained: `HandleIR`'s emit detects
 `body instanceof PerformOpIR` whose effect hash matches one of this handle's
 binds; the push records that flag on the chain entry; and the
