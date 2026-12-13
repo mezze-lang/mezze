@@ -95,13 +95,23 @@ object TypeSubstitution {
      * [expr] with every type in it — each node's, each parameter's and pattern's — as [f] makes it, and each call's
      * instantiation dropped where [keeps] says no, the tree's shape as it is.
      */
-    fun mapTypes(expr: TypedExpr, keeps: ((TypedCall) -> Boolean)? = null, f: (MezzeType) -> MezzeType): TypedExpr {
+    fun mapTypes(
+        expr: TypedExpr,
+        keeps: ((TypedCall) -> Boolean)? = null,
+        call: ((TypedCall) -> TypedCall)? = null,
+        f: (MezzeType) -> MezzeType,
+    ): TypedExpr {
         val was = typeHook.get()
         val wasKeeps = instantiationHook.get()
+        val wasCall = callHook.get()
         typeHook.set(f)
         instantiationHook.set(keeps)
-        try { return applyExpr(expr, emptyMap()) } finally { typeHook.set(was); instantiationHook.set(wasKeeps) }
+        callHook.set(call)
+        try { return applyExpr(expr, emptyMap()) } finally { typeHook.set(was); instantiationHook.set(wasKeeps); callHook.set(wasCall) }
     }
+
+    /** While [mapTypes] runs: what each call, its parts mapped already, becomes. */
+    private val callHook = ThreadLocal<((TypedCall) -> TypedCall)?>()
 
     /** Apply the substitution to a single MezzeType. Public so the worklist
      *  can rewrite TypeInstantiation entries and specialization keys.
@@ -145,7 +155,7 @@ object TypeSubstitution {
                 arg = applyExpr(expr.arg, sub),
                 instantiation = expr.instantiation?.takeUnless { instantiationHook.get()?.invoke(expr) == false }?.let { applyInstantiation(it, sub) },
                 type = applyType(expr.type, sub)
-            )
+            ).let { c -> callHook.get()?.invoke(c) ?: c }
 
             is TypedRecord -> expr.copy(
                 entries = expr.entries.map { applyRecordEntry(it, sub) },

@@ -455,6 +455,9 @@ internal class Diagnosis(private val c: Checker) {
         if (theirs(o)) return null
         val args = o.args.map { shown(it) }
         if (args.none { it is FunctionType } && args.any { it.holdsTypeVar() }) return null
+        // Over a record whose row a parameter writes (`{ name: Str, ... }`), as over `'a`: the caller's record chooses, or the
+        // annotation fails to ask for it — never a fault of the listed fields alone.
+        if (args.none { it is FunctionType } && o.args.any { s.holdsCallerWrittenRow(it) }) return null
         val name = o.ability.name
         val fault = if (args.all(::isConcreteType) || functionOperandHasNoImpl(c.context, c.registry, name, args, o.ability.hash)) {
             val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)

@@ -63,6 +63,9 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** Asked of a variable the declaration being typed wrote in its own parameters: whoever uses the declaration answers it. */
     var asked = false
 
+    /** It arose under a written signature: what that signature does not ask for, the body may not need of its caller. */
+    var annotated = false
+
     /** Brought by the impl that answered another use: what that impl requires. */
     var required = false
 
@@ -287,6 +290,7 @@ class Abilities(
         // What an impl requires arises where the use it answers did, whenever that impl is chosen.
         o.site = parent?.site ?: site
         o.givens = parent?.givens ?: givens
+        o.annotated = parent?.annotated ?: (annotated != null)
         o.written = written
         o.parent = parent
         open += o
@@ -391,7 +395,13 @@ class Abilities(
     /** Each use left open over a record still being found, whose fields are all found now: answered by an impl for it, or the program's fault. */
     fun regrown() {
         val waiting = open.filter { it.grew && !it.resolved }
-        for (o in waiting) if (o.args.none { growing(it) }) { o.grew = false; attempt(o) }
+        // Each asked with what its own function's signature gives: another function's may be current by now.
+        for (o in waiting) if (o.args.none { growing(it) }) {
+            o.grew = false
+            val current = givens
+            givens = o.givens
+            try { attempt(o) } finally { givens = current }
+        }
     }
 
     /** While [close] runs. */
@@ -472,7 +482,8 @@ class Abilities(
                 }
                 if (fits > 0 && unknown != null && later == null) later = unknown
             }
-            if (g.typeArgs.indices.all { written(s.prune(o.args[it]), g.typeArgs[it]) }) {
+            // A record a callee's row met is the signature's record once read through (`{ name: Str, ...'r }`).
+            if (g.typeArgs.indices.all { val p = s.prune(o.args[it]); written(p, g.typeArgs[it]) || (p is RecordType && s.resolve(p) == g.typeArgs[it]) }) {
                 // A written constraint that leaves an associated type unnamed has it decided by its body's uses as they are met;
                 // one found to fit only after waiting came too late to decide it.
                 if (o.waited && !strict && g.associatedTypeBindings.size < o.ability.assoc.size) throw com.mezze.language.typechecker.TypeCheckError(
@@ -682,6 +693,16 @@ class Abilities(
             // Over types not all known yet, none a function, the use is not judged here: it waits for the rest, and is asked of
             // its function's caller where a parameter decides it.
             val shown = o.args.map { s.resolve(it) }
+            // A record whose row the function's own parameter writes (`{ r: { name: Str, ... } }`): fields the function cannot
+            // see and its caller's record has. Under no annotation of the whole function it is asked of whoever calls it, as a
+            // parameter written `'a` is; under one, the annotation must ask for it, as it must for `'a` (USER 2026-12-13).
+            if (shown.none { holdsFunction(it) } && o.args.any { s.holdsCallerWrittenRow(it) }) {
+                if (!o.annotated) { o.asked = true; return }
+                if (!strict && unmet?.invoke(o) != true) {
+                    throw TypeError("unasked-ability", "the body requires `${o.ability.name} ${shown.joinToString(" ") { com.mezze.language.ast.prettyPrintType(it) }}`, but the annotation does not declare that constraint.")
+                        .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, com.mezze.language.parsedast.diagnostics.DiagnosticHints.ANNOTATION_VS_BODY).also { it.use = o }
+                }
+            }
             // A function inside is one whatever the rest turns out to be: nothing later makes an impl fit it.
             if (!closing && shown.none { holdsFunction(it) } && shown.any { s.mentionsMeta(it) }) {
                 o.unmatched = true; o.waited = true

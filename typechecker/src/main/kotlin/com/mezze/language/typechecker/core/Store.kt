@@ -1273,6 +1273,30 @@ class Store(private val registry: DeclarationRegistry) {
         return walk(t0)
     }
 
+    /**
+     * Each record row in [t0] the program wrote where a caller supplies the record — a parameter's `...` or `...'r` — into
+     * [into]: fields the function cannot see and its caller's record has. Which impl is for such a record is the caller's
+     * to say, as for a parameter written `'a`.
+     */
+    fun callerWrittenRows(t0: MezzeType, into: MutableSet<RowVar>) {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MezzeType, Boolean>())
+        fun walk(x0: MezzeType) {
+            val x = prune(x0)
+            if (x is VarType || x.isGround || !seen.add(x)) return
+            if (x is RecordType) {
+                val r = record(x)
+                r.rowVar?.let { if (!isMeta(it) && it in callerRows) into += it }
+                r.fields.values.forEach(::walk); r.typeArgs.forEach(::walk)
+                return
+            }
+            resolveShallow(x).anyChild { walk(it); false }
+        }
+        walk(t0)
+    }
+
+    /** Whether [t0] holds a record whose row a caller supplies and the program wrote ([callerWrittenRows]). */
+    fun holdsCallerWrittenRow(t0: MezzeType): Boolean = HashSet<RowVar>().also { callerWrittenRows(t0, it) }.isNotEmpty()
+
     /** [t] is the annotation of a function about to be typed: the rows its callers supply are theirs ([callerRows]). */
     fun suppliedByCaller(t: MezzeType) { if (t is FunctionType) callerRows += suppliedRows(t) }
 

@@ -91,6 +91,18 @@ class OpenRecordAbilityMatrixTest {
         "both" to ("{ r } -> \"$(r.name) $(r.title {}) $(int::to_str { n = r.rank {} })\"" to "{ r: $r1 } with Card $r1 -> Str"),
         // an operation that gives the type back
         "bumped" to ("{ r } -> do\n  let n: Str = r.name\n  r.bump {}" to "{ r: $r1 } with Bump $r1 -> $r1"),
+        // a parameter written open, bare or with its row named, as the inferred ones (USER 2026-12-13): the fields the
+        // function cannot see are its caller's record's, and that record chooses the impl
+        "w_bare" to ("{ r: { name: Str, ... } } -> r.label {}" to "{ r: $r1 } with Label $r1 -> Str"),
+        "w_read" to ("{ r: { name: Str, ... } } -> \"$(r.name) $(r.label {})\"" to "{ r: $r1 } with Label $r1 -> Str"),
+        "w_named" to ("{ r: { name: Str, ...'r } } -> r.label {}" to "{ r: $r1 } with Label $r1 -> Str"),
+        "w_passed" to ("{ r: { name: Str, ... } } -> solo { r }" to "{ r: $r1 } with Label $r1 -> Str"),
+        "w_both" to ("{ r: { name: Str, ... } } -> \"$(r.title {}) $(int::to_str { n = r.rank {} })\"" to "{ r: $r1 } with Card $r1 -> Str"),
+        "w_bumped" to ("{ r: { name: Str, ...'r } } -> r.bump {}" to "{ r: $r1 } with Bump $r1 -> $r1"),
+        "w_mixed" to ("{ r: { name: Str, ... }, n: 'a } -> \"$(r.label {}) $(n.label {})\"" to "{ r: $r1, n: 'a } with Label $r1, Label 'a -> Str"),
+        // the whole signature written, with the constraint
+        "w_full" to (": { r: $r1 } with Label $r1 -> Str = { r } -> r.label {}" to "{ r: $r1 } with Label $r1 -> Str"),
+        "w_full_passed" to (": { r: $r1 } with Label $r1 -> Str = { r } -> solo { r }" to "{ r: $r1 } with Label $r1 -> Str"),
         // a record whose fields are hidden from its user
         "k1" to (": {} -> { name: Str, ... } = {} -> { name = \"x\", age = 1 }" to "{} -> { name: Str, ... }"),
     )
@@ -151,6 +163,40 @@ class OpenRecordAbilityMatrixTest {
         "let g = { r } -> do\n  let a: Int = r.age\n  solo { r }\nlet x = g { r = $person }" to "Str",
         "let g = { r } -> bumped { r }\nlet x = (g { r = $person }).age" to "Int",
         "let g = { r } -> both { r }\nlet x = g { r = $zip }" to noImpl("{ name: Str, zip: Int }", "Card"),
+        // a parameter written open: the caller's whole record chooses, as for the inferred ones
+        "w_bare { r = $person }" to "Str",
+        "w_bare { r = { name = \"b\" } }" to "Str",
+        "w_read { r = $person }" to "Str",
+        "w_named { r = $person }" to "Str",
+        "w_passed { r = $person }" to "Str",
+        "w_both { r = $person }" to "Str",
+        "w_bumped { r = $person }" to "Person",
+        "(w_bumped { r = $person }).age" to "Int",
+        "w_mixed { r = $person, n = 1 }" to "Str",
+        "w_full { r = $person }" to "Str",
+        "w_full_passed { r = $person }" to "Str",
+        "w_bare { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "w_read { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "w_named { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "w_passed { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "w_both { r = $zip }" to noImpl("{ name: Str, zip: Int }", "Card"),
+        "w_bumped { r = $zip }" to noImpl("{ name: Str, zip: Int }", "Bump"),
+        "w_mixed { r = $person, n = \"s\" }" to noImpl("Str"),
+        "w_full { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "let g = { r } -> w_bare { r }\nlet x = g { r = $person }" to "Str",
+        "let g = { r } -> w_bare { r }\nlet x = g { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "let g = { r: { name: Str, ... } } -> w_named { r }\nlet x = g { r = $person }" to "Str",
+        "let g = { r: { name: Str, ... } } -> w_named { r }\nlet x = g { r = $zip }" to noImpl("{ name: Str, zip: Int }"),
+        "w_bare { r = k1 {} }" to hiddenLabel,
+        "w_full { r = k1 {} }" to hiddenLabel,
+        // a written parameter still lets the function read only the fields it lists
+        "let c = { r: { name: Str, ... } } -> r.age" to "error T0303",
+        // the whole signature written: as with `'a`, what the body needs of the caller's record the signature must ask for
+        ": { r: { name: Str, ...'r } } -> Str = { r } -> r.label {}" to "error T0210",
+        ": { r: { name: Str, ... } } -> Str = { r } -> r.label {}" to "error T0210",
+        ": { r: { name: Str, ...'r } } -> Str = { r } -> solo { r }" to "error T0210",
+        ": { r: 'a } -> Str = { r } -> r.label {}" to "error T0210",
+        ": { r: $r1 } with Label $r1 -> Str = { r } -> \"$(r.name) $(solo { r })\"" to "{ r: $r1 } with Label $r1 -> Str",
         // a record with fields hidden from here chooses no impl: never `{ name: Str }`
         "(k1 {}).label {}" to hiddenLabel,
         "solo { r = k1 {} }" to hiddenLabel,

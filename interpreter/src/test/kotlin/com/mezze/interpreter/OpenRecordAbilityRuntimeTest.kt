@@ -58,6 +58,11 @@ class OpenRecordAbilityRuntimeTest {
           let n: Str = r.name
           r.bump {}
         pub let passed = { r } -> solo { r }
+        pub let w_bare = { r: { name: Str, ... } } -> "$(r.name): $(r.label {})"
+        pub let w_named = { r: { name: Str, ...'r } } -> r.label {}
+        pub let w_full: { r: { name: Str, ...'r } } with Label { name: Str, ...'r } -> Str = { r } -> r.label {}
+        pub let w_passed = { r: { name: Str, ... } } -> solo { r }
+        pub let w_both = { r: { name: Str, ... } } -> "$(r.title {}) $(int::to_str { n = r.rank {} })"
     """
 
     private fun write(module: String, body: String) {
@@ -124,6 +129,27 @@ class OpenRecordAbilityRuntimeTest {
             let main_value = do
                 let b = bumped { r = { name = "x", age = 3 } }
                 "$d(g { r = { name = "a", age = 1 } }) | $d(solo { r = { name = "b" } }) | $d(both { r = { name = "a", age = 3 } }) | $d(b.age.to_str {}) | $d(inner { r = { name = "p", owner = { name = "o" } } })"
+            main_value
+        """.trimIndent()))
+    }
+
+    @Test
+    fun `a parameter written open chooses as an inferred one does, through an import`() {
+        assertEquals("a: person a | b: owner b | person c | owner d | person e | owner f | g: person g | h: owner h | card i 20", run("""
+            use labels::{ Label, Card, w_bare, w_named, w_full, w_passed, w_both }
+            let p = "$d(w_bare { r = { name = "a", age = 1 } }) | $d(w_bare { r = { name = "b" } })"
+            let q = "$d(w_named { r = { name = "c", age = 1 } }) | $d(w_named { r = { name = "d" } })"
+            let s = "$d(w_full { r = { name = "e", age = 1 } }) | $d(w_full { r = { name = "f" } })"
+            let t = "$d(w_passed { r = { name = "g", age = 1 } }) | $d(w_passed { r = { name = "h" } })"
+            "$d(p) | $d(q) | $d(s) | $d(t) | $d(w_both { r = { name = "i", age = 2 } })"
+        """))
+    }
+
+    @Test
+    fun `a parameter written open chooses as an inferred one does, in its own module and through a general caller`() {
+        assertEquals("person a | owner b | c: person c | d: owner d", run(labels.trimIndent() + "\n" + """
+            let g = { r } -> w_named { r }
+            let main_value = "$d(g { r = { name = "a", age = 1 } }) | $d(g { r = { name = "b" } }) | $d(w_bare { r = { name = "c", age = 2 } }) | $d(w_bare { r = { name = "d" } })"
             main_value
         """.trimIndent()))
     }

@@ -204,7 +204,8 @@ private fun compileModule(
     /** Per-call-site instantiated callee arrows — see `TypedASTCompiler.callSiteArrows`. */
     callSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType> = emptyMap(),
 ): CompileResult {
-    var unthunked = EntryFunctionBuilder.wrapTopLevel(typedModule)
+    // Wrapped once OpenRecordConstraints has lowered its declarations (below): the entry function holds their values again.
+    var unthunked = typedModule
     DeferredTrace.start()
     // One table of hashes for this lowering and what packs it: each hash its kept rows name is made once.
     com.mezze.language.typedast.HashIntern.open()
@@ -273,8 +274,9 @@ private fun compileModule(
     }
 
     // A constraint over the record a parameter is dispatches as one over a variable does: lowering's own form.
-    com.mezze.language.typechecker.compiler.OpenRecordConstraints.lowered(listOf(unthunked) + importedModules).let { all ->
-        unthunked = all[0]
+    val openRecordCalls = HashSet<com.mezze.language.parsedast.Loc>()
+    com.mezze.language.typechecker.compiler.OpenRecordConstraints.lowered(listOf(unthunked) + importedModules, openRecordCalls).let { all ->
+        unthunked = EntryFunctionBuilder.wrapTopLevel(all[0])
         for (i in importedModules.indices) importedModules[i] = all[i + 1]
     }
     // A constrained value is built as a function taking the dictionaries, and each use calls it: lowering's own form.
@@ -331,6 +333,8 @@ private fun compileModule(
     // still open says no more than the scheme does.
     val resolvedCallSiteArrows: Map<com.mezze.language.parsedast.Loc, com.mezze.language.ast.MezzeType.FunctionType> = PhaseTiming.phase(null, "emit-arrows") {
         (if (thunkArrows.isEmpty()) callSiteArrows else callSiteArrows + thunkArrows).mapNotNull { (loc, ty) ->
+            // A call of a function over an open record with an ability: its own types say what the record is (OpenRecordConstraints).
+            if (loc in openRecordCalls) return@mapNotNull null
             val applied = substitution.apply(ty)
             if (applied is com.mezze.language.ast.MezzeType.FunctionType &&
                 !applied.holdsTypeVar()

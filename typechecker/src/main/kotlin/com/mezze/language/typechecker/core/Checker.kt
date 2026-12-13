@@ -1162,6 +1162,9 @@ class Checker(internal val input: CoreInput) {
 
     /** Whether a record row of [a] made generic occurs in [fn]'s parameters or result: the caller's record has the fields it stands for. */
     private fun sharesGenericRow(a: MezzeType, fn: FunctionType): Boolean {
+        // A row its own parameters write (`{ r: { name: Str, ... } }`) is one each caller's record fills, as a generic one is.
+        val written = HashSet<com.mezze.language.ast.RowVar>().also { s.callerWrittenRows(a, it) }
+        if (written.isNotEmpty() && HashSet<com.mezze.language.ast.RowVar>().also { s.callerWrittenRows(fn.paramType, it) }.any { it in written }) return true
         val mine = s.genericRecordRows(a)
         if (mine.isEmpty()) return false
         val theirs = HashSet<Int>().also { s.recordRows(fn.paramType, it); s.recordRows(fn.returnType, it) }
