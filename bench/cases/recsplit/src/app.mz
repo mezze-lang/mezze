@@ -117,6 +117,21 @@ let go_u = { i, acc, r } ->
   else go_u { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
 let k_spread = { n } -> go_u { i = n, acc = 0, r = { a = 0, b = 7 } }
 
+## 12. THE CONTROL THE STR PAIR SHOULD HAVE BEEN: a spread whose written value
+##     is a CONSTANT long. Kernels 7 and 8 write `"xy"`, a constant, while 4 and
+##     5 write `a = i`, computed from the loop — so comparing them conflates the
+##     VALUE TYPE with CONSTANT-versus-COMPUTED, and an attribution was published
+##     on that comparison before anyone noticed. This kernel changes exactly one
+##     thing against kernel 5.
+##
+##     If this reads like kernel 8 (~2 600) the cost is the loop-carried VALUE,
+##     not the spread path or the boxing. If it reads like kernel 5 (~7 900) the
+##     value is innocent and the path is the cost.
+let go_uc = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_uc { i = i - 1, acc = acc + r.a, r = { ...r, a = 7 } }
+let k_spread_const = { n } -> go_uc { i = n, acc = 0, r = { a = 0, b = 7 } }
+
 ## 6. ARITY CONTROL: three parameters, all plain Ints, no record. Whatever the
 ##    third carried parameter costs on its own is here.
 let go_3 = { i, acc, p } ->
@@ -264,10 +279,17 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
     report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
     report { name = "10 5-field spread  ", n = n, r = time_it { f = {} -> k_five_spread { n = n } } }
+  else if k == 11 then do
+    k_spread_dropped { n = n }
+    k_spread_dropped { n = n }
+    k_spread_dropped { n = n }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
   else do
-    k_spread_dropped { n = n }
-    k_spread_dropped { n = n }
-    k_spread_dropped { n = n }
-    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
-    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
-    report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+    k_spread_const { n = n }
+    k_spread_const { n = n }
+    k_spread_const { n = n }
+    report { name = "12 spread, const   ", n = n, r = time_it { f = {} -> k_spread_const { n = n } } }
+    report { name = "12 spread, const   ", n = n, r = time_it { f = {} -> k_spread_const { n = n } } }
+    report { name = "12 spread, const   ", n = n, r = time_it { f = {} -> k_spread_const { n = n } } }

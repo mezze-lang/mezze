@@ -620,13 +620,43 @@ fresh `Long` to enter that array, while `"xy"` is already a reference.
 which is exactly why the explicit spelling is cheaper for longs and dearer for
 Strs.
 
-**SO THE FIX IS A FIXED-ARITY SPREAD OPERATION TAKING PRIMITIVE OPERANDS**, the
-`MakeRecord2`/`MakeSingleFieldRecord` treatment applied to `SpreadRecord`: no
-variadic array, no box on the way in, and the all-long result path already
-written. Not attempted here — it needs new operations and an emit path that knows
-which operands are longs, which is a compiler change rather than an afternoon's
-edit. The ceiling is the Str pair's 1.14x: a spread that costs what its explicit
-spelling costs.
+~~**SO THE FIX IS A FIXED-ARITY SPREAD OPERATION TAKING PRIMITIVE OPERANDS**~~
+
+**BUILT IT, AND IT IS REFUTED — along with the comparison that suggested it.**
+`SpreadRecordOne` was written exactly as proposed: fixed arity, a `long` operand
+the DSL hands over as a primitive, no variadic array, emitted for
+`{ ...src, name = value }`. On SVM the carried spread did not move
+(7 980/7 945 -> 7 866/7 903), and on the JVM it bought 1.09x on the carried row
+while making the DROPPED row 1.19x WORSE (1 061 -> 1 260). Net negative, reverted.
+
+**AND THE STR COMPARISON IT RESTED ON WAS NOT A CONTROL.** Kernels 7 and 8 write
+the CONSTANT `"xy"`; kernels 4 and 5 write `a = i`, computed from the loop. So
+"Str against long" was also "constant against computed", and the attribution
+above was drawn across two differences at once — exactly what this file's own
+one-regime rule exists to prevent. Kernel 12 fixes that: a spread writing a
+CONSTANT long, one change against kernel 5.
+
+| kernel | written value | SVM |
+|---|---|---|
+| 4 carried, explicit | computed long | 1 955 |
+| 5 carried, spread | computed long | 7 863 |
+| **12 carried, spread** | **constant long** | **6 580** |
+| 8 Str, spread | constant Str | 2 596 |
+
+**Constant-versus-computed is only 1.2x**, so the loop-carried value is not the
+explanation either. With constness controlled, **long 6 580 against Str 2 596 is
+still 2.5x**, so the VALUE TYPE does matter — but not through either boxing site:
+removing the result boxing moved this row 1%, and removing the operand boxing
+moved it 0%.
+
+**WHAT IS NOW ELIMINATED, which is the standing value of this entry:** not the
+record build (the Str spread builds one for 1.14x over its explicit form), not
+the result storage (measured, 1%), not the operand array or the input box
+(built, measured, 0%), and not the loop-carried value (1.2x). The remaining 2.5x
+is tied to the field TYPE and sits somewhere neither boxing site covers — the
+source read, the storage-array kind, or something downstream of the record that
+only a profile will name. **The next step on this row is a profile, not another
+hypothesis;** three have now been built and measured, and the row has not moved.
 
 ### 5m. A RANDOM DRAW COSTS 51 ns — 79x the loop control, and the effects group's first measured op outside `mutation`
 
