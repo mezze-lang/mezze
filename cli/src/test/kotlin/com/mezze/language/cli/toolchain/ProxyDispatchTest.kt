@@ -149,4 +149,36 @@ class ProxyDispatchTest {
         assertEquals(1, fail.code)
         assertTrue(fail.message.contains("binary is missing"))
     }
+
+    @Test
+    fun `the proxy dispatches from the project's paths home`(@TempDir tmp: Path) {
+        val project = File(tmp.toFile(), "app").apply { mkdirs() }
+        File(project, "Mezze.toml").writeText("[package]\nname = \"app\"\n\n[paths]\nhome = \"tools\"\n")
+        val sub = File(project, "src").apply { mkdirs() }
+        val userHome = File(tmp.toFile(), "user")
+        val home = ProxyDispatch.resolveHome(listOf("check"), emptyMap(), sub, userHome)
+        assertEquals(File(project, "tools").canonicalFile, home.canonicalFile)
+        // and a project-local proxy under that home dispatches to its toolchain
+        homeWith(home, "0.3.0")
+        val action = ProxyDispatch.decide(proxy(home), home, sub, null, listOf("check"), ToolchainPaths(home))
+        val re = assertInstanceOf(ProxyDispatch.Action.Reexec::class.java, action)
+        assertEquals(File(home, "toolchains/0.3.0/bin/mez").canonicalFile, re.target.canonicalFile)
+    }
+
+    @Test
+    fun `MEZZE_HOME and --mezze-home outrank the project's paths home in the proxy`(@TempDir tmp: Path) {
+        val project = File(tmp.toFile(), "app").apply { mkdirs() }
+        File(project, "Mezze.toml").writeText("[package]\nname = \"app\"\n\n[paths]\nhome = \"tools\"\n")
+        val userHome = File(tmp.toFile(), "user")
+        val envHome = File(tmp.toFile(), "env-home")
+        val flagHome = File(tmp.toFile(), "flag-home")
+        assertEquals(envHome.canonicalFile, ProxyDispatch.resolveHome(
+            listOf("check"), mapOf("MEZZE_HOME" to envHome.path), project, userHome).canonicalFile)
+        assertEquals(flagHome.canonicalFile, ProxyDispatch.resolveHome(
+            listOf("check", "--mezze-home", flagHome.path), mapOf("MEZZE_HOME" to envHome.path), project, userHome).canonicalFile)
+        // outside any project: ~/.mezze
+        val outside = File(tmp.toFile(), "elsewhere").apply { mkdirs() }
+        assertEquals(File(userHome, ".mezze").canonicalFile, ProxyDispatch.resolveHome(
+            listOf("check"), emptyMap(), outside, userHome).canonicalFile)
+    }
 }

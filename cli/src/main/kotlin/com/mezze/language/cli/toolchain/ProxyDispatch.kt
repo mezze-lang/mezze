@@ -38,18 +38,12 @@ object ProxyDispatch {
 
     /** Entry point: called first thing in `main`. Dispatches and exits, or returns to run in-process. */
     fun maybeReexecAndExit(args: Array<String>) {
-        // The proxy runs before any configuration is resolved, so it honours the
-        // home the user names for this invocation (`--mezze-home`, MEZZE_HOME) but
-        // not a project's `[paths] home`: that one applies inside the dispatched
-        // toolchain, once the project is in scope. (The flag is forwarded with the
-        // rest of the args, so the toolchain sees it too.)
-        val home = com.mezze.language.cli.config.ConfigFlags.parse(args.toList()).mezzeHome
-            ?.value?.takeIf { it.isNotBlank() }?.let { File(it).absoluteFile }
-            ?: MezzeHome.home
+        val cwd = File(System.getProperty("user.dir"))
+        val home = resolveHome(args.toList(), System.getenv(), cwd, File(System.getProperty("user.home")))
         val action = decide(
             self = MezzeHome.executable,
             home = home,
-            cwd = File(System.getProperty("user.dir")),
+            cwd = cwd,
             env = System.getenv("MEZ_VERSION"),
             args = args.toList(),
             paths = ToolchainPaths.resolve(home),
@@ -59,6 +53,27 @@ object ProxyDispatch {
             is Action.Fail -> { System.err.println(action.message); exitProcess(action.code) }
             is Action.Reexec -> exitProcess(exec(action.target, action.args))
         }
+    }
+
+    /**
+     * The home the proxy dispatches from: the same `[paths] home` the rest of mez
+     * resolves (`--mezze-home` > `MEZZE_HOME` > the nearest project's
+     * `[paths] home` > `~/.mezze`), through the one resolver. A configuration
+     * problem is not the proxy's to report: the dispatched toolchain resolves the
+     * same configuration and reports every problem in it.
+     */
+    fun resolveHome(args: List<String>, env: Map<String, String>, cwd: File, userHome: File): File {
+        val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
+        val manifest = root?.let { File(it, com.mezze.language.cli.commands.ProjectRoot.MANIFEST) }?.takeIf { it.isFile }
+        val inputs = com.mezze.language.cli.config.ConfigResolver.Inputs(
+            projectRoot = manifest?.parentFile,
+            manifestText = manifest?.let { runCatching { it.readText() }.getOrNull() },
+            env = env,
+            flags = com.mezze.language.cli.config.ConfigFlags.parse(args),
+            cwd = cwd,
+            userHome = userHome,
+        )
+        return com.mezze.language.cli.config.ConfigResolver.resolve(inputs).config.paths.home.value
     }
 
     /**
