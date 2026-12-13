@@ -134,6 +134,9 @@ class RecordSpecDeriveTest : VariantSpecBase() {
      * This is 11.9's rule reaching derivation: openness is CARRIED, so what is
      * unknown stays unknown rather than being closed over.
      */
+    // Since 2026-12-13 an open record's ability is the caller's to supply, as for `'a` (1c9d5abaf): under a signature the
+    // refusal is T0210, "the body needs `with Eq`". KNOWN HOLE (pre-existing): with `with Eq { x: Int, ...'a }` written, `a == b`
+    // over two different caller rows (`...'a`, `...'b`) is accepted; it must be refused as two records of different fields.
     @Test fun `an open record does not derive Eq`() {
         rejects(
             """
@@ -142,7 +145,7 @@ class RecordSpecDeriveTest : VariantSpecBase() {
             pub let same: { a: Loose, b: Loose } -> Bool = { a, b } -> a == b
             $MAIN
             """,
-            "V0402",
+            "T0210",
             "PROBE as much as a rule: the derivability test asks RecordType.fields " +
                 "without consulting rowVar, while the impl GENERATOR refuses an open " +
                 "record outright. If those two disagree the constraint is satisfied with " +
@@ -182,7 +185,7 @@ class RecordSpecDeriveTest : VariantSpecBase() {
               { a, b } -> a == b
             $MAIN
             """,
-            "V0402",
+            "T0210",
             "Same reason as the named case: the hidden tail is not observable at the " +
                 "type, so an equality that reads it answers from information the type " +
                 "does not expose. Verified red before the seam fix -- it was accepted, " +
