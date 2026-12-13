@@ -598,16 +598,47 @@ control rules out the box. Self-A/B with two native binaries, interleaved:
 **Replacing a constant-folded `false` with a volatile read made the handler
 install 1.34x FASTER.** `:interpreter:test` green, checksums identical.
 
-MECHANISM UNPROVEN, and the hypothesis is worth more than the accident: with
-`static final false` the branch folds and `invalidateAssumptions`'s whole body
-INLINES into `pushSimple`/`popSimple`; with a volatile read the compiler cannot
-prove the early return and plausibly stops inlining it, leaving two small
-AOT-compiled boundary methods instead of two large ones. If that is the cause,
-then the lever on this row is the SIZE of what inlines into the push/pop pair,
-not the bookkeeping inside it — and the clean test is to keep the flag a plain
-constant and prevent the inlining explicitly, which should reproduce the 1.34x
-without the probe in the way. That is the next probe, and it is a different
-answer from every suspect this entry has eliminated.
+**MECHANISM CONFIRMED THE SAME DAY, AND IT IS THE INLINING.** The test was a
+third binary whose flag is a volatile `false` with NO environment read and no
+probe logic at all — isolating "the branch cannot fold" from "a variable is
+read". Three binaries, interleaved twice, tier control steady at 517-525:
+
+```
+  `static final boolean` (the branch folds) ... 48 490   47 698
+  the env read cached in the hot path ......... 36 553   36 276
+  a volatile `false`, nothing else ........... 34 904   34 694   ← FASTEST
+```
+
+So the win is entirely that an unfoldable branch stops `invalidateAssumptions`
+inlining into `pushSimple`/`popSimple`, and the lazy env read was costing ~1 600
+of it by keeping its own bookkeeping in a path taken twice per iteration.
+**THE LEVER ON THIS ROW IS THE SIZE OF WHAT INLINES INTO THE PUSH/POP PAIR, not
+the bookkeeping inside it** — a different answer from every suspect this entry
+eliminated.
+
+SHIPPED DELIBERATELY: the flag is a non-final `volatile boolean`, written once by
+`initInvalidationProbe()` from `MezzeLanguage.createContext` — at RUNTIME, where
+SVM cannot fold it. The hot path is now a bare volatile read, and the shipped
+binary measures what the isolating probe did:
+
+| | before | after | |
+|---|---|---|---|
+| install/iter | 47 986 | **34 637** | **1.39x** |
+| abort/iter | 167 507 | **140 817** | **1.19x** |
+| op with 1 install | 835 | 828 | unchanged |
+| tier control | 512 | 510 | unchanged |
+
+`:interpreter:test` green, checksums identical, and
+`HandlerInvalidationFlagShapeTest` pins the field as non-final and volatile,
+because every reviewer's instinct is to "fix" it and the cost of that is 1.38x.
+
+**AND THE JVM IS UNAFFECTED, WHICH TOOK AN A/B TO ESTABLISH RATHER THAN ASSUME.**
+Today's JVM abort reads ~96 000 against this ledger's recorded 76 220, while the
+install (21 929 against 21 886) and the control (424 against 417) match exactly —
+so the asymmetry needed explaining. Both launchers, interleaved twice: install
+21 360 / 21 080 old against 21 207 / 21 081 new, abort 95 975 / 96 279 old
+against 97 559 / 95 631 new. Identical. **So the change is JVM-neutral and the
+ledger's JVM abort row is STALE by ~26%**, from something earlier, not from this.
 
 ### 5f. THE TWO LARGEST OPEN ROWS ARE 2.2x WORSE ON SVM — and the two conclusions I corrected into them both survive
 

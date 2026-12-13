@@ -434,51 +434,63 @@ public final class HandlerChainRegistry {
      * transformation) can be ranked against the work it costs.
      */
     /**
-     * -1 unknown, 0 off, 1 on. See {@link #skipInvalidate()}.
+     * `MEZZE_SKIP_HANDLER_INVALIDATE=1` — PROBE ONLY, semantics deliberately
+     * broken: a stale cached handler can be used after the chain changed. False
+     * in every normal run, written once by {@link #initInvalidationProbe()}.
+     *
+     * <p>**VOLATILE IS LOAD-BEARING, AND NOT FOR THREAD SAFETY.** It is written
+     * once before any guest code runs, so a plain field would be safe enough. It
+     * is volatile so the compiler CANNOT FOLD THE BRANCH in
+     * `invalidateAssumptions`, and that is worth 1.38x on the handler install.
+     * MEASURED on `bench/cases/effectsurface` kernel 5, SVM, three native
+     * binaries interleaved twice, tier control steady at 517-525 throughout:
+     *
+     * <pre>
+     *   `static final boolean` (the branch folds) ... 48 490   47 698
+     *   the env read cached in the hot path ......... 36 553   36 276
+     *   a volatile `false` and nothing else ........ 34 904   34 694
+     * </pre>
+     *
+     * <p>With a foldable constant the branch disappears and this method's whole
+     * body INLINES into `pushSimple` and `popSimple`; with an unfoldable one it
+     * stays a call and the pair compiles to two small AOT methods rather than
+     * two large ones. **So the lever on this row is the SIZE of what inlines
+     * into the push/pop pair, not the bookkeeping inside it** — a different
+     * answer from every suspect this row has eliminated: not the `ThreadLocal`
+     * (21 639 without it), not the `@TruffleBoundary` (removing it is 4.6x
+     * worse), not the lookup route (kernel 11 within 1.1% of kernel 5), not the
+     * fused tier (gated off on SVM, where kernels 1 and 2 agree).
+     *
+     * <p>THE ENVIRONMENT IS READ AT CONTEXT CREATION, and both alternatives are
+     * worse for reasons that were measured, not guessed. Reading it lazily on
+     * first use kept the probe's own bookkeeping in a path taken twice per
+     * iteration and cost ~1 600 ps of the win (36 400 against 34 800). Reading
+     * it from a `static final` initialiser is how this probe came to be DEAD ON
+     * SVM: that runtime initialises classes during the image build and folds
+     * what they produce, so the flag froze to whatever the builder's environment
+     * said and no runtime variable could move it — which made the decomposition
+     * it supports (21 911 against 12 183) a JVM-only result.
      */
-    private static volatile int SKIP_INVALIDATE_STATE = -1;
+    private static volatile boolean SKIP_INVALIDATE = false;
 
     /**
-     * `MEZZE_SKIP_HANDLER_INVALIDATE=1` — PROBE ONLY, semantics deliberately
-     * broken: a stale cached handler can be used after the chain changed.
-     *
-     * <p>READ LAZILY INTO A VOLATILE, AND THAT SHAPE IS LOAD-BEARING TWICE OVER.
-     *
-     * <p>It was `private static final boolean = "1".equals(System.getenv(..))`,
-     * which works on the JVM and is FROZEN AT IMAGE BUILD TIME ON SVM: that
-     * runtime initialises classes during the build and folds what they produce,
-     * so the flag read whatever the builder's environment said and no runtime
-     * variable could move it. The probe that decomposed this row — 21 911 ps
-     * against 12 183 with invalidation skipped — therefore worked only on the
-     * JVM, and the row's largest known component was UNMEASURABLE on the target
-     * that ships. The same mistake cost two native binaries and four
-     * measurement runs on `MEZZE_NO_FUSED_TAIL` the same morning.
-     *
-     * <p>AND IT CANNOT BE AN INLINE `getenv` EITHER, which is how the fused-tail
-     * switch was fixed: that one is consulted once per function COMPILED, while
-     * this sits in `pushSimple`/`popSimple` — twice per iteration of any loop
-     * that installs a handler. A map lookup there would be charged to the very
-     * number the probe exists to measure. So the environment is read ONCE on
-     * first use and cached, leaving one volatile read in the hot path, which is
-     * the shape `MezzeVariant.none()` already uses for its singleton.
+     * Reads the probe's environment variable once. Called from
+     * `MezzeLanguage.createContext`, which runs at RUNTIME in a native image —
+     * unlike a static initialiser.
      */
-    private static boolean skipInvalidate() {
-        int v = SKIP_INVALIDATE_STATE;
-        if (v < 0) {
-            v = "1".equals(System.getenv("MEZZE_SKIP_HANDLER_INVALIDATE")) ? 1 : 0;
-            if (v == 1) {
-                System.err.println("[handler] MEZZE_SKIP_HANDLER_INVALIDATE=1 — "
-                    + "assumption invalidation SKIPPED; this is a probe and the "
-                    + "semantics are broken, a stale handler can be reused");
-            }
-            SKIP_INVALIDATE_STATE = v;
+    public static void initInvalidationProbe() {
+        boolean skip = "1".equals(System.getenv("MEZZE_SKIP_HANDLER_INVALIDATE"));
+        if (skip) {
+            System.err.println("[handler] MEZZE_SKIP_HANDLER_INVALIDATE=1 — "
+                + "assumption invalidation SKIPPED; this is a probe and the "
+                + "semantics are broken, a stale handler can be reused");
         }
-        return v == 1;
+        SKIP_INVALIDATE = skip;
     }
 
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
-        if (skipInvalidate()) return;
+        if (SKIP_INVALIDATE) return;
         noteEffectStateThread();
         HANDLER_CHAIN_STABLE.invalidate();
         if (effectHash == null) return;

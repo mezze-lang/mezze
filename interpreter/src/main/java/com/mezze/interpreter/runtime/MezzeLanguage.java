@@ -1127,6 +1127,11 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
 
     @Override
     protected MezzeContext createContext(Env env) {
+        // Reads MEZZE_SKIP_HANDLER_INVALIDATE once, HERE rather than in a static
+        // initialiser: SVM runs those during the image build and folds what they
+        // produce, which is how that probe came to be dead in native images.
+        com.mezze.interpreter.nodes.continuation.HandlerChainRegistry
+                .initInvalidationProbe();
         return new MezzeContext(this, env);
     }
 
