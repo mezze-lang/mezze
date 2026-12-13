@@ -553,6 +553,58 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5k. SVM'S STRING PENALTY IS ALL FIXED COST — it copies 1.68x FASTER and pays 2.60x per crossing, which generalises to every boundaried native
+
+`bench/cases/allocsurface` at n=2e7 put strings among the worst SVM/JVM ratios on
+the surface: concat 22 839 against 9 226, interpolation 24 366 against 10 234 —
+~2.4x net of control. The question was WHICH HALF: the crossing, or the copy.
+
+The existing JVM analysis separated them by slope, and repeating that method
+reproduces it, which is how I know the regime was good enough (the box was at
+load 11, min of 5):
+
+| | JVM | SVM | |
+|---|---|---|---|
+| concat 15 chars | 9 040 | 22 398 | |
+| concat 131 chars | 13 254 | 24 913 | |
+| **fixed per concat** | **8 495** | **22 073** | **2.60x worse** |
+| **per character** | **36.3** | **21.7** | **1.68x FASTER** |
+| `str::size` (control) | 433 | 509 | 1.18x |
+
+My JVM fit of `8 495 + 36.3/char` lands within 7% of the recorded
+`7 937 + 33.7/char`, so the method is the same one and the SVM column is
+comparable.
+
+**THE ENTIRE SVM PENALTY IS FIXED COST. SVM COPIES CHARACTERS 1.68x FASTER THAN
+THE JVM** — 21.7 ps against 36.3 — and pays 2.60x for getting to the copy at
+all. For the two-character strings in `allocsurface` the per-char term is
+~40 ps of a 22 000 ps row, which is why that case reads as a flat 2.4x.
+
+**AND THE CONTROL ISOLATES THE CROSSING.** `str::size` goes through a native but
+NOT through a `@TruffleBoundary`, and it is only 1.18x worse on SVM — the
+ordinary gap. The boundaried op is 2.60x worse. So the extra ~13.6 ns of fixed
+cost is the crossing, not allocation and not the copy, and it matches the other
+boundary numbers taken on SVM today (a per-call boundaried map lookup measured
+~29 700 ps).
+
+**SO THIS IS NOT A STRING FINDING, IT IS A SYSTEMIC ONE: every boundaried native
+op pays ~2.6x more fixed cost on SVM than the JVM rows in this ledger say.**
+That is a third independent route to the same place — `char_at` was 2.2x worse on
+SVM before it was ported, `seq::get` sits at 7 701 against 5 921, and the handler
+install's lever turned out to be the size of what inlines into its two boundary
+methods.
+
+**WHAT IS AND IS NOT AVAILABLE.** The boundary on the concat path cannot be
+removed: every bounds-checked String accessor's FAILURE path builds its message
+through blocklisted `ConcurrentHashMap.get`, so `mez build --native` fails
+analysis in 57s without it — verified in both directions and recorded above.
+Making the copy faster is also pointless, since SVM already beats the JVM there.
+**The only lever left is FEWER CROSSINGS PER UNIT OF WORK**, which is the
+existing fusion story (`ChainCanonicalizer` matching `__native_str_` prefixes)
+rather than anything new: a chain of string operations that crosses once instead
+of n times saves 22 ns a link on the target that ships, where the JVM rows
+promised 8.5.
+
 ### 5j. THE ABORT IS ~91% UNWIND AND ~9% ALLOCATION — the largest row in this file finally has a cause
 
 The abort is 106 180 ps over the install on SVM (the case prescribes k6 minus k5),

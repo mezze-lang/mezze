@@ -4,14 +4,14 @@
 
 # str
 
-`std::str` · 32 operations · 10 with a bench row · 5 with a number · point floor `str::size` = 1 126 ps
+`std::str` · 32 operations · 10 with a bench row · 5 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `char_at` | — | | | | called in polyglot_interop, no number |
 | `chars` | **UNMEASURED** | | | | |
-| `concat` | 10 349 |  |  | 9.2x | surface:2 |
-| `contains` | 5 388 |  |  | 4.8x | surface:3 |
+| `concat` | 22 747 |  |  | 44.7x | surface:2 SVM |
+| `contains` | 5 388 |  |  | 10.6x | surface:3 |
 | `ends_with` | **UNMEASURED** | | | | |
 | `glob_match` | **UNMEASURED** | | | | |
 | `index_of` | — | | | | called in polyglot_interop, no number |
@@ -25,8 +25,8 @@
 | `replace` | **UNMEASURED** | | | | |
 | `replace_all` | **UNMEASURED** | | | | |
 | `reverse` | **UNMEASURED** | | | | |
-| `size` | 1 126 |  |  | 1.0x | surface:1 |
-| `split` | 162 159 |  |  | 144.0x | surface:5 |
+| `size` | 509 |  |  | 1.0x | surface:1 SVM |
+| `split` | 162 159 |  |  | 318.6x | surface:5 |
 | `starts_with` | **UNMEASURED** | | | | |
 | `substring` | — | | | | called in allocsurface, no number |
 | `to_camel_case` | **UNMEASURED** | | | | |
@@ -35,7 +35,7 @@
 | `to_screaming_snake_case` | **UNMEASURED** | | | | |
 | `to_snake_case` | **UNMEASURED** | | | | |
 | `to_str` | **UNMEASURED** | | | | |
-| `to_upper` | 54 934 |  |  | 48.8x | surface:4 |
+| `to_upper` | 54 934 |  |  | 107.9x | surface:4 |
 | `trim` | **UNMEASURED** | | | | |
 | `trim_end` | **UNMEASURED** | | | | |
 | `trim_start` | **UNMEASURED** | | | | |

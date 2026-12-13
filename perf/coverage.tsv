@@ -1004,3 +1004,5 @@ mutation	string_char_at	4074	2e7	1	mutabi:7 SVM	2026-12-13
 mutation	string_len	2392	2e7	1	mutabi:8 SVM	2026-12-13
 mutation	get	7701	2e7	1	mutabi:6 SVM	2026-12-13
 mutation	read_int	646	2e7	1	mutabi:3 SVM	2026-12-13
+str	concat	22747	2e6	1	surface:2 SVM	2026-12-13
+str	size	509	2e6	1	surface:1 SVM	2026-12-13
