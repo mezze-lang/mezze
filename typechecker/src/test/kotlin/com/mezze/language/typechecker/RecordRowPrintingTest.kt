@@ -126,19 +126,37 @@ class RecordRowPrintingTest {
         assertEquals("{ r: { name: Str, ...'only } } -> Str", typeOf("let g: { r: { name: Str, ...'only } } -> Str = { r } -> r.name", "g"))
     }
 
-    @Test fun `two bare rows a signature writes are two rows, and the message says to name one`() {
-        val src = "let two: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }"
-        val r = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(src, "t.mz"), Paths.get("."), null, true)
-        val e = (r as TypeChecker.TypeCheckResult.Failure).errors.single()
-        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, e.code)
-        assertEquals(
-            "This spread returns the other fields of `r`, but the type it is returned as writes a different `...`: " +
-                "two `...` in one signature are two rows, each standing for any fields at all.",
-            e.message,
-        )
-        assertEquals(listOf("name the row, and write that name in both places: `...'r` in the parameter's type and in the result's"), e.hints)
-        val col = src.indexOf("...r,") + 4
-        assertEquals(listOf(1, col, 1, col), listOf(e.loc!!.startLine, e.loc!!.startCol, e.loc!!.endLine, e.loc!!.endCol))
+    @Test fun `two bare rows a signature writes are two rows, each printed bare, and a use sees the result's fields alone`() {
+        // USER 2026-12-13: a bare `...` in a result is fields the caller cannot see, so a spread of the parameter goes there.
+        val src = """
+            let two: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = "x" }
+            let used = two { r = { name = "a", age = 1 } }
+        """
+        val r = checked(src)
+        assertEquals("{ r: { name: Str, ... } } -> { name: Str, ... }", prettyPrintType(decl(r, "two").scheme.type))
+        assertEquals("{ name: Str, ... }", prettyPrintType(decl(r, "used").scheme.type))
+        val read = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(src.trimIndent() + "\nlet age = used.age", "t.mz"), Paths.get("."), null, true)
+        val e = (read as TypeChecker.TypeCheckResult.Failure).errors.single()
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING, e.code)
+    }
+
+    @Test fun `an open record type's name whose row is carried is written out with the row named`() {
+        // USER 2026-12-13: `Named`'s own `...` is fields no one sees; carried to the result, the row is the caller's.
+        val src = """
+            type Named = { name: Str, ... }
+            let carried = { r: Named } -> { ...r, name = "x" }
+            let used = carried { r = { name = "n", age = 1 } }
+            let hidden: { r: Named } -> Named = { r } -> { ...r, name = "x" }
+            let only_read: { r: Named } -> Str = { r } -> r.name
+        """
+        val r = checked(src)
+        assertEquals("{ r: { name: Str, ...'r } } -> { name: Str, ...'r }", prettyPrintType(decl(r, "carried").scheme.type))
+        assertEquals("{ name: Str, age: Int }", prettyPrintType(decl(r, "used").scheme.type))
+        assertEquals("{ r: Named } -> Named", prettyPrintType(decl(r, "hidden").scheme.type))
+        assertEquals("{ r: Named } -> Str", prettyPrintType(decl(r, "only_read").scheme.type))
+        val used = decl(r, "used")
+        val hover = TypedAstLookup.findAtPosition(r.typedModule!!, 3, 5)
+        assertEquals("{ name: Str, age: Int }", prettyPrintType((hover as TypedAstLookup.LookupResult.Binding).type), "hover on $used")
     }
 
     @Test fun `a printed row name reaches no stored type and no hash`() {

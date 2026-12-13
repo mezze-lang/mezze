@@ -316,6 +316,7 @@ data class Substitution(
                     // `Box Int` prints as a bare `Box` after the first
                     // substitution pass (spec 11.16).
                     typeArgs = type.typeArgs.map { apply(it) },
+                    outgrown = type.outgrown || (type.identity is com.mezze.language.ast.TypeIdentity.Declared && fields.size > type.fields.size),
                 )
             }
 

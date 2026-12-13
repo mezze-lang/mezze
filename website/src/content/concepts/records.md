@@ -102,5 +102,17 @@ Open records are how you write a function that cares about part of a value.
 a `Reading`, on a richer record, and on anything a caller invents later.
 
 Prefer closed when the shape is the point, and open when you are reaching for
-one field. An open type in a return position is rarely what you want, since it
-promises the caller less than you know.
+one field.
+
+The `...` always means fields that exist but that someone cannot see. In a
+parameter, the function cannot see them. In a return type, or in a value's
+annotation such as `let v : { name: Str, ... } = ...`, the caller cannot see
+them. The body may return any record with at least the listed fields, and the
+caller reads only those, like a function that returns an interface. The caller
+can pass the value to a function that reads fields it lists, but not to one that
+asks for exactly `{ name: Str }`, because the value may have more fields.
+
+To give the caller its own fields back, name the row in both places:
+`{ r: { name: Str, ...'r } } -> { name: Str, ...'r }`. Two bare `...` in one
+signature are two separate rows. An open type in a return position promises the
+caller less than you know, so reach for it when hiding the rest is the point.

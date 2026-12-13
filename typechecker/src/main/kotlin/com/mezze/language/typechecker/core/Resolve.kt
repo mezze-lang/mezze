@@ -92,7 +92,7 @@ class Resolve(
     private fun renamed(t: MezzeType, m: Map<TypeVar, MezzeType>): MezzeType = when (t) {
         IntType, FloatType, StringType, FracType, CharType, BytesType -> t
         is VarType -> m[t.variable] ?: t
-        is RecordType -> if (t.isGround) t else RecordType(t.fields.mapValues { renamed(it.value, m) }, t.rowVar, t.identity, t.typeArgs.map { renamed(it, m) })
+        is RecordType -> if (t.isGround) t else RecordType(t.fields.mapValues { renamed(it.value, m) }, t.rowVar, t.identity, t.typeArgs.map { renamed(it, m) }, t.outgrown)
         is VariantType -> if (t.isGround) t else VariantType(t.constructors.mapValues { it.value?.let { x -> renamed(x, m) } }, t.rowVar, t.typeArgs.map { renamed(it, m) }, t.identity, t.ascriptionWall)
         is NewtypeType -> if (t.isGround) t else t.copy(wrappedType = renamed(t.wrappedType, m))
         is TypeApplication -> if (t.isGround) t else TypeApplication(t.constructor, t.args.map { renamed(it, m) }, t.identity)

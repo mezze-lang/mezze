@@ -195,7 +195,7 @@ internal class Diagnosis(private val c: Checker) {
     private fun showOnce(x: MezzeType): MezzeType = when (x) {
         IntType, FloatType, StringType, FracType, CharType, BytesType -> x
         is VarType -> if (x.variable.id < 0) shownVars.getOrPut(x.variable.id) { VarType(TypeVar.fresh()) } else x
-        is RecordType -> RecordType(x.fields.mapValues { show(it.value) }, row(x.rowVar), x.identity, x.typeArgs.map(::show))
+        is RecordType -> RecordType(x.fields.mapValues { show(it.value) }, row(x.rowVar), x.identity, x.typeArgs.map(::show), x.outgrown)
         is VariantType -> VariantType(x.constructors.mapValues { it.value?.let(::show) }, row(x.rowVar), x.typeArgs.map(::show), x.identity, x.ascriptionWall)
         is NewtypeType -> x.copy(wrappedType = show(x.wrappedType))
         is TypeApplication -> TypeApplication(x.constructor, x.args.map(::show), x.identity)

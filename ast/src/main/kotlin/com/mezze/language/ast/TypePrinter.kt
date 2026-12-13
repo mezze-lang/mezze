@@ -216,7 +216,7 @@ private fun printRecordType(
     typeVarMapping: MutableMap<TypeVar, String>
 ): String {
     val displayName = type.identity.displayNameOrNull()
-    if (displayName != null && !showExpansion) {
+    if (displayName != null && !showExpansion && !rowShown(type)) {
         // `Box Int`, not a bare `Box` (11.16): a named type prints as the name a
         // reader wrote, and for a generic one that includes its arguments.
         if (type.typeArgs.isEmpty()) return displayName
@@ -808,7 +808,16 @@ data class TypeAliasInfo(
     val definition: MezzeType
 )
 
+/**
+ * An open record of a named type (`r: Named`, `type Named = { name: Str, ... }`) whose row is written out elsewhere in
+ * the printed type too: its `...` there is the same fields as those other places, which the name's own `...` — fields
+ * no one can see — does not say. It is written out, its row named ([RowNames]). So is one a use found to hold more
+ * fields than the name lists ([MezzeType.RecordType.outgrown]).
+ */
+internal fun rowShown(type: MezzeType.RecordType): Boolean = type.outgrown || type.rowVar?.let(RowNames::of) != null
+
 private fun findTypeAliasForType(type: MezzeType, typeAliases: Map<String, TypeAliasInfo>): TypeAliasMatch? {
+    if (type is MezzeType.RecordType && rowShown(type)) return null
     // Fast path: prefer the ORIGINAL label on a labelled type when it names
     // an in-scope alias directly. Avoids picking a same-shape "shadow" alias.
     // For parametric aliases (`Container 'a`), infer args by unifying the

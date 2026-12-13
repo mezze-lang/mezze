@@ -61,7 +61,7 @@ internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map
         when (t) {
             is MezzeType.FunctionType -> {
                 val p = t.paramType
-                if (p is MezzeType.RecordType && p.identity.displayNameOrNull() == null) {
+                if (p is MezzeType.RecordType && writtenOut(p, shared)) {
                     for ((k, v) in p.fields) walk(v, k)
                     p.rowVar?.let { if (it in shared && field != null) claim(it, field) }
                 } else walk(p, field)
@@ -69,7 +69,7 @@ internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map
                 for (c in printedConstraints(t)) { c.typeArgs.forEach { walk(it, null) }; c.associatedTypeBindings.values.forEach { walk(it, null) } }
             }
             is MezzeType.RecordType -> {
-                if (t.identity.displayNameOrNull() != null) { t.typeArgs.forEach { walk(it, field) }; return }
+                if (!writtenOut(t, shared)) { t.typeArgs.forEach { walk(it, field) }; return }
                 for ((k, v) in t.fields) walk(v, if (field != null) k else null)
                 t.rowVar?.let { if (it in shared && field != null) claim(it, field.removePrefix("'")) }
             }
@@ -84,7 +84,7 @@ internal fun rowNamesFor(roots: List<MezzeType>, taken: Collection<String>): Map
         if (!visited.add(t)) return
         when (t) {
             is MezzeType.RecordType -> {
-                if (t.identity.displayNameOrNull() != null) { t.typeArgs.forEach(::inOrder); return }
+                if (!writtenOut(t, shared)) { t.typeArgs.forEach(::inOrder); return }
                 t.fields.values.forEach(::inOrder)
                 t.rowVar?.let { if (it in shared) order += it }
             }
@@ -109,7 +109,7 @@ private fun writtenRows(roots: List<MezzeType>): Set<RowVar> {
     fun walk(t: MezzeType) {
         if (!visited.add(t)) return
         if (t is MezzeType.RecordType) {
-            if (t.identity.displayNameOrNull() != null) { t.typeArgs.forEach(::walk); return }
+            if (t.identity.displayNameOrNull() != null && !t.outgrown) { t.typeArgs.forEach(::walk); return }
             t.fields.values.forEach(::walk)
             t.rowVar?.let { if (it.writtenName != null) out += it }
         } else printedChildren(t, ::walk)
@@ -117,6 +117,13 @@ private fun writtenRows(roots: List<MezzeType>): Set<RowVar> {
     roots.forEach(::walk)
     return out
 }
+
+/**
+ * Whether the printer writes [t]'s fields out: an anonymous record, or a named one whose open row is written out more
+ * than once ([shared]) — `{ r: Named } -> { ...r, name = "x" }` prints `{ r: { name: Str, ...'r } } -> { name: Str, ...'r }`.
+ */
+private fun writtenOut(t: MezzeType.RecordType, shared: Set<RowVar>): Boolean =
+    t.identity.displayNameOrNull() == null || t.outgrown || (t.rowVar != null && t.rowVar in shared)
 
 /** 'r, 's, … 'z, then 'r1, 's1, … */
 private fun fallbackRowName(i: Int): String {
@@ -133,8 +140,11 @@ private fun sharedRows(roots: List<MezzeType>): Set<RowVar> {
         under[t]?.let { rs -> for (r in rs) count[r] = 2; return rs }
         val rs = LinkedHashSet<RowVar>()
         if (t is MezzeType.RecordType) {
-            if (t.identity.displayNameOrNull() != null) t.typeArgs.forEach { rs += walk(it) }
-            else {
+            if (t.identity.displayNameOrNull() != null && !t.outgrown) {
+                // A named type's own open row counts too: written out more than once, the name is written out with it ([writtenOut]).
+                t.rowVar?.let { rs += it; count.merge(it, 1, Int::plus) }
+                t.typeArgs.forEach { rs += walk(it) }
+            } else {
                 t.rowVar?.let { rs += it; count.merge(it, 1, Int::plus) }
                 t.fields.values.forEach { rs += walk(it) }
             }

@@ -286,7 +286,15 @@ sealed interface MezzeType {
          * Set by [adoptRecordAlias]; empty everywhere else, which is why 270-odd
          * construction sites need no change.
          */
-        val typeArgs: List<MezzeType> = emptyList()
+        val typeArgs: List<MezzeType> = emptyList(),
+        /**
+         * For PRINTING, outside `equals`/`hashCode` as [typeArgs] is: a record of a named open type
+         * (`type Named = { name: Str, ... }`) whose row a use found to hold more fields than the name lists —
+         * `{ r: Named } -> { ...r, name = "x" }` called with `{ name, age }`. Its identity is still the name's (an impl
+         * of the name still answers for it), but the name's `...` is fields no one sees and these are seen, so it
+         * prints as the record it is: `{ name: Str, age: Int }`.
+         */
+        val outgrown: Boolean = false,
     ) : MezzeType {
         /** Equality over the SEMANTIC parts only — see [typeArgs]. */
         override fun equals(other: Any?): Boolean =

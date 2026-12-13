@@ -224,7 +224,7 @@ private fun clearAbilityConstraints(type: MezzeType): MezzeType = when (type) {
     is MezzeType.RecordType -> if (type.fields.values.any { it is MezzeType.FunctionType }) {
         MezzeType.RecordType(
             fields = type.fields.mapValues { (_, ft) -> clearAbilityConstraints(ft) },
-            rowVar = type.rowVar, identity = type.identity
+            rowVar = type.rowVar, identity = type.identity, typeArgs = type.typeArgs, outgrown = type.outgrown
         )
     } else type
     is MezzeType.VariantType -> if (type.constructors.values.any { it is MezzeType.FunctionType }) {

@@ -62,6 +62,7 @@ private fun closeGeneratedRowVarsOnce(type: MezzeType, mustBeOpenRowVars: Set<Ro
             rowVar = closedRowVar,
             identity = type.identity,
             typeArgs = type.typeArgs.map { closeGeneratedRowVars(it, mustBeOpenRowVars, walk, records) },
+            outgrown = type.outgrown,
         )
     }
     is MezzeType.VariantType -> {

@@ -330,8 +330,13 @@ fun ErrorCode.explain(): String = when (this) {
         "Check that the expression before `{ ... }` is a function."
 
     ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING ->
-        "Accessing a field on an open record that hasn't been constrained to have that field. " +
-        "The record's row variable means it might not have this field."
+        "Reading a field an open record's type does not list. A `...` written in a record type " +
+        "is fields that exist but that you cannot see: in a parameter, the function cannot see " +
+        "the caller's other fields; in a return type or a value's annotation " +
+        "(`-> { name: Str, ... }`, `let v: { name: Str, ... } = ...`), the user cannot see the " +
+        "maker's. Read only the fields the type lists, list the field in the type, or, to give a " +
+        "caller its own fields back, name the row in both places: " +
+        "`{ r: { name: Str, ...'r } } -> { name: Str, ...'r }`."
 
     ErrorCode.T0304_DUPLICATE_RECORD_FIELD ->
         "A record literal lists the same field name more than once, e.g. `{ a = 1, a = 2 }`. " +

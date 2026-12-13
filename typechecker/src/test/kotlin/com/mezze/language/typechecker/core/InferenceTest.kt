@@ -589,10 +589,14 @@ class InferenceTest {
         // A row the program wrote open is carried: the result is the source's own type (USER, 2026-12-12).
         assertNull(internalFailure("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
         assertNull(refusal("let f = { r: { x: Int, ... } } -> { ...r, x = 1 }"))
-        // …but not into another row the signature writes: two `...` are two rows.
+        // …and into another bare row the signature writes: the result's `...` is fields its caller cannot see (USER, 2026-12-13).
         val twoRows = "let f: { r: { x: Int, ... } } -> { x: Int, ... } = { r } -> { ...r, x = 1 }"
         assertNull(internalFailure(twoRows))
-        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(twoRows)?.code)
+        assertNull(refusal(twoRows))
+        // …but not into a row the caller supplies under another name: that is the caller's other fields, which these are not.
+        val namedRows = "let f: { r: { x: Int, ...'p }, s: { x: Int, ...'q } } -> { x: Int, ...'p } = { r, s } -> { ...s, x = 1 }"
+        assertNull(internalFailure(namedRows))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, refusal(namedRows)?.code)
         assertTrue(
             outcomes("""
                 let bump = { r } -> { ...r, v = r.v + 1 }
@@ -2086,7 +2090,10 @@ class InferenceTest {
         assertNull(refusal(made))
         val joined = person + "let pick = { c: Bool, a: Person } -> if c then a else { name = \"x\", age = 1, zip = 2 }\n"
         assertNull(internalFailure(joined))
-        assertEquals("{ c: Bool, a: Person } -> Person", printed(joined, "pick"))
+        // The branch gives `a` or a literal: the fields both list, and others no one sees — not `a`'s, which the literal lacks (USER, 2026-12-13).
+        assertEquals("{ c: Bool, a: Person } -> { name: Str, age: Int, ... }", printed(joined, "pick"))
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+            refusal(joined + "let y = (pick { c = False, a = { name = \"d\", age = 3, city = \"LA\" } }).city\n")?.code)
         val fewer = person + "let greet: { person: Person } -> Str = { person } -> person.name\nlet result = greet { person = { name = \"Diana\" } }\n"
         assertNull(internalFailure(fewer))
         assertNotNull(refusal(fewer))

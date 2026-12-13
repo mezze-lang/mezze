@@ -570,6 +570,7 @@ class Checker(internal val input: CoreInput) {
             ambient = outside
             unused = t.unused
             taken = t.taken
+            if (t.annotated) s.suppliedByCaller(t.type)
             val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
             taken = null
             ambient = null
@@ -818,11 +819,12 @@ class Checker(internal val input: CoreInput) {
             // the value is what fills it. Left as the annotation wrote it, the row is rigid, the value's effects bounce off it, and
             // whatever later calls the field sees none.
             if (annotated0 is FunctionType) { fits(inferred, annotated0); return annotated0 }
-            return s.filledBy(annotated0) { fits(inferred, it) }
+            return s.filledBy(annotated0) { fits(inferred, it); s.returned(it, inferred) }
         }
         var annotated: FunctionType = annotated0
         try { takes(inferred.paramType, annotated.paramType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.PARAM)); throw e }
-        try { s.unify(inferred.returnType, annotated.returnType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.RETURN)); throw e }
+        s.suppliedByCaller(annotated0)
+        try { s.unify(inferred.returnType, annotated.returnType); s.returned(annotated.returnType, inferred.returnType) } catch (e: TypeError) { if (s.explaining) e.path.add(0, MismatchStep(MismatchStep.Kind.RETURN)); throw e }
         var declared = annotated.effects
         val has = inferred.effects?.let(s::effects)
         val open = declared?.rowVar
@@ -1604,7 +1606,8 @@ class Checker(internal val input: CoreInput) {
             val t = infer(e.thenBranch, env, expected)
             tail = wasTail
             val f = infer(e.elseBranch, env, expected)
-            val ty = join(t.ty, f.ty) { arms(e) }
+            val out = handedOut(expected)
+            val ty = if (out != null) { meetInto(out, t.ty) { arms(e) }; meetInto(out, f.ty) { arms(e) }; out } else join(t.ty, f.ty) { arms(e) }
             s.drain()
             DIf(c, t, f, e.loc, ty).also { it.open = t.open }
         }
@@ -1617,10 +1620,13 @@ class Checker(internal val input: CoreInput) {
             val seq = BuiltinTypes.seqApp(elem)
             val outerJoined = joinedElement
             joinedElement = null
+            val out = handedOut((expected?.let { s.prune(it) } as? TypeApplication)?.takeIf { it.constructor == BuiltinTypes.SEQ && it.args.size == 1 }?.args?.single())
             val elements = e.elements.map { el ->
                 when (el) {
                     // Elements meet as a branch's results do: functions that perform different effects make one that performs either's.
-                    is ParsedSeqElement.Regular -> (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) }.let { j -> if (j === d.second.ty) had else j } }
+                    // Each element of a list a signature hands out as records it does not show (`[{ name: Str, ... }]`) goes into that type on its own.
+                    is ParsedSeqElement.Regular -> if (out != null) (false to infer(el.expr, env, out)).also { d -> meetInto(out, d.second.ty) { element(e, el) }; joinedElement = out }
+                    else (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) }.let { j -> if (j === d.second.ty) keptOpen(had, j) else j } }
                     is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { meet(it.second.ty, seq) { element(e, el) } }
                 }
             }
@@ -1714,7 +1720,59 @@ class Checker(internal val input: CoreInput) {
         // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
         if (widens(a, b)) return widened(a, b, site)
         meet(a, b, site)
-        return a
+        return keptOpen(a, b)
+    }
+
+    /**
+     * [expected], where it is a record a signature writes open (`-> { name: Str, ... }`): any record with at least its fields
+     * goes there, so each branch, or each element of a list, goes into it on its own rather than first meeting the others —
+     * `if b then { name = "x", age = 1 } else { name = "y" }` is one.
+     */
+    private fun handedOut(expected: MezzeType?): RecordType? {
+        val x = expected?.let { s.prune(it) } as? RecordType ?: return null
+        val row = s.record(x).rowVar ?: return null
+        return if (!s.isMeta(row) && row.isUserSpecified()) x else null
+    }
+
+    /**
+     * [a] once it has met [b], a branch beside it: where the two are records of different rows, one written open (`{ name: Str, ... }`),
+     * the branch gives either, so its type is the fields both list and the rest unseen. A closed record's further fields are not
+     * ones every branch has, and a parameter's other fields are not ones a literal beside it has.
+     */
+    private fun keptOpen(a0: MezzeType, b0: MezzeType): MezzeType {
+        val a = s.prune(a0)
+        val b = s.prune(b0)
+        if (a === b) return a0
+        return when {
+            a is RecordType && b is RecordType -> {
+                val x = s.record(a)
+                val y = s.record(b)
+                val xr = x.rowVar
+                val yr = y.rowVar
+                fun written(r: com.mezze.language.ast.RowVar?) = r != null && !s.isMeta(r) && r.isUserSpecified()
+                // Two records that met with different rows, one at least written open (`...`): a branch gives either, and
+                // neither's other fields are the other's — a caller's row is not what a literal beside it has. What the branch
+                // gives is the fields both list and fields no one sees: a row of its own, hidden.
+                if (xr != yr && (written(xr) || written(yr)) && (xr == null || written(xr)) && (yr == null || written(yr))) {
+                    val both = x.fields.keys.filterTo(LinkedHashSet()) { it in y.fields }
+                    val fields = LinkedHashMap<String, MezzeType>()
+                    for (k in both) fields[k] = keptOpen(x.fields.getValue(k), y.fields.getValue(k))
+                    val one = x.identity == y.identity && x.typeArgs == y.typeArgs
+                    return RecordType(fields, com.mezze.language.ast.RowVar.userOpen(), if (one) x.identity else com.mezze.language.ast.TypeIdentity.Anonymous,
+                        if (one) x.typeArgs else emptyList())
+                }
+                if (x.fields.keys != y.fields.keys) return a0
+                var same = true
+                val fields = LinkedHashMap<String, MezzeType>()
+                for ((k, t) in x.fields) { val z = keptOpen(t, y.fields.getValue(k)); if (z !== t) same = false; fields[k] = z }
+                if (same) a0 else RecordType(fields, x.rowVar, x.identity, x.typeArgs, x.outgrown)
+            }
+            a is TypeApplication && b is TypeApplication && a.constructor == b.constructor && a.args.size == b.args.size -> {
+                val args = a.args.indices.map { keptOpen(a.args[it], b.args[it]) }
+                if (args.indices.all { args[it] === a.args[it] }) a0 else TypeApplication(a.constructor, args, a.identity)
+            }
+            else -> a0
+        }
     }
 
     /** The rows of two functions [join] makes one that performs either's: closed, naming different effects, no ability asked of either. */
@@ -2009,6 +2067,8 @@ class Checker(internal val input: CoreInput) {
             if (scope.put(p.name, Local(p.solved, false)) != null) throw TypeError("duplicate", "a parameter named twice").worded { Faults.duplicateParam(e, p.name) }
             fields[p.name] = p.solved
         }
+        // The rows its typed parameters write are its caller's, as a signature's are.
+        if (e.params is ParsedLambdaParams.Typed) s.suppliedByCaller(FunctionType(RecordType(LinkedHashMap(fields)), RecordType(emptyMap())))
         val outer = ambient
         val wasTail = tail
         val outerFn = enclosingFn
@@ -2031,7 +2091,7 @@ class Checker(internal val input: CoreInput) {
         if (writtenConstraints.isNotEmpty()) abilities.givens = outerGivens + writtenConstraints
         val body = try {
             infer(e.body, env.with(scope), exp?.returnType ?: writtenRet).also { b ->
-                if (writtenRet != null) trying(b.ty, writtenRet, { Site(e.body.loc, "Lambda return type annotation") }) { s.unify(b.ty, writtenRet) }
+                if (writtenRet != null) trying(b.ty, writtenRet, { Site(e.body.loc, "Lambda return type annotation") }) { s.unify(b.ty, writtenRet); s.returned(writtenRet, b.ty) }
                 if (free) unpinnedParams(mine, scope.keys, fields.values)
             }
         } finally { ambient = outer; tail = wasTail; enclosingFn = outerFn; inResult = wasInResult; lambdaParams = outerParams; abilities.givens = outerGivens; mine.closed = true }
@@ -2500,7 +2560,7 @@ class Checker(internal val input: CoreInput) {
         val t = s.prune(t0)
         swap[t]?.let { return it }
         return when (t) {
-            is RecordType -> RecordType(t.fields.mapValues { swapped(it.value, swap) }, t.rowVar, t.identity, t.typeArgs)
+            is RecordType -> RecordType(t.fields.mapValues { swapped(it.value, swap) }, t.rowVar, t.identity, t.typeArgs, t.outgrown)
             is TypeApplication -> TypeApplication(t.constructor, t.args.map { swapped(it, swap) }, t.identity)
             else -> t
         }
@@ -3229,14 +3289,10 @@ class Checker(internal val input: CoreInput) {
                 val row = r.rowVar
                 if (row != null) {
                     // A record whose type is written open: its other fields are the row it was written with, and the result
-                    // carries that row — the source's own type. A different row the program wrote where the result goes is
-                    // another record's other fields, which this one's are not.
-                    val asked = (expected?.let { s.prune(it) } as? RecordType)?.let { s.record(it) }?.rowVar
-                    if (asked != null && asked != row && !s.isMeta(asked) && !s.isMeta(row)) throw TypeError("spread", "a spread into a record of another written row").worded {
-                        Faults.spreadIntoAnotherRow(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), row)
-                    }
+                    // carries that row — the source's own type, the fields it lists and the ones no one here can see. Where it
+                    // goes says whether a record of that row may: a `...` of its own is any record's other fields.
                     s.drain()
-                    return DRecord(entries, e.loc, RecordType(r.fields, row, r.identity, r.typeArgs)).also { it.open = true }
+                    return DRecord(entries, e.loc, RecordType(r.fields, row, r.identity, r.typeArgs, r.outgrown)).also { it.open = true }
                 }
                 fields.putAll(r.fields)
             }
@@ -3494,7 +3550,7 @@ class Checker(internal val input: CoreInput) {
         is VariantType -> if (t.identity == identity) TypeApplication(name, t.typeArgs, identity)
             else VariantType(t.constructors.mapValues { it.value?.let { x -> folded(x, identity, name) } }, t.rowVar, t.typeArgs.map { folded(it, identity, name) }, t.identity, t.ascriptionWall)
         is RecordType -> if (t.identity == identity) TypeApplication(name, t.typeArgs, identity)
-            else RecordType(t.fields.mapValues { folded(it.value, identity, name) }, t.rowVar, t.identity, t.typeArgs.map { folded(it, identity, name) })
+            else RecordType(t.fields.mapValues { folded(it.value, identity, name) }, t.rowVar, t.identity, t.typeArgs.map { folded(it, identity, name) }, t.outgrown)
         is NewtypeType -> t.copy(wrappedType = folded(t.wrappedType, identity, name))
         is TypeApplication -> TypeApplication(t.constructor, t.args.map { folded(it, identity, name) }, t.identity)
         is FunctionType -> t.copy(paramType = folded(t.paramType, identity, name), returnType = folded(t.returnType, identity, name))
@@ -3568,7 +3624,8 @@ class Checker(internal val input: CoreInput) {
             }
             tail = wasTail
             val body = infer(c.body, scope, expected)
-            joinedArms = joinedArms?.let { join(it, body.ty) { arms(e) } } ?: body.ty
+            val out = handedOut(expected)
+            joinedArms = if (out != null) { meetInto(out, body.ty) { arms(e) }; out } else joinedArms?.let { join(it, body.ty) { arms(e) } } ?: body.ty
             s.drain()
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
@@ -3709,7 +3766,7 @@ class Checker(internal val input: CoreInput) {
     private fun unhashed(t: MezzeType): MezzeType = when (t) {
         is FunctionType -> t.copy(paramType = unhashed(t.paramType), returnType = unhashed(t.returnType),
             effects = t.effects?.let { if (it.effectHashes.isEmpty()) it else it.copy(effectHashes = emptyMap()) })
-        is RecordType -> if (t.fields.values.none { it is FunctionType }) t else RecordType(t.fields.mapValues { unhashed(it.value) }, t.rowVar, t.identity, t.typeArgs)
+        is RecordType -> if (t.fields.values.none { it is FunctionType }) t else RecordType(t.fields.mapValues { unhashed(it.value) }, t.rowVar, t.identity, t.typeArgs, t.outgrown)
         IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType, is VariantType, is NewtypeType, is TypeApplication, is EffectRow -> t
     }
 
@@ -3797,6 +3854,7 @@ class Checker(internal val input: CoreInput) {
                     val value: D
                     var rowed: MezzeType? = null
                     try {
+                        ann?.let(s::suppliedByCaller)
                         value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
                         ambient?.let { a ->
                             if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()

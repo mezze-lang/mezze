@@ -328,7 +328,9 @@ class Store(private val registry: DeclarationRegistry) {
             if (sorted.size != fields.size) for ((k, x) in fields) sorted.putIfAbsent(k, x)
             fields = sorted
         }
-        return RecordType(fields, tail, t.identity, t.typeArgs)
+        // A named open type's row a use found to hold more fields: it prints as those fields ([RecordType.outgrown]).
+        val outgrown = t.outgrown || (t.identity is TypeIdentity.Declared && fields.size > t.fields.size)
+        return RecordType(fields, tail, t.identity, t.typeArgs, outgrown)
     }
 
     fun variant(t: VariantType): VariantType {
@@ -671,6 +673,10 @@ class Store(private val registry: DeclarationRegistry) {
             else -> if (onlyA != null || onlyB != null || ta != tb) {
                 // Two records each written open over the same fields: a written `...` names no row, so neither says more than the other.
                 if (onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
+                // Two written open, one listing more: the other's row a bare `...` no caller supplies — fields no one sees, which
+                // the further ones may be. Which of the two is passed to which is asked where a value is passed ([into], [returned]).
+                if (ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified() &&
+                    ((onlyA == null && onlyB != null && hidden(ta)) || (onlyB == null && onlyA != null && hidden(tb)))) return
                 // The same fields, one side's row written open: the closed record is one the open type may be — what it holds is all there is.
                 // With more fields than the open type names, too: its `...` is where they go. Which of the two is passed to which
                 // is asked where a value is passed ([into]).
@@ -878,7 +884,7 @@ class Store(private val registry: DeclarationRegistry) {
         is TypeApplication -> if (t.identity is TypeIdentity.Declared && !namedHere(t.identity)) (expand(t) as? VariantType)?.let { producedGroup(it, walk) } ?: t else t
         is RecordType -> {
             val fields = t.fields.mapValues { producedGroup(it.value, walk) }
-            if (fields.entries.all { (k, v) -> v === t.fields[k] }) t else RecordType(fields, t.rowVar, t.identity, t.typeArgs)
+            if (fields.entries.all { (k, v) -> v === t.fields[k] }) t else RecordType(fields, t.rowVar, t.identity, t.typeArgs, t.outgrown)
         }
         else -> t
     }
@@ -943,6 +949,7 @@ class Store(private val registry: DeclarationRegistry) {
     private fun directedOnce(value: MezzeType, demand: MezzeType, path: ArrayList<MismatchStep>, flipped: Boolean, meeting: ArrayList<Triple<MezzeType, MezzeType, Boolean>>) {
         when {
             value is VariantType && demand is VariantType -> {
+                if (rowsOnly) return
                 val v = variant(value); val d = variant(demand)
                 if (d.rowVar != null) return
                 // Any value with a tag the closed demand does not list: a value whose own group is still open has the tag too, and
@@ -968,8 +975,21 @@ class Store(private val registry: DeclarationRegistry) {
                         it.path.addAll(path)
                     }
                 }
-                if (d.rowVar == null && v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified() && d.fields.keys.any { it !in v.fields }) {
+                // A value written open lacking a field the position lists, whatever the position's row: its `...` is not that field.
+                if (v.rowVar != null && !isMeta(v.rowVar!!) && v.rowVar!!.isUserSpecified() && d.fields.keys.any { it !in v.fields }) {
                     throw TypeError("record-fields", "Record fields differ: ${TypeText.of(value)} vs ${TypeText.of(demand)}").also {
+                        if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
+                        it.path.addAll(path)
+                    }
+                }
+                // A record the caller's row is asked of (`...'r`, written where the caller passes a record too): the caller gets
+                // back the other fields it passed, which a record of another row, or a closed one, does not have.
+                val dr = d.rowVar
+                if (dr != null && !isMeta(dr) && dr in callerRows && v.rowVar != dr) {
+                    val shown = dr.writtenName?.let { "...'$it" } ?: "..."
+                    throw TypeError("record-fields", "This record goes where `{ ${d.fields.keys.joinToString(", ")}, $shown }` is asked, whose other fields are the ones " +
+                        "the caller passed as `$shown`, and it does not have those: whoever passes a record with more fields expects them back.",
+                    ).coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, "build it from the record the caller passed, with a spread: `{ ...that, field = value }`").also {
                         if (flipped) { it.left = v; it.right = d } else { it.left = d; it.right = v }
                         it.path.addAll(path)
                     }
@@ -982,6 +1002,7 @@ class Store(private val registry: DeclarationRegistry) {
             value is FunctionType && demand is FunctionType -> {
                 path.add(MismatchStep(MismatchStep.Kind.PARAM)); directed(demand.paramType, value.paramType, path, !flipped, meeting); path.removeAt(path.size - 1)
                 path.add(MismatchStep(MismatchStep.Kind.RETURN)); directed(value.returnType, demand.returnType, path, flipped, meeting); path.removeAt(path.size - 1)
+                if (rowsOnly) return
                 // A position written `<*>` asks for a function that performs: one whose row is closed and performs nothing is not one.
                 val asked = demand.effects?.let(::effects)
                 val given = value.effects?.let(::effects)
@@ -1177,6 +1198,34 @@ class Store(private val registry: DeclarationRegistry) {
         try { return walking { instantiate(t, all, map, it) } } finally { supplied = outer }
     }
 
+    /**
+     * The written record rows a caller supplies to a function being typed (its parameters' `...'r`, its callbacks' results):
+     * a record its body hands back under one of these must be one with that row — the caller's other fields, which the caller
+     * expects back. A row written once, or only where the function hands a record out, is no caller's: any record with the
+     * fields it lists goes there.
+     */
+    private val callerRows = HashSet<RowVar>()
+
+    /** A row written bare (`...`) that no caller supplies: fields that exist and no one sees. */
+    private fun hidden(r: RowVar): Boolean = r.writtenName == null && r !in callerRows
+
+    /** [t] is the annotation of a function about to be typed: the rows its callers supply are theirs ([callerRows]). */
+    fun suppliedByCaller(t: MezzeType) { if (t is FunctionType) callerRows += suppliedRows(t) }
+
+    /**
+     * [value] is what a body gives back where [demand], its annotation, says: a value whose record row is written open goes
+     * only where its other fields may, and a record the caller's row is asked of only with that row. [unify] met them already
+     * and does not say which way the value went.
+     */
+    fun returned(demand: MezzeType, value: MezzeType) {
+        val was = rowsOnly
+        rowsOnly = true
+        try { directed(value, demand, ArrayList(), false, ArrayList()) } finally { rowsOnly = was }
+    }
+
+    /** Inside [returned]: only what a record's row says is asked. */
+    private var rowsOnly = false
+
     /** In the type [instantiate] is copying for a use: the record rows a caller supplies. */
     private var supplied: Set<RowVar>? = null
 
@@ -1224,7 +1273,7 @@ class Store(private val registry: DeclarationRegistry) {
             IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
             is RecordType -> {
                 val r = record(x)
-                RecordType(r.fields.mapValues { (_, v) -> instantiate(v, all, map, w) }, instRow(r.rowVar, all, map, RECORD), r.identity, r.typeArgs.map { instantiate(it, all, map, w) })
+                RecordType(r.fields.mapValues { (_, v) -> instantiate(v, all, map, w) }, instRow(r.rowVar, all, map, RECORD), r.identity, r.typeArgs.map { instantiate(it, all, map, w) }, r.outgrown)
             }
             is VariantType -> {
                 val r = variant(x)
@@ -1263,6 +1312,10 @@ class Store(private val registry: DeclarationRegistry) {
         // the inferred one is.
         all && kind == RECORD && supplied?.contains(r) == true ->
             map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = r.isUserSpecified() } } as RowVar
+        // A record row the type only hands out (a result's `...`, a value annotation's): fields the maker has and its user cannot
+        // see. Rigid for every use, as for its maker's own body: a user reads the fields it lists, passes it where a record with
+        // more fields may go, and nothing it does says the row is empty.
+        all && kind == RECORD -> r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
@@ -1315,7 +1368,7 @@ class Store(private val registry: DeclarationRegistry) {
         w.visits++
         val made: MezzeType = when (x) {
             IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
-            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> share(v, w) }, r.rowVar, r.identity, r.typeArgs.map { share(it, w) }) }
+            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> share(v, w) }, r.rowVar, r.identity, r.typeArgs.map { share(it, w) }, r.outgrown) }
             is VariantType -> variant(x).let { r ->
                 VariantType(r.constructors.mapValues { (_, v) -> v?.let { share(it, w) } }, r.rowVar, r.typeArgs.map { share(it, w) }, r.identity, r.ascriptionWall) }
             is NewtypeType -> x.copy(wrappedType = share(x.wrappedType, w))
@@ -1433,7 +1486,7 @@ class Store(private val registry: DeclarationRegistry) {
         w.visits++
         val out: MezzeType = when (x) {
             IntType, FloatType, StringType, FracType, CharType, BytesType, is VarType -> x
-            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> resolve(v, w) }, r.rowVar, r.identity, r.typeArgs.map { resolve(it, w) }) }
+            is RecordType -> record(x).let { r -> RecordType(r.fields.mapValues { (_, v) -> resolve(v, w) }, r.rowVar, r.identity, r.typeArgs.map { resolve(it, w) }, r.outgrown) }
             is VariantType -> variant(x).let { r ->
                 VariantType(r.constructors.mapValues { (_, v) -> v?.let { resolve(it, w) } }, r.rowVar, r.typeArgs.map { resolve(it, w) }, r.identity, r.ascriptionWall) }
             is NewtypeType -> x.copy(wrappedType = resolve(x.wrappedType, w))
@@ -1469,7 +1522,7 @@ class Store(private val registry: DeclarationRegistry) {
                 val fields = LinkedHashMap<String, MezzeType>(r.fields.size * 2)
                 for ((k, v) in r.fields) { val z = zonk(v, w); if (z !== v) same = false; fields[k] = z }
                 val tail = zonkRow(r.rowVar, w)
-                if (same && tail == r.rowVar) x else RecordType(fields, tail, r.identity, r.typeArgs.map { zonk(it, w) })
+                if (same && tail == r.rowVar && r.outgrown == x.outgrown) x else RecordType(fields, tail, r.identity, r.typeArgs.map { zonk(it, w) }, r.outgrown)
             }
             is VariantType -> {
                 val r = variant(x)

@@ -152,6 +152,8 @@ class RecordSpecUpdateTest : VariantSpecBase() {
     @Test fun `spreading a declared-open record is its own type`() {
         // USER 2026-12-12: a row written open is carried by a spread — the result is the source's type, here the
         // declared `Loose` it was given as (11.8 keeps the name). Closing it would drop fields the value still has.
+        // USER 2026-12-13: the row is carried to the result, so the name is written out with that row named: `Loose`'s
+        // own `...` is fields no one sees, which these are not.
         val t = printedType(
             """
             use std::int
@@ -161,7 +163,7 @@ class RecordSpecUpdateTest : VariantSpecBase() {
             """,
             "bump2",
         )
-        assertEquals("{ r: Loose } -> Loose", t)
+        assertEquals("{ r: { x: Int, ...'r } } -> { x: Int, ...'r }", t)
     }
 
     /** 11.9 — a written row is carried, named or bare; into another written row it is not. */
@@ -174,10 +176,20 @@ class RecordSpecUpdateTest : VariantSpecBase() {
             "{ r: { name: Str, ...'p } } -> { name: Str, ...'p }",
             printedType("pub let f: { r: { name: Str, ...'p } } -> { name: Str, ...'p } = { r } -> { ...r, name = \"x\" }\n$MAIN", "f"),
         )
+        // USER 2026-12-13: a bare `...` in the result is fields the caller cannot see: the parameter's row goes there.
+        assertEquals(
+            "{ r: { name: Str, ... } } -> { name: Str, ... }",
+            printedType("pub let f: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }\n$MAIN", "f"),
+        )
         rejects(
-            "pub let f: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }\n$MAIN",
+            "pub let f: { r: { name: Str, ... } } -> { name: Str, ... } = { r } -> { ...r, name = \"x\" }\npub let y = (f { r = { name = \"a\", age = 1 } }).age\n$MAIN",
             "T0201",
-            "the parameter's `...` and the result's are two rows: the result of the spread has the parameter's",
+            "the result's `...` is fields the caller cannot see: `age` is not one it may read",
+        )
+        rejects(
+            "pub let f: { a: { name: Str, ...'p }, b: { name: Str, ...'q } } -> { name: Str, ...'p } = { a, b } -> { ...b, name = \"x\" }\n$MAIN",
+            "T0210",
+            "a named row is the caller's: a spread of another parameter's row is not it",
         )
     }
 
