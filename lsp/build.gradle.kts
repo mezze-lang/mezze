@@ -1,7 +1,6 @@
 plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
-    application
 }
 
 dependencies {
@@ -31,10 +30,6 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
 }
 
-application {
-    mainClass.set("com.mezze.language.lsp.MainKt")
-}
-
 tasks.test {
     useJUnitPlatform()
     // Was: "this suite hangs after all tests pass" (lsp4j's launcher and the
@@ -58,28 +53,4 @@ tasks.test {
     // BOUNDED, not leaking: 768m also passes, so 512m was merely a little short and
     // this is headroom rather than a lid on a leak.
     maxHeapSize = "1500m"
-}
-
-// Create a fat JAR for the LSP server
-tasks.register<Jar>("fatJar") {
-    archiveClassifier.set("all")
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-
-    manifest {
-        attributes["Main-Class"] = "com.mezze.language.lsp.MainKt"
-    }
-
-    from(sourceSets.main.get().output)
-
-    dependsOn(configurations.runtimeClasspath)
-    from({
-        configurations.runtimeClasspath.get()
-            .filter { it.name.endsWith("jar") }
-            .map { zipTree(it) }
-    }) {
-        // Exclude signature files from signed JARs to avoid SecurityException
-        exclude("META-INF/*.SF")
-        exclude("META-INF/*.DSA")
-        exclude("META-INF/*.RSA")
-    }
 }

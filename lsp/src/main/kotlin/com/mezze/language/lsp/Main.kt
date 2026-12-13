@@ -5,65 +5,17 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
 
-/**
- * Entry point for the Mezze Language Server.
- *
- * The server communicates via stdin/stdout using the Language Server Protocol.
- *
- * Usage:
- *   mez lsp              # Start LSP server (stdin/stdout)
- *   mez lsp --stdio      # Explicit stdio mode
- *   mez lsp --version    # Print version and exit
- */
-fun main(args: Array<String>) {
-    when {
-        args.contains("--version") || args.contains("-v") -> {
-            println("Mezze Language Server v1.0.0")
-            return
-        }
-        args.contains("--help") || args.contains("-h") -> {
-            printHelp()
-            return
-        }
-    }
-
-    // Start the language server, with a log of its own on disk
-    val log = ServerLog.openDefault()
-    log?.install("dev", args.toList())
-    startServer(System.`in`, System.out, log = log)
-}
-
-private fun printHelp() {
-    println("""
-        Mezze Language Server
-
-        USAGE:
-          mez lsp [options]
-
-        OPTIONS:
-          --stdio      Use stdio for communication (default)
-          --version    Print version and exit
-          --help       Show this help message
-
-        The language server provides:
-          - Diagnostics (type errors, parse errors)
-          - Hover information (types, documentation)
-          - Go to definition
-          - Find references
-          - Code completion
-          - Document symbols
-
-        EXAMPLES:
-          mez lsp              # Start server (for editor integration)
-    """.trimIndent())
-}
+// The server's one entry point is `mez lsp` (cli Main), which also gives each
+// project the store its configuration names (ActiveConfig.installPerProjectStore).
+// This module had a second `main` of its own (and a fat jar for it) that nothing
+// built or shipped, and that skipped that setup; it was removed.
 
 /**
  * Start the language server with the given input/output streams.
  *
  * [version] is reported back to the editor via `initialize`'s ServerInfo.
  * Callers from the CLI pass `BuildInfo.VERSION` so it matches
- * `mez --version`; tests / direct main() default to "dev".
+ * `mez --version`; tests default to "dev".
  */
 fun startServer(input: InputStream, output: OutputStream, version: String = "dev", log: ServerLog? = null) {
     // Register the SQLite-backed store opener so PrecompiledStdlib can
