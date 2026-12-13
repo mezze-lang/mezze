@@ -671,6 +671,8 @@ class Store(private val registry: DeclarationRegistry) {
             metaA -> { if (onlyA != null) differ(); bindRow(ta!!, RecordType(onlyB ?: emptyMap(), tb)); ordered(a, b, ta) }
             metaB -> { if (onlyB != null) differ(); bindRow(tb!!, RecordType(onlyA ?: emptyMap(), ta)); ordered(b, a, tb) }
             else -> if (onlyA != null || onlyB != null || ta != tb) {
+                // Two rows one signature's callers supply: each caller chooses the fields of each, so the two records are never one type.
+                if (ta != null && tb != null) callerRow[ta]?.let { x -> callerRow[tb]?.let { y -> if (x.signature == y.signature) twoCallerRows(a, b, x, y) } }
                 // Two records each written open over the same fields: a written `...` names no row, so neither says more than the other.
                 if (onlyA == null && onlyB == null && ta != null && tb != null && ta.isUserSpecified() && tb.isUserSpecified()) return
                 // Two written open, one listing more: the other's row a bare `...` no caller supplies — fields no one sees, which
@@ -687,6 +689,27 @@ class Store(private val registry: DeclarationRegistry) {
                 differ()
             }
         }
+    }
+
+    /**
+     * [a0] and [b0] made one type, their rows [x0] and [y0] two rows one signature's callers supply (`{ a: { x: Int, ...'a },
+     * b: { x: Int, ...'b } }`, or two bare `...`): a caller may pass `{ x, y }` as one and `{ x, z }` as the other, so nothing
+     * may take one for the other.
+     */
+    private fun twoCallerRows(a0: RecordType, b0: RecordType, x0: CallerRow, y0: CallerRow): Nothing {
+        // Named in the order the signature writes them.
+        val flip = y0.order < x0.order
+        val (a, b) = if (flip) b0 to a0 else a0 to b0
+        val (x, y) = if (flip) y0 to x0 else x0 to y0
+        val (sa, sb) = if (x.param != null && y.param != null && x.param != y.param) "`${x.param}`" to "`${y.param}`" else "`${TypeText.of(a)}`" to "`${TypeText.of(b)}`"
+        val wa = x.row.writtenName
+        val wb = y.row.writtenName
+        val rows = if (wa == null && wb == null) "its two `...` are two rows" else "`...${wa?.let { "'$it" }.orEmpty()}` and `...${wb?.let { "'$it" }.orEmpty()}` are two rows"
+        throw TypeError(TWO_CALLER_ROWS, "$sa and $sb may hold different fields: $rows of the signature, and each caller chooses what each holds, " +
+            "so a record of one is not a record of the other.")
+            .coded(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+                "if they are records of one type, write the same row in both (`...'${wa ?: wb ?: "r"}`)")
+            .also { it.left = a; it.right = b }
     }
 
     /**
@@ -1298,7 +1321,38 @@ class Store(private val registry: DeclarationRegistry) {
     fun holdsCallerWrittenRow(t0: MezzeType): Boolean = HashSet<RowVar>().also { callerWrittenRows(t0, it) }.isNotEmpty()
 
     /** [t] is the annotation of a function about to be typed: the rows its callers supply are theirs ([callerRows]). */
-    fun suppliedByCaller(t: MezzeType) { if (t is FunctionType) callerRows += suppliedRows(t) }
+    fun suppliedByCaller(t: MezzeType) {
+        if (t !is FunctionType) return
+        val rows = suppliedRows(t)
+        callerRows += rows
+        // Each row by the signature that writes it and the parameter that brings it: two of one signature are never one row.
+        val signature = signatures++
+        var order = 0
+        (prune(t.paramType) as? RecordType)?.let { p ->
+            for ((k, v) in record(p).fields) for (r in suppliedRows(FunctionType(RecordType(linkedMapOf(k to v)), RecordType(emptyMap())))) {
+                if (r in rows && r !in callerRow) callerRow[r] = CallerRow(r, signature, k, order++)
+            }
+        }
+        for (r in rows) if (r !in callerRow) callerRow[r] = CallerRow(r, signature, null, order++)
+    }
+
+    /** [a] and [b], where both are records whose rows are two rows one signature's callers supply: never one type. */
+    fun ofTwoCallerRows(a: MezzeType, b: MezzeType): Pair<RecordType, RecordType>? {
+        val x = (prune(a) as? RecordType)?.let(::record) ?: return null
+        val y = (prune(b) as? RecordType)?.let(::record) ?: return null
+        val ra = x.rowVar ?: return null
+        val rb = y.rowVar ?: return null
+        if (ra == rb) return null
+        val p = callerRow[ra] ?: return null
+        val q = callerRow[rb] ?: return null
+        return if (p.signature == q.signature) x to y else null
+    }
+
+    /** A row of [callerRows]: the signature that wrote it, the parameter its caller passes it in, and where it stands. */
+    private class CallerRow(val row: RowVar, val signature: Int, val param: String?, val order: Int)
+
+    private val callerRow = HashMap<RowVar, CallerRow>()
+    private var signatures = 0
 
     /**
      * [value] is what a body gives back where [demand], its annotation, says: a value whose record row is written open goes
@@ -1765,6 +1819,8 @@ class Store(private val registry: DeclarationRegistry) {
     }
 
     companion object {
+        /** The kind of the fault two rows one signature's callers supply made one row: a declaration's fault, as two of its written variables made one are. */
+        const val TWO_CALLER_ROWS = "two-caller-rows"
         const val OPEN_INTO_PURE_HINT = "let the position carry the effects — write `<...>` on the function type it asks for and on whatever calls or returns it — or call the function here and pass its result"
         const val GENERIC = Int.MAX_VALUE
         const val RECORD: Byte = 0

@@ -134,23 +134,25 @@ class RecordSpecDeriveTest : VariantSpecBase() {
      * This is 11.9's rule reaching derivation: openness is CARRIED, so what is
      * unknown stays unknown rather than being closed over.
      */
-    // Since 2026-12-13 an open record's ability is the caller's to supply, as for `'a` (1c9d5abaf): under a signature the
-    // refusal is T0210, "the body needs `with Eq`". KNOWN HOLE (pre-existing): with `with Eq { x: Int, ...'a }` written, `a == b`
-    // over two different caller rows (`...'a`, `...'b`) is accepted; it must be refused as two records of different fields.
+    // Since 2026-12-13 an open record's ability is the caller's to supply, as for `'a` (1c9d5abaf), and two rows of one
+    // signature are two rows its callers each choose: `a == b` over `{ a: Loose, b: Loose }` makes them one, and is refused as
+    // that (T0201) whether or not the signature writes `with Eq`. Before, with `with Eq` written it was accepted and compared two
+    // records of different fields at run time; without it, the refusal was T0210, "the body needs `with Eq`".
     @Test fun `an open record does not derive Eq`() {
-        rejects(
+        for (sig in listOf("{ a: Loose, b: Loose } -> Bool", "{ a: Loose, b: Loose } with Eq Loose -> Bool")) rejectsSaying(
             """
             use std::int
             pub type Loose = { x: Int, ... }
-            pub let same: { a: Loose, b: Loose } -> Bool = { a, b } -> a == b
+            pub let same: $sig = { a, b } -> a == b
             $MAIN
             """,
-            "T0210",
+            "T0201", "`a` and `b` may hold different fields",
             "PROBE as much as a rule: the derivability test asks RecordType.fields " +
                 "without consulting rowVar, while the impl GENERATOR refuses an open " +
                 "record outright. If those two disagree the constraint is satisfied with " +
                 "no impl to satisfy it, which surfaces as a missing dictionary rather " +
-                "than as this rule.",
+                "than as this rule. Each use of `Loose` is a row of its own, so `a` and `b` " +
+                "are two records a caller chooses apart.",
         )
     }
 
@@ -178,19 +180,48 @@ class RecordSpecDeriveTest : VariantSpecBase() {
      * served both purposes and could only answer one.
      */
     @Test fun `an anonymous open record does not derive Eq`() {
-        rejects(
+        for (sig in listOf(
+            "{ a: { x: Int, ... }, b: { x: Int, ... } } -> Bool",
+            "{ a: { x: Int, ...'a }, b: { x: Int, ...'b } } -> Bool",
+            "{ a: { x: Int, ...'a }, b: { x: Int, ...'b } } with Eq { x: Int, ...'a } -> Bool",
+        )) rejectsSaying(
             """
             use std::int
-            pub let same: { a: { x: Int, ... }, b: { x: Int, ... } } -> Bool =
+            pub let same: $sig =
               { a, b } -> a == b
             $MAIN
             """,
-            "T0210",
+            "T0201", "`a` and `b` may hold different fields",
             "Same reason as the named case: the hidden tail is not observable at the " +
                 "type, so an equality that reads it answers from information the type " +
                 "does not expose. Verified red before the seam fix -- it was accepted, " +
-                "and recorded as a measured gap until it was not.",
+                "and recorded as a measured gap until it was not. With `with Eq` written " +
+                "it was accepted again, until two rows of one signature were refused as one.",
         )
+    }
+
+    /** 11.19 -- one row written in both: one record type, which a caller with Eq for it compares. */
+    @Test fun `an open record of one row derives Eq from its caller`() {
+        accepts(
+            """
+            use std::int
+            pub let same: { a: { x: Int, ...'r }, b: { x: Int, ...'r } } with Eq { x: Int, ...'r } -> Bool =
+              { a, b } -> a == b
+            pub let inferred = { a, b } -> do
+              let n = a.x
+              a == b
+            $MAIN
+            """,
+            "`...'r` written twice is one row: whatever record the caller passes as `a`, `b` is one of " +
+                "the same type, and the caller's record chooses the Eq. Unannotated, one row is inferred.",
+        )
+    }
+
+    /** A refusal with [code] whose message says [says]: T0201 is many faults, and this names which. */
+    private fun rejectsSaying(src: String, code: String, says: String, why: String) {
+        rejects(src, code, why)
+        val m = check(src).exceptionOrNull()?.message.orEmpty()
+        org.junit.jupiter.api.Assertions.assertTrue(says in m, "$why\n\nrefused with $code, but not saying `$says`:\n$m")
     }
 
     /** 11.19 -- an open record still derives the TOTAL abilities. */

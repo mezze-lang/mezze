@@ -269,6 +269,7 @@ internal class Diagnosis(private val c: Checker) {
     fun mismatch(a: MezzeType, b: MezzeType, site: Site, x: TypeError, then: Pair<MezzeType, MezzeType>? = null) {
         fixed(x)?.let { throw it }
         skolem(x)?.let { throw it }
+        callerRowsJoined(x, site)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
         infinite(x, site)?.let { fault ->
             inOperation(fault, site.loc)?.let { throw it }
@@ -352,6 +353,15 @@ internal class Diagnosis(private val c: Checker) {
         if (other.holdsTypeVar()) return null
         return com.mezze.language.typechecker.printing.Faults.annotationVariableFixed(name, v.name, other, at)
     }
+
+    /**
+     * Two rows one signature's callers supply, made one by the body ([Store.TWO_CALLER_ROWS]): the declaration's fault, as two
+     * of its written variables made one are ([skolem]) — what else its body would need, a `with` it does not write among it,
+     * follows from a type it cannot have. Met where the body's type meets the annotation, it is that mismatch, as before.
+     */
+    private fun callerRowsJoined(x: TypeError, site: Site): com.mezze.language.typechecker.TypeCheckError? =
+        if (x.kind != Store.TWO_CALLER_ROWS || site.errorContext is ErrorContext.TypeAnnotation) null
+        else com.mezze.language.typechecker.TypeCheckError(x.message ?: x.kind, site.loc ?: current?.loc, code = x.code ?: ErrorCode.T0201_TYPE_MISMATCH, hints = x.hints)
 
     // ---- abilities --------------------------------------------------------------
 
@@ -651,7 +661,8 @@ internal class Diagnosis(private val c: Checker) {
         while (solving.size > solved) solving.removeAt(solving.size - 1)
         while (undefined.size > named) undefined.removeAt(undefined.size - 1)
         s.level = level
-        while (c.abilities.open.size > opened) c.abilities.open.removeAt(c.abilities.open.size - 1)
+        // Nor what its uses wait on: a use woken later would be asked of a declaration no longer being typed.
+        while (c.abilities.open.size > opened) c.abilities.open.removeAt(c.abilities.open.size - 1).resolved = true
         c.abandon(members)
     }
 

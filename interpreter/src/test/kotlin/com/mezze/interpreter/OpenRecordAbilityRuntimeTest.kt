@@ -63,6 +63,11 @@ class OpenRecordAbilityRuntimeTest {
         pub let w_full: { r: { name: Str, ...'r } } with Label { name: Str, ...'r } -> Str = { r } -> r.label {}
         pub let w_passed = { r: { name: Str, ... } } -> solo { r }
         pub let w_both = { r: { name: Str, ... } } -> "$(r.title {}) $(int::to_str { n = r.rank {} })"
+        pub let eq_one: { a: { x: Int, ...'r }, b: { x: Int, ...'r } } with Eq { x: Int, ...'r } -> Bool = { a, b } -> a == b
+        pub let eq_inf = { a, b } -> do
+          let n = a.x
+          a == b
+        pub let said = { b } -> if b then "same" else "different"
     """
 
     private fun write(module: String, body: String) {
@@ -143,6 +148,25 @@ class OpenRecordAbilityRuntimeTest {
             let t = "$d(w_passed { r = { name = "g", age = 1 } }) | $d(w_passed { r = { name = "h" } })"
             "$d(p) | $d(q) | $d(s) | $d(t) | $d(w_both { r = { name = "i", age = 2 } })"
         """))
+    }
+
+    /**
+     * `==` over two records of ONE row (`...'r` in both, or inferred): the caller's record type chooses the Eq, and it compares
+     * every field the caller's records have, not only `x`. Two rows (`...'a`, `...'b`) are refused (TwoCallerRowsMatrixTest);
+     * before, such a function ran and compared `{ x = 1, y = 2 }` with `{ x = 1, z = "s" }`.
+     */
+    @Test
+    fun `two records of one row compare by all their fields, through an import, a general caller, and in their own module`() {
+        val uses = """
+            let g = { a, b } -> eq_one { a, b }
+            let p = "$d(said { b = eq_one { a = { x = 1, y = 2 }, b = { x = 1, y = 2 } } }) | $d(said { b = eq_one { a = { x = 1, y = 2 }, b = { x = 1, y = 3 } } })"
+            let q = "$d(said { b = eq_inf { a = { x = 1, y = "s" }, b = { x = 1, y = "s" } } }) | $d(said { b = eq_inf { a = { x = 1, y = "s" }, b = { x = 1, y = "t" } } })"
+            let main_value = "$d(p) | $d(q) | $d(said { b = g { a = { x = 2 }, b = { x = 2 } } }) | $d(said { b = g { a = { x = 2, z = 1 }, b = { x = 3, z = 1 } } })"
+            main_value
+        """.trimIndent()
+        val expected = "same | different | same | different | same | different"
+        assertEquals(expected, run("use labels::{ eq_one, eq_inf, said }\n$uses"))
+        assertEquals(expected, run(labels.trimIndent() + "\n" + uses))
     }
 
     @Test

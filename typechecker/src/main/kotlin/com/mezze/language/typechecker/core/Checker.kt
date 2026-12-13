@@ -1769,8 +1769,18 @@ class Checker(internal val input: CoreInput) {
         // Two values of groups nothing declares, each fixed where it was bound: the branch gives either, so its group holds both —
         // the branch's own type, or an argument of it (`Result 'a | A |` beside `Result 'a | B |`).
         if (widens(a, b)) return widened(a, b, site)
+        if (s.ofTwoCallerRows(a, b) != null) { meetBesideRows(a, b, site()); return keptOpen(a, b) }
         meet(a, b, site)
         return keptOpen(a, b)
+    }
+
+    /**
+     * Two branches' records whose rows are two a signature's callers supply ([Store.ofTwoCallerRows]): the two are never one type,
+     * and a branch gives either — the fields both list, each one type, and a row of its own, hidden ([keptOpen]).
+     */
+    private fun meetBesideRows(a: MezzeType, b: MezzeType, at: Site) {
+        val (x, y) = s.ofTwoCallerRows(a, b) ?: return meet(a, b) { at }
+        for ((k, t) in x.fields) y.fields[k]?.let { u -> meetBesideRows(t, u, at) }
     }
 
     /**
