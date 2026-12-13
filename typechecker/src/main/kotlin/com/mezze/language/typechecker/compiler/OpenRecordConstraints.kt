@@ -52,12 +52,22 @@ object OpenRecordConstraints {
         }
         val type = retype(d.scheme.type)
         val left = HashSet<TypeVar>().also { com.mezze.language.ast.collectTypeVariables(type, it) }.mapTo(HashSet()) { it.name }
+        val own = vars.values.map { TypeParam(it.variable.name, TypeKind.Star) }
         val scheme = d.scheme.copy(
-            typeParams = d.scheme.typeParams.filter { it.name in left } + vars.values.map { TypeParam(it.variable.name, TypeKind.Star) },
+            typeParams = d.scheme.typeParams.filter { it.name in left } + own,
             abilityConstraints = d.scheme.abilityConstraints.map { c -> c.copy(typeArgs = c.typeArgs.map(::retype)) },
             type = type,
         )
-        return d.copy(value = com.mezze.language.typechecker.mono.TypeSubstitution.mapTypes(d.value, keeps, ::retype), scheme = scheme)
+        // The declaration's own list is the one specialisation reads. The record's variable is not in it: a call's types
+        // bind it to the record as the call site sees it, which may be the record with the rows the call's own
+        // inference left open closed — `{ name: Str }` for `{ name, age }`, the wrong impl. The call passes the dictionary
+        // its own record chooses instead. A variable only the record held is gone from it too, so no specialisation
+        // binds that one and leaves the record's unbound.
+        return d.copy(
+            typeParams = d.typeParams.filter { it.name in left },
+            value = com.mezze.language.typechecker.mono.TypeSubstitution.mapTypes(d.value, keeps, ::retype),
+            scheme = scheme,
+        )
     }
 
     /** The rows of the records [d]'s own constraints are over: each the record a parameter is. */
