@@ -1371,6 +1371,26 @@ class Store(private val registry: DeclarationRegistry) {
     /** In the type [instantiate] is copying for a use: the record rows a caller supplies. */
     private var supplied: Set<RowVar>? = null
 
+    /** In the type [copyingRows] is copying for a use: the record rows that use has its own of. */
+    private var copying: Set<RowVar>? = null
+
+    /** How many signatures have written caller rows so far: a local function's own are the ones written after. */
+    val signatureCount: Int get() = signatures
+
+    /**
+     * The record rows [t] has its callers supply ([suppliedRows]) that a signature written since [since] wrote: a local function's
+     * own `...` and `...'r`, not an enclosing function's. Each use of the function has its own, as each use of a top-level one has.
+     */
+    fun ownCallerRows(t: MezzeType, since: Int): Set<RowVar> =
+        suppliedRows(resolve(t)).filterTo(HashSet()) { (callerRow[it]?.signature ?: -1) >= since }
+
+    /** [t], a use of a local function, with each of [rows] ([ownCallerRows]) a row of this use's own. */
+    fun copyingRows(t: MezzeType, rows: Set<RowVar>): MezzeType {
+        val outer = copying
+        copying = rows
+        try { return walking { instantiate(t, false, HashMap(), it) } } finally { copying = outer }
+    }
+
     /**
      * The record rows [t] writes where its user supplies the value — a function's parameter, or a callback's result —
      * not only where the type hands one out. Such a row is the user's choice, as a generic row is: whatever record the
@@ -1459,6 +1479,9 @@ class Store(private val registry: DeclarationRegistry) {
         // more fields may go, and nothing it does says the row is empty.
         all && kind == RECORD -> r
         // A row the program wrote (`...`), for this use: it takes what a value has, not what a reader asks for.
+        // A row a local function's own signature writes where its caller supplies the record ([copyingRows]): this use's own.
+        kind == RECORD && copying?.contains(r) == true ->
+            map.getOrPut(r) { freshRow(kind).also { rowCopied[index(it)] = true; rowUser[index(it)] = r.isUserSpecified() } } as RowVar
         all -> map.getOrPut(r) { freshRow(kind).also { rowWritten[index(it)] = true; rowUser[index(it)] = r.isUserSpecified(); if (kind == EFFECT) rowOrigin[index(it)] = r } } as RowVar
         else -> r
     }

@@ -96,6 +96,8 @@ class Checker(internal val input: CoreInput) {
     internal class Local(val type: MezzeType, val poly: Boolean, val self: Self? = null) {
         /** The open effect rows a local function's own annotation wrote: each use of the function has its own. */
         var rows: Set<RowVar> = emptySet()
+        /** The record rows its own signature has its callers supply (`{ r: { x: Int, ... } }`): each use has its own, as at the top level. */
+        var recordRows: Set<RowVar> = emptySet()
     }
 
     internal class Env(private val names: Map<String, Local>, private val parent: Env?) {
@@ -1970,6 +1972,7 @@ class Checker(internal val input: CoreInput) {
                 l.self?.used = true
                 var ty = if (l.poly) use(l.type, all = false) else l.type
                 for (r in l.rows) ty = withRow(ty, r, s.writtenRowCopy(r))
+                if (l.recordRows.isNotEmpty()) ty = s.copyingRows(ty, l.recordRows)
                 return variable(name, null, e.loc, ty)
             }
             tops[name]?.let { t ->
@@ -3915,6 +3918,8 @@ class Checker(internal val input: CoreInput) {
                     }
                     val value: D
                     var rowed: MezzeType? = null
+                    // The signatures its annotation and its own typed parameters write come after this.
+                    val signaturesBefore = s.signatureCount
                     try {
                         ann?.let(s::suppliedByCaller)
                         value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
@@ -3967,7 +3972,7 @@ class Checker(internal val input: CoreInput) {
                             val general = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), copies)
                             s.generalize(general)
                             for (n in own.keys) annotationVars.remove(n)
-                            frame[name] = Local(general, true)
+                            frame[name] = Local(general, true).also { if (isLambda) it.recordRows = s.ownCallerRows(general, signaturesBefore) }
                             // The binding's type is written over variables of its own, named as the function wrote them.
                             val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                             statements += DLet(name, rowed ?: ann, value, isLambda, bound, st.loc)
@@ -3982,7 +3987,10 @@ class Checker(internal val input: CoreInput) {
                         val general = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), copies)
                         s.generalize(general)
                         for (n in ownWritten.keys) annotationVars.remove(n)
-                        if (!discarded) frame[name] = Local(general, true).also { it.rows = ownRows(ann, general, isLambda, st.value) }
+                        if (!discarded) frame[name] = Local(general, true).also {
+                            it.rows = ownRows(ann, general, isLambda, st.value)
+                            if (isLambda) it.recordRows = s.ownCallerRows(general, signaturesBefore)
+                        }
                         // The binding's type is written over variables of its own, named as the annotation wrote them.
                         val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), ownWritten.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                         statements += DLet(name, rowed ?: ann, value, isLambda, bound, st.loc)
@@ -3994,7 +4002,10 @@ class Checker(internal val input: CoreInput) {
                         s.lower(ty)
                         for (i in opened until abilities.open.size) abilities.open[i].let { o -> for (x in o.args) s.lower(x); for (x in o.assoc.values) s.lower(x) }
                     }
-                    if (!discarded) frame[name] = Local(ty, poly).also { it.rows = ownRows(ann, ty, isLambda, st.value) }
+                    if (!discarded) frame[name] = Local(ty, poly).also {
+                        it.rows = ownRows(ann, ty, isLambda, st.value)
+                        if (isLambda) it.recordRows = s.ownCallerRows(ty, signaturesBefore)
+                    }
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }
                     statements += DLet(name, rowed ?: ann, value, isLambda, shown, st.loc)
                     if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)

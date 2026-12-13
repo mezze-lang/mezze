@@ -169,6 +169,30 @@ class OpenRecordAbilityRuntimeTest {
         assertEquals(expected, run(labels.trimIndent() + "\n" + uses))
     }
 
+    /**
+     * A local helper whose signature writes a row its caller supplies runs as the same helper at the top level: each use takes
+     * its own record — closed literals with more fields, a caller's records of two rows — and a spread keeps the caller's fields.
+     * Before, every call of such a local helper with a record was refused (T0201).
+     */
+    @Test
+    fun `a local helper over open records runs as the top-level one does`() {
+        val helpers = """
+            let get = { r: { x: Int, ... } } -> r.x
+            let bump: { r: { x: Int, ...'r } } -> { x: Int, ...'r } = { r } -> { ...r, x = r.x + 1 }
+            let same: { r: { x: Int, ...'q }, s: { x: Int, ...'q } } with Eq { x: Int, ...'q } -> Bool = { r, s } -> r == s
+        """.trimIndent()
+        val body = """
+            "$d(int::to_str { n = get { r = a } + get { r = b } }) $d((bump { r = a }).y) $d(int::to_str { n = (bump { r = b }).z + (bump { r = b }).x }) $d(said { b = same { r = { x = 1, y = 1 }, s = { x = 1, y = 1 } } }) $d(said { b = same { r = { x = 1, y = 1 }, s = { x = 1, y = 2 } } })"
+        """.trimIndent()
+        val sig = ": { a: { x: Int, y: Str, ...'a }, b: { x: Int, z: Int, ...'b } } -> Str"
+        val call = "let main_value = f { a = { x = 1, y = \"s\", w = 0 }, b = { x = 10, z = 7 } }\nmain_value"
+        val expected = "11 s 18 same different"
+        val local = "use std::int\nuse labels::{ said }\nlet f$sig = { a, b } -> do\n" + (helpers + "\n" + body).prependIndent("  ") + "\n$call"
+        val top = "use std::int\nuse labels::{ said }\n$helpers\nlet f$sig = { a, b } -> $body\n$call"
+        assertEquals(expected, run(top))
+        assertEquals(expected, run(local))
+    }
+
     @Test
     fun `a parameter written open chooses as an inferred one does, in its own module and through a general caller`() {
         assertEquals("person a | owner b | c: person c | d: owner d", run(labels.trimIndent() + "\n" + """
