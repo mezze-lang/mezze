@@ -126,7 +126,7 @@ object StringOps {
         val s = args.string(0)
         val i = args.long(1)
         if (i < 0 || i >= s.length) MezzeVariant.none()
-        else MezzeVariant.some(s[i.toInt()].toString())
+        else MezzeVariant.someChar(s[i.toInt()])
     }
 
     // ==================== String, String -> Option Int ====================

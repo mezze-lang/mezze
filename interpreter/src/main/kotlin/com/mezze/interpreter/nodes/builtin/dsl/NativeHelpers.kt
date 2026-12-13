@@ -47,7 +47,7 @@ object NativeHelpers {
     @TruffleBoundary
     fun stringCharAt(s: String, i: Long): MezzeVariant {
         if (i < 0 || i >= s.length) return MezzeVariant.none()
-        return MezzeVariant.some(s[i.toInt()].toString())
+        return MezzeVariant.someChar(s[i.toInt()])
     }
 
     @TruffleBoundary

@@ -61,6 +61,9 @@ public final class MezzeVariant implements TruffleObject {
     // Cached None instance - singleton since it has no payload
     private static volatile MezzeVariant CACHED_NONE = null;
 
+    /** `Some c` for ASCII, filled on first use. See {@link #someChar(char)}. */
+    private static volatile MezzeVariant[] CACHED_SOME_ASCII = null;
+
     // Canonical builtin-constructor tags, cached once. Variant tags are a pure
     // deterministic function of the constructor name (TagRegistry.getOrCreateTag /
     // BuiltinTypes.computeVariantTag hash the name), so the same name yields the
@@ -458,6 +461,51 @@ public final class MezzeVariant implements TruffleObject {
      */
     public static MezzeVariant some(Object value) {
         return singlePayloadFused(TagRegistry.getGlobal(), SOME_TAG, value, "val");
+    }
+
+    /**
+     * `Some c` for a single character, from a cache for the ASCII range.
+     *
+     * <p>WHY. Seven natives wrap one character in a `Some` — `str::char_at`,
+     * the `Mut` string's `char_at`, `char::from_str`, `char::from_int`, stdin's
+     * `read_char` and two dispatch paths — and each allocated TWICE per call: a
+     * one-character `String` and the variant around it. MEASURED on
+     * `bench/cases/mutabi` kernel 7, SVM, by replacing the allocation with a
+     * constant while keeping the receiver lookup, the index read and the
+     * branch: **9 502 ps/iter with the allocation, 3 931 without** — the pair of
+     * allocations is 59% of the op.
+     *
+     * <p>SAFE BECAUSE A VARIANT IS IMMUTABLE AND ITS IDENTITY IS NOT OBSERVABLE
+     * from Mezze: there is no reference equality in the language and every
+     * field here is final. {@link #none()} has cached its singleton since long
+     * before this, which is the same argument already accepted.
+     *
+     * <p>PUBLISHED THROUGH A VOLATILE WRITE AFTER THE ARRAY IS COMPLETE, and
+     * deliberately NOT from a static initialiser. Two reasons: a racing reader
+     * must never see a half-filled array (it would hand out a null `Some`), and
+     * SVM runs static initialisers during the image build and folds what they
+     * produce — baking 128 variants, and the tag registration behind them, into
+     * the image at build time. A lost race builds a second array and discards
+     * it, which is harmless. This mirrors `none()`'s own lazy-volatile shape.
+     *
+     * <p>ASCII ONLY, so the cache is 128 entries rather than 65 536: beyond that
+     * the allocation is kept, because a cache big enough for every UTF-16 unit
+     * would cost more memory than the allocations it saves in any realistic
+     * program. Non-ASCII text therefore sees no change.
+     */
+    public static MezzeVariant someChar(char c) {
+        if (c >= 128) {
+            return some(String.valueOf(c));
+        }
+        MezzeVariant[] cache = CACHED_SOME_ASCII;
+        if (cache == null) {
+            cache = new MezzeVariant[128];
+            for (char k = 0; k < 128; k++) {
+                cache[k] = some(String.valueOf(k));
+            }
+            CACHED_SOME_ASCII = cache;
+        }
+        return cache[c];
     }
 
     /**

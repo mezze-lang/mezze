@@ -20,7 +20,7 @@ public final class CharNatives {
         if (s == null || s.isEmpty()) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(s.substring(0, 1));
+        return MezzeVariant.someChar(s.charAt(0));
     }
 
     @TruffleBoundary
@@ -28,7 +28,7 @@ public final class CharNatives {
         if (codePoint < 0 || codePoint > Character.MAX_CODE_POINT) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(String.valueOf((char) codePoint));
+        return MezzeVariant.someChar((char) codePoint);
     }
 
     @TruffleBoundary

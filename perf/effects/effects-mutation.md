@@ -107,7 +107,7 @@
 | `sort` | **UNMEASURED** | | | | |
 | `sort_by` | **UNMEASURED** | | | | |
 | `string_append` | **UNMEASURED** | | | | |
-| `string_char_at` | 9 502 |  |  | — | mutabi:7 SVM |
+| `string_char_at` | 4 074 |  |  | — | mutabi:7 SVM |
 | `string_clear` | **UNMEASURED** | | | | |
 | `string_delete` | **UNMEASURED** | | | | |
 | `string_insert` | **UNMEASURED** | | | | |

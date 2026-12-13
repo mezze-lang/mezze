@@ -639,7 +639,7 @@ public final class NativeDispatch extends MezzeNode {
     @TruffleBoundary
     private static MezzeVariant stringCharAt(String s, long i) {
         if (i < 0 || i >= s.length()) return MezzeVariant.none();
-        return MezzeVariant.some(String.valueOf(s.charAt((int) i)));
+        return MezzeVariant.someChar(s.charAt((int) i));
     }
 
     @TruffleBoundary

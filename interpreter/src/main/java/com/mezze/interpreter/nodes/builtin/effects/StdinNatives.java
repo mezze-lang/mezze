@@ -124,7 +124,7 @@ public final class StdinNatives {
         try {
             int c = reader.read();
             if (c < 0) return MezzeVariant.none();
-            return MezzeVariant.some(String.valueOf((char) c));
+            return MezzeVariant.someChar((char) c);
         } catch (IOException e) {
             return MezzeVariant.none();
         }

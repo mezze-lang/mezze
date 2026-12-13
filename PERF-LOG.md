@@ -497,8 +497,39 @@ already use. **19 437 -> 9 502 on SVM (2.05x), 8 906 -> 6 326 on the JVM
 
 IT LANDS AT `seq::get`, NOT AT THE BASELINE, AND THAT WAS PREDICTED: the op
 allocates a variant AND a String per call, and `seq::get` — typed, also
-returning an Option — sits at 7 701. The Option is the remaining floor and
-removing it is a different change.
+returning an Option — sits at 7 701. The Option is the remaining floor.
+
+**AND THEN THAT FLOOR CAME OFF TOO — 9 502 -> 4 074 ON SVM.** The ceiling was
+measured BEFORE building anything, by a probe that kept the receiver lookup, the
+index read and the branch and returned a constant instead of allocating:
+**3 931**, so the two allocations were 59% of the op. 316 `MezzeVariant.some`
+sites exist and SEVEN of them wrap a single character, so the fix is one shared
+`MezzeVariant.someChar(char)` with a 128-entry ASCII cache, used by
+`str::char_at`, the `Mut` string's `char_at`, `char::from_str`, `char::from_int`,
+stdin's `read_char` and two dispatch paths.
+
+| | SVM | JVM | young GCs (JVM) |
+|---|---|---|---|
+| before the port | 19 437 | 8 906 | 32 |
+| typed ABI only | 9 502 | 6 326 | 32 |
+| **+ the ASCII cache** | **4 074** | **3 356** | **2** |
+
+4 074 against a 3 931 ceiling means the cache captured essentially all of it, and
+the GC count falling 32 -> 2 says the same thing by a second route. **4.77x on
+SVM and 2.65x on the JVM for the op overall.**
+
+SOUND BECAUSE A VARIANT IS IMMUTABLE AND ITS IDENTITY IS NOT OBSERVABLE from
+Mezze — there is no reference equality in the language — and `none()` has cached
+its singleton since long before this, which is the same argument already
+accepted. Published through a volatile write after the array is complete and
+deliberately NOT from a static initialiser: a racing reader must never see a
+half-filled array, and SVM runs static initialisers at image build and folds what
+they produce, which would bake 128 variants and their tag registration into the
+image. ASCII only on purpose; non-ASCII still allocates and the test says so.
+
+The identity assertion is the only guard that can see this: bypassing the cache
+failed exactly the two tests that assert sharing, while all three VALUE tests
+passed.
 
 **IT WAS A NEGATIVE CONTROL AND I SPENT IT DELIBERATELY.**
 `ObjectReceiverTypedShapeTest` held `char_at` unported on purpose, asserting

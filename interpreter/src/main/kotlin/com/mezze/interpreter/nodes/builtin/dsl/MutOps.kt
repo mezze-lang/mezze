@@ -426,7 +426,7 @@ object MutOps {
      */
     private fun charAt(o: Any, v: Long): Any {
         val ch = mstr(o, "__native_mut_string_char_at").charAt(v.toInt())
-        return if (ch == '\u0000') MezzeVariant.none() else MezzeVariant.some(ch.toString())
+        return if (ch == '\u0000') MezzeVariant.none() else MezzeVariant.someChar(ch)
     }
 
     private val STRING_CHAR_AT = NativeOp("__native_mut_string_char_at",
