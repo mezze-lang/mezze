@@ -746,12 +746,42 @@ SHAPE**, and that shape is what the scalar-ABI rewrite produces. The measured
 prize is the whole 205 ps: kernel 6 would go from 634 to the tier control's ~423,
 i.e. the call becomes free, which is exactly what Java's 54 ps is.
 
-THE FIX has a clear shape: inline at `CallIndirectScalarIR` sites when
-`node.function` resolves to a statically-known target, reusing the inlinability
-test and substitution machinery that already exist. The open question is how
-often a user's top-level call is `CallDirectIR` versus
-`CallIndirectScalarIR` — stdlib forwarders are evidently the former, since the
-pass does accept wrappers, and `plain` is the latter.
+**AND IT IS GENERAL, NOT ONE KERNEL.** `TypedASTCompiler`'s lowering decides it
+with no reference to the callee at all:
+
+```kotlin
+if (!isInlineOpShape && argIR is MakeRecordIR && argIR.fields.isNotEmpty()
+        && argIR.fields.none { it.name == SPREAD_FIELD }) {
+    return CallIndirectScalarIR(fnIR, ..)
+}
+```
+
+**Any call with a non-empty record argument and no spread becomes an INDIRECT
+scalar call**, whether or not the callee is statically known — and since a Mezze
+call is written `f { x = .. }`, that is every call with arguments. Only zero-arg
+calls, spread args and the inline-operator shape take another route. The dumps
+agree: every `CallIndirectScalarIR` in `coresurface` reads its callee from a
+local slot (`function=ReadLocalIR(slot=1|2)`), none from a resolvable global.
+
+And `ProgramPasses` states the inliner's actual remit: *"Trivial-wrapper inlining
+for user code. Stdlib already inlined its own intra-stdlib calls at precompile
+time; **this pass picks up user-side calls into stdlib wrappers**."* So it is
+aimed at user→stdlib forwarders, and a user→user call was never in scope.
+
+**SO NO USER FUNCTION CALL IS EVER IR-INLINED, and each one costs a Truffle frame
+— ~205 ps, against Java's 54 ps for the same program.** That is the most general
+finding on this branch: it is not a kernel, a shape or a tier, it is every call
+in every Mezze program.
+
+THE FIX, now fully scoped: either lower a statically-known callee to
+`CallDirectIR` even when the argument is a record (so the existing inliner sees
+it), or teach the inliner to resolve `CallIndirectScalarIR` whose `function`
+names a known function. `ReadGlobalFnByHashIR` exists for exactly that naming, so
+the resolution path is available. The inlinability test, the size budget and the
+substitution machinery are all already written and already correct — this is a
+call-site recognition problem, not a new optimisation.
+
+
 
 
 
