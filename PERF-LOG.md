@@ -649,6 +649,40 @@ still 2.5x**, so the VALUE TYPE does matter — but not through either boxing si
 removing the result boxing moved this row 1%, and removing the operand boxing
 moved it 0%.
 
+#### THE PROFILE, and it explains all three null results at once
+
+JFR allocation sampling on the JVM, `recsplit` at n=1e9, same launcher options
+plus the recorder (the defaults are kept deliberately — dropping `--add-modules`
+would disable the SIMD path and `CUSTOMIZE_THRESHOLD` guards BUG 78):
+
+| | samples | allocated types |
+|---|---|---|
+| k5 spread, all-long path OFF | 9 706 | `Long` 4 215, `Object[]` 3 950, `MezzeRecord` 1 403 |
+| k5 spread, all-long path ON | **15 779** | `Long` **6 644**, `long[]` 4 606, `Object[]` 2 647, `MezzeRecord` 1 769 |
+| k4 explicit | 2 041 | `long[]` 956, `MezzeRecord` 927, `Long` **42** |
+
+**WITH THE ALL-LONG PATH ON, LONGS ARE STILL ALLOCATED — MORE OF THEM — AND A
+`long[]` ON TOP.** That path added an allocation without removing the boxing,
+which is precisely why it measured 1.48x WORSE on the JVM. And the explicit
+spelling allocates 42 Longs against the spread's thousands, so unboxed
+end-to-end is demonstrably achievable for this shape.
+
+**THE MECHANISM: BOXING SITS AT THE STORAGE BOUNDARY, AND CHANGING WHICH SIDE IS
+UNBOXED ONLY MOVES IT.** Object storage boxes what is WRITTEN into the record;
+`long[]` storage boxes what is READ out of it by any consumer expecting an
+Object. The operand fix addressed the write half, the all-long shape addressed
+the storage half, and neither alone can win because the other side then boxes —
+which is why both measured flat on SVM and why the JVM, whose reads are hotter
+here, actively prefers Object storage.
+
+So the fix is all three together, the way `MakeRecord2.doLongLong` already is:
+read the source's longs unboxed, take the written value as a primitive, and store
+into `long[]`. Any two of the three is what has been measured, and measured flat.
+
+JFR also inflated k5 from 3 091 to 9 522 ps while leaving k4 at 429, which is the
+same conclusion arriving as instrument overhead: allocation sampling charges per
+allocation, and only one of these kernels allocates.
+
 **WHAT IS NOW ELIMINATED, which is the standing value of this entry:** not the
 record build (the Str spread builds one for 1.14x over its explicit form), not
 the result storage (measured, 1%), not the operand array or the input box
