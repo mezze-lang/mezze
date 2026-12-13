@@ -193,14 +193,16 @@ class AbilityMethodCallTest {
 
             let test = 42.convert {}
 
-            # Another module may write another impl for Int: a use settles what it converts to.
+            # Another module may write another impl for Int: each use chooses what it converts to.
             let shown: Str = test
         """.trimIndent()
 
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         val typedProgram = typeChecker.typeCheck(parsedModule, Paths.get("."))
 
-        assertEquals(MezzeType.StringType, typedProgram.getVariableType("test"))
+        // USER 2026-12-13: the use does not settle `test` — it stays `'a with Convert 'a Int` — and is itself at Str.
+        assertTrue(typedProgram.getVariableType("test") is MezzeType.VarType, typedProgram.getVariableType("test").toString())
+        assertEquals(MezzeType.StringType, typedProgram.getVariableType("shown"))
     }
 
     @Test

@@ -635,7 +635,7 @@ class Checker(internal val input: CoreInput) {
                 s.generalize(t.type)
                 t.type = s.shared(t.type)
                 t.scheme = withConstraints(t.type, members.size, shared.takeIf { members.size > 1 }, t)
-            } else {
+            } else if (!constrainedValue(t)) {
                 // A value is not generalised: what its type leaves open is the module's, and no later function takes it as its own.
                 t.scheme = t.type
                 s.lower(t.type)
@@ -1224,6 +1224,36 @@ class Checker(internal val input: CoreInput) {
             }
             for (mine in byValue.values) { abilities.open.removeAll(mine.toSet()); for (o in mine) o.resolved = true }
         } finally { s.level = at }
+    }
+
+    /**
+     * A top-level value whose ability use nothing in its own definition settles keeps it: `'a with Convert 'a Int`. Each use
+     * chooses its own type, as it does through an import — beside the definition as in any other module. Its uses are those
+     * over the variables its own definition made and its type holds, one of them at a type an operation of its ability makes:
+     * the type a use chooses is then what chooses the impl. A use over one of those variables and another is the module's.
+     */
+    private fun constrainedValue(t: Top): Boolean {
+        if (!t.decl.isSimpleBinding || t.annotated || t.part || abilities.open.isEmpty() || s.prune(t.type) is FunctionType) return false
+        val held = HashSet<Int>().also { s.metas(t.type, it) }
+        held.retainAll { s.mentionsDeeper(VarType(TypeVar("t", 0, it))) }
+        if (held.isEmpty()) return false
+        val mine = ArrayList<Obligation>()
+        for (o in abilities.open) {
+            if (o.resolved) continue
+            val m = HashSet<Int>().also { into -> (o.args + o.assoc.values).forEach { s.metas(it, into) } }
+            if (m.none { it in held }) continue
+            if (!held.containsAll(m)) return false
+            mine += o
+        }
+        if (mine.none { o -> o.args.indices.any { i -> s.mentionsDeeper(o.args[i]) && abilities.producedBySomeOp(o.ability, i) } }) return false
+        s.generalize(t.type)
+        for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
+        t.type = s.shared(t.type)
+        t.scheme = t.type
+        t.constraints = keyed(mine)
+        abilities.open.removeAll(mine.toSet())
+        for (o in mine) o.resolved = true
+        return true
     }
 
     /**
@@ -1923,6 +1953,8 @@ class Checker(internal val input: CoreInput) {
                 if (t.done) {
                     t.uses++
                     t.usedBy += typingTop
+                    // A value that keeps a constraint: its type and constraints instantiated together, each use settling them.
+                    if (t.constraints.isNotEmpty()) return variable(name, null, e.loc, (use(FunctionType(RecordType(emptyMap()), t.scheme, null, t.constraints), ofValue = true) as FunctionType).returnType)
                     // An inherent operation written before an annotated declaration reads it as written: the declaration's own variables.
                     val early = earlyUses?.takeIf { t.annotated && (declAt[t.decl] ?: 0) > currentAt }
                     if (early == null) return variable(name, null, e.loc, use(t.scheme))
@@ -1975,7 +2007,7 @@ class Checker(internal val input: CoreInput) {
                 FunctionAbilityConstraint(def.name, c.typeArgs, abilityHash = c.abilityHash)
             }
             // Its type and constraints instantiated together: each use settles them.
-            val at = use(FunctionType(RecordType(emptyMap()), b.type, null, constraints)) as FunctionType
+            val at = use(FunctionType(RecordType(emptyMap()), b.type, null, constraints), ofValue = true) as FunctionType
             return variable(name, q, e.loc, at.returnType)
         }
         return variable(name, q, e.loc, use(importedType(found.binding)))
@@ -2016,13 +2048,13 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** A finished binding's type for one use: fresh variables, and an obligation per constraint. */
-    private fun use(scheme: MezzeType, all: Boolean = true, map: HashMap<Any, Any> = HashMap()): MezzeType {
+    private fun use(scheme: MezzeType, all: Boolean = true, map: HashMap<Any, Any> = HashMap(), ofValue: Boolean = false): MezzeType {
         if (scheme.isGround && (scheme !is FunctionType || scheme.abilityConstraints.isEmpty())) return scheme
         val t = s.instantiate(scheme, all, map)
         if (t is FunctionType && t.abilityConstraints.isNotEmpty()) {
             // Every constraint with every associated type it binds, whichever module the binding is from: a use is typed
             // the same beside the definition and through an import.
-            for (c in t.abilityConstraints) abilities.require(c)
+            for (c in t.abilityConstraints) abilities.require(c, ofValue = ofValue)
         }
         return t
     }

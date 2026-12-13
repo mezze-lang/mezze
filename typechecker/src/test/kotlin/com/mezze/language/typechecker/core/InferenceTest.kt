@@ -1682,10 +1682,16 @@ class InferenceTest {
         return out ?: "<none>"
     }
 
-    /** A top-level value whose ability use a later use settles takes that type. */
+    /**
+     * A top-level value whose ability use nothing in its own definition settles stays general: a use chooses its own type
+     * and does not settle the value's (USER 2026-12-13), beside the value as through an import. One use, at one type.
+     * Running it is ConstrainedValueAcrossModulesTest's; uses at several types are ConstrainedValueMatrixTest's.
+     */
     @Test
-    fun `a top-level value its uses settle`() {
-        assertEquals("Str", shown(convert + "let result = 42.convert {}\nlet s: Str = result\n", "result"))
+    fun `a top-level value its one use does not settle`() {
+        val code = convert + "let result = 42.convert {}\nlet s: Str = result\n"
+        assertEquals("'a with Convert 'a Int", shown(code, "result"))
+        assertEquals("Str", shown(code, "s"))
     }
 
     /** One nothing settles keeps a constrained value scheme — no function in it — and no impl is picked for it. */
@@ -1723,7 +1729,11 @@ class InferenceTest {
         val code = convert + "let r = 42.convert {}\nlet f = {} -> r\n"
         assertEquals("'a with Convert 'a Int", shown(code, "r"))
         assertEquals("{} with Convert 'a Int -> 'a", shown(code, "f"))
-        assertEquals("Str", shown(convert + "let r = 42.convert {}\nlet f = {} -> r\nlet s: Str = f {}\n", "r"))
+        // A call of f at Str chooses f's type there, not r's: r stays general (USER 2026-12-13).
+        val called = convert + "let r = 42.convert {}\nlet f = {} -> r\nlet s: Str = f {}\n"
+        assertEquals("'a with Convert 'a Int", shown(called, "r"))
+        assertEquals("{} with Convert 'a Int -> 'a", shown(called, "f"))
+        assertEquals("Str", shown(called, "s"))
     }
 
     /** A declared type left open takes, as a value bound under it, a constructor no declaration names: its `...`. */

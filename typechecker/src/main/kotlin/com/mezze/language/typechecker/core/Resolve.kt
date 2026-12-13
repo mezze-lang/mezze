@@ -235,9 +235,10 @@ class Resolve(
         return TypedLetDecl(decl.identity, "__toplevel_expr_$n", emptyList(), expr(d, type), TypeScheme(emptyList(), emptyList(), type), false, decl.loc)
     }
 
-    /** Whether [name] is an imported value whose type keeps a constraint: each use is at the type it settled. */
-    private fun constrainedImport(name: String, qualifier: ParsedModulePath?): Boolean {
-        if (qualifier == null && (names.containsKey(name) || tops.containsKey(name))) return false
+    /** Whether [name] is a value whose type keeps a constraint, this module's or an import: each use is at the type it settled. */
+    private fun constrainedValue(name: String, qualifier: ParsedModulePath?, binding: BindingRef): Boolean {
+        if (qualifier == null) tops[name]?.let { return binding is BindingRef.ByHash && it.constraints.isNotEmpty() }
+        if (qualifier == null && names.containsKey(name)) return false
         val all = imports?.importedBindings ?: return false
         val b = (if (qualifier != null) all["${qualifier.shortName}::$name"] ?: all[name] else all[name]) ?: return false
         return b.valueConstraints.isNotEmpty()
@@ -265,10 +266,10 @@ class Resolve(
      * chooses the impls it runs with.
      */
     private fun variable(d: DVar, ctx: MezzeType?, callee: Boolean): TypedVar {
-        val declared = if (constrainedImport(d.name, d.qualifier)) null else identifierType(d.name, d.qualifier, ctx)
+        val binding = b.sourceBinding(d.name, d.qualifier)
+        val declared = if (constrainedValue(d.name, d.qualifier, binding)) null else identifierType(d.name, d.qualifier, ctx)
         val asked = declared is FunctionType && declared.abilityConstraints.any { c -> c.typeArgs.any { it.holdsTypeVar() } }
         // A function made by a call (`let h = compose { f = …, g = … }`) that keeps a constraint is a value, called or not.
-        val binding = b.sourceBinding(d.name, d.qualifier)
         val made = asked && d.qualifier == null && binding is BindingRef.ByHash && tops[d.name]?.let { t -> !t.part && unparenthesised(t.decl.value) !is ParsedLambda } == true
         val type = if (declared == null || (asked && (!callee || made))) z(d.ty).takeUnless { it.holdsUnknownPlaceholder() } ?: declared ?: z(d.ty) else declared
         return TypedVar(d.name, binding, closeGeneratedRowVars(type, s.kept), d.loc)

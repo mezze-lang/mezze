@@ -69,6 +69,9 @@ class Obligation(val ability: AbilityDef, val args: List<MezzeType>, val assoc: 
     /** Arose in an operation of a performer typed in a ring with the functions that install it: their bodies may yet settle it. */
     var inRing = false
 
+    /** Brought by a use of a value that keeps a constraint: the use's type chooses its impl, as at the operation the value is made by — not one impl alone fitting what is known. */
+    var ofValue = false
+
     /** Its place among the uses of its module, in the order they arose. */
     var seq = 0
     var site: com.mezze.language.parsedast.Loc? = null
@@ -275,9 +278,10 @@ class Abilities(
     }
 
     /** A new obligation, tried at once. */
-    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, required: Boolean = false, written: Boolean = false, parent: Obligation? = null): Obligation {
+    fun require(a: AbilityDef, args: List<MezzeType>, assoc: Map<String, MezzeType>, required: Boolean = false, written: Boolean = false, parent: Obligation? = null, ofValue: Boolean = false): Obligation {
         val full = if (assoc.size == a.assoc.size) assoc else LinkedHashMap(assoc).also { m -> for ((n, _) in a.assoc) m.getOrPut(n) { s.fresh() } }
         val o = Obligation(a, args, full)
+        o.ofValue = ofValue
         o.required = required
         o.seq = uses++
         // What an impl requires arises where the use it answers did, whenever that impl is chosen.
@@ -291,7 +295,7 @@ class Abilities(
     }
 
     /** A scheme's constraint, its variables already those of the use: the obligation it brings. */
-    fun require(c: FunctionAbilityConstraint, written: Boolean = false): Obligation {
+    fun require(c: FunctionAbilityConstraint, written: Boolean = false, ofValue: Boolean = false): Obligation {
         val a = named(c.abilityName, c.abilityHash) ?: run {
             // Another ability of that name is in scope: its impls are not impls of the one asked for.
             if (registry.lookupAbility(c.abilityName) != null) throw TypeError("no-impl",
@@ -301,7 +305,7 @@ class Abilities(
             throw com.mezze.language.typechecker.printing.Faults.abilityNotDefined(c.abilityName, site)
         }
         check(c.typeArgs.size == a.params.size) { "a constraint fills its ability's parameters where it is written (V0705)" }
-        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written = written)
+        return require(a, c.typeArgs, c.associatedTypeBindings.mapKeys { key(it.key) }, written = written, ofValue = ofValue)
     }
 
     /** Set by a diagnosis. [decided]: an impl gives an associated type — the diagnosis makes it so, and remembers where the type came from. */
@@ -543,7 +547,7 @@ class Abilities(
         // An impl written for this very ability is its impl; one for another ability of the same name is not.
         if (matches > 1 && owns == 1) { chosen = own; chosenMap = ownMap; matches = 1; if (specific !== own) { specifics = 0; specific = null } }
         // One impl alone fits what is known of the arguments, and something is known: the rest are that impl's.
-        if (wait != null && waiting == 1 && matches == 0 && !strict && o.args.size > 1 &&
+        if (wait != null && waiting == 1 && matches == 0 && !strict && !o.ofValue && o.args.size > 1 &&
             o.args.any { !s.isUnbound(s.prune(it)) } && o.args.all { val p = s.prune(it); s.isUnbound(p) || !s.mentionsMeta(p) }
         ) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
         if (closing && wait != null && waiting == 1 && matches == 0 && !strict) { chosen = waitingImpl; chosenMap = waitingMap; matches = 1; wait = null }
