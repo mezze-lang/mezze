@@ -54,15 +54,12 @@ Expected stdout (seed = 42 → reproducible byte-for-byte):
 
 ## Prerequisites
 
-- **numpy in a GraalPy venv** — GraalPy 25.0.3 does not carry numpy
-  by default, and its Meson build is memory-hungry. In this repo
-  `just polyglot-setup-python` primes a shared venv at
-  `interpreter/build/graalpy-venv/venv/`; `Mezze.toml` points
-  `python_path` at that venv's site-packages. `mez sync` will also
-  attempt a per-project `graalpy -m pip install --target .deps/python
-  numpy` from the `mezze-python` provider template — that succeeds
-  only on machines with `graalpy` on `PATH`, so the `python_path`
-  fallback is what makes the demo work on this dev environment.
+- **numpy via pip** — `mez sync` runs the `mezze-python` provider
+  template, `pip install --target .deps/python numpy==2.2.4`, with a
+  GraalPy mez assembles from its own jars, and the runtime points
+  `python.PythonPath` at `.deps/python`. 2.2.4 is the version GraalPy
+  25.0 has a prebuilt wheel for; see `examples/polyglot_numpy/README.md`
+  for why, and for the `libstdc++.so.6` note.
 - **asciichart via npm** — installed automatically by `mez sync`
   under `.deps/node/node_modules/node_modules/`. `[polyglot.js]
   node_modules` points GraalJS's CommonJS resolver at that

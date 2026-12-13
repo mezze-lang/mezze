@@ -5,42 +5,28 @@ ops, and receives real numeric answers back through the InteropLibrary.
 No numpy-specific glue in the Mezze runtime — just the generic
 `Foreign` surface from `std::polyglot::core`.
 
-## Prerequisites — install numpy into a GraalPy venv
-
-GraalPy 25.0.3 does not ship numpy out of the box. numpy's Meson
-build spawns a JVM per compilation task; the default parallel (-j)
-setting exhausts memory during the AVX2 dispatch header generation
-and the build is OOM-killed. Force the compile jobs to 1 and the
-build takes ~25 minutes but succeeds — GraalPy's own patched
-`numpy 1.26.4` sdist is applied automatically:
+## Prerequisites — `mez sync`
 
 ```
-just polyglot-setup-python
+mez sync
 ```
 
-That recipe expands to (from an initialised GraalPy launcher):
+`[polyglot.python] packages = ["numpy==2.2.4"]` makes `mez sync` run the
+`mezze-python` provider's install template, `pip install --target
+.deps/python numpy==2.2.4`, with a GraalPy that mez assembles from the jars
+it already resolved — no `graalpy` on `PATH`. The runtime then points
+`python.PythonPath` at `.deps/python`.
 
-```
-interpreter/build/graalpy-venv/venv/bin/graalpy -m pip install \
-    --no-cache-dir \
-    --config-settings=setup-args=-Dblas=none \
-    --config-settings=setup-args=-Dlapack=none \
-    --config-settings=compile-args=-j1 \
-    'numpy==1.26.4'
-```
+numpy is pinned to 2.2.4 because that is the version GraalPy 25.0 has a
+prebuilt wheel for (from `https://www.graalvm.org/python/wheels/`), so the
+install is a 20 MB download. Any other version is built from source, which
+needs Cython, a C compiler and roughly 25 minutes with
+`--config-settings=compile-args=-j1`.
 
-`--config-settings=compile-args=-j1` is the key flag — it caps
-Meson/ninja to a single compile job, which keeps peak memory well
-under the ~27 GB machine limit. The BLAS/LAPACK opt-outs skip a
-few third-party checks that GraalPy doesn't need.
-
-The `MezzeTestHelper.runWithPythonIsolate` helper auto-wires
-`python.PythonPath` to
-`interpreter/build/graalpy-venv/venv/lib/python3.12/site-packages`
-when that path exists, so `NumpyInteropTest` picks it up. It also
-enables `python.IsolateNativeModules` so numpy's
-`_multiarray_umath.so` can be loaded from more than one Context in
-the same JVM.
+numpy's native extension links `libstdc++.so.6`. On a host where the dynamic
+loader cannot find it by default (NixOS, for one), put it on
+`LD_LIBRARY_PATH` before running, or `import numpy` fails with
+`NFIUnsatisfiedLinkError: libstdc++.so.6`.
 
 ## Run (JVM, ~1s)
 
@@ -101,7 +87,7 @@ same reductions.
 - Import a Python module (`numpy`) into a polyglot Context declared
   by Mezze code — no Java glue.
 - Round-trip Python floats through Mezze `Foreign` values, coerce
-  back to Mezze `Float` with `.as_float{}`.
+  back to Mezze `Float` with `.float{}`.
 - Invoke numpy method dispatch (`.mean()`, `.sum()`) through
   `invoke_member` on a `Foreign`.
 - Element-wise numpy addition + reduction over the result.

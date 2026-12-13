@@ -19,27 +19,26 @@ entry = "main"
 # at the GitHub repo whose actual name uses hyphens. Mezze module
 # segments can't contain hyphens, so the key stays underscore.
 #
-# 0.3.0 / 0.2.1 pins pull in the Result-flavored inherent impls on
-# `Result <Lang>Foreign InteropError`, so `Python.eval { … }.as_str {}`
-# and `Js.eval { … }.as_str {}` chain-coerce without a helper `match`.
-# mezze-js 0.2.1 also switches `runtime_dir` to `.deps/node` so
-# npm's natural layout applies and no `node_modules` override is
+# An entry point yields a bare, error-carrying foreign, so
+# `Python.eval { … }.str {}` and `Js.eval { … }.str {}` chain-coerce
+# without a helper `match`. mezze-js's `runtime_dir` is `.deps/node`,
+# so npm's natural layout applies and no `node_modules` override is
 # needed on the consumer side.
 [dependencies]
-mezze_python = "github:mezze-lang/mezze-python@0.6.1"
-mezze_js     = "github:mezze-lang/mezze-js@0.5.1"
+mezze_python = "github:mezze-lang/mezze-python@0.7.0"
+mezze_js     = "github:mezze-lang/mezze-js@0.6.0"
 
 # `[polyglot.python]` opts this project in to GraalPy. `packages` is
 # the "polyglot-as-a-package" surface: `mez sync` runs the
 # `mezze-python` provider's install template
 # (`graalpy -m pip install --target .deps/python <packages>`) so
-# numpy lands under `.deps/python/`. On dev machines where `graalpy`
-# is not on `PATH`, the fallback `python_path` below picks up the
-# shared GraalPy venv this repo ships (see
-# `just polyglot-setup-python`).
+# numpy lands under `.deps/python/`, and the runtime points
+# `python.PythonPath` there. mez supplies GraalPy itself, so no
+# `graalpy` is needed on `PATH`. numpy is pinned to 2.2.4, the version
+# GraalPy 25.0 has a prebuilt wheel for; any other version is built from
+# source, which needs Cython, a C compiler and a long build.
 [polyglot.python]
-packages    = ["numpy>=1.24.0"]
-python_path = "../../interpreter/build/graalpy-venv/venv/lib/python3.12/site-packages"
+packages    = ["numpy==2.2.4"]
 
 # GraalPy embedded in the JVM must use the Java POSIX backend to
 # avoid clashing with the host runtime's `libc` state.

@@ -145,9 +145,9 @@ let main = {} -> perform Console in perform GraalWasm in do
   println { msg = "Module: $(int::to_str { n = bytes::size { b = wasm_bytes } }) bytes" }
   println { msg = "" }
 
-  match Wasm.load_module { bytes = wasm_bytes, name = "arith" } is
-    Err { ... } -> println { msg = "load_module failed" }
-    Ok { val = mod } -> run_demo { mod }
+  # `load_module` yields a bare (error-carrying) WasmForeign like every other
+  # verb: a failed load rides through `run_demo` and surfaces at its crossings.
+  run_demo { mod = Wasm.load_module { bytes = wasm_bytes, name = "arith" } }
 
   println { msg = "" }
   println { msg = "== done ==" }

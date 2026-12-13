@@ -9,7 +9,7 @@
 # for the other languages — the verb surface reads the same across all of them.
 #
 # Run:  mez dev --no-watch
-use std::effects::log::{ println, Console, Log }
+use std::effects::log::{ println, Console }
 use mezze_js::js::{ Js, GraalJs }
 use std::int
 

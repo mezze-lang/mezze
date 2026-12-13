@@ -12,34 +12,27 @@
 #
 # Run:  just mez-run-js-demo
 use std::effects::log::{println, Console, Log}
-use std::polyglot::core::{ InteropError }
-use mezze_js::js::{ Js, GraalJs, JsForeign, from_int, from_str }
+use mezze_js::js::{ Js, GraalJs, JsForeign }
 use std::float
 use std::int
 
 ## Coerce a JsForeign result to a Mezze Float and print it.
-let show_float: { label: Str, r: Result JsForeign InteropError } -> {} <Log, *>
-  = { label, r } -> match r is
-    Ok { val = f } -> match f.float{} is
-      Ok { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
-      Err { ... } -> println { msg = "  $(label): could not coerce to float" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_float: { label: Str, r: JsForeign } -> {} <Log, *>
+  = { label, r } -> match r.float{} is
+    Ok { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
 ## Coerce a JsForeign result to a Mezze Int and print it.
-let show_int: { label: Str, r: Result JsForeign InteropError } -> {} <Log, *>
-  = { label, r } -> match r is
-    Ok { val = f } -> match f.int{} is
-      Ok { val = n } -> println { msg = "  $(label) = $(int::to_str { n })" }
-      Err { ... } -> println { msg = "  $(label): could not coerce to int" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_int: { label: Str, r: JsForeign } -> {} <Log, *>
+  = { label, r } -> match r.int{} is
+    Ok { val = n } -> println { msg = "  $(label) = $(int::to_str { n })" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
 ## Coerce a JsForeign result to a Mezze Str and print it.
-let show_str: { label: Str, r: Result JsForeign InteropError } -> {} <Log, *>
-  = { label, r } -> match r is
-    Ok { val = f } -> match f.str{} is
-      Ok { val = s } -> println { msg = "  $(label) = $(s)" }
-      Err { ... } -> println { msg = "  $(label): could not coerce to str" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_str: { label: Str, r: JsForeign } -> {} <Log, *>
+  = { label, r } -> match r.str{} is
+    Ok { val = s } -> println { msg = "  $(label) = $(s)" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
 let main = {} -> perform Console in perform GraalJs in do
   println { msg = "== Mezze x JavaScript — polyglot demo ==" }
@@ -87,9 +80,10 @@ let main = {} -> perform Console in perform GraalJs in do
   show_str { label = "slice ", r = slice_r }
 
   # ---- Date via .new{} ----
-  # A flat chain on the `Result JsForeign` mirror impl: eval the `Date`
-  # constructor, `.new{}` it, then invoke `.getFullYear()` — each step stays a
-  # `Result`, so no `match` is needed between steps; `show_int` coerces at the end.
+  # A flat chain on the bare (error-carrying) `JsForeign`: eval the `Date`
+  # constructor, `.new{}` it, then invoke `.getFullYear()` — a failure anywhere
+  # rides through as an errored handle, so no `match` is needed between steps;
+  # `show_int`'s `.int{}` crosses to a `Result` at the end.
   println { msg = "" }
   println { msg = "Date via .new{}:" }
   show_int {

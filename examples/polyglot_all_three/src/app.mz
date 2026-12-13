@@ -1,37 +1,31 @@
 # Polyglot: JVM + Python + JavaScript, all in one Mezze program.
 
 use std::effects::log::{println, Console, Log}
-use std::polyglot::core::{ InteropError }
 use std::polyglot::jvm::{ Jvm, JvmHost, JvmForeign, from_int as jvm_from_int }
 use mezze_python::python::{ Python, GraalPy, PyForeign }
 use mezze_js::js::{ Js, GraalJs, JsForeign }
 use std::float
 use std::int
 
-let show_py_float : { label: Str, r: Result PyForeign InteropError } -> {} <Log>
-  = { label, r } -> match r is
-    Ok  { val = f } -> match f.float {} is
-      Ok  { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
-      Err { ... } -> println { msg = "  $(label): could not coerce" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_py_float : { label: Str, r: PyForeign } -> {} <Log>
+  = { label, r } -> match r.float{} is
+    Ok  { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
-let show_js_float : { label: Str, r: Result JsForeign InteropError } -> {} <Log>
-  = { label, r } -> match r is
-    Ok  { val = f } -> match f.float {} is
-      Ok  { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
-      Err { ... } -> println { msg = "  $(label): could not coerce" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_js_float : { label: Str, r: JsForeign } -> {} <Log>
+  = { label, r } -> match r.float{} is
+    Ok  { val = d } -> println { msg = "  $(label) = $(float::to_str { n = d })" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
-let show_js_str : { label: Str, r: Result JsForeign InteropError } -> {} <Log>
-  = { label, r } -> match r is
-    Ok  { val = f } -> match f.str {} is
-      Ok  { val = s } -> println { msg = "  $(label) = $(s)" }
-      Err { ... } -> println { msg = "  $(label): could not coerce" }
-    Err { ... } -> println { msg = "  $(label): guest error" }
+let show_js_str : { label: Str, r: JsForeign } -> {} <Log>
+  = { label, r } -> match r.str{} is
+    Ok  { val = s } -> println { msg = "  $(label) = $(s)" }
+    Err { ... } -> println { msg = "  $(label): coerce failed / guest error" }
 
-# JVM is the reference provider: `Jvm.class` / `.method` yield a BARE (error-carrying)
-# `JvmForeign`, not a `Result` (unlike `Python.eval` / `Js.eval`). So these helpers
-# take the bare handle and `.str{}` / `.int{}` CROSS it to a `Result` at the end.
+# Every entry point — `Python.eval`, `Js.eval`, `Jvm.class` — yields a BARE
+# (error-carrying) foreign, not a `Result`. So every helper takes the bare handle
+# and `.float{}` / `.str{}` / `.int{}` CROSS it to a `Result` at the end, where
+# any carried guest error surfaces.
 let show_jvm_str : { label: Str, r: JvmForeign } -> {} <Log>
   = { label, r } -> match r.str {} is
     Ok  { val = s } -> println { msg = "  $(label) = $(s)" }
