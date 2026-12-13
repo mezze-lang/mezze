@@ -712,11 +712,48 @@ Java's costs nothing because it ceases to be a call. This is the most fundamenta
 operation in the language and it is now the second-largest ranked gap after the
 abort, ahead of random at 10.8x.
 
-NEXT: find out why a monomorphic guest call is not inlined into its caller's
-tree. `DirectCallNode.forceInlining()` is already used in several operations
-(`OpCallNode`'s PIC, `CallIndirectScalar1`'s stable paths), so the machinery
-exists — the question is whether `CallDirect`'s path uses it and, if it does, why
-the cost survives.
+#### WHY: the call IS force-inlined. What it is NOT is IR-inlined.
+
+Four things eliminated in order, each by measurement or by reading:
+
+1. **Truffle-level inlining is already on.** `CallDirect1` uses
+   `createForceInlined`, and `CallIndirectScalar1`'s cached paths use
+   `createInlined` — which also calls `node.forceInlining()`. Different names,
+   same thing. The callee IS inlined into the caller's compilation unit.
+2. **The dispatch route is not the cost.** New kernel 13 calls a TWO-argument
+   function, which `needsScalarMarker` (it requires `args.size() == 1`) sends
+   down `CallDirect2` — a constant target, no function-value read, no guard,
+   and it builds a record. One-arg scalar (indirect): **634**. Two-arg direct:
+   **627**. Identical. So neither the indirection, the guard, the global read
+   nor the record build is where the 205 ps lives.
+3. **What is left is the FRAME.** Truffle's `forceInlining` runs the callee
+   inside the caller's compilation unit but still gives it its own
+   `VirtualFrame` and argument array. Java's 54 ps splices the body and has
+   neither — it stops being a call at all.
+4. **And Mezze's IR-level inliner cannot reach this call site.**
+   `TrivialWrapperInliner` inlines at `CallDirectIR` sites, where a `targetHash`
+   is known. `plain { x = i }` lowers to `CallIndirectScalarIR`, whose callee is
+   a VALUE expression — `ParamScalarizer` builds it as
+   `CallIndirectScalarIR(n.function, ..)`, preserving the callee node — and the
+   inliner's only `CallIndirectScalarIR` case is a structural traversal that
+   recurses into `function` and `args` and inlines nothing.
+   `MEZZE_TRACE_WRAPPER=1` confirms the callee side is fine: `plain` is never
+   declined; the decline list is all `has-captures`, `has-locals`,
+   `param-read-count-failed` and one `body-call-not-scalar-abi`.
+
+**SO A PERFECTLY INLINABLE CALLEE IS NOT INLINED BECAUSE OF THE CALL SITE'S
+SHAPE**, and that shape is what the scalar-ABI rewrite produces. The measured
+prize is the whole 205 ps: kernel 6 would go from 634 to the tier control's ~423,
+i.e. the call becomes free, which is exactly what Java's 54 ps is.
+
+THE FIX has a clear shape: inline at `CallIndirectScalarIR` sites when
+`node.function` resolves to a statically-known target, reusing the inlinability
+test and substitution machinery that already exist. The open question is how
+often a user's top-level call is `CallDirectIR` versus
+`CallIndirectScalarIR` — stdlib forwarders are evidently the former, since the
+pass does accept wrappers, and `plain` is the latter.
+
+
 
 ### 5p. `abort` HAD NO FAST PATH WHERE `resume` HAS ONE — fixed, 1.09x, and the chain has more links than one
 

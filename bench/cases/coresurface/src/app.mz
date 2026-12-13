@@ -106,6 +106,26 @@ let k_tier = { n } -> do
 ##    more than kernel 8 the difference is dispatch and not work.
 let plain = { x } -> x + 1
 
+## 13. THE SAME CALL WITH TWO ARGUMENTS, which is a DIFFERENT DISPATCH and not
+##     more work. `needsScalarMarker` in `BytecodeCompiler` requires
+##     `args.size() == 1`, so a one-argument scalar call falls through to
+##     `CallIndirectScalar1` — the callee is read as a runtime VALUE and guarded
+##     every iteration — while a TWO-argument call takes `CallDirect2`, whose
+##     target is a constant operand with no read and no guard.
+##
+##     So 13 against 6 prices the DISPATCH: 13 does strictly more work (two
+##     fields instead of one, a record instead of a scalar) and should therefore
+##     be slower. If it is FASTER, the indirect scalar path costs more than the
+##     record build it was introduced to avoid, and a direct scalar call is worth
+##     building. Both call a function whose body is one add.
+let plain2 = { x, y } -> x + y
+
+let k_direct2 = { n } -> do
+  let go = { i, acc } ->
+    if i <= 0 then acc
+    else go { i = i - 1, acc = acc + plain2 { x = i, y = 1 } - 1 }
+  go { i = n, acc = 0 }
+
 let k_direct = { n } -> do
   let go = { i, acc } ->
     if i <= 0 then acc
@@ -273,4 +293,11 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "12 dict, top-level, no annotation", n = n, r = time_it { f = {} -> k_dict_bare { n = n } } }
     report { name = "12 dict, top-level, no annotation", n = n, r = time_it { f = {} -> k_dict_bare { n = n } } }
     report { name = "12 dict, top-level, no annotation", n = n, r = time_it { f = {} -> k_dict_bare { n = n } } }
+  else if k == 13 then do
+    k_direct2 { n = n }
+    k_direct2 { n = n }
+    k_direct2 { n = n }
+    report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
+    report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
+    report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
   else println { msg = "unknown kernel" }
