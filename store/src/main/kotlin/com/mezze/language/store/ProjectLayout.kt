@@ -55,6 +55,17 @@ object ProjectLayout {
     @JvmStatic
     var storeDirOverride: File? = null
 
+    /**
+     * Set by a process that serves many projects at once (the language server
+     * `mez lsp` starts): the store a project's own configuration names
+     * (`[paths] store`, `MEZZE_STORE_DIR`), resolved by the CLI's one config
+     * resolver, or null for the default. Consulted after [storeDirOverride], so
+     * the editor and `mez check` open the same store for a project.
+     */
+    @Volatile
+    @JvmStatic
+    var storeDirResolver: ((File) -> File?)? = null
+
     // ───── top-level layout ─────
 
     /** The per-project metadata dir. Sits next to `Mezze.toml`. */
@@ -102,11 +113,12 @@ object ProjectLayout {
     // ───── resolvers ─────
 
     /**
-     * Resolve `<projectRoot>/.mez/`, honoring [storeDirOverride] and
-     * [STORE_DIR_ENV]. Used by every other resolver here — do not bypass it.
+     * Resolve `<projectRoot>/.mez/`, honoring [storeDirOverride],
+     * [storeDirResolver] and [STORE_DIR_ENV]. Used by every other resolver here — do not bypass it.
      */
     fun projectDir(projectRoot: File): File {
         storeDirOverride?.let { return it }
+        storeDirResolver?.invoke(projectRoot)?.let { return it }
         val env = System.getenv(STORE_DIR_ENV)?.takeIf { it.isNotBlank() }
         return if (env != null) File(env) else File(projectRoot, PROJECT_DIR)
     }

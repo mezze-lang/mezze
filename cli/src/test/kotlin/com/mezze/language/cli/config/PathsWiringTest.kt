@@ -58,4 +58,19 @@ class PathsWiringTest {
         assertEquals(File(plain, ".mez"), ProjectLayout.projectDir(plain))
         assertEquals(emptyMap<String, String>(), ActiveConfig.childEnv())
     }
+
+    @Test fun `the language server opens each project's store where its paths store puts it`() {
+        // `mez lsp` resolves no configuration up front (its projects come from the
+        // editor); each project it opens must still get the store `mez check` uses.
+        val root = project("store = \"state\"")
+        val other = File(dir, "q").apply { mkdirs() }
+        File(other, "Mezze.toml").writeText("[package]\nname = \"q\"\nversion = \"0.1.0\"\n")
+        ActiveConfig.installPerProjectStore()
+        assertNull(ProjectLayout.storeDirOverride)
+        com.mezze.language.codebase.SQLiteMezzeStore.openProject(root).close()
+        assertEquals(true, File(root, "state/store/src.sqlite").isFile)
+        assertEquals(false, File(root, ".mez").exists())
+        // a project without `[paths] store` keeps the default, in the same server
+        assertEquals(File(other, ".mez/store/src.sqlite"), ProjectLayout.srcFile(other))
+    }
 }

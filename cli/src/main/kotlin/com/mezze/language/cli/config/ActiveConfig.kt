@@ -87,6 +87,30 @@ object ActiveConfig {
         else mapOf(ConfigResolver.ENV_STORE_DIR to store.value.absolutePath)
     }
 
+    /**
+     * For a process that serves many projects (`mez lsp`): every project's store
+     * is the one its own configuration names, resolved here (Mezze.toml's
+     * `[paths] store`, then `MEZZE_STORE_DIR` over it) exactly as `mez check`
+     * resolves it from that project, so the editor and the CLI share one store.
+     * A configuration problem is `mez check`'s to report, not the editor's.
+     */
+    fun installPerProjectStore() {
+        com.mezze.language.store.ProjectLayout.storeDirResolver = { root -> storeFor(root) }
+    }
+
+    /** The store [root]'s configuration names, or null for the default `<root>/.mez`. */
+    fun storeFor(root: File): File? {
+        val store = ConfigResolver.resolve(ConfigResolver.Inputs(
+            projectRoot = root,
+            manifestText = File(root, "Mezze.toml").takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() },
+            env = System.getenv(),
+            flags = ConfigFlags.EMPTY,
+            cwd = File(System.getProperty("user.dir")),
+            userHome = File(System.getProperty("user.home")),
+        )).config.paths.store
+        return store.value.takeIf { store.source != Source.Default }
+    }
+
     /** For tests: forget everything installed. */
     fun reset() {
         current = null
@@ -95,6 +119,7 @@ object ActiveConfig {
         MezzeHome.homeOverride = null
         DepsDirs.rootOverride = null
         com.mezze.language.store.ProjectLayout.storeDirOverride = null
+        com.mezze.language.store.ProjectLayout.storeDirResolver = null
     }
 }
 

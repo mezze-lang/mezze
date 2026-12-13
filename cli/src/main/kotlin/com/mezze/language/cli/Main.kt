@@ -1005,6 +1005,9 @@ private fun handleLspCommand(args: List<String>) {
     // BuildInfo.VERSION so the version reported via LSP `initialize`'s
     // ServerInfo matches `mez --version`.
     // A log of its own on disk: an editor shows a server's stderr only sometimes, and not at all once it is gone.
+    // Each project the editor opens keeps its store where its configuration
+    // (`[paths] store`, MEZZE_STORE_DIR) puts it: the store `mez check` uses.
+    com.mezze.language.cli.config.ActiveConfig.installPerProjectStore()
     val log = com.mezze.language.lsp.ServerLog.openDefault()
     log?.install(BuildInfo.VERSION, args)
     com.mezze.language.lsp.startServer(System.`in`, System.out, BuildInfo.VERSION, log)
