@@ -592,9 +592,41 @@ boxed path.
 **WHAT THIS DOES NOT FIX, stated plainly: the carried spread is still 7 918
 against 1 951 for the explicit spelling — the 4x that made this row interesting
 is untouched.** The win is confined to the shape whose result is discarded, which
-is the rarer one. What the measurement does establish is that the boxing was
-never the carried shape's problem on SVM: removing it entirely moved that row by
-1%. Whatever the remaining 4x is, it is not the `Long` allocations.
+is the rarer one. What the measurement does establish is that boxing the RESULT
+was never the carried shape's problem on SVM: removing it entirely moved that row
+by 1%.
+
+#### And the Str pair says where the 4x actually is: the OPERAND array, not the build
+
+The case already carries a Str-valued pair, whose values are Objects and so need
+no boxing anywhere. With the all-long path shipped, SVM, net of the 524 control:
+
+| | explicit | spread | spread / explicit |
+|---|---|---|---|
+| **long pair** | 1 447 | **7 487** | **5.2x** |
+| **Str pair** | 1 846 | **2 105** | **1.14x** |
+
+**SPREADING A TWO-LONG RECORD COSTS 3.6x SPREADING A TWO-STR RECORD, WHILE THE
+EXPLICIT SPELLING RUNS THE OTHER WAY** — longs 1 447 against Strs 1 846, which is
+the order unboxed storage should give. The same inversion is on the JVM: 2 705
+against 1 515 net, so 1.8x there.
+
+That rules the record BUILD out, because the Str spread builds one too and costs
+almost nothing over its explicit spelling. What the long pair has and the Str
+pair does not is a PRIMITIVE passing through `SpreadRecord`'s
+`@Variadic Object[] values`: the explicit value `i - 1` must be boxed into a
+fresh `Long` to enter that array, while `"xy"` is already a reference.
+`MakeRecord2.doLongLong` takes its operands as primitives and has no such array —
+which is exactly why the explicit spelling is cheaper for longs and dearer for
+Strs.
+
+**SO THE FIX IS A FIXED-ARITY SPREAD OPERATION TAKING PRIMITIVE OPERANDS**, the
+`MakeRecord2`/`MakeSingleFieldRecord` treatment applied to `SpreadRecord`: no
+variadic array, no box on the way in, and the all-long result path already
+written. Not attempted here — it needs new operations and an emit path that knows
+which operands are longs, which is a compiler change rather than an afternoon's
+edit. The ceiling is the Str pair's 1.14x: a spread that costs what its explicit
+spelling costs.
 
 ### 5m. A RANDOM DRAW COSTS 51 ns — 79x the loop control, and the effects group's first measured op outside `mutation`
 
