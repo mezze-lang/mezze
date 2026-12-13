@@ -35,8 +35,7 @@ class StdlibSnapshotLazyTest {
             .redirectErrorStream(false).start()
         val err = StringBuilder()
         val errThread = Thread { err.append(p.errorStream.bufferedReader().readText()) }.also { it.start() }
-        val out = p.inputStream.bufferedReader().readLines()
-        check(p.waitFor(300, TimeUnit.SECONDS)) { "probe timed out" }
+        val out = com.mezze.testing.ChildOutput.within(p, 300, TimeUnit.SECONDS, "probe timed out").lines().let { if (it.last().isEmpty()) it.dropLast(1) else it }
         errThread.join()
         return Probe(p.exitValue(), out, err.toString())
     }

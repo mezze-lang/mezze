@@ -32,8 +32,7 @@ class HashesAreTheSameEverywhereTest {
             listOf(java, "-cp", System.getProperty("java.class.path"), "-Dmezze.project.root=$root") + jvmArgs +
                 listOf(IdentityDump::class.java.name, parsedAs) + (if (warm) listOf("warm") else emptyList())
         ).directory(workingDir).redirectError(errors).start()
-        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
-        assertTrue(process.waitFor(280, TimeUnit.SECONDS), "the dump JVM did not finish")
+        val output = com.mezze.testing.ChildOutput.within(process, 280, TimeUnit.SECONDS, "the dump JVM did not finish")
         assertEquals(0, process.exitValue(), "the dump JVM failed:\n${errors.readText().take(4000)}")
         return output.lines().filter { it.isNotBlank() }
     }

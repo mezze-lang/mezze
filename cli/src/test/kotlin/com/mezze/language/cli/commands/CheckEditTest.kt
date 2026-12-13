@@ -43,8 +43,7 @@ class CheckEditTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString(); it.environment()["MEZZE_TIMING"] = "1" }
             .start()
-        val lines = process.inputStream.bufferedReader().readLines()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val lines = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish").lines().let { if (it.last().isEmpty()) it.dropLast(1) else it }
         val timing = lines.filter { it.startsWith("[timing] ") }
         val printed = lines.filter { !it.startsWith("[timing] ") && !it.startsWith("CORE ") }
             .joinToString("\n") { it.replace(Regex("""\(\d+\.\d+ms\)"""), "(T)") }

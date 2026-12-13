@@ -63,8 +63,7 @@ class DevImportCycleTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString() }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish")
         assertTrue("error[M0802]" in output, "expected the cycle as a diagnostic, got:\n$output")
         assertEquals(4, process.exitValue(), "a program that does not compile exits 4:\n$output")
     }

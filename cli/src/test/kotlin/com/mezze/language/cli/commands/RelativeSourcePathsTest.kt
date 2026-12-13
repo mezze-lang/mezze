@@ -32,8 +32,7 @@ class RelativeSourcePathsTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = tmp.resolve(".home").toString() }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "did not finish: $cmd" }
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "did not finish: $cmd")
         return process.exitValue() to output
     }
 

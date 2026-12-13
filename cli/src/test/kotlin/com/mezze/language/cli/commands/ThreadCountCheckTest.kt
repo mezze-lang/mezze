@@ -40,8 +40,7 @@ class ThreadCountCheckTest {
                 it.environment()["MEZZE_CHECK_THREADS"] = threads.toString()
             }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish")
         // The time taken, and what the JVM says of itself, are no part of what the check says.
         return process.exitValue() to output.lines().filterNot { it.startsWith("WARNING: ") }.joinToString("\n").replace(Regex("""\([0-9.]+ms\)"""), "")
     }

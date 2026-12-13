@@ -132,8 +132,7 @@ class DevWatchTest {
         private fun threads(): String = try {
             val jcmd = Path.of(System.getProperty("java.home"), "bin", "jcmd").toString()
             val p = ProcessBuilder(jcmd, process.pid().toString(), "Thread.print").redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText()
-            p.waitFor(30, TimeUnit.SECONDS)
+            val out = com.mezze.testing.ChildOutput.within(p, 30, TimeUnit.SECONDS, "jcmd Thread.print did not finish")
             out.split("\n\n").filter { t -> listOf("\"main\"", "\"mez-", "\"final-keep", "\"store-putter").any { it in t } }.joinToString("\n\n")
         } catch (e: Exception) {
             "(none: $e)"
@@ -204,8 +203,7 @@ class DevWatchTest {
         val cold = Files.createTempDirectory(project.parent, "cold")
         program(3, 4, 1, dir = cold)
         val p = command(cold, emptyMap(), "dev", "--no-watch").redirectErrorStream(false).start().also { started += it }
-        val out = p.inputStream.bufferedReader().readText()
-        check(p.waitFor(5, TimeUnit.MINUTES))
+        val out = com.mezze.testing.ChildOutput.within(p, 5, TimeUnit.MINUTES, "the process did not finish")
         assertEquals(out.lines().filter { it.startsWith("V ") }, listOf(dev.lines.last()))
     }
 
@@ -221,8 +219,7 @@ class DevWatchTest {
             Thread {
                 try { repeat(4) {
                     val p = command(project, emptyMap(), "check").redirectErrorStream(true).start()
-                    val out = p.inputStream.bufferedReader().readText()
-                    p.waitFor(5, TimeUnit.MINUTES)
+                    val out = com.mezze.testing.ChildOutput.within(p, 5, TimeUnit.MINUTES, "mez check did not finish")
                     if (p.exitValue() != 0 || "Check passed" !in out) failures += "exit ${p.exitValue()}:\n$out"
                 } } catch (e: Exception) { failures += "checker: $e" }
             }.apply { start() }
@@ -245,8 +242,7 @@ class DevWatchTest {
             c.createStatement().executeQuery("PRAGMA integrity_check").use { r -> r.next(); assertEquals("ok", r.getString(1)) }
         }
         val again = command(project, emptyMap(), "check").redirectErrorStream(true).start()
-        val out = again.inputStream.bufferedReader().readText()
-        again.waitFor(5, TimeUnit.MINUTES)
+        val out = com.mezze.testing.ChildOutput.within(again, 5, TimeUnit.MINUTES, "mez check did not finish")
         assertEquals(0, again.exitValue(), out)
     }
 }

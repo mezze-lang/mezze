@@ -30,8 +30,7 @@ class CheckReplayTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString() }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish")
         return process.exitValue() to output
     }
 
@@ -203,8 +202,7 @@ class CheckReplayTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = copy.resolve(".home").toString() }
             .start()
-        val out = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val out = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish")
         assertNotEquals(0, process.exitValue(), "the copy's own broken source must fail its check, not replay the original's pass: $out")
     }
 

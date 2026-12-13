@@ -59,8 +59,7 @@ class CheckedModulesDeterminismTest {
         for (k in listOf("MEZZE_JAVA_OPTS", "MEZZE_STORE_DIR", "MEZZE_OUT_DIR", "MEZZE_DEPS_DIR", "MEZZE_CACHE_DIR")) pb.environment().remove(k)
         pb.environment()["MEZZE_HOME"] = File(dir, "home").path
         val p = pb.start()
-        val out = p.inputStream.bufferedReader().readText()
-        assertTrue(p.waitFor(5, TimeUnit.MINUTES), out)
+        val out = com.mezze.testing.ChildOutput.within(p, 5, TimeUnit.MINUTES, "the process did not finish")
         assertEquals(0, p.exitValue(), out)
     }
 

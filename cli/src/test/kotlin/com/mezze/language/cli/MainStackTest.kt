@@ -44,8 +44,7 @@ class MainStackTest {
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString() }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertTrue(process.waitFor(5, TimeUnit.MINUTES), "mez check did not finish")
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez check did not finish")
         assertEquals(0, process.exitValue(), output)
         assertTrue("Check passed" in output, output)
     }

@@ -102,8 +102,7 @@ class NativeBuildsTest {
         pb.environment()["PATH"] = fakeBin.absolutePath + File.pathSeparator + (System.getenv("PATH") ?: "")
         pb.environment().putAll(env)
         val p = pb.start()
-        val out = p.inputStream.bufferedReader().readText()
-        assertTrue(p.waitFor(5, TimeUnit.MINUTES), "mez ${args.joinToString(" ")} did not finish:\n$out")
+        val out = com.mezze.testing.ChildOutput.within(p, 5, TimeUnit.MINUTES, "mez ${args.joinToString(" ")} did not finish")
         return Run(p.exitValue(), out)
     }
 

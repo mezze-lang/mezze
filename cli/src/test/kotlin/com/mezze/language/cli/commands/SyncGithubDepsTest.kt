@@ -27,11 +27,7 @@ class SyncGithubDepsTest {
     private fun git(cwd: File, vararg cmd: String) {
         val pb = ProcessBuilder(*cmd).directory(cwd).redirectErrorStream(true)
         val proc = pb.start()
-        val out = proc.inputStream.bufferedReader().readText()
-        if (!proc.waitFor(60, TimeUnit.SECONDS)) {
-            proc.destroyForcibly()
-            throw AssertionError("git timed out: ${cmd.joinToString(" ")}")
-        }
+        val out = com.mezze.testing.ChildOutput.within(proc, 60, TimeUnit.SECONDS, "git timed out: ${cmd.joinToString(" ")}")
         if (proc.exitValue() != 0) {
             throw AssertionError("git failed (${proc.exitValue()}): ${cmd.joinToString(" ")}\n$out")
         }

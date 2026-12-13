@@ -53,8 +53,7 @@ class JarHeapFloorTest {
         pb.environment().putAll(env)
         val errFile = File(dir, "err-${System.nanoTime()}.txt")
         val p = pb.redirectError(errFile).start()
-        val out = p.inputStream.bufferedReader().readText()
-        assertTrue(p.waitFor(5, TimeUnit.MINUTES), "${cmd.joinToString(" ")} did not finish:\n$out")
+        val out = com.mezze.testing.ChildOutput.within(p, 5, TimeUnit.MINUTES, "${cmd.joinToString(" ")} did not finish")
         return Run(p.exitValue(), out, errFile.readText())
     }
 

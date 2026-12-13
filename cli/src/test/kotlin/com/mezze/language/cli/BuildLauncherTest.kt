@@ -69,8 +69,7 @@ class BuildLauncherTest {
         pb.environment()["MEZZE_JAVA"] = fakeJava.absolutePath
         pb.environment().putAll(env)
         val p = pb.start()
-        val out = p.inputStream.bufferedReader().readText()
-        assertTrue(p.waitFor(30, TimeUnit.SECONDS))
+        val out = com.mezze.testing.ChildOutput.within(p, 30, TimeUnit.SECONDS, "the process did not finish")
         assertEquals(0, p.exitValue(), out)
         return out.lines().filter { it.isNotEmpty() }
     }
@@ -140,7 +139,7 @@ class LauncherHeapTest {
         pb.environment().remove("MEZZE_JAVA_OPTS")
         pb.environment().putAll(env)
         val p = pb.start()
-        return p.inputStream.bufferedReader().readText().also { p.waitFor() }
+        return com.mezze.testing.ChildOutput.within(p, 2, TimeUnit.MINUTES, "the launcher did not finish")
     }
 
     @Test fun `a built app's launcher writes no fixed heap size`() {
@@ -201,8 +200,7 @@ class LauncherIncubatorNoticeTest {
         pb.environment().remove("MEZZE_JAVA_OPTS")
         pb.environment().putAll(env)
         val p = pb.start()
-        val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
+        val out = com.mezze.testing.ChildOutput.within(p, 2, TimeUnit.MINUTES, "the launcher did not finish")
         // the filter prints after java has gone
         val deadline = System.currentTimeMillis() + 5000
         while (!err.readText().contains("a real error") && System.currentTimeMillis() < deadline) Thread.sleep(20)

@@ -39,8 +39,7 @@ class ModuleDiagnosticsTest {
                 it.environment()["MEZZE_TIMING"] = "1"
             }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(5, TimeUnit.MINUTES)) { "mez did not finish" }
+        val output = com.mezze.testing.ChildOutput.within(process, 5, TimeUnit.MINUTES, "mez did not finish")
         val lines = output.lines()
         // The edit check ran, and the program was not checked after it.
         val edit = lines.any { it.startsWith("[timing] <edit> edit-check ") } && lines.none { it.startsWith("[timing] app check-total ") }

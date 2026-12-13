@@ -28,8 +28,7 @@ class SqliteNativeLibraryTest {
             .redirectErrorStream(true)
             .also { it.environment()["XDG_CACHE_HOME"] = cache.absolutePath }
             .start()
-        val out = process.inputStream.bufferedReader().readText()
-        check(process.waitFor(2, TimeUnit.MINUTES)) { "the JVM did not finish" }
+        val out = com.mezze.testing.ChildOutput.within(process, 2, TimeUnit.MINUTES, "the JVM did not finish")
         return process.exitValue() to out
     }
 
