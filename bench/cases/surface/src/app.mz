@@ -33,6 +33,7 @@ use std::datetime::{ duration_to_nanos, sub_duration }
 use std::collections::seq
 use std::str
 use std::int
+use std::char
 
 type Shape = |
   Circle { r: Int },
@@ -141,6 +142,31 @@ let l_char_at = { i, acc, s } ->
 ## that compared equal-at-index-0 strings would measure the early exit instead.
 let l_str_eq = { i, acc, s, t } -> if i <= 0 then acc
   else l_str_eq { i = i - 1, acc = acc + (if s == t then 0 else 1), s = s, t = t }
+
+## CHAR OPS HAD NO ROW AT ALL — fourteen operations, zero coverage, and twelve
+## of them map onto typed shapes that already existed. `char_at` above obtains
+## the character ONCE, outside the loop, so these rows price the predicate and
+## the conversion rather than the indexing.
+let go_pred = { i, acc, c } -> if i <= 0 then acc
+  else go_pred { i = i - 1, acc = acc + (if char::is_digit { c = c } then 0 else 1), c = c }
+
+## 't' is not a digit, so every iteration adds 1 and the checksum is n.
+let l_char_pred = { i, acc, s } -> match str::char_at { s = s, i = 0 } is
+  Some { val = c } -> go_pred { i = i, acc = acc, c = c }
+  None -> acc
+
+## `to_upper` then `to_int` exercises TWO typed shapes in one row (O->O and
+## O->L). 't' upper-cases to 'T', which is 84, so subtracting 83 leaves 1 an
+## iteration and the checksum is again n — a wrong case conversion or a dropped
+## call changes it.
+let go_upper = { i, acc, c } -> if i <= 0 then acc
+  else go_upper { i = i - 1,
+                  acc = acc + char::to_int { c = char::to_upper { c = c } } - 83,
+                  c = c }
+
+let l_char_upper = { i, acc, s } -> match str::char_at { s = s, i = 0 } is
+  Some { val = c } -> go_upper { i = i, acc = acc, c = c }
+  None -> acc
 
 let l_split = { i, acc, s } -> if i <= 0 then acc
   else l_split { i = i - 1, acc = acc + seq::size { xs = str::split { s = s, delimiter = " " } }, s = s }
@@ -372,6 +398,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "concat   131 chars", thunk = {} -> l_concat_long { i = n, acc = 0 } }
   report { idx = 23, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 3 fields", thunk = {} -> l_rec3 { i = n, acc = 0, last = { a = 0, b = 0, c = 0 } } }
+  report { idx = 27, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "char::is_digit       ", thunk = {} -> l_char_pred { i = n, acc = 0, s = s } }
+  report { idx = 28, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "char::to_upper+to_int", thunk = {} -> l_char_upper { i = n, acc = 0, s = s } }
   report { idx = 25, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "str::char_at  (route)", thunk = {} -> l_char_at { i = n, acc = 0, s = s } }
   report { idx = 26, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

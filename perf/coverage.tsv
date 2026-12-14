@@ -1011,3 +1011,5 @@ random	random_float	7488	2e6	1	random_cost:4	2026-12-14
 str	char_at	2451	2e5	1	surface:25	2026-12-14
 str	eq	3416	2e5	1	surface:26	2026-12-14
 calls	direct_call_annotated	651	2e6	1	coresurface:14	2026-12-14
+char	is_digit	2359	2e5	1	surface:27	2026-12-14
+char	to_upper+to_int	7279	2e5	1	surface:28	2026-12-14

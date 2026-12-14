@@ -18,6 +18,55 @@ object CharOps {
     /** Forces class load when referenced; used by NativeBootstrap. */
     @JvmField val MARKER: Unit = Unit
 
+    // ── THE TYPED SCALAR ABI ────────────────────────────────────────────────
+    //
+    // Twelve of this file's fourteen ops map onto shapes that already exist, so
+    // the only thing missing was the registration. On the record ABI every one
+    // of these builds a `MezzeRecord` for its arguments and reads them back by
+    // name to do a one-character test; typed, the character arrives as an
+    // operand. The same move measured 1.96x on `str::char_at`, 1.85x on
+    // `str == str`, and 1.69-2.34x on the seeded random draws.
+    //
+    // `from_int` ((L)->O) and `compare_int` ((O,O)->L) are left on the record
+    // path: those two shapes do not exist yet, and adding one is only worth it
+    // beside a row that moves.
+    //
+    // BY METHOD REFERENCE, never a lambda: a Kotlin function type boxes on every
+    // call and measured 13-22x WORSE than the boundary it removes. The `as
+    // String` cast is exactly what `NativeArgs.string(i)` does, so the typed path
+    // accepts precisely what the record path accepted. `CharNatives` keeps its
+    // `@TruffleBoundary` on every one of these, which the random port showed is
+    // load-bearing: dropping it let partial evaluation pull the body into the
+    // loop and cost `random_float` 2.4x.
+
+    private fun isLetterT(c: Any): Boolean = CharNatives.isLetter(c as String)
+    private fun isDigitT(c: Any): Boolean = CharNatives.isDigit(c as String)
+    private fun isAlphaNumT(c: Any): Boolean = CharNatives.isAlphaNumeric(c as String)
+    private fun isWhitespaceT(c: Any): Boolean = CharNatives.isWhitespace(c as String)
+    private fun isUpperT(c: Any): Boolean = CharNatives.isUpper(c as String)
+    private fun isLowerT(c: Any): Boolean = CharNatives.isLower(c as String)
+    private fun toUpperT(c: Any): Any = CharNatives.toUpper(c as String)
+    private fun toLowerT(c: Any): Any = CharNatives.toLower(c as String)
+    private fun toStrT(c: Any): Any = c as String
+    private fun toIntT(c: Any): Long = CharNatives.toInt(c as String)
+    private fun charEqT(a: Any, b: Any): Boolean = CharNatives.eq(a as String, b as String)
+    private fun digitToIntT(c: Any, radix: Long): Any = CharNatives.digitToInt(c as String, radix)
+
+    init {
+        TypedNativeHandlers.registerOB("__native_char_is_letter", ::isLetterT)
+        TypedNativeHandlers.registerOB("__native_char_is_digit", ::isDigitT)
+        TypedNativeHandlers.registerOB("__native_char_is_alpha_numeric", ::isAlphaNumT)
+        TypedNativeHandlers.registerOB("__native_char_is_whitespace", ::isWhitespaceT)
+        TypedNativeHandlers.registerOB("__native_char_is_upper", ::isUpperT)
+        TypedNativeHandlers.registerOB("__native_char_is_lower", ::isLowerT)
+        TypedNativeHandlers.registerOO("__native_char_to_upper", ::toUpperT)
+        TypedNativeHandlers.registerOO("__native_char_to_lower", ::toLowerT)
+        TypedNativeHandlers.registerOO("__native_char_to_str", ::toStrT)
+        TypedNativeHandlers.registerOL("__native_char_to_int", ::toIntT)
+        TypedNativeHandlers.registerOOB("__native_char_eq", ::charEqT)
+        TypedNativeHandlers.registerOLO("__native_char_digit_to_int", ::digitToIntT)
+    }
+
     // ==================== Char -> Bool predicates ====================
     private val IS_LETTER = NativeOp("__native_char_is_letter",
         listOf(Param("c", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,

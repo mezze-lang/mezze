@@ -1261,6 +1261,39 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### The char ops: twelve registrations, 1.67x and 1.89x — and 82 more ops are in the same state
+
+A systematic sweep of the DSL files for ops that are NEITHER typed-registered NOR
+intercepted by `BytecodeCompiler`, grouped by the shape they would need:
+
+| shape | ops | existing interface |
+|---|---|---|
+| `O->O` | 58 | `OO` ✓ |
+| `OO->O` | 33 | — (no `OOO`) |
+| `OL->O` | 13 | `OLO` ✓ |
+| `OO->B` | 11 | `OOB` ✓ |
+| `O->B` | 10 | `OB` ✓ |
+| `LLL->L` | 2 | `LLLL` ✓ (added two commits ago) |
+
+So **94 ops need no new shape at all** — only a registration. `CharOps` is the
+first file taken: twelve of its fourteen ops map onto `OB`, `OO`, `OL`, `OOB` and
+`OLO`, and `CharNatives` already exposes boundaried statics to point at. The two
+left out are `from_int` (`(L)->O`) and `compare_int` (`(O,O)->L`), whose shapes do
+not exist; adding one is only worth it beside a row that moves.
+
+Char had FOURTEEN operations and ZERO rows. Two now exist, A/B'd by building the
+same tree both ways (JVM, n=2e5, min of 3):
+
+| row | typed OFF (record ABI) | typed ON | |
+|---|---|---|---|
+| `char::is_digit` (surface:27) | 3 944 | **2 359** | **1.67x** |
+| `char::to_upper+to_int` (surface:28) | 13 786 | **7 279** | **1.89x** |
+
+`:interpreter:test` green at 8 007. Both rows obtain the character ONCE outside
+the loop via `str::char_at`, so they price the predicate and the conversion
+rather than the indexing, and both checksums are `n` so a dropped or wrong call
+shows.
+
 #### THE CALL ROW, DECOMPOSED: the inliner never ran on user code at all, and `x + 1` is a dictionary call
 
 Three facts, each measured, that change what the call row is.
