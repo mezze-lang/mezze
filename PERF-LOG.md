@@ -553,6 +553,44 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5q-quater. THE UNWIND IS FIXED, NOT PER-FRAME — which KILLS the throw-per-frame sentinel
+
+Kernel 13 is kernel 12 with three more call frames between the perform and the op
+and nothing else changed. JVM, n=2e5, min of 4 (k13's four runs sit within 4%):
+
+| kernel | raw | net of the install |
+|---|---|---|
+| 12 — mid-block abort | 98 450 | **75 285** |
+| 13 — the same, +3 frames | 108 494 | **85 329** |
+
+**A FRAME COSTS ~3 350 ps.** So of the ~75 000, only a few thousand is frames;
+the rest is FIXED. Put beside 5q's probe — removing the throw took the row from
+68 589 to 3 217, so ONE THROW IS ~65 372 — the shape of the cost is now known:
+
+| component | ps | scales with |
+|---|---|---|
+| the throw itself | ~65 372 | **nothing — fixed per throw** |
+| crossing a frame | ~3 350 | frames unwound |
+| everything else | ~3 217 | — |
+
+**AND THAT KILLS THE DESIGN 5q-bis PROPOSED.** Propagating an abort the way
+suspension propagates — `CheckSuspendedThrow` detecting it and throwing
+`SuspendedInBlockException` once per frame — would pay that ~65 372 FIXED COST
+ONCE PER FRAME instead of once in total. It is not a cheaper unwind, it is N
+unwinds. Today's single whole-chain throw is strictly better than the mechanism I
+had just finished recommending.
+
+**SO THE ONLY VIABLE SENTINEL NEVER THROWS AT ALL:** at each site already flagged
+`maySuspend`, a branch that RETURNS the sentinel as the function's result, so the
+value walks out frame by frame through ordinary returns. That is a compare and a
+return — tens of ps against 65 372 — and it needs no exception anywhere on the
+path. The flagged-site set and the 38 ps detection stay exactly as 5q-bis
+described; what changes is that propagation must be a return, never a throw.
+
+That also explains the 204 young GCs on this row: a fixed per-throw cost with an
+allocation is what an `AbstractTruffleException` is, and 5q already priced the
+allocation at ~9%.
+
 ### 5q-ter. THE STDLIB'S ACTUAL ABORT SHAPE, PRICED — mid-block costs 10% more, and the throw still dominates
 
 Every abort number in this file came from `effectsurface` k6, whose perform body

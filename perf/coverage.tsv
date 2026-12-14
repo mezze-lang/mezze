@@ -1018,3 +1018,4 @@ mutation	bytes_get	5604	2e6	1	mutabi:10	2026-12-14
 str	lt_ord	7009	2e5	1	surface:29	2026-12-14
 int	clamp	5187	2e5	1	surface:30	2026-12-14
 effects	abort_mid_block	80331	2e5	1	effectsurface:12 net of k5	2026-12-14
+effects	abort_mid_block_deep	85329	2e5	1	effectsurface:13 net of k5	2026-12-14

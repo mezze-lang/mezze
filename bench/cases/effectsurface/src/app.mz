@@ -230,6 +230,37 @@ let go_am = { i, acc } ->
 
 let k_abort_mid = { n } -> go_am { i = n, acc = 0 }
 
+## ── 13. THE SAME MID-BLOCK ABORT, THREE FRAMES DEEPER.
+##
+## THE QUESTION THIS DECIDES. An abort unwinds the CALL STACK from the op back to
+## the handler frame, so the only variable that should matter is how many frames
+## it crosses. 13 minus 12 is the cost of three more of them, and the answer
+## settles what any sentinel design is worth:
+##
+##   - a LARGE slope means the unwind is paid per frame, so replacing it with a
+##     sentinel that throws `SuspendedInBlockException` once per frame — which is
+##     how suspension already propagates out of a block — saves nothing;
+##   - a FLAT slope means the cost is FIXED, in the throw machinery or the chain
+##     walk rather than in the frames, and then removing that mechanism is worth
+##     the whole 80 331 and the sentinel is worth building.
+##
+## Only the depth differs from kernel 12: same handler, same per-iteration
+## install, same returned 1, same checksum, same dead-but-live statements.
+let deep3 = {} -> Stopper.stop {}
+let deep2 = {} -> deep3 {}
+let deep1 = {} -> deep2 {}
+
+let one_aborted_deep = {} -> perform Aborts {} in do
+  let got = deep1 {}
+  let never_runs_d = got + 1000000
+  never_runs_d
+
+let go_ad = { i, acc } ->
+  if i <= 0 then acc
+  else go_ad { i = i - one_aborted_deep {}, acc = acc + i }
+
+let k_abort_deep = { n } -> go_ad { i = n, acc = 0 }
+
 ## 8. IS IT THE CALL, OR IS IT `resume`? Kernel 4's body lowers to
 ##    CallIndirectScalarIR(EffectBindingIR(resume), args=[1], argFieldNames=[val])
 ##    — scalar ABI, so NO argument record is built, which rules out allocation
@@ -381,6 +412,13 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
+  else if k == 13 then do
+    k_abort_deep { n = n }
+    k_abort_deep { n = n }
+    k_abort_deep { n = n }
+    report { name = "13 abort +3 frames", n = n, r = time_it { f = {} -> k_abort_deep { n = n } } }
+    report { name = "13 abort +3 frames", n = n, r = time_it { f = {} -> k_abort_deep { n = n } } }
+    report { name = "13 abort +3 frames", n = n, r = time_it { f = {} -> k_abort_deep { n = n } } }
   else if k == 12 then do
     k_abort_mid { n = n }
     k_abort_mid { n = n }
