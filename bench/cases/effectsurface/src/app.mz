@@ -197,6 +197,39 @@ let go_a = { i, acc } ->
 
 let k_abort = { n } -> go_a { i = n, acc = 0 }
 
+## ── 12. THE STDLIB'S ACTUAL SHAPE: an abort whose op call is MID-BLOCK.
+##
+## WHY THIS ROW EXISTS, and it is the difference between a benchmark and the
+## language. Kernel 6's perform body IS the op call — `perform Aborts {} in
+## Stopper.stop {}` — which is the ONE shape where returning the value instead of
+## throwing is equivalent, and exactly why the sentinel probe's checksum held
+## there. But all seven `cont.abort` uses in the stdlib (`early_return.return`,
+## `exception.throw` x4, `condition.signal` x2) call the op MID-BLOCK, with
+## statements after it that must NOT run. So kernel 6 prices the one case real
+## code does not have.
+##
+## THIS KERNEL IS KERNEL 6 WITH THE CALL MOVED, and nothing else: same handler,
+## same per-iteration install, same returned 1, same checksum. So 12 minus 6 is
+## the cost of PROPAGATING out of a block instead of falling through it — which
+## is what `CheckSuspendedThrow` does for suspension by throwing
+## `SuspendedInBlockException` once per frame, and what any abort sentinel would
+## have to do too.
+##
+## The statements after the call are dead at run time but must be LIVE to the
+## compiler: `never_runs` is read by the block's result, so nothing may fold it
+## away, and if the abort ever failed to propagate the checksum would change
+## rather than the row merely getting faster.
+let one_aborted_mid = {} -> perform Aborts {} in do
+  let got = Stopper.stop {}
+  let never_runs = got + 1000000
+  never_runs
+
+let go_am = { i, acc } ->
+  if i <= 0 then acc
+  else go_am { i = i - one_aborted_mid {}, acc = acc + i }
+
+let k_abort_mid = { n } -> go_am { i = n, acc = 0 }
+
 ## 8. IS IT THE CALL, OR IS IT `resume`? Kernel 4's body lowers to
 ##    CallIndirectScalarIR(EffectBindingIR(resume), args=[1], argFieldNames=[val])
 ##    — scalar ABI, so NO argument record is built, which rules out allocation
@@ -348,6 +381,13 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
+  else if k == 12 then do
+    k_abort_mid { n = n }
+    k_abort_mid { n = n }
+    k_abort_mid { n = n }
+    report { name = "12 abort mid-block", n = n, r = time_it { f = {} -> k_abort_mid { n = n } } }
+    report { name = "12 abort mid-block", n = n, r = time_it { f = {} -> k_abort_mid { n = n } } }
+    report { name = "12 abort mid-block", n = n, r = time_it { f = {} -> k_abort_mid { n = n } } }
   else if k == 11 then do
     k_install_bare { n = n }
     k_install_bare { n = n }

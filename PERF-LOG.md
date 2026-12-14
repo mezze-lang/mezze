@@ -553,6 +553,42 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5q-ter. THE STDLIB'S ACTUAL ABORT SHAPE, PRICED — mid-block costs 10% more, and the throw still dominates
+
+Every abort number in this file came from `effectsurface` k6, whose perform body
+IS the op call. That is the ONE shape where returning instead of throwing is
+equivalent — which is why the sentinel probe's checksum held — and it is the one
+shape the stdlib does not have: all seven `cont.abort` uses call the op MID-BLOCK,
+with statements after it that must not run.
+
+Kernel 12 is kernel 6 with the call moved and nothing else changed: same handler,
+same per-iteration install, same returned 1, same checksum. JVM, n=2e5, min of 3:
+
+| kernel | raw | net of the install |
+|---|---|---|
+| 5 — install only | 22 780 | — |
+| 6 — abort, TAIL (what was measured before) | 95 892 | **73 112** |
+| 12 — abort, MID-BLOCK (what the stdlib does) | 103 111 | **80 331** |
+
+All three checksums are `20000100000`, so the abort propagates correctly out of
+the block rather than falling through it — the row is measuring the real thing.
+
+**MID-BLOCK COSTS +7 200 ps, ABOUT 10%.** So the position is cheap and the
+throw/unwind dominates in both shapes. Two consequences:
+
+1. **The 21x sentinel prize was measured on the tail shape, and the mid-block
+   shape is only 10% worse** — so if a sentinel could propagate as cheaply as it
+   falls through, nearly the whole prize survives into the shape real code has.
+2. **The open question narrows to exactly one number:** what propagation costs.
+   `CheckSuspendedThrow` detects for 38 ps and then throws
+   `SuspendedInBlockException` once per frame; whether that is cheap (each throw
+   caught in the frame that raised it) or as expensive as today's whole-chain
+   unwind is now the only thing between this row and a decision.
+
+Also worth recording: this row is NOISY — 95 892 / 143 003 / 105 533 for k6 across
+three runs — which matches the 204 young GCs the abort row was already known to
+cause. Min of 3 is the statistic; a mean here would be meaningless.
+
 ### 5q-bis. THE SENTINEL HAS A ROAD IN: abort rides the suspension propagation that already exists
 
 The sentinel design (5q, below) was priced at 21x and then parked because
