@@ -4,13 +4,13 @@
 
 # int
 
-`std::int` · 19 operations · 2 with a bench row · 1 with a number
+`std::int` · 19 operations · 3 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `abs` | **UNMEASURED** | | | | |
 | `add` | **UNMEASURED** | | | | |
-| `clamp` | **UNMEASURED** | | | | |
+| `clamp` | 5 187 |  |  | — | surface:30 |
 | `divide` | **UNMEASURED** | | | | |
 | `from_nat` | **UNMEASURED** | | | | |
 | `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, random_cost, recfields, recordcost, recsplit, seqsurface, setprobe, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
@@ -28,6 +28,6 @@
 | `to_nat` | **UNMEASURED** | | | | |
 | `to_str` | 7 044 |  |  | — | surface:7 |
 
-## Unmeasured (17 of 19)
+## Unmeasured (16 of 19)
 
-`abs`, `add`, `clamp`, `divide`, `from_nat`, `gcd`, `is_even`, `is_odd`, `lcm`, `max`, `min`, `modulo`, `multiply`, `pow`, `sign`, `subtract`, `to_nat`
+`abs`, `add`, `divide`, `from_nat`, `gcd`, `is_even`, `is_odd`, `lcm`, `max`, `min`, `modulo`, `multiply`, `pow`, `sign`, `subtract`, `to_nat`

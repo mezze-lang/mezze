@@ -4,7 +4,7 @@
 
 # char
 
-`std::char` · 14 operations · 0 with a bench row · 0 with a number
+`std::char` · 14 operations · 3 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,16 +13,26 @@
 | `from_int` | **UNMEASURED** | | | | |
 | `from_str` | **UNMEASURED** | | | | |
 | `is_alpha_numeric` | **UNMEASURED** | | | | |
-| `is_digit` | **UNMEASURED** | | | | |
+| `is_digit` | 2 359 |  |  | — | surface:27 |
 | `is_letter` | **UNMEASURED** | | | | |
 | `is_lower` | **UNMEASURED** | | | | |
 | `is_upper` | **UNMEASURED** | | | | |
 | `is_whitespace` | **UNMEASURED** | | | | |
-| `to_int` | **UNMEASURED** | | | | |
+| `to_int` | — | | | | called in surface, no number |
 | `to_lower` | **UNMEASURED** | | | | |
 | `to_str` | **UNMEASURED** | | | | |
-| `to_upper` | **UNMEASURED** | | | | |
+| `to_upper` | — | | | | called in surface, no number |
 
-## Unmeasured (14 of 14)
+## Unmeasured (11 of 14)
 
-`digit_to_int`, `eq`, `from_int`, `from_str`, `is_alpha_numeric`, `is_digit`, `is_letter`, `is_lower`, `is_upper`, `is_whitespace`, `to_int`, `to_lower`, `to_str`, `to_upper`
+`digit_to_int`, `eq`, `from_int`, `from_str`, `is_alpha_numeric`, `is_letter`, `is_lower`, `is_upper`, `is_whitespace`, `to_lower`, `to_str`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `char::to_upper+to_int` | 7 279 | surface:28 |

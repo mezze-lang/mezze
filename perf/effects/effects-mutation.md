@@ -4,7 +4,7 @@
 
 # mutation
 
-`std::effects::mutation` · 123 operations · 0 with a bench row · 4 with a number
+`std::effects::mutation` · 123 operations · 0 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `bytes_copy` | **UNMEASURED** | | | | |
 | `bytes_fill` | **UNMEASURED** | | | | |
 | `bytes_fill_range` | **UNMEASURED** | | | | |
-| `bytes_get` | **UNMEASURED** | | | | |
+| `bytes_get` | 5 604 |  |  | — | mutabi:10 |
 | `bytes_len` | **UNMEASURED** | | | | |
 | `bytes_resize` | **UNMEASURED** | | | | |
 | `bytes_reverse` | **UNMEASURED** | | | | |
@@ -38,7 +38,7 @@
 | `deque_clear` | **UNMEASURED** | | | | |
 | `deque_is_empty` | **UNMEASURED** | | | | |
 | `deque_peek_back` | **UNMEASURED** | | | | |
-| `deque_peek_front` | **UNMEASURED** | | | | |
+| `deque_peek_front` | 5 752 |  |  | — | mutabi:9 |
 | `deque_pop_back` | **UNMEASURED** | | | | |
 | `deque_pop_front` | **UNMEASURED** | | | | |
 | `deque_push_back` | **UNMEASURED** | | | | |

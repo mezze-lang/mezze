@@ -4,11 +4,11 @@
 
 # str
 
-`std::str` · 32 operations · 10 with a bench row · 5 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 10 with a bench row · 6 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `char_at` | — | | | | called in polyglot_interop, no number |
+| `char_at` | 2 451 |  |  | 4.8x | surface:25 |
 | `chars` | **UNMEASURED** | | | | |
 | `concat` | 22 747 |  |  | 44.7x | surface:2 SVM |
 | `contains` | 5 388 |  |  | 10.6x | surface:3 |
@@ -44,3 +44,14 @@
 ## Unmeasured (22 of 32)
 
 `chars`, `ends_with`, `glob_match`, `is_empty`, `last_index_of`, `lines`, `pad_left`, `pad_right`, `replace`, `replace_all`, `reverse`, `starts_with`, `to_camel_case`, `to_kebab_case`, `to_lower`, `to_screaming_snake_case`, `to_snake_case`, `to_str`, `trim`, `trim_end`, `trim_start`, `words`
+
+## Rows that bind to no declared op (2)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `str::eq` | 3 416 | surface:26 |
+| `str::lt_ord` | 7 009 | surface:29 |

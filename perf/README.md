@@ -23,13 +23,13 @@ was reverted.
 | [set](datastructures/collections-set.md) | 52 | 18 | 16 | 35% |
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 10 | 7 | 22% |
 | [sorted_map](datastructures/collections-sorted_map.md) | 38 | 12 | 5 | 32% |
-| [str](datastructures/str.md) | 32 | 10 | 5 | 31% |
+| [str](datastructures/str.md) | 32 | 10 | 6 | 31% |
 | [iter](datastructures/collections-iter.md) | 31 | 16 | 14 | 52% |
 | [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 3 | 4 | 10% |
 | [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
-| [char](datastructures/char.md) | 14 | 0 | 0 | 0% |
+| [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **176** | **131** | **28%** |
+| **subtotal** | **631** | **179** | **133** | **28%** |
 
 ## Core types
 
@@ -44,20 +44,20 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [int](numbers/int.md) | 19 | 2 | 1 | 11% |
+| [int](numbers/int.md) | 19 | 3 | 2 | 16% |
 | [core](numbers/math-core.md) | 19 | 0 | 0 | 0% |
 | [frac](numbers/frac.md) | 18 | 0 | 0 | 0% |
 | [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
 | [float](numbers/float.md) | 13 | 2 | 0 | 15% |
 | [nat](numbers/nat.md) | 12 | 0 | 0 | 0% |
 | [bool](numbers/bool.md) | 7 | 0 | 0 | 0% |
-| **subtotal** | **102** | **4** | **1** | **4%** |
+| **subtotal** | **102** | **5** | **2** | **5%** |
 
 ## Effects
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [mutation](effects/effects-mutation.md) | 123 | 0 | 4 | 0% |
+| [mutation](effects/effects-mutation.md) | 123 | 0 | 6 | 0% |
 | [http](effects/effects-http.md) | 115 | 0 | 0 | 0% |
 | [async](effects/effects-async.md) | 78 | 0 | 0 | 0% |
 | [stm](effects/effects-stm.md) | 34 | 0 | 0 | 0% |
@@ -89,7 +89,7 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **0** | **6** | **0%** |
+| **subtotal** | **566** | **0** | **8** | **0%** |
 
 ## Codecs
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 176 | 131 | 28% |
-| Effects | 566 | 0 | 6 | 0% |
-| Numbers and math | 102 | 4 | 1 | 4% |
+| Data structures | 631 | 179 | 133 | 28% |
+| Effects | 566 | 0 | 8 | 0% |
+| Numbers and math | 102 | 5 | 2 | 5% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **204** | **155** | **14%** |
+| **TOTAL** | **1474** | **208** | **160** | **14%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
