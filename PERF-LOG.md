@@ -792,12 +792,33 @@ VariantMatchFolder, RecordScalarizer, **LetCopyPropagation (lp-prop)**,
 ParamScalarizer, ChainLetInliner. **The inliner runs at step 2 and the pass that
 reveals callees runs at step 5.**
 
+**AND PASS ORDER CANNOT FIX IT EITHER — TRIED AND MEASURED.** A second
+`TrivialWrapperInliner` pass after `LetCopyPropagation` (no new shapes, the same
+inlinability test, so it cannot inline anything the first pass would refuse)
+changed nothing: kernel 6 627 against 634, kernel 9 631 against 630, kernel 13
+628 against 627, all inside noise. Reverted.
+
+**The reason is the propagation rule itself: it substitutes "a binding read
+ONCE".** A function called in a loop is read every iteration, so a function-
+valued binding is never propagated, and the callee stays a slot read no matter
+when the inliner runs. That closes the pass-order route completely.
+
 **SO THE FIX IS TWO PARTS, and neither alone is enough:** teach the inliner to
 inline at a `CallIndirectScalarIR` site whose callee resolves to a known function
 (a `MakeLambdaIR`, a global-fn read, or a propagated binding), AND run it after
 `LetCopyPropagation` so those callees are resolvable at all. A second inline pass
-alone changes nothing, because the site shape is still one the pass skips; the
-site-shape fix alone changes 1.6%, because the callees are still slots.
+alone changes nothing (measured above); the site-shape fix alone changes 1.6%,
+because the callees are still slots.
+
+**THE SMALLER OF THE TWO PARTS IS A PROPAGATION RULE, NOT A DATAFLOW PASS.**
+`LetCopyPropagation` already has a notion of values CHEAP TO DUPLICATE — literals,
+slot reads, global reads — and admits those past the single-read limit at a call
+site. A function reference qualifies on exactly the same grounds: a
+`MakeLambdaIR` with no captures, or a global-function read, is a constant with no
+allocation and no side effect, so duplicating it to each read is sound. Extending
+that notion to function-valued bindings reveals the callee; the inliner then
+needs only to recognise the `CallIndirectScalarIR` site. Both halves then reuse
+machinery that already exists and is already tested.
 
 AND IT HAS TO BE DONE CAREFULLY RATHER THAN QUICKLY. `TypedASTCompiler`'s own
 comment on this machinery warns that a shape the whitelist admits but the
