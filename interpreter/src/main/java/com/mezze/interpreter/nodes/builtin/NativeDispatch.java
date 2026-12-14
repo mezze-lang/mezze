@@ -3062,9 +3062,12 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_random_int", (r, c) -> RandomNatives.randomInt(r));
         reg("__native_random_nat", (r, c) -> RandomNatives.randomNat(r));
         reg("__native_random_seed", (r, c) -> RandomNatives.randomSeed(r));
-        reg("__native_seeded_random_float", (r, c) -> RandomNatives.seededRandomFloat(r));
-        reg("__native_seeded_random_int", (r, c) -> RandomNatives.seededRandomInt(r));
-        reg("__native_seeded_random_nat", (r, c) -> RandomNatives.seededRandomNat(r));
+        // The three DRAWS moved to `dsl/RandomOps.kt` so they can reach the typed
+        // scalar ABI: an op is only indexed by `NativeBootstrap` — and so only
+        // findable by the compiler at emit time — if it is declared in a DSL
+        // file. Registering them here as well would register them twice.
+        // `__native_update_seed` and `__native_reset_seeded_random` stay below:
+        // they return `{}` rather than a scalar.
         reg("__native_update_seed", (r, c) -> RandomNatives.updateSeed(r));
         reg("__native_reset_seeded_random", (r, c) -> RandomNatives.resetSeededRandom(r));
         // S-21: branch-covering draws — see `impl Sample for CoveringSample`.

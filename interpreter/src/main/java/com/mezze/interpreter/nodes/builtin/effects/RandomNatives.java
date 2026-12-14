@@ -317,6 +317,40 @@ public final class RandomNatives {
         return nextInRange(seededRandom(seed), 0, bound - 1);
     }
 
+    // ── SCALAR ENTRY POINTS for the typed ABI ───────────────────────────────
+    //
+    // The record-taking peers below stay for the record path. These exist
+    // because the typed scalar ABI hands arguments over as primitives, with no
+    // `MezzeRecord` built and no field read by name — `char_at`'s identical port
+    // measured 1.41x on the JVM and 2.05x on SVM, and `CallNativeRecord`, the
+    // route these ops take today, is priced at ~20 544 ps against `random_int`'s
+    // measured 16 081 and Java's 2 311 for the same draw.
+    //
+    // `@TruffleBoundary` IS KEPT on these, and that is measured rather than
+    // assumed. The typed ABI's win here is removing the argument RECORD, not
+    // removing the crossing: dropping the boundary from `seededRandomInt`
+    // measured 16 463 against 16 081, i.e. nothing. And without it, the handler
+    // body — `seededRandom(seed)` reaching per-context state and a generator
+    // map — gets partially evaluated, which cost `random_float` 42 056 against
+    // its 17 531 baseline while `random_int` improved. Same lesson as the
+    // string-concat boundary: PE'ing a body like this costs more than the
+    // crossing it avoids.
+
+    @TruffleBoundary
+    public static double seededFloat(long seed) {
+        return seededRandom(seed).nextDouble();
+    }
+
+    @TruffleBoundary
+    public static long seededInt(long seed, long min, long max) {
+        return nextInRange(seededRandom(seed), min, max);
+    }
+
+    @TruffleBoundary
+    public static long seededNat(long seed, long max) {
+        return nextInRange(seededRandom(seed), 0, max);
+    }
+
     @TruffleBoundary
     public static double seededRandomFloat(MezzeRecord args) {
         long seed = getLongAt(args, layoutFor(args, SEED_NAMES)[0], "seed");

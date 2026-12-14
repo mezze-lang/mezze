@@ -1261,6 +1261,41 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### FIXED: the draws moved to the DSL and reached the typed ABI — 2.77x and 2.86x for the day
+
+`dsl/RandomOps.kt` declares the three seeded DRAWS with slot kinds and registers
+their typed handlers BY METHOD REFERENCE; the matching `reg(..)` lines are gone
+from `NativeDispatch` so nothing registers twice. JVM, n=2e6, control steady:
+
+| kernel | start of day | before this | **now** | this change | day |
+|---|---|---|---|---|---|
+| random_int 1..1 | 26 459 | 16 081 | **9 542** | **1.69x** | **2.77x** |
+| random_int wide | 38 273 | 24 940 | **16 111** | 1.55x | 2.38x |
+| random_float | 21 417 | 17 531 | **7 488** | **2.34x** | **2.86x** |
+| draw sequence | — | 21 789 | 16 773 | 1.30x | — |
+
+Sequence verified identical at the canonical size — `sum=99979776270`, the same
+number the original code produced before any of today's four changes — and
+`:interpreter:test` green at 8 007.
+
+**THE BOUNDARY HAD TO STAY, AND THAT WAS MEASURED THE HARD WAY.** The first
+version dropped `@TruffleBoundary` from the scalar entry points, on the theory
+that a typed operation has none. `random_int` improved anyway but **`random_float`
+went to 42 056 against its 17 531 baseline** — 2.4x WORSE. Restoring the boundary
+took it to 7 488. The typed ABI's win here is removing the argument RECORD, not
+removing the crossing: dropping the boundary alone measured 16 463 against 16 081,
+i.e. nothing, and without it the handler body — per-context state plus a
+generator map — gets partially evaluated, which costs more than the crossing it
+avoids. Exactly the string-concat lesson, arriving from a third direction.
+
+**AND TWO GENERATED INDEXES HAVE TO BE REGENERATED**, which is a step a reader
+will not guess: `META-INF/mezze/native-ops.txt` (name → declaring file, which is
+what makes an op findable at emit time) and `META-INF/mezze/native-groups.txt`.
+Both are checked in, and `NativeOpsIndexTest` / `NativeGroupIndexTest` fail with
+the corrected file written to `build/`, to be copied over. Without the first, the
+build fails outright with
+`BDSL rejected IR ... CallNativeIR:no-handler:__native_seeded_random_int`.
+
 #### The wiring limit, diagnosed exactly: Java-registered natives are INVISIBLE at emit time
 
 The typed-ABI port was attempted twice — `LD` for `random_float`, then `LLLL` for

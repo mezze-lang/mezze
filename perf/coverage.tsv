@@ -1006,5 +1006,5 @@ mutation	get	7701	2e7	1	mutabi:6 SVM	2026-12-13
 mutation	read_int	646	2e7	1	mutabi:3 SVM	2026-12-13
 str	concat	22747	2e6	1	surface:2 SVM	2026-12-13
 str	size	509	2e6	1	surface:1 SVM	2026-12-13
-random	random_int	16081	2e6	1	random_cost:2	2026-12-13
-random	random_float	14917	2e6	1	random_cost:4	2026-12-13
+random	random_int	9542	2e6	1	random_cost:2	2026-12-14
+random	random_float	7488	2e6	1	random_cost:4	2026-12-14

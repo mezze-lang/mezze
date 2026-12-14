@@ -19,8 +19,8 @@
 | `normal_pdf` | **UNMEASURED** | | | | |
 | `random_boolean` | **UNMEASURED** | | | | |
 | `random_element` | **UNMEASURED** | | | | |
-| `random_float` | 14 917 |  |  | — | random_cost:4 |
-| `random_int` | 16 081 |  |  | — | random_cost:2 |
+| `random_float` | 7 488 |  |  | — | random_cost:4 |
+| `random_int` | 9 542 |  |  | — | random_cost:2 |
 | `random_nat` | **UNMEASURED** | | | | |
 | `random_range` | **UNMEASURED** | | | | |
 | `seed_random` | **UNMEASURED** | | | | |

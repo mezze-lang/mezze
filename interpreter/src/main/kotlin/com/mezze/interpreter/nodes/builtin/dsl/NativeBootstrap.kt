@@ -23,11 +23,12 @@ object NativeBootstrap {
     /** The declaration files, by object name. Add a line per new *Ops.kt file. */
     internal val FILES = listOf(
         "FloatOps", "BoolOps", "IntOps", "NatOps", "CharOps", "StringOps", "MapOps",
-        "SeqOps", "ListOps", "SetOps", "BytesOps", "DequeOps", "MutOps",
+        "SeqOps", "ListOps", "SetOps", "BytesOps", "DequeOps", "MutOps", "RandomOps",
     )
 
     private fun touch(file: String) {
         when (file) {
+            "RandomOps" -> RandomOps.MARKER
             "FloatOps" -> FloatOps.MARKER
             "BoolOps" -> BoolOps.MARKER
             "IntOps" -> IntOps.MARKER
