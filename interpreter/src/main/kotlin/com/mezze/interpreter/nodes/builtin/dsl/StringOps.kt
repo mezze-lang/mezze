@@ -18,6 +18,49 @@ object StringOps {
     /** Forces class load when referenced; used by NativeBootstrap. */
     @JvmField val MARKER: Unit = Unit
 
+    // ── THE TYPED SCALAR ABI ────────────────────────────────────────────────
+    //
+    // ONLY TWO OPS ARE HERE, and the reason is worth more than the registrations.
+    // The obvious batch — `size`, `contains`, `starts_with`, `ends_with`, plus
+    // `concat`, `reverse`, `to_upper/lower` and `trim*` — is ALREADY intercepted
+    // by `BytecodeCompiler`, which emits `InlineStringSize`,
+    // `InlineStringPredicate` or `InlineStringUnary` for those names and never
+    // reaches a native handler at all. That is a BETTER route than this one: no
+    // handler indirection, no registration lookup. Registering them typed was
+    // dead code, and the measurement said so before the grep did — `str::size`
+    // 1 045 against a 1 126 baseline and `str::contains` 5 208 against 5 388,
+    // both inside noise, with a liveness counter that never printed.
+    //
+    // `char_at` and `eq` are the two string ops the compiler does NOT intercept,
+    // so they are the only ones a typed registration can move.
+    //
+    // MEASURED on the same move elsewhere: the `Mut` string's `char_at` went
+    // 8 906 -> 6 326 on the JVM and 19 437 -> 9 502 on SVM when it reached this
+    // ABI, and the seeded random draws went 16 081 -> 9 542 and 17 531 -> 7 488.
+    //
+    // BY METHOD REFERENCE, never a lambda or a wrapper: a Kotlin function type
+    // is `Function1<Object, java.lang.Long>` and boxes on every call, which
+    // measured 13-22x WORSE than the boundary it removes (`seq::size`
+    // 3 926 -> 51 492 ps). See MutOps' init block.
+    //
+    // The bodies cast exactly as `NativeArgs.string(i)` does — it is
+    // `values[i] as String` — so the typed path cannot differ from the record
+    // path in what it accepts.
+
+    private fun strEqT(l: Any, r: Any): Boolean =
+        PrimitiveNatives.strEq(l as String, r as String)
+
+    private fun strCharAtT(s: Any, i: Long): Any {
+        val str = s as String
+        return if (i < 0 || i >= str.length) MezzeVariant.none()
+        else MezzeVariant.someChar(str[i.toInt()])
+    }
+
+    init {
+        TypedNativeHandlers.registerOOB("__native_string_eq", ::strEqT)
+        TypedNativeHandlers.registerOLO("__native_string_char_at", ::strCharAtT)
+    }
+
     // ==================== String -> Int / Bool ====================
     private val SIZE = NativeOp("__native_string_size",
         listOf(Param("s", SlotKind.OBJECT)), SlotKind.LONG, pure = true,

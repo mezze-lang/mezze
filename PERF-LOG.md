@@ -1261,6 +1261,40 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### The string ops: four of six were already better off, and the two left gave 2x
+
+`StringOps` is DSL-declared but had NO typed registration, which looked like six
+free ports onto shapes that already exist. Measuring first killed four of them:
+`size` came back 1 045 against a 1 126 baseline and `contains` 5 208 against
+5 388, both inside noise, with a liveness counter that never printed.
+
+**THE REASON IS THAT `BytecodeCompiler` ALREADY INTERCEPTS THEM.** `size`,
+`contains`, `starts_with`, `ends_with`, `concat`, `reverse`, `to_upper`,
+`to_lower` and `trim*` are emitted as `InlineStringSize`,
+`InlineStringPredicate` or `InlineStringUnary` and never reach a native handler
+at all — a BETTER route than the typed ABI, with no handler indirection and no
+registration lookup. Registering them typed was dead code.
+
+**`char_at` AND `eq` ARE THE TWO THE COMPILER DOES NOT INTERCEPT**, and neither
+had a bench row. Both now do, and the A/B is the registration itself, built both
+ways from the same tree (JVM, n=2e5, min of 3):
+
+| row | typed OFF (record ABI) | typed ON | |
+|---|---|---|---|
+| `str::char_at` (surface:25) | 4 808 | **2 451** | **1.96x** |
+| `str == str` (surface:26) | 6 329 | **3 416** | **1.85x** |
+
+`:interpreter:test` green at 8 007. `surface:25` is shaped exactly like
+`mutabi:7` so the `Str` and `Mut Str` routes are comparable.
+
+**A LIVENESS PROBE INSIDE A NON-BOUNDARIED TYPED HANDLER DESTROYS THE
+MEASUREMENT.** The first run of these rows read 99 693 and 82 282 ps — 40x the
+real cost — because the counter-guarded `System.err.println` I added to prove the
+handler was live sits in a handler with no `@TruffleBoundary`, so partial
+evaluation pulls it into the compiled loop. The probe answered its question and
+invalidated every number in the same run. Probe, then REMOVE the probe, then
+measure; or boundary the handler first.
+
 #### FIXED: the draws moved to the DSL and reached the typed ABI — 2.77x and 2.86x for the day
 
 `dsl/RandomOps.kt` declares the three seeded DRAWS with slot kinds and registers

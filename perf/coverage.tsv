@@ -1008,3 +1008,5 @@ str	concat	22747	2e6	1	surface:2 SVM	2026-12-13
 str	size	509	2e6	1	surface:1 SVM	2026-12-13
 random	random_int	9542	2e6	1	random_cost:2	2026-12-14
 random	random_float	7488	2e6	1	random_cost:4	2026-12-14
+str	char_at	2451	2e5	1	surface:25	2026-12-14
+str	eq	3416	2e5	1	surface:26	2026-12-14

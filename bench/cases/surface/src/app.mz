@@ -118,6 +118,30 @@ let l_contains = { i, acc, s } -> if i <= 0 then acc
 let l_upper = { i, acc, s } -> if i <= 0 then acc
   else l_upper { i = i - 1, acc = acc + str::size { s = str::to_upper { s = s } }, s = s }
 
+## `str::char_at` and `==` on `Str` are the two string ops `BytecodeCompiler` does
+## NOT intercept with an inline operation — every other one here (`size`,
+## `concat`, `contains`, `to_upper`, `trim*`, `reverse`) is emitted as
+## `InlineStringSize` / `InlineStringPredicate` / `InlineStringUnary` and never
+## reaches a native handler. So these two rows are the only ones in this file
+## that can show what the native call route itself costs, and neither had a row.
+## Shaped EXACTLY like `mutabi` kernel 7 (`string_char_at` on a `Mut` string) so
+## the two rows are comparable: same two arguments, same `Option`, same match.
+let l_char_at = { i, acc, s } ->
+  if i <= 0 then acc
+  else l_char_at {
+    i = i - 1,
+    acc = match str::char_at { s = s, i = 5 } is
+      Some { ... } -> acc + 1
+      None -> acc,
+    s = s,
+  }
+
+## `s` and `t` differ ONLY in their last character, so this is the worst case for
+## `String.equals`: it compares the whole 64 characters before deciding. A row
+## that compared equal-at-index-0 strings would measure the early exit instead.
+let l_str_eq = { i, acc, s, t } -> if i <= 0 then acc
+  else l_str_eq { i = i - 1, acc = acc + (if s == t then 0 else 1), s = s, t = t }
+
 let l_split = { i, acc, s } -> if i <= 0 then acc
   else l_split { i = i - 1, acc = acc + seq::size { xs = str::split { s = s, delimiter = " " } }, s = s }
 
@@ -348,5 +372,9 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "concat   131 chars", thunk = {} -> l_concat_long { i = n, acc = 0 } }
   report { idx = 23, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 3 fields", thunk = {} -> l_rec3 { i = n, acc = 0, last = { a = 0, b = 0, c = 0 } } }
+  report { idx = 25, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "str::char_at  (route)", thunk = {} -> l_char_at { i = n, acc = 0, s = s } }
+  report { idx = 26, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "str == str    (route)", thunk = {} -> l_str_eq { i = n, acc = 0, s = s, t = t } }
   report { idx = 24, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 4 fields", thunk = {} -> l_rec4 { i = n, acc = 0, last = { a = 0, b = 0, c = 0, d = 0 } } }
