@@ -566,35 +566,51 @@ per iteration", now measured at an n where the install-once kernels converge.
 min of 4, and the skipped runs are tight (13 411-13 805). So **invalidation is
 8 468 ps of the install, 1.63x.**
 
-A temporary selector priced the three actions inside `invalidateAssumptions`
-separately (JVM, n=1e6, min of 3):
+A temporary selector appeared to price the three actions inside
+`invalidateAssumptions` separately — none 12 760, thread-only 13 529, chain-only
+13 266, all three 21 957 — which attributed ~7 900 ps to the per-effect
+`StabilityAssumption.invalidate()`.
 
-| part run | ps/iter | attributable |
-|---|---|---|
-| none | 12 760 | — |
-| `noteEffectStateThread()` only | 13 529 | ~770 |
-| `HANDLER_CHAIN_STABLE.invalidate()` only | 13 266 | ~500 |
-| all three | 21 957 | **~9 200 total** |
+**THAT ATTRIBUTION IS RETRACTED. The method is plain Java inside a
+`@TruffleBoundary` caller, and the selector was a `static final` read of getenv,
+so each variant COMPILED DIFFERENTLY — C2 folded the dead branches and the
+smaller bodies inline where the full one may not.** The split measured my probe's
+effect on inlining, not the cost of the parts.
 
-**SO THE PER-EFFECT `StabilityAssumption.invalidate()` IS ~7 900 ps — 86% of the
-invalidation and 36% of the whole install.** The thread check and the global chain
-assumption together are ~1 300, which is noise beside it.
+**WHAT A BRANCH CENSUS THEN PROVED, and it rules the per-effect work out
+entirely:** `memo-hit` reached 1 000 000 with exactly ONE miss (the first), so the
+`lastAssumptionHash` memo hits essentially always and the `Hash.equals` map
+lookup is not in play; `ea.invalidate()` is called 1 000 000 times; and the churn
+probe showed `invalidateLocked` runs SIX times in that million. So the per-effect
+call early-returns on `!handedOutFast` almost every time, and an early return
+cannot be 7.9 ns.
 
-**ONE CELL IS INSTRUMENTATION, NOT A FINDING.** Running only the per-effect part
-measured 28 421 — HIGHER than running all three — because that variant bypasses
-the `s.lastAssumptionHash` identity memo and pays a `ConcurrentHashMap` lookup
-with the 128-character `Hash.equals` the memo exists to avoid. It prices my probe,
-not the real path, and it incidentally confirms that memo is worth ~15 ns.
+**WHAT REMAINS SOUND IS THE TOTAL**, because that A/B is a volatile flag read at
+runtime in ONE build with one compiled shape: 21 879 against 13 411, so
+invalidation is 8 468 ps of the install. Where it goes among three calls that each
+early-return is still open — the likely answer being that three non-inlined calls
+with atomic reads, inside a boundary where Graal folds nothing, simply cost that
+much together.
 
-**WHAT IT LEAVES.** `StabilityAssumption.invalidate()` early-returns on
-`gaveUpFast || !handedOutFast`, so in a push/pop loop most calls should be a
-predicted branch — yet it costs ~7 900 ps. Either `handedOut` is being re-armed
-every iteration (each re-arm means a `CyclicAssumption.invalidate()`, which
-allocates a fresh assumption and invalidates compiled code), or the cost is not
-where the early return suggests. The churn probe is evidence for the first
-reading being incomplete: it counted only 6 invalidations in a 200 000-iteration
-run, so most calls never reach `invalidateLocked` at all. Those two facts do not
-yet fit together, and that gap is the next thing to measure rather than guess at.
+**AND ONE CELL WAS PURE INSTRUMENTATION:** running only the per-effect part
+measured 28 421 — HIGHER than running all three — because that variant bypassed
+the identity memo and paid the `ConcurrentHashMap` lookup with the 128-character
+`Hash.equals`. That was the first clue the selector was measuring itself.
+
+**WHAT IT LEAVES — a named fix with a measured ceiling, deliberately not built
+in a hurry.** Every one of those three calls early-returns in the steady state:
+nothing is handed out, so nothing needs invalidating, and the work is reaching the
+three calls at all. A single "is anything cached against these?" check, hoisted
+to the top of `invalidateAssumptions`, would skip all three and is worth the whole
+8 468 ps — 1.63x on every `perform ... in ...`.
+
+It is NOT built here, and the reason is the failure mode rather than the effort: a
+counter that says "nothing is handed out" when something is leaves a perform node
+holding cached dispatch across a handler change, which is the WRONG HANDLER rather
+than a slow one — the exact hazard the comment beside the memo already warns
+about. That is not a change to make at the end of a long session on the strength
+of a count; it needs the invariant written down first and a test that fails
+without it.
 
 ### 5t. CORRECTION — n=2e5 WAS TOO SMALL FOR THE INSTALL-ONCE KERNELS, AND TWO ENTRIES BELOW ARE WRONG
 
