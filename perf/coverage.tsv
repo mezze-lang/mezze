@@ -1028,3 +1028,6 @@ effects	install_no_invalidate	13411	1e6	1	effectsurface:5 SKIP_INVALIDATE ceilin
 list	is_empty	470	1e6	1	surface:31	2026-12-14
 list	head	3436	1e6	1	surface:32	2026-12-14
 list	nth	5942	1e6	1	surface:33	2026-12-14
+effects	op_chain_depth_1	1425	1e7	1	effectsurface:17	2026-12-14
+effects	op_chain_depth_8	1341	1e7	1	effectsurface:15	2026-12-14
+effects	op_chain_depth_16	1395	1e7	1	effectsurface:16	2026-12-14

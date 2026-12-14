@@ -12,6 +12,21 @@
 | install per iteration | **21 836** | 52x — was 54 044; **1.82x of it is assumption invalidation, measured** |
 | install per iteration, parameterless performer | 20 213 | matches the other form |
 | abort per iteration | **86 050** | 370x — OPEN |
+| op at chain depth 1 / 8 / 16 | **1 425 / 1 341 / 1 395** | **depth is FREE — measured 2026-12-14** |
+
+**HANDLER-CHAIN DEPTH COSTS NOTHING, which closes a standing worry.** Nothing past
+depth 4 had ever been measured, and since `peekHandlerForEffect` walks the chain
+from the innermost handler outward, an O(depth) cost was the obvious guess. With
+`Ones` installed OUTERMOST and 7 or 15 pad handlers inside it, so every operation
+must look past all of them, the three rows are identical at n=1e7. The memo and
+the cached dispatch tier make nesting irrelevant.
+
+**THOSE ROWS NEED A BIG n, and that is a measuring rule rather than a detail.** A
+kernel that installs its handler ONCE PER PASS carries a fixed per-pass cost of
+about 9.5 ms; at n=2e5 that is ~47 000 ps/op of pure artifact and the depth rows
+came out BACKWARDS (depth 16 looking 6x faster than depth 1). At n=1e7 it is
+~950 ps and the signal is clean. Install-per-iteration kernels (5, 6, 12, 13) do
+not have it and are converged at 2e5.
 
 ## Landed
 
