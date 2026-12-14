@@ -21,6 +21,39 @@ ones that do are smaller than they were.
 `recordcost` reports a positional record at **221 ps/iter** against a 211 ps
 counted loop — records are free at the point of use.
 
+## THE `collfold` MAP ROW CANNOT CARRY AN A/B — fix the kernel before optimising it
+
+Measured 2026-12-14. `collfold` prices one element visited for every collection
+against one control in one process, which is exactly the right design, and its
+rows are mostly stable:
+
+| collection | ps/elem | vs control (486) |
+|---|---|---|
+| seq | 403 | 0.83x — faster than the control |
+| deque / sorted_set | 618 / 642 | 1.3x |
+| sorted_map | 1 009 | 2.1x |
+| list | 1 230 | 2.5x |
+| set | 2 253 | 4.6x |
+| **map (values)** | **4 300 - 15 400** | **unusable** |
+
+**THE MAP ROW VARIES 3.5x RUN TO RUN while `set` varies 4%** (2 238-2 338 across
+six runs). An attempted A/B — pull loop over `keys()`/`values()` with a local
+accumulator against the shipped push walk with an `Object[]` accumulator —
+reported pull winning 6 596 to 9 166 on one set of three runs and LOSING 10 366
+to 4 300 on the next set of six. The change was reverted: nothing was learnt
+except that the instrument cannot resolve it.
+
+So "map is 32x the control, the largest per-element cost in the language" is NOT
+a safe claim, and it was the top of a plan for about an hour. What is safe is
+that `sorted_map` (1 009, pull loop, local accumulator) and `set` (2 253, push
+walk, `Object[]` accumulator) are stable and 2.2x apart with the same guest-call
+machinery.
+
+**NEXT STEP IS THE INSTRUMENT, not the code**: find why that one kernel is
+unstable — a 200 000-entry map folded per pass is a strong GC suspect, and this
+page's own rule is to COUNT GC PAUSES rather than nanoseconds — then re-measure.
+Optimising against a 3.5x-noisy row would have produced a number either way.
+
 ## Open
 
 - **`map::to_seq` builds a `{k, v}` record per entry**: 20 872 ps an entry,
