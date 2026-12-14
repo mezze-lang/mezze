@@ -1038,3 +1038,4 @@ set	fold_elem	2253	2e5	1	collfold	2026-12-14
 sorted_set	fold_elem	642	2e5	1	collfold	2026-12-14
 sorted_map	fold_elem	1009	2e5	1	collfold	2026-12-14
 effects	install_skip_effect_assumption	14770	1e6	1	effectsurface:5 probe ceiling	2026-12-14
+calls	own_hof_fn_param	12050	2e7	1	defunc:3	2026-12-15

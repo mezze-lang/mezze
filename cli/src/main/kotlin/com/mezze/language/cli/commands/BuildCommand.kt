@@ -354,7 +354,13 @@ class BuildCommand {
             // Hashes are preserved by the pass — the same convention `MutEraser`
             // follows — so `firstNamed(...)` below and everything already
             // persisted by hash stay valid.
-            val loweredFunctions = if (System.getenv("MEZZE_INLINE_WRAPPERS") == "0") {
+            // `MEZZE_USER_INLINE_WRAPPERS=0` disables ONLY this user-code pass.
+            // `MEZZE_INLINE_WRAPPERS=0` cannot be used to isolate it, because it
+            // is also read by `StdlibPrecompiler` — with that set, `defunc` row 1
+            // goes from 788 to 19 791 ps and every row collapses, so it answers
+            // nothing about user code.
+            val loweredFunctions = if (System.getenv("MEZZE_INLINE_WRAPPERS") == "0"
+                    || System.getenv("MEZZE_USER_INLINE_WRAPPERS") == "0") {
                 compiledFunctions
             } else {
                 val before = compiledFunctions.associateBy { it.hash }

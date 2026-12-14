@@ -57,8 +57,44 @@ measured replacement.
 
 ## Open
 
-- **UNRESOLVED DISCREPANCY, 2026-12-14: `defunc` row 3 reproduces at 12 050 ps
-  where this page's analysis records 886.** Re-measured because rule one is to
+- **RESOLVED 2026-12-15: row 3's 886 DEPENDED ON A CORRECTNESS BUG, and the fix
+  for it cost the specialisation.** `00f2c4e23` (2026-12-04, `fix(runtime)!`)
+  deleted "the runtime's fallback table from an operation's NAME (`add`, `eq`,
+  `lt`, `hash`, …) to arithmetic on primitives", because it "used to run the
+  primitive operation whatever the type's own impl said, so
+  `apply { f = twice, v = Money.(1) }` added two Ints and passed `Money`'s
+  `NumAdd` by". In its place, "a function that asks an ability of its argument,
+  read as a value (passed, kept in a sequence, a record or a `let`), carries the
+  type that use settled, and is wrapped with the dictionaries that type chooses".
+
+  `defunc` row 3 is precisely that shape — `apply_fold { f = step }` with
+  `step = { x } -> x * 2 + 1`, polymorphic over `Num` — so it now carries real
+  dictionaries where it used to be specialised to nothing and let the runtime
+  answer `mul` by name. **886 was partly a measurement of the bug.**
+
+  | row | recorded | 2026-12-15 | |
+  |---|---|---|---|
+  | 1 inline | 776 | 788 | unchanged |
+  | 2 named fn, direct | 799 | 783 | unchanged |
+  | 3 own HOF | 886 | **12 050** | the trade above |
+  | 4 own HOF 2 fns | 10 279 | 11 076 | |
+
+  Four explanations were eliminated before the right one: my wiring of
+  `TrivialWrapperInliner` into `BuildCommand` (isolated with a dedicated
+  `MEZZE_USER_INLINE_WRAPPERS=0`, since the shared flag also kills the stdlib
+  pass and takes row 1 from 788 to 19 791); module perturbation (a second
+  annotated callback changes nothing now); store warmth (cold, warm and
+  warm-after-touch are identical); and the call count. Rows 1 and 2 matching
+  their recorded values throughout is what makes the instrument trustworthy.
+
+  **SO THE OPEN WORK IS RE-FRAMED, not lost.** The `inst=null` family is no longer
+  a mystery about seeding: since `00f2c4e23` a polymorphic function passed as a
+  value legitimately carries dictionaries, and the optimisation is to resolve the
+  ones a USE settles at compile time instead of wrapping them at run time. On this
+  shape that is worth ~13x, and it must not reintroduce the by-name fallback —
+  `MissingDictionaryRootNode` reporting a compiler defect is the correct floor.
+
+- **(superseded) UNRESOLVED DISCREPANCY, 2026-12-14** Re-measured because rule one is to
   verify before starting, and the controls say the instrument is sound: row 1
   (inline) reads 788 against a recorded 776 and row 2 (named fn, called directly)
   783 against 799 — both unchanged. Rows 3, 4 and 7 all now read 11 000-13 000,
