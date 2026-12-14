@@ -22,12 +22,23 @@ sits between 1.0x and 10x of the floor except three rows:
 | `reduce` | 89 | 1.4x |
 | `count` | 120 | 1.8x |
 | `filter` / `map` | 131 / 133 | 2.0x |
-| `any` / `find` / `all` | 418-442 | 6.4-6.8x |
-| `chain` | 554 | 8.5x |
+| `any` / `find` / `all` | **74 / 75 / 94** | **1.1-1.4x — AT THE FLOOR** |
+| `chain` | 540 | 8.3x |
 | `enumerate` | 654 | 10.1x |
 | `to_seq` | 1 719 | 26.4x |
-| `flat_map` | 41 713 | **641.7x** |
-| `zip` | 73 284 | **1127.4x** |
+| `flat_map` | **494** | **7.6x** |
+| `zip` | **754** | **11.6x** |
+
+**FOUR OF THESE ROWS WERE A MONTH STALE, and the error ran in one direction: they
+all said the work was still open when the ledger had already closed it.**
+`any`/`find`/`all` were 418-442 and are 74/75/94 (measured 2026-11-13 by the
+`scsink` case) — short-circuit sinks now stop at the floor, which is where a sink
+that exits early belongs. `flat_map` was 41 713 and is 494. `zip` was 73 284 and
+is 754. `chain` is 540, not 554.
+
+So the three biggest "open" multiples on this page — 1127x, 642x, 6.8x — were all
+finished before this page was last read. Checked against `perf/coverage.tsv`
+on 2026-12-14; the ledger is the source of truth and this table is a cache of it.
 
 `to_seq` writes 5M longs into a growing builder, so 26x is work. The other two
 are features that have not been built.
