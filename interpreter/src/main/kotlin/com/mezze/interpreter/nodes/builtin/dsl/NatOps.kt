@@ -20,6 +20,28 @@ object NatOps {
     @JvmField val MARKER: Unit = Unit
 
     // ==================== binary Nat, Nat -> Nat ====================
+
+    // ── THE CHEAP OPS, per the Mut finding ──────────────────────────────────
+    //
+    // `MutOps` showed the typed ABI pays 1.2x on ops that allocate an `Option`
+    // and walk a container, against 1.67-1.89x on a character predicate: the
+    // argument record is a smaller share of a call that does real work. So this
+    // batch is deliberately the CHEAP end of the sweep — comparisons, predicates
+    // and scalar arithmetic — and deliberately leaves `repeat`, `reverse` and
+    // `to_str` on the record path, since those allocate and would not pay.
+    //
+    // `MEZZE_NO_TYPED_CHEAP=1` at BUILD time keeps them on the record ABI, which
+    // is how the A/B is taken: the emit decision reads the registration map while
+    // the program compiles, so one gradle build serves both sides.
+
+    private fun natClampT(v: Long, lo: Long, hi: Long): Long = NatNatives.clamp(v, lo, hi)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_CHEAP") == null) {
+        TypedNativeHandlers.registerLLLL("__native_nat_clamp", ::natClampT)
+      }
+    }
+
     private val ADD = NativeOp("__native_nat_add",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
     ) { args -> PrimitiveNatives.natAdd(args.long(0), args.long(1)) }

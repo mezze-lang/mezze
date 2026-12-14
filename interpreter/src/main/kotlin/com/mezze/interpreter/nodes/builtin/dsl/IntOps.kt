@@ -19,6 +19,32 @@ object IntOps {
     @JvmField val MARKER: Unit = Unit
 
     // ==================== unary Int -> Int ====================
+
+    // ── THE CHEAP OPS, per the Mut finding ──────────────────────────────────
+    //
+    // `MutOps` showed the typed ABI pays 1.2x on ops that allocate an `Option`
+    // and walk a container, against 1.67-1.89x on a character predicate: the
+    // argument record is a smaller share of a call that does real work. So this
+    // batch is deliberately the CHEAP end of the sweep — comparisons, predicates
+    // and scalar arithmetic — and deliberately leaves `repeat`, `reverse` and
+    // `to_str` on the record path, since those allocate and would not pay.
+    //
+    // `MEZZE_NO_TYPED_CHEAP=1` at BUILD time keeps them on the record ABI, which
+    // is how the A/B is taken: the emit decision reads the registration map while
+    // the program compiles, so one gradle build serves both sides.
+
+    private fun intClampT(v: Long, lo: Long, hi: Long): Long = PrimitiveNatives.intClamp(v, lo, hi)
+    private fun intFromNatT(n: Long): Long = n
+    private fun intToFloatT(n: Long): Double = PrimitiveNatives.intToFloat(n)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_CHEAP") == null) {
+        TypedNativeHandlers.registerLLLL("__native_int_clamp", ::intClampT)
+        TypedNativeHandlers.registerLL("__native_int_from_nat", ::intFromNatT)
+        TypedNativeHandlers.registerLD("__native_int_to_float", ::intToFloatT)
+      }
+    }
+
     private val ABS = NativeOp("__native_int_abs",
         listOf(Param("n", SlotKind.LONG)), SlotKind.LONG, pure = true,
     ) { args -> PrimitiveNatives.intAbs(args.long(0)) }

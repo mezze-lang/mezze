@@ -61,6 +61,36 @@ object StringOps {
         TypedNativeHandlers.registerOLO("__native_string_char_at", ::strCharAtT)
     }
 
+
+    // ── THE CHEAP OPS, per the Mut finding ──────────────────────────────────
+    //
+    // `MutOps` showed the typed ABI pays 1.2x on ops that allocate an `Option`
+    // and walk a container, against 1.67-1.89x on a character predicate: the
+    // argument record is a smaller share of a call that does real work. So this
+    // batch is deliberately the CHEAP end of the sweep — comparisons, predicates
+    // and scalar arithmetic — and deliberately leaves `repeat`, `reverse` and
+    // `to_str` on the record path, since those allocate and would not pay.
+    //
+    // `MEZZE_NO_TYPED_CHEAP=1` at BUILD time keeps them on the record ABI, which
+    // is how the A/B is taken: the emit decision reads the registration map while
+    // the program compiles, so one gradle build serves both sides.
+
+    private fun strNeqT(l: Any, r: Any): Boolean = PrimitiveNatives.strNeq(l as String, r as String)
+    private fun strLtT(l: Any, r: Any): Boolean = PrimitiveNatives.strLt(l as String, r as String)
+    private fun strLeT(l: Any, r: Any): Boolean = PrimitiveNatives.strLte(l as String, r as String)
+    private fun strGtT(l: Any, r: Any): Boolean = PrimitiveNatives.strGt(l as String, r as String)
+    private fun strGeT(l: Any, r: Any): Boolean = PrimitiveNatives.strGte(l as String, r as String)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_CHEAP") == null) {
+        TypedNativeHandlers.registerOOB("__native_string_neq", ::strNeqT)
+        TypedNativeHandlers.registerOOB("__native_string_lt", ::strLtT)
+        TypedNativeHandlers.registerOOB("__native_string_le", ::strLeT)
+        TypedNativeHandlers.registerOOB("__native_string_gt", ::strGtT)
+        TypedNativeHandlers.registerOOB("__native_string_ge", ::strGeT)
+      }
+    }
+
     // ==================== String -> Int / Bool ====================
     private val SIZE = NativeOp("__native_string_size",
         listOf(Param("s", SlotKind.OBJECT)), SlotKind.LONG, pure = true,

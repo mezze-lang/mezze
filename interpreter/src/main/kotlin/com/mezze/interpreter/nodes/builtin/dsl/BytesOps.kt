@@ -32,6 +32,35 @@ object BytesOps {
     /** Forces class load when referenced; used by NativeBootstrap. */
     @JvmField val MARKER: Unit = Unit
 
+
+    // ── THE CHEAP OPS, per the Mut finding ──────────────────────────────────
+    //
+    // `MutOps` showed the typed ABI pays 1.2x on ops that allocate an `Option`
+    // and walk a container, against 1.67-1.89x on a character predicate: the
+    // argument record is a smaller share of a call that does real work. So this
+    // batch is deliberately the CHEAP end of the sweep — comparisons, predicates
+    // and scalar arithmetic — and deliberately leaves `repeat`, `reverse` and
+    // `to_str` on the record path, since those allocate and would not pay.
+    //
+    // `MEZZE_NO_TYPED_CHEAP=1` at BUILD time keeps them on the record ABI, which
+    // is how the A/B is taken: the emit decision reads the registration map while
+    // the program compiles, so one gradle build serves both sides.
+
+    private fun byContainsT(b: Any, pat: Any): Boolean =
+        BytesNatives.contains(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(pat, "pattern"))
+    private fun byStartsT(b: Any, pre: Any): Boolean =
+        BytesNatives.startsWith(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(pre, "prefix"))
+    private fun byEndsT(b: Any, suf: Any): Boolean =
+        BytesNatives.endsWith(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(suf, "suffix"))
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_CHEAP") == null) {
+        TypedNativeHandlers.registerOOB("__native_bytes_contains", ::byContainsT)
+        TypedNativeHandlers.registerOOB("__native_bytes_starts_with", ::byStartsT)
+        TypedNativeHandlers.registerOOB("__native_bytes_ends_with", ::byEndsT)
+      }
+    }
+
     private fun bytes(a: NativeArgs, i: Int, name: String = "b"): BytesNatives.MezzeBytes =
         NativeHelpers.asBytes(a.obj(i), name)
 

@@ -1261,6 +1261,54 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### WHERE THE TYPED ABI STOPS PAYING — two flat rows and a branch that no longer exists
+
+Following the Mut prior ("port the cheap ops first") I took the cheap end of the
+sweep: the five `Str` ordering comparisons, `int`/`nat` `clamp`, `int::from_nat`,
+`int::to_float` and the three `Bytes` predicates — 12 ops, all onto existing
+shapes. Two new rows, and NEITHER MOVED (JVM, n=2e5, min of 3):
+
+| row | typed OFF | typed ON | |
+|---|---|---|---|
+| `str < str` (surface:29) | 7 233 | 7 260 | **flat** |
+| `int::clamp` (surface:30) | 5 181 | 5 318 | **flat** |
+
+**AND THE TWO ROWS ARE FLAT FOR DIFFERENT REASONS, which a liveness probe
+separated.** `strLt` PRINTED — the typed path is taken and gains nothing, because
+a 64-character compare is ~7 ns of real work and the argument record was never
+the cost. `intClamp` NEVER PRINTED — its handler is not called at all.
+
+So the typed scalar ABI's reach is now bounded from both ends, measured:
+1.67-1.89x on a cheap op reached by a scalar call (char), ~1.2x when the op
+allocates and walks a container (Mut), and **0 when the op's own work dominates**.
+That third point is the one worth keeping: `str::size` and `char::is_digit` paid
+because they do almost nothing; a string compare cannot pay because it does.
+
+**THE `clamp` CHASE FOUND SOMETHING ELSE ENTIRELY.** I assumed the cause was
+structural — the record-ABI branch (`if (!cn.isScalarABI())`) dispatches by NAME
+through `NativeDispatch.HANDLERS` and never consults a typed handler, so an op
+whose wrapper `TrivialWrapperInliner` had inlined into record form would have a
+dead registration. I built the bridge: a generalised `typedRecordOperands` for any
+arity, a `typedShapeOf`, and an emit switch over all nine registered shapes,
+reusing the existing `fltlRecordFieldsInSigOrder` order guard.
+
+**IT FIRED ZERO TIMES. Then a trace at the head of that branch showed ZERO
+record-ABI natives reach emit AT ALL** under `mez build` — everything is already
+scalarised by then. There was nothing to bridge, so the bridge is reverted rather
+than shipped dead.
+
+That leaves a live question worth more than the reverted code: the "GENERIC
+record-ABI collapse" in that same branch carries a measured 12 ns -> 0.2 ns
+justification and an explanation that it exists because `NativeSignatures` is
+empty under `mez build`. If no record-ABI native reaches emit any more, that
+collapse — and the hand-rolled `string_concat` and `to_str` arms beside it — are
+no longer reachable on this path either. Worth confirming before anyone trusts
+those comments.
+
+The 12 registrations are KEPT: they are correct, they cost nothing, and leaving
+them out would invite the next sweep to add them again and re-measure the same
+flat rows.
+
 #### Mut: 29 more registrations, but only 1.2x — the record is a smaller share when the op allocates
 
 `MutOps` was the densest remaining file in the sweep: 29 ops typed already and 29

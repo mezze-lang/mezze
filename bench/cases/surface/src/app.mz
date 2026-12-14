@@ -168,6 +168,21 @@ let l_char_upper = { i, acc, s } -> match str::char_at { s = s, i = 0 } is
   Some { val = c } -> go_upper { i = i, acc = acc, c = c }
   None -> acc
 
+## THE CHEAP TYPED OPS. `<` on `Str` is the `Ord` impl reaching
+## `__native_string_lt`, and `int::clamp` is three longs in and one out — the
+## `LLLL` shape. Both were on the record ABI, and both are the cheap end of the
+## sweep, where the Mut rows predict the typed ABI pays most.
+##
+## `s` ends in "running" and `t` in "runninX", so `s < t` is FALSE every
+## iteration ('r' is 114, 'X' is 88) and the checksum is n.
+let l_str_lt = { i, acc, s, t } -> if i <= 0 then acc
+  else l_str_lt { i = i - 1, acc = acc + (if s < t then 0 else 1), s = s, t = t }
+
+## `i` is always >= 1 here, so clamping to [0, 1] yields 1 and the checksum is n.
+## A clamp that returned its input instead would blow the checksum up to n(n+1)/2.
+let l_clamp = { i, acc } -> if i <= 0 then acc
+  else l_clamp { i = i - 1, acc = acc + int::clamp { n = i, min = 0, max = 1 } }
+
 let l_split = { i, acc, s } -> if i <= 0 then acc
   else l_split { i = i - 1, acc = acc + seq::size { xs = str::split { s = s, delimiter = " " } }, s = s }
 
@@ -398,6 +413,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "concat   131 chars", thunk = {} -> l_concat_long { i = n, acc = 0 } }
   report { idx = 23, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 3 fields", thunk = {} -> l_rec3 { i = n, acc = 0, last = { a = 0, b = 0, c = 0 } } }
+  report { idx = 29, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "str < str     (Ord)  ", thunk = {} -> l_str_lt { i = n, acc = 0, s = s, t = t } }
+  report { idx = 30, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "int::clamp    (LLLL) ", thunk = {} -> l_clamp { i = n, acc = 0 } }
   report { idx = 27, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "char::is_digit       ", thunk = {} -> l_char_pred { i = n, acc = 0, s = s } }
   report { idx = 28, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
