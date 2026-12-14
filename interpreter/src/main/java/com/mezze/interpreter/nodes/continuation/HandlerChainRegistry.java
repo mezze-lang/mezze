@@ -99,6 +99,20 @@ public final class HandlerChainRegistry {
         // between effects is correct, just not memoised. These live here rather
         // than in a static because this state is per-thread by construction —
         // see `currentScope` above — so there is no sharing and no contention.
+        /**
+         * Whether {@link #noteEffectStateThread()} has already run for the
+         * thread this EffectState belongs to.
+         *
+         * <p>SOUND BY CONSTRUCTION: `EffectState` is per-thread (`STATE` is a
+         * ThreadLocal), so once this thread has been recorded, recording it
+         * again cannot change any answer — `noteEffectStateThread` compares
+         * `Thread.currentThread()` against a recorded thread and returns when
+         * they match. What it saves per push and pop is a `Thread.currentThread()`
+         * and an `AtomicReference.get()`, on a path taken twice per
+         * `perform ... in ...`.
+         */
+        boolean threadNoted;
+
         com.mezze.language.typedast.Hash lastAssumptionHash;
         StabilityAssumption lastAssumption;
 
@@ -473,6 +487,10 @@ public final class HandlerChainRegistry {
      */
     private static volatile boolean SKIP_INVALIDATE = false;
 
+    /** Restores the per-push `noteEffectStateThread()` call, for the A/B. */
+    private static final boolean NOTE_THREAD_ALWAYS =
+        "1".equals(System.getenv("MEZZE_NOTE_THREAD_ALWAYS"));
+
     /**
      * Reads the probe's environment variable once. Called from
      * `MezzeLanguage.createContext`, which runs at RUNTIME in a native image —
@@ -491,7 +509,15 @@ public final class HandlerChainRegistry {
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
         if (SKIP_INVALIDATE) return;
-        noteEffectStateThread();
+        // Thread detection runs ONCE per thread, not once per push: a second
+        // thread touching effect state must invalidate SINGLE_THREADED_EFFECTS,
+        // but `EffectState` is per-thread, so re-noting the same thread cannot
+        // change the answer. `MEZZE_NOTE_THREAD_ALWAYS=1` restores the per-push
+        // call for measurement.
+        if (!s.threadNoted || NOTE_THREAD_ALWAYS) {
+            noteEffectStateThread();
+            s.threadNoted = true;
+        }
         HANDLER_CHAIN_STABLE.invalidate();
         if (effectHash == null) return;
         StabilityAssumption ea;

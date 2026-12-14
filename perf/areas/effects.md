@@ -42,6 +42,25 @@ not have it and are converged at 2e5.
 
 Install is **2.73x** cumulative on this branch (54 044 -> 19 781 ps).
 
+**THREAD DETECTION NOW RUNS ONCE PER THREAD, NOT ONCE PER PUSH — 5.5%.**
+`invalidateAssumptions` called `noteEffectStateThread()` on every push AND every
+pop, costing a `Thread.currentThread()` and an `AtomicReference.get()` twice per
+`perform ... in ...`. `EffectState` is per-thread, so a `threadNoted` flag on it
+makes re-noting the same thread a field read. Measured 23 407 against 24 756, min
+of 4 each and all four lower (`MEZZE_NOTE_THREAD_ALWAYS=1` restores the old
+call).
+
+**AND THE OTHER 7 100 ps OF THE INVALIDATION CEILING IS STILL UNEXPLAINED.**
+`MEZZE_SKIP_HANDLER_INVALIDATE=1` prices the whole of `invalidateAssumptions` at
+8 468 ps, and this accounts for 1 350 of it. A hoisted "is anything cached
+against these?" check was built and REVERTED: the count has to be global across
+assumptions, and unrelated effects (Console, SystemTime, the harness's own
+performs) keep something armed permanently, so the fast path never fires — it
+measured 22 582 against a 21 879 baseline, i.e. nothing. The remaining cost is
+inside two `invalidate()` calls whose own early return a census showed taken
+1 000 000 times out of 1 000 000, which still does not add up and is the next
+thing to measure here.
+
 Two lessons live here rather than in the numbers: a sampling profile credited
 `ConcurrentHashMap.get` 307 of 700 samples and removing it was worth 1.06x,
 while the `synchronized` beside it was the real cost — **twice, in the same
