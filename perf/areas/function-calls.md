@@ -8,6 +8,28 @@
 **Where it stands**: the four ways to call something are at parity, which is the
 whole point of this surface.
 
+**AND AGAINST JAVA IT IS NOT SLOW — the 11.7x that was published here is
+RETRACTED.** That ratio compared Mezze's 634 ps against `bench/java` kernel 2 at
+54 ps, and `bench/java/README.md`'s own first section lists kernel 2 among the
+four that MEASURED NOTHING: at 54 ps/iter it is escape analysis deleting the
+record, below the ~0.3-cycle line that file sets as the tell. The honest
+comparands:
+
+| comparison | Mezze | Java | |
+|---|---|---|---|
+| vs hardened record kernel (k7) | 634 | 210 | **3.0x** |
+| loop-carried, vs dependent chain (k5) | 651 | 782 | **0.83x — Mezze wins** |
+
+A call also costs very little ON TOP of the loop: `coresurface` k14 is 651 with a
+call to an annotated trivial callee and k5 is 467 for the same loop with none, so
+**the call itself is ~184 ps** — under a cycle, i.e. mostly inlined already. What
+is left of the gap is the LOOP, not the call: one bytecode-dispatched iteration
+against a native one, which is exactly what the fused tail tier addresses
+(208 fused against 414 not).
+
+So "the fundamental operation of a functional language is 12x slower than Java"
+was an artifact of comparing against a kernel the JIT had deleted.
+
 | spelling | ps/iter |
 |---|---|
 | direct call to a top-level fn | 625 |

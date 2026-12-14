@@ -222,6 +222,35 @@ let l_list_empty = { i, acc } -> go_lempty { i = i, acc = acc, xs = build_list {
 let l_list_head = { i, acc } -> go_lhead { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_nth = { i, acc } -> go_lnth { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 
+## MUTUAL RECURSION AND HIGHER-ORDER CALLS, warm.
+##
+## `bench/cases/recursion_perf` already had both shapes but called each ONCE per
+## pass — 100 calls for `is_even(100)` — which is far below any compilation
+## threshold, so it measured the INTERPRETER and reported 3.9 us a call. These
+## rows put the same shapes in a warm loop: each iteration does 64 mutual calls
+## or one indirect call, with millions of them, so the number is compiled code.
+let is_even_b: { n: Int } -> Bool = { n } ->
+  if n == 0 then True
+  else is_odd_b { n = n - 1 }
+
+let is_odd_b: { n: Int } -> Bool = { n } ->
+  if n == 0 then False
+  else is_even_b { n = n - 1 }
+
+## 64 mutual calls an iteration; divide the row by 64 for the per-call cost.
+let go_mutual = { i, acc } -> if i <= 0 then acc
+  else go_mutual { i = i - 1, acc = acc + (if is_even_b { n = 64 } then 1 else 0) }
+
+## ONE indirect call an iteration, through a parameter the loop carries — the
+## shape every `map`/`fold`/callback takes.
+let apply_one: { f: { x: Int } -> Int, x: Int } -> Int = { f, x } -> f { x = x }
+
+let go_hof = { i, acc, f } -> if i <= 0 then acc
+  else go_hof { i = i - 1, acc = acc + apply_one { f = f, x = 1 } - 1, f = f }
+
+let l_mutual = { i, acc } -> go_mutual { i = i, acc = acc }
+let l_hof = { i, acc } -> go_hof { i = i, acc = acc, f = { x } -> x }
+
 let l_split = { i, acc, s } -> if i <= 0 then acc
   else l_split { i = i - 1, acc = acc + seq::size { xs = str::split { s = s, delimiter = " " } }, s = s }
 
@@ -452,6 +481,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "concat   131 chars", thunk = {} -> l_concat_long { i = n, acc = 0 } }
   report { idx = 23, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 3 fields", thunk = {} -> l_rec3 { i = n, acc = 0, last = { a = 0, b = 0, c = 0 } } }
+  report { idx = 34, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "mutual rec x64/iter  ", thunk = {} -> l_mutual { i = n, acc = 0 } }
+  report { idx = 35, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "higher-order call    ", thunk = {} -> l_hof { i = n, acc = 0 } }
   report { idx = 31, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "list::is_empty  (OB) ", thunk = {} -> l_list_empty { i = n, acc = 0 } }
   report { idx = 32, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

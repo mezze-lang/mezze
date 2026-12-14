@@ -54,11 +54,14 @@ to show what elision is worth (47x) and as the cautionary example.
 | **abort** | **69 043** | **2 284** | **30x** | `effectsurface` k6 − k5 (Java: k10) |
 | carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
 | **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
-| counted loop | 208 | 50 | 4.2x | `coresurface` k1 |
+| counted loop | 208 | 50 **(RETRACTED — vectorised)** | — | `coresurface` k1 |
+| counted loop, honest comparand | 208 | **782** (k5 dependent chain) | **0.27x — MEZZE WINS 3.8x** | `coresurface` k1 |
 | carried record, explicit | 423 | 210 | 2.0x | `recsplit` k4 |
 | map get | 2 873 | 1 575 | 1.8x | `allocsurface` k5 |
 | string concat | 9 226 | 5 806 | 1.6x | `allocsurface` k3 |
-| **function call** | **634** | **54** | **11.7x** | `coresurface` k6 vs k11 |
+| **function call** | **634** | ~~54~~ **RETRACTED** | ~~11.7x~~ | 54 is kernel 2, which this file's own table says measured ESCAPE ANALYSIS, not a call |
+| **function call**, honest comparand | **634** | **210** (k7 record escaping) | **3.0x** | `coresurface` k6 |
+| function call, loop-carried | 651 | **782** (k5 dependent chain) | **0.83x — MEZZE WINS** | `coresurface` k14 |
 | ability (dict) call | 630 | 54 / 847 | — | `coresurface` k9 — **free over a plain call** |
 | **spawn + await** | **842 000** | **3 420 761** | **0.25x — MEZZE WINS 4x** | vs a Loom virtual thread (k13) |
 

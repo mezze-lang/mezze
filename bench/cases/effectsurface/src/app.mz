@@ -197,6 +197,37 @@ let go_a = { i, acc } ->
 
 let k_abort = { n } -> go_a { i = n, acc = 0 }
 
+## ── DEPTH PADS 4-16, for the chain-walk rows below. `peekHandlerForEffect`
+## walks the chain from the innermost handler outward until it finds the
+## effect, so an operation answered by an OUTER handler should cost O(depth).
+## Nothing past depth 4 had ever been measured.
+effect Pad4 where { p4: {} -> Int <Pad4> }
+impl Pad4 for P4 {} where { p4 = {} -> 0 }
+effect Pad5 where { p5: {} -> Int <Pad5> }
+impl Pad5 for P5 {} where { p5 = {} -> 0 }
+effect Pad6 where { p6: {} -> Int <Pad6> }
+impl Pad6 for P6 {} where { p6 = {} -> 0 }
+effect Pad7 where { p7: {} -> Int <Pad7> }
+impl Pad7 for P7 {} where { p7 = {} -> 0 }
+effect Pad8 where { p8: {} -> Int <Pad8> }
+impl Pad8 for P8 {} where { p8 = {} -> 0 }
+effect Pad9 where { p9: {} -> Int <Pad9> }
+impl Pad9 for P9 {} where { p9 = {} -> 0 }
+effect Pad10 where { p10: {} -> Int <Pad10> }
+impl Pad10 for P10 {} where { p10 = {} -> 0 }
+effect Pad11 where { p11: {} -> Int <Pad11> }
+impl Pad11 for P11 {} where { p11 = {} -> 0 }
+effect Pad12 where { p12: {} -> Int <Pad12> }
+impl Pad12 for P12 {} where { p12 = {} -> 0 }
+effect Pad13 where { p13: {} -> Int <Pad13> }
+impl Pad13 for P13 {} where { p13 = {} -> 0 }
+effect Pad14 where { p14: {} -> Int <Pad14> }
+impl Pad14 for P14 {} where { p14 = {} -> 0 }
+effect Pad15 where { p15: {} -> Int <Pad15> }
+impl Pad15 for P15 {} where { p15 = {} -> 0 }
+effect Pad16 where { p16: {} -> Int <Pad16> }
+impl Pad16 for P16 {} where { p16 = {} -> 0 }
+
 ## ── 12. THE STDLIB'S ACTUAL SHAPE: an abort whose op call is MID-BLOCK.
 ##
 ## WHY THIS ROW EXISTS, and it is the difference between a benchmark and the
@@ -359,6 +390,16 @@ let k_churn_other = { n } -> do
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
+## ── 15-17. THE CHAIN WALK, AT DEPTH 8, 16 AND 1.
+##
+## `Ones` is installed OUTERMOST and the pads go INSIDE it, so every
+## `Unit1.one {}` in the loop must walk past all of them to reach its handler.
+## 17 is the same loop with no pads at all, so 15 minus 17 and 16 minus 17 are
+## what 7 and 15 intervening handlers cost per operation.
+let k_depth1 = { n } -> perform Ones {} in go_d { i = n, acc = 0 }
+let k_depth8 = { n } -> perform Ones {} in perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in perform P5 {} in perform P6 {} in perform P7 {} in go_d { i = n, acc = 0 }
+let k_depth16 = { n } -> perform Ones {} in perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in perform P5 {} in perform P6 {} in perform P7 {} in perform P8 {} in perform P9 {} in perform P10 {} in perform P11 {} in perform P12 {} in perform P13 {} in perform P14 {} in perform P15 {} in go_d { i = n, acc = 0 }
+
 pub let main = {} -> perform Console in perform SystemArgs in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -433,6 +474,24 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
+  else if k == 15 then do
+    k_depth8 { n = n }
+    k_depth8 { n = n }
+    report { name = "15 op at depth 8", n = n, r = time_it { f = {} -> k_depth8 { n = n } } }
+    report { name = "15 op at depth 8", n = n, r = time_it { f = {} -> k_depth8 { n = n } } }
+    report { name = "15 op at depth 8", n = n, r = time_it { f = {} -> k_depth8 { n = n } } }
+  else if k == 16 then do
+    k_depth16 { n = n }
+    k_depth16 { n = n }
+    report { name = "16 op at depth 16", n = n, r = time_it { f = {} -> k_depth16 { n = n } } }
+    report { name = "16 op at depth 16", n = n, r = time_it { f = {} -> k_depth16 { n = n } } }
+    report { name = "16 op at depth 16", n = n, r = time_it { f = {} -> k_depth16 { n = n } } }
+  else if k == 17 then do
+    k_depth1 { n = n }
+    k_depth1 { n = n }
+    report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
+    report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
+    report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
   else if k == 14 then do
     k_op_bare { n = n }
     k_op_bare { n = n }
