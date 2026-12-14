@@ -49,6 +49,26 @@ that `sorted_map` (1 009, pull loop, local accumulator) and `set` (2 253, push
 walk, `Object[]` accumulator) are stable and 2.2x apart with the same guest-call
 machinery.
 
+**THE PUSH-vs-PULL HYPOTHESIS IS DEAD, tested on the instrument that works.**
+`set::fold` has the same shape as `map::fold` — a lambda handed to a storage walk,
+writing through an `Object[]` accumulator — and `collfold`'s set row is stable to
+3%. Converting it to a pull loop over `storage().toArray()` with a local
+accumulator measured **2 224 against 2 195** (min of 4 each, both ranges
+2 195-2 289): IDENTICAL. So the call POSITION is not the cost, for set or map, and
+`SetStorage.forEach`'s default body explains why — it already begins
+`Object[] elements = toArray()`, so both shapes do the same work. The comment
+above it, claiming it "iterates without creating intermediate arrays", is wrong
+for any storage that does not override it.
+
+**AND THE RANKING IS MOSTLY NOT A BUG.** `seq` is 403 because a stageless fold
+FUSES for `SEQ`; `LIST`, `SET`, `SORTED_SET` and `DEQUE` explicitly decline a
+stageless fold (`if (stages.isNotEmpty()) ... else return null`, four sites in
+`ChainCanonicalizer`) and `MAP`/`SORTED_MAP` never fuse at all. Removing that
+guard looks like the obvious fix and is NOT: `perf/areas/fusion.md`'s Landed table
+records "fusion was making set and deque SEVEN TIMES slower | guarded". The guard
+is the measured-better choice, so set at 2 253 and list at 1 230 are close to what
+a trie and a cons list cost to walk, not a missing optimisation.
+
 **NEXT STEP IS THE INSTRUMENT, not the code**: find why that one kernel is
 unstable — a 200 000-entry map folded per pass is a strong GC suspect, and this
 page's own rule is to COUNT GC PAUSES rather than nanoseconds — then re-measure.
