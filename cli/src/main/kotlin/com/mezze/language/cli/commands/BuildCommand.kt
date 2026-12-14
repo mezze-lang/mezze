@@ -361,7 +361,22 @@ class BuildCommand {
                 val after = com.mezze.language.truffleir.TrivialWrapperInliner.inline(before)
                 if (System.getenv("MEZZE_TRACE_WRAPPER") != null) {
                     val changed = after.count { (h, f) -> before[h]?.body != f.body }
-                    System.err.println("[wrapper] user pass: ${before.size} fns in, $changed bodies rewritten")
+                    val wrappers = before.values.filter {
+                        com.mezze.language.truffleir.TrivialWrapperInliner.isWrapper(it)
+                    }
+                    var scalarTrue = 0; var scalarFalse = 0
+                    val wrapperHashes = wrappers.map { it.hash.hex.take(8) }.toSet()
+                    var targetingWrapper = 0
+                    for (f in before.values) {
+                        val t = f.body.toString()
+                        scalarTrue += t.split("isScalarABI=true").size - 1
+                        scalarFalse += t.split("isScalarABI=false").size - 1
+                        for (w in wrapperHashes) if (t.contains("targetHash=$w")) targetingWrapper++
+                    }
+                    System.err.println("[wrapper] user pass: ${before.size} fns in, $changed bodies rewritten, " +
+                        "${wrappers.size} are wrappers: " + wrappers.take(6).joinToString { it.name ?: "?" })
+                    System.err.println("[wrapper] call sites: scalarABI=true $scalarTrue, scalarABI=false $scalarFalse, " +
+                        "bodies naming a wrapper hash: $targetingWrapper")
                 }
                 after.values.toList()
             }

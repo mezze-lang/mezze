@@ -1261,6 +1261,40 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### CENSUS: the wrapper inliner is a STDLIB optimisation — user code is not that shape
+
+Closing the thread where the inliner was wired into `BuildCommand` and reported
+`93 fns in, 0 bodies rewritten`. The open question was whether the call sites or
+the eligibility rules were at fault. **Neither — the shape is simply rare.**
+
+A build-time census behind `MEZZE_TRACE_WRAPPER`, using the pass's own public
+`isWrapper`, over `bench/cases/coresurface`:
+
+| | |
+|---|---|
+| functions in | 93 |
+| **ARE trivial wrappers** | **19** (`plain_annot`, `cfg`, `via_dict`, `step`, …) |
+| call sites with `isScalarABI=true` | 159 |
+| call sites with `isScalarABI=false` | 0 |
+| **bodies naming a wrapper's hash as a target** | **1** |
+
+So the `isScalarABI` gate is SATISFIED — scalarisation has already happened at
+that point, which I had assumed was the blocker and it is not. The 159 calls
+target ordinary multi-statement functions, which are correctly not inlinable: a
+wrapper here is a one-shot forwarder with no locals and no captures, and almost
+nothing a person writes is that. Even in a file engineered to contain such
+callees, one body names one.
+
+**AND THE CENSUS RETIRES CAPTURE PROVENANCE**, which I had named as the one
+surviving fix for the call row. Only 9 of 136 call nodes in this program are
+indirect at all, and every one of their callees is a `ReadLocalIR` — not a
+capture. There was no capture-provenance problem to solve.
+
+So the call row's remaining 184 ps needs a REAL inliner — one that inlines a
+callee WITH locals by remapping its frame slots into the caller — not a wider
+wrapper rule. That is a much larger project, and it is now the honest name for
+what that row costs.
+
 #### WHERE THE TYPED ABI STOPS PAYING — two flat rows and a branch that no longer exists
 
 Following the Mut prior ("port the cheap ops first") I took the cheap end of the
