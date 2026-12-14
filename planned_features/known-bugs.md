@@ -11,6 +11,16 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-19 — a generic record over itself crashes when its `Arbitrary` is drawn (OPEN)
+
+Found 2026-12-14 while landing `Arbitrary` for every record and variant
+(acf95520c). `Pair (Pair Int)`, `Pair (Pair Shape)` and `Box (Box Local)` fail at
+run time with I0004, even with every type declared in the one module, and with or
+without that change. `Option (Option Int)` works. The cause is in the compiler's
+dictionary planning for a record applied to itself, not in derivation.
+Repro: `type Box 'a = { v: 'a }` then, under `perform SeededSample { seed = 7 }`,
+`let b: Box (Box Int) = Arbitrary.arbitrary {}`.
+
 ### B-A4 — per-thread guest Contexts don't inherit the ambient's language options
 
 The T4 fix (commit 4e954f467) opens a per-thread inner Context for js/python via
