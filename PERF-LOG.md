@@ -553,6 +553,49 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5u. THE INSTALL IS THE EFFECTS COST, AND 36% OF IT IS ONE LINE
+
+With the rows re-based to n=1e6 (5t), the arithmetic points somewhere specific.
+A loose operation is ~2 100 ps at steady state, while kernel 5 — install plus op,
+every iteration — is 21 879. **So the handler install is ~20 ns, nearly ten times
+the operation it makes possible**, and it is what every `perform ... in ...` pays.
+This is what `effectsurface`'s header meant by "k5 - k3 installing the handler
+per iteration", now measured at an n where the install-once kernels converge.
+
+`MEZZE_SKIP_HANDLER_INVALIDATE=1` puts a ceiling on it: 13 411 against 21 879,
+min of 4, and the skipped runs are tight (13 411-13 805). So **invalidation is
+8 468 ps of the install, 1.63x.**
+
+A temporary selector priced the three actions inside `invalidateAssumptions`
+separately (JVM, n=1e6, min of 3):
+
+| part run | ps/iter | attributable |
+|---|---|---|
+| none | 12 760 | — |
+| `noteEffectStateThread()` only | 13 529 | ~770 |
+| `HANDLER_CHAIN_STABLE.invalidate()` only | 13 266 | ~500 |
+| all three | 21 957 | **~9 200 total** |
+
+**SO THE PER-EFFECT `StabilityAssumption.invalidate()` IS ~7 900 ps — 86% of the
+invalidation and 36% of the whole install.** The thread check and the global chain
+assumption together are ~1 300, which is noise beside it.
+
+**ONE CELL IS INSTRUMENTATION, NOT A FINDING.** Running only the per-effect part
+measured 28 421 — HIGHER than running all three — because that variant bypasses
+the `s.lastAssumptionHash` identity memo and pays a `ConcurrentHashMap` lookup
+with the 128-character `Hash.equals` the memo exists to avoid. It prices my probe,
+not the real path, and it incidentally confirms that memo is worth ~15 ns.
+
+**WHAT IT LEAVES.** `StabilityAssumption.invalidate()` early-returns on
+`gaveUpFast || !handedOutFast`, so in a push/pop loop most calls should be a
+predicted branch — yet it costs ~7 900 ps. Either `handedOut` is being re-armed
+every iteration (each re-arm means a `CyclicAssumption.invalidate()`, which
+allocates a fresh assumption and invalidates compiled code), or the cost is not
+where the early return suggests. The churn probe is evidence for the first
+reading being incomplete: it counted only 6 invalidations in a 200 000-iteration
+run, so most calls never reach `invalidateLocked` at all. Those two facts do not
+yet fit together, and that gap is the next thing to measure rather than guess at.
+
 ### 5t. CORRECTION — n=2e5 WAS TOO SMALL FOR THE INSTALL-ONCE KERNELS, AND TWO ENTRIES BELOW ARE WRONG
 
 Everything in 5r and 5s was measured at n=2e5. A kernel that installs its handler

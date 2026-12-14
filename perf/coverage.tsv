@@ -1023,3 +1023,5 @@ effects	op_bare_one_install	11992	1e6	1	effectsurface:14	2026-12-14
 effects	op_dict_one_install	12895	1e6	1	effectsurface:3	2026-12-14
 effects	op_dict_no_invalidate	5179	1e6	1	effectsurface:3 SKIP_INVALIDATE ceiling	2026-12-14
 effects	op_bare_no_invalidate	5713	1e6	1	effectsurface:14 SKIP_INVALIDATE ceiling	2026-12-14
+effects	install_fused	21879	1e6	1	effectsurface:5	2026-12-14
+effects	install_no_invalidate	13411	1e6	1	effectsurface:5 SKIP_INVALIDATE ceiling	2026-12-14
