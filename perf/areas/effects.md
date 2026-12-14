@@ -50,7 +50,35 @@ makes re-noting the same thread a field read. Measured 23 407 against 24 756, mi
 of 4 each and all four lower (`MEZZE_NOTE_THREAD_ALWAYS=1` restores the old
 call).
 
-**AND THE OTHER 7 100 ps OF THE INVALIDATION CEILING IS STILL UNEXPLAINED.**
+**THE INVALIDATION IS NOW ATTRIBUTED, and it is one branch.** Two VOLATILE probes
+(`MEZZE_SKIP_CHAIN_ASSUMPTION`, `MEZZE_SKIP_EFFECT_ASSUMPTION`) written once at
+context creation — volatile so ONE compiled shape serves every setting, which is
+what makes the split trustworthy where an earlier `static final` attempt only
+measured its own effect on inlining. JVM, k5, n=1e6, min of 3:
+
+| probe | ps/iter | attributable |
+|---|---|---|
+| baseline | 22 751 | — |
+| skip the CHAIN assumption | 24 131 | **~0 — it is free** |
+| skip the EFFECT assumption | **14 770** | **7 981 — 36% of the install** |
+| skip both | 14 750 | 8 001 |
+| skip all, including thread | 13 614 | 9 137 |
+
+**AND THE STRANGE PART, which is the honest state rather than a conclusion:** the
+work inside that branch runs EIGHT TIMES in two million calls. A counter on
+`invalidateLocked` (counted at runtime, reported from a shutdown hook — not
+printed per call, which would destroy the measurement) reports 8 for a
+1 000 000-iteration run that calls `invalidateAssumptions` twice an iteration. So
+~4 ns a call is being spent on: one field compare against the memo, one field
+read, a call into `invalidate()`, and two boolean reads that return. That is ~12
+cycles for work that should be two or three, and no model I have accounts for it.
+
+What it rules out: the `Hash.equals` map lookup (the memo hits 1 000 000 of
+1 000 000), the chain assumption (free), and the thread check (1 150 ps, already
+fixed). What it leaves is the per-effect branch itself.
+
+**(Superseded note, kept deliberately) THE OTHER 7 100 ps WAS CALLED UNEXPLAINED
+HERE.** It is the row above.
 `MEZZE_SKIP_HANDLER_INVALIDATE=1` prices the whole of `invalidateAssumptions` at
 8 468 ps, and this accounts for 1 350 of it. A hoisted "is anything cached
 against these?" check was built and REVERTED: the count has to be global across

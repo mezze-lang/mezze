@@ -504,7 +504,24 @@ public final class HandlerChainRegistry {
                 + "semantics are broken, a stale handler can be reused");
         }
         SKIP_INVALIDATE = skip;
+        SKIP_CHAIN_ASSUMPTION = "1".equals(System.getenv("MEZZE_SKIP_CHAIN_ASSUMPTION"));
+        SKIP_EFFECT_ASSUMPTION = "1".equals(System.getenv("MEZZE_SKIP_EFFECT_ASSUMPTION"));
     }
+
+    /**
+     * PROBES, for attributing `invalidateAssumptions`' 8 468 ps. Both are
+     * VOLATILE and written once at context creation, deliberately: a
+     * `static final` read of getenv lets C2 fold the dead branch and compile a
+     * DIFFERENT shape per setting, which is what invalidated an earlier attempt
+     * at this same attribution — it measured inlining, not the parts. A volatile
+     * read keeps ONE compiled shape across both settings, which is why
+     * `SKIP_INVALIDATE`'s own number held.
+     *
+     * <p>Both break semantics when set: a stale handler can be reused. Probes
+     * only.
+     */
+    private static volatile boolean SKIP_CHAIN_ASSUMPTION = false;
+    private static volatile boolean SKIP_EFFECT_ASSUMPTION = false;
 
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
@@ -518,7 +535,8 @@ public final class HandlerChainRegistry {
             noteEffectStateThread();
             s.threadNoted = true;
         }
-        HANDLER_CHAIN_STABLE.invalidate();
+        if (!SKIP_CHAIN_ASSUMPTION) HANDLER_CHAIN_STABLE.invalidate();
+        if (SKIP_EFFECT_ASSUMPTION) return;
         if (effectHash == null) return;
         StabilityAssumption ea;
         if (effectHash == s.lastAssumptionHash) {
