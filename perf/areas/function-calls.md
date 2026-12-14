@@ -57,6 +57,26 @@ measured replacement.
 
 ## Open
 
+- **UNRESOLVED DISCREPANCY, 2026-12-14: `defunc` row 3 reproduces at 12 050 ps
+  where this page's analysis records 886.** Re-measured because rule one is to
+  verify before starting, and the controls say the instrument is sound: row 1
+  (inline) reads 788 against a recorded 776 and row 2 (named fn, called directly)
+  783 against 799 — both unchanged. Rows 3, 4 and 7 all now read 11 000-13 000,
+  so the 11.6x CLIFF between row 4 and row 3 is gone, but by row 3 getting worse
+  rather than row 4 getting better.
+
+  Not attributed. The case source has not changed since 2026-11-05, and
+  `MEZZE_INLINE_WRAPPERS=0` CANNOT isolate it because that flag also disables the
+  stdlib precompile inliner — row 1 goes 788 to 19 791 with it set, so everything
+  collapses and nothing is learnt. Attributing this needs a bisect over the ~90
+  commits on this branch and the 82 that landed on main meanwhile.
+
+  Two readings are possible and the evidence does not choose between them: a real
+  regression in HOF specialisation, or an 886 that was itself measured in a
+  perturbed module state — this page already records that "a row added to study
+  this cliff perturbs it", with one such row moving the number from 10 300 to
+  2 102.
+
 - **A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).
   With one callback the HOF is specialised and inlined to nothing — every call
   counter reads zero. With two, three million generic record-ABI indirect calls
