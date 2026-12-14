@@ -91,8 +91,21 @@ end is the SOURCE, which is also the end a protocol would generalise.
   "open" multiples in the whole `perf/` tree had already been harvested. Anyone
   planning from this page would have started on work that was done.
 - **Bytes reaches exactly one fused shape.** The emitter's own comment says it
-  "refuses any OTHER bytes shape", which is why `bytes::map` runs natively at
-  4 484 ps a byte against `bytes::fold`'s 148.
+  "refuses any OTHER bytes shape". **The headline number for this was wrong twice
+  over, and the real cause was not fusion at all.** The page said `bytes::map`
+  costs 4 484 ps a byte; the ledger said 1 466; and the difference from
+  `bytes::fold`'s 151 was A 64-BIT DIVIDE PER BYTE, not a missing fused loop.
+  `BytesMapArithRewriter` turns `{ x } -> x / 2` into
+  `__native_bytes_map_div { b, k }` with the literal as a `LongLitIR`, but the
+  native took `k` as a runtime `long` and did `(src[i] & 0xFF) / k` — a variable
+  divide — which `bytesurface` k9's own comment had already diagnosed and which
+  k15 (the same map by MULTIPLYING) was written to isolate.
+
+  **FIXED 2026-12-14: 1 501 446 -> 265 517 ps for 1 024 bytes, 5.66x**, and it now
+  reads 265 517 against the multiplying map's 267 415 — IDENTICAL, which is the
+  proof that the division was the whole gap. Both arms stable to 0.1%. What is
+  left, 259 ps a byte against `fold`'s 151, is the output buffer `fold` never
+  allocates.
 - **`isEffectSafe` is a stub returning `true`** — see
   [iter-with-effects](iter-with-effects.md).
 - `FUSED_EMITS` records nothing for an `iter` chain, and a typechecker lowering

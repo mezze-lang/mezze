@@ -116,3 +116,13 @@
 ## Unmeasured (85 of 104)
 
 `append`, `average`, `binary_search`, `binary_search_by`, `binary_search_insert_point`, `chunk`, `chunks_exact`, `compare`, `concat`, `dedup`, `dedup_by`, `distinct`, `drop`, `drop_while`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `flat_map`, `flatten`, `fold_right`, `for_each`, `from_deque`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_by`, `group_consecutive`, `group_consecutive_by`, `index_of`, `init`, `intersperse`, `is_sorted`, `is_sorted_by`, `is_sorted_descending`, `last`, `last_index_of`, `lexicographic_compare`, `lower_bound`, `max`, `max_by`, `median`, `min`, `min_by`, `none`, `partition`, `prepend`, `product`, `product_float`, `push`, `range`, `reduce`, `repeat`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `slice`, `sliding`, `sort`, `sort_by`, `sort_by_key`, `span`, `split_at`, `stddev`, `sum_float`, `tail`, `take`, `take_while`, `to_deque`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `unzip`, `upper_bound`, `variance`, `windows`, `zip`, `zip_with_index`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `list::fold_elem` | 1 230 | collfold |

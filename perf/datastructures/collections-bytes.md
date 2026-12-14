@@ -23,7 +23,7 @@
 | `get` | 9 638 |  |  | 23.2x | bytesurface:3 |
 | `index_of` | 217 562 | 1024 | 212 | 5.3x walk | bytesurface:5 |
 | `is_empty` | 311 |  |  | 0.7x | bytesurface:2 |
-| `map` | 1 495 501 | 1024 | 1 460 | 36.5x walk | bytesurface:9 |
+| `map` | 265 517 | 1024 | 259 | 6.5x walk | bytesurface:9 |
 | `repeat` | **UNMEASURED** | | | | |
 | `reverse` | 313 201 | 1024 | 305 | 7.6x walk | bytesurface:13 |
 | `size` | 416 |  |  | 1.0x | bytesurface:1 |

@@ -50,3 +50,13 @@
 ## Unmeasured (26 of 38)
 
 `drop`, `entries`, `equals`, `filter`, `filter_keys`, `filter_values`, `from_list`, `from_map`, `invert`, `is_empty`, `keys`, `map_keys`, `map_values`, `max_entry`, `max_key`, `min_entry`, `min_key`, `partition`, `range`, `singleton`, `sub_map`, `sum_values`, `tail_map`, `to_list`, `to_map`, `values`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `sorted_map::fold_elem` | 1 009 | collfold |

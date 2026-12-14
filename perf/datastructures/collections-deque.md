@@ -85,3 +85,13 @@
 ## Unmeasured (62 of 73)
 
 `all`, `any`, `concat`, `contains`, `count`, `dedup`, `dedup_by`, `dequeue`, `drop`, `drop_while`, `enqueue`, `equals`, `filter`, `find`, `find_index`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `index_of`, `intersperse`, `last`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `peek_back`, `pop`, `pop_back`, `pop_front`, `product`, `product_float`, `push`, `push_front`, `reduce`, `reverse`, `rotate_right`, `scan`, `singleton`, `slice`, `sort`, `span`, `split_at`, `sum_float`, `take`, `take_while`, `to_list`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `zip`, `zip_with_index`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `deque::fold_elem` | 618 | collfold |

@@ -64,3 +64,13 @@
 ## Unmeasured (34 of 52)
 
 `collect_list`, `collect_seq`, `contains_with_evidence`, `equals`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_seq_with_evidence`, `from_sorted_set`, `group_by`, `insert_all`, `insert_with_evidence`, `is_disjoint`, `is_empty`, `is_subset`, `is_superset`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `reduce`, `remove`, `remove_all`, `remove_with_evidence`, `singleton`, `sum_float`, `to_list`, `to_sorted_set`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `set::fold_elem` | 2 253 | collfold |

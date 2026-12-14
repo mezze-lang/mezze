@@ -380,22 +380,68 @@ public final class BytesNatives {
         return new MezzeBytes(out);
     }
 
-    /** The rewriter guarantees {@code k != 0}. */
+    /**
+     * `MEZZE_BYTES_DIV_SHIFT=0` restores the plain long divide, for the A/B.
+     * Volatile and read per call rather than `static final`, so one compiled
+     * shape serves both settings.
+     */
+    private static volatile boolean DIV_STRENGTH_REDUCE =
+        !"0".equals(System.getenv("MEZZE_BYTES_DIV_SHIFT"));
+
+    /**
+     * The rewriter guarantees {@code k != 0}.
+     *
+     * <p>WHY THE BRANCHES. `bytesurface` k9 maps with `x / 2` and measured
+     * 1 460 ps a BYTE against `fold`'s 152 and a multiplying map's 257, and that
+     * case's own comment names the cause: "once `BytesMapArithRewriter` has
+     * recognised the mapper the literal still arrives as a runtime `long`, so
+     * `x / 2` is a hardware 64-bit divide per byte and cannot be
+     * strength-reduced to a shift".
+     *
+     * <p>It can be reduced HERE, because the dividend is provably 0..255 —
+     * `src[i] & 0xFF` — and the rewriter only admits a literal `k`:
+     * for a positive power of two the divide IS a logical shift, and for any
+     * other positive `k` within `int` a 32-bit divide is exact for a 0..255
+     * dividend and several times cheaper than a 64-bit one. The test is hoisted
+     * OUT of the loop so each loop body has a constant operand, which is also
+     * what lets C2 vectorise the shift form.
+     *
+     * <p>Negative `k` falls through to the original path unchanged.
+     */
     @TruffleBoundary
     public static MezzeBytes mapDiv(MezzeBytes bytes, long k) {
         byte[] src = bytes.getData();
         int n = src.length;
         byte[] out = new byte[n];
-        for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) / k);
+        if (DIV_STRENGTH_REDUCE && k > 0 && (k & (k - 1)) == 0) {
+            int sh = Long.numberOfTrailingZeros(k);
+            for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) >>> sh);
+        } else if (DIV_STRENGTH_REDUCE && k > 0 && k <= Integer.MAX_VALUE) {
+            int ki = (int) k;
+            for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) / ki);
+        } else {
+            for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) / k);
+        }
         return new MezzeBytes(out);
     }
 
-    /** The rewriter guarantees {@code k != 0}. */
+    /** The rewriter guarantees {@code k != 0}. Same reduction as {@link #mapDiv}:
+     *  a 0..255 dividend modulo a positive power of two is a mask. */
     @TruffleBoundary
     public static MezzeBytes mapMod(MezzeBytes bytes, long k) {
         byte[] src = bytes.getData();
         int n = src.length;
         byte[] out = new byte[n];
+        if (DIV_STRENGTH_REDUCE && k > 0 && (k & (k - 1)) == 0) {
+            int mask = (int) (k - 1);
+            for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) & mask);
+            return new MezzeBytes(out);
+        }
+        if (DIV_STRENGTH_REDUCE && k > 0 && k <= Integer.MAX_VALUE) {
+            int ki = (int) k;
+            for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) % ki);
+            return new MezzeBytes(out);
+        }
         for (int i = 0; i < n; i++) out[i] = (byte) ((src[i] & 0xFF) % k);
         return new MezzeBytes(out);
     }

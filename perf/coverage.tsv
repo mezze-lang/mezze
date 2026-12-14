@@ -555,7 +555,7 @@ bytes	index_of	217562	1e6	1024	bytesurface:5	2026-12-10
 bytes	slice	28877	1e6	512	bytesurface:6	2026-12-10
 bytes	concat	83335	1e6	2048	bytesurface:7	2026-12-10
 bytes	fold	155503	1e6	1024	bytesurface:8	2026-12-10
-bytes	map	1495501	1e6	1024	bytesurface:9	2026-12-10
+bytes	map	265517	1e6	1024	bytesurface:9	2026-12-14
 bytes	to_hex	941533	1e6	1024	bytesurface:10	2026-12-10
 bytes	to_base64	230390	1e6	1024	bytesurface:11	2026-12-10
 bytes	to_seq	389643	1e6	1024	bytesurface:12	2026-12-10
