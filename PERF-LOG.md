@@ -553,6 +553,50 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5q-bis. THE SENTINEL HAS A ROAD IN: abort rides the suspension propagation that already exists
+
+The sentinel design (5q, below) was priced at 21x and then parked because
+returning a value instead of throwing is only equivalent when the perform body IS
+the op call, and all seven stdlib `cont.abort` uses are MID-BLOCK. A general
+design needs the abort to PROPAGATE out of a block rather than fall through it,
+and that looked like a check after every statement — a cost on all code.
+
+**IT IS NOT, BECAUSE THE PROPAGATION ALREADY EXISTS AND THE SITES ARE ALREADY
+COMPUTED.** Three facts, all read out of the tree rather than assumed:
+
+1. **The check is already there.** `MezzeBytecodeRootNode`'s C2 propagation asks
+   "is this value a suspension in flight?" — a `ContinuationResult` a callee
+   yielded, or a `ParkRequest` from `cont.park` — and its own comment prices it:
+   *"One instanceof pair — measured at 38 ps per call site, so the flag that
+   places it buys clarity, not speed."*
+
+2. **`mayAbort` IS `maySuspend`.** `SuspendSites.kt` decides a call may suspend
+   iff "its callee's solved effect row names an effect or has an open tail —
+   those are the effects a handler OUTSIDE the call will answer". That is
+   verbatim the condition for *may abort*: an outside handler is exactly what can
+   abort. So the set of sites needing an abort check is the set already flagged,
+   computed from the TYPE and carried on the call node for a lowering that runs
+   in another process.
+
+3. **So the cost is bounded and already paid for.** An abort sentinel sharing a
+   marker with `ParkRequest` keeps that one instanceof pair at the same 38 ps,
+   and pure code — anything with a `<*>`-only row — pays nothing, because it was
+   never flagged.
+
+**THE TRADE:** 38 ps at sites that were already paying it, against the 65 372 ps
+the throw costs (5q's table). Abort goes from 30x Java to ~1.4x.
+
+**THE RISK, NAMED:** a consuming site that forgets the sentinel surfaces an
+internal object as a user value — the "host exception reaching a user = compiler
+bug" class, except silent. What makes it tractable is that the same risk was
+already taken and discharged for suspension: the set of sites that consume a
+call result and must pass a special value onward is exactly the set BDSL already
+wires for `ContinuationResult`.
+
+NOT YET BUILT. The box was at load 11.5 (another session's gate) when this was
+written, and a multi-file change to the effect runtime is not something to start
+without the ability to build and gate it.
+
 ### 5q. THE SENTINEL DESIGN IS WORTH 21x, MEASURED — the abort would go from 30x Java to ~1.4x
 
 Priced the design before building it, which is this file's own rule. The probe is
