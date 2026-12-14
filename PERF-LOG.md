@@ -583,8 +583,28 @@ COMPUTED.** Three facts, all read out of the tree rather than assumed:
    and pure code — anything with a `<*>`-only row — pays nothing, because it was
    never flagged.
 
-**THE TRADE:** 38 ps at sites that were already paying it, against the 65 372 ps
-the throw costs (5q's table). Abort goes from 30x Java to ~1.4x.
+**CORRECTION, found an hour later in the same file and before building
+anything:** the 38 ps is the CHECK, not the propagation. `CheckSuspendedThrow` is
+"emitted after every non-tail `StmtIR.Expr` in a `BlockIR` whose result could
+yield suspended", and when it sees a `MezzeSuspend` it **throws**
+`SuspendedInBlockException`, caught by the TryCatch wrapping the function body,
+which returns the suspended value as the function's result. So mid-block
+suspension is detected cheaply and then propagated BY THROWING, one throw per
+frame — which is the position abort is in, and means a sentinel would throw too.
+
+**SO THE TRADE IS NOT 38 ps AGAINST 65 372.** The 3 217 ps figure in 5q came from
+the value FALLING THROUGH with no propagation at all, which is why it is only
+valid where the perform body IS the op call. The general design sits somewhere
+between 3 217 and 68 589 and its cost is the propagation, not the check.
+
+**WHICH MAKES THE NEXT STEP A MEASUREMENT, NOT A BUILD:** price a mid-block
+SUSPENSION — which already uses this throw-per-frame mechanism — against a
+mid-block ABORT. If `SuspendedInBlockException` is cheap because each throw is
+caught in the frame that raised it, while `AbortPerformException` is expensive
+because it unwinds the whole handler chain in one go, then the win is real and
+its size is that difference. If both cost the same, the sentinel saves nothing
+mid-block and 5q's 21x applies only to tail-position aborts, which the stdlib
+does not have.
 
 **THE RISK, NAMED:** a consuming site that forgets the sentinel surfaces an
 internal object as a user value — the "host exception reaching a user = compiler
