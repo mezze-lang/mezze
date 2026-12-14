@@ -46,8 +46,13 @@ Per-operation status for `iter` is in
 
 ## Open
 
-- `zip` **1 120x** (needs two cursors in one loop) and `flat_map` **637x**
-  (needs a lambda minted, not nodes reshuffled).
+- `zip` **11.6x** (754 ps/elem against the 65 ps floor; needs two cursors in one
+  loop) and `flat_map` **7.6x** (494 ps/elem; needs a lambda minted, not nodes
+  reshuffled). **THESE WERE 1 120x AND 637x AND THIS PAGE SAID SO UNTIL
+  2026-12-14.** The ledger fixed both on 2026-11-13 — zip went 73 284 -> 23 691
+  -> 25 525 -> 754 — and the Open section was never updated, so the two biggest
+  "open" multiples in the whole `perf/` tree had already been harvested. Anyone
+  planning from this page would have started on work that was done.
 - **Bytes reaches exactly one fused shape.** The emitter's own comment says it
   "refuses any OTHER bytes shape", which is why `bytes::map` runs natively at
   4 484 ps a byte against `bytes::fold`'s 148.
