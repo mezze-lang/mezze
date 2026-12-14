@@ -773,13 +773,39 @@ aimed at user→stdlib forwarders, and a user→user call was never in scope.
 finding on this branch: it is not a kernel, a shape or a tier, it is every call
 in every Mezze program.
 
-THE FIX, now fully scoped: either lower a statically-known callee to
-`CallDirectIR` even when the argument is a record (so the existing inliner sees
-it), or teach the inliner to resolve `CallIndirectScalarIR` whose `function`
-names a known function. `ReadGlobalFnByHashIR` exists for exactly that naming, so
-the resolution path is available. The inlinability test, the size budget and the
-substitution machinery are all already written and already correct — this is a
-call-site recognition problem, not a new optimisation.
+**WHY A ONE-LINE FIX WILL NOT DO IT: THE CALLEE IS OPAQUE WHEN THE INLINER RUNS.**
+Instrumenting the pass's own `CallIndirectScalarIR` case shows what it sees at
+inliner time, across `coresurface`:
+
+| callee node | sites |
+|---|---|
+| `ReadLocalIR` | 154 (60%) |
+| `ReadCaptureIR` | 84 (33%) |
+| `EffectBindingIR` | 14 |
+| **`ReadGlobalByHashIR`** | **4 (1.6%)** |
+
+So resolving globals — the obvious fix — would reach 1.6% of call sites. The
+callee is a slot read because a top-level `let f = ..` is a BINDING holding a
+function value, and the pass that would substitute it runs LATER.
+`ProgramPasses`' order is: MutEraser, **TrivialWrapperInliner (lp-inline)**,
+VariantMatchFolder, RecordScalarizer, **LetCopyPropagation (lp-prop)**,
+ParamScalarizer, ChainLetInliner. **The inliner runs at step 2 and the pass that
+reveals callees runs at step 5.**
+
+**SO THE FIX IS TWO PARTS, and neither alone is enough:** teach the inliner to
+inline at a `CallIndirectScalarIR` site whose callee resolves to a known function
+(a `MakeLambdaIR`, a global-fn read, or a propagated binding), AND run it after
+`LetCopyPropagation` so those callees are resolvable at all. A second inline pass
+alone changes nothing, because the site shape is still one the pass skips; the
+site-shape fix alone changes 1.6%, because the callees are still slots.
+
+AND IT HAS TO BE DONE CAREFULLY RATHER THAN QUICKLY. `TypedASTCompiler`'s own
+comment on this machinery warns that a shape the whitelist admits but the
+substitution does not rewrite leaves the CALLEE's param reads — bare slot
+indices — in the CALLER's frame, "a wrong value, not a crash, so it would not
+show up as a failure anywhere near the cause". That is the failure mode of
+getting this wrong, which is why it is scoped here rather than attempted at the
+end of a long session.
 
 
 
