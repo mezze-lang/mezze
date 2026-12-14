@@ -34,6 +34,7 @@ use std::collections::seq
 use std::str
 use std::int
 use std::char
+use std::collections::list
 
 type Shape = |
   Circle { r: Int },
@@ -182,6 +183,44 @@ let l_str_lt = { i, acc, s, t } -> if i <= 0 then acc
 ## A clamp that returned its input instead would blow the checksum up to n(n+1)/2.
 let l_clamp = { i, acc } -> if i <= 0 then acc
   else l_clamp { i = i - 1, acc = acc + int::clamp { n = i, min = 0, max = 1 } }
+
+## LIST STRUCTURAL OPS. `is_empty`, `head` and `nth` are thin wrappers over
+## natives on the RECORD ABI, and they are the cheap end — a field read, one
+## `Option` — which is where the typed ABI measured 1.67-1.96x elsewhere. Every
+## recursive list walk in Mezze goes through them and none had a row.
+##
+## The list is built ONCE per pass, outside the timed loop, so these rows price
+## the operation and not the construction.
+let build_list = { n, acc } ->
+  if n <= 0 then acc
+  else build_list { n = n - 1, acc = list::cons { head = n, tail = acc } }
+
+let go_lempty = { i, acc, xs } -> if i <= 0 then acc
+  else go_lempty { i = i - 1, acc = acc + (if list::is_empty { xs = xs } then 0 else 1), xs = xs }
+
+let go_lhead = { i, acc, xs } ->
+  if i <= 0 then acc
+  else go_lhead {
+    i = i - 1,
+    acc = match list::head { xs = xs } is
+      Some { ... } -> acc + 1
+      None -> acc,
+    xs = xs,
+  }
+
+let go_lnth = { i, acc, xs } ->
+  if i <= 0 then acc
+  else go_lnth {
+    i = i - 1,
+    acc = match list::nth { xs = xs, i = 5 } is
+      Some { ... } -> acc + 1
+      None -> acc,
+    xs = xs,
+  }
+
+let l_list_empty = { i, acc } -> go_lempty { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
+let l_list_head = { i, acc } -> go_lhead { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
+let l_list_nth = { i, acc } -> go_lnth { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 
 let l_split = { i, acc, s } -> if i <= 0 then acc
   else l_split { i = i - 1, acc = acc + seq::size { xs = str::split { s = s, delimiter = " " } }, s = s }
@@ -413,6 +452,12 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "concat   131 chars", thunk = {} -> l_concat_long { i = n, acc = 0 } }
   report { idx = 23, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "record alloc, 3 fields", thunk = {} -> l_rec3 { i = n, acc = 0, last = { a = 0, b = 0, c = 0 } } }
+  report { idx = 31, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "list::is_empty  (OB) ", thunk = {} -> l_list_empty { i = n, acc = 0 } }
+  report { idx = 32, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "list::head      (OO) ", thunk = {} -> l_list_head { i = n, acc = 0 } }
+  report { idx = 33, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "list::nth       (OLO)", thunk = {} -> l_list_nth { i = n, acc = 0 } }
   report { idx = 29, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "str < str     (Ord)  ", thunk = {} -> l_str_lt { i = n, acc = 0, s = s, t = t } }
   report { idx = 30, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

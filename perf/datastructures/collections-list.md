@@ -4,7 +4,7 @@
 
 # list
 
-`std::collections::list` · 104 operations · 16 with a bench row · 15 with a number · walk floor `list::repeat` = 12 ps/elem
+`std::collections::list` · 104 operations · 19 with a bench row · 18 with a number · walk floor `list::repeat` = 12 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -27,7 +27,7 @@
 | `distinct` | **UNMEASURED** | | | | |
 | `drop` | **UNMEASURED** | | | | |
 | `drop_while` | **UNMEASURED** | | | | |
-| `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, no number |
+| `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, surface, no number |
 | `enumerate` | 19 386 | 400 | 48 | 4.0x walk | listsurface |
 | `equal_range` | **UNMEASURED** | | | | |
 | `equals` | **UNMEASURED** | | | | |
@@ -51,11 +51,11 @@
 | `group_by` | **UNMEASURED** | | | | |
 | `group_consecutive` | **UNMEASURED** | | | | |
 | `group_consecutive_by` | **UNMEASURED** | | | | |
-| `head` | **UNMEASURED** | | | | |
+| `head` | 3 436 |  |  | — | surface:32 |
 | `index_of` | **UNMEASURED** | | | | |
 | `init` | 6 491 | 400 | 16 | 1.3x walk | listsurface |
 | `intersperse` | 8 795 | 400 | 21 | 1.8x walk | listsurface |
-| `is_empty` | **UNMEASURED** | | | | |
+| `is_empty` | 470 |  |  | — | surface:31 |
 | `is_sorted` | **UNMEASURED** | | | | |
 | `is_sorted_by` | 263 636 | 400 | 659 | 54.9x walk | listsurface |
 | `is_sorted_descending` | **UNMEASURED** | | | | |
@@ -70,7 +70,7 @@
 | `min` | **UNMEASURED** | | | | |
 | `min_by` | **UNMEASURED** | | | | |
 | `none` | **UNMEASURED** | | | | |
-| `nth` | **UNMEASURED** | | | | |
+| `nth` | 5 942 |  |  | — | surface:33 |
 | `partition` | **UNMEASURED** | | | | |
 | `prepend` | **UNMEASURED** | | | | |
 | `product` | **UNMEASURED** | | | | |
@@ -113,6 +113,6 @@
 | `zip` | 21 164 | 400 | 52 | 4.3x walk | listsurface |
 | `zip_with_index` | **UNMEASURED** | | | | |
 
-## Unmeasured (88 of 104)
+## Unmeasured (85 of 104)
 
-`append`, `average`, `binary_search`, `binary_search_by`, `binary_search_insert_point`, `chunk`, `chunks_exact`, `compare`, `concat`, `dedup`, `dedup_by`, `distinct`, `drop`, `drop_while`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `flat_map`, `flatten`, `fold_right`, `for_each`, `from_deque`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_by`, `group_consecutive`, `group_consecutive_by`, `head`, `index_of`, `init`, `intersperse`, `is_empty`, `is_sorted`, `is_sorted_by`, `is_sorted_descending`, `last`, `last_index_of`, `lexicographic_compare`, `lower_bound`, `max`, `max_by`, `median`, `min`, `min_by`, `none`, `nth`, `partition`, `prepend`, `product`, `product_float`, `push`, `range`, `reduce`, `repeat`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `slice`, `sliding`, `sort`, `sort_by`, `sort_by_key`, `span`, `split_at`, `stddev`, `sum_float`, `tail`, `take`, `take_while`, `to_deque`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `unzip`, `upper_bound`, `variance`, `windows`, `zip`, `zip_with_index`
+`append`, `average`, `binary_search`, `binary_search_by`, `binary_search_insert_point`, `chunk`, `chunks_exact`, `compare`, `concat`, `dedup`, `dedup_by`, `distinct`, `drop`, `drop_while`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `flat_map`, `flatten`, `fold_right`, `for_each`, `from_deque`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_by`, `group_consecutive`, `group_consecutive_by`, `index_of`, `init`, `intersperse`, `is_sorted`, `is_sorted_by`, `is_sorted_descending`, `last`, `last_index_of`, `lexicographic_compare`, `lower_bound`, `max`, `max_by`, `median`, `min`, `min_by`, `none`, `partition`, `prepend`, `product`, `product_float`, `push`, `range`, `reduce`, `repeat`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `slice`, `sliding`, `sort`, `sort_by`, `sort_by_key`, `span`, `split_at`, `stddev`, `sum_float`, `tail`, `take`, `take_while`, `to_deque`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `unzip`, `upper_bound`, `variance`, `windows`, `zip`, `zip_with_index`

@@ -17,7 +17,7 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [seq](datastructures/collections-seq.md) | 124 | 36 | 20 | 29% |
-| [list](datastructures/collections-list.md) | 104 | 16 | 15 | 15% |
+| [list](datastructures/collections-list.md) | 104 | 19 | 18 | 18% |
 | [deque](datastructures/collections-deque.md) | 73 | 11 | 8 | 15% |
 | [map](datastructures/collections-map.md) | 53 | 20 | 17 | 38% |
 | [set](datastructures/collections-set.md) | 52 | 18 | 16 | 35% |
@@ -29,7 +29,7 @@ was reverted.
 | [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
 | [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **179** | **133** | **28%** |
+| **subtotal** | **631** | **182** | **136** | **29%** |
 
 ## Core types
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 179 | 133 | 28% |
+| Data structures | 631 | 182 | 136 | 29% |
 | Effects | 566 | 0 | 8 | 0% |
 | Numbers and math | 102 | 5 | 2 | 5% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **208** | **160** | **14%** |
+| **TOTAL** | **1474** | **211** | **163** | **14%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
