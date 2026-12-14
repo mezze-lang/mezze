@@ -14,11 +14,16 @@ import com.mezze.language.typechecker.types.expandTypeApplicationToVariant
 import com.mezze.language.typechecker.util.TypeAnnotationMatcher
 import com.mezze.language.typedast.Hash
 
-/** An impl the module's own uses had generated for them: a format's `Encode`/`Decode`, or the `Eq` of a record shape holding a newtype. */
+/**
+ * An impl the module's own uses had generated for them: a format's `Encode`/`Decode`, the `Eq` of a record shape holding a
+ * newtype, or the `Arbitrary` of a record or variant no visible impl is written for ([UseSiteArbitrary]).
+ */
 data class GeneratedCodecImpl(
     val abilityName: String,
     val targetTypes: List<MezzeType>,
-    val contentHash: Hash
+    val contentHash: Hash,
+    /** The declaration a declared type's generated impl is written from; null for an anonymous shape's. */
+    val decl: ParsedTypeDecl? = null,
 )
 
 /** Whether [type] holds a type variable anywhere. */
@@ -126,6 +131,7 @@ class ImplDerivation(
             // runtime dispatch matches on.
             if (canDeriveAbility(abilityName, deriveArgs.first(), effectiveHash, seen)) {
                 registerDerivedShapeImpl(effectiveHash, typeArgs.first())
+                registerUseSiteArbitrary(abilityName, effectiveHash, typeArgs.first())
                 return true
             }
         }
@@ -160,6 +166,37 @@ class ImplDerivation(
         // `show_b`'s impl for `B` discharged a demand for `show_a::Show`, because the
         // fix applied to `abilityImpls` never ran here.
         if (!byImpl) return false
+        return hasWrittenImpl(abilityName, typeArgs, effectiveHash)
+    }
+
+    /**
+     * `Arbitrary` for a record or variant that derives it and has no impl visible here: generated for this use, in this
+     * module ([UseSiteArbitrary]). A visible impl — the declaring module's derived one, or one an author wrote — is used
+     * as it is; none is made beside it.
+     */
+    private fun registerUseSiteArbitrary(abilityName: String, abilityHash: Hash?, type: MezzeType) {
+        if (!WellKnownHashConstants.isArbitrary(abilityHash)) return
+        val subject = UseSiteArbitrary.subject(type, registry) ?: return
+        if (!generatedCodecImpls.containsKey(subject.key)) {
+            if (hasWrittenImpl(abilityName, listOf(type), abilityHash)) return
+            generatedCodecImpls[subject.key] = GeneratedCodecImpl(
+                abilityName = abilityName,
+                targetTypes = listOf(subject.shape),
+                contentHash = subject.key,
+                decl = subject.decl,
+            )
+        }
+        // A declared type's instance is over its parameters and asks `Arbitrary` of each (`with Arbitrary 'a`): what
+        // this use applies it to needs its own instance too — `Pair Shape` the one for `Shape`. The generic body names
+        // no `Shape` for that need to arise from.
+        if (subject.decl == null) return
+        for (arg in (type as? MezzeType.RecordType)?.typeArgs ?: appliedArgsOf(type)) {
+            if (arg.isGround) checkAbilityImplementation(abilityName, listOf(arg), abilityHash)
+        }
+    }
+
+    /** Whether an impl written for [typeArgs] — by an author, or derived in its type's module — is visible here. */
+    private fun hasWrittenImpl(abilityName: String, typeArgs: List<MezzeType>, effectiveHash: Hash?): Boolean {
         val impls = abilityImpls(abilityName, effectiveHash)
 
         val unwrappedTypeArgs = typeArgs

@@ -616,6 +616,11 @@ object StorePopulator {
                     StoreSerialization.serializeTypedAbilityImpl(impl), null)
                 store.addEdge(impl.hash, impl.abilityHash, EdgeKind.IMPLEMENTS)
             } else verifyHeld(store, impl.hash, "typed") { StoreSerialization.serializeTypedAbilityImpl(impl) }
+            // An impl the stdlib or a dependency already holds is indexed in that tier. A module can arrive at one: an
+            // instance made where it is used (`Arbitrary` of `Option 'a` in an app that sees no impl for it) is the very
+            // impl the type's own module derived, under the same identity — its index rows here would name a blob this
+            // tier does not have.
+            if (impl.hash in existing && !store.ownsBlob(impl.hash)) continue
             // #280/F11: key the target-type index cell on the CONTENT HASH of the
             // target type(s), NOT `MezzeType.toString()`. toString() is
             // depth-truncated & lossy (two distinct types can print identically —

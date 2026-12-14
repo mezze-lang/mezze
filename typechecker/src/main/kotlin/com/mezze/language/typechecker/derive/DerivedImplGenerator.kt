@@ -50,6 +50,7 @@ import com.mezze.language.parsedast.ParsedVariantConstruct
 import com.mezze.language.parsedast.ParsedVariantCtorDef
 import com.mezze.language.parsedast.ParsedVariantDef
 import com.mezze.language.parsedast.ParsedWildcardPattern
+import com.mezze.language.parsedast.identity
 
 /**
  * The compiler's `#[derive]`: ability instances a record / variant gets for free,
@@ -85,12 +86,16 @@ object DerivedImplGenerator {
     /** The file every generated node says it is in. */
     const val DERIVED_FILE = "<derived>"
 
-    /** The impl generated for a use's shape: its `Eq`, or the `Hash` that agrees with it. Null for any other generated impl. */
+    /**
+     * The impl generated for a use: a shape's `Eq`, or the `Hash` that agrees with it; or the `Arbitrary` of a record or
+     * variant made in the module that needs it ([UseSiteArbitrary]). Null for any other generated impl.
+     */
     fun shapeImpl(g: GeneratedCodecImpl): ParsedImplAbilityDecl? {
         val shape = g.targetTypes.singleOrNull() ?: return null
         return when (g.abilityName) {
             EQ_ABILITY -> eqImplForShape(shape)
             HASH_ABILITY -> hashImplForShape(shape)
+            ARBITRARY_ABILITY -> g.decl?.let { arbitraryImpl(it, byIdentity = true) } ?: arbitraryImplForShape(shape)
             else -> null
         }
     }
@@ -625,8 +630,11 @@ object DerivedImplGenerator {
      * position it sits in; that only works because an impl op's body is now checked
      * against the op's declared return type (S-1b), which is what gives a field its
      * expected type.
+     *
+     * [byIdentity]: the target names the declaration by its identity, not by its name — the impl is made in a module
+     * that needs it ([UseSiteArbitrary]), where the type need not be in scope by name at all.
      */
-    fun arbitraryImpl(decl: ParsedTypeDecl): ParsedImplAbilityDecl? {
+    fun arbitraryImpl(decl: ParsedTypeDecl, byIdentity: Boolean = false): ParsedImplAbilityDecl? {
         val body: ParsedExpr = when (val def = decl.definition) {
             is ParsedRecordDef -> if (def.isOpen) return null else recordArbitrary(def.fields.map { it.name })
             is ParsedVariantDef ->
@@ -635,10 +643,29 @@ object DerivedImplGenerator {
             is ParsedTypeAliasDef -> return null
         }
         val params = decl.typeParams.map { if (it.startsWith("'")) it else "'$it" }
+        val resolved = if (byIdentity) decl.identity else null
         val target: ParsedTypeAnnotation =
-            if (params.isEmpty()) ParsedNamedType(decl.name, loc())
-            else ParsedTypeApp(decl.name, params.map { ParsedNamedType(it, loc()) }, loc())
+            if (params.isEmpty()) ParsedNamedType(decl.name, loc(), resolved)
+            else ParsedTypeApp(decl.name, params.map { ParsedNamedType(it, loc()) }, loc(), resolved)
+        return arbitraryImplDecl(target, params, body)
+    }
 
+    /**
+     * `impl Arbitrary for { f1: T1, … }`, or for a closed group of constructors no type declares: an ANONYMOUS shape,
+     * made by the module that draws one. Null for a group with no constructor to stop at.
+     */
+    fun arbitraryImplForShape(shape: MezzeType): ParsedImplAbilityDecl? {
+        val body: ParsedExpr = when (shape) {
+            is MezzeType.RecordType -> recordArbitrary(shape.fields.keys.sorted())
+            is MezzeType.VariantType -> pickAmong(shape.constructors.entries.sortedBy { it.key }.map { (name, payload) ->
+                ParsedVariantCtorDef(name, payload?.let { mezzeTypeToParsedAnnotation(it, loc()) }, loc = loc())
+            })
+            else -> return null
+        }
+        return arbitraryImplDecl(mezzeTypeToParsedAnnotation(shape, loc()), shapeVars(shape), body)
+    }
+
+    private fun arbitraryImplDecl(target: ParsedTypeAnnotation, params: List<String>, body: ParsedExpr): ParsedImplAbilityDecl {
         // `with Arbitrary 'a` per type param, written explicitly for the reason the
         // Eq path documents: an inferred precondition stays in the declaring
         // module's solver, an explicit one travels to every importer.

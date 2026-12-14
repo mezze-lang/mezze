@@ -1138,8 +1138,16 @@ class Monomorphizer(
      */
     private fun selectOpEntryByProducedType(entries: List<OpEntry>, producedType: MezzeType): OpEntry? {
         if (producedType is MezzeType.VarType || producedType.holdsUnknownPlaceholder()) return null
+        // A shape no type declares has no name to select by: an impl generated for it (`Arbitrary` of `{ z: Str }`, made
+        // where it is used) is the one written for that very shape.
         val producedName =
-            com.mezze.language.typechecker.util.receiverTypeName(producedType) ?: return null
+            com.mezze.language.typechecker.util.receiverTypeName(producedType) ?: return if (!producedType.isGround) null else
+                entries.filter { entry ->
+                    entry.impl.targetTypes.lastOrNull()?.let { t ->
+                        t.isGround && com.mezze.language.typechecker.util.admits(t, producedType) &&
+                            com.mezze.language.typechecker.util.admits(producedType, t)
+                    } == true
+                }.distinctBy { it.opHash }.singleOrNull()
         val matches = entries.filter { entry ->
             entry.impl.targetTypes.any {
                 com.mezze.language.typechecker.util.receiverTypeName(it) == producedName

@@ -171,7 +171,8 @@ class Resolve(
             b.buildCodecImpl(shapes[g.contentHash] ?: DeclIdentity.stampSynthetic(decl, registry.identityScope(), input.path ?: ""), out)
             // A shape's equality is for the shape as the use has it: a declared type among its fields stands as the use writes it,
             // not as the generated impl's written target reads back.
-            if (shapes.containsKey(g.contentHash) && out.size == before + 1) out[before] = out[before].copy(targetTypes = t)
+            // A declared type's generated `Arbitrary` is its declaration's, over its parameters, and keeps that target.
+            if (shapes.containsKey(g.contentHash) && g.decl == null && out.size == before + 1) out[before] = out[before].copy(targetTypes = t)
         }
         return out
     }
@@ -499,9 +500,17 @@ class Resolve(
         val binding = when {
             impl != null -> BindingRef.ByHash(Hash.computeOpHash(impl.contentHash, d.op))
             chooses is VarType -> BindingRef.AbilityOp(abilityHash = ability, opName = d.op, typeVarName = chooses.variable.name)
-            else -> throw TypeError("no-impl", "no impl of '${d.ability.name}' for the type its operation produces")
+            else -> madeHere(ability, chooses)?.let { BindingRef.ByHash(Hash.computeOpHash(it, d.op)) }
+                ?: throw TypeError("no-impl", "no impl of '${d.ability.name}' for the type its operation produces")
         }
         return TypedCall(TypedVar(d.op, binding, fnType, d.opLoc), arg, null, false, produced, d.loc)
+    }
+
+    /** The identity of the impl of [ability] this module made for [type] itself, where its uses needed one none wrote. */
+    private fun madeHere(ability: Hash, type: MezzeType): Hash? {
+        if (!com.mezze.language.typechecker.WellKnownHashConstants.isArbitrary(ability)) return null
+        val key = com.mezze.language.typechecker.derive.UseSiteArbitrary.subject(type, registry)?.key ?: return null
+        return shapes[key]?.identity
     }
 
     /** Whether more than one ability in scope declares an operation of a name. */
