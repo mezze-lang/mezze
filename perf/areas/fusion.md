@@ -44,6 +44,43 @@ Per-operation status for `iter` is in
   cache beat its own probe, 1.61x against 1.47x, because the probe kept a
   boundary the real specialization removes.
 
+## WHAT FUSION ACTUALLY REACHES — a closed list, not a protocol
+
+Read out of `ChainCanonicalizer` and `TruffleIR` on 2026-12-14, because no page
+said it and it is the first thing anyone should know here.
+
+**Sources** are a closed set: `RangeSeq`, `RangeStepSeq`, `RawSeq`, `RawList`,
+`RawBytes`, and `Opaque` — which means NOT FUSED. A chain's source is classified
+from `CollectionKind`, itself a closed enum of `SEQ, ITER, LIST, SET,
+SORTED_SET, DEQUE, MAP, SORTED_MAP, BYTES, OTHER`:
+
+| kind | outcome |
+|---|---|
+| range / seq / bytes | fuses directly |
+| list | `RawList`, but ONLY when at least one stage is present, else `return null` |
+| set / sorted_set / deque | `promoteOpaqueSource` — fuses by promotion (the move that once made set and deque **7x SLOWER**, now guarded) |
+| **map / sorted_map** | **`return null` — never fuses** |
+| **`OTHER`, i.e. every user-defined data structure** | **`return null` — and there is no mechanism by which one could** |
+
+**THIS IS THE ROOT CAUSE OF THE `to_seq` ROWS, not a separate problem.**
+`map::to_seq` costs ~15 565 ps an element and builds a `{k, v}` record per entry
+BECAUSE a map chain cannot fuse: with no fused loop the pair has to be
+materialised. `perf/areas/records.md` lists that record as its own open item; it
+is downstream of this one.
+
+**AND `iter` ALREADY HAS THE GENERAL MECHANISM IT IS NOT USING.** `cursor` and
+`cursor_next` are the PULL view of a chain and are marked unmeasured in
+[iter](iter.md). Fusion does not go through them — it pattern-matches on known
+container kinds instead. Driving the source off the cursor protocol would make
+every container a fusable source in ONE change, user-defined types included,
+rather than adding `RawMap`, `RawDeque` and so on one kind at a time — which is
+the same op-by-op trap as porting natives, just at container scale.
+
+Stages are `Map, Filter, Take, Drop, TakeWhile, DropWhile, Enumerate, Zip,
+FlatMap`; sinks are rich (about twenty, including `Fold, Sum, Count, ToSeq,
+First, Min, Max, All, Any, Find, ForEach, Partition, Scan, Reduce`). The narrow
+end is the SOURCE, which is also the end a protocol would generalise.
+
 ## Open
 
 - `zip` **11.6x** (754 ps/elem against the 65 ps floor; needs two cursors in one
