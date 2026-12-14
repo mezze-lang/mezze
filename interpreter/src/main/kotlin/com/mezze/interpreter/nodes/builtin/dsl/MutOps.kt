@@ -156,6 +156,103 @@ object MutOps {
     private fun mutBytes(a: NativeArgs, op: String): MutableBytes =
         a.obj(0) as? MutableBytes ?: mismatch(op, "MutableBytes")
 
+    // ── TYPED SCALAR ABI: the receiver arrives as an OPERAND ─────────────────
+    //
+    // 29 ops in this file were still on the record ABI while 29 others were
+    // already typed, so every call in the first group built a `MezzeRecord` for
+    // its arguments and read the receiver back out by name in order to pop a
+    // deque or read a byte. All 29 map onto shapes that already exist (`OO`,
+    // `OB`, `OLO`, `OOB`) — only the registration was missing.
+    //
+    // These helpers mirror the `NativeArgs` ones above exactly, including
+    // `mismatch`, so a wrong receiver produces the SAME error on both paths; the
+    // typed path must not be a second, laxer door into the same handler.
+
+    private fun chOf(o: Any, op: String): MutableChar = o as? MutableChar ?: mismatch(op, "MutableChar")
+    private fun stOf(o: Any, op: String): MutableString = o as? MutableString ?: mismatch(op, "MutableString")
+    private fun sqOf(o: Any, op: String): MutableSeq = o as? MutableSeq ?: mismatch(op, "MutableSeq")
+    private fun seOf(o: Any, op: String): MutableSet = o as? MutableSet ?: mismatch(op, "MutableSet")
+    private fun mpOf(o: Any, op: String): MutableMap = o as? MutableMap ?: mismatch(op, "MutableMap")
+    private fun dqOf(o: Any, op: String): MutableDeque = o as? MutableDeque ?: mismatch(op, "MutableDeque")
+    private fun byOf(o: Any, op: String): MutableBytes = o as? MutableBytes ?: mismatch(op, "MutableBytes")
+
+    private fun tCharRead(c: Any): Any = chOf(c, "__native_mut_char_read").get().toString()
+    private fun tCharUpper(c: Any): Any { chOf(c, "__native_mut_char_to_upper").toUpper(); return UNIT }
+    private fun tCharLower(c: Any): Any { chOf(c, "__native_mut_char_to_lower").toLower(); return UNIT }
+    private fun tCharIsDigit(c: Any): Boolean = chOf(c, "__native_mut_char_is_digit").isDigit
+    private fun tCharIsLetter(c: Any): Boolean = chOf(c, "__native_mut_char_is_letter").isLetter
+    private fun tCharIsWs(c: Any): Boolean = chOf(c, "__native_mut_char_is_whitespace").isWhitespace
+
+    private fun tStrRead(x: Any): Any = stOf(x, "__native_mut_string_read").get()
+    private fun tStrClear(x: Any): Any { stOf(x, "__native_mut_string_clear").clear(); return UNIT }
+    private fun tStrReverse(x: Any): Any { stOf(x, "__native_mut_string_reverse").reverse(); return UNIT }
+
+    private fun tSeqPop(x: Any): Any = option(sqOf(x, "__native_mut_seq_pop").pop())
+    private fun tSeqClear(x: Any): Any { sqOf(x, "__native_mut_seq_clear").clear(); return UNIT }
+    private fun tSeqRemove(x: Any, i: Long): Any = option(sqOf(x, "__native_mut_seq_remove").remove(i.toInt()))
+    private fun tSeqReverse(x: Any): Any { sqOf(x, "__native_mut_seq_reverse").reverse(); return UNIT }
+    private fun tSeqSort(x: Any): Any { sqOf(x, "__native_mut_seq_sort").sort(); return UNIT }
+
+    private fun tSetElements(x: Any): Any = MezzeSeq.fromArray(seOf(x, "__native_mut_set_elements").elements())
+    private fun tSetToggle(x: Any, e: Any): Boolean = seOf(x, "__native_mut_set_toggle").toggle(e)
+
+    private fun tMapKeys(x: Any): Any = MezzeSeq.fromArray(mpOf(x, "__native_mut_map_keys").keys())
+    private fun tMapValues(x: Any): Any = MezzeSeq.fromArray(mpOf(x, "__native_mut_map_values").values())
+    private fun tMapEntries(x: Any): Any = MezzeSeq.fromArray(mpOf(x, "__native_mut_map_entries").entries())
+
+    private fun tDqPopFront(x: Any): Any = option(dqOf(x, "__native_mut_deque_pop_front").popFront())
+    private fun tDqPopBack(x: Any): Any = option(dqOf(x, "__native_mut_deque_pop_back").popBack())
+    private fun tDqPeekFront(x: Any): Any = option(dqOf(x, "__native_mut_deque_peek_front").peekFront())
+    private fun tDqPeekBack(x: Any): Any = option(dqOf(x, "__native_mut_deque_peek_back").peekBack())
+    private fun tDqReverse(x: Any): Any { dqOf(x, "__native_mut_deque_reverse").reverse(); return UNIT }
+    private fun tDqToSeq(x: Any): Any = MezzeSeq.fromArray(dqOf(x, "__native_mut_deque_to_seq").toArray())
+
+    private fun tBytesGet(x: Any, i: Long): Any {
+        val v = byOf(x, "__native_mut_bytes_get").getSafe(i.toInt())
+        return if (v == -1) MezzeVariant.none() else MezzeVariant.some(v.toLong())
+    }
+    private fun tBytesReverse(x: Any): Any { byOf(x, "__native_mut_bytes_reverse").reverse(); return UNIT }
+    private fun tBytesFill(x: Any, v: Long): Any { byOf(x, "__native_mut_bytes_fill").fill(v.toByte()); return UNIT }
+    private fun tBytesResize(x: Any, n: Long): Any { byOf(x, "__native_mut_bytes_resize").resize(n.toInt()); return UNIT }
+
+    // `MEZZE_NO_MUT_TYPED=1` at BUILD time keeps these 29 ops on the record ABI,
+    // which is how the A/B below was taken: the emit decision reads this map while
+    // the program is compiled, so one gradle build serves both sides and only the
+    // case is rebuilt. Kept because it is the only way to re-measure the move.
+    init {
+      if (System.getenv("MEZZE_NO_MUT_TYPED") == null) {
+        TypedNativeHandlers.registerOO("__native_mut_char_read", ::tCharRead)
+        TypedNativeHandlers.registerOO("__native_mut_char_to_upper", ::tCharUpper)
+        TypedNativeHandlers.registerOO("__native_mut_char_to_lower", ::tCharLower)
+        TypedNativeHandlers.registerOB("__native_mut_char_is_digit", ::tCharIsDigit)
+        TypedNativeHandlers.registerOB("__native_mut_char_is_letter", ::tCharIsLetter)
+        TypedNativeHandlers.registerOB("__native_mut_char_is_whitespace", ::tCharIsWs)
+        TypedNativeHandlers.registerOO("__native_mut_string_read", ::tStrRead)
+        TypedNativeHandlers.registerOO("__native_mut_string_clear", ::tStrClear)
+        TypedNativeHandlers.registerOO("__native_mut_string_reverse", ::tStrReverse)
+        TypedNativeHandlers.registerOO("__native_mut_seq_pop", ::tSeqPop)
+        TypedNativeHandlers.registerOO("__native_mut_seq_clear", ::tSeqClear)
+        TypedNativeHandlers.registerOLO("__native_mut_seq_remove", ::tSeqRemove)
+        TypedNativeHandlers.registerOO("__native_mut_seq_reverse", ::tSeqReverse)
+        TypedNativeHandlers.registerOO("__native_mut_seq_sort", ::tSeqSort)
+        TypedNativeHandlers.registerOO("__native_mut_set_elements", ::tSetElements)
+        TypedNativeHandlers.registerOOB("__native_mut_set_toggle", ::tSetToggle)
+        TypedNativeHandlers.registerOO("__native_mut_map_keys", ::tMapKeys)
+        TypedNativeHandlers.registerOO("__native_mut_map_values", ::tMapValues)
+        TypedNativeHandlers.registerOO("__native_mut_map_entries", ::tMapEntries)
+        TypedNativeHandlers.registerOO("__native_mut_deque_pop_front", ::tDqPopFront)
+        TypedNativeHandlers.registerOO("__native_mut_deque_pop_back", ::tDqPopBack)
+        TypedNativeHandlers.registerOO("__native_mut_deque_peek_front", ::tDqPeekFront)
+        TypedNativeHandlers.registerOO("__native_mut_deque_peek_back", ::tDqPeekBack)
+        TypedNativeHandlers.registerOO("__native_mut_deque_reverse", ::tDqReverse)
+        TypedNativeHandlers.registerOO("__native_mut_deque_to_seq", ::tDqToSeq)
+        TypedNativeHandlers.registerOLO("__native_mut_bytes_get", ::tBytesGet)
+        TypedNativeHandlers.registerOO("__native_mut_bytes_reverse", ::tBytesReverse)
+        TypedNativeHandlers.registerOLO("__native_mut_bytes_fill", ::tBytesFill)
+        TypedNativeHandlers.registerOLO("__native_mut_bytes_resize", ::tBytesResize)
+      }
+    }
+
     /** `Some v` / `None`, the shape every `get`-like handler returned. */
     private fun option(v: Any?): Any =
         if (v == null) MezzeVariant.none() else MezzeVariant.some(v)

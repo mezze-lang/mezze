@@ -1261,6 +1261,35 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### Mut: 29 more registrations, but only 1.2x — the record is a smaller share when the op allocates
+
+`MutOps` was the densest remaining file in the sweep: 29 ops typed already and 29
+still on the record ABI, all of the second group mapping onto `OO`, `OB`, `OLO`
+or `OOB`. All 29 are registered now, with receiver helpers (`chOf`, `dqOf`, …)
+that mirror the `NativeArgs` ones including `mismatch`, so a wrong receiver
+produces the SAME error on both paths — the typed path must not be a second,
+laxer door into the same handler.
+
+Two of the 29 are ops `mutabi` already benches, so the A/B is real rather than
+inferred (JVM, n=2e6, min of 3, control steady at 298 vs 310, checksums
+identical):
+
+| row | typed OFF | typed ON | |
+|---|---|---|---|
+| deque peek (mutabi:9) | 6 866 | **5 752** | **1.19x** |
+| bytes get (mutabi:10) | 6 763 | **5 604** | **1.21x** |
+
+**1.2x, NOT the 1.67-1.89x char gave, and the difference is the point.** Both
+these ops allocate an `Option` and walk a container, so the argument record is a
+smaller share of what the call costs. The typed ABI is worth most where the
+op itself is cheap — a predicate, a character test, a field read — and least
+where the body does real work. That is a useful prior for the remaining 53: port
+the cheap ops first.
+
+`MEZZE_NO_MUT_TYPED=1` at BUILD time keeps them on the record path, which is how
+this was measured: the emit decision reads the map while the program compiles, so
+one gradle build serves both sides. `:interpreter:test` green at 8 007.
+
 #### The char ops: twelve registrations, 1.67x and 1.89x — and 82 more ops are in the same state
 
 A systematic sweep of the DSL files for ops that are NEITHER typed-registered NOR

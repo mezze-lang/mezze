@@ -1013,3 +1013,5 @@ str	eq	3416	2e5	1	surface:26	2026-12-14
 calls	direct_call_annotated	651	2e6	1	coresurface:14	2026-12-14
 char	is_digit	2359	2e5	1	surface:27	2026-12-14
 char	to_upper+to_int	7279	2e5	1	surface:28	2026-12-14
+mutation	deque_peek_front	5752	2e6	1	mutabi:9	2026-12-14
+mutation	bytes_get	5604	2e6	1	mutabi:10	2026-12-14
