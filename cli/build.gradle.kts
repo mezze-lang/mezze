@@ -678,6 +678,16 @@ graalvmNative {
             }
 
 
+            // MEZZE_NATIVE_PARALLELISM caps native-image's own worker count.
+            // MEASURED, and the reason a cgroup cap is not a substitute: with 6
+            // threads the build thrashes swap at step [6/8] AT ANY cgroup cap,
+            // while `--parallelism=2` clears it. Unset by default, so nothing
+            // changes for anyone who does not ask for it; set it to 2 on a box
+            // that is also running a test gate.
+            System.getenv("MEZZE_NATIVE_PARALLELISM")?.takeIf { it.isNotBlank() }?.let {
+                args.add("--parallelism=$it")
+            }
+
             buildArgs.addAll(args)
         }
     }

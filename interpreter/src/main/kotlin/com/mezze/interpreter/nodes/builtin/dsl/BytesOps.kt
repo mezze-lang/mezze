@@ -1,6 +1,7 @@
 package com.mezze.interpreter.nodes.builtin.dsl
 
 import com.mezze.interpreter.nodes.builtin.io.BytesNatives
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
 import com.mezze.language.truffleir.SlotKind
 
 /**
@@ -46,10 +47,27 @@ object BytesOps {
     // is how the A/B is taken: the emit decision reads the registration map while
     // the program compiles, so one gradle build serves both sides.
 
+    // `@TruffleBoundary` IS REQUIRED HERE, and the native image is what proved it.
+    // `NativeHelpers.asBytes(x, name)` builds its mismatch message by string
+    // concatenation, and `StringConcatHelper.stringOf` is BLOCKLISTED for runtime
+    // compilation. The typed `OOB` operation carries no boundary, so without one
+    // here the error path is reachable from runtime-compiled code and
+    // `:cli:installNative` fails outright:
+    //
+    //   === Found 1 compilation blocklist violations ===
+    //   Blocklisted method java.lang.StringConcatHelper.stringOf(Object)
+    //     at BytesOps.byEndsT -> doCallNativeOOB_ -> [Root]
+    //
+    // The char ops needed no such change because `CharNatives` keeps a boundary
+    // on every method. `:interpreter:test` and three other JVM gates were green
+    // with this broken — only the AOT build catches it.
+    @TruffleBoundary
     private fun byContainsT(b: Any, pat: Any): Boolean =
         BytesNatives.contains(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(pat, "pattern"))
+    @TruffleBoundary
     private fun byStartsT(b: Any, pre: Any): Boolean =
         BytesNatives.startsWith(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(pre, "prefix"))
+    @TruffleBoundary
     private fun byEndsT(b: Any, suf: Any): Boolean =
         BytesNatives.endsWith(NativeHelpers.asBytes(b, "b"), NativeHelpers.asBytes(suf, "suffix"))
 
