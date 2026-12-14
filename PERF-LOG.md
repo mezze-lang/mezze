@@ -553,6 +553,46 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5s. THE FREE TIER IS LOST IN ORDINARY USE — 26x on a loose effect op, measured with an existing flag
+
+`PerformD` has three tiers and its own comment prices the top one: losing it
+"measured 25 118 ps/iter against kernel 3's **826** in a pristine process — 31x,
+permanently". Kernel 3 measures 41 589 here. So these kernels are not pristine —
+they run in the CHURNED state, and so, it follows, does ordinary code.
+
+`MEZZE_SKIP_HANDLER_INVALIDATE=1` already exists and keeps the chain assumption
+alive. JVM, n=2e5, min of 5, every checksum `20000100000`:
+
+| kernel | default | invalidation skipped | |
+|---|---|---|---|
+| 3 — op, DICT impl, one install | 41 589 | **1 602** | **26x** |
+| 14 — op, BARE impl, one install | 58 050 | **5 014** | **11.6x** |
+| 5 — perform+op FUSED | 22 921 | **13 894** | 1.65x |
+
+The 1 602 sits right next to the 826 that comment calls pristine, which is the
+independent confirmation that this axis is the one being measured.
+
+**THIS IS THE LARGEST MEASURED GAP IN THE LEDGER, AND IT IS ON THE ROUTINE PATH.**
+Abort is 30x but it is exceptional control flow; THIS is every effect operation
+in every effectful program, and effects are how Mezze does IO, state, async and
+errors. A handler installed ONCE, with 200 000 consecutive operations against a
+chain that never changes, still pays the churned tier for the life of the
+process.
+
+**WHAT IT IS NOT: a fix.** `MEZZE_SKIP_HANDLER_INVALIDATE=1` skips invalidation
+that exists for correctness — a handler that genuinely changed would not be
+noticed. The checksums hold here only because these kernels never change their
+handler. So this is a CEILING, in the sense this file means it: what the tier is
+worth if it could be held correctly.
+
+**THE QUESTION IT LEAVES, and it is a sharp one:** `PerformD` documents a
+recovery path — `churnedTier` "is invalidated ONLY by
+`StabilityAssumption.reset()`, which happens when a run of memo hits has proved
+the chain settled again" — and kernel 14 is the most settled chain imaginable:
+one install, then 200 000 operations with no change at all. Recovery either never
+fires or does not restore the free tier. That is a bug-shaped question with an
+11-26x prize, and it is the next thing to answer.
+
 ### 5r. THE FUSED PERFORM IS 2x CHEAPER THAN A LOOSE OP — installing every iteration BEATS installing once
 
 Chasing the abort further would be chasing exceptional control flow. The HANDLER
