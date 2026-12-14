@@ -506,6 +506,7 @@ public final class HandlerChainRegistry {
         SKIP_INVALIDATE = skip;
         SKIP_CHAIN_ASSUMPTION = "1".equals(System.getenv("MEZZE_SKIP_CHAIN_ASSUMPTION"));
         SKIP_EFFECT_ASSUMPTION = "1".equals(System.getenv("MEZZE_SKIP_EFFECT_ASSUMPTION"));
+        SKIP_EFFECT_CALL = "1".equals(System.getenv("MEZZE_SKIP_EFFECT_CALL"));
     }
 
     /**
@@ -522,6 +523,12 @@ public final class HandlerChainRegistry {
      */
     private static volatile boolean SKIP_CHAIN_ASSUMPTION = false;
     private static volatile boolean SKIP_EFFECT_ASSUMPTION = false;
+    /**
+     * Splits the 7 981 ps the effect branch costs into "resolving `ea`" and
+     * "calling `invalidate()` on it": this one DOES the memo lookup and skips
+     * only the call.
+     */
+    private static volatile boolean SKIP_EFFECT_CALL = false;
 
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
@@ -562,7 +569,7 @@ public final class HandlerChainRegistry {
                 s.lastAssumption = ea;
             }
         }
-        if (ea != null) ea.invalidate();
+        if (ea != null && !SKIP_EFFECT_CALL) ea.invalidate();
     }
 
     // ----------------------------------------------------------------

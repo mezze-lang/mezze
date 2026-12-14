@@ -73,9 +73,32 @@ printed per call, which would destroy the measurement) reports 8 for a
 read, a call into `invalidate()`, and two boolean reads that return. That is ~12
 cycles for work that should be two or three, and no model I have accounts for it.
 
-What it rules out: the `Hash.equals` map lookup (the memo hits 1 000 000 of
-1 000 000), the chain assumption (free), and the thread check (1 150 ps, already
-fixed). What it leaves is the per-effect branch itself.
+**NARROWED FURTHER, to "touching the object at all".** A third volatile probe
+keeps the memo lookup and skips only the call (`MEZZE_SKIP_EFFECT_CALL=1`):
+
+| | ps/iter | attributable |
+|---|---|---|
+| baseline | 24 432 | — |
+| memo lookup done, `invalidate()` skipped | 16 144 | **the CALL = 8 288** |
+| whole branch skipped | 14 702 | the lookup = 1 442 |
+
+So it is the call, not the lookup. **Three explanations were then tested and all
+three failed:**
+
+- **the volatile reads** — mirroring `gaveUpFast`/`handedOutFast` into plain
+  fields and reading those measured 24 052 against 22 775. No better, so acquire
+  semantics are not the mechanism.
+- **the call instruction** — hoisting the early-return condition into the caller
+  so the common case makes NO call measured 24 405 against 24 077. No change,
+  because it replaced one call on `ea` with another: ANY method call on that
+  object costs the same ~4 ns.
+- **what the method does** — it runs eight times in two million calls (counted at
+  runtime, reported from a shutdown hook).
+
+What is left is that reaching and calling through `ea` costs ~8 000 ps an
+iteration and nothing about the code explains it. The next instrument is a
+PROFILER (JFR or async-profiler on that frame), not a fifth flag; four have now
+each cost a build and ruled out one thing.
 
 **(Superseded note, kept deliberately) THE OTHER 7 100 ps WAS CALLED UNEXPLAINED
 HERE.** It is the row above.
