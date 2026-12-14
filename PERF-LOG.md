@@ -810,10 +810,29 @@ inline at a `CallIndirectScalarIR` site whose callee resolves to a known functio
 alone changes nothing (measured above); the site-shape fix alone changes 1.6%,
 because the callees are still slots.
 
-**THE SMALLER OF THE TWO PARTS IS A PROPAGATION RULE, NOT A DATAFLOW PASS.**
-`LetCopyPropagation` already has a notion of values CHEAP TO DUPLICATE — literals,
-slot reads, global reads — and admits those past the single-read limit at a call
-site. A function reference qualifies on exactly the same grounds: a
+**BUILT THE SITE-SHAPE HALF AND IT FIRES ZERO TIMES — the callee is in ANOTHER
+function.** The implementation resolved a `CallIndirectScalarIR` whose callee is
+a `ReadLocalIR` on a slot bound exactly once, in the same body, to a capture-free
+lambda, and normalised it to `CallDirectIR` so the existing path would inline it
+with every gate intact. A liveness counter says it matched **0 sites** in
+`coresurface`.
+
+The reason is the kernel's own shape. In `k_direct`, `plain` is bound at MODULE
+level and the loop `go` is a nested lambda that CAPTURES it — so `go` is not
+capture-free (disqualified by the very guard that keeps substitution sound) and
+its reads of `plain` are `ReadCaptureIR`, not `ReadLocalIR`. The 154
+`ReadLocalIR` callees counted earlier are overwhelmingly the loop calling
+ITSELF, which the self-call guard excludes anyway.
+
+**SO THE RESOLUTION HAS TO BE CROSS-FUNCTION: what does capture #k of this lambda
+hold in its enclosing function?** That is capture provenance, not a local slot
+scan, and it is where the 205 ps actually lives. Reverted rather than left as
+dead code.
+
+**THE OTHER HALF IS A PROPAGATION RULE, NOT A DATAFLOW PASS.**
+`TrivialWrapperInliner` (not `LetCopyPropagation`, which is strictly single-read)
+has a notion of values CHEAP TO DUPLICATE — literals, slot reads, global reads —
+which it admits past the multi-read gate at a call site. A function reference qualifies on exactly the same grounds: a
 `MakeLambdaIR` with no captures, or a global-function read, is a constant with no
 allocation and no side effect, so duplicating it to each read is sound. Extending
 that notion to function-valued bindings reveals the callee; the inliner then
