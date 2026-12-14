@@ -1017,9 +1017,9 @@ mutation	deque_peek_front	5752	2e6	1	mutabi:9	2026-12-14
 mutation	bytes_get	5604	2e6	1	mutabi:10	2026-12-14
 str	lt_ord	7009	2e5	1	surface:29	2026-12-14
 int	clamp	5187	2e5	1	surface:30	2026-12-14
-effects	abort_mid_block	80331	2e5	1	effectsurface:12 net of k5	2026-12-14
-effects	abort_mid_block_deep	85329	2e5	1	effectsurface:13 net of k5	2026-12-14
-effects	op_bare_one_install	46819	2e5	1	effectsurface:14	2026-12-14
-effects	op_dict_one_install	53605	2e5	1	effectsurface:3	2026-12-14
-effects	op_dict_no_invalidate	1602	2e5	1	effectsurface:3 SKIP_INVALIDATE ceiling	2026-12-14
-effects	op_bare_no_invalidate	5014	2e5	1	effectsurface:14 SKIP_INVALIDATE ceiling	2026-12-14
+effects	abort_mid_block	78884	1e6	1	effectsurface:12 net of k5	2026-12-14
+effects	abort_mid_block_deep	78619	1e6	1	effectsurface:13 net of k5	2026-12-14
+effects	op_bare_one_install	11992	1e6	1	effectsurface:14	2026-12-14
+effects	op_dict_one_install	12895	1e6	1	effectsurface:3	2026-12-14
+effects	op_dict_no_invalidate	5179	1e6	1	effectsurface:3 SKIP_INVALIDATE ceiling	2026-12-14
+effects	op_bare_no_invalidate	5713	1e6	1	effectsurface:14 SKIP_INVALIDATE ceiling	2026-12-14

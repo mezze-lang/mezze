@@ -553,7 +553,56 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
-### 5s. THE FREE TIER IS LOST IN ORDINARY USE — 26x on a loose effect op, measured with an existing flag
+### 5t. CORRECTION — n=2e5 WAS TOO SMALL FOR THE INSTALL-ONCE KERNELS, AND TWO ENTRIES BELOW ARE WRONG
+
+Everything in 5r and 5s was measured at n=2e5. A kernel that installs its handler
+ONCE PER PASS carries a FIXED per-pass cost there that swamps the row. Fitting
+`F/n + c` to kernel 14 at three sizes — 47 607 at 2e5, 11 576 at 1e6, 4 481 at
+4e6 — gives **F ≈ 9.5 ms a pass and c ≈ 2 100 ps an operation**. The
+install-per-iteration kernels (5, 6, 12, 13) do NOT have it: they read the same
+at 2e5 and 1e6.
+
+Re-measured at n=1e6, min of 3:
+
+| kernel | n=2e5 | n=1e6 |
+|---|---|---|
+| 5 — install/iter | 22 538 | 22 161 |
+| 6 — abort tail | 95 892 | 98 896 |
+| 12 — abort mid-block | 98 450 | 101 045 |
+| 13 — abort +3 frames | 108 494 | **100 780** |
+| 14 — loose op | 46 819 | **11 992** |
+| 3 — loose op, dict | 41 589 | **12 895** |
+
+**WHAT 5r GOT WRONG.** "The fused perform is 2x cheaper than a loose op" is
+backwards. At n=1e6 the loose op is 11 992 and perform+op-per-iteration is
+22 161, so the LOOSE OP IS ~1.8x CHEAPER. The install is the expensive part, which
+is what this case's header said all along.
+
+**WHAT 5s GOT WRONG, TWICE.** The free tier is NOT lost: a tier census counting
+`PerformD`'s three specializations shows kernel 14 on `doCachedSingleThreaded`
+(the FREE tier) 100 000 times, while the FASTER kernel 5 is on the shared
+probe tier. The slow kernel was on the free tier and the fast one was not, so the
+tier was never the mechanism. And the 26x shrinks to **2.5x** at n=1e6 (k3
+12 895 against 5 179 with invalidation skipped). That 2.5x is real and still
+worth having; 26x was the fixed cost being divided by too small an n.
+
+**WHAT 5q-quater GOT RIGHT FOR THE WRONG REASON.** Its conclusion — the unwind is
+FIXED, not per-frame — is confirmed and then some: at n=1e6, kernel 13 and kernel
+12 are EQUAL (100 780 against 101 045), so three extra frames cost nothing at all.
+The "~3 350 ps per frame" slope was noise at the smaller n. The conclusion drawn
+from it stands; the number in it does not.
+
+**WHAT SURVIVES UNCHANGED:** every abort row. 95 892 at 2e5 and 98 896 at 1e6 for
+kernel 6, and the same for 12 — these kernels install per iteration, so they never
+had the artifact. The abort decomposition and the 30x-against-Java comparison are
+unaffected.
+
+**THE RULE THIS BUYS:** in `effectsurface`, a kernel that installs ONCE needs
+n >= 1e6; a kernel that installs per iteration is already converged at 2e5. Mixing
+the two at 2e5 compares a per-pass cost against a per-op one, which is what
+produced both wrong entries.
+
+### 5s. [SUPERSEDED BY 5t — the 26x is 2.5x at n=1e6, and the tier claim is wrong] The free tier and a loose effect op
 
 `PerformD` has three tiers and its own comment prices the top one: losing it
 "measured 25 118 ps/iter against kernel 3's **826** in a pristine process — 31x,
@@ -593,7 +642,7 @@ one install, then 200 000 operations with no change at all. Recovery either neve
 fires or does not restore the free tier. That is a bug-shaped question with an
 11-26x prize, and it is the next thing to answer.
 
-### 5r. THE FUSED PERFORM IS 2x CHEAPER THAN A LOOSE OP — installing every iteration BEATS installing once
+### 5r. [SUPERSEDED BY 5t — backwards; the loose op is 1.8x CHEAPER at n=1e6] Fused perform against a loose op
 
 Chasing the abort further would be chasing exceptional control flow. The HANDLER
 INSTALL and the OPERATION are what every effectful program pays, so I priced
