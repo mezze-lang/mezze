@@ -4002,6 +4002,13 @@ public final class BytecodeCompiler {
                     b.endCallNativeOOB();
                     return;
                 }
+                var typedLLLL = TypedNativeHandlers.lookupLLLL(name);
+                if (typedLLLL != null) {
+                    b.beginCallNativeLLLL(typedLLLL);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeLLLL();
+                    return;
+                }
                 var typedLLL = TypedNativeHandlers.lookupLLL(name);
                 if (typedLLL != null) {
                     b.beginCallNativeLLL(typedLLL);

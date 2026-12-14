@@ -1261,6 +1261,34 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### The wiring limit, diagnosed exactly: Java-registered natives are INVISIBLE at emit time
+
+The typed-ABI port was attempted twice — `LD` for `random_float`, then `LLLL` for
+`random_int` — and both times the typed handler was never called, with the row
+moving 1.8% and 0%. A liveness print in the handler caught it both times; the
+number never would have.
+
+**THE CAUSE IS WHEN, NOT WHETHER.** `NativeDispatch` registers its natives from a
+`static { }` block, so its maps are empty until the class is first touched — and
+lowering runs in the TYPECHECKER, which never touches it. `lookupLLLL(name)` at
+emit time therefore reads an empty map and falls back to the record ABI.
+`NativeBootstrap.ensureLoadedFor` cannot rescue it either: its index is built
+only from the DSL declaration files (`parts[0] !in FILES -> continue`).
+
+**SO THE PREREQUISITE IS A DSL DECLARATION FILE**, not a registration line: a
+`RandomOps.kt` with a `MARKER`, its ops declared as `NativeOp` with slot kinds
+and its typed handlers registered BY METHOD REFERENCE, plus an entry in
+`NativeBootstrap.FILES` and its `touch` when-block, and the matching
+`reg("__native_seeded_random_*")` lines removed from `NativeDispatch` so nothing
+is registered twice.
+
+**WHAT IS LANDED HERE IS THE PIECE THAT WAS MISSING FROM THE SHAPE FAMILY:**
+`TypedNativeHandlers.LLLL` — `(long, long, long) -> long` — with its map,
+register, lookup, the `CallNativeLLLL` operation and its emit case.
+`random_int`'s `(seed, min, max)` had no shape to port TO, and `LLL` is two-in.
+It is inert until something registers an `LLLL` handler, and `:interpreter:test`
+is green with it in.
+
 #### Two more eliminated, and a wiring limit that blocks the obvious next fix
 
 **THE `@TruffleBoundary` IS NOT THE COST.** Removing it from `seededRandomInt`

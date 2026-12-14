@@ -3328,6 +3328,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * unboxed too. No {@link PositionalArgs} alloc, no
      * {@link NativeHandler} indirection.
      */
+    /**
+     * Typed fast path for (long, long, long) -> long natives, the peer of
+     * {@link CallNativeLLL} with one more operand.
+     *
+     * <p>Added for the `random` module: `__native_seeded_random_int` takes
+     * `seed`, `min` and `max`, and the absence of a three-long shape was the one
+     * thing keeping it on the record ABI — where `CallNativeRecord` is priced at
+     * ~20 544 ps and `random_int` measures 16 081 against Java's 2 311 for the
+     * same draw. `char_at`'s identical port measured 1.41x on the JVM.
+     */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.LLLL.class)
+    public static final class CallNativeLLLL {
+        @Specialization
+        @ForceQuickening
+        public static long doInvoke(TypedNativeHandlers.LLLL handler, long a, long b, long c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LLL.class)
     public static final class CallNativeLLL {
