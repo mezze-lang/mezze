@@ -261,6 +261,27 @@ let go_ad = { i, acc } ->
 
 let k_abort_deep = { n } -> go_ad { i = n, acc = 0 }
 
+## ── 14. THE MISSING CELL: a BARE impl installed ONCE, op per iteration.
+##
+## WHY IT IS MISSING AND WHY IT MATTERS. Kernel 3 installs `Ones {}` — an impl
+## with a VALUE, so every operation goes through a DICTIONARY — and kernel 5
+## installs `OnesBare` — no value, no dict — but ALSO installs per iteration. So
+## the two differ in TWO ways at once, and this case's own header reads their
+## difference as "installing the handler per iteration", which charges the dict
+## to the install.
+##
+## That mattered as soon as the numbers were read: k3 measured 97 357 ps while
+## k5, which installs a handler AND performs an op EVERY iteration, measured
+## 23 940. An install-per-iteration cannot be cheaper than one install plus an
+## op, so something else is in k3, and the only other difference is the dict.
+##
+## THIS KERNEL IS KERNEL 3 WITH THE DICT REMOVED AND NOTHING ELSE: the same
+## `go_o` loop, the same `Unit1.one` operation, the same single install outside
+## the loop, the same checksum. So 3 minus 14 is what dict-passing costs per
+## operation, with install frequency held equal — which is the comparison the
+## case was missing.
+let k_op_bare = { n } -> perform OnesBare in go_o { i = n, acc = 0 }
+
 ## 8. IS IT THE CALL, OR IS IT `resume`? Kernel 4's body lowers to
 ##    CallIndirectScalarIR(EffectBindingIR(resume), args=[1], argFieldNames=[val])
 ##    — scalar ABI, so NO argument record is built, which rules out allocation
@@ -412,6 +433,13 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
     report { name = "10 op AFTER churning ANOTHER effect", n = n, r = time_it { f = {} -> k_churn_other { n = n } } }
+  else if k == 14 then do
+    k_op_bare { n = n }
+    k_op_bare { n = n }
+    k_op_bare { n = n }
+    report { name = "14 op bare, 1 install", n = n, r = time_it { f = {} -> k_op_bare { n = n } } }
+    report { name = "14 op bare, 1 install", n = n, r = time_it { f = {} -> k_op_bare { n = n } } }
+    report { name = "14 op bare, 1 install", n = n, r = time_it { f = {} -> k_op_bare { n = n } } }
   else if k == 13 then do
     k_abort_deep { n = n }
     k_abort_deep { n = n }

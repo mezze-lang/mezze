@@ -553,6 +553,50 @@ paths produced the answer.
 
 First SVM rows in `perf/coverage.tsv`, marked `SVM` in the bench column.
 
+### 5r. THE FUSED PERFORM IS 2x CHEAPER THAN A LOOSE OP — installing every iteration BEATS installing once
+
+Chasing the abort further would be chasing exceptional control flow. The HANDLER
+INSTALL and the OPERATION are what every effectful program pays, so I priced
+those instead — and found the case's own header was charging the wrong thing.
+
+Kernel 3 installs `Ones {}`, an impl WITH A VALUE, so every op goes through a
+dictionary. Kernel 5 installs `OnesBare`, no value and no dict, but ALSO installs
+per iteration. Two differences at once, read by the header as "installing the
+handler per iteration". Kernel 14 is the missing cell: a BARE impl installed ONCE,
+same `go_o` loop, same `Unit1.one` op, same checksum. JVM, n=2e5, min of 5:
+
+| kernel | min of 5 | over control |
+|---|---|---|
+| 2 — tier control | 702 | — |
+| 3 — op, DICT impl, one install | 53 605 | 52 900 |
+| 14 — op, BARE impl, one install | 46 819 | 46 100 |
+| 5 — perform+op FUSED, install EVERY iteration | **22 538** | 21 800 |
+
+**THE DICT IS ~6 800 ps, 14% — not the 4x I guessed when k3 first read high.**
+
+**AND THE REAL FINDING IS THE LAST ROW: installing a handler on every single
+iteration is 2x CHEAPER than installing once and performing the op inside a
+loop.** That is backwards on its face, and it is reproducible — k5 sits at
+22 538-25 492 across five runs while k14 ranges 46 819-213 167.
+
+The mechanism this points at: in k5 the perform's body IS the op call
+(`perform OnesBare in Unit1.one {}`), which is the straight-line Path D shape, so
+the op binds directly to the handler being installed. In k3 and k14 the op is
+performed deep inside a loop body that is NOT the perform's body, so every
+operation has to find its handler dynamically. **The dynamic lookup costs more
+than a whole handler install.**
+
+That makes the loose op — the shape essentially all real effectful code has,
+since ops are called from functions rather than written adjacent to their
+`perform` — the biggest routine cost in the effects group: ~46 100 ps over
+control, against 21 800 for the fused form. Before anything is built, the next
+step is to find out WHY the lookup is slow, since `EffectBindingNode` already
+caches a binding and the fast path exists two kernels away.
+
+**THE VARIANCE IS ITSELF A FINDING:** k3 read 97 357 as its min over three runs
+earlier in the same session and 53 605 over five. Any single run of these kernels
+can be off by 4x, so every number here is min-of-5 and a mean would be fiction.
+
 ### 5q-quater. THE UNWIND IS FIXED, NOT PER-FRAME — which KILLS the throw-per-frame sentinel
 
 Kernel 13 is kernel 12 with three more call frames between the perform and the op
