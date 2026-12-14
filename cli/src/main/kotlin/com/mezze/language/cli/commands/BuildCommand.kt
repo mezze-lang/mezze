@@ -330,7 +330,41 @@ class BuildCommand {
             // everything already persisted by hash stays valid.
             // NOTE: comptime is folded LATER, over the reachable closure — see the
             // `reduceComptime` call below. Folding here would cover user code only.
-            val loweredFunctions = compiledFunctions
+            // INLINE TRIVIAL WRAPPERS IN USER CODE TOO.
+            //
+            // This pass had exactly ONE caller — `StdlibPrecompiler` — so a
+            // user's own small functions were never inlined, at any optimisation
+            // level, ever. Proven rather than read: with the pass as it was,
+            // `coresurface` kernel 6 measured 674 ps with it enabled and 663 ps
+            // with `MEZZE_INLINE_WRAPPERS=0`, i.e. identical, and
+            // `MEZZE_TRACE_WRAPPER=1` printed ZERO decline lines for a user
+            // program — `wrapperReason` was never called on a single user
+            // function. The stdlib got the win in 2025 and user code never did.
+            //
+            // `plain = { x } -> x + 1` passes every eligibility rule already:
+            // no captures, no locals, countable param reads, no self-call, size
+            // well under the 32-node budget. Nothing had to be relaxed; the pass
+            // simply was not run.
+            //
+            // `externalWrappers` is left empty on purpose: user calls INTO the
+            // stdlib reach functions the snapshot already inlined, and pulling
+            // their bodies across that boundary is a separate change with its own
+            // size and cache questions. This covers user-to-user calls only.
+            //
+            // Hashes are preserved by the pass — the same convention `MutEraser`
+            // follows — so `firstNamed(...)` below and everything already
+            // persisted by hash stay valid.
+            val loweredFunctions = if (System.getenv("MEZZE_INLINE_WRAPPERS") == "0") {
+                compiledFunctions
+            } else {
+                val before = compiledFunctions.associateBy { it.hash }
+                val after = com.mezze.language.truffleir.TrivialWrapperInliner.inline(before)
+                if (System.getenv("MEZZE_TRACE_WRAPPER") != null) {
+                    val changed = after.count { (h, f) -> before[h]?.body != f.body }
+                    System.err.println("[wrapper] user pass: ${before.size} fns in, $changed bodies rewritten")
+                }
+                after.values.toList()
+            }
 
             // Front-door name→hash resolution: the user names their entry in
             // Mezze.toml; we resolve it to a content hash ONCE here and carry

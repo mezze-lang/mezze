@@ -126,6 +126,22 @@ let k_direct2 = { n } -> do
     else go { i = i - 1, acc = acc + plain2 { x = i, y = 1 } - 1 }
   go { i = n, acc = 0 }
 
+## 14. THE SAME CALL, TO AN ANNOTATED CALLEE. `plain` above is unannotated, so
+##     `{ x } -> x + 1` infers as `{ x: 'a } -> 'a where Add 'a` and its `+` is an
+##     ABILITY METHOD dispatched through a dictionary — `TrivialWrapperInliner`
+##     declines it with `bodyKind=DictMethodCallIR`, and no call site can inline
+##     it. This twin pins the type, so `+` is a primitive add and the body is
+##     ordinary arithmetic. 14 minus 6 is what the dictionary costs on a call
+##     that does nothing else. If they are equal, generic dispatch is free here
+##     and the gap is the call itself.
+let plain_annot: { x: Int } -> Int = { x } -> x + 1
+
+let k_direct_annot = { n } -> do
+  let go = { i, acc } ->
+    if i <= 0 then acc
+    else go { i = i - 1, acc = acc + plain_annot { x = i } - 1 }
+  go { i = n, acc = 0 }
+
 let k_direct = { n } -> do
   let go = { i, acc } ->
     if i <= 0 then acc
@@ -300,4 +316,11 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
     report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
     report { name = "13 two-arg direct call", n = n, r = time_it { f = {} -> k_direct2 { n = n } } }
+  else if k == 14 then do
+    k_direct_annot { n = n }
+    k_direct_annot { n = n }
+    k_direct_annot { n = n }
+    report { name = "14 annotated callee", n = n, r = time_it { f = {} -> k_direct_annot { n = n } } }
+    report { name = "14 annotated callee", n = n, r = time_it { f = {} -> k_direct_annot { n = n } } }
+    report { name = "14 annotated callee", n = n, r = time_it { f = {} -> k_direct_annot { n = n } } }
   else println { msg = "unknown kernel" }

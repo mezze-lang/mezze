@@ -1261,6 +1261,45 @@ WEAKLY: a static field holding a `MezzeContext` strongly would pin it after clos
 and leak everything it reaches, so a dead reference reads as a miss and at most
 one stale `State` survives.
 
+#### THE CALL ROW, DECOMPOSED: the inliner never ran on user code at all, and `x + 1` is a dictionary call
+
+Three facts, each measured, that change what the call row is.
+
+**1. `TrivialWrapperInliner` had exactly ONE caller — `StdlibPrecompiler`.** User
+code was never inlined, at any optimisation level, ever. The stdlib got this win
+in 2025 and user programs never did. Proven, not read: with the pass as it was,
+`coresurface:6` measured 674 ps enabled and 663 ps with `MEZZE_INLINE_WRAPPERS=0`
+— identical — and `MEZZE_TRACE_WRAPPER=1` printed ZERO decline lines for a user
+program, so `wrapperReason` was never called on a single user function. It is now
+wired into `BuildCommand` with a build-time counter behind the same flag.
+
+**2. `plain = { x } -> x + 1` IS NOT ARITHMETIC.** Unannotated, it infers as
+`{ x: 'a } -> 'a where Add 'a`, so `+` is an ABILITY METHOD through a dictionary.
+The pass declines it with `reason=param-read-count-failed
+bodyKind=DictMethodCallIR` — `countParamReads` gives up on dict calls. Every
+small unannotated arithmetic helper in every user program is in this state.
+
+**3. THE DICTIONARY IS 105 ps AND THE CALL IS 184.** `coresurface:14` is
+`plain_annot: { x: Int } -> Int`, the same callee with its type pinned so `+` is
+a primitive add (JVM, n=2e6, min of 3):
+
+| kernel | ps/iter | over control |
+|---|---|---|
+| 5 — the loop, no call (control) | 467 | — |
+| 14 — call to an ANNOTATED trivial callee | 651 | +184 |
+| 6 — call to the UNANNOTATED twin | 756 | +289 |
+
+So of the 289 ps a call costs over the loop, ~105 is generic dictionary dispatch
+and ~184 is the call itself. Java's comparand is 54 ps for a call C2 inlines.
+
+**AND ELIGIBILITY IS NO LONGER THE BLOCKER — THE CALL SITE IS.** `plain_annot` is
+NOT declined, yet the pass still reports `93 fns in, 0 bodies rewritten`: nothing
+in user code is a `CallDirectIR` pointing at it. `go` is a closure that reaches
+its callee as a CAPTURE, which is the same wall the earlier resolve-globals
+attempt hit at 1.6% of sites. Capture provenance remains the one surviving fix,
+and it now has a measured prize: ~184 ps of a 651 ps row, on every call in every
+user program, plus it is what makes the newly-wired pass pay anything at all.
+
 #### The string ops: four of six were already better off, and the two left gave 2x
 
 `StringOps` is DSL-declared but had NO typed registration, which looked like six
