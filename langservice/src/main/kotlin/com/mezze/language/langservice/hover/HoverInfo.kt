@@ -349,7 +349,7 @@ object HoverInfo {
                             // Show the aliased/wrapped type when possible so
                             // `type MyInt = Int` and `newtype UserId = Str`
                             // render usefully instead of a bare `type MyInt`.
-                            val header = typeDeclHeader(lookup.name, matchingDecl.definition)
+                            val header = typeDeclHeader(lookup.name, matchingDecl.typeParams, matchingDecl.definition)
                             return appendDoc(codeBlock(header), doc, meta)
                         }
                     }
@@ -437,7 +437,7 @@ object HoverInfo {
         // 3. Look up type declarations from parsed module
         val typeDecl = parsedModule?.decls?.filterIsInstance<ParsedTypeDecl>()?.find { it.name == word }
         if (typeDecl != null) {
-            val header = typeDeclHeader(word, typeDecl.definition)
+            val header = typeDeclHeader(word, typeDecl.typeParams, typeDecl.definition)
             return appendDoc(codeBlock(header), typeDecl.docComment, typeDecl.metadata)
         }
 
@@ -1153,26 +1153,15 @@ object HoverInfo {
      * only restates the name the reader is already pointing at. Exhaustive over
      * [ParsedTypeDef] — a new definition kind must decide what to show here.
      */
-    fun typeDeclHeader(name: String, def: ParsedTypeDef): String = when (def) {
-        is ParsedRecordDef -> {
-            val fields = def.fields.joinToString(", ") {
-                "${it.name}: ${formatTypeAnnotation(it.type)}"
-            }
-            val body = if (def.isOpen) {
-                if (def.fields.isEmpty()) "{ ... }" else "{ $fields, ... }"
-            } else "{ $fields }"
-            "type $name = $body"
+    /** A type declaration's hover line: [com.mezze.language.ast.TypeDeclText], the line `mez check` prints for it. */
+    fun typeDeclHeader(name: String, params: List<String>, def: ParsedTypeDef): String {
+        val t = com.mezze.language.ast.TypeDeclText
+        val body = when (def) {
+            is ParsedRecordDef -> t.record(def.fields.map { it.name to formatTypeAnnotation(it.type) }, def.isOpen)
+            is ParsedVariantDef -> t.variant(def.constructors.map { c -> c.name to c.dataType?.let { formatTypeAnnotation(it) } }, def.isOpen)
+            is ParsedNewtypeDef -> t.newtype(formatTypeAnnotation(def.wrappedType))
+            is ParsedTypeAliasDef -> formatTypeAnnotation(def.aliasedType)
         }
-        is ParsedVariantDef -> {
-            // Pipes delimit the whole list; the cases inside are comma-separated.
-            val ctors = def.constructors.joinToString(", ") { c ->
-                val payload = c.dataType?.let { " ${formatTypeAnnotation(it)}" } ?: ""
-                "${c.name}$payload"
-            }
-            val body = if (def.isOpen) "| $ctors, ... |" else "| $ctors |"
-            "type $name = $body"
-        }
-        is ParsedNewtypeDef -> "newtype $name = ${formatTypeAnnotation(def.wrappedType)}"
-        is ParsedTypeAliasDef -> "type $name = ${formatTypeAnnotation(def.aliasedType)}"
+        return t.line(name, params, body)
     }
 }

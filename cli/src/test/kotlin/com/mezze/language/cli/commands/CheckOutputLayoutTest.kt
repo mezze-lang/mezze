@@ -100,6 +100,40 @@ class CheckOutputLayoutTest {
         let main = {} -> {}
     """)
 
+    /** A type is listed as a value is, its shape after the colon: the line an editor's hover shows for it too. */
+    @Test
+    fun `a type declaration is listed with its shape, as a value is with its type`() {
+        write("Mezze.toml", """
+            [package]
+            name = "types"
+            version = "0.1.0"
+
+            [[app]]
+            name = "types"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/app.mz", """
+            type Recipe = { name: Str, grams: Int }
+            pub type Shape = | Circle { r: Int }, Dot |
+            type Pair 'k 'v = { l: 'k, r: Option 'v }
+            newtype Meters = Float
+
+            let main = {} -> {}
+        """)
+        val (rc, out) = cold()
+        assertEquals(0, rc, out)
+        val lines = out.lines()
+        for (expected in listOf(
+            "Recipe : { name: Str, grams: Int }",
+            "pub Shape : | Circle { r: Int }, Dot |",
+            "Pair 'k 'v : { l: 'k, r: Option 'v }",
+            "Meters : newtype Float",
+            "main : {} -> {}",
+        )) assertTrue(expected in lines, "expected the line `$expected` in:\n$out")
+        assertTrue(lines.none { it.startsWith("type ") }, "no bare `type Name` line:\n$out")
+    }
+
     @Test
     fun `a clean check prints every warning, by file in path order, and ends with the summary`() {
         project()

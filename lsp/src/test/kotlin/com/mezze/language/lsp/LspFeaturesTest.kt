@@ -1049,6 +1049,24 @@ class LspFeaturesTest {
             "expected hover to show specialized `Int` (not generic `'a`), got:\n$content")
     }
 
+    @Test
+    fun `hover on a constrained function at its call site shows the call's types, solved`() {
+        // `scale`'s own type is general: `{ grams: 'a, servings: 'b } with NumMul 'b 'a having 'out = 'd,
+        // NumDiv Int 'd having 'out = 'c -> 'c`. At a call with two Ints every variable is settled, so the hover
+        // there shows that call's type and nothing left to solve. It showed `with NumDiv Int 'a`.
+        val (uri, _) = openSingleFile("""
+            let scale = { grams, servings } -> grams * servings / 4
+
+            let x = scale { grams = 400, servings = 2 }
+        """.trimIndent())
+        val hover = hoverAt(uri, line = 2, character = 9)
+        assertNotNull(hover, "expected hover on the `scale` call")
+        val content = hoverText(hover!!)
+        assertTrue(content.contains("{ grams: Int, servings: Int } -> Int"), "the call's solved type, got:\n$content")
+        assertFalse(content.contains("'"), "no type variable left at a call with every argument known, got:\n$content")
+        assertFalse(content.contains("with "), "no constraint left to solve, got:\n$content")
+    }
+
     // ===== Inlay hints =================================================
 
     @Test
@@ -3601,8 +3619,8 @@ class LspFeaturesTest {
         assertNotNull(hover, "expected a Hover for the alias name")
         val content = hoverText(hover!!)
         assertTrue(
-            content.contains("type MyInt = Int"),
-            "hover should show `type MyInt = Int`, got: $content"
+            content.contains("MyInt : Int"),
+            "hover should show `MyInt : Int`, the line `mez check` prints, got: $content"
         )
     }
 
@@ -3617,8 +3635,8 @@ class LspFeaturesTest {
         assertNotNull(hover, "expected a Hover for the newtype name")
         val content = hoverText(hover!!)
         assertTrue(
-            content.contains("newtype UserId = Str"),
-            "hover should show `newtype UserId = Str`, got: $content"
+            content.contains("UserId : newtype Str"),
+            "hover should show `UserId : newtype Str`, the line `mez check` prints, got: $content"
         )
     }
 
@@ -3759,8 +3777,8 @@ class LspFeaturesTest {
             Triple(0, 5, "{ currency: Str, amount: Int }"),
             Triple(1, 5, "| Red, Green, Blue |"),
             Triple(2, 5, "..."),
-            Triple(3, 8, "newtype UserId = Str"),
-            Triple(4, 5, "type Count = Int"),
+            Triple(3, 8, "UserId : newtype Str"),
+            Triple(4, 5, "Count : Int"),
         )
         for ((line, ch, expected) in cases) {
             val hover = hoverAt(uri, line = line, character = ch)
@@ -3773,6 +3791,24 @@ class LspFeaturesTest {
         }
     }
 
+
+    @Test
+    fun `hover on a type declaration reads as mez check prints it`() {
+        val (uri, _) = openSingleFile("""
+            type Recipe = { name: Str, grams: Int }
+            type Pair 'k 'v = { l: 'k, r: Option 'v }
+            type Tree 'a = | Leaf, Node { left: Tree 'a, val: 'a, right: Tree 'a } |
+        """.trimIndent())
+        val cases = listOf(
+            Triple(0, 5, "Recipe : { name: Str, grams: Int }"),
+            Triple(1, 5, "Pair 'k 'v : { l: 'k, r: Option 'v }"),
+            Triple(2, 5, "Tree 'a : | Leaf, Node { left: Tree 'a, val: 'a, right: Tree 'a } |"),
+        )
+        for ((line, ch, expected) in cases) {
+            val content = hoverText(hoverAt(uri, line = line, character = ch) ?: error("no hover on line $line"))
+            assertTrue(content.contains(expected), "line $line: expected \"$expected\" in hover, got: $content")
+        }
+    }
 
     private fun hoverAt(uri: String, line: Int, character: Int): Hover? {
         return server.textDocumentService.hover(HoverParams().apply {

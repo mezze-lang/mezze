@@ -803,7 +803,7 @@ class CheckCommand {
         val typeDecls = module.decls.filterIsInstance<TypedTypeDecl>()
 
         if (typeDecls.isNotEmpty()) {
-            for (td in typeDecls) println("type ${td.name}")
+            for (td in typeDecls) println((if (td.isPublic) "pub " else "") + com.mezze.language.ast.TypeDeclText.of(td))
             println()
         }
 

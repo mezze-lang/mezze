@@ -474,12 +474,35 @@ class Resolve(
                         for ((tv, to) in fromReturn) if (tv !in dictKeyed || tv in paramVars) bindings.putIfAbsent(tv, to)
                     }
                     bindings.keys.retainAll { it !in dictKeyed || it in paramVars }
+                    // A variable only the constraints write (`NumMul 'b 'a having 'out = 'd, NumDiv Int 'd`): neither the argument
+                    // nor the result says what it is here — what this call's own constraints were solved to does.
+                    constraintOnly(declared, (d.fn as? DVar)?.let { z(it.ty) } as? FunctionType, bindings)
                     val instantiation = bindings.filterNot { (tv, to) -> to.holdsUnknownPlaceholder() || (to as? VarType)?.variable == tv }
                     if (instantiation.isEmpty()) fn else retyped(substituteTypeVars(declared, instantiation))
                 }
             }
         }
         return TypedCall(typedFn, arg, null, d.tail, callType, d.loc)
+    }
+
+    /**
+     * Into [bindings]: each variable of [declared] that only its constraints write, as [used] — the same function's type as
+     * this use instantiated and solved it, its constraints in the same order — says it is.
+     */
+    private fun constraintOnly(declared: FunctionType, used: FunctionType?, bindings: MutableMap<TypeVar, MezzeType>) {
+        if (used == null || used.abilityConstraints.size != declared.abilityConstraints.size) return
+        val elsewhere = HashSet<TypeVar>()
+        collectTypeVariables(declared.paramType, elsewhere)
+        collectTypeVariables(declared.returnType, elsewhere)
+        for ((c, u) in declared.abilityConstraints.zip(used.abilityConstraints)) {
+            if (c.abilityHash != u.abilityHash || c.typeArgs.size != u.typeArgs.size) return
+            val pairs = c.typeArgs.zip(u.typeArgs) + c.associatedTypeBindings.mapNotNull { (k, v) -> u.associatedTypeBindings[k]?.let { v to it } }
+            for ((written, solved) in pairs) {
+                val tv = (written as? VarType)?.variable ?: continue
+                if (tv in elsewhere || tv in bindings || solved.holdsTypeVar() || solved.holdsUnknownPlaceholder()) continue
+                bindings[tv] = solved
+            }
+        }
     }
 
     /** The first impl of each ability for each target it is written for, by the ability's identity and the target's name. */

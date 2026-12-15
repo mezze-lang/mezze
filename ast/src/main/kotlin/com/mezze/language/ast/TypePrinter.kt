@@ -299,6 +299,31 @@ private fun withClause(constraints: List<MezzeType.FunctionAbilityConstraint>, t
 }
 
 /**
+ * The parts of a type declaration's definition (its fields' or constructors' types), printed against one naming of
+ * their variables: a variable written as one of the declaration's [params] keeps that name in every part (`Pair 'k 'v`
+ * is `{ l: 'k, r: Option 'v }`, whichever field converted it); any other is named after them.
+ */
+fun prettyPrintDeclParts(params: List<String>, parts: List<MezzeType>): List<String> = sharing(parts) { sh ->
+    val written = params.map { if (it.startsWith("'")) it else "'$it" }.toSet()
+    val mapping = LinkedHashMap<TypeVar, String>()
+    val others = ArrayList<TypeVar>()
+    for (part in parts) for (v in collectTypeVarsInOrder(part)) {
+        if (v in mapping || v in others) continue
+        val name = if (v.name.startsWith("'")) v.name else "'${v.name}"
+        if (name in written) mapping[v] = name else others += v
+    }
+    var i = 0
+    for (v in others) {
+        var n: String
+        do { n = typeVarNameAt(i++) } while (n in written)
+        mapping[v] = n
+    }
+    RowNames.naming(parts, mapping.values) {
+        parts.map { part -> sh.seal(prettyPrintTypeWithMapping(part, mapping)) { t -> prettyPrintTypeWithMapping(t, mapping) } }
+    }
+}
+
+/**
  * Two types printed against ONE shared naming of their type variables.
  *
  * For "expected X but got Y": printed separately, each side numbers its
