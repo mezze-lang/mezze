@@ -64,6 +64,36 @@ never been measured on its own.
   The shape is still a branch that RETURNS the sentinel at each site already
   flagged `maySuspend`, since returning beats throwing at any depth. What changed
   is the size of the win.
+
+  **AND THE EMITTED CODE SAYS WHY, which is the argument this design was missing.**
+  Every `perform X in BODY` compiles to:
+
+  ```
+  beginTryCatchOtherwise( ...pop the chain... )   <- NORMAL exit pops the chain
+    try:   push handler; body
+    catch: pop the chain; UnwrapAbortValue        <- "rethrows anything that
+                                                      isn't an AbortPerformException"
+  ```
+
+  So an abort crossing N boundaries ENTERS N CATCH BRANCHES AND RE-THROWS N-1
+  TIMES. That is the ~48 294 ps per handler, and it is the same order as the
+  ~65 372 ps initial throw — each re-throw costs about what the first throw cost.
+
+  The catch cannot simply be deleted: it pops the chain and runs `finalize_scope`,
+  which `ScopeHookLifecycleTest` pins ("finalize_scope ALSO runs when the handler
+  aborts"). **But the `otherwise` branch ALREADY pops the chain on normal exit.**
+  So a sentinel returned outward takes the same pop path as an ordinary return and
+  the boundary only adds a branch — "is this the sentinel I own?". The exception
+  buys nothing but the unwinding, and the unwinding is the entire cost.
+
+  `routeAbort` is not the cost either: it early-returns on
+  `abort.owner != UNOWNED`, so only the first boundary does any routing work.
+
+  **THE CONTRACT THE CHANGE MUST HOLD** is now written down and green on the
+  exception mechanism: 5 ownership tests, 4 inherited/task tests, 5 resume-payload
+  tests, 3 scope-hook tests, 6 new "the value is never observable" tests
+  (`AbortNeverSurfacesAsAValueTest`), and `effectsurface` k12's checksum for
+  compiled code.
 - **`MezzeSuspend` / Path E has no bench row at all.** The lazy-until-discharged
   path, `force`, and re-suspension are unmeasured. `UnwrapSuspendedInBlock`
   shows up in the abort profile at 67 samples, which is the only number anyone
