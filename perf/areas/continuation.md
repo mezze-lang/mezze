@@ -21,9 +21,28 @@ never been measured on its own.
 
   | component | ps | scales with |
   |---|---|---|
-  | the throw itself | ~65 372 | **nothing — fixed per throw** |
-  | crossing a frame | ~0 | **nothing: depth 12 and 13 are EQUAL at n=1e6** |
+  | the throw itself | ~65 372 | nothing — fixed per throw |
+  | crossing a CALL frame | ~0 | nothing: kernels 12 and 13 are EQUAL at n=1e6 |
+  | **crossing a HANDLER frame** | **~48 294** | **EVERY INSTALLED HANDLER** |
   | everything else | ~3 217 | — |
+
+  **THE HANDLER ROW IS NEW (2026-12-15) AND IT CORRECTS WHAT THIS PAGE SAID.**
+  "The unwind is fixed, not per-frame" was measured by adding CALL frames
+  (kernel 13) and generalised to frames in general. Handler frames are a
+  different thing. Kernel 18 puts seven pad handlers INSIDE the `Aborts`
+  handler so the abort must pass all of them, and kernel 19 is its control —
+  the same eight installs with an op that RESUMES, so the installs cancel:
+
+  | kernel | handlers | op | ps/iter | net of installs |
+  |---|---|---|---|---|
+  | 5 | 1 | resume | 24 671 | — |
+  | 19 | 8 | resume | 165 031 | **20 051 ps per extra install** |
+  | 12 | 1 | **abort** | 101 827 | **77 156** |
+  | 18 | 8 | **abort** | 580 248 | **415 217** |
+
+  Without kernel 19 this would have charged seven handler installs to the abort.
+  With it, the abort's own cost goes 77 156 → 415 217 for seven extra handlers:
+  **~48 294 ps each.**
 
   The throw is already stackless, so that 65 372 is the fixed cost of raising an
   `AbstractTruffleException` through BDSL, not stack-trace capture.
@@ -32,13 +51,19 @@ never been measured on its own.
   n=2e5), which matters because all seven stdlib `cont.abort` uses are mid-block
   while the only kernel that existed was the tail shape.
 
-  **THE SENTINEL DESIGN, PRICED AND NARROWED.** Returning a value instead of
-  throwing was measured at 21x (68 589 -> 3 217) but is only equivalent where the
-  perform body IS the op call. A general version must NOT propagate by throwing:
-  `CheckSuspendedThrow` throws `SuspendedInBlockException` once per frame, which
-  would pay that fixed ~65 372 PER FRAME instead of once. The only viable shape
-  is a branch that RETURNS the sentinel at each site already flagged
-  `maySuspend`, so it walks out through ordinary returns.
+  **THE SENTINEL DESIGN, RE-PRICED — and the handler row makes it far MORE
+  attractive, not less.** Returning a value instead of throwing was measured at
+  21x (68 589 -> 3 217), valid where the perform body IS the op call. The
+  objection recorded here was that a general version propagating by throwing
+  would pay the fixed ~65 372 PER FRAME rather than once. **That objection
+  assumed the current implementation pays it ONCE. It does not: it pays ~48 294
+  per HANDLER already.** So a per-handler propagation that costs a branch and a
+  return — tens of ps — is not a regression to be avoided but the whole prize,
+  and it compounds with depth: at eight handlers the abort is 415 217 ps.
+
+  The shape is still a branch that RETURNS the sentinel at each site already
+  flagged `maySuspend`, since returning beats throwing at any depth. What changed
+  is the size of the win.
 - **`MezzeSuspend` / Path E has no bench row at all.** The lazy-until-discharged
   path, `force`, and re-suspension are unmeasured. `UnwrapSuspendedInBlock`
   shows up in the abort profile at 67 samples, which is the only number anyone

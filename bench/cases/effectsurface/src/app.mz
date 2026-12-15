@@ -292,6 +292,47 @@ let go_ad = { i, acc } ->
 
 let k_abort_deep = { n } -> go_ad { i = n, acc = 0 }
 
+## ── 18. THE MID-BLOCK ABORT WITH 7 HANDLERS TO UNWIND PAST.
+##
+## Kernel 13 added CALL frames between the perform and the op and found they
+## cost nothing, which is what retired the throw-per-frame sentinel design. But
+## a call frame is not a HANDLER frame: if `routeAbort` walks the chain, or the
+## exception is caught and re-thrown once per installed handler, only handler
+## depth would show it. The pads go INSIDE the `Aborts` handler, so the abort
+## must pass all seven to reach the perform it ends. 18 minus 12 is what they
+## cost.
+let one_aborted_pad = {} ->
+  perform Aborts {} in
+  perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in
+  perform P5 {} in perform P6 {} in perform P7 {} in do
+    let got = Stopper.stop {}
+    let never_runs_p = got + 1000000
+    never_runs_p
+
+let go_ap = { i, acc } ->
+  if i <= 0 then acc
+  else go_ap { i = i - one_aborted_pad {}, acc = acc + i }
+
+let k_abort_pad = { n } -> go_ap { i = n, acc = 0 }
+
+## ── 19. THE CONTROL FOR 18: the SAME eight handlers installed per iteration,
+##      with an op that RESUMES instead of aborting. 18 minus 19 is the unwind
+##      alone, with the installs held equal — without this row, 18 minus 12
+##      charges seven handler INSTALLS (about 22 000 ps each) to the abort.
+let one_pad_resume = {} ->
+  perform Ones {} in
+  perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in
+  perform P5 {} in perform P6 {} in perform P7 {} in do
+    let got = Unit1.one {}
+    let also = got + 1000000
+    also - 1000000
+
+let go_pr = { i, acc } ->
+  if i <= 0 then acc
+  else go_pr { i = i - one_pad_resume {}, acc = acc + i }
+
+let k_pad_resume = { n } -> go_pr { i = n, acc = 0 }
+
 ## ── 14. THE MISSING CELL: a BARE impl installed ONCE, op per iteration.
 ##
 ## WHY IT IS MISSING AND WHY IT MATTERS. Kernel 3 installs `Ones {}` — an impl
@@ -492,6 +533,18 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
+  else if k == 19 then do
+    k_pad_resume { n = n }
+    k_pad_resume { n = n }
+    report { name = "19 resume +7 handlers", n = n, r = time_it { f = {} -> k_pad_resume { n = n } } }
+    report { name = "19 resume +7 handlers", n = n, r = time_it { f = {} -> k_pad_resume { n = n } } }
+    report { name = "19 resume +7 handlers", n = n, r = time_it { f = {} -> k_pad_resume { n = n } } }
+  else if k == 18 then do
+    k_abort_pad { n = n }
+    k_abort_pad { n = n }
+    report { name = "18 abort +7 handlers", n = n, r = time_it { f = {} -> k_abort_pad { n = n } } }
+    report { name = "18 abort +7 handlers", n = n, r = time_it { f = {} -> k_abort_pad { n = n } } }
+    report { name = "18 abort +7 handlers", n = n, r = time_it { f = {} -> k_abort_pad { n = n } } }
   else if k == 14 then do
     k_op_bare { n = n }
     k_op_bare { n = n }

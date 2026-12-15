@@ -1041,3 +1041,5 @@ effects	install_skip_effect_assumption	14770	1e6	1	effectsurface:5 probe ceiling
 calls	own_hof_fn_param	872	2e7	1	defunc:3	2026-12-15
 calls	own_hof_two_callbacks	892	2e7	1	defunc:4	2026-12-15
 calls	own_hof_literal_callback	646	2e7	1	defunc:10	2026-12-15
+effects	abort_per_handler_crossed	48294	1e6	1	effectsurface:18 minus 19	2026-12-15
+effects	install_per_extra_handler	20051	1e6	1	effectsurface:19 minus 5	2026-12-15
