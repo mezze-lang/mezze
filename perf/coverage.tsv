@@ -1065,3 +1065,4 @@ map	keys	4269129	5e4	1000	mapsurface:18	2026-12-15
 map	java_hashmap_keys_handfilled	1780525	5e4	1000	scratch MB.java:2	2026-12-15
 map	java_hashmap_keyset_toarray	1932103	5e4	1000	scratch MB.java:1	2026-12-15
 map	java_hashmap_entries_to_kv	3710103	5e4	1000	scratch MB.java:3	2026-12-15
+set	to_seq	1662041	5e4	1000	mapsurface:32	2026-12-15

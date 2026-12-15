@@ -234,3 +234,35 @@ type.
 `map::to_seq` read 7 173 322 after this change against 7 109 225 before it, a 2.6%
 rise on a path that does not touch the keys code — recorded as noise, not claimed
 either way.
+
+
+## The same boxing on the set — set::to_seq 2.64x, and it now BEATS Java (2026-12-15)
+
+`LongTrieSetStorage.collect` had the map's bug verbatim —
+`out[at[0]++] = Long.valueOf(e)` per element — and the trie already holds
+`long[]` per node. Added `toLongArray()` (same walk order as `collect`),
+`MezzeSet.elemsLongOrNull()`, and used them from `SetNatives.toSeq` and `toList`.
+
+| | ps/op | ps/entry | |
+|---|---|---|---|
+| `set::to_seq` BEFORE | 4 382 520 | 4 383 | |
+| **`set::to_seq` AFTER** | **1 662 041** | **1 662** | **2.64x** |
+| `map::keys` (control, unchanged) | 4 298 257 | 4 298 | against 4 269 129 |
+| Java `HashMap` keys hand-filled | 1 780 525 | 1 780 | **Mezze is now 0.93x — FASTER** |
+
+**WHY THE SET BEAT THE MAP'S 1.60x on the identical fix**: `MezzeSeq.fromLongs`
+has primitive storage, so the elements land in a `long[]` and nothing is allocated
+per element. `map::keys` returns a LIST, and `MezzeList.ofLongs` still allocates a
+`MezzeLongCons` CELL per element — the box is gone but the cell is not. The
+structure the op returns caps what removing the box can buy.
+
+That predicts `map::keys_seq` (which goes through `MezzeSeq.fromLongs`) should
+behave like the set rather than like `map::keys`. It has no bench row, so that is
+a prediction and not a result.
+
+**A CONTROL MOVED, so earlier comparisons against it need re-reading.** This row is
+labelled `set::to_seq CONTROL` in `mapsurface` and was the no-record control for
+`map::to_seq`. Anything that cited "set::to_seq 4 382 520" as a floor was citing a
+figure that has since fallen 2.64x; the record-cost decomposition earlier on this
+page used it that way and its ARITHMETIC still holds (both sides were measured on
+the old build), but the floor it names is no longer current.

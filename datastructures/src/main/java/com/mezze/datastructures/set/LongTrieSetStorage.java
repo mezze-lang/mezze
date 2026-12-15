@@ -585,6 +585,26 @@ public final class LongTrieSetStorage implements SetStorage {
     }
 
     /**
+     * THE ELEMENTS AS RAW LONGS, without the {@code Long.valueOf} per element
+     * that {@link #toArray()} pays. Walks in exactly {@link #collect} order — a
+     * node's own elements, then its children — so one may be swapped for the
+     * other without reordering anything. Measured on the map's identical path:
+     * dropping the box was 1.60x on a 1 000-entry structure, because
+     * `Long.valueOf` caches only -128..127 and the boxes escape into the array
+     * where escape analysis cannot reach them.
+     */
+    public long[] toLongArray() {
+        long[] out = new long[size];
+        collectLong(root, out, new int[1]);
+        return out;
+    }
+
+    private static void collectLong(Node n, long[] out, int[] at) {
+        for (long e : n.elems) out[at[0]++] = e;
+        for (Node child : n.nodes) collectLong(child, out, at);
+    }
+
+    /**
      * ONE WALK, NO ARRAY. The boxing per element stays — a `Consumer<Object>`
      * takes an Object — but the n-element array and the second traversal that
      * `SetStorage.forEach`'s default pays for do not.

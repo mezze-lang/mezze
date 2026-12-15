@@ -4,41 +4,41 @@
 
 # set
 
-`std::collections::set` · 52 operations · 18 with a bench row · 16 with a number · walk floor `set::sum` = 2 202 ps/elem
+`std::collections::set` · 52 operations · 18 with a bench row · 16 with a number · walk floor `set::to_seq` = 1 662 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | 31 476 |  |  | — | setprobe:3 |
-| `any` | 1 650 879 726 | 200000 | 8 254 | 3.7x walk | setprobe:7 |
+| `any` | 1 650 879 726 | 200000 | 8 254 | 5.0x walk | setprobe:7 |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
 | `contains_with_evidence` | **UNMEASURED** | | | | |
-| `count` | 1 790 683 458 | 200000 | 8 953 | 4.1x walk | setprobe:8 |
-| `difference` | 11 694 266 | 1000 | 11 694 | 5.3x walk | mapsurface:30 |
+| `count` | 1 790 683 458 | 200000 | 8 953 | 5.4x walk | setprobe:8 |
+| `difference` | 11 694 266 | 1000 | 11 694 | 7.0x walk | mapsurface:30 |
 | `empty` | — | | | | called in mapsurface, no number |
 | `equals` | **UNMEASURED** | | | | |
-| `filter` | 15 915 961 | 1000 | 15 915 | 7.2x walk | mapsurface:26 |
+| `filter` | 15 915 961 | 1000 | 15 915 | 9.6x walk | mapsurface:26 |
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | 37 053 |  |  | — | setprobe:4 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 2 451 826 000 | 200000 | 12 259 | 5.6x walk | setprobe:11 |
+| `fold` | 2 451 826 000 | 200000 | 12 259 | 7.4x walk | setprobe:11 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | 14 597 875 | 1000 | 14 597 | 6.6x walk | mapsurface:33 |
+| `from_seq` | 14 597 875 | 1000 | 14 597 | 8.8x walk | mapsurface:33 |
 | `from_seq_with_evidence` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
 | `group_by` | **UNMEASURED** | | | | |
 | `insert` | 12 681 |  |  | — | mapsurface:9 |
 | `insert_all` | **UNMEASURED** | | | | |
 | `insert_with_evidence` | **UNMEASURED** | | | | |
-| `intersection` | 11 654 503 | 1000 | 11 654 | 5.3x walk | mapsurface:29 |
+| `intersection` | 11 654 503 | 1000 | 11 654 | 7.0x walk | mapsurface:29 |
 | `is_disjoint` | **UNMEASURED** | | | | |
 | `is_empty` | **UNMEASURED** | | | | |
 | `is_subset` | **UNMEASURED** | | | | |
 | `is_superset` | **UNMEASURED** | | | | |
-| `map` | 25 756 590 | 1000 | 25 756 | 11.7x walk | mapsurface:27 |
+| `map` | 25 756 590 | 1000 | 25 756 | 15.5x walk | mapsurface:27 |
 | `max` | **UNMEASURED** | | | | |
 | `max_by` | **UNMEASURED** | | | | |
 | `min` | **UNMEASURED** | | | | |
@@ -53,13 +53,13 @@
 | `remove_with_evidence` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
 | `size` | — | | | | called in mapsurface, seq_reconstruct, no number |
-| `sum` | 440 400 000 | 200000 | 2 202 | 1.0x walk | collfold:5 |
+| `sum` | 440 400 000 | 200000 | 2 202 | 1.3x walk | collfold:5 |
 | `sum_float` | **UNMEASURED** | | | | |
-| `symmetric_difference` | 10 712 623 | 1000 | 10 712 | 4.9x walk | mapsurface:31 |
+| `symmetric_difference` | 10 712 623 | 1000 | 10 712 | 6.4x walk | mapsurface:31 |
 | `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 4 382 520 | 1000 | 4 382 | 2.0x walk | mapsurface:32 |
+| `to_seq` | 1 662 041 | 1000 | 1 662 | 1.0x walk | mapsurface:32 |
 | `to_sorted_set` | **UNMEASURED** | | | | |
-| `union` | 8 660 089 | 1000 | 8 660 | 3.9x walk | mapsurface:28 |
+| `union` | 8 660 089 | 1000 | 8 660 | 5.2x walk | mapsurface:28 |
 
 ## Unmeasured (34 of 52)
 

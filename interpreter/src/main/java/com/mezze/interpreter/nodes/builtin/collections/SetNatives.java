@@ -296,6 +296,10 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeList toList(MezzeSet set) {
+        long[] raw = set.elemsLongOrNull();
+        if (raw != null) {
+            return (MezzeList) MezzeList.ofLongs(raw);
+        }
         return MezzeList.of(set.toArray());
     }
 
@@ -432,6 +436,13 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSeq toSeq(MezzeSet set) {
+        // Raw longs where the storage has them: `MezzeSeq.fromLongs` has
+        // primitive storage, so the boxes `toArray()` allocates would be built
+        // and dropped. See `MezzeSet.elemsLongOrNull`.
+        long[] raw = set.elemsLongOrNull();
+        if (raw != null) {
+            return MezzeSeq.fromLongs(raw);
+        }
         return MezzeSeq.fromArray(set.toArray());
     }
 

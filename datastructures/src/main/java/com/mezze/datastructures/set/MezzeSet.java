@@ -182,6 +182,24 @@ public final class MezzeSet<A> implements TruffleObject, Iterable<A> {
     /** The storage strategy backing this set. Callers use it to ask whether the set
      *  already buckets by an element instance (see EvidenceSetStorage) before
      *  rebuilding it under one. */
+    /**
+     * THE ELEMENTS AS A RAW {@code long[]} when the storage holds raw longs,
+     * else null. BOTH long storages are covered deliberately: on the map side an
+     * equivalent helper tested only the flat `LongKeyMapStorage` and so never
+     * fired at any size, because a structure grown past the small-flat maximum by
+     * ordinary inserts is a TRIE. A storage predicate names a class, not an
+     * element type.
+     */
+    public long[] elemsLongOrNull() {
+        if (storage instanceof LongSetStorage flat) {
+            return flat.toLongArray();
+        }
+        if (storage instanceof LongTrieSetStorage trie) {
+            return trie.toLongArray();
+        }
+        return null;
+    }
+
     public SetStorage storage() {
         return storage;
     }
