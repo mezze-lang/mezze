@@ -434,3 +434,61 @@ horizon could be set PER CALL SITE, forcing depth only where the callee is
 linearly self-recursive, and leaving branching recursion at 4. That gets the 1.65x
 without fib's 1.96x. `BytecodeCompiler` already chooses `createInlined(resolved)`
 for these sites, which is where such a decision would go.
+
+### CORRECTION, same day: fib's number was under-sampled and its MECHANISM was wrong
+
+Both corrections are to the section immediately above; the original figures stay
+where they are so the wrong number remains findable beside the reason.
+
+**1. 1.96x was under-sampled. It is 1.59x.** Three interleaved repetitions were not
+enough for a kernel this noisy — a later run of the IDENTICAL d=16 configuration
+read 162 ms, below every one of the nine readings taken next. Nine interleaved
+repetitions of the five-warmup probe:
+
+| | min | median | max | spread |
+|---|---|---|---|---|
+| d=4 | 165 | 170 | 174 | ±3% |
+| d=16 | 263 | **305** | 370 | **±20%** |
+
+**1.59x on minima, 1.79x on medians** — the direction and rough size of the
+committed 1.96x hold, the precision did not. The SPREAD is itself a result:
+deeper inlining makes this kernel six times less predictable, which is consistent
+with runs differing in how much compilation finished before `fib(38)` began.
+
+This is the trap `EmbeddedExec.kt` already warns about three lines above the option
+it documents ("looked like a 1.31x win … which is the machine warming up, not the
+setting"). Interleaving is necessary and was done; it is not sufficient. For fib,
+use nine.
+
+**2. "Expansion-budget truncation" was a guess, and it is REFUTED.** It was
+inferred from the 8/16/32 plateau, never observed — `engine.TraceInlining` and
+`engine.TraceCompilation` produce no output here through MEZZE_ENGINE_OPTS,
+`-Dpolyglot.*` or `engine.LogFile` (three routes tried, all silent, so don't spend
+a fourth). Tested by INTERVENTION instead — if the budget truncates and truncation
+is what hurts, RAISING it should help:
+
+| d=16, five interleaved reps | ms |
+|---|---|
+| default budgets | 284 326 310 340 348 |
+| `InliningExpansionBudget`/`InliningInliningBudget` x10 | **594 604 608 613 602** |
+
+**It is 1.9x WORSE, at ±1.5%.** So the budget is a BRAKE, not the cause: for a
+branching recursion the inlining itself is the damage — depth k means ~2^k copies
+of the body — and the default budget is what stops it getting worse. The plateau
+at 8/16/32 is the budget capping expansion, which was read right; "the truncated
+tree compiles worse than a clean depth-4 inlining" was not. Nothing is truncating
+badly. There is simply too much code.
+
+**The rule is unchanged and now better founded** — linear recursion wins, branching
+loses — but the reason is code volume, not a pathology in how the budget cuts.
+
+**3. The "next step" above is not available as written.** `createInlined()` in
+`MezzeBytecodeRootNode` ALREADY calls `node.forceInlining()` on exactly these call
+sites, and `InliningRecursionDepth` still bounds them — forcing does not lift the
+cap, so there is no per-site way to go DEEPER. Truffle's per-site control runs the
+other way (`@InliningCutoff` restricts). So the design that remains is the inverse
+of the one recorded above: **raise the global horizon and cut off per site where
+the callee branches**, the compiler already knowing the shape because it counts
+self-calls to pick the fused self-tail-call tier. Whether a cutoff can be applied
+per CALLEE rather than per specialization is the open question, and it is the one
+to answer before writing anything.

@@ -1111,6 +1111,15 @@ calls	fib38_after2warm_inlinedepth_4	231000000000	1	1	bench/cases/fib_warmup	202
 calls	fib38_after2warm_inlinedepth_16	865000000000	1	1	bench/cases/fib_warmup	2026-12-15
 calls	fib38_after5warm_inlinedepth_4	191000000000	1	1	scratch fib5warm	2026-12-15
 calls	fib38_after5warm_inlinedepth_16	375000000000	1	1	scratch fib5warm	2026-12-15
+# RE-SAMPLED same day with NINE interleaved reps: the two rows above are under-
+# sampled (an identical d=16 config later read 162 ms, below all nine). Medians,
+# and the spread, which is itself the finding: d=4 is +-3%, d=16 is +-20%.
+calls	fib38_after5warm_depth4_median_n9	170000000000	1	1	scratch fib5warm	2026-12-15
+calls	fib38_after5warm_depth16_median_n9	305000000000	1	1	scratch fib5warm	2026-12-15
+# Budget intervention REFUTES the truncation guess: raising the budgets 10x at
+# d=16 makes fib 1.9x WORSE (594-613 ms, +-1.5%), so the budget is a brake, not
+# the cause. Branching recursion simply inlines ~2^k copies of the body.
+calls	fib38_after5warm_depth16_budgets10x	604000000000	1	1	scratch fib5warm	2026-12-15
 datetime	instant_from_millis	12386	3e6	1	datetimesurface:1	2026-12-15
 datetime	instant_from_millis_record_abi	19391	3e6	1	datetimesurface:1	2026-12-15
 frac	numerator	5691	3e6	1	surface:39	2026-12-15
