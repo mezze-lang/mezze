@@ -1077,3 +1077,7 @@ calls	java_self_recursion_depth_1024	437775	6400	1024	scratch Rec.java	2026-12-1
 calls	java_self_recursion_depth_8192	3625868	800	8192	scratch Rec.java	2026-12-15
 datetime	instant_from_millis	12386	3e6	1	datetimesurface:1	2026-12-15
 datetime	instant_from_millis_record_abi	19391	3e6	1	datetimesurface:1	2026-12-15
+frac	numerator	5691	3e6	1	surface:39	2026-12-15
+frac	numerator_record_abi	8746	3e6	1	surface:39	2026-12-15
+frac	add	23107	3e6	1	surface:40	2026-12-15
+frac	add_record_abi	35494	3e6	1	surface:40	2026-12-15

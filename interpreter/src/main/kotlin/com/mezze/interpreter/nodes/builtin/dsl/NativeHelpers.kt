@@ -398,6 +398,14 @@ object NativeHelpers {
      * `getSet` and unlike `getSeq`/`getList`, this one does NOT coerce — it
      * casts or throws.
      */
+    /** Bit-for-bit `NativeDispatch.getRecord`, minus the record lookup. */
+    fun asRecord(value: Any?, name: String): com.mezze.interpreter.values.MezzeRecord {
+        if (value is com.mezze.interpreter.values.MezzeRecord) return value
+        throw com.mezze.interpreter.runtime.NativeTypeMismatchException(
+            "Expected MezzeRecord for field '" + name + "'",
+        )
+    }
+
     fun asDeque(value: Any?, name: String): com.mezze.datastructures.deque.MezzeDeque<*> {
         if (value is com.mezze.datastructures.deque.MezzeDeque<*>) return value
         throw com.mezze.interpreter.runtime.NativeTypeMismatchException(

@@ -40,26 +40,17 @@ public final class FracNatives {
         }
         // Reduce
         long g = gcd(Math.abs(numerator), denominator);
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{numerator / g, denominator / g}
-        );
+        return MezzeRecord.wrapFrac(numerator / g, denominator / g);
     }
 
     @TruffleBoundary
     public static MezzeRecord fromInt(long n) {
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{n, 1L}
-        );
+        return MezzeRecord.wrapFrac(n, 1L);
     }
 
     @TruffleBoundary
     public static MezzeRecord fromNat(long n) {
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{n, 1L}
-        );
+        return MezzeRecord.wrapFrac(n, 1L);
     }
 
     // ==================== Accessors ====================
@@ -117,18 +108,12 @@ public final class FracNatives {
 
     @TruffleBoundary
     public static MezzeRecord negate(MezzeRecord frac) {
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{-numerator(frac), denominator(frac)}
-        );
+        return MezzeRecord.wrapFrac(-numerator(frac), denominator(frac));
     }
 
     @TruffleBoundary
     public static MezzeRecord abs(MezzeRecord frac) {
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{Math.abs(numerator(frac)), denominator(frac)}
-        );
+        return MezzeRecord.wrapFrac(Math.abs(numerator(frac)), denominator(frac));
     }
 
     @TruffleBoundary
@@ -136,10 +121,7 @@ public final class FracNatives {
         long n = numerator(frac);
         long d = denominator(frac);
         long g = gcd(Math.abs(n), Math.abs(d));
-        return MezzeRecord.fromFields(
-            new String[]{"numerator", "denominator"},
-            new Object[]{n / g, d / g}
-        );
+        return MezzeRecord.wrapFrac(n / g, d / g);
     }
 
     // ==================== Comparison ====================

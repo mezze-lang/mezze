@@ -4,29 +4,40 @@
 
 # frac
 
-`std::frac` · 18 operations · 0 with a bench row · 0 with a number
+`std::frac` · 18 operations · 3 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `abs` | **UNMEASURED** | | | | |
-| `add` | **UNMEASURED** | | | | |
+| `add` | 23 107 |  |  | — | surface:40 |
 | `denominator` | **UNMEASURED** | | | | |
 | `divide` | **UNMEASURED** | | | | |
 | `equals` | **UNMEASURED** | | | | |
 | `from_float` | **UNMEASURED** | | | | |
-| `from_int` | **UNMEASURED** | | | | |
+| `from_int` | — | | | | called in surface, no number |
 | `from_nat` | **UNMEASURED** | | | | |
 | `greater_than` | **UNMEASURED** | | | | |
 | `less_than` | **UNMEASURED** | | | | |
 | `make` | **UNMEASURED** | | | | |
 | `multiply` | **UNMEASURED** | | | | |
 | `negate` | **UNMEASURED** | | | | |
-| `numerator` | **UNMEASURED** | | | | |
+| `numerator` | 5 691 |  |  | — | surface:39 |
 | `reduce` | **UNMEASURED** | | | | |
 | `subtract` | **UNMEASURED** | | | | |
 | `to_float` | **UNMEASURED** | | | | |
 | `to_str` | **UNMEASURED** | | | | |
 
-## Unmeasured (18 of 18)
+## Unmeasured (15 of 18)
 
-`abs`, `add`, `denominator`, `divide`, `equals`, `from_float`, `from_int`, `from_nat`, `greater_than`, `less_than`, `make`, `multiply`, `negate`, `numerator`, `reduce`, `subtract`, `to_float`, `to_str`
+`abs`, `denominator`, `divide`, `equals`, `from_float`, `from_nat`, `greater_than`, `less_than`, `make`, `multiply`, `negate`, `reduce`, `subtract`, `to_float`, `to_str`
+
+## Rows that bind to no declared op (2)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `frac::add_record_abi` | 35 494 | surface:40 |
+| `frac::numerator_record_abi` | 8 746 | surface:39 |

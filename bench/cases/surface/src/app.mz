@@ -35,6 +35,7 @@ use std::str
 use std::int
 use std::char
 use std::collections::list
+use std::frac
 
 type Shape = |
   Circle { r: Int },
@@ -221,6 +222,19 @@ let go_lnth = { i, acc, xs } ->
 let l_list_empty = { i, acc } -> go_lempty { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_head = { i, acc } -> go_lhead { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_nth = { i, acc } -> go_lnth { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
+
+## FRAC — ENTIRELY UNMEASURED before this: no ledger row, no bench case, and no
+## bench anywhere even imported the module. It is also 14 of the 31 remaining
+## fuser-free candidates for the scalar ABI, and `numerator` is the purest
+## trivial body in the whole set — it reads ONE FIELD out of a record. A `Frac`
+## is itself a record, so an undeclared `numerator` marshals a record INTO a
+## record to read a field out of it.
+let l_frac_num = { i, acc, f } -> if i <= 0 then acc
+  else l_frac_num { i = i - 1, f = f, acc = acc + frac::numerator { n = f } }
+
+let l_frac_add = { i, acc, f } -> if i <= 0 then acc
+  else l_frac_add { i = i - 1, f = f,
+    acc = acc + frac::numerator { n = frac::add { l = f, r = f } } }
 
 ## SELF-RECURSION AT DEPTH — the one general language feature with NO ledger row.
 ##
@@ -508,6 +522,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "mutual rec x64/iter  ", thunk = {} -> l_mutual { i = n, acc = 0 } }
   report { idx = 35, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "higher-order call    ", thunk = {} -> l_hof { i = n, acc = 0 } }
+  report { idx = 39, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "frac::numerator      ", thunk = {} -> l_frac_num { i = n, acc = 0, f = frac::from_int { n = 3 } } }
+  report { idx = 40, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "frac::add            ", thunk = {} -> l_frac_add { i = n, acc = 0, f = frac::from_int { n = 3 } } }
   report { idx = 36, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "self rec depth 64    ", thunk = {} -> l_rec_d64 { i = n, acc = 0 } }
   report { idx = 37, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

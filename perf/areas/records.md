@@ -266,3 +266,58 @@ labelled `set::to_seq CONTROL` in `mapsurface` and was the no-record control for
 figure that has since fallen 2.64x; the record-cost decomposition earlier on this
 page used it that way and its ARITHMETIC still holds (both sides were measured on
 the old build), but the floor it names is no longer current.
+
+## The native-call ROUTE is not one number (2026-12-15)
+
+Three same-build A/Bs, each differing only in whether the native was DECLARED
+(scalar ABI) or not (record ABI), measured the route by subtraction:
+
+| op | parameters | route cost |
+|---|---|---|
+| `frac::numerator` | 1 record | **3 055 ps** |
+| `datetime::instant_from_millis` | 1 long | **7 005 ps** |
+| `frac::add` | 2 records | **12 387 ps** |
+
+**A 4x spread.** `mechanisms.tsv` had described the route as "~6.6 ns of
+`@TruffleBoundary` + a per-call MezzeRecord + a string-keyed HANDLERS lookup",
+and the `instant_from_millis` measurement reproduced that figure exactly — which
+made it tempting to treat ~7 ns as the per-call tax across all 1 062 undeclared
+natives and rank them by body size. These two frac rows say that would have
+mis-ranked every one of them.
+
+What the three points suggest instead is that the route scales with WHAT IS
+MARSHALLED: `add`'s two records cost roughly four times `numerator`'s one. And
+both frac rows improved by an IDENTICAL 1.54x even though `add` does about 4x the
+work of `numerator` — which is what you would see if the route tracked parameter
+count rather than being a fixed overhead diluted by a bigger body.
+
+THAT IS A HYPOTHESIS FROM THREE POINTS, not a rule. The next batch should vary
+parameter count deliberately and hold body size fixed, rather than assuming it.
+
+## frac — from no coverage at all to 1.54x (2026-12-15)
+
+`frac` had NO ledger row, NO bench case, and no bench anywhere even imported the
+module, while being 14 of the 31 remaining fuser-free candidates for the scalar
+ABI. Added `surface:39` (`numerator`, the purest trivial body in the set — one
+field read) and `surface:40` (`add`).
+
+| row | declared | record ABI | |
+|---|---|---|---|
+| `frac::numerator` | **5 691** | 8 746 | **1.54x** |
+| `frac::add` | **23 107** | 35 494 | **1.54x** |
+
+Fifteen ops declared. PURITY WAS ASSIGNED FROM THE BODIES: `pure = true` lets the
+compiler duplicate or ELIDE a call, and eliding one whose only effect is raising a
+guest error loses the error. `divide` throws `dividingByZero`, `to_float` and
+`from_float` throw, and `make` — the single `Frac` constructor, which `add`,
+`subtract`, `multiply`, `negate`, `abs`, `reduce` and `from_int` all route
+through — throws `zeroDenominator`. So only `numerator`, `denominator`,
+`less_than` and `to_str` claim purity. The scalar ABI does not depend on `pure`,
+so the conservative choice costs nothing.
+
+ALSO FIXED, BUT NOT SEPARATELY MEASURED: `FracNatives` built every `Frac` with
+`fromFields` and an inline `new String[]{"numerator","denominator"}` — the
+per-call shape lookup fixed elsewhere today at 2.15x and 3.49x. All 6 construction
+sites now use a cached `SHAPE_FRAC`. It is present in BOTH arms above, so the
+1.54x is the ABI alone; the shape fix has no number of its own here because frac
+had no prior baseline to compare against.

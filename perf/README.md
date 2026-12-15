@@ -46,12 +46,12 @@ was reverted.
 |---|---|---|---|---|
 | [int](numbers/int.md) | 19 | 3 | 2 | 16% |
 | [core](numbers/math-core.md) | 19 | 0 | 0 | 0% |
-| [frac](numbers/frac.md) | 18 | 0 | 0 | 0% |
+| [frac](numbers/frac.md) | 18 | 3 | 2 | 17% |
 | [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
 | [float](numbers/float.md) | 13 | 2 | 0 | 15% |
 | [nat](numbers/nat.md) | 12 | 0 | 0 | 0% |
 | [bool](numbers/bool.md) | 7 | 0 | 0 | 0% |
-| **subtotal** | **102** | **5** | **2** | **5%** |
+| **subtotal** | **102** | **8** | **4** | **8%** |
 
 ## Effects
 
@@ -147,11 +147,11 @@ drift from the code.
 |---|---|---|---|---|
 | Data structures | 631 | 182 | 136 | 29% |
 | Effects | 566 | 0 | 8 | 0% |
-| Numbers and math | 102 | 5 | 2 | 5% |
+| Numbers and math | 102 | 8 | 4 | 8% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **211** | **163** | **14%** |
+| **TOTAL** | **1474** | **214** | **165** | **15%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

@@ -522,6 +522,8 @@ public final class MezzeRecord implements TruffleObject {
     private static final Shape SHAPE_K_V;
     /** `{ fst, snd }` — the pair record `zip` and friends yield PER ELEMENT. */
     private static final Shape SHAPE_FST_SND;
+    /** `{ numerator, denominator }` — EVERY `Frac` ever constructed. */
+    private static final Shape SHAPE_FRAC;
     private static final Shape SHAPE_FST_SND_THD;
     private static final Shape SHAPE_FST_SND_THD_FTH;
     /** `{ key, values }` — one per GROUP in `group_by`. */
@@ -558,6 +560,7 @@ public final class MezzeRecord implements TruffleObject {
             com.mezze.language.truffleir.NativeHofNames.PAIR_THD);
         SHAPE_FST_SND_THD_FTH = allObjectShape(com.mezze.language.truffleir.NativeHofNames.PAIR_FST, com.mezze.language.truffleir.NativeHofNames.PAIR_SND,
             com.mezze.language.truffleir.NativeHofNames.PAIR_THD, com.mezze.language.truffleir.NativeHofNames.PAIR_FTH);
+        SHAPE_FRAC = allObjectShape("numerator", "denominator");
         SHAPE_KEY_VALUES = allObjectShape("key", "values");
         SHAPE_VALUE_INDEX = allObjectShape("value", "index");
         SHAPE_VAL_IDX = allObjectShape("val", "idx");
@@ -685,6 +688,20 @@ public final class MezzeRecord implements TruffleObject {
     public static MezzeRecord wrapValueIndex(Object value, Object index) {
         return new MezzeRecord(SHAPE_VALUE_INDEX, EMPTY_LONGS, EMPTY_DOUBLES,
             new Object[]{value, index}, true);
+    }
+
+    /**
+     * `{numerator, denominator}` — the shape of EVERY `Frac`.
+     *
+     * <p>`FracNatives.make` is the single constructor for the type and it built
+     * the record with {@link #fromFields} and an INLINE `new String[]{...}`, so
+     * every fraction ever made allocated a field-name array, wrapped it in an
+     * `Arrays$ArrayList` and hashed it through a ConcurrentHashMap to fetch a
+     * compile-time constant. Uses pre-cached shape - NO @TruffleBoundary.
+     */
+    public static MezzeRecord wrapFrac(Object numerator, Object denominator) {
+        return new MezzeRecord(SHAPE_FRAC, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{numerator, denominator}, true);
     }
 
     /** `{val, idx}` — the other spelling of the same idea. NO @TruffleBoundary. */
