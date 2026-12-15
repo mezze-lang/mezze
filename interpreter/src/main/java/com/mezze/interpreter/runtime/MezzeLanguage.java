@@ -1132,6 +1132,7 @@ public final class MezzeLanguage extends TruffleLanguage<MezzeContext> {
         // produce, which is how that probe came to be dead in native images.
         com.mezze.interpreter.nodes.continuation.HandlerChainRegistry
                 .initInvalidationProbe();
+        com.mezze.interpreter.nodes.continuation.AbortSignal.initFromEnv();
         return new MezzeContext(this, env);
     }
 

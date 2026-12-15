@@ -171,6 +171,13 @@ public final class EffectHandlerDriver {
                         "abort expects record argument {val = ...}");
                 }
                 Object val = rec.getField(ScopedEffectConstants.VAL_FIELD);
+                // Abort is TAIL-POSITION-ONLY, so returning the sentinel here is
+                // the same thing as the handler operation evaluating to it: the
+                // value travels outward by ordinary return instead of unwinding
+                // through a catch at every perform boundary.
+                if (com.mezze.interpreter.nodes.continuation.AbortSignal.enabled()) {
+                    return new com.mezze.interpreter.nodes.continuation.AbortSignal(val);
+                }
                 throw new AbortPerformException(val);
             }
         };

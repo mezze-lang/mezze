@@ -89,6 +89,34 @@ never been measured on its own.
   `routeAbort` is not the cost either: it early-returns on
   `abort.owner != UNOWNED`, so only the first boundary does any routing work.
 
+  **STAGED 2026-12-15 (`MEZZE_ABORT_SENTINEL=1`, default OFF).** `AbortSignal`
+  exists, `cont.abort` returns it instead of throwing when the flag is set, and
+  the env read is wired at context creation (volatile, not `static final`, so SVM
+  cannot fold it at image build). With the flag OFF the full
+  `:interpreter:test` suite is green — the exception path is untouched.
+
+  With it ON, **18 of 33 contract tests fail, and that failure map IS the
+  remaining work**:
+
+  | class | failures | what it says is missing |
+  |---|---|---|
+  | `AbortNeverSurfacesAsAValueTest` | 6 | the value reaches user positions |
+  | `AbortEndsItsOwnPerformTest` | 6 | ownership routing on the return path |
+  | `InheritedHandlerAbortTest` | 4 | task and inherited-handler boundaries |
+  | `ResumeFallThroughSemanticsTest` | 1 | a resume path disturbed |
+  | `ScopeHookLifecycleTest` | 1 | `finalize_scope` on the return path |
+
+  The leak tests earned their place immediately: one reports
+  `expected: <aborted> but was: <xAbortSignal(owner=-1...)y>` — **the sentinel
+  printed itself into a string interpolation**, which is the silent
+  wrong-answer failure they were written to expose, now demonstrated rather than
+  hypothesised. Ten others surface as `MezzeInternalError`, i.e. the sentinel
+  reaching code that expects a real value.
+
+  So what remains is propagation at each of those site classes, plus the boundary
+  converting a sentinel arriving on the OTHERWISE path, plus the five hand-written
+  Java catch sites. The flag stays off until all 33 are green with it on.
+
   **THE CONTRACT THE CHANGE MUST HOLD** is now written down and green on the
   exception mechanism: 5 ownership tests, 4 inherited/task tests, 5 resume-payload
   tests, 3 scope-hook tests, 6 new "the value is never observable" tests
