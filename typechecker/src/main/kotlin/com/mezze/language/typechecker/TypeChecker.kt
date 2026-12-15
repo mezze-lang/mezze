@@ -704,14 +704,14 @@ class TypeChecker(
                     typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
                     warnings = withoutFailedImportWarnings(
                         (done as? TypeCheckResult.Failure)?.warnings ?: (done as? TypeCheckResult.Success)?.warnings ?: emptyList(),
-                        importFailureErrors,
+                        importFailureErrors, parsedModule,
                     ),
                 )
             }
             is CoreResult.Rejected -> TypeCheckResult.Failure(
                 errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
                 expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
-                warnings = withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors),
+                warnings = withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors, parsedModule),
             )
         }
         } // end withHashResolver
@@ -754,13 +754,20 @@ class TypeChecker(
     internal fun withoutFailedImportWarnings(
         warnings: List<TypeCheckWarning>,
         importFailures: List<TypeCheckError>,
+        parsedModule: ParsedModule? = null,
     ): List<TypeCheckWarning> {
         if (importFailures.isEmpty()) return warnings
-        val failedAt = importFailures.mapNotNull { it.loc }
         fun Loc.covers(l: Loc): Boolean =
             file == l.file &&
                 (startLine < l.startLine || (startLine == l.startLine && startCol <= l.startCol)) &&
                 (endLine > l.endLine || (endLine == l.endLine && endCol >= l.endCol))
+        // A module that is not found fails every name its `use` lists, though its error points only at the path segment
+        // that is wrong: the whole `use` is what failed.
+        val uses = parsedModule?.decls?.filterIsInstance<com.mezze.language.parsedast.ParsedUseDecl>().orEmpty()
+        val failedAt = importFailures.mapNotNull { e ->
+            val at = e.loc ?: return@mapNotNull null
+            if (e.code == ErrorCode.M0801_MODULE_NOT_FOUND) uses.firstOrNull { it.loc.covers(at) }?.loc ?: at else at
+        }
         return warnings.filterNot { w ->
             val at = w.loc
             w.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0102_UNUSED_IMPORT &&
