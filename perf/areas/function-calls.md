@@ -113,6 +113,35 @@ measured replacement.
   this cliff perturbs it", with one such row moving the number from 10 300 to
   2 102.
 
+- **WHERE ROW 3's 12 050 ps ACTUALLY COMES FROM, traced 2026-12-15: a folder
+  allocated per call, because the dead closure param is never stripped.**
+
+  Mono's #424 work has five pieces. Piece 3 splices the callback body into the
+  specialized HOF and DOES run (`[splice] decl=apply_fold closureArgs=[f]
+  closureBodies=[f] willSplice=true`). Piece 5 then exists to strip the
+  now-dead `f` param, and its own comment states the cost of not doing so:
+  "the specialized decl's outer `TypedLambda` still declares `f` as a param, so
+  callers pass a fresh `MakeLambdaIR(<folder>)` value on every call ... that's
+  one allocation per iteration — the exact cost mono was supposed to eliminate".
+
+  **Piece 5 is gated OFF (`MEZZE_MONO_STRIP=1`) and both halves of it fail:**
+
+  - **It does not strip `apply_fold` at all.** `[mono-dump] apply_fold#… stripped=
+    <none>` for all five specs, while stdlib `fold` reads `stripped=[f]`. The
+    reason is in the source: `apply_fold`'s `f` is read inside its NESTED `go`
+    lambda, so the splice does not reach it, the liveness scan correctly keeps
+    `f` live, and the allocation stays. **So enabling the flag would not fix row 3
+    even if it were safe.**
+  - **And it is not safe.** With it on, `defunc` builds and then dies at runtime:
+    `FrameSlotTypeException: Frame slot kind Object expected, but got Illegal at
+    frame slot index 4`. Something still reads a slot the stripped param list no
+    longer declares.
+
+  **SO THE FIX IS IN PIECE 3, NOT PIECE 5**: the splice must penetrate a nested
+  lambda, so that `f { x = i }` inside `go` is beta-reduced and `f` becomes
+  genuinely dead. This page already records "monomorphise the local lambda nobody
+  could reach — 314x", so nested-lambda handling has been reached here before.
+
 - **A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).
   With one callback the HOF is specialised and inlined to nothing — every call
   counter reads zero. With two, three million generic record-ABI indirect calls
