@@ -120,12 +120,15 @@ class ImportFailureReportTest {
         write("l", "pub let f = { x: Int } -> x +\n\npub let g = (\n"); write("b", mid("l")); write("c", mid("l"))
         val reported = failure(app("b", "c")).errors
         assertEquals(listOf(
-            "l.mz: Expected an expression, but got '{'",
+            // Each of the leaf's syntax errors, once, where it is: the `+` with nothing after
+            // it (not the `{` its lambda starts at), and the `(` never closed.
+            "l.mz: Expected expression after '+' operator",
+            "l.mz: This `(` is never closed",
             hasErrors("b", "l"), undefined("b", "l::f", "f"), undefined("b", "l::g", "g"),
             hasErrors("c", "l"), undefined("c", "l::f", "f"), undefined("c", "l::g", "g"),
             hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
         ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first()}" })
-        assertEquals(1 to 13, reported.first().loc!!.let { it.startLine to it.startCol }, "where the parser stopped")
+        assertEquals(listOf(1 to 29, 3 to 13), reported.take(2).map { it.loc!!.let { l -> l.startLine to l.startCol } }, "where the parser stopped")
     }
 
     @Test
