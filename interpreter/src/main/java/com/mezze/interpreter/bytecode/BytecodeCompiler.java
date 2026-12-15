@@ -9179,7 +9179,18 @@ public final class BytecodeCompiler {
         b.endStoreLocal();
         b.endBlock();
         b.endTryCatchOtherwise();
-        b.emitLoadLocal(resultSlot);
+        // An abort that travelled as a VALUE arrives as this boundary's result
+        // rather than as a thrown exception, so it is converted here — after the
+        // `otherwise` branch has popped the chain, which is the same point
+        // `UnwrapAbortValue` uses in the catch branch. Emitted only when the
+        // sentinel is enabled, so the default path is unchanged.
+        if (com.mezze.interpreter.nodes.continuation.AbortSignal.enabled()) {
+            b.beginUnwrapAbortSignal();
+            b.emitLoadLocal(resultSlot);
+            b.endUnwrapAbortSignal();
+        } else {
+            b.emitLoadLocal(resultSlot);
+        }
         b.endBlock();
     }
 

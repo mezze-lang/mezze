@@ -896,6 +896,15 @@ public final class HandlerChainRegistry {
      * chain is back at the depth the block pushed at, which is the owner's slot.
      */
     @TruffleBoundary
+    /**
+     * The sentinel twin of {@link #ownsAbort}, same rule and same timing: called
+     * AFTER this boundary has popped its slot, so `depth` is this boundary's.
+     */
+    public static boolean ownsAbortSignal(AbortSignal signal) {
+        return signal.owner == AbortSignal.UNOWNED
+            || signal.owner == STATE.get().depth;
+    }
+
     public static boolean ownsAbort(com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
         return abort.owner == com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED
             || abort.owner == STATE.get().depth;

@@ -113,9 +113,37 @@ never been measured on its own.
   hypothesised. Ten others surface as `MezzeInternalError`, i.e. the sentinel
   reaching code that expects a real value.
 
-  So what remains is propagation at each of those site classes, plus the boundary
-  converting a sentinel arriving on the OTHERWISE path, plus the five hand-written
-  Java catch sites. The flag stays off until all 33 are green with it on.
+  **BOUNDARY CONVERSION LANDED — 18 failures down to 13.** `UnwrapAbortSignal` is
+  the normal-path twin of `UnwrapAbortValue`, emitted after
+  `endTryCatchOtherwise` where the `otherwise` branch has already popped the
+  chain — the same point the catch branch asks `ownsAbort`, so the ownership rule
+  and its timing are identical. Owned: yield the value. Not owned: pass the
+  signal through unchanged so it keeps travelling by ordinary return.
+  `ResumeFallThroughSemanticsTest` and `ScopeHookLifecycleTest` now pass with the
+  flag on, including `finalize_scope`.
+
+  **AND THE REMAINING 13 EXPOSE THE REAL TRADE, which no amount of plumbing
+  removes.** They are 5 in `AbortNeverSurfacesAsAValueTest`, 4 in
+  `AbortEndsItsOwnPerformTest`, 4 in `InheritedHandlerAbortTest`, and what they
+  have in common is an abort in an EXPRESSION position:
+  `((Count.count {} + 1) * 2)` must abort, so the `+` must not consume the
+  sentinel. An exception propagates through every expression position for free;
+  a sentinel needs a check at every value-CONSUMING site — binary operands, call
+  arguments, record fields, interpolation parts.
+
+  Note what the existing design does for SUSPENSION in the same spot: it does not
+  propagate either. `MezzeSuspend` reaching a string interpolation throws
+  `observedAsValue("string interpolation")`. Suspension is allowed to error
+  there; abort is not, because aborting from inside an expression is ordinary
+  Mezze.
+
+  **WHAT KEEPS IT VIABLE** is that the checks are not needed everywhere, only
+  where `canYieldSuspended` already says an effect op can appear — a static
+  subset, and the same predicate the suspension checks use. So the cost lands on
+  expressions that contain an effect op, not on all arithmetic. That is the
+  thing to verify before finishing: measure a check-laden non-aborting program,
+  because an exception pays only when it fires while a sentinel pays whenever the
+  shape occurs.
 
   **THE CONTRACT THE CHANGE MUST HOLD** is now written down and green on the
   exception mechanism: 5 ownership tests, 4 inherited/task tests, 5 resume-payload

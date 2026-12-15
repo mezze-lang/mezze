@@ -6291,6 +6291,38 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * <p>Consumes the exception (from {@code LoadException}), produces the
      * aborted value.
      */
+    /**
+     * The NORMAL-path twin of {@link UnwrapAbortValue}: an abort that travelled
+     * as a VALUE arrives here as this boundary's result instead of as a thrown
+     * exception.
+     *
+     * <p>Emitted after `endTryCatchOtherwise`, where the chain slot has already
+     * been popped by the `otherwise` branch — the same point at which
+     * `UnwrapAbortValue` asks `ownsAbort`, so the ownership rule and its timing
+     * are identical.
+     *
+     * <p>Owned: yield the value, which ends this perform. Not owned: pass the
+     * signal through UNCHANGED so it keeps travelling outward by ordinary
+     * return, which is the entire point — the exception path re-throws here, at
+     * ~48 294 ps a level.
+     *
+     * <p>Only emitted when `MEZZE_ABORT_SENTINEL=1`, so the default path stays
+     * byte-identical.
+     */
+    @Operation
+    public static final class UnwrapAbortSignal {
+        @Specialization
+        public static Object doUnwrap(Object value) {
+            if (value instanceof com.mezze.interpreter.nodes.continuation.AbortSignal signal) {
+                if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry
+                        .ownsAbortSignal(signal)) {
+                    return signal.value;
+                }
+            }
+            return value;
+        }
+    }
+
     @Operation
     public static final class UnwrapAbortValue {
         /**
