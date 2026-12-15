@@ -692,6 +692,34 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
         return storage instanceof LongKeyMapStorage;
     }
 
+    /**
+     * THE KEYS AS A RAW {@code long[]} when the storage is long-keyed, else null.
+     *
+     * <p>WHY. {@link #keys()} returns {@code Object[]}, so a long-keyed map BOXES
+     * every key to fill it — and `Long.valueOf` caches only -128..127, so a
+     * 1 000-entry map allocates ~872 `Long` objects. Those boxes are then thrown
+     * away immediately: `MezzeList.cons` unboxes a `Long` straight back into a
+     * `MezzeLongCons`, and `MezzeSeq.fromLongs` has primitive storage of its own.
+     * Escape analysis cannot remove them because they escape into the array.
+     *
+     * <p>Callers that are building a long-backed structure should ask for this
+     * first and fall back to {@link #keys()} only when it answers null.
+     */
+    public long[] keysLongOrNull() {
+        if (storage instanceof LongKeyMapStorage longStorage) {
+            return longStorage.keysLong();
+        }
+        // THE TRIE IS THE ONE THAT MATTERS. `LongKeyMapStorage` is only built by
+        // the bulk builder; a map that grew past `SmallFlatMapStorage.MAX_SIZE`
+        // by ordinary puts is a `LongTrieMapStorage`, so a predicate that tests
+        // only the former never fires on a map of any size — measured as exactly
+        // zero change on a 1 000-entry map before this branch was added.
+        if (storage instanceof LongTrieMapStorage trieStorage) {
+            return trieStorage.keysLong();
+        }
+        return null;
+    }
+
     // ===== INTEROP LIBRARY =====
 
     @ExportMessage

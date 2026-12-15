@@ -151,6 +151,14 @@ public final class MapNatives {
      */
     @TruffleBoundary
     public static MezzeList keys(MezzeMap map) {
+        // A long-keyed map hands over its keys unboxed: `MezzeList.cons` would
+        // only unbox each `Long` again into a `MezzeLongCons`, so the boxes
+        // `map.keys()` allocates are built and discarded. See
+        // `MezzeMap.keysLongOrNull`.
+        long[] raw = map.keysLongOrNull();
+        if (raw != null) {
+            return (MezzeList) MezzeList.ofLongs(raw);
+        }
         Object[] keyArray = map.keys();
         return MezzeList.of(keyArray);
     }
@@ -543,6 +551,10 @@ public final class MapNatives {
 
     @TruffleBoundary
     public static MezzeSeq keysSeq(MezzeMap map) {
+        long[] raw = map.keysLongOrNull();
+        if (raw != null) {
+            return MezzeSeq.fromLongs(raw);
+        }
         return MezzeSeq.fromArray(map.keys());
     }
 

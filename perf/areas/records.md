@@ -188,3 +188,49 @@ The pattern cache itself was already done (see `DateTimeNatives.formatterFor` an
 its javadoc: `ofPattern` was 211 ns a call before it). What is left is the ~1.5x
 Mezze overhead over `java.time` — variant wrapping, record arguments, boundary —
 and that is a general cost, not a datetime one.
+
+
+## map::keys was boxing every key, and a long-keyed map is not `LongKeyMapStorage` (2026-12-15)
+
+Fixing `to_seq` left `map::keys` as the floor it had reached — 6 834 ps an entry —
+so that became the next target. It had no Java comparand either; written and
+measured on the same 1 000 long keys (`MB.java` in the session scratchpad, min of
+7, result consumed so C2 cannot fold the loop):
+
+| | ps/entry | Mezze | |
+|---|---|---|---|
+| `HashMap` keys hand-filled | 1 780 | `map::keys` 6 834 | 3.84x |
+| `HashMap` `keySet().toArray()` | 1 932 | | |
+| `HashMap` entries -> `{k,v}` | 3 710 | `map::to_seq` 6 991 | 1.88x |
+
+So `to_seq` went 4.05x -> 1.88x on the shape fix, and `keys` was the real gap.
+
+THE MECHANISM: `LongTrieMapStorage.collectKeys` does `Long.valueOf(n.keys[i])` per
+key, and `Long.valueOf` caches only -128..127, so ~872 of 1 000 keys ALLOCATE. The
+boxes are then thrown away — `MezzeList.cons` unboxes a `Long` straight back into a
+`MezzeLongCons`, whose head is a raw long. Escape analysis cannot remove them
+because they escape into the `Object[]`. The trie already stores `long[]` per node,
+so the raw keys were there all along.
+
+| | ps/op | ps/entry | |
+|---|---|---|---|
+| `map::keys` BEFORE | 6 833 520 | 6 834 | 3.84x Java |
+| **`map::keys` AFTER** | **4 269 129** | **4 269** | **1.60x faster, 2.40x Java** |
+
+It now also beats `set::to_seq` (4 383), which had been the cheapest bulk-array op
+on the page.
+
+**AND THE FIRST ATTEMPT MEASURED EXACTLY ZERO, which is the lesson worth keeping.**
+`MezzeMap.isLongKeyStorage()` tests `storage instanceof LongKeyMapStorage`, and
+reading that predicate it is natural to assume it means "this map has long keys".
+It does not. `LongKeyMapStorage` is built ONLY by the bulk builder; a map that grew
+past `SmallFlatMapStorage.MAX_SIZE` (8) through ordinary puts is a
+`LongTrieMapStorage`. A fast path guarded by that predicate never fired on a
+1 000-entry map, and the measurement said 6 838 637 against 6 833 520 — flat, with
+no hint that the branch was dead rather than useless. Only adding the
+`LongTrieMapStorage` branch moved it. A storage predicate names a CLASS, not a key
+type.
+
+`map::to_seq` read 7 173 322 after this change against 7 109 225 before it, a 2.6%
+rise on a path that does not touch the keys code — recorded as noise, not claimed
+either way.

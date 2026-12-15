@@ -1061,3 +1061,7 @@ variant	variant_2field_unfused	581	2e5	1	variantcost:7	2026-12-15
 variant	record_2field_control	542	2e5	1	variantcost:8	2026-12-15
 variant	variant_1field_fused	446	2e5	1	variantcost:3	2026-12-15
 variant	record_1field_control	475	2e5	1	variantcost:2	2026-12-15
+map	keys	4269129	5e4	1000	mapsurface:18	2026-12-15
+map	java_hashmap_keys_handfilled	1780525	5e4	1000	scratch MB.java:2	2026-12-15
+map	java_hashmap_keyset_toarray	1932103	5e4	1000	scratch MB.java:1	2026-12-15
+map	java_hashmap_entries_to_kv	3710103	5e4	1000	scratch MB.java:3	2026-12-15

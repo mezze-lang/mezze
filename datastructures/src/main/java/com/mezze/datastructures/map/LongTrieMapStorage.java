@@ -526,6 +526,23 @@ public final class LongTrieMapStorage implements MapStorage {
         for (Node child : n.nodes) collectKeys(child, out, at);
     }
 
+    /**
+     * THE KEYS AS RAW LONGS, without the {@code Long.valueOf} per key that
+     * {@link #keys()} pays. Walks in exactly {@link #collectKeys} order — a
+     * node's own entries, then its children — so a caller may swap one for the
+     * other without reordering anything.
+     */
+    public long[] keysLong() {
+        long[] out = new long[size];
+        collectKeysLong(root, out, new int[1]);
+        return out;
+    }
+
+    private static void collectKeysLong(Node n, long[] out, int[] at) {
+        for (int i = 0; i < n.keys.length; i++) out[at[0]++] = n.keys[i];
+        for (Node child : n.nodes) collectKeysLong(child, out, at);
+    }
+
     private static void collectValues(Node n, Object[] out, int[] at) {
         for (int i = 0; i < n.values.length; i++) out[at[0]++] = n.values[i];
         for (Node child : n.nodes) collectValues(child, out, at);
