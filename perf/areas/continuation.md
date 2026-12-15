@@ -156,6 +156,20 @@ never been measured on its own.
   there; abort is not, because aborting from inside an expression is ordinary
   Mezze.
 
+  **STATEMENT-LEVEL PROPAGATION ALONE FIXES NOTHING — tried 2026-12-15 and
+  reverted.** Storing a statement's value, branching on `IsAbortSignal` and
+  RETURNING it left the count at 13, including the two cases it was written for.
+  `beginReturn` returns from the CURRENT FUNCTION, and an abort travels out of
+  however many nested calls separate it from the boundary that owns it — so
+  returning merely hands the signal to the caller, which drops or consumes it in
+  turn. The two `-1` tests show the same thing from the other side: their signal
+  dies in `Stop.stop {} + 100`, an EXPRESSION inside a spawned task, which no
+  statement check can reach.
+
+  So the requirement is: a check after every statement, every expression operand,
+  AND every call that can yield one. That is what an exception gives for free, and
+  it is the honest size of this design.
+
   **WHAT KEEPS IT VIABLE** is that the checks are not needed everywhere, only
   where `canYieldSuspended` already says an effect op can appear — a static
   subset, and the same predicate the suspension checks use. So the cost lands on

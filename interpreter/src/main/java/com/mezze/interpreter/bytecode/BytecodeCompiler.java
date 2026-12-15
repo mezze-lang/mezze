@@ -2520,6 +2520,18 @@ public final class BytecodeCompiler {
                     int[] range = debug ? toCharRange(currentSource, e.getSrc()) : null;
                     if (range != null) b.beginSourceSection(range[0], range[1]);
                     if (debug) b.beginTag(com.oracle.truffle.api.instrumentation.StandardTags.StatementTag.class);
+                    // NO ABORT-SIGNAL CHECK HERE, and the attempt is worth
+                    // recording. Storing the statement's value, branching on
+                    // `IsAbortSignal` and RETURNING it fixed NONE of the 13
+                    // failures — not even "statements after the aborting call do
+                    // not run", which it was written for. `beginReturn` returns
+                    // from the CURRENT function, and an abort has to travel out
+                    // of however many nested calls lie between it and the
+                    // boundary that owns it; returning it merely hands it to the
+                    // caller, which drops or consumes it in turn. Statement
+                    // positions cannot be fixed on their own: every CALL SITE
+                    // needs the check too, which is the pervasive requirement
+                    // the exception avoids.
                     if (canYieldSuspended(e.getNode())) {
                         b.beginCheckSuspendedThrow();
                         emitNode(e.getNode(), b, argCount, localMap);

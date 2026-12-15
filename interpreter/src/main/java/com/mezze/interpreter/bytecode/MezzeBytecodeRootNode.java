@@ -6309,6 +6309,25 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * <p>Only emitted when `MEZZE_ABORT_SENTINEL=1`, so the default path stays
      * byte-identical.
      */
+    /**
+     * Is this value an abort travelling as a value? One instanceof, so a
+     * statement that could produce one can branch to a RETURN instead of letting
+     * a block discard it.
+     *
+     * <p>A block drops a bare statement's value, which is precisely how the
+     * staged sentinel went wrong: `Exception.throw` is `cont.abort` (see
+     * `stdlib/std/effects/exception.mz`), so a thrown error became a dropped
+     * signal and execution carried on to the next statement — a test expecting
+     * "boom" got 1005, the value of the code that should never have run.
+     */
+    @Operation
+    public static final class IsAbortSignal {
+        @Specialization
+        public static boolean doTest(Object value) {
+            return value instanceof com.mezze.interpreter.nodes.continuation.AbortSignal;
+        }
+    }
+
     @Operation
     public static final class UnwrapAbortSignal {
         @Specialization
