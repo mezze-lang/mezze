@@ -294,7 +294,11 @@ object HoverInfo {
                         is com.mezze.language.typedast.TypedVar -> {
                             val abilityHover = result?.let { renderAbilityMethodHover(expr.name, it, state, expr.type) }
                             val varTypeStr = formatType(typeForReceiver(expr))
-                            val hover = abilityHover ?: codeBlock("${expr.name} : $varTypeStr")
+                            // An inherent method (`impl Int where { to_str = … }`) has no ability to
+                            // name, so it is named by the type it is on: `Int.to_str`, as an ability's
+                            // method reads `Inspect.to_dbg`.
+                            val owner = inherentOwner(expr, lookup.parent)
+                            val hover = abilityHover ?: codeBlock("${owner?.let { "$it." } ?: ""}${expr.name} : $varTypeStr")
                             val (doc, meta) = resolveDoc(state, result, expr.name)
                             appendDoc(hover, doc, meta)
                         }
@@ -572,6 +576,29 @@ object HoverInfo {
         val sig = "${ability.name}.${op.name} : $bySig"
         val doc = op.doc?.takeIf { it.isNotBlank() }?.let { "\n\n$it" } ?: ""
         return codeBlock(sig) + doc
+    }
+
+    /**
+     * The type an inherent method is called on, by name, or null when [v] is not one. A method call
+     * `x.to_str {}` on an inherent impl resolves to a call of the op by its hash, the receiver passed
+     * as `it`, written BEFORE the method; a plain call `to_str { it = x }` passes it after.
+     */
+    private fun inherentOwner(v: com.mezze.language.typedast.TypedVar, parent: com.mezze.language.typedast.TypedExpr?): String? {
+        if (v.binding !is com.mezze.language.typedast.BindingRef.ByHash) return null
+        val call = parent as? com.mezze.language.typedast.TypedCall ?: return null
+        if (call.function !== v) return null
+        val recv = (call.arg as? com.mezze.language.typedast.TypedRecord)?.entries
+            ?.filterIsInstance<com.mezze.language.typedast.TypedRecordEntry.Field>()?.firstOrNull { it.name == "it" }?.value ?: return null
+        val written = recv.loc.startLine < v.loc.startLine || (recv.loc.startLine == v.loc.startLine && recv.loc.startCol < v.loc.startCol)
+        if (!written) return null
+        return when (val t = recv.type) {
+            is MezzeType.TypeApplication -> t.identity.displayNameOrNull() ?: t.constructor
+            is MezzeType.RecordType -> t.identity.displayNameOrNull()
+            is MezzeType.VariantType -> t.identity.displayNameOrNull()
+            is MezzeType.NewtypeType -> t.name
+            is MezzeType.VarType -> null
+            else -> prettyPrintType(t)
+        }
     }
 
     /**

@@ -320,6 +320,43 @@ class LspFeaturesTest {
         )
     }
 
+    /**
+     * An ability's method reads `Inspect.to_dbg : …`; a method of an inherent impl (`impl Int where { to_str = … }`)
+     * has no ability to name, so it is named by the type it is on: `Int.to_str : …`. A plain call names no type.
+     */
+    @Test
+    fun `hover on an inherent method names the type it is on, as an ability method names its ability`() {
+        val (uri, _) = openSingleFile("""
+            type Recipe = { name: Str, grams: Int }
+            impl Recipe where {
+              heavy = { it } -> it.grams > 100
+            }
+            let x = 5
+            let a = x.to_str {}
+            let b = x.to_dbg {}
+            let y = 2.5
+            let c = y.to_str {}
+            let r = { name = "dal", grams = 400 }
+            let h = r.heavy {}
+            let twice = { it: Int } -> it * 2
+            let d = twice { it = 3 }
+        """.trimIndent())
+        client.awaitDiagnostics(uri, 5_000)
+        val cases = listOf(
+            Triple(5, 11, "Int.to_str : { it: Int } -> Str"),
+            Triple(6, 11, "Inspect.to_dbg : { it: Int } -> Str"),
+            Triple(8, 11, "Float.to_str : { it: Float } -> Str"),
+            Triple(10, 11, "Recipe.heavy : "),
+            Triple(12, 9, "twice : { it: Int } -> Int"),
+        )
+        for ((line, ch, expected) in cases) {
+            val content = hoverText(hoverAt(uri, line, ch) ?: error("no hover on line $line"))
+            assertTrue(content.contains(expected), "line $line: expected \"$expected\" in hover, got: $content")
+        }
+        val plain = hoverText(hoverAt(uri, 12, 9)!!)
+        assertFalse(plain.contains("Int.twice"), "a plain call names no type: $plain")
+    }
+
     @Test
     fun `hover on an ability method shows the specialized receiver type`() {
         // Hovering `to_str` on a concrete Int receiver should show
