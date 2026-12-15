@@ -321,6 +321,40 @@ class LspFeaturesTest {
     }
 
     /**
+     * A keyword of an expression has no type of its own. Hovering `perform` over `main`'s body used to show the
+     * enclosing expression's type, `{}` (on the website's front page too); it reads as what the keyword does.
+     */
+    @Test
+    fun `hover on an expression keyword says what it does, not the enclosing type`() {
+        val (uri, _) = openSingleFile("""
+            use std::effects::console::{ Console, println }
+            let pick = { n: Int } -> match n is
+              0 -> "zero"
+              _ -> if n > 0 then "pos" else "neg"
+            let main = {} -> perform Console in do
+              println { msg = "in a string: perform match do" }
+        """.trimIndent())
+        client.awaitDiagnostics(uri, 5_000)
+        val cases = listOf(
+            Triple(1, 26, "pattern match"),       // `match`
+            Triple(1, 34, "pattern match"),       // `is`
+            Triple(3, 8, "conditional"),          // `if`
+            Triple(3, 17, "conditional"),         // `then`
+            Triple(4, 18, "Supplies a handler"),  // `perform`
+            Triple(4, 34, "Supplies a handler"),  // `in`
+            Triple(4, 37, "statements run in order"), // `do`
+        )
+        for ((line, ch, expected) in cases) {
+            val content = hoverText(hoverAt(uri, line, ch) ?: error("no hover at $line:$ch"))
+            assertTrue(content.contains(expected), "$line:$ch: expected \"$expected\" in hover, got: $content")
+            assertFalse(content.trim() == "```mezze\n{}\n```", "$line:$ch: not the enclosing `{}`: $content")
+        }
+        // The same words inside a string are prose, not keywords.
+        val inString = hoverAt(uri, 5, 35)?.let { hoverText(it) } ?: ""
+        assertFalse(inString.contains("Supplies a handler"), "a word in a string is not a keyword: $inString")
+    }
+
+    /**
      * An ability's method reads `Inspect.to_dbg : …`; a method of an inherent impl (`impl Int where { to_str = … }`)
      * has no ability to name, so it is named by the type it is on: `Int.to_str : …`. A plain call names no type.
      */

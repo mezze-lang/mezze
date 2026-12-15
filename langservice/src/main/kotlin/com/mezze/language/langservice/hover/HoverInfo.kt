@@ -100,6 +100,10 @@ object HoverInfo {
         val word = extractWordAt(line, char0)
         if (word.isNullOrEmpty()) return null
 
+        // A keyword of an expression (`perform`, `match`, `do`, …) has no type of its own: it used to fall through
+        // to the enclosing expression's, so `perform` over a `main` showed `{}`. It reads as what it does.
+        if (!isInsideString(line, char0)) expressionKeywordDoc(word)?.let { return it }
+
         val result = state.typeCheckResult
 
         // Impl hover: if the cursor is on the HEADER of an impl decl (the `impl`
@@ -1125,6 +1129,34 @@ object HoverInfo {
             i++
         }
         return false
+    }
+
+    /** Whether [character] falls inside a string literal on [line] (an interpolation `$(…)` counts as inside). */
+    fun isInsideString(line: String, character: Int): Boolean {
+        var inString = false
+        var i = 0
+        while (i < line.length && i < character) {
+            val c = line[i]
+            when {
+                c == '\\' && inString -> { i++ }
+                c == '"' -> inString = !inString
+                c == '#' && !inString -> return false
+            }
+            i++
+        }
+        return inString
+    }
+
+    /** What an expression keyword does, worded as the syntax guide words it. Null for any other word. */
+    fun expressionKeywordDoc(word: String): String? {
+        val (form, what) = when (word) {
+            "if", "then", "else" -> "if cond then a else b" to "A conditional: `cond` is a `Bool` (or `if let Pattern = x` matches a pattern); both branches have the same type, the type of the whole `if`."
+            "match", "is" -> "match x is\n  Pattern -> result" to "A pattern match: the first arm whose pattern matches `x` gives the result. Every case must be handled (`_ ->` catches the rest)."
+            "do" -> "do\n  stmt\n  result" to "A block: statements run in order, and the last expression is the block's value."
+            "perform", "in" -> "perform Handler in body" to "Supplies a handler: `body` runs with `Handler` handling the effects it performs. Several handlers are separated by commas."
+            else -> return null
+        }
+        return "```mezze\n$form\n```\n\n$what"
     }
 
     fun isIdentifierChar(c: Char): Boolean {
