@@ -1093,6 +1093,24 @@ calls	java_rec_boxed_d1024	1093632	6400	1024	java:Baseline:15	2026-12-15
 calls	java_rec_boxed_d4096	4636672	1600	4096	java:Baseline:15	2026-12-15
 calls	java_rec_boxed_objarray_d1024	1400832	6400	1024	java:Baseline:16	2026-12-15
 calls	java_rec_boxed_objarray_d4096	6176768	1600	4096	java:Baseline:16	2026-12-15
+# compiler.InliningRecursionDepth sweep, surface:37 at depth 4096, interleaved,
+# min of 4. The horizon is the lever on the convention above: at 16 a frame costs
+# LESS than the Java boxed-Object[] peer (1508), because EA sees through the call.
+# NOT raised globally — fib (two self-calls a frame) is 1.96x SLOWER at 16 even
+# after five warmups, the signature of expansion-budget truncation. Linear
+# recursion wins, branching recursion loses. perf/areas/function-calls.md.
+calls	self_recursion_inlinedepth_1	19955712	1600	4096	surface:37	2026-12-15
+calls	self_recursion_inlinedepth_2	13828096	1600	4096	surface:37	2026-12-15
+calls	self_recursion_inlinedepth_4	8736768	1600	4096	surface:37	2026-12-15
+calls	self_recursion_inlinedepth_8	6365184	1600	4096	surface:37	2026-12-15
+calls	self_recursion_inlinedepth_16	5279744	1600	4096	surface:37	2026-12-15
+calls	self_recursion_inlinedepth_32	5070848	1600	4096	surface:37	2026-12-15
+# fib(38) ms after N warmups of fib(35), min of 3 (ms*1e9 ps, per=1 so the column
+# reads as picoseconds for the whole call; recorded for the RATIO, not a per-op cost).
+calls	fib38_after2warm_inlinedepth_4	231000000000	1	1	bench/cases/fib_warmup	2026-12-15
+calls	fib38_after2warm_inlinedepth_16	865000000000	1	1	bench/cases/fib_warmup	2026-12-15
+calls	fib38_after5warm_inlinedepth_4	191000000000	1	1	scratch fib5warm	2026-12-15
+calls	fib38_after5warm_inlinedepth_16	375000000000	1	1	scratch fib5warm	2026-12-15
 datetime	instant_from_millis	12386	3e6	1	datetimesurface:1	2026-12-15
 datetime	instant_from_millis_record_abi	19391	3e6	1	datetimesurface:1	2026-12-15
 frac	numerator	5691	3e6	1	surface:39	2026-12-15

@@ -335,3 +335,102 @@ are cross-collector and only safe because allocation is small in them.
 Pass the regime explicitly on BOTH sides from here — it appends now, so
 `MEZZE_JAVA_OPTS='-XX:+UseSerialGC -XX:NewRatio=1 …'` no longer costs you the
 vector module and the Bug-78 flag the way it did before 2026-12-12.
+
+## THE LEVER IS `compiler.InliningRecursionDepth`, AND IT MUST NOT BE RAISED GLOBALLY (2026-12-15)
+
+If 67% of the gap is a convention whose cost escape analysis deletes *when the
+callee is inlined*, then the horizon is the lever. Truffle exposes it, and
+`MEZZE_ENGINE_OPTS` makes it a no-rebuild A/B, so this is a ceiling measurement
+with no code change at all. `surface:37`, depth 4 096, interleaved, min of 4:
+
+| `compiler.InliningRecursionDepth` | ps/frame | |
+|---|---|---|
+| 1 | 4 872 | |
+| 2 (Truffle's own default) | 3 376 | |
+| **4 (what Mezze ships)** | **2 133** | |
+| 8 | 1 554 | 1.37x |
+| 16 | 1 289 | **1.65x** |
+| 32 | 1 238 | 1.72x |
+
+Live in both directions, and a bogus value is rejected by name, so this is the
+option and not a silently-ignored string. It also retroactively prices the 2->4
+raise already in `EmbeddedExec.kt` at 1.56x on this kernel — that comment had
+named the mechanism ("scalar-replace the Long boxing + Object[] varargs")
+correctly all along; what was missing was its size.
+
+At 16 a frame costs **less than the Java boxed-`Object[]` peer's 1 508**, which is
+EA doing exactly what the decomposition predicts once it can see through the call.
+
+### So why it stays at 4: branching recursion
+
+| | self-calls per frame | 4 -> 16 |
+|---|---|---|
+| `rsum` (`surface:37`) | 1 | **1.65x faster** |
+| `self rec depth 64` (`surface:36`) | 1 | 1.16x faster |
+| `mutual rec x64/iter` | 1 | 1.08x faster |
+| **`fib`** | **2** | **1.96x SLOWER** |
+
+`fib(38)`, whole process, min of 3: 1 284 ms at depth 4 against 1 743 / 1 694 /
+1 704 at 8 / 16 / 32. **8, 16 and 32 are equally bad, which is the signature of
+budget truncation rather than of depth**: two self-calls make depth 16 imply 2^16
+expansion, Truffle's expansion budget blows, and the truncated tree compiles worse
+than a clean depth-4 inlining. Past the blow-up more depth changes nothing.
+
+Part of it is compile latency and part is not. Splitting fib's phases by
+timestamping its output lines, `fib(38)` AFTER its warmups:
+
+| warmups of `fib(35)` | d=4 | d=16 | |
+|---|---|---|---|
+| 2 (`fib_warmup` as committed) | 231 ms | 865 ms | 3.74x |
+| 5 (scratch probe) | 191 ms | 375 ms | **1.96x** |
+
+Extra warm-up recovers more than half of it — so `fib_warmup`'s two rounds are
+tuned for the shipped depth and under-warm a deeper one — but ~2x survives a JIT
+given 145M calls to settle. That is not latency.
+
+**THE RULE: deeper recursion inlining pays when the recursion is LINEAR (one
+self-call per frame, expansion linear in depth) and costs when it BRANCHES
+(expansion exponential, budget truncates).** All four kernels above agree.
+
+### Non-recursive code: neutral in steady state, WORSE warming up
+
+A 41-row `surface` sweep at 4 vs 16 first read as eight regressions up to 1.88x
+(`list::head`) — **and that was a warm-up artifact, not a result.** The sweep ran
+at n=20 000; bigger compilation units take longer to settle, so the rows were
+measuring the settling. Re-measured at n=2e6, interleaved, min of 3:
+
+| row | n=20 000 | n=2e6 |
+|---|---|---|
+| `int::to_str (alloc)` | 1.52x | 1.01x |
+| `choose-ctor arith only` | 1.50x | 0.98x |
+| `if-let on Option` | 1.67x | 0.94x |
+| `list::is_empty` | 1.44x | 1.06x |
+| `list::head` | 1.88x | 1.10x |
+| `str::char_at` | 1.22x | 0.88x |
+
+Only the harness's own UNDER-WARMED flag (`med > 2*min`) would not have caught
+this: it fired on 4-5 rows and on NONE of the eight. A flag that quiet is not a
+warm-up test — n is.
+
+So the steady-state cost on non-recursive code is ~neutral, and the real cost of a
+deeper horizon is WARM-UP, which matters to short runs and not to the ledger.
+
+### What to do with it
+
+NOT a global default change. It is already overridable per app, which is the right
+granularity for something that depends on the shape of the recursion:
+
+```toml
+engine = { "compiler.InliningRecursionDepth" = "16" }   # Mezze.toml
+```
+
+```sh
+MEZZE_ENGINE_OPTS="compiler.InliningRecursionDepth=16" ./.build/<app>   # per run
+```
+
+THE NEXT STEP, and it is not an engine option: the compiler already distinguishes
+these shapes — it detects self-tail-calls to pick the fused loop tier — so the
+horizon could be set PER CALL SITE, forcing depth only where the callee is
+linearly self-recursive, and leaving branching recursion at 4. That gets the 1.65x
+without fib's 1.96x. `BytecodeCompiler` already chooses `createInlined(resolved)`
+for these sites, which is where such a decision would go.
