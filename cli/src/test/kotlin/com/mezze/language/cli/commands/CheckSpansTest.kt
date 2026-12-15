@@ -90,6 +90,21 @@ class CheckSpansTest {
         assertEquals("                     ^", under(" 2 | let x = f { a = y }"))
     }
 
+    /**
+     * `return` is no keyword, but `std::effects::early_return` exports a `return` function. Used without its import,
+     * `mez check` said only "Did you mean to call an effect operation? Use: Return.return": the stdlib's effects are
+     * in scope here, so the name matched the effect's operation before the import was ever looked for.
+     */
+    @Test
+    fun `a return written without its import names the early-return module`() {
+        dir.resolve("ret.mz").writeText("let f = { a: Int } -> return { val = a }\n")
+        val (_, out) = check("ret.mz")
+        assertTrue("'return' is exported by std::effects::early_return — `use std::effects::early_return::{ return }`" in out, out)
+        dir.resolve("ret2.mz").writeText("let f = { a: Int } -> return a\n")
+        val (_, out2) = check("ret2.mz")
+        assertTrue("Mezze has no `return` keyword" in out2 && "perform EarlyReturn" in out2, out2)
+    }
+
     @Test
     fun `a failed import is reported once, not also as unused`() {
         dir.resolve("imports.mz").writeText("use std::nope::{ thing }\nuse std::collections::seq::{ mapp }\nlet a = 1\n")

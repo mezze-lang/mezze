@@ -191,6 +191,21 @@ class ImportDiagnosticsTest {
         assertEquals(listOf("std::effects::log"), import.candidateModules)
     }
 
+    /**
+     * `return` is no keyword, but `std::effects::early_return` exports a `return` function over its `Return` effect.
+     * Used without the import it read "Did you mean to call an effect operation? Use: Return.return" — the import the
+     * name was written for went unsaid.
+     */
+    @Test
+    fun `an effect operation a module exports as a function names the import first`() {
+        val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("let f = { a: Int } -> return { val = a }"))
+        assertTrue(e.message.contains("std::effects::early_return") && e.message.contains("`use std::effects::early_return::{ return }`"), e.message)
+        assertTrue(!e.message.contains("Did you mean to call an effect operation"), "the import comes first: ${e.message}")
+        val import = e.fixHints.filterIsInstance<FixHint.Import>().single()
+        assertEquals("return", import.name)
+        assertEquals("std::effects::early_return", import.candidateModules.first())
+    }
+
     @Test
     fun `an unimported name reached through a whole-module use`() {
         val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("use std::effects::log\n\nlet b = {} -> warn { msg = \"b\" }"))

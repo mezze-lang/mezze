@@ -65,8 +65,19 @@ internal fun checkUndefinedVariables(
             "Did you mean to call an ability method? Use: $abilityName.${undefinedVar.name}"
         } else if (matchingEffectOp != null) {
             val effectName = matchingEffectOp.key
-            "Undefined variable: ${undefinedVar.name}. " +
-            "Did you mean to call an effect operation? Use: $effectName.${undefinedVar.name}"
+            // An operation a module also exports as a function (`return` of `std::effects::early_return`): the import
+            // is what the name was written for; the operation's own spelling is the alternative.
+            val carriers = if (!undefinedVar.isQualified) findStdlibFreeFunctionCarriers(undefinedVar.name, loadedModules) else emptyList()
+            if (carriers.isNotEmpty()) {
+                importFrom = carriers
+                val m = carriers.first()
+                "Undefined variable or function: ${undefinedVar.name}. '${undefinedVar.name}' is exported by $m — " +
+                    "`use $m::{ ${undefinedVar.name} }`. It performs the `$effectName` effect, so run the code that calls it " +
+                    "under a `perform` of a `$effectName` handler from $m; or call the operation itself: `$effectName.${undefinedVar.name}`."
+            } else {
+                "Undefined variable: ${undefinedVar.name}. " +
+                "Did you mean to call an effect operation? Use: $effectName.${undefinedVar.name}"
+            }
         } else {
             privateItemForFix = checkIfPrivateQualifiedItem(undefinedVar, loadedModules, importContext)
 

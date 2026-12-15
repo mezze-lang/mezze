@@ -64,15 +64,17 @@ class NotMezzeSyntaxTest {
     fun `return is the value of the body`() {
         assertError(
             "let f = { a: Int } -> return a",
-            "Mezze has no `return`: a function's result is the value of its body",
+            "Mezze has no `return` keyword: a function's result is the value of its body",
             1, 23, 6,
-            "write `a` on its own — in a `do` block, the last expression is the block's result",
+            "write `a` on its own — in a `do` block, the last expression is the block's result. To leave early, " +
+                "`std::effects::early_return` has a `return` function: `return { val = a }`, run under `perform EarlyReturn in …`",
         )
         assertError(
             "let f = { a: Int } -> do\n  let b = a + 1\n  return b",
-            "Mezze has no `return`: a function's result is the value of its body",
+            "Mezze has no `return` keyword: a function's result is the value of its body",
             3, 3, 6,
-            "write `b` on its own — in a `do` block, the last expression is the block's result",
+            "write `b` on its own — in a `do` block, the last expression is the block's result. To leave early, " +
+                "`std::effects::early_return` has a `return` function: `return { val = b }`, run under `perform EarlyReturn in …`",
         )
     }
 

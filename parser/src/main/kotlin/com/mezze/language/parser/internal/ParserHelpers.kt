@@ -151,9 +151,11 @@ internal fun foreignKeywordCall(
             nameLoc, operand, source, file,
         )
         "return" -> notMezzeSyntax(
-            "Mezze has no `return`: a function's result is the value of its body",
+            "Mezze has no `return` keyword: a function's result is the value of its body",
             (if (arg != null) "write `$arg` on its own" else "write the value on its own") +
-                " — in a `do` block, the last expression is the block's result",
+                " — in a `do` block, the last expression is the block's result. To leave early, " +
+                "`std::effects::early_return` has a `return` function: `return { val = ${arg ?: "v"} }`, " +
+                "run under `perform EarlyReturn in …`",
             nameLoc, operand, source, file,
         )
         else -> null
