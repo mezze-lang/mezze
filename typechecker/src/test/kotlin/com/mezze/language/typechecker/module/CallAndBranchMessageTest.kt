@@ -1,0 +1,224 @@
+package com.mezze.language.typechecker.module
+
+import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.parser.MezzeParser
+import com.mezze.language.typechecker.ModuleResolver
+import com.mezze.language.typechecker.TypeChecker
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+/**
+ * What a reader is told about a call, a record, a pattern, a branch or an impl that does not fit: what was asked and what
+ * was given, the right way round, named by the field, arm or branch the program writes — at that sub-expression, never
+ * the whole call or the `match` keyword. The model is a plain call's argument ([ArgumentMismatchTest]).
+ */
+class CallAndBranchMessageTest {
+
+    @TempDir
+    lateinit var project: Path
+
+    @BeforeEach
+    fun setUp() { TypeChecker.clearCache(); ModuleResolver.clearCache() }
+
+    @AfterEach
+    fun tearDown() { TypeChecker.clearCache() }
+
+    /** The one error [src] is reported with. */
+    private fun rejected(src: String): TypeChecker.TypeCheckError {
+        val r = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(src, "app.mz"), project, enablePrelude = true)
+        CheckedModuleCache.flush()
+        val f = r as? TypeChecker.TypeCheckResult.Failure ?: error("expected a rejection of\n$src\ngot $r")
+        assertEquals(1, f.errors.size, "one error: ${f.errors.map { it.message }}")
+        return f.errors.single()
+    }
+
+    /** [e] is over the [nth] [snippet] on line [line] of [src] (lines and columns from 1, the end inclusive). */
+    private fun assertAt(e: TypeChecker.TypeCheckError, src: String, line: Int, snippet: String, nth: Int = 1) {
+        val text = src.lines()[line - 1]
+        var at = -1
+        repeat(nth) { at = text.indexOf(snippet, at + 1) }
+        check(at >= 0) { "no $snippet on line $line" }
+        val loc = e.loc!!
+        assertEquals(listOf(line, at + 1, line, at + snippet.length), listOf(loc.startLine, loc.startCol, loc.endLine, loc.endCol), "the place of: ${e.message}")
+    }
+
+    private val log = "effect Log where {\n  log: { msg: Str } -> {} <Log>\n}\n"
+
+    @Test
+    fun `an effect operation's argument of the wrong type is that argument's`() {
+        val src = log + "let main = {} -> Log.log { msg = 1 }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("`msg` must be Str, but this is Int", e.message)
+        assertEquals(listOf("`Log.log` takes `msg` as Str"), e.hints)
+        assertAt(e, src, 4, "1")
+    }
+
+    @Test
+    fun `an effect operation's misspelled argument names the one it takes`() {
+        val src = log + "let main = {} -> Log.log { mgs = \"x\" }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, e.code)
+        assertEquals("`Log.log` takes `msg`, not `mgs`", e.message)
+        assertAt(e, src, 4, "mgs")
+    }
+
+    @Test
+    fun `a field written over in a spread keeps its type`() {
+        val src = "let r = { a = 1 }\nlet s = { ...r, a = \"x\" }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("`a` must be Int, as in the record spread, but this is Str", e.message)
+        assertAt(e, src, 2, "\"x\"")
+    }
+
+    @Test
+    fun `a match arm of another type than the arms before it`() {
+        val src = "let m = { x: Int } -> match x is\n  1 -> \"a\"\n  2 -> 3\n  _ -> \"c\""
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("this arm is Int, but the arms before it are Str", e.message)
+        assertAt(e, src, 3, "3")
+    }
+
+    @Test
+    fun `a match arm that is a block is placed at the block's result`() {
+        val src = "let m = { x: Int } -> match x is\n  1 -> \"a\"\n  _ -> do\n    let y = 1\n    y"
+        val e = rejected(src)
+        assertEquals("this arm is Int, but the arms before it are Str", e.message)
+        assertAt(e, src, 5, "y")
+    }
+
+    @Test
+    fun `an else branch of another type than the then branch`() {
+        val src = "let m = { a: Int } -> if a > 0 then \"pos\" else 0"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("the `else` branch is Int, but the `then` branch is Str", e.message)
+        assertAt(e, src, 1, "0", nth = 2)
+    }
+
+    @Test
+    fun `a constructor pattern naming a field the payload does not have`() {
+        val src = "let m = { x: Option Int } -> match x is\n  Some { v } -> v\n  None -> 0"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0205_FIELD_NOT_FOUND, e.code)
+        assertEquals("`Some` has field `val`, not `v`", e.message)
+        assertEquals(listOf("write `Some { val }`, or `Some { val = v }` to name it `v`"), e.hints)
+        assertAt(e, src, 2, "Some { v }")
+    }
+
+    @Test
+    fun `a method's misspelled argument names the one it takes`() {
+        val src = "let g = { x: Int } -> x\nlet y = [1].map { g = g }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, e.code)
+        assertEquals("`map` takes `f`, not `g`", e.message)
+        assertAt(e, src, 2, "g")
+    }
+
+    @Test
+    fun `a method's argument of the wrong type is that argument's`() {
+        val src = "let y = [1].map { f = 3 }"
+        val e = rejected(src)
+        assertEquals("`f` must be { x: Int } -> 'a, but this is Int", e.message)
+        assertAt(e, src, 1, "3")
+    }
+
+    @Test
+    fun `a method called without an argument it needs`() {
+        val src = "let xs = [1, 2]\nlet y = xs.map {}"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
+        assertEquals("`map` needs `f`, which this call does not give", e.message)
+        assertAt(e, src, 2, "{}")
+    }
+
+    @Test
+    fun `a function's misspelled argument names the one it takes`() {
+        val src = "let f = { a: Int } -> a\nlet y = f { b = 1 }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, e.code)
+        assertEquals("`f` takes `a`, not `b`", e.message)
+        assertEquals(listOf("`f` takes `a`"), e.hints)
+        assertAt(e, src, 2, "b")
+    }
+
+    @Test
+    fun `a misspelled argument among several not passed is matched to the closest`() {
+        val src = "let f = { name: Str, age: Int } -> age\nlet y = f { nmae = \"x\" }"
+        val e = rejected(src)
+        assertEquals("`f` does not take `nmae` — did you mean `name`?", e.message)
+        assertEquals(listOf("`f` takes `name`, `age`"), e.hints)
+        assertAt(e, src, 2, "nmae")
+    }
+
+    @Test
+    fun `a name already passed is not offered for an extra one`() {
+        val e = rejected("let add = { x: Int, y: Int } -> x\nlet n = add { x = 1, y = 2, z = 3 }")
+        assertEquals("`add` does not take `z`", e.message)
+    }
+
+    @Test
+    fun `calling a value that is not a function`() {
+        val src = "let m = { x: Int } -> x {}"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("`x` is Int, not a function: it cannot be called", e.message)
+        assertAt(e, src, 1, "x", nth = 2)
+    }
+
+    @Test
+    fun `calling the result of a call that is not a function`() {
+        val src = "let f = { a: Int } -> a\nlet y = f { a = 1 } { a = 2 }"
+        val e = rejected(src)
+        assertEquals("the result of `f { … }` is Int, not a function: it cannot be called with another `{ … }`", e.message)
+        assertAt(e, src, 2, "f { a = 1 }")
+    }
+
+    @Test
+    fun `a method read as a field is named as the method`() {
+        val src = "let xs = [1, 2]\nlet y = xs.head"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0205_FIELD_NOT_FOUND, e.code)
+        assertEquals("`head` is a method of `[Int]`, not a field: call it `.head {}`", e.message)
+        assertAt(e, src, 2, "xs.head")
+    }
+
+    @Test
+    fun `a field no method is named is not offered as a call`() {
+        val e = rejected("let n = \"abc\".len")
+        assertEquals(ErrorCode.T0205_FIELD_NOT_FOUND, e.code)
+        assertEquals(false, "call it" in e.message, e.message)
+    }
+
+    @Test
+    fun `an impl operation returning another type than its ability declares`() {
+        val src = "ability Sz for 'a where {\n  sz: { it: 'a } -> Int\n}\nimpl Sz for Int where {\n  sz = { it } -> \"s\",\n}"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("`sz` must return Int (ability `Sz` declares it), but this returns Str", e.message)
+        assertAt(e, src, 5, "\"s\"")
+    }
+
+    @Test
+    fun `a call given only some arguments is curried, and said so where its result was meant`() {
+        val src = "let f = { a: Int } -> a\nlet y: Int = f {}"
+        val e = rejected(src)
+        assertEquals("`f {}` is missing `a`, so it is still a function (curried); pass `a` to get the Int", e.hints.first())
+        assertAt(e, src, 2, "f {}")
+    }
+
+    @Test
+    fun `a curried call passed where its result was meant`() {
+        val src = "let f = { a: Int } -> a\nlet g = { n: Int } -> n\nlet y = g { n = f {} }"
+        val e = rejected(src)
+        assertEquals("`n` must be Int, but this is { a: Int } -> Int", e.message)
+        assertEquals(true, e.hints.contains("`f {}` is missing `a`, so it is still a function (curried); pass `a` to get the Int"), "${e.hints}")
+        assertAt(e, src, 3, "f {}")
+    }
+}

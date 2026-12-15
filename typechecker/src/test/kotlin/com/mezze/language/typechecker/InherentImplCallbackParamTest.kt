@@ -51,7 +51,7 @@ class InherentImplCallbackParamTest {
               0
         """.trimIndent())
         assertNotNull(msg, "expected nums.all { p = 5 } to fail typecheck")
-        assertTrue("'p'" in msg!! || "p " in msg,
+        assertTrue("'p'" in msg!! || "p " in msg || "`p`" in msg,
             "expected diagnostic mentioning the 'p' field, got: $msg")
     }
 

@@ -220,6 +220,18 @@ object ErrorMessageBuilder {
                 val actual = prettyPrintType(type1)
                 return "String interpolation requires String type, but expression has type $actual"
             }
+            is ErrorContext.Branch -> {
+                val (expected, actual) = prettyPrintTypePair(type2, type1)
+                return "${errorContext.which} is $actual, but ${errorContext.others} $expected"
+            }
+            is ErrorContext.SpreadField -> {
+                val (expected, actual) = prettyPrintTypePair(type2, type1)
+                return "`${errorContext.field}` must be $expected, as in the record spread, but this is $actual"
+            }
+            is ErrorContext.ImplOperationResult -> {
+                val (expected, actual) = prettyPrintTypePair(type2, type1)
+                return "`${errorContext.op}` must return $expected (ability `${errorContext.ability}` declares it), but this returns $actual"
+            }
             is ErrorContext.Simple -> {
             }
             null -> {
@@ -227,6 +239,21 @@ object ErrorMessageBuilder {
         }
 
         return generateErrorFromStringContext(type1, type2, stringContext, failure)
+    }
+
+    /** What to do about a mismatch at a place [errorContext] names, where the place says more than the two types do. */
+    fun hintsFor(errorContext: ErrorContext?, left: MezzeType, right: MezzeType): List<String> {
+        val (expected, _) = prettyPrintTypePair(closeGeneratedVariantRowVars(right), closeGeneratedVariantRowVars(left))
+        return when (errorContext) {
+            is ErrorContext.Branch -> listOf(errorContext.hint)
+            is ErrorContext.SpreadField -> listOf(
+                "a spread updates a record and keeps its type: `${errorContext.field}` stays $expected; to give it another type, build the record without the spread",
+            )
+            is ErrorContext.ImplOperationResult -> listOf(
+                "an impl's operation returns what its ability declares, at the impl's types",
+            )
+            else -> emptyList()
+        }
     }
 
     private fun appendStructuredReason(header: String, failure: Mismatch): String {

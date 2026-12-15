@@ -90,6 +90,43 @@ internal class Diagnosis(private val c: Checker) {
         ))
     }
 
+    /** A fault worded where it was found, of the [kind] of place named: reported, and typing goes on past it. */
+    fun noted(fault: com.mezze.language.typechecker.TypeCheckError, kind: String) {
+        val f = TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = fault.message, loc = fault.loc, errorType = fault.errorType,
+            code = fault.code, hints = fault.hints, fixHints = fault.fixHints,
+        )
+        inOperation(f, f.loc)?.let { throw it }
+        family(kind)
+        solving += Entry(group, 0, seq++, f)
+    }
+
+    /** Calls given only some of their function's arguments, by where each is written: what each still needs, and gives once it has it. */
+    private val partials = HashMap<Loc, Pair<String, Pair<List<String>, MezzeType>>>()
+
+    /** Places a value is used at, by the place of the call it is — an operator's, by its left operand's. */
+    private val usedAs = HashMap<Loc, Loc>()
+
+    /** [call] passes only some of its function's arguments: it is the function of [missing], which gives [result] (currying). */
+    fun partial(call: ParsedFunctionCall, missing: List<String>, result: MezzeType) {
+        val loc = call.loc ?: return
+        val name = com.mezze.language.typechecker.printing.Faults.calleeName(call.function) ?: return
+        val shown = if ((call.arguments as? ParsedRecordLit)?.entries?.isEmpty() == true) "$name {}" else "$name { … }"
+        partials[loc] = shown to (missing to result)
+    }
+
+    /** The value whose place is [value] is used where [at] is: an operator's left operand, as the operator is. */
+    fun usedAt(at: Loc?, value: Loc?) { if (at != null && value != null) usedAs[at] = value }
+
+    /** What to say of a function value used at [at] as the result it would give: it is a call that still needs arguments. */
+    private fun curried(at: Loc?): String? {
+        val (written, rest) = partials[at ?: return null] ?: usedAs[at]?.let { partials[it] } ?: return null
+        val (missing, result) = rest
+        val names = missing.joinToString(", ") { "`$it`" }
+        val type = com.mezze.language.ast.prettyPrintType(shown(result))
+        return "`$written` is missing $names, so it is still a function (curried); pass $names to get the $type"
+    }
+
     /** Whether a fault of the group being typed is already reported: what it left half-typed says nothing more. */
     fun faulted(): Boolean = solving.any { it.group == group } || typing.any { it.group == group }
 
@@ -253,8 +290,9 @@ internal class Diagnosis(private val c: Checker) {
                     com.mezze.language.typechecker.printing.ArgumentFaults.placesOf(params, v.variable.id, emptyList(), shared)
                 }
             }
-            val function = (call.function as? ParsedIdentifier)?.localName ?: (call.function as? ParsedMemberAccess)?.member
+            val function = com.mezze.language.typechecker.printing.Faults.calleeName(call.function)
             val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared)
+                .let { f -> if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf && d.given is FunctionType) curried(f.loc)?.let { f.copy(hints = f.hints + it) } ?: f else f }
             inOperation(fault, fault.loc)?.let { throw it }
             family("FunctionArgument")
             solving += Entry(group, 0, seq++, fault)
@@ -288,6 +326,11 @@ internal class Diagnosis(private val c: Checker) {
         // A raise site that worded the fault for a reader said all of it; else the place the two met words it.
         val message = if (x.said) failure.message else ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
         val fault = classifyFault(SolveFault(message, site.loc, failure.code, hints = x.hints.takeIf { x.said }.orEmpty(), left = left, right = right, errorContext = site.errorContext))
+            .let { f -> if (left is FunctionType) curried(site.loc)?.let { f.copy(hints = listOf(it) + f.hints) } ?: f else f }
+        // What an impl's operation returns against what its ability declares is worded as that already, where it is returned.
+        if (site.errorContext is ErrorContext.ImplOperationResult) throw com.mezze.language.typechecker.TypeCheckError(
+            fault.message, fault.loc, errorType = fault.errorType, code = fault.code, hints = fault.hints, fixHints = fault.fixHints,
+        )
         // An operation's body is typed alone, and its first fault reported as the operation's.
         inOperation(fault, site.loc)?.let { throw it }
         family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
@@ -473,7 +516,7 @@ internal class Diagnosis(private val c: Checker) {
             val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)
             // A constraint written with types for arguments is asked before solving starts: V0408 there.
             val code = if (o.written) ErrorCode.V0408_NO_IMPLEMENTATION else ErrorCode.V0402_ABILITY_NOT_SATISFIED
-            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, code, hints, fixes,
+            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, code, listOfNotNull(curried(o.site)) + hints, fixes,
                 fallbackCode = ErrorCode.V0408_NO_IMPLEMENTATION)
         } else {
             val closed = args.map(::closeOpenRecords)
@@ -803,6 +846,29 @@ internal fun Checker.called(e: ParsedFunctionCall, fn: MezzeType, arg: MezzeType
 
 /** The branches of an `if` or a `match`, each against what the others gave. */
 internal fun arms(e: ParsedExpr): Site = Site(e.loc, "Match case must have same type as other cases", flip = true)
+
+/** The expression a branch's value is written as: a block's last, through parentheses. */
+internal fun resultOf(e: ParsedExpr): ParsedExpr = when (e) {
+    is ParsedDo -> resultOf(e.result)
+    is ParsedParens -> resultOf(e.expr)
+    else -> e
+}
+
+/** A `match` arm whose body is [body], against the arms before it — or, [outside], against what the place the `match` is written in asks. */
+internal fun arm(body: ParsedExpr, outside: Boolean): Site = Site(
+    resultOf(body).loc, "Match case must have same type as other cases",
+    ErrorContext.Branch("this arm", if (outside) "this `match` must give" else "the arms before it are",
+        "every arm of a `match` gives the value of the whole `match`, so all its arms must be one type"),
+    flip = true,
+)
+
+/** A branch [which] (`then`, `else`) of an `if` whose value is [body], against the other — or, [outside], against what the place the `if` is written in asks. */
+internal fun branch(body: ParsedExpr, which: String, outside: Boolean): Site = Site(
+    resultOf(body).loc, "Match case must have same type as other cases",
+    ErrorContext.Branch("the `$which` branch", if (outside) "this `if` must give" else "the `then` branch is",
+        "both branches of an `if` give the value of the whole `if`, so they must be one type"),
+    flip = true,
+)
 
 internal fun guarded(g: ParsedExpr): Site = Site(
     g.loc, "Match guard must be Bool",

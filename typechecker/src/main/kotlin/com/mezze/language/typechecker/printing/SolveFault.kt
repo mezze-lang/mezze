@@ -82,6 +82,11 @@ internal fun classifyFault(
                 "interpolated expressions must produce a `Str` — use `.to_dbg {}` " +
                     "(available on any type), or `.to_str {}` on a scalar"
             )
+        // A branch or a spread's field keeps the code the unifier found (a variant merge's V0704), else T0201; what an
+        // impl's operation returns is a mismatch against its ability's declaration, whatever the two types are.
+        is ErrorContext.Branch, is ErrorContext.SpreadField, is ErrorContext.ImplOperationResult ->
+            (if (ctx is ErrorContext.ImplOperationResult) ErrorCode.T0201_TYPE_MISMATCH
+                else error.code.takeIf { it != ErrorCode.UNCATEGORIZED } ?: ErrorCode.T0201_TYPE_MISMATCH) to (if (error.left != null && error.right != null) ErrorMessageBuilder.hintsFor(ctx, error.left, error.right) else emptyList())
         is ErrorContext.Simple,
         null -> classifyByCode(error.fallbackCode, error.code)
     }

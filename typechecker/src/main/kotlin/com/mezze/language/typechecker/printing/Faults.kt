@@ -16,15 +16,64 @@ import com.mezze.language.typechecker.TypeCheckError
  * different things about the same mistake.
  */
 internal object Faults {
-    fun extraCallFields(call: ParsedFunctionCall, extra: Collection<String>, expected: Collection<String>): TypeCheckError {
-        val functionName = (call.function as? ParsedIdentifier)?.localName ?: "function"
+    /** A call passing [extra], which its function does not take: it takes [expected], and the call passes [given]. */
+    fun extraCallFields(call: ParsedFunctionCall, extra: Collection<String>, expected: Collection<String>, given: Collection<String>): TypeCheckError =
+        ArgumentFaults.notTaken(calleeName(call.function), extra.toList(), expected, given, call.arguments, call.loc)
+
+    /**
+     * A constructor pattern [p] whose record pattern [sub] names [extra], which the constructor's payload does not have:
+     * it has [fields], of which [left] the pattern does not name. One name for one is a misspelling, and is worded so.
+     */
+    fun constructorPatternFields(p: ParsedConstructorPattern, sub: ParsedRecordPattern, extra: List<String>, left: List<String>, fields: Collection<String>): TypeCheckError {
+        val c = p.constructor
+        val has = fields.joinToString(", ") { "`$it`" }
+        val (message, hint) = if (extra.size == 1 && left.size == 1) {
+            val bound = sub.entries.first { it.name == extra[0] }.pattern == null
+            "`$c` has field `${left[0]}`, not `${extra[0]}`" to
+                (if (bound) "write `$c { ${left[0]} }`, or `$c { ${left[0]} = ${extra[0]} }` to name it `${extra[0]}`" else "write `${left[0]}` in place of `${extra[0]}`")
+        } else {
+            "`$c` has no field${if (extra.size == 1) "" else "s"} ${extra.joinToString(", ") { "`$it`" }}" to
+                (if (fields.isEmpty()) "`$c`'s payload has no fields" else "`$c` has $has")
+        }
+        return TypeCheckError(message, p.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0205_FIELD_NOT_FOUND, hints = listOf(hint))
+    }
+
+    /** A method call that does not pass [missing] of the method's arguments [params]. */
+    fun methodMissingArguments(call: ParsedFunctionCall, missing: List<String>, params: Collection<String>): TypeCheckError {
+        val who = calleeName(call.function)?.let { "`$it`" } ?: "the method"
         return TypeCheckError(
-            message = "Extra field(s) '${extra.joinToString(", ")}' in call to '$functionName'. " +
-                "Function expects fields: ${expected.sorted().joinToString(", ")}",
-            loc = call.loc,
-            errorType = ErrorType.TYPE_MISMATCH,
-            code = ErrorCode.T0203_RECORD_EXTRA_FIELDS,
+            "$who needs ${missing.joinToString(", ") { "`$it`" }}, which this call does not give",
+            call.arguments.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
+            hints = listOf("$who takes ${params.joinToString(", ") { "`$it`" }}: pass ${missing.joinToString(", ") { "`$it = …`" }}"),
         )
+    }
+
+    /**
+     * [call] calls a value of type [type], which is no function: named as the call writes it — a name, or the result of
+     * another call (`f { … } { … }`) — at the value called.
+     */
+    fun notAFunction(call: ParsedFunctionCall, type: String): TypeCheckError {
+        val f = call.function
+        val inner = (f as? ParsedFunctionCall)?.let { calleeName(it.function) }
+        val message = when {
+            f is ParsedFunctionCall -> "the result of ${inner?.let { "`$it { … }`" } ?: "this call"} is $type, not a function: it cannot be called with another `{ … }`"
+            calleeName(f) != null -> "`${calleeName(f)}` is $type, not a function: it cannot be called"
+            else -> "this is $type, not a function: it cannot be called"
+        }
+        val hint = if (f is ParsedFunctionCall) "${inner?.let { "`$it`" } ?: "the function"} returns $type; to pass more arguments, give them all in one `{ … }`"
+            else "only a function is called with `{ … }`; a value of type $type is used as it is"
+        return TypeCheckError(message, f.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0201_TYPE_MISMATCH, hints = listOf(hint))
+    }
+
+    /** How a call's function is named in a diagnostic, as written: `f`, `map` for a method, `Log.log` for an operation; null for any other expression. */
+    fun calleeName(f: ParsedExpr): String? = when (f) {
+        is ParsedIdentifier -> f.localName
+        is ParsedMemberAccess -> when (val r = f.receiver) {
+            is ParsedIdentifier -> if (r.localName.firstOrNull()?.isUpperCase() == true) "${r.localName}.${f.member}" else f.member
+            is ParsedVariantConstruct -> if (r.value == null) "${r.constructor}.${f.member}" else f.member
+            else -> f.member
+        }
+        else -> null
     }
 
     /** An impl gives an associated type as [expected], where its use has already made it [got]. */
@@ -505,10 +554,12 @@ internal object Faults {
             "constructor first: `match x is ${only ?: "Ctor"} { $field } -> ...`."
 
     /** `.field` on a value that is no record, no variant and no newtype: what it is, and the way in. */
-    fun fieldOnNonRecordMessage(field: String, type: com.mezze.language.ast.MezzeType): String {
+    fun fieldOnNonRecordMessage(field: String, type: com.mezze.language.ast.MezzeType, method: Boolean = false): String {
         val shown = com.mezze.language.ast.prettyPrintType(type)
         val primitiveName = com.mezze.language.ast.PrimitiveTypes.toName(type)
         return when {
+            // A method of that name read as a field: it is the call that was meant.
+            method -> "`$field` is a method of ${primitiveName ?: "`$shown`"}, not a field${if (primitiveName != null) " (a primitive type has no fields)" else ""}: call it `.$field {}`"
             primitiveName != null ->
                 "Field access '.$field' on '$primitiveName': a primitive type has no " +
                     "fields. Its operations are functions and ability methods, not fields " +

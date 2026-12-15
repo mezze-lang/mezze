@@ -1659,7 +1659,8 @@ class Checker(internal val input: CoreInput) {
             tail = wasTail
             val f = infer(e.elseBranch, env, expected)
             val out = handedOut(expected)
-            val ty = if (out != null) { meetInto(out, t.ty) { arms(e) }; meetInto(out, f.ty) { arms(e) }; out } else join(t.ty, f.ty) { arms(e) }
+            val ty = if (out != null) { meetInto(out, t.ty) { branch(e.thenBranch, "then", true) }; meetInto(out, f.ty) { branch(e.elseBranch, "else", true) }; out }
+                else join(t.ty, f.ty) { branch(e.elseBranch, "else", false) }
             s.drain()
             DIf(c, t, f, e.loc, ty).also { it.open = t.open }
         }
@@ -2323,11 +2324,12 @@ class Checker(internal val input: CoreInput) {
         if (ft is FunctionType && param is RecordType && at is RecordType) {
             val p = s.record(param)
             val a = s.record(at)
-            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys) }
+            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys, a.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
                 // A partial application: the fields given are met now; the result asks for the rest, and performs
                 // what the function does when it is called with them — nothing is performed here.
                 if (argumentsMet(e, p, a)) for ((k, t) in a.fields) meetInto(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
+                diag?.partial(e, p.fields.keys.filter { it !in a.fields }, ft.returnType)
                 // A function that takes extra fields still takes them: the rest is open, for whoever uses the result too.
                 val rest = RecordType(p.fields.filterKeys { it !in a.fields }, rowVar = if (p.rowVar != null) s.freshRow() else null)
                 if (rest.rowVar != null) s.keepOpen(rest)
@@ -2346,6 +2348,7 @@ class Checker(internal val input: CoreInput) {
         } else {
             if (ft is FunctionType) { meetInto(ft.paramType, at) { called(e, fn.ty, arg.ty) }; include(ft.effects); ret = ft.returnType }
             else {
+                notCallable(e, ft)
                 // A function not known yet performs what its row will say: a row of its own.
                 ret = s.fresh()
                 val row = if (ambient != null && (fn as? DVar)?.native != true) EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT)) else null
@@ -2358,20 +2361,42 @@ class Checker(internal val input: CoreInput) {
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
     }
 
+    /** The calls an operator stands for (`a + b` is `a.add { r = b }`): their operand is no argument the program wrote by name. */
+    private val operatorCalls: MutableSet<ParsedFunctionCall> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    /** A call of [callee], a value known to be no function: the value's fault, named as written, never the two types. */
+    private fun notCallable(e: ParsedFunctionCall, callee: MezzeType) {
+        val known = when (callee) {
+            is VarType, is FunctionType, is EffectRow -> return
+            is TypeApplication -> if (s.expand(callee).let { it == null || it is FunctionType || it is VarType }) return else callee
+            else -> callee
+        }
+        throw TypeError("not-a-function", "a call of a value that is not a function").worded {
+            Faults.notAFunction(e, prettyPrintType(diag?.shown(known) ?: s.resolve(known)))
+        }
+    }
+
     /**
      * While a rejected declaration is diagnosed: [args] met with [params] one argument at a time, in the parameters'
      * order, so that what does not fit is reported at that argument, at the innermost place it differs — never as
      * the two whole function types. False where one did not fit (its fault noted). Functions are left to the call
      * as a whole: callbacks sharing a row are taken together there.
      */
-    private fun argumentsMet(e: ParsedFunctionCall, params: RecordType, args: RecordType): Boolean {
+    internal fun argumentsMet(e: ParsedFunctionCall, params: RecordType, args: RecordType): Boolean {
         val d = diag ?: return true
         val before = s.resolve(params)
         val mark = s.mark()
         val woken = s.wokenCount
         for ((k, demand) in params.fields) {
             val value = args.fields[k] ?: continue
-            if (s.prune(demand) is FunctionType || s.prune(value) is FunctionType) continue
+            val dp = s.prune(demand)
+            val vp = s.prune(value)
+            // Functions are the call's to meet as a whole; a function where no function can go — or a plain value where one
+            // must — is that argument's fault alone, with no row to share.
+            if (dp is FunctionType || vp is FunctionType) {
+                val other = if (dp is FunctionType) vp else dp
+                if (other is FunctionType || other is VarType || other is TypeApplication) continue
+            }
             if (d.argument(e, k, demand, value, before) == false) return false
         }
         // All of them fit: taken back, so the call as a whole is met — and worded, should a callback not fit — as it was.
@@ -2639,6 +2664,7 @@ class Checker(internal val input: CoreInput) {
         try {
             val access = ParsedMemberAccess(e.left, op.method, e.loc)
             val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field("r", e.right, e.loc)), e.loc), e.loc)
+            operatorCalls += call
             // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
             val a = abilities.named(op.ability.name)?.takeIf { com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(it.hash) } ?: refuse(
                 "Operator '${e.op.symbol}' is the operation '${op.method}' of the standard ability '${op.ability.name}', which is not in scope here.",
@@ -2648,6 +2674,7 @@ class Checker(internal val input: CoreInput) {
             )
             val recv = infer(e.left, env, null)
             consume(recv.ty)
+            diag?.usedAt(e.loc, e.left.loc)
             return abilityCall(call, access, recv, a, env)
         } finally { tail = wasTail }
     }
@@ -2808,13 +2835,30 @@ class Checker(internal val input: CoreInput) {
                 when (val ex = s.expand(x)) {
                     is RecordType -> Unit
                     is VariantType -> variant(ex)
-                    else -> fault { Faults.fieldOnNonRecordMessage(e.member, shown(ex ?: x)) }
+                    else -> fault { Faults.fieldOnNonRecordMessage(e.member, shown(ex ?: x), !called && hasMethod(x, e.member)) }
                 }
             }
             is VariantType -> variant(x)
             else -> {
-                fault { Faults.fieldOnNonRecordMessage(e.member, shown(x)) }
+                fault { Faults.fieldOnNonRecordMessage(e.member, shown(x), !called && hasMethod(x, e.member)) }
             }
+        }
+    }
+
+    /**
+     * Whether a value of type [t] has a method [m] here: an inherent one for its type, or an operation of an ability with
+     * an impl for it. What a field read off it names, when it names no field, may be that method left uncalled.
+     */
+    private fun hasMethod(t: MezzeType, m: String): Boolean {
+        val known = s.resolve(t)
+        if (known is VarType) return false
+        val names = receiverTypeNames(known)
+        val inherent = context.findAnonymousMethodsByName(m).filterNot { ownedElsewhere(known, it.targetTypeHash) }
+        if (pickByReceiverHash(known, inherent, { it.targetType }) { it.targetTypeHash } != null) return true
+        if (inherent.any { it.targetTypeName in names }) return true
+        if (com.mezze.language.typechecker.util.pickByStructure(known, inherent.filter { it.targetType != null && it.targetType !is VarType }) { it.targetType } != null) return true
+        return context.findAbilitiesByMethodName(m).any { (ability, _) ->
+            com.mezze.language.typechecker.printing.abilityImplsFor(context, registry, ability).any { it.targetTypes.lastOrNull() in names }
         }
     }
 
@@ -2856,7 +2900,19 @@ class Checker(internal val input: CoreInput) {
             val it = r.fields["it"] ?: return@let
             if (r.rowVar != null) return@let
             meet(receiver, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
-            meet(at, RecordType(r.fields - "it")) { Site(call.loc, if (inherent) "Inherent method call arguments for $method" else "Method call arguments for $method") }
+            val params = RecordType(r.fields - "it")
+            // The arguments as a function's are: a name the method does not take, one it needs and is not given, and each
+            // argument against its parameter, worded at that argument.
+            // An operator's operand is no argument the program names: its call is worded as the operator's.
+            val given = (s.prune(at) as? RecordType)?.let(s::record)?.takeIf { it.rowVar == null && call !in operatorCalls }
+            if (given != null) {
+                val extra = given.fields.keys.filter { it !in params.fields }
+                val missing = params.fields.keys.filter { it !in given.fields }
+                if (extra.isNotEmpty()) { diag!!.noted(Faults.extraCallFields(call, extra, params.fields.keys, given.fields.keys), "FunctionArgument"); return }
+                if (missing.isNotEmpty()) { diag!!.noted(Faults.methodMissingArguments(call, missing, params.fields.keys), "FunctionArgument"); return }
+                if (!argumentsMet(call, params, given)) return
+            }
+            meet(at, params) { Site(call.loc, if (inherent) "Inherent method call arguments for $method" else "Method call arguments for $method") }
             return
         }
         val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
@@ -3351,9 +3407,14 @@ class Checker(internal val input: CoreInput) {
                 val r = (base as? RecordType)?.let(s::record) ?: throw TypeError("spread", "a spread of a value that is not a record").worded {
                     Faults.spreadOfNonRecord(e.entries.filterIsInstance<ParsedRecordEntry.Spread>().first(), diag!!.shown(base))
                 }
-                for ((k, v) in explicit) s.into(r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
-                    Faults.fieldAddedBySpread(e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }, r.fields.keys.toList())
-                }, v)
+                for ((k, v) in explicit) {
+                    val written = e.entries.filterIsInstance<ParsedRecordEntry.Field>().first { it.name == k }
+                    val had = r.fields[k] ?: throw TypeError("spread", "a field the spread record does not have").worded {
+                        Faults.fieldAddedBySpread(written, r.fields.keys.toList())
+                    }
+                    // A spread updates: the field written over keeps its type, and a value of another is that value's fault.
+                    meetInto(had, v) { Site(written.value?.loc ?: written.loc, "Spread field", com.mezze.language.typechecker.types.ErrorContext.SpreadField(k), flip = true) }
+                }
                 val row = r.rowVar
                 if (row != null) {
                     // A record whose type is written open: its other fields are the row it was written with, and the result
@@ -3693,7 +3754,7 @@ class Checker(internal val input: CoreInput) {
             tail = wasTail
             val body = infer(c.body, scope, expected)
             val out = handedOut(expected)
-            joinedArms = if (out != null) { meetInto(out, body.ty) { arms(e) }; out } else joinedArms?.let { join(it, body.ty) { arms(e) } } ?: body.ty
+            joinedArms = if (out != null) { meetInto(out, body.ty) { arm(c.body, true) }; out } else joinedArms?.let { join(it, body.ty) { arm(c.body, false) } } ?: body.ty
             s.drain()
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
@@ -3796,6 +3857,7 @@ class Checker(internal val input: CoreInput) {
                 val sub = p.payload
                 if ((sub != null) != has) throw TypeError("payload", "constructor '${p.constructor}' and its pattern disagree about a payload")
                     .worded { Faults.constructorPayload(p.constructor, null, has, null, true, p.loc) }
+                if (sub is ParsedRecordPattern) payloadFields(p, sub, payload!!)
                 if (sub != null) pattern(sub, payload!!, bindings)
             }
             is ParsedSeqPattern -> {
@@ -3820,6 +3882,19 @@ class Checker(internal val input: CoreInput) {
                 meet(ty, fn.returnType) { matched(p, "Newtype pattern '${p.typeName}' must match scrutinee type") }
                 pattern(p.inner, fn.paramType, bindings)
             }
+        }
+    }
+
+    /** `C { f, … }` naming a field [p]'s declared payload does not have: the pattern's fault, named with the fields the payload has. */
+    private fun payloadFields(p: ParsedConstructorPattern, sub: ParsedRecordPattern, payload: MezzeType) {
+        val t = s.prune(payload)
+        val r = ((t as? RecordType) ?: (t as? TypeApplication)?.let { s.expand(it) as? RecordType })?.let(s::record) ?: return
+        if (r.rowVar != null) return
+        val named = sub.entries.map { it.name }
+        val extra = named.filter { it !in r.fields }
+        if (extra.isEmpty()) return
+        throw TypeError("record-fields", "a constructor pattern naming a field its payload does not have").worded {
+            Faults.constructorPatternFields(p, sub, extra, r.fields.keys.filter { it !in named }, r.fields.keys)
         }
     }
 

@@ -95,7 +95,7 @@ class MethodCallFieldTypeCheckTest {
         }
         assertNotNull(message, "`p = 5` is not a predicate, so this must be refused")
         assertTrue(
-            message!!.contains("'p'") && message.contains("-> Bool"),
+            (message!!.contains("'p'") || message.contains("`p`")) && message.contains("-> Bool"),
             "the error must name the field and the arrow it wanted; got: $message",
         )
     }

@@ -35,4 +35,17 @@ sealed class ErrorContext {
     data class ReturnType(val functionName: String?) : ErrorContext()
 
     data class StringInterpolation(val expressionIndex: Int) : ErrorContext()
+
+    /**
+     * A branch of an `if` or an arm of a `match` against the others: [which] is how the branch is named (`this arm`,
+     * the `else` branch), [others] what it is set against (`the arms before it`, the `then` branch, or what the place
+     * the `if` or `match` is written in asks).
+     */
+    data class Branch(val which: String, val others: String, val hint: String) : ErrorContext()
+
+    /** A field written over in a spread (`{ ...r, name = v }`): a spread updates, so [field] keeps its type. */
+    data class SpreadField(val field: String) : ErrorContext()
+
+    /** What an impl's operation [op] returns, against what ability [ability] declares it returns. */
+    data class ImplOperationResult(val op: String, val ability: String) : ErrorContext()
 }

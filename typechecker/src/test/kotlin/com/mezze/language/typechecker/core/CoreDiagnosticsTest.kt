@@ -81,7 +81,7 @@ class CoreDiagnosticsTest {
         let add = { x: Int, y: Int } -> x
         let n = add { x = 1, y = 2, z = 3 }
         """,
-        "T0203: Extra field(s) 'z' in call to 'add'. Function expects fields: x, y",
+        "T0203: `add` does not take `z`",
     )
 
     @Test
@@ -107,7 +107,7 @@ class CoreDiagnosticsTest {
         """
         let pick = { b: Bool } -> if b then 1 else "one"
         """,
-        "T0201: Type mismatch",
+        "T0201: the `else` branch is Str, but the `then` branch is Int",
     )
 
     @Test
@@ -550,7 +550,7 @@ class CoreDiagnosticsTest {
 
         display {value = 42}
         """,
-        "T0201: Type error in ability 'Show' operation 'show' implementation: Type mismatch: expected Str, but got Int",
+        "T0201: `show` must return Str (ability `Show` declares it), but this returns Int",
     )
 
     @Test

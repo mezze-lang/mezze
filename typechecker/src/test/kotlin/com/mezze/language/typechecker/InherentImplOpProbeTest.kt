@@ -98,7 +98,7 @@ class InherentImplOpProbeTest {
         // The exact wording is decided by the field-mismatch path; we care
         // that p's mismatch is mentioned, not that an Int snuck through.
         assertTrue(
-            "Field 'p'" in msg || "p '" in msg || "callback" in msg.lowercase() || "expected" in msg.lowercase(),
+            "Field 'p'" in msg || "p '" in msg || "`p` must be" in msg || "callback" in msg.lowercase() || "expected" in msg.lowercase(),
             "expected diagnostic about 'p' field type mismatch, got: $msg"
         )
     }

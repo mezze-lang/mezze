@@ -37,8 +37,8 @@ class FaultAfterAnImplIsNotTheImplsTest {
               _ -> 2
         """)
         assertFalse("operation 'neq'" in e.message.orEmpty() || "ability 'Eq'" in e.message.orEmpty(), e.message)
-        assertEquals("Type mismatch: expected Str, but got Int", e.message)
-        assertEquals(8, e.loc?.startLine, "at the expression, not at the operation on line 6")
+        assertEquals("this arm is Int, but the arms before it are Str", e.message)
+        assertEquals(10, e.loc?.startLine, "at the arm that disagrees in the expression, not at the operation on line 6")
     }
 
     @Test
@@ -56,6 +56,7 @@ class FaultAfterAnImplIsNotTheImplsTest {
             """.trimIndent(), "test.mz"), Paths.get("."))
             throw AssertionError("the module type-checks")
         } catch (e: TypeCheckError) { e }
-        assert("ability 'Eq' operation 'neq'" in e.message.orEmpty()) { e.message.orEmpty() }
+        assertEquals("`neq` must return Bool (ability `Eq` declares it), but this returns Int", e.message)
+        assertEquals(6, e.loc?.startLine, "at what the operation returns")
     }
 }

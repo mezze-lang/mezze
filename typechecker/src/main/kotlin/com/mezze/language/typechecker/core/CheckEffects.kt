@@ -78,17 +78,26 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
     val fn = eachCallbackItsRow(s.instantiate(under, true, map) as FunctionType)
     val arg = infer(e.arguments, env, fn.paramType)
     // An operation is performed with every argument it declares: there is no performing it in part.
+    var met = true
     ((s.prune(fn.paramType) as? RecordType)?.let(s::record))?.let { p ->
         val given = (s.prune(arg.ty) as? RecordType)?.let(s::record)
+        // An argument the operation does not declare: named, with the one it declares where that is what was meant.
+        if (given != null && p.rowVar == null && given.fields.keys.any { it !in p.fields }) {
+            throw TypeError("extra-field", "an argument the operation does not take").worded {
+                Faults.extraCallFields(e, given.fields.keys.filter { it !in p.fields }, p.fields.keys, given.fields.keys)
+            }
+        }
         if (given != null && given.rowVar == null && p.fields.keys.any { it !in given.fields }) {
             val missing = p.fields.keys.filter { it !in given.fields }
             // `comptime` applied in part is `comptime` used as a value: its own rule says so.
             if (com.mezze.language.typechecker.comptime.ComptimeRules.isComptime(registry.resolveEffectHash(effect), ma.member)) com.mezze.language.typechecker.comptime.ComptimeRules.rejectNonCallReference(e.loc)
             throw TypeError("record-fields", "an effect operation called without all its arguments").worded { Faults.operationMissingArguments(effect, ma.member, missing, e.loc) }
         }
+        // Each argument against what the operation declares for it, worded as a function's argument is.
+        if (given != null) met = argumentsMet(e, p, given)
     }
     // The arguments are passed to the operation as to a function: a callback slot's `<*>` asks a callback that performs.
-    s.into(fn.paramType, arg.ty)
+    if (met) s.into(fn.paramType, arg.ty)
     took(map.values, arg)
     val own = decl.operations.firstOrNull { it.name == ma.member }
     // What the operation asks of its own variables (`comptime: … with Embeddable 'a -> 'a`), this use asks at its types.

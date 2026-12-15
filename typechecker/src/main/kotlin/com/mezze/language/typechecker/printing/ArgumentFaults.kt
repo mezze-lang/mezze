@@ -131,6 +131,32 @@ internal object ArgumentFaults {
         }
     }
 
+    /** The name of a field entry [name] written in [e], where [e] is a literal that writes it: the field's name alone. */
+    private fun nameOf(e: ParsedExpr?, name: String): Loc? =
+        e?.let { entry(it, name) }?.let { Loc(it.file, it.startLine, it.startCol, it.startLine, it.startCol + name.length - 1) }
+
+    /**
+     * Arguments [extra] passed to [function] (shown as written, e.g. `f`, `map`, `Log.log`), which takes only [params]: [given]
+     * are the arguments the call passes. One extra beside one parameter not passed is a misspelling as like as not, and is
+     * worded so; else each name the function does not take, with the closest it does. Placed at the first such name.
+     */
+    fun notTaken(function: String?, extra: List<String>, params: Collection<String>, given: Collection<String>, call: ParsedExpr?, fallback: Loc?): com.mezze.language.typechecker.TypeCheckError {
+        val who = function?.let { "`$it`" } ?: "the function"
+        val left = params.filter { it !in given }
+        val names = extra.joinToString(", ") { "`$it`" }
+        val takes = if (params.isEmpty()) "$who takes no arguments" else "$who takes ${params.joinToString(", ") { "`$it`" }}"
+        val message = if (extra.size == 1 && left.size == 1) "$who takes `${left[0]}`, not `${extra[0]}`"
+        else {
+            // Only a parameter the call does not pass already can be the one meant.
+            val meant = if (extra.size == 1) com.mezze.language.typechecker.util.StringDistance.findSimilar(extra[0], left, 3, maxResults = 1).firstOrNull() else null
+            "$who does not take $names" + (meant?.let { " — did you mean `$it`?" } ?: "")
+        }
+        return com.mezze.language.typechecker.TypeCheckError(
+            message, nameOf(call, extra[0]) ?: call?.loc ?: fallback,
+            errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0203_RECORD_EXTRA_FIELDS, hints = listOf(takes),
+        )
+    }
+
     private fun err(message: String, loc: Loc?, hints: List<String>) = TypeChecker.TypeCheckError(
         phase = "Constraint Solving", message = message, loc = loc, errorType = ErrorType.TYPE_MISMATCH,
         code = ErrorCode.T0201_TYPE_MISMATCH, hints = hints,
