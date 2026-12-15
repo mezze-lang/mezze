@@ -129,6 +129,90 @@ class CallAndBranchMessageTest {
         assertAt(e, src, 1, "3")
     }
 
+    // ---- a call is named by what its receiver is, never by how it is spelled ----
+
+    @Test
+    fun `a constructor value's method is named as the method, not as an operation of the constructor`() {
+        // `None` is a value: its `map` is the method's, though it is spelled with a capital as an effect is.
+        val src = "let y = None.map {}"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
+        assertEquals("`map` needs `f`, which this call does not give", e.message)
+        assertEquals(listOf("`map` takes `f`: pass `f = …`"), e.hints)
+        assertAt(e, src, 1, "{}")
+    }
+
+    @Test
+    fun `a constructor value's method with a misspelled argument is named as the method`() {
+        val src = "let y = None.map { g = 1 }"
+        val e = rejected(src)
+        assertEquals("`map` takes `f`, not `g`", e.message)
+        assertAt(e, src, 1, "g")
+    }
+
+    @Test
+    fun `an operation called through a type's name is named as the program wrote it`() {
+        // `P.eq { it = p, … }` is typed as `p.eq { … }`; it is still the call `P.eq` the program wrote.
+        val src = "type P = { a: Int }\nlet b = P.eq { it = { a = 1 }, x = 2 }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, e.code)
+        assertEquals("`P.eq` takes `r`, not `x`", e.message)
+        assertAt(e, src, 2, "x")
+    }
+
+    @Test
+    fun `an effect operation performed by its qualified name is named as the operation`() {
+        val src = log + "let main = {} -> perform Log::log { mgs = \"x\" }"
+        val e = rejected(src)
+        assertEquals("`Log.log` takes `msg`, not `mgs`", e.message)
+        assertAt(e, src, 4, "mgs")
+    }
+
+    @Test
+    fun `an ability operation written as a method is worded as a method call, not as the operator it backs`() {
+        // `1.add { … }` is the operation `+` stands for, written out: its arguments are the program's own, by name.
+        val src = "let y = 1.add { q = 2 }"
+        val e = rejected(src)
+        assertEquals("`add` takes `r`, not `q`", e.message)
+        assertAt(e, src, 1, "q")
+    }
+
+    // ---- an operator is worded as the operator wherever it is written ----
+
+    private val plusStr = "Cannot use '+' on Int and Str: `Int + …` takes Float, Int or Nat on the right, and the right side is Str."
+
+    @Test
+    fun `an operator inside a method's callback argument is the operator's fault`() {
+        val src = "let y = [1].map { f = { x } -> x + \"a\" }"
+        val e = rejected(src)
+        assertEquals(plusStr, e.message)
+        assertAt(e, src, 1, "\"a\"")
+    }
+
+    @Test
+    fun `an operator inside an interpolation is the operator's fault`() {
+        val src = "let s = { a: Int } -> \"v \$(a + \"x\")\""
+        val e = rejected(src)
+        assertEquals(plusStr, e.message)
+        assertAt(e, src, 1, "\"x\"")
+    }
+
+    @Test
+    fun `an operator whose left side is an if is the operator's fault, not the if's`() {
+        val src = "let s = { a: Int } -> (if a > 0 then 1 else 2) + \"x\""
+        val e = rejected(src)
+        assertEquals(plusStr, e.message)
+        assertAt(e, src, 1, "\"x\"")
+    }
+
+    @Test
+    fun `an operator nested in another operator's right side is the inner one's fault`() {
+        val src = "let s = { a: Int } -> a * (a + \"x\")"
+        val e = rejected(src)
+        assertEquals(plusStr, e.message)
+        assertAt(e, src, 1, "\"x\"")
+    }
+
     @Test
     fun `a method called without an argument it needs`() {
         val src = "let xs = [1, 2]\nlet y = xs.map {}"

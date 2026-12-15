@@ -284,13 +284,12 @@ internal class AbilityFaults(
         return hints to fixes
     }
 
-    internal fun generateAbilityErrorMessage(abilityName: String, typeArgs: List<MezzeType>, loc: Loc? = null): String {
+    /** The fact that no impl of [abilityName] takes [typeArgs], worded as the [operator] the program wrote where the use is one. */
+    internal fun generateAbilityErrorMessage(abilityName: String, typeArgs: List<MezzeType>, operator: String? = null): String {
         val hasFunctionType = typeArgs.any { it is MezzeType.FunctionType }
         val typeNames = typeArgs.map { prettyPrintType(it) }.joinToString(", ")
         // An ability's arguments come in its declaration's order, `NumAdd 'r for 'l` as `[r, l]`: the receiver is the LAST.
         val primaryType = typeArgs.lastOrNull()?.let { prettyPrintType(it) } ?: typeNames
-
-        val operator = loc?.let { SyntaxMetadata.getOperatorSyntax(it) }
 
         if (hasFunctionType) {
             return if (operator != null) {

@@ -84,6 +84,9 @@ class Checker(internal val input: CoreInput) {
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
 
+    /** What each call the checker made or resolved stands for as written: what its diagnostics word it as. */
+    internal val origins = Origins()
+
     /**
      * The program refused for a rule the raise site words itself: reported at [at], else at the expression being typed,
      * else at the declaration being typed.
@@ -2294,7 +2297,9 @@ class Checker(internal val input: CoreInput) {
                             val access = ParsedMemberAccess(receiver = receiver, member = f.member, loc = f.loc)
                             val rest = ParsedRecordLit(args.entries.filter { it !== given }, args.loc)
                             pinFirst = com.mezze.language.typechecker.util.WellKnownTypeApp.of(constructor = named, args = emptyList(), typeHash = typeDecl.identity)
-                            return methodCall(ParsedFunctionCall(function = access, arguments = rest, loc = e.loc), access, env)
+                            val call = ParsedFunctionCall(function = access, arguments = rest, loc = e.loc)
+                            origins.operation(call, named, f.member, Origin.Through.TYPE)
+                            return methodCall(call, access, env)
                         }
                         throw TypeError("no-method", "an operation called through a type's name").at(e).worded { Faults.operationThroughType(f, named, e.loc) }
                     }
@@ -2323,7 +2328,7 @@ class Checker(internal val input: CoreInput) {
         if (ft is FunctionType && param is RecordType && at is RecordType) {
             val p = s.record(param)
             val a = s.record(at)
-            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, a.fields.keys.filter { it !in p.fields }, p.fields.keys, a.fields.keys) }
+            if (p.rowVar == null && a.fields.keys.any { it !in p.fields }) throw TypeError("extra-field", "an argument the function does not take").worded { Faults.extraCallFields(e, origins.name(e), a.fields.keys.filter { it !in p.fields }, p.fields.keys, a.fields.keys) }
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
                 // A partial application: the fields given are met now; the result asks for the rest, and performs
                 // what the function does when it is called with them — nothing is performed here.
@@ -2360,9 +2365,6 @@ class Checker(internal val input: CoreInput) {
         return DCall(fn, arg, selfTail, fn.ty, e.loc, ret).also { it.open = open }
     }
 
-    /** The calls an operator stands for (`a + b` is `a.add { r = b }`): their operand is no argument the program wrote by name. */
-    private val operatorCalls: MutableSet<ParsedFunctionCall> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
-
     /** A call of [callee], a value known to be no function: the value's fault, named as written, never the two types. */
     private fun notCallable(e: ParsedFunctionCall, callee: MezzeType) {
         val known = when (callee) {
@@ -2371,7 +2373,7 @@ class Checker(internal val input: CoreInput) {
             else -> callee
         }
         throw TypeError("not-a-function", "a call of a value that is not a function").worded {
-            Faults.notAFunction(e, prettyPrintType(diag?.shown(known) ?: s.resolve(known)))
+            Faults.notAFunction(e, origins.name(e), (e.function as? ParsedFunctionCall)?.let(origins::name), prettyPrintType(diag?.shown(known) ?: s.resolve(known)))
         }
     }
 
@@ -2657,13 +2659,10 @@ class Checker(internal val input: CoreInput) {
 
     private fun binary(e: ParsedBinaryOp, env: Env): D {
         val op = e.op.resolved ?: error("the parser resolves every operator it accepts")
-        diag?.let { d -> com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol); d.operator(e) }
+        diag?.operator(e)
         val wasTail = tail
         tail = false
         try {
-            val access = ParsedMemberAccess(e.left, op.method, e.loc)
-            val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field(OPERATOR_RIGHT, e.right, e.loc)), e.loc), e.loc)
-            operatorCalls += call
             // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
             val a = abilities.named(op.ability.name)?.takeIf { com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(it.hash) } ?: refuse(
                 "Operator '${e.op.symbol}' is the operation '${op.method}' of the standard ability '${op.ability.name}', which is not in scope here.",
@@ -2671,10 +2670,14 @@ class Checker(internal val input: CoreInput) {
                 "the prelude brings the operator abilities into every module; a declaration of the same name in this module hides the standard one — rename it",
                 e.loc,
             )
+            // `a op b` is `a.method { r = b }`: the right side is passed as the one parameter the operation declares beside its receiver.
+            val declared = (a.ops[op.method]?.paramType as? RecordType ?: unreadableOperation(a, op.method, e.loc)).fields.keys
+            val right = declared.singleOrNull { it != Keywords.IT } ?: error("the standard operation '${a.name}.${op.method}' takes its receiver and one operand")
+            val (call, access) = origins.operator(e, op.method, right)
             val recv = infer(e.left, env, null)
             consume(recv.ty)
             diag?.usedAt(e.loc, e.left.loc)
-            return abilityCall(call, access, recv, a, env, operator = e)
+            return abilityCall(call, access, recv, a, env)
         } finally { tail = wasTail }
     }
 
@@ -2688,6 +2691,7 @@ class Checker(internal val input: CoreInput) {
 
     /** `Ability.op { args }`: an operation with no receiver, its impl chosen by what the ability's own parameter turns out to be. */
     private fun staticOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, a: AbilityDef, env: Env): D {
+        origins.operation(e, a.name, ma.member, Origin.Through.ABILITY)
         abilities.site = e.loc
         if (a.decl.operations.none { it.name == ma.member }) throw TypeError("no-method", "no operation '${ma.member}' in ability '${a.name}'")
             .worded { Faults.operationNotFound(ma, "Method", "ability '${a.name}'", "methods", a.decl.operations.map { it.name }) }
@@ -2883,61 +2887,64 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
-    private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false, operator: ParsedBinaryOp? = null) {
+    private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
         // A method takes a record: an operation written otherwise is refused where it is declared.
         val p = s.prune(fn.paramType) as RecordType
         // An inherent method's receiver is one of its parameters like any other: the handlers it holds share a row with the
         // callbacks handed beside it, and the call takes that row at what they perform between them, as a function's call does.
-        val withReceiver = if (inherent && s.record(p).fields.containsKey("it")) {
-            RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = recvType; it.putAll(given.fields) }, given.rowVar)
+        val withReceiver = if (inherent && s.record(p).fields.containsKey(Keywords.IT)) {
+            RecordType(LinkedHashMap<String, MezzeType>().also { it[Keywords.IT] = recvType; it.putAll(given.fields) }, given.rowVar)
         } else null
         val joined = withReceiver?.let { fitted(s.record(p), it) }
-        val at = if (joined != null) RecordType(LinkedHashMap(joined.fields - "it"), given.rowVar) else fitted(s.record(p), given) ?: given
-        val receiver = joined?.fields?.get("it") ?: recvType
+        val at = if (joined != null) RecordType(LinkedHashMap(joined.fields - Keywords.IT), given.rowVar) else fitted(s.record(p), given) ?: given
+        val receiver = joined?.fields?.get(Keywords.IT) ?: recvType
         // A diagnosis says which did not fit: the receiver, or the arguments.
         if (diag != null && call != null) s.record(p).let { r ->
-            val it = r.fields["it"] ?: return@let
+            val it = r.fields[Keywords.IT] ?: return@let
             if (r.rowVar != null) return@let
             meet(receiver, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
-            // An operator's right side is its `r`: met alone, and a fault there is the operator's, at the right side.
-            val right = at.fields[OPERATOR_RIGHT]
-            val asked = r.fields[OPERATOR_RIGHT]
-            if (operator != null && right != null && asked != null && at.fields.size == 1 && r.fields.size == 2) {
-                meet(right, asked) { Site(operator.right.loc, "Operator '${operator.op.symbol}' right side", operator = operator to receiver) }
-                return
+            // An operator's right side is the operand it is passed as: met alone, and a fault there is the operator's, at the right side.
+            val operator = origins[call] as? Origin.Operator
+            if (operator != null) {
+                val right = at.fields[operator.right]
+                val asked = r.fields[operator.right]
+                if (right != null && asked != null && at.fields.size == 1 && r.fields.size == 2) {
+                    meet(right, asked) { Site(operator.op.right.loc, "Operator '${operator.op.op.symbol}' right side", operator = operator.op to receiver) }
+                    return
+                }
             }
-            val params = RecordType(r.fields - "it")
+            val params = RecordType(r.fields - Keywords.IT)
             // The arguments as a function's are: a name the method does not take, one it needs and is not given, and each
             // argument against its parameter, worded at that argument.
             // An operator's operand is no argument the program names: its call is worded as the operator's.
-            val given = (s.prune(at) as? RecordType)?.let(s::record)?.takeIf { it.rowVar == null && call !in operatorCalls }
+            val given = (s.prune(at) as? RecordType)?.let(s::record)?.takeIf { it.rowVar == null && operator == null }
             if (given != null) {
                 val extra = given.fields.keys.filter { it !in params.fields }
                 val missing = params.fields.keys.filter { it !in given.fields }
-                if (extra.isNotEmpty()) { diag!!.noted(Faults.extraCallFields(call, extra, params.fields.keys, given.fields.keys), "FunctionArgument"); return }
-                if (missing.isNotEmpty()) { diag!!.noted(Faults.methodMissingArguments(call, missing, params.fields.keys), "FunctionArgument"); return }
+                if (extra.isNotEmpty()) { diag!!.noted(Faults.extraCallFields(call, origins.name(call), extra, params.fields.keys, given.fields.keys), "FunctionArgument"); return }
+                if (missing.isNotEmpty()) { diag!!.noted(Faults.methodMissingArguments(call, origins.name(call), missing, params.fields.keys), "FunctionArgument"); return }
                 if (!argumentsMet(call, params, given)) return
             }
             meet(at, params) { Site(call.loc, if (inherent) "Inherent method call arguments for $method" else "Method call arguments for $method") }
             return
         }
-        val takesIt = s.record(p).let { it.fields.containsKey("it") || it.rowVar != null }
-        val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it["it"] = receiver; it.putAll(at.fields) }, at.rowVar) else at
+        val takesIt = s.record(p).let { it.fields.containsKey(Keywords.IT) || it.rowVar != null }
+        val full = if (takesIt) RecordType(LinkedHashMap<String, MezzeType>().also { it[Keywords.IT] = receiver; it.putAll(at.fields) }, at.rowVar) else at
         s.unify(p, full)
     }
 
-    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env, pin: MezzeType? = null, operator: ParsedBinaryOp? = null): D {
+    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env, pin: MezzeType? = null): D {
         val (arg, at) = arguments(e, env)
         abilities.site = e.loc
         val declared = a.ops[ma.member]?.paramType as? RecordType
-        if (declared != null && declared.rowVar == null && !declared.fields.containsKey("it")) {
+        if (declared != null && declared.rowVar == null && !declared.fields.containsKey(Keywords.IT)) {
             throw TypeError("receiverless", "operation '${ma.member}' takes no receiver").worded { Faults.receiverlessAsMethod(ma.member, a.name, e.loc) }
         }
         val (fn, ob) = abilities.operation(a, ma.member) ?: unreadableOperation(a, ma.member, e.loc)
         val receiver = ob.args.last()
         if (pin != null) s.unify(ob.args[0], pin)
         s.unify(receiver, recv.ty)
-        passReceiver(fn, recv.ty, at, e, ma.member, operator = operator)
+        passReceiver(fn, recv.ty, at, e, ma.member)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
         s.drain()
@@ -2992,7 +2999,7 @@ class Checker(internal val input: CoreInput) {
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
         s.drain()
-        val it = (s.prune(fn.paramType) as? RecordType)?.fields?.get("it")
+        val it = (s.prune(fn.paramType) as? RecordType)?.fields?.get(Keywords.IT)
         val info = MethodInfo(null, mi.implContentHash, fn, listOfNotNull(it), null)
         if (ofRing(mi.implContentHash, ma.member)) activeRing!!.uses += ma.member to info
         return DMethod(recv, ma.receiver.loc, arg, ma.member, ma.memberLoc, ma.loc, info, false, e.loc, fn.returnType).also { d -> d.open = open }
@@ -4107,6 +4114,3 @@ class Checker(internal val input: CoreInput) {
 
 }
 
-
-/** The field an operator's right side is passed in: `a + b` is `a.add { r = b }`. */
-private const val OPERATOR_RIGHT = "r"

@@ -112,7 +112,7 @@ internal class Diagnosis(private val c: Checker) {
     /** [call] passes only some of its function's arguments: it is the function of [missing], which gives [result] (currying). */
     fun partial(call: ParsedFunctionCall, missing: List<String>, result: MezzeType) {
         val loc = call.loc ?: return
-        val name = com.mezze.language.typechecker.printing.Faults.calleeName(call.function) ?: return
+        val name = c.origins.name(call) ?: return
         val shown = if ((call.arguments as? ParsedRecordLit)?.entries?.isEmpty() == true) "$name {}" else "$name { … }"
         partials[loc] = shown to (missing to result)
     }
@@ -308,7 +308,7 @@ internal class Diagnosis(private val c: Checker) {
                     com.mezze.language.typechecker.printing.ArgumentFaults.placesOf(params, v.variable.id, emptyList(), shared)
                 }
             }
-            val function = com.mezze.language.typechecker.printing.Faults.calleeName(call.function)
+            val function = c.origins.name(call)
             val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared)
                 .let { f -> if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf && d.given is FunctionType) curried(f.loc)?.let { f.copy(hints = f.hints + it) } ?: f else f }
             inOperation(fault, fault.loc)?.let { throw it }
@@ -535,7 +535,7 @@ internal class Diagnosis(private val c: Checker) {
             val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)
             // A constraint written with types for arguments is asked before solving starts: V0408 there.
             val code = if (o.written) ErrorCode.V0408_NO_IMPLEMENTATION else ErrorCode.V0402_ABILITY_NOT_SATISFIED
-            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, code, listOfNotNull(curried(o.site)) + hints, fixes,
+            SolveFault(faults.generateAbilityErrorMessage(name, args, operators[o.site]?.op?.symbol), o.site, code, listOfNotNull(curried(o.site)) + hints, fixes,
                 fallbackCode = ErrorCode.V0408_NO_IMPLEMENTATION)
         } else {
             val closed = args.map(::closeOpenRecords)
@@ -543,7 +543,7 @@ internal class Diagnosis(private val c: Checker) {
             val (hints, fixes) = faults.abilityImportAdvice(name, closed, o.site)
             // Found once solving is done, with no constraint of its own to show: it is given a placeholder one. An open record is
             // printed as it is, `{ name: Str, ... }`: closed, it read as a record of the listed fields alone, which it is not.
-            SolveFault(faults.generateAbilityErrorMessage(name, args, o.site), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
+            SolveFault(faults.generateAbilityErrorMessage(name, args, operators[o.site]?.op?.symbol), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
                 left = IntType, right = IntType)
         }
         return fault

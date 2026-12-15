@@ -50,6 +50,7 @@ private fun Checker.eachCallbackItsRow(fn: FunctionType): FunctionType {
 
 /** `Effect.op { args }`: the operation's declared arrow for this use, and its effect among what the function performs. */
 internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, effect: String, env: Checker.Env): D {
+    origins.operation(e, effect, ma.member, Origin.Through.EFFECT)
     val decl = registry.lookupEffect(effect) ?: input.imports?.importedEffects?.get(effect)
         ?: throw Faults.effectNotDefined(effect, effect, e.loc)
     val ops = context.getEffectOperationType(effect) as? RecordType ?: throw Faults.effectNotDefined(effect, effect, e.loc)
@@ -84,7 +85,7 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, eff
         // An argument the operation does not declare: named, with the one it declares where that is what was meant.
         if (given != null && p.rowVar == null && given.fields.keys.any { it !in p.fields }) {
             throw TypeError("extra-field", "an argument the operation does not take").worded {
-                Faults.extraCallFields(e, given.fields.keys.filter { it !in p.fields }, p.fields.keys, given.fields.keys)
+                Faults.extraCallFields(e, origins.name(e), given.fields.keys.filter { it !in p.fields }, p.fields.keys, given.fields.keys)
             }
         }
         if (given != null && given.rowVar == null && p.fields.keys.any { it !in given.fields }) {

@@ -17,8 +17,8 @@ import com.mezze.language.typechecker.TypeCheckError
  */
 internal object Faults {
     /** A call passing [extra], which its function does not take: it takes [expected], and the call passes [given]. */
-    fun extraCallFields(call: ParsedFunctionCall, extra: Collection<String>, expected: Collection<String>, given: Collection<String>): TypeCheckError =
-        ArgumentFaults.notTaken(calleeName(call.function), extra.toList(), expected, given, call.arguments, call.loc)
+    fun extraCallFields(call: ParsedFunctionCall, name: String?, extra: Collection<String>, expected: Collection<String>, given: Collection<String>): TypeCheckError =
+        ArgumentFaults.notTaken(name, extra.toList(), expected, given, call.arguments, call.loc)
 
     /**
      * A constructor pattern [p] whose record pattern [sub] names [extra], which the constructor's payload does not have:
@@ -39,8 +39,8 @@ internal object Faults {
     }
 
     /** A method call that does not pass [missing] of the method's arguments [params]. */
-    fun methodMissingArguments(call: ParsedFunctionCall, missing: List<String>, params: Collection<String>): TypeCheckError {
-        val who = calleeName(call.function)?.let { "`$it`" } ?: "the method"
+    fun methodMissingArguments(call: ParsedFunctionCall, name: String?, missing: List<String>, params: Collection<String>): TypeCheckError {
+        val who = name?.let { "`$it`" } ?: "the method"
         return TypeCheckError(
             "$who needs ${missing.joinToString(", ") { "`$it`" }}, which this call does not give",
             call.arguments.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
@@ -49,31 +49,19 @@ internal object Faults {
     }
 
     /**
-     * [call] calls a value of type [type], which is no function: named as the call writes it — a name, or the result of
-     * another call (`f { … } { … }`) — at the value called.
+     * [call] calls a value of type [type], which is no function: named as the call writes it — [name], or the result of
+     * another call (`f { … } { … }`) whose function is named [inner] — at the value called.
      */
-    fun notAFunction(call: ParsedFunctionCall, type: String): TypeCheckError {
+    fun notAFunction(call: ParsedFunctionCall, name: String?, inner: String?, type: String): TypeCheckError {
         val f = call.function
-        val inner = (f as? ParsedFunctionCall)?.let { calleeName(it.function) }
         val message = when {
             f is ParsedFunctionCall -> "the result of ${inner?.let { "`$it { … }`" } ?: "this call"} is $type, not a function: it cannot be called with another `{ … }`"
-            calleeName(f) != null -> "`${calleeName(f)}` is $type, not a function: it cannot be called"
+            name != null -> "`$name` is $type, not a function: it cannot be called"
             else -> "this is $type, not a function: it cannot be called"
         }
         val hint = if (f is ParsedFunctionCall) "${inner?.let { "`$it`" } ?: "the function"} returns $type; to pass more arguments, give them all in one `{ … }`"
             else "only a function is called with `{ … }`; a value of type $type is used as it is"
         return TypeCheckError(message, f.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0201_TYPE_MISMATCH, hints = listOf(hint))
-    }
-
-    /** How a call's function is named in a diagnostic, as written: `f`, `map` for a method, `Log.log` for an operation; null for any other expression. */
-    fun calleeName(f: ParsedExpr): String? = when (f) {
-        is ParsedIdentifier -> f.localName
-        is ParsedMemberAccess -> when (val r = f.receiver) {
-            is ParsedIdentifier -> if (r.localName.firstOrNull()?.isUpperCase() == true) "${r.localName}.${f.member}" else f.member
-            is ParsedVariantConstruct -> if (r.value == null) "${r.constructor}.${f.member}" else f.member
-            else -> f.member
-        }
-        else -> null
     }
 
     /** An impl gives an associated type as [expected], where its use has already made it [got]. */
