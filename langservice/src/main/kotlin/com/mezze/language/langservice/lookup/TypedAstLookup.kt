@@ -193,7 +193,7 @@ object TypedAstLookup {
                     is TypedSeqElement.Spread -> walkExprs(elem.expr, visit)
                 }
             }
-            is TypedPerform -> walkExprs(expr.body, visit)
+            is TypedPerform -> { expr.handlers.forEach { h -> h.params?.let { walkExprs(it, visit) } }; walkExprs(expr.body, visit) }
             is TypedPipe -> { walkExprs(expr.left, visit); walkExprs(expr.right, visit) }
             is TypedBuildTime -> walkExprs(expr.expr, visit)
             is TypedStringLit -> expr.parts.filterIsInstance<TypedStringPart.Interpolation>()
@@ -286,7 +286,9 @@ object TypedAstLookup {
                     }
                 }
             }
-            is TypedPerform -> findInExpr(expr.body, line, col, expr)
+            // A handler's configuration (`perform MockHttpClient { rules } in …`) is code the cursor can be on too.
+            is TypedPerform -> expr.handlers.firstNotNullOfOrNull { h -> h.params?.let { findInExpr(it, line, col, expr) } }
+                ?: findInExpr(expr.body, line, col, expr)
             is TypedPipe -> {
                 findInExpr(expr.left, line, col, expr)
                     ?: findInExpr(expr.right, line, col, expr)

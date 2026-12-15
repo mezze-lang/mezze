@@ -321,7 +321,7 @@ object HoverInfo {
                         // A cursor on a match / if-let pattern binder lands here
                         // (findAtPosition returns the enclosing match). Prefer the
                         // binder's own type over the match's result type (`{}`).
-                        else -> patternBinderHover() ?: codeBlock(typeStr)
+                        else -> patternBinderHover() ?: constructorPatternHover(typedModule, word, line, col) ?: codeBlock(typeStr)
                     }
                 }
                 is TypedAstLookup.LookupResult.Binding -> {
@@ -580,6 +580,39 @@ object HoverInfo {
         val sig = "${ability.name}.${op.name} : $bySig"
         val doc = op.doc?.takeIf { it.isNotBlank() }?.let { "\n\n$it" } ?: ""
         return codeBlock(sig) + doc
+    }
+
+    /**
+     * A constructor named in a pattern (`Ok { val } -> …`), as what it matches: the constructor with its payload, and the
+     * type it is a case of — `Ok { val: Str } : Result Str E`. Without it the cursor found only the enclosing `match`,
+     * and the hover showed the match's result type (`{}` for arms that print).
+     */
+    private fun constructorPatternHover(module: com.mezze.language.typedast.TypedModule, word: String, line: Int, col: Int): String? {
+        if (word.firstOrNull()?.isUpperCase() != true) return null
+        // A pattern's own types can be left unsolved in the typed tree: the type comes from what is matched, and the
+        // payload's fields from what the case binds.
+        for (e in TypedAstLookup.allExprs(module)) {
+            if (e !is com.mezze.language.typedast.TypedMatch) continue
+            for (c in e.cases) {
+                val bound = c.bindings.associate { it.name to it.type }
+                for (top in c.patterns) {
+                    // Only a constructor matched against the scrutinee itself: its type is the scrutinee's.
+                    val p = top as? com.mezze.language.typedast.TypedVariantPattern ?: continue
+                    if (p.tag != word || p.loc.startLine != line || col < p.loc.startCol || col >= p.loc.startCol + p.tag.length) continue
+                    val payload = when (val pl = p.payload) {
+                        null -> ""
+                        is com.mezze.language.typedast.TypedRecordPattern -> " { " + pl.fields.joinToString(", ") { f ->
+                            val v = (f.pattern as? com.mezze.language.typedast.TypedVarPattern)?.name ?: f.name
+                            val t = bound[v]?.let(::prettyPrintType)
+                            if (t != null) "${f.name}: $t" else f.name
+                        } + (if (pl.isOpen) ", ..." else "") + " }"
+                        else -> ""
+                    }
+                    return "```mezze\n${p.tag}$payload : ${prettyPrintType(e.scrutineeSourceType)}\n```"
+                }
+            }
+        }
+        return null
     }
 
     /**

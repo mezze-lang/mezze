@@ -382,6 +382,33 @@ class LspFeaturesTest {
     }
 
     /**
+     * Two places the cursor found only an enclosing expression, so hover showed its type (`{}`, on the website's front
+     * page too): a constructor in a pattern, and a handler's configuration in `perform H { config } in …`.
+     */
+    @Test
+    fun `hover on a pattern's constructor and on a handler's configuration shows what is there`() {
+        val (uri, _) = openSingleFile("""
+            use std::effects::log::{ Console, println }
+            use std::effects::http::{ request, MockHttpClient, mock_http_rules }
+            let weather = { url } -> request { url }.send {}.text_or { def = "offline" }
+            let main = {} -> perform Console in do
+              match Some { val = 3 } is
+                Some { val } -> println { msg = val.to_str {} }
+                None -> println { msg = "none" }
+              let rules = mock_http_rules {}.get { url = "**" }.text { body = "rain" }
+              perform MockHttpClient { rules } in println { msg = weather { url = "x" } }
+        """.trimIndent())
+        client.awaitDiagnostics(uri, 5_000)
+        val some = hoverText(hoverAt(uri, 5, 5) ?: error("no hover on Some"))
+        assertTrue(some.contains("Some { val: Int } : Option Int"), "the constructor and the type it is a case of: $some")
+        val none = hoverText(hoverAt(uri, 6, 5) ?: error("no hover on None"))
+        assertTrue(none.contains("None : Option Int"), "a constructor with no payload: $none")
+        val rules = hoverText(hoverAt(uri, 8, 28) ?: error("no hover on rules"))
+        assertFalse(rules.trim() == "```mezze\n{}\n```", "not the perform's `{}`: $rules")
+        assertTrue(rules.contains("rules"), "the configuration's own value: $rules")
+    }
+
+    /**
      * A keyword of an expression has no type of its own. Hovering `perform` over `main`'s body used to show the
      * enclosing expression's type, `{}` (on the website's front page too); it reads as what the keyword does.
      */
