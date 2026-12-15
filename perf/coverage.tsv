@@ -1048,3 +1048,7 @@ async	java_vthread_spawn_join	5426459	2e3	1	bench/java k13	2026-12-15
 async	join_two_tasks	8172822	2e3	1	asyncsurface:3	2026-12-15
 async	scoped_empty	456990	2e3	1	asyncsurface:4	2026-12-15
 async	scoped_one_task	5994338	2e3	1	asyncsurface:5	2026-12-15
+map	to_seq	6991396	5e4	1000	mapsurface:20	2026-12-15
+map	keys	6833520	5e4	1000	mapsurface:18	2026-12-15
+map	values	6564528	5e4	1000	mapsurface:19	2026-12-15
+set	to_seq	4382520	5e4	1000	mapsurface:32	2026-12-15

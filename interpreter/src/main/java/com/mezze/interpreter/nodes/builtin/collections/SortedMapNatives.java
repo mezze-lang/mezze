@@ -124,10 +124,7 @@ public final class SortedMapNatives {
         Object[] values = map.values();
         Object[] result = new Object[map.size()];
         for (int i = 0; i < keys.length; i++) {
-            result[i] = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{keys[i], values[i]}
-            );
+            result[i] = MezzeRecord.wrapKV(keys[i], values[i]);
         }
         return MezzeList.of(result);
     }
@@ -234,10 +231,7 @@ public final class SortedMapNatives {
         if (map.isEmpty()) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(MezzeRecord.fromFields(
-            new String[]{"k", "v"},
-            new Object[]{map.minKey(), map.minValue()}
-        ));
+        return MezzeVariant.some(MezzeRecord.wrapKV(map.minKey(), map.minValue()));
     }
 
     @TruffleBoundary
@@ -245,10 +239,7 @@ public final class SortedMapNatives {
         if (map.isEmpty()) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(MezzeRecord.fromFields(
-            new String[]{"k", "v"},
-            new Object[]{map.maxKey(), map.maxValue()}
-        ));
+        return MezzeVariant.some(MezzeRecord.wrapKV(map.maxKey(), map.maxValue()));
     }
 
     /**
@@ -420,10 +411,7 @@ public final class SortedMapNatives {
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object result = ctx.call2(callNode, entry.key(), entry.value());
             if (result instanceof Boolean && (Boolean) result) {
-                return MezzeVariant.some(MezzeRecord.fromFields(
-                    new String[]{"k", "v"},
-                    new Object[]{entry.key(), entry.value()}
-                ));
+                return MezzeVariant.some(MezzeRecord.wrapKV(entry.key(), entry.value()));
             }
         }
         return MezzeVariant.none();
@@ -496,10 +484,7 @@ public final class SortedMapNatives {
         Object[] entries = new Object[map.size()];
         int i = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
-            entries[i++] = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{entry.key(), entry.value()}
-            );
+            entries[i++] = MezzeRecord.wrapKV(entry.key(), entry.value());
         }
         return MezzeSeq.fromArray(entries);
     }
@@ -604,10 +589,7 @@ public final class SortedMapNatives {
         }
         Object floorK = floorKeyOpt.getPayloadValue();
         Object value = map.getObject(floorK);
-        return MezzeVariant.some(MezzeRecord.fromFields(
-            new String[]{"k", "v"},
-            new Object[]{floorK, value}
-        ));
+        return MezzeVariant.some(MezzeRecord.wrapKV(floorK, value));
     }
 
     @TruffleBoundary
@@ -618,10 +600,7 @@ public final class SortedMapNatives {
         }
         Object ceilingK = ceilingKeyOpt.getPayloadValue();
         Object value = map.getObject(ceilingK);
-        return MezzeVariant.some(MezzeRecord.fromFields(
-            new String[]{"k", "v"},
-            new Object[]{ceilingK, value}
-        ));
+        return MezzeVariant.some(MezzeRecord.wrapKV(ceilingK, value));
     }
 
     // ==================== Task #16: Advanced Operations ====================
@@ -752,10 +731,7 @@ public final class SortedMapNatives {
         Object[] entries = new Object[map.size()];
         int i = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
-            entries[i++] = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{entry.key(), entry.value()}
-            );
+            entries[i++] = MezzeRecord.wrapKV(entry.key(), entry.value());
         }
         return MezzeList.of(entries);
     }

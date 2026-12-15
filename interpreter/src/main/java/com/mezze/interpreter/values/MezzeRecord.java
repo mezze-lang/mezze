@@ -518,6 +518,8 @@ public final class MezzeRecord implements TruffleObject {
     private static final Shape SHAPE_X;
     private static final Shape SHAPE_ACC_X;
     private static final Shape SHAPE_A_B;
+    /** `{ k, v }` — the entry record EVERY map walk yields. */
+    private static final Shape SHAPE_K_V;
     private static final Shape SHAPE_S;
     /** `{ it: … }` — the receiver record a one-parameter ability op takes. */
     public static final Shape SHAPE_IT;
@@ -537,6 +539,13 @@ public final class MezzeRecord implements TruffleObject {
         );
         SHAPE_A_B = new Shape(
             new String[]{"a", "b"},
+            new FieldLocation[]{
+                new FieldLocation(FieldLocation.StorageType.OBJECT, 0),
+                new FieldLocation(FieldLocation.StorageType.OBJECT, 1)
+            }
+        );
+        SHAPE_K_V = new Shape(
+            new String[]{"k", "v"},
             new FieldLocation[]{
                 new FieldLocation(FieldLocation.StorageType.OBJECT, 0),
                 new FieldLocation(FieldLocation.StorageType.OBJECT, 1)
@@ -602,6 +611,21 @@ public final class MezzeRecord implements TruffleObject {
 
     public static MezzeRecord wrapAB(Object a, Object b) {
         return new MezzeRecord(SHAPE_A_B, EMPTY_LONGS, EMPTY_DOUBLES, new Object[]{a, b}, true);
+    }
+
+    /**
+     * Create a `{k, v}` record — the entry record EVERY map walk yields, and the
+     * one shape in this family that was missing a fast path.
+     *
+     * <p>`map::entries`, `to_seq` and `to_list` all built it with
+     * {@link #fromFields}, which is `@TruffleBoundary` and calls
+     * `ShapeCache.getOrCreateAllObjects` PER ENTRY: that allocates an
+     * `Arrays$ArrayList` wrapper and does a concurrent-map hash and `equals` walk
+     * over `["k","v"]`, to retrieve a shape which is a compile-time constant.
+     * Uses pre-cached shape - NO @TruffleBoundary, JIT-friendly.
+     */
+    public static MezzeRecord wrapKV(Object k, Object v) {
+        return new MezzeRecord(SHAPE_K_V, EMPTY_LONGS, EMPTY_DOUBLES, new Object[]{k, v}, true);
     }
 
     // ==================== Promise capability record shapes ====================

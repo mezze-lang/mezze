@@ -57,7 +57,7 @@
 | `sum_float` | **UNMEASURED** | | | | |
 | `symmetric_difference` | 10 712 623 | 1000 | 10 712 | 4.9x walk | mapsurface:31 |
 | `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 4 445 091 | 1000 | 4 445 | 2.0x walk | mapsurface:32 |
+| `to_seq` | 4 382 520 | 1000 | 4 382 | 2.0x walk | mapsurface:32 |
 | `to_sorted_set` | **UNMEASURED** | | | | |
 | `union` | 8 660 089 | 1000 | 8 660 | 3.9x walk | mapsurface:28 |
 

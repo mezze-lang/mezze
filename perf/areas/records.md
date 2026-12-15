@@ -76,9 +76,56 @@ Optimising against a 3.5x-noisy row would have produced a number either way.
 
 ## Open
 
-- **`map::to_seq` builds a `{k, v}` record per entry**: 20 872 ps an entry,
-  48.9x the map's own floor. The unboxing work above says that should be
-  cheaper, so this is the first place to look for whether it reaches natives.
+- ~~**`map::to_seq` builds a `{k, v}` record per entry**: 20 872 ps an entry,
+  48.9x the map's own floor.~~ **FIXED 2026-12-15 — 2.15x, and the record is now
+  effectively free.**
+
+  | | ps/op (n=5e4, 1000 entries) | ps/entry |
+  |---|---|---|
+  | `set::to_seq` (no record) | 4 382 520 | 4 383 |
+  | `map::values` (scalar out) | 6 564 528 | 6 565 |
+  | `map::keys` (scalar out, CONTROL) | 6 833 520 | 6 834 |
+  | `map::to_seq` BEFORE | 15 027 725 | 15 028 |
+  | **`map::to_seq` AFTER** | **6 991 396** | **6 991** |
+
+  `to_seq` now costs what `keys` costs, so emitting a `{k, v}` record per entry is
+  about as cheap as emitting a bare key. `keys` moved 6 798 → 6 834 across the
+  same builds, which is the noise floor, so the move is the change and not the
+  machine.
+
+  THE COST WAS NEVER THE ALLOCATION. `entries`, `to_seq` and `to_list` all built
+  the record with `MezzeRecord.fromFields`, which is `@TruffleBoundary` and calls
+  `ShapeCache.getOrCreateAllObjects` PER ENTRY — and that allocates an
+  `Arrays$ArrayList` wrapper, then hashes and `equals`-walks `["k","v"]` through a
+  ConcurrentHashMap, to fetch a shape that is a compile-time constant.
+  `SortedMapNatives` was worse: it allocated a fresh `new String[]{"k","v"}` per
+  element before doing all of that.
+
+  The fix is the pattern the file already had. `MezzeRecord` pre-caches
+  `SHAPE_X`, `SHAPE_ACC_X`, `SHAPE_A_B`, `SHAPE_S`, `SHAPE_IT`, `SHAPE_IT_R`,
+  each with a `wrap*` factory commented "NO @TruffleBoundary, JIT-friendly" —
+  and `{k, v}`, the entry record EVERY map walk yields, was the one shape in the
+  family without one. Added `SHAPE_K_V` + `wrapKV`, then converted 3 sites in
+  `MapNatives` and 8 in `SortedMapNatives`.
+
+  **WHAT IS NOT CLAIMED**: `map::entries`, `map::to_list` and all 8 sorted-map
+  sites take the identical path and are fixed by the identical change, but
+  `mapsurface` has NO row for any of them and there is no sorted-map bench case
+  at all, so they have no numbers. Only `to_seq` is measured.
+
+  **AND THE FIX I ALMOST MADE WAS THE WRONG ONE.** The obvious read of
+  `walkEntries((k, v) -> ...)` is that a per-entry lambda is the cost, so replace
+  it with `keys()` and `values()` indexed in step. `MezzeMap.walkEntries`' own
+  javadoc says that was measured and rejected: keys+values in step costs 7.16 ns
+  an entry, the `Entry` iterator 7.25, and `walkEntries` 1.97 — "neither of the
+  others is the walk, they are the two n-element arrays and the trie walked twice
+  to fill them". The walk was already the fast part. Read the javadoc before
+  rewriting the loop.
+
+- Still open on this surface: 61 OTHER `fromFields` call sites in the builtins
+  allocate an inline `new String[]{...}` per call. Each needs its own cached
+  shape, so it is a mechanical sweep rather than one fix, and it belongs with the
+  bulk record→scalar pass.
 - `recordcost` prints ONE row with no argument — the same all-rows gap
   `asyncsurface`, `collfold` and `str_bench` have. Arity 5+, nested records and
   record UPDATE (`{ r | x = 1 }`) have no rows.

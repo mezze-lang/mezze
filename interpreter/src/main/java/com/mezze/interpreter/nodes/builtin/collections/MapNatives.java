@@ -173,7 +173,7 @@ public final class MapNatives {
         Object[] result = new Object[map.size()];
         int[] i = {0};
         map.walkEntries((k, v) -> {
-            result[i[0]++] = MezzeRecord.fromFields(FIELD_K_V, new Object[]{k, v});
+            result[i[0]++] = MezzeRecord.wrapKV(k, v);
         });
         return MezzeList.of(result);
     }
@@ -536,7 +536,7 @@ public final class MapNatives {
         Object[] result = new Object[map.size()];
         int[] i = {0};
         map.walkEntries((k, v) -> {
-            result[i[0]++] = MezzeRecord.fromFields(FIELD_K_V, new Object[]{k, v});
+            result[i[0]++] = MezzeRecord.wrapKV(k, v);
         });
         return MezzeSeq.fromArray(result);
     }
@@ -982,7 +982,7 @@ public final class MapNatives {
         Object[] entries = new Object[map.size()];
         int[] i = {0};
         map.walkEntries((k, v) -> {
-            entries[i[0]++] = MezzeRecord.fromFields(FIELD_K_V, new Object[]{k, v});
+            entries[i[0]++] = MezzeRecord.wrapKV(k, v);
         });
         return MezzeList.of(entries);
     }

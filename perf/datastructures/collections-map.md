@@ -32,7 +32,7 @@
 | `intersect_maps` | **UNMEASURED** | | | | |
 | `invert` | **UNMEASURED** | | | | |
 | `is_empty` | 310 |  |  | 0.7x | mapsurface:14 |
-| `keys` | 7 239 998 | 1000 | 7 239 | 2.4x walk | mapsurface:18 |
+| `keys` | 6 833 520 | 1000 | 6 833 | 2.3x walk | mapsurface:18 |
 | `keys_seq` | **UNMEASURED** | | | | |
 | `map_keys` | **UNMEASURED** | | | | |
 | `map_values` | 9 824 931 | 1000 | 9 824 | 3.2x walk | mapsurface:21 |
@@ -55,10 +55,10 @@
 | `sum_values` | 606 800 000 | 200000 | 3 034 | 1.0x walk | collfold:7 |
 | `symmetric_diff_maps` | **UNMEASURED** | | | | |
 | `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 15 565 022 | 1000 | 15 565 | 5.1x walk | mapsurface:20 |
+| `to_seq` | 6 991 396 | 1000 | 6 991 | 2.3x walk | mapsurface:20 |
 | `to_sorted_map` | **UNMEASURED** | | | | |
 | `update` | 59 481 |  |  | 143.3x | mapsurface:17 |
-| `values` | 6 163 506 | 1000 | 6 163 | 2.0x walk | mapsurface:19 |
+| `values` | 6 564 528 | 1000 | 6 564 | 2.2x walk | mapsurface:19 |
 | `values_seq` | **UNMEASURED** | | | | |
 | `zip_maps` | **UNMEASURED** | | | | |
 
