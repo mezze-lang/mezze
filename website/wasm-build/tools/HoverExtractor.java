@@ -1,12 +1,8 @@
-import com.mezze.language.ast.TypePrinterKt;
+import com.mezze.language.ast.OperatorMapping;
 import com.mezze.language.parser.MezzeParser;
 import com.mezze.language.parsedast.ParsedModule;
 import com.mezze.language.typechecker.TypeChecker;
 import com.mezze.language.typedast.TypedModule;
-import com.mezze.language.typedast.TypedAbilityImpl;
-import com.mezze.language.typedast.TypedExpr;
-import com.mezze.language.parsedast.Loc;
-import com.mezze.language.langservice.lookup.TypedAstLookup;
 import com.mezze.language.langservice.hover.HoverInfo;
 import com.mezze.language.typechecker.TypeCheckOutputKt;
 
@@ -53,7 +49,6 @@ public final class HoverExtractor {
         Map<String, String> hovers = new LinkedHashMap<>();
         Checked ck = typecheck(source);
         if (ck == null) return hovers;
-        TypedModule tm = ck.typedModule;
 
         String[] lines = source.split("\n", -1);
         for (int line = 1; line <= lines.length; line++) {
@@ -110,81 +105,13 @@ public final class HoverExtractor {
      */
     private static String typeAt(Checked ck, int line, int col) {
         try {
+            // HoverInfo searches impl bodies too, and shows only the token's own
+            // information: the innermost expression around a position is not it.
             String md = HoverInfo.INSTANCE.at(ck.ctx, line - 1, col - 1);
-            if (md != null && !md.isBlank()) return md;
-            // HoverInfo walks let-declarations, so an `impl` body resolves to
-            // nothing. Those bodies are typed — TypedAbilityImpl holds them in
-            // `operations` — so search them directly as a fallback.
-            String t = typeInImpls(ck.typedModule, line, col);
-            return t.isEmpty() ? "" : "```mezze\n" + t + "\n```";
+            return md == null ? "" : md;
         } catch (Throwable t) {
             return "";
         }
-    }
-
-    /** Innermost typed expression inside any impl body covering (line, col). */
-    private static String typeInImpls(TypedModule tm, int line, int col) {
-        TypedExpr best = null;
-        for (TypedAbilityImpl impl : tm.getAbilityImpls()) {
-            for (TypedExpr body : impl.getOperations().values()) {
-                TypedExpr hit = smallestCovering(body, line, col, null);
-                if (hit != null && (best == null || narrower(hit, best))) best = hit;
-            }
-        }
-        return best == null ? "" : TypePrinterKt.prettyPrintType(best.getType());
-    }
-
-    /**
-     * Walks an expression tree by reflection, since the concrete TypedExpr
-     * subclasses each name their children differently and the shared walker in
-     * TypedAstLookup is private.
-     */
-    private static TypedExpr smallestCovering(Object node, int line, int col, TypedExpr best) {
-        if (node instanceof TypedExpr e) {
-            if (covers(e.getLoc(), line, col) && (best == null || narrower(e, best))) best = e;
-        }
-        if (node instanceof Iterable<?> it) {
-            for (Object child : it) best = smallestCovering(child, line, col, best);
-            return best;
-        }
-        if (node instanceof java.util.Map<?, ?> m) {
-            for (Object child : m.values()) best = smallestCovering(child, line, col, best);
-            return best;
-        }
-        if (node instanceof TypedExpr) {
-            for (java.lang.reflect.Method getter : node.getClass().getMethods()) {
-                if (!getter.getName().startsWith("get") || getter.getParameterCount() != 0) continue;
-                if (getter.getName().equals("getLoc") || getter.getName().equals("getType")) continue;
-                try {
-                    Object child = getter.invoke(node);
-                    if (child instanceof TypedExpr || child instanceof Iterable
-                        || child instanceof java.util.Map) {
-                        best = smallestCovering(child, line, col, best);
-                    }
-                } catch (Throwable ignored) {
-                    // A getter that throws is not a child worth chasing.
-                }
-            }
-        }
-        return best;
-    }
-
-    private static boolean covers(Loc loc, int line, int col) {
-        if (loc == null) return false;
-        if (line < loc.getStartLine() || line > loc.getEndLine()) return false;
-        if (line == loc.getStartLine() && col < loc.getStartCol()) return false;
-        if (line == loc.getEndLine() && col > loc.getEndCol()) return false;
-        return true;
-    }
-
-    /** True when a spans fewer characters than b — the more specific hit. */
-    private static boolean narrower(TypedExpr a, TypedExpr b) {
-        return span(a.getLoc()) < span(b.getLoc());
-    }
-
-    private static long span(Loc l) {
-        return (long) (l.getEndLine() - l.getStartLine()) * 10_000
-             + (l.getEndCol() - l.getStartCol());
     }
 
     private record Span(int start, int end) {
@@ -227,6 +154,13 @@ public final class HoverExtractor {
             // Inside a string but outside an interpolation: literal text.
             if (inString && interpDepth == 0) { i++; continue; }
 
+            // An operator is a token with a hover of its own: the ability operation it calls.
+            if (OPERATOR_CHARS.indexOf(c) >= 0) {
+                int start = i;
+                while (i < scan.length() && OPERATOR_CHARS.indexOf(scan.charAt(i)) >= 0) i++;
+                if (OperatorMapping.INSTANCE.getBINARY_OPERATORS().containsKey(scan.substring(start, i))) spans.add(new Span(start, i));
+                continue;
+            }
             if (!(Character.isLetter(c) || c == '_')) { i++; continue; }
             int start = i;
             while (i < scan.length()
@@ -235,6 +169,8 @@ public final class HoverExtractor {
         }
         return spans;
     }
+
+    private static final String OPERATOR_CHARS = "+-*/%=!<>&|";
 
     /** Index of a line comment, ignoring any # that sits inside a string. */
     private static int commentStart(String text) {

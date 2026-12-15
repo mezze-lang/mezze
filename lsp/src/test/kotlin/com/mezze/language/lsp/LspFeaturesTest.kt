@@ -409,6 +409,25 @@ class LspFeaturesTest {
     }
 
     /**
+     * Hover shows the token under the cursor. An operator is the ability operation it calls, at its operands' types;
+     * punctuation and a declaration keyword have nothing of their own, and used to show the enclosing let's type.
+     */
+    @Test
+    fun `hover on an operator shows its ability operation and on punctuation shows nothing`() {
+        val (uri, _) = openSingleFile("""
+            let total = { a: Int, b: Int } -> a + b * 2
+        """.trimIndent())
+        client.awaitDiagnostics(uri, 5_000)
+        val plus = hoverText(hoverAt(uri, 0, 36) ?: error("no hover on +"))
+        assertTrue(plus.contains("NumAdd.add") && plus.contains("Int"), "`+` is NumAdd.add at Int: $plus")
+        val times = hoverText(hoverAt(uri, 0, 40) ?: error("no hover on *"))
+        assertTrue(times.contains("NumMul.mul"), "`*` is NumMul.mul: $times")
+        assertNull(hoverAt(uri, 0, 12), "a brace has no hover of its own")
+        assertNull(hoverAt(uri, 0, 31), "an arrow has no hover of its own")
+        assertNull(hoverAt(uri, 0, 1), "`let` is not the declaration's type")
+    }
+
+    /**
      * A keyword of an expression has no type of its own. Hovering `perform` over `main`'s body used to show the
      * enclosing expression's type, `{}` (on the website's front page too); it reads as what the keyword does.
      */

@@ -618,12 +618,11 @@ class Resolve(
 
     private fun case(c: DCase, ctx: MezzeType?, scrutinee: MezzeType): TypedCase {
         val parsed = c.parsed
-        val patterns = parsed.patterns.map { b.buildPattern(it, file) }
         val bindingNames = parsed.patterns.flatMapTo(ArrayList()) { it.extractBindings() }
-        val ifLets = c.ifLets.map { g ->
+        val ifLetExprs = c.ifLets.map { g ->
             val own = g.pattern.extractBindings()
             bindingNames.addAll(own)
-            TypedIfLetBinding(b.buildPattern(g.pattern, file), expr(g.expr, null), own, g.loc)
+            own to expr(g.expr, null)
         }
         val structural = parsed.patterns.fold(emptyMap<String, MezzeType>()) { acc, p -> acc + b.patternBindingTypes(p, scrutinee) }
         val determined = if (scrutinee.holdsTypeVar()) emptyMap() else structural
@@ -638,6 +637,15 @@ class Resolve(
             } else structural[name] ?: VarType(TypeVar.freshWithName(name))
         }
         val bindings = bindingNames.map { PatternBinding(it, resolved.getValue(it), parsed.loc) }
+        // Each pattern node at the type it was matched at, solved: a name at its binding's type.
+        val typeOf: (ParsedPattern) -> MezzeType? = { p ->
+            if (p is ParsedVariablePattern) resolved[p.name] else c.patternTypes[p]?.let(::patternType)
+        }
+        val patterns = parsed.patterns.map { b.buildPattern(it, file, typeOf) }
+        val ifLets = c.ifLets.mapIndexed { i, g ->
+            val (own, value) = ifLetExprs[i]
+            TypedIfLetBinding(b.buildPattern(g.pattern, file, typeOf), value, own, g.loc)
+        }
         b.pushScope(bindingNames.toMutableList(), isLambdaBoundary = false)
         val saved = HashMap<String, MezzeType?>()
         for (n in bindingNames) { saved[n] = names[n]; names[n] = resolved.getValue(n) }
@@ -647,6 +655,18 @@ class Resolve(
         for ((n, prev) in saved) if (prev != null) names[n] = prev else names.remove(n)
         b.popScope()
         return TypedCase(patterns, bindings, guard, body, parsed.loc, ifLets)
+    }
+
+    /** A pattern's types as the tree writes them, each written out once: a case's top pattern is matched at the scrutinee's own type, case after case. */
+    private val patternTypesWritten = java.util.IdentityHashMap<MezzeType, MezzeType>()
+    private var patternTypesUnder: Any? = null
+    private var patternTypesTaken: Any? = null
+
+    private fun patternType(t: MezzeType): MezzeType {
+        if (patternTypesUnder !== renames || patternTypesTaken !== taken) {
+            patternTypesWritten.clear(); patternTypesUnder = renames; patternTypesTaken = taken
+        }
+        return patternTypesWritten.getOrPut(t) { closeGeneratedRowVars(z(t), s.kept) }
     }
 
     private fun block(d: DBlock, ctx: MezzeType?): TypedExpr {

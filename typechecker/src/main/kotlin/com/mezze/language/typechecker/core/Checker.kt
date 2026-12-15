@@ -3736,11 +3736,12 @@ class Checker(internal val input: CoreInput) {
         }
         val cases = e.cases.map { c ->
             val bindings = LinkedHashMap<String, MezzeType>()
-            pattern(c.patterns[0], scrutinee.ty, bindings, arms, partial)
+            val types = java.util.IdentityHashMap<ParsedPattern, MezzeType>()
+            recording(types) { pattern(c.patterns[0], scrutinee.ty, bindings, arms, partial) }
             // Every alternative binds the same names, each at one type.
             for (i in 1 until c.patterns.size) {
                 val more = LinkedHashMap<String, MezzeType>()
-                pattern(c.patterns[i], scrutinee.ty, more, arms, partial)
+                recording(types) { pattern(c.patterns[i], scrutinee.ty, more, arms, partial) }
                 if (more.keys != bindings.keys) throw TypeError("or-pattern", "alternatives that bind different names").worded { Faults.orPatternBindings(e, bindings.keys, more.keys) }
                 for ((n, t) in more) s.unify(bindings.getValue(n), t)
             }
@@ -3759,7 +3760,7 @@ class Checker(internal val input: CoreInput) {
             val ifLets = c.ifLetBindings.map { g ->
                 val d = infer(g.expr, scope, null)
                 val more = LinkedHashMap<String, MezzeType>()
-                pattern(g.pattern, d.ty, more)
+                recording(types) { pattern(g.pattern, d.ty, more) }
                 bindings.putAll(more)
                 scope = scope.with(more.mapValues { Local(it.value, false) })
                 DIfLet(g.pattern, d, g.loc)
@@ -3774,7 +3775,7 @@ class Checker(internal val input: CoreInput) {
                 for (p in c.patterns) bindingLocs(p, where)
                 for (n in bound) reportUnused(n, since, where[n] ?: c.body.loc, Unused.Kind.PATTERN, c.patterns)
             }
-            DCase(c, bindings, guard, ifLets, body, altGuards)
+            DCase(c, bindings, guard, ifLets, body, altGuards, types)
         }
         tail = wasTail
         joinedArms?.let { meet(result, it) { arms(e) } }
@@ -3784,11 +3785,21 @@ class Checker(internal val input: CoreInput) {
         return DMatch(scrutinee, cases, bool, e.loc, result).also { it.open = true }
     }
 
+    /** While a case's patterns are typed: the type each of their nodes is matched at, for the typed tree to write out solved. */
+    private var patternTypes: MutableMap<ParsedPattern, MezzeType>? = null
+
+    private inline fun recording(into: MutableMap<ParsedPattern, MezzeType>, body: () -> Unit) {
+        val was = patternTypes
+        patternTypes = into
+        try { body() } finally { patternTypes = was }
+    }
+
     /** [arms] is given for a match's own patterns, each against the scrutinee: the copies of declared variants they share. */
     private fun pattern(
         p: ParsedPattern, ty: MezzeType, bindings: MutableMap<String, MezzeType>,
         arms: java.util.IdentityHashMap<ParsedTypeDecl, Instance>? = null, partial: Boolean = false,
     ) {
+        patternTypes?.put(p, ty)
         val was = inPattern
         inPattern = true
         patternDepth++

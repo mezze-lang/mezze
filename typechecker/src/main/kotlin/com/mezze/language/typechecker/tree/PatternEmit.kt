@@ -335,8 +335,14 @@ internal fun TypedAstBuilder.patternBindingTypes(pattern: ParsedPattern, type: M
     }
 }
 
-internal fun TypedAstBuilder.buildPattern(pattern: ParsedPattern, file: String): TypedPattern {
-    val unknownType = MezzeType.VarType(TypeVar.freshInternal("pat"))
+/**
+ * [typeOf] says the type each node was matched at, solved; a node it does not know is typed as a fresh
+ * variable (the legacy builder, which keeps no per-node types).
+ */
+internal fun TypedAstBuilder.buildPattern(
+    pattern: ParsedPattern, file: String, typeOf: ((ParsedPattern) -> MezzeType?)? = null,
+): TypedPattern {
+    val unknownType = typeOf?.invoke(pattern) ?: MezzeType.VarType(TypeVar.freshInternal("pat"))
     val loc = pattern.loc
     return when (pattern) {
         is ParsedVariablePattern -> TypedVarPattern(pattern.name, unknownType, loc)
@@ -347,13 +353,13 @@ internal fun TypedAstBuilder.buildPattern(pattern: ParsedPattern, file: String):
             } else if (pattern.constructor == BuiltinTypes.FALSE && pattern.payload == null) {
                 TypedLiteralPattern(TypedBoolLit(false, PrimitiveTypes.BOOL_TYPE, loc), PrimitiveTypes.BOOL_TYPE, loc)
             } else {
-                val payload = pattern.payload?.let { buildPattern(it, file) }
+                val payload = pattern.payload?.let { buildPattern(it, file, typeOf) }
                 TypedVariantPattern(pattern.constructor, payload, unknownType, loc)
             }
         }
         is ParsedRecordPattern -> TypedRecordPattern(
             fields = pattern.entries.map { e ->
-                TypedFieldPattern(e.name, e.pattern?.let { buildPattern(it, file) }, e.loc)
+                TypedFieldPattern(e.name, e.pattern?.let { buildPattern(it, file, typeOf) }, e.loc)
             },
             isOpen = pattern.isOpen,
             type = unknownType,
@@ -371,7 +377,7 @@ internal fun TypedAstBuilder.buildPattern(pattern: ParsedPattern, file: String):
             TypedLiteralPattern(value, value.type, loc)
         }
         is ParsedSeqPattern -> TypedSeqPattern(
-            elements = pattern.elements.map { buildPattern(it, file) },
+            elements = pattern.elements.map { buildPattern(it, file, typeOf) },
             rest = pattern.restPattern,
             type = unknownType,
             loc = loc,
@@ -390,7 +396,7 @@ internal fun TypedAstBuilder.buildPattern(pattern: ParsedPattern, file: String):
             )
         is ParsedNewtypePattern -> {
             // Runtime erasure: newtype destructuring is identity.
-            buildPattern(pattern.inner, file)
+            buildPattern(pattern.inner, file, typeOf)
         }
     }
 }

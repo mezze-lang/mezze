@@ -34,7 +34,7 @@ object TypedAstLookup {
      * @param col 1-indexed column number
      * @return The lookup result
      */
-    fun findAtPosition(module: TypedModule, line: Int, col: Int): LookupResult {
+    fun findAtPosition(module: TypedModule, line: Int, col: Int, inImpls: Boolean = false): LookupResult {
         // Search through declarations
         for (decl in module.decls) {
             when (decl) {
@@ -74,6 +74,12 @@ object TypedAstLookup {
                     }
                 }
             }
+        }
+
+        // An impl's or a performer's operation bodies are code the cursor can be on too.
+        if (inImpls) for (body in implBodies(module)) {
+            findLambdaParamAtName(body, line, col)?.let { return it }
+            findInExpr(body, line, col)?.let { return LookupResult.Expr(it.first, it.second) }
         }
 
         // Search ability declarations
@@ -129,13 +135,18 @@ object TypedAstLookup {
      * `receiver.field` access carries the field and its solved type, so the
      * record can be reassembled from its uses.
      */
-    fun allExprs(module: TypedModule): List<TypedExpr> {
+    fun allExprs(module: TypedModule, inImpls: Boolean = false): List<TypedExpr> {
         val out = ArrayList<TypedExpr>()
         for (decl in module.decls) {
             if (decl is TypedLetDecl) walkExprs(decl.value) { out.add(it) }
         }
+        if (inImpls) for (body in implBodies(module)) walkExprs(body) { out.add(it) }
         return out
     }
+
+    /** The bodies of the module's impls' and performers' operations. */
+    private fun implBodies(module: TypedModule): List<TypedExpr> =
+        module.abilityImpls.flatMap { it.operations.values } + module.performerDecls.flatMap { it.operations.values }
 
     /** True if `a` starts strictly before `b` (wider span on the left). */
     private fun startsBefore(a: Loc, b: Loc): Boolean {

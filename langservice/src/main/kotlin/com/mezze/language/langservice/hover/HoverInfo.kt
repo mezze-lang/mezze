@@ -97,14 +97,31 @@ object HoverInfo {
         // spurious type popups (e.g. `{} <Log>`) over comment text.
         if (isInsideLineComment(line, char0)) return null
 
+        // Hover is about the TOKEN under the cursor: a name, a constructor, a field, a keyword, a literal, an
+        // operator, a type. A position that is none of these (punctuation, space) has nothing of its own to show,
+        // and a node the lookup finds that is not the token (the `match` around a pattern, the call around an
+        // operator, the `let` around its keyword) is not shown in its place: that is how `perform`, `Ok` and a
+        // handler's configuration all came to show the enclosing expression's `{}`.
         val word = extractWordAt(line, char0)
-        if (word.isNullOrEmpty()) return null
+        if (word.isNullOrEmpty()) return if (inStringText(line, char0)) null else operatorHover(state, line0, char0)
 
-        // A keyword of an expression (`perform`, `match`, `do`, …) has no type of its own: it used to fall through
-        // to the enclosing expression's, so `perform` over a `main` showed `{}`. It reads as what it does.
-        if (!isInsideString(line, char0)) expressionKeywordDoc(word)?.let { return it }
+        if (!isInsideString(line, char0)) {
+            // A keyword of an expression (`perform`, `match`, `do`, …) reads as what it does.
+            expressionKeywordDoc(word)?.let { return it }
+            // Any other keyword (`let`, `type`, `impl`, …) is not a value, and the declaration around it is not it.
+            if (word in declarationKeywords) return null
+        }
+        // Where the token starts, 1-based like a Loc's columns.
+        val tokenCol = run {
+            var ws = char0.coerceIn(0, line.length)
+            while (ws > 0 && isIdentifierChar(line[ws - 1])) ws--
+            ws + 1
+        }
 
         val result = state.typeCheckResult
+
+        // Helper to wrap in syntax-highlighted code block
+        fun codeBlock(code: String): String = "```mezze\n$code\n```"
 
         // Impl hover: if the cursor is on the HEADER of an impl decl (the `impl`
         // keyword, the ability/effect name, or the target type) — as opposed to
@@ -232,8 +249,6 @@ object HoverInfo {
             else -> false
         }
 
-        // Helper to wrap in syntax-highlighted code block
-        fun codeBlock(code: String): String = "```mezze\n$code\n```"
 
         // PRIORITY: Use TypedAST position-based lookup for precise hover
         // This finds the exact expression at the cursor position, including
@@ -289,24 +304,26 @@ object HoverInfo {
             fun typeForReceiver(expr: com.mezze.language.typedast.TypedExpr): MezzeType =
                 if (isUninformative(expr.type)) reconstructClosedRecord(expr, 0) ?: expr.type else expr.type
 
-            when (val lookup = TypedAstLookup.findAtPosition(typedModule, line, col)) {
+            fun startsAtToken(loc: com.mezze.language.parsedast.Loc) = loc.startLine == line && loc.startCol == tokenCol
+
+            when (val lookup = TypedAstLookup.findAtPosition(typedModule, line, col, inImpls = true)) {
 
                 is TypedAstLookup.LookupResult.Expr -> {
                     val expr = lookup.expr
                     val typeStr = formatType(expr.type)
-                    return when (expr) {
-                        is com.mezze.language.typedast.TypedVar -> {
+                    val hover: String? = when (expr) {
+                        is com.mezze.language.typedast.TypedVar -> if (expr.name != word && !expr.name.endsWith("::$word")) null else {
                             val abilityHover = result?.let { renderAbilityMethodHover(expr.name, it, state, expr.type) }
                             val varTypeStr = formatType(typeForReceiver(expr))
                             // An inherent method (`impl Int where { to_str = … }`) has no ability to
                             // name, so it is named by the type it is on: `Int.to_str`, as an ability's
                             // method reads `Inspect.to_dbg`.
                             val owner = inherentOwner(expr, lookup.parent)
-                            val hover = abilityHover ?: codeBlock("${owner?.let { "$it." } ?: ""}${expr.name} : $varTypeStr")
+                            val shown = abilityHover ?: codeBlock("${owner?.let { "$it." } ?: ""}${expr.name} : $varTypeStr")
                             val (doc, meta) = resolveDoc(state, result, expr.name)
-                            appendDoc(hover, doc, meta)
+                            appendDoc(shown, doc, meta)
                         }
-                        is com.mezze.language.typedast.TypedFieldAccess -> {
+                        is com.mezze.language.typedast.TypedFieldAccess -> if (expr.field != word) null else {
                             // A method-in-a-chain accessed as `.eq` keeps a
                             // polymorphic solved type (dispatch not yet a call),
                             // so pass the RECEIVER type too — renderAbilityMethodHover
@@ -317,14 +334,26 @@ object HoverInfo {
                             }
                             abilityHover ?: codeBlock(".${expr.field} : ${formatType(typeForReceiver(expr))}")
                         }
-                        is com.mezze.language.typedast.TypedCall -> codeBlock("$typeStr")
-                        // A cursor on a match / if-let pattern binder lands here
-                        // (findAtPosition returns the enclosing match). Prefer the
-                        // binder's own type over the match's result type (`{}`).
-                        else -> patternBinderHover() ?: constructorPatternHover(typedModule, word, line, col) ?: codeBlock(typeStr)
+                        // A literal is its own token, with its own type.
+                        is com.mezze.language.typedast.TypedIntLit, is com.mezze.language.typedast.TypedNatLit,
+                        is com.mezze.language.typedast.TypedFloatLit, is com.mezze.language.typedast.TypedFracLit,
+                        is com.mezze.language.typedast.TypedCharLit, is com.mezze.language.typedast.TypedBoolLit,
+                        is com.mezze.language.typedast.TypedStringLit -> codeBlock(typeStr)
+                        // A constructor applied: the value it makes.
+                        is com.mezze.language.typedast.TypedVariantConstruct ->
+                            if (expr.tag == word && startsAtToken(expr.loc)) codeBlock(typeStr) else null
+                        is com.mezze.language.typedast.TypedPerformOp ->
+                            if (expr.operationName == word) codeBlock("$word : $typeStr") else null
+                        // Anything else encloses the token: a pattern's binder or constructor, a record's field name,
+                        // or something only its name says (below). Never the enclosing node's own type.
+                        else -> patternBinderHover()
+                            ?: patternNameHover(typedModule, word, line, col)?.let { (kind, t) -> codeBlock("$kind $word : ${formatType(t)}") }
+                            ?: constructorPatternHover(typedModule, word, line, col)
+                            ?: fieldLabelHover(expr, word, line, col)
                     }
+                    if (hover != null) return hover
                 }
-                is TypedAstLookup.LookupResult.Binding -> {
+                is TypedAstLookup.LookupResult.Binding -> if (lookup.name == word) {
                     // Effect / ability / type decl names: findAtPosition returns
                     // a Binding with a SYNTHETIC fresh VarType (there's no real
                     // value-level type for a decl name), which would render the
@@ -363,6 +392,8 @@ object HoverInfo {
                     }
                     return appendDoc(codeBlock("${lookup.name} : $typeStr"), doc, meta)
                 }
+                // A declaration around a token that is not its name (a type named in its definition, a
+                // constructor it declares): the token's own name says what it is, below.
                 is TypedAstLookup.LookupResult.NotFound -> {} // Fall through to word-based lookup
             }
 
@@ -449,6 +480,15 @@ object HoverInfo {
             return appendDoc(codeBlock(header), typeDecl.docComment, typeDecl.metadata)
         }
 
+        // 3b. A constructor a type here declares: the constructor and the type it is a case of.
+        parsedModule?.decls?.filterIsInstance<ParsedTypeDecl>()?.firstNotNullOfOrNull { d ->
+            (d.definition as? ParsedVariantDef)?.constructors?.find { it.name == word }?.let { c -> d to c }
+        }?.let { (d, c) ->
+            val payload = c.dataType?.let { " " + formatTypeAnnotation(it) } ?: ""
+            val owner = if (d.typeParams.isEmpty()) d.name else "${d.name} ${d.typeParams.joinToString(" ") { "'" + it.trimStart('\'') }}"
+            return codeBlock("$word$payload : $owner")
+        }
+
         // 4-5. Look up ability declarations from parsed module or imports
         val abilityDecl = parsedModule?.decls?.filterIsInstance<ParsedAbilityDecl>()?.find { it.name == word }
             ?: result?.importedAbilities?.get(word)
@@ -490,6 +530,8 @@ object HoverInfo {
         state: Context,
         solvedType: MezzeType? = null,
         receiverType: MezzeType? = null,
+        /** The ability the op is known to belong to (an operator's), when several declare one of its name. */
+        abilityName: String? = null,
     ): String? {
         fun codeBlock(code: String): String = "```mezze\n$code\n```"
 
@@ -542,6 +584,7 @@ object HoverInfo {
         val localAbilities = state.parsedModule?.decls?.filterIsInstance<ParsedAbilityDecl>() ?: emptyList()
         val candidates = mutableListOf<Pair<ParsedAbilityDecl, ParsedAbilityOp>>()
         for (ability in result.importedAbilities.values + localAbilities) {
+            if (abilityName != null && ability.name != abilityName) continue
             ability.operations.firstOrNull { it.name == methodName }?.let {
                 candidates.add(ability to it)
             }
@@ -554,6 +597,7 @@ object HoverInfo {
             run {
                 try {
                     for (typedAbility in (state.storeAbilityDecls?.invoke() ?: emptyList())) {
+                        if (abilityName != null && typedAbility.name != abilityName) continue
                         val typedOp = typedAbility.operations.firstOrNull { it.name == methodName }
                             ?: continue
                         val declared = MezzeType.FunctionType(typedOp.paramType, typedOp.returnType, typedOp.effects)
@@ -584,35 +628,153 @@ object HoverInfo {
 
     /**
      * A constructor named in a pattern (`Ok { val } -> …`), as what it matches: the constructor with its payload, and the
-     * type it is a case of — `Ok { val: Str } : Result Str E`. Without it the cursor found only the enclosing `match`,
-     * and the hover showed the match's result type (`{}` for arms that print).
+     * type it is a case of — `Ok { val: Str } : Result Str E`, read off the pattern's own (solved) types, at any depth
+     * and in an if-let too.
      */
-    private fun constructorPatternHover(module: com.mezze.language.typedast.TypedModule, word: String, line: Int, col: Int): String? {
-        if (word.firstOrNull()?.isUpperCase() != true) return null
-        // A pattern's own types can be left unsolved in the typed tree: the type comes from what is matched, and the
-        // payload's fields from what the case binds.
-        for (e in TypedAstLookup.allExprs(module)) {
+    /**
+     * A name a pattern binds, under the cursor where the pattern writes it (`val` in `Some { val = v }`'s `v`, or the
+     * shorthand `{ label }`): `match` or `if let`, and the type the pattern's own (solved) types give it.
+     */
+    private fun patternNameHover(module: com.mezze.language.typedast.TypedModule, word: String, line: Int, col: Int): Pair<String, MezzeType>? {
+        fun on(l: com.mezze.language.parsedast.Loc) =
+            l.startLine == line && col >= l.startCol && col < l.startCol + word.length
+        fun find(p: com.mezze.language.typedast.TypedPattern?): MezzeType? = when (p) {
+            null -> null
+            is com.mezze.language.typedast.TypedVarPattern -> if (p.name == word && on(p.loc)) p.type else null
+            is com.mezze.language.typedast.TypedVariantPattern -> find(p.payload)
+            is com.mezze.language.typedast.TypedRecordPattern -> p.fields.firstNotNullOfOrNull { f ->
+                if (f.pattern == null) (p.type as? MezzeType.RecordType)?.fields?.get(f.name)?.takeIf { f.name == word && on(f.loc) }
+                else find(f.pattern)
+            }
+            is com.mezze.language.typedast.TypedSeqPattern -> p.elements.firstNotNullOfOrNull { find(it) }
+            else -> null
+        }
+        for (e in TypedAstLookup.allExprs(module, inImpls = true)) {
             if (e !is com.mezze.language.typedast.TypedMatch) continue
             for (c in e.cases) {
-                val bound = c.bindings.associate { it.name to it.type }
-                for (top in c.patterns) {
-                    // Only a constructor matched against the scrutinee itself: its type is the scrutinee's.
-                    val p = top as? com.mezze.language.typedast.TypedVariantPattern ?: continue
-                    if (p.tag != word || p.loc.startLine != line || col < p.loc.startCol || col >= p.loc.startCol + p.tag.length) continue
-                    val payload = when (val pl = p.payload) {
-                        null -> ""
-                        is com.mezze.language.typedast.TypedRecordPattern -> " { " + pl.fields.joinToString(", ") { f ->
-                            val v = (f.pattern as? com.mezze.language.typedast.TypedVarPattern)?.name ?: f.name
-                            val t = bound[v]?.let(::prettyPrintType)
-                            if (t != null) "${f.name}: $t" else f.name
-                        } + (if (pl.isOpen) ", ..." else "") + " }"
-                        else -> ""
-                    }
-                    return "```mezze\n${p.tag}$payload : ${prettyPrintType(e.scrutineeSourceType)}\n```"
-                }
+                c.patterns.firstNotNullOfOrNull { find(it) }?.let { return "match" to it }
+                c.ifLetBindings.firstNotNullOfOrNull { find(it.pattern) }?.let { return "if let" to it }
             }
         }
         return null
+    }
+
+    private fun constructorPatternHover(module: com.mezze.language.typedast.TypedModule, word: String, line: Int, col: Int): String? {
+        if (word.firstOrNull()?.isUpperCase() != true) return null
+        fun on(p: com.mezze.language.typedast.TypedVariantPattern) =
+            p.tag == word && p.loc.startLine == line && col >= p.loc.startCol && col < p.loc.startCol + p.tag.length
+        fun find(p: com.mezze.language.typedast.TypedPattern?): com.mezze.language.typedast.TypedVariantPattern? = when (p) {
+            null -> null
+            is com.mezze.language.typedast.TypedVariantPattern -> if (on(p)) p else find(p.payload)
+            is com.mezze.language.typedast.TypedRecordPattern -> p.fields.firstNotNullOfOrNull { find(it.pattern) }
+            is com.mezze.language.typedast.TypedSeqPattern -> p.elements.firstNotNullOfOrNull { find(it) }
+            else -> null
+        }
+        for (e in TypedAstLookup.allExprs(module, inImpls = true)) {
+            if (e !is com.mezze.language.typedast.TypedMatch) continue
+            for (c in e.cases) {
+                val p = (c.patterns + c.ifLetBindings.map { it.pattern }).firstNotNullOfOrNull { find(it) } ?: continue
+                val payload = when (val pl = p.payload) {
+                    null -> ""
+                    is com.mezze.language.typedast.TypedRecordPattern -> {
+                        val fields = (pl.type as? MezzeType.RecordType)?.fields
+                        " { " + pl.fields.joinToString(", ") { f ->
+                            fields?.get(f.name)?.let { "${f.name}: ${prettyPrintType(it)}" } ?: f.name
+                        } + (if (pl.isOpen) ", ..." else "") + " }"
+                    }
+                    else -> " " + prettyPrintType(pl.type)
+                }
+                return "```mezze\n${p.tag}$payload : ${prettyPrintType(p.type)}\n```"
+            }
+        }
+        return null
+    }
+
+    /**
+     * A field's name where a record is written (`{ name = "a" }`, `r with { n = 1 }`): the field and the type of what
+     * it is given. The cursor finds the record, whose own type is not the field's.
+     */
+    private fun fieldLabelHover(expr: com.mezze.language.typedast.TypedExpr, word: String, line: Int, col: Int): String? {
+        val entries = when (expr) {
+            is com.mezze.language.typedast.TypedRecord -> expr.entries
+            is com.mezze.language.typedast.TypedRecordUpdate -> expr.updates
+            else -> return null
+        }
+        for (en in entries) {
+            if (en !is com.mezze.language.typedast.TypedRecordEntry.Field || en.name != word) continue
+            val l = en.loc
+            val inEntry = (line > l.startLine || (line == l.startLine && col >= l.startCol)) && (line < l.endLine || (line == l.endLine && col <= l.endCol))
+            val v = en.value.loc
+            val beforeValue = line < v.startLine || (line == v.startLine && col < v.startCol)
+            if (inEntry && beforeValue) return "```mezze\n${en.name} : ${prettyPrintType(en.value.type)}\n```"
+        }
+        return null
+    }
+
+    /** Keywords that begin or join a declaration: not a value, and the declaration around them is not what they are. */
+    private val declarationKeywords = setOf("let", "type", "newtype", "effect", "impl", "ability", "pub", "for", "where", "with", "use", "having")
+
+    /**
+     * An operator under the cursor (`+`, `==`, `&&`, …) as the ability operation it calls, specialised to its operands
+     * where the call is typed. Anything else that is not a name (`->`, `=`, `|>`, a bracket) has nothing to show.
+     */
+    private fun operatorHover(state: Context, line0: Int, char0: Int): String? {
+        val text = state.content.lines().getOrNull(line0) ?: return null
+        val opChars = "+-*/%=!<>&|"
+        var a = char0.coerceIn(0, text.length)
+        if (a >= text.length || text[a] !in opChars) {
+            // The cursor just after an operator still points at it.
+            if (a > 0 && text[a - 1] in opChars) a-- else return null
+        }
+        var start = a; while (start > 0 && text[start - 1] in opChars) start--
+        var end = a; while (end < text.length && text[end] in opChars) end++
+        val op = com.mezze.language.ast.OperatorMapping.BINARY_OPERATORS[text.substring(start, end)] ?: return null
+        val result = state.typeCheckResult ?: state.lastSuccessful
+        val line = line0 + 1
+        val col = start + 1
+        // The call the operator is: the innermost one over the operator whose operands do not hold it.
+        fun holds(loc: com.mezze.language.parsedast.Loc) =
+            (line > loc.startLine || (line == loc.startLine && col >= loc.startCol)) && (line < loc.endLine || (line == loc.endLine && col <= loc.endCol))
+        val call = result?.typedModule?.let { m ->
+            TypedAstLookup.allExprs(m, inImpls = true).filterIsInstance<com.mezze.language.typedast.TypedCall>().filter { c ->
+                val fn = c.function
+                val named = (fn is com.mezze.language.typedast.TypedFieldAccess && fn.field == op.method) ||
+                    (fn is com.mezze.language.typedast.TypedVar && fn.name == op.method)
+                val operands = listOfNotNull((fn as? com.mezze.language.typedast.TypedFieldAccess)?.record) +
+                    ((c.arg as? com.mezze.language.typedast.TypedRecord)?.entries?.mapNotNull {
+                        (it as? com.mezze.language.typedast.TypedRecordEntry.Field)?.value
+                    } ?: listOf(c.arg))
+                named && holds(c.loc) && operands.none { holds(it.loc) }
+            }.minByOrNull { (it.loc.endLine - it.loc.startLine) * 100_000 + (it.loc.endCol - it.loc.startCol) }
+        }
+        val fn = call?.function
+        val receiver = (fn as? com.mezze.language.typedast.TypedFieldAccess)?.record?.type
+            ?: ((call?.arg as? com.mezze.language.typedast.TypedRecord)?.entries
+                ?.firstOrNull { it is com.mezze.language.typedast.TypedRecordEntry.Field && it.name == "it" }
+                as? com.mezze.language.typedast.TypedRecordEntry.Field)?.value?.type
+        val shown = result?.let { renderAbilityMethodHover(op.method, it, state, fn?.type, receiver, op.ability.name) }
+            ?: "```mezze\n${op.ability.name}.${op.method}\n```"
+        return "$shown\n\n`${op.symbol}` is `${op.ability.name}.${op.method}`"
+    }
+
+    /** Whether [character] is in a string literal's own text: inside its quotes but not in an interpolation `$(…)`. */
+    private fun inStringText(line: String, character: Int): Boolean {
+        var inString = false
+        var depth = 0
+        var i = 0
+        while (i < line.length && i < character) {
+            val c = line[i]
+            when {
+                inString && depth == 0 && c == '\\' -> i++
+                depth == 0 && c == '"' -> inString = !inString
+                inString && depth == 0 && c == '$' && line.getOrNull(i + 1) == '(' -> { depth = 1; i++ }
+                depth > 0 && c == '(' -> depth++
+                depth > 0 && c == ')' -> depth--
+                !inString && c == '#' -> return false
+            }
+            i++
+        }
+        return inString && depth == 0
     }
 
     /**
