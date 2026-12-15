@@ -1075,6 +1075,24 @@ calls	self_recursion_depth_4096_xss64m	7927523	2e3	4096	surface:37	2026-12-15
 calls	java_self_recursion_depth_64	24035	102400	64	scratch Rec.java	2026-12-15
 calls	java_self_recursion_depth_1024	437775	6400	1024	scratch Rec.java	2026-12-15
 calls	java_self_recursion_depth_8192	3625868	800	8192	scratch Rec.java	2026-12-15
+# The three rows above were taken from a SCRATCH Rec.java that no longer exists,
+# and under Serial GC while the Mezze rows beside them ran under G1 (the launcher
+# stopped pinning a collector on 2026-12-12, a4de907ce). The rows below replace
+# them: same shape, now a committed kernel (bench/java/Baseline 14/15/16), min of
+# FIVE, and every arm under -XX:MaxRAMPercentage=80 -XX:+UseSerialGC
+# -XX:NewRatio=1 -Xss64m with 6.55e6 frames a pass on both sides. Kernels 15 and
+# 16 add ONE mechanism each to 14 — the Long box, then the Object[] that every
+# CallTarget.call allocates — so 14->16 is the price of Truffle's calling
+# convention in PLAIN JAVA: 429->1368 ps/frame, 67% of the whole Mezze/Java gap.
+# See perf/areas/function-calls.md.
+calls	self_recursion_d1024_matched	2018304	6400	1024	surface:37	2026-12-15
+calls	self_recursion_d4096_matched	8265728	1600	4096	surface:37	2026-12-15
+calls	java_rec_primitive_d1024	439296	6400	1024	java:Baseline:14	2026-12-15
+calls	java_rec_primitive_d4096	1855488	1600	4096	java:Baseline:14	2026-12-15
+calls	java_rec_boxed_d1024	1093632	6400	1024	java:Baseline:15	2026-12-15
+calls	java_rec_boxed_d4096	4636672	1600	4096	java:Baseline:15	2026-12-15
+calls	java_rec_boxed_objarray_d1024	1400832	6400	1024	java:Baseline:16	2026-12-15
+calls	java_rec_boxed_objarray_d4096	6176768	1600	4096	java:Baseline:16	2026-12-15
 datetime	instant_from_millis	12386	3e6	1	datetimesurface:1	2026-12-15
 datetime	instant_from_millis_record_abi	19391	3e6	1	datetimesurface:1	2026-12-15
 frac	numerator	5691	3e6	1	surface:39	2026-12-15

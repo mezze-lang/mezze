@@ -262,3 +262,76 @@ the `+` happens after the call returns, so depth n really holds n frames).
    NOT CHANGED HERE: raising the launcher's default stack is a one-line change
    with a memory cost per platform thread, and it interacts with the virtual-thread
    story, so it is flagged rather than taken. The workaround is recorded above.
+
+## WHAT THAT 4.4x IS MADE OF: two-thirds is the CALLING CONVENTION (2026-12-15)
+
+The 4.4x above is a gap, and a gap names no cause. Priced the blamed mechanism
+by writing Truffle's calling convention in PLAIN JAVA and recursing through it —
+`Baseline` kernels 14/15/16, each adding exactly one mechanism to the one above:
+
+| per frame | d=1 024 | d=4 096 | of Mezze's total |
+|---|---|---|---|
+| 14 — primitive `long` parameter | 429 | 453 | 22% |
+| 15 — the same, argument and result boxed as `Long` | 1 068 | 1 132 | **+34%** |
+| 16 — the same, plus the `Object[]` every `CallTarget.call` allocates | 1 368 | 1 508 | **+19%** |
+| Mezze | 1 971 | 2 018 | +25% |
+
+Min of FIVE runs each, every arm under `-XX:MaxRAMPercentage=80 -XX:+UseSerialGC
+-XX:NewRatio=1 -Xss64m`, 6.55e6 frames per pass on both sides (see the regime
+note below — this is the first recursion table where Mezze and Java shared a
+collector).
+
+**JAVA WRITTEN IN THIS SHAPE IS ITSELF 3.3x SLOWER THAN JAVA.** Boxing costs more
+than the call (+679 ps at depth 4 096), the arguments array adds +376, and the two
+together are 1 055 of the 1 565 ps gap — **67%**. What is left over for Mezze's
+own machinery is 510 ps, 1.34x the convention's own floor. So this was never
+interpreter overhead or a Truffle mystery: it is `Object`-typed arguments, and a
+language that compiles to `CallTarget.call` pays it whatever its front end does.
+
+**WHY ORDINARY CALLS ARE 184 ps AND THESE ARE NOT.** Nothing about the convention
+changed between them — what changed is inlining. Graal's partial escape analysis
+deletes both the box and the `Object[]` once the callee is inlined into the
+caller, and at ~184 ps that is what happens. **Recursion is precisely the shape
+that defeats inlining**: past the horizon the call is real, so both allocations
+become real too.
+
+Confirmed independently by allocation, holding TOTAL FRAMES EQUAL at 1.39e8
+(`surface:37`, bytes summed from a Serial-GC log as `before_i - after_{i-1}`,
+eden shrunk to 16m so the counter resolves):
+
+| depth | allocated | bytes/frame |
+|---|---|---|
+| 64 | 1 249 MB | 9.40 |
+| 4 096 | 2 172 MB | **16.35** |
+
+Equal frames and unequal allocation is the inlining horizon itself: ~16 B/frame
+is one live small object where the shallow arm, whose values also all sit inside
+the `Long.valueOf` cache (-128…127), gets away with 9.40.
+
+**WHAT THIS MEANS FOR THE FIX.** The 510 ps residual is worth having but it is not
+where the money is; the 1 055 ps is, and no amount of front-end work touches it
+while arguments cross a `CallTarget` as `Object`. The directions worth pricing,
+in order: (a) extend the inlining horizon for self-recursion, since inlining is
+already the thing that makes the convention free everywhere else; (b) a primitive
+entry point for self-recursive direct calls, so the box never forms. NOT attempted
+here — measured first, deliberately.
+
+### REGIME NOTE: Mezze and Java stopped sharing a collector on 2026-12-12
+
+`a4de907ce` ("declarative build/run configuration") removed `-Xmx4g`,
+`-XX:+UseSerialGC`, `-XX:NewRatio=1` and the CDS archive from the built launcher
+BY DESIGN — a launcher carries no tuning, those belong to the app's `jvm`. In the
+same change `MEZZE_JAVA_OPTS` stopped REPLACING the defaults and now APPENDS.
+
+Both are right, and together they silently broke the comparison: `bench/java/run.sh`
+still pins Serial GC + NewRatio=1 and still says it does so to "match DEFAULT_OPTS
+in a built case's launcher", so from 2026-12-12 every Mezze row was G1 and every
+Java row was Serial — the exact error that script's own comment exists to prevent.
+Re-measuring this table under a matched regime moved Mezze 2-3% (1 935 -> 1 989 at
+depth 4 096), so nothing already published is retracted; but the ratios taken
+between 2026-12-12 and 2026-12-15, the scalar-ABI declaration sweep among them,
+are cross-collector and only safe because allocation is small in them.
+
+Pass the regime explicitly on BOTH sides from here — it appends now, so
+`MEZZE_JAVA_OPTS='-XX:+UseSerialGC -XX:NewRatio=1 …'` no longer costs you the
+vector module and the Bug-78 flag the way it did before 2026-12-12.

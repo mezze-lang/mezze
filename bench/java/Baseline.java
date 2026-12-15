@@ -253,9 +253,60 @@ public final class Baseline {
         return acc;
     }
 
+    /** DEPTH of the three recursion kernels below, from argv[2]. The Mezze peer
+     *  (`surface:37`) takes its depth from argv[3] for the same reason: one build
+     *  has to sweep every depth, because the per-frame cost was suspected of
+     *  being depth-dependent and turned out to be flat. */
+    static int recDepth = 1024;
+
+    /** 14. NON-TAIL SELF-RECURSION, PRIMITIVE — `surface:37`.
+     *  Deliberately NOT tail recursive: the `+` happens after the call returns,
+     *  so no compiler on either side may turn it into a loop. This is the
+     *  comparand the 4.4x was measured against. */
+    static long rsumPrim(long n) {
+        return n <= 0 ? 0 : n + rsumPrim(n - 1);
+    }
+    static long recPrim(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += rsumPrim(recDepth);
+        return acc;
+    }
+
+    /** 15. THE SAME RECURSION, BOXED. One mechanism added to kernel 14 and
+     *  nothing else: the argument and the result cross the call as `Long`
+     *  instead of `long`. Mezze's `CallDirect1` passes `Object`, so every frame
+     *  past the inlining horizon boxes — and above depth 127 the `Long.valueOf`
+     *  cache stops absorbing it. Its gap to 14 is the PRICE OF BOXING ALONE. */
+    static Object rsumBoxed(Object n) {
+        long v = (Long) n;
+        return v <= 0 ? 0L : v + (Long) rsumBoxed(v - 1);
+    }
+    static long recBoxed(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += (Long) rsumBoxed((long) recDepth);
+        return acc;
+    }
+
+    /** 16. THE SAME RECURSION, THROUGH TRUFFLE'S ACTUAL ABI. Kernel 15 plus the
+     *  `Object[]` every `CallTarget.call` allocates for its arguments. This is
+     *  the shape a Mezze frame really has, written in Java, so its distance from
+     *  kernel 14 is the whole cost of the calling convention — and whatever gap
+     *  REMAINS between this and Mezze is the part the convention does NOT
+     *  explain. */
+    static Object rsumArr(Object[] a) {
+        long v = (Long) a[0];
+        return v <= 0 ? 0L : v + (Long) rsumArr(new Object[] { v - 1 });
+    }
+    static long recArr(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += (Long) rsumArr(new Object[] { (long) recDepth });
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
+        if (args.length > 2) recDepth = Integer.parseInt(args[2]);
         String label;
         java.util.function.LongUnaryOperator f;
         switch (k) {
@@ -272,7 +323,10 @@ public final class Baseline {
             case 11 -> { label = "11 ability mono   "; f = Baseline::abilityMono; }
             case 12 -> { label = "12 ability mega   "; f = Baseline::abilityMega; }
             case 13 -> { label = "13 spawn+join vthr"; f = Baseline::spawnJoin; }
-            default -> { System.out.println("usage: Baseline <1-13> <n>"); return; }
+            case 14 -> { label = "14 rec prim       "; f = Baseline::recPrim; }
+            case 15 -> { label = "15 rec boxed      "; f = Baseline::recBoxed; }
+            case 16 -> { label = "16 rec Object[]   "; f = Baseline::recArr; }
+            default -> { System.out.println("usage: Baseline <1-16> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);
