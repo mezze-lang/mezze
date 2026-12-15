@@ -201,9 +201,19 @@ class ImportDiagnosticsTest {
         val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("let f = { a: Int } -> return { val = a }"))
         assertTrue(e.message.contains("std::effects::early_return") && e.message.contains("`use std::effects::early_return::{ return }`"), e.message)
         assertTrue(!e.message.contains("Did you mean to call an effect operation"), "the import comes first: ${e.message}")
+        // …and the operation is the alternative, as `mez check` says it. (Until every stdlib effect was known by name
+        // without a snapshot, a test never saw `Return` here, and passed on the plain "is exported from" text.)
+        assertTrue(e.message.contains("It performs the `Return` effect") && e.message.contains("`Return.return`"), e.message)
         val import = e.fixHints.filterIsInstance<FixHint.Import>().single()
         assertEquals("return", import.name)
         assertEquals("std::effects::early_return", import.candidateModules.first())
+    }
+
+    /** A stdlib effect written with no import is an effect not imported — as `mez check` says, not an undefined name. */
+    @Test
+    fun `a stdlib effect written without its import is an effect not imported`() {
+        val e = only(ErrorCode.V0505_EFFECT_NOT_DEFINED, errorsOf("let f = {} -> Return.return { val = 1 }"))
+        assertEquals("Effect 'Return' is not defined or not imported. Did you forget to import it with 'use'?", e.message)
     }
 
     @Test

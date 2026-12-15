@@ -272,6 +272,13 @@ object PrecompiledStdlib {
 
             preludeImportContext = tc.loadPreludeModulesPublic(importResolver)
             loadedModules = tc.getCachedPreludeLoadedModules() ?: emptyMap()
+            // Every stdlib module's effects and abilities, known by name as the snapshot's headers make
+            // them known (see the branch above): read from source, nothing checked. Without them a
+            // JVM with no snapshot — every :typechecker test — knew only those of the modules something
+            // had happened to check, and the same program read otherwise than under `mez check`:
+            // `return { val = a }` was not offered `Return`'s operation, and `Return.return` with no
+            // import was an undefined variable rather than an effect not imported.
+            ModuleTypeChecker.preloadLazyHeaders(sourceHeaders(moduleLoader.getResolver()))
             compiledPrelude = CompiledModuleInterface.fromImportContext(preludeImportContext)
 
             val cached = tryLoadTypedModulesFromResource()
@@ -552,6 +559,23 @@ object PrecompiledStdlib {
         val all = HashMap<Hash, TypedAstModule>(stdlibTypedModules)
         for ((_, m) in ModuleTypeChecker.getAllCachedModules()) m.typedModule?.let { all.putIfAbsent(it.hash, it) }
         return all.values
+    }
+
+    /**
+     * The effect and ability declarations of every stdlib module, stamped, as read from its source:
+     * what the snapshot carries as its headers ([StdlibSnapshotData.headers]), for a process that has
+     * no snapshot. Resolving a module parses and stamps it; nothing is typechecked.
+     */
+    private fun sourceHeaders(resolver: ModuleResolver): List<com.mezze.language.parsedast.ParsedDecl> {
+        val manifest = PrecompiledStdlib::class.java.classLoader.getResourceAsStream("std/MANIFEST.txt")
+            ?.bufferedReader()?.use { it.readLines() }
+            ?: error("Compiler internal error: std/MANIFEST.txt is not on the classpath — rebuild :stdlib")
+        return manifest.filter { it.isNotBlank() && !it.substringAfterLast('/').startsWith("_") }.flatMap { file ->
+            val path = ModulePath(file.removeSuffix(".mz").split('/'))
+            resolver.resolveModule(path).parsedModule?.decls.orEmpty().filter {
+                it is com.mezze.language.parsedast.ParsedEffectDecl || it is com.mezze.language.parsedast.ParsedAbilityDecl
+            }
+        }
     }
 
     private fun typeCheckEveryStdlibModule(loader: ModuleLoader, checker: ModuleTypeChecker) {

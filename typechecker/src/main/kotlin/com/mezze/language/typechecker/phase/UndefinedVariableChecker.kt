@@ -145,8 +145,12 @@ internal fun checkUndefinedVariables(
                         undefinedVar.loc!!, similarNames.take(3)
                     ))
                 }
-                // Bring it in: the editor adds it to an existing `use` of that module, or writes one.
-                if (importFrom.isNotEmpty()) add(FixHint.Import(undefinedVar.loc!!, undefinedVar.name, importFrom))
+            }
+            // Bring it in: the editor adds it to an existing `use` of that module, or writes one. Also for an
+            // effect's operation a module exports as a function (`return`): the message names that import first,
+            // and the fix is the same — under `mez check`, where `Return` is known, it had been left out.
+            if (undefinedVar.loc != null && privateItemForFix == null && importFrom.isNotEmpty()) {
+                add(FixHint.Import(undefinedVar.loc!!, undefinedVar.name, importFrom))
             }
         }
         TypeChecker.TypeCheckError(
