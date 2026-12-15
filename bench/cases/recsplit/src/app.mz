@@ -15,22 +15,53 @@
 ##                               record carried in a parameter. PEA scalarises
 ##                               the first and cannot the second, which PERF-LOG
 ##                               item 6 prices at 159 ps against ~3 769.
-##   the SPREAD        k4 - k3   `{ ...r, a = i }` against `{ a = i, b = r.b }`,
+##   the SPREAD        k5 - k4   `{ ...r, a = i }` against `{ a = i, b = r.b }`,
 ##                               the same new record written without a spread.
 ##                               A spread lowers to a `__spread__` field carrying
 ##                               the WHOLE source record, which PERF-LOG measured
 ##                               at 40-50x before a pass reached it.
 ##   the FIELD READ    k2 - k1   reading `r.a` every iteration with no record
 ##                               built at all.
-##   ARITY             k5 - k1   kernel 1 carries two parameters and the record
+##   ARITY             k6 - k1   kernel 1 carries two parameters and the record
 ##                               kernels carry three, and allocsurface already
 ##                               measured the fused-tier arity cliff at ~2.6x
-##                               for FOUR. k5 is three parameters of plain Ints,
+##                               for FOUR. k6 is three parameters of plain Ints,
 ##                               so whatever the third parameter costs is in it
 ##                               and is NOT the record's.
 ##
-## READ k5, NOT k1, AS THE CONTROL for the record kernels — ab.sh rule 6. k1 is
+## READ k6, NOT k1, AS THE CONTROL for the record kernels — ab.sh rule 6. k1 is
 ## here only to price the field read and to show the machine is sane.
+##
+## THE NUMBERING ABOVE WAS OFF BY ONE until 2026-12-15 — it called the spread
+## `k4 - k3` and the arity control `k5`, while the labels this case actually
+## prints are k4 "carried, explicit", k5 "carried, spread" and k6 "arity control
+## x3". Corrected above. bench/java/README.md cited k4/k5 correctly all along.
+##
+## ── K5 AND K11 ARE BIMODAL PER PROCESS. DO NOT A/B THEM WITH A MIN. ─────────
+## Nine separate processes, n=2e7, matched regime, the SAME binary:
+##
+##   k4  carried explicit   437 439 509 460 427 434 464 457 419   unimodal, +-10%
+##   k5  carried spread    8981 8911 8981 3324 9094 9319 9076 8970 9151
+##   k11 spread, dropped   1130 1146 7097 7240 7198 7329 6956 7041 1233
+##
+## k11's modes are ~1 170 and ~7 100, SIX TIMES APART, with a third of runs low;
+## k5's are ~3 300 and ~9 000. This is ab.sh rule 1's compilation lottery ("the
+## same binary gave one kernel 215, 7097 and 7474 ps on three runs") and the same
+## illness records.md records for the collfold map row.
+##
+## WHAT IT ALREADY COST: the figures in perf/coverage.tsv's header (spread dropped
+## 1 051, carried 3 027/3 107) are LOW-MODE draws recorded as the number. A later
+## min-of-FIVE landed five times in the high mode and read 7 047, which looks
+## exactly like a 6.7x regression and is not one. Both are real modes of one
+## binary. A minimum is only a floor when there IS one floor.
+##
+## HOW TO A/B THESE: nine processes or more per arm, report the mode structure,
+## and compare mode to mode. MEZZE_FORCE_LONG_SPREAD=1 is UNIMODAL by contrast
+## (k5 9 983-10 589, k11 423-576 over nine), so an ON-vs-OFF min comparison pits
+## one tight distribution against a draw from two — which is how "carried is 1.48x
+## worse" came out: that is ON against the LOW mode. Against the high mode it is
+## 1.15x. The AOT-only verdict HOLDS either way, since forcing beats both of
+## k11's modes (2.7x / 16x) and loses to both of k5's (3.1x / 1.15x).
 ##
 ## ONE KERNEL PER PROCESS — see bench/scripts/ab.sh.
 use std::collections::seq
