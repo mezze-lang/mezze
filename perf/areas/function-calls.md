@@ -162,9 +162,38 @@ measured replacement.
   one unrelated `captures=1` body to safe and left row 3 at 13 337 against its
   11 506 baseline. Reverted; the reasoning is recorded in the guard itself.
 
-  **SO THE FIX IS TO RUN THE GUARD AFTER SUBSTITUTION**, when the callback body is
-  concrete and `x * 2` has become a primitive op — not to widen it beforehand, and
-  not Piece 5's stripping, which is a consequence rather than the cause.
+  **FIXED 2026-12-15 — 13.2x, and the two-callback cliff with it.** Two changes
+  that only work together:
+
+  1. `closureBodiesAt` CONCRETISES a named callback's body with the type its use
+     settled, by unifying the declaration's scheme against the `TypedVar`'s type
+     at the call site. A named callback used to be harvested as its
+     DECLARATION's generic lambda.
+  2. `isSafeToInline` then accepts a method-style call whose RECEIVER TYPE IS
+     CONCRETE, because monomorphisation has already settled which impl answers
+     it, so splicing cannot change the dispatch.
+
+  Either alone does nothing — (2) was tried alone first and the receiver is never
+  concrete on a generic body.
+
+  | row | before | after | |
+  |---|---|---|---|
+  | 1 inline (control) | 788 | 770 | unchanged |
+  | **3 own HOF** | 11 506 | **872** | **13.2x** |
+  | **4 own HOF, 2 callbacks** | 11 076 | **892** | **12.4x** |
+  | **7 own HOF, no dict** | 10 977 | **870** | **12.6x** |
+
+  **It restores the pre-`00f2c4e23` numbers (886 and 913) WITHOUT the by-name
+  dictionary fallback that commit correctly deleted** — the dispatch is settled by
+  mono rather than guessed by name at run time. All four checksums identical with
+  the flag on and off (`MEZZE_SPLICE_CONCRETE=0`); `:typechecker:test`,
+  `:ast:test`, `:interpreter:test`, `:cli:test` and `:cli:nativeCompile` green.
+
+  **BREADTH, measured rather than assumed: user-defined HOFs only.** `collfold`'s
+  collection folds do not move (seq 211 against 220, set 2258 against 2289),
+  because those callbacks go to NATIVE folds rather than to a HOF mono
+  specialises. Piece 5's param stripping stays off and is still unsafe; it was
+  never the cause.
 
 - **A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).
   With one callback the HOF is specialised and inlined to nothing — every call

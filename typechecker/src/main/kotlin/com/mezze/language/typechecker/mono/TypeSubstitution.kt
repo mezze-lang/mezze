@@ -454,8 +454,17 @@ object LambdaSubstitution {
                         // A field access on a `TypedVar` is a plain
                         // record read (e.g. `env.x`) — safe.
                         if (fn.record !is TypedVar) {
-                            safe = false
-                            return
+                            // A CONCRETE receiver has its dispatch already
+                            // settled, so splicing cannot change it. This only
+                            // helps because `closureBodiesAt` now concretises a
+                            // named callback's body with the type its use
+                            // settled — on the GENERIC body the receiver still
+                            // carries variables and this test is always false,
+                            // which is why relaxing the guard alone did nothing.
+                            if (!isConcrete(fn.record.type)) {
+                                safe = false
+                                return
+                            }
                         }
                     }
                     x.forEachChild { walk(it) }

@@ -1750,9 +1750,45 @@ class Monomorphizer(
                     is TypedVar -> {
                         val b = value.binding
                         if (b is BindingRef.ByHash) {
-                            val referenced = declIndex[b.hash]?.value
+                            val refDecl = declIndex[b.hash]
+                            val referenced = refDecl?.value
                             if (referenced is com.mezze.language.typedast.TypedLambda) {
-                                out[entry.name] = referenced
+                                // CONCRETISE WITH THE TYPE THIS USE SETTLED.
+                                //
+                                // A named callback is harvested as its
+                                // DECLARATION's lambda, which for an
+                                // unannotated `{ x } -> x * 2 + 1` is generic —
+                                // and `isSafeToInline` then punts the whole
+                                // splice because `*` is an ability method on a
+                                // variable receiver. `value.type` is the
+                                // concrete function type at this use
+                                // (`{x: Int} -> Int`), so unifying the
+                                // declaration's scheme against it gives the
+                                // bindings that make the body concrete, which is
+                                // what lets the guard see a settled dispatch.
+                                val tps = refDecl.typeParams
+                                var body = referenced
+                                if (tps.isNotEmpty() && SPLICE_CONCRETE_BODY) {
+                                    val binds = HashMap<String, MezzeType>()
+                                    if (unify(refDecl.scheme.type, value.type, binds)
+                                        && tps.all { binds.containsKey(it.name) }
+                                    ) {
+                                        // `typeParams` are name-only; the body's
+                                        // TypeVars carry the ids the typechecker
+                                        // assigned, so map by NAME (the same
+                                        // approach as `buildSubstitution`, which
+                                        // is private to the class).
+                                        val sub = HashMap<com.mezze.language.ast.TypeVar, MezzeType>()
+                                        for (tv in collectTypeVarsInOrder(refDecl.scheme.type, sortFields = false)) {
+                                            binds[tv.name]?.let { sub[tv] = it }
+                                        }
+                                        val applied = TypeSubstitution.applyExpr(referenced, sub)
+                                        if (applied is com.mezze.language.typedast.TypedLambda) {
+                                            body = applied
+                                        }
+                                    }
+                                }
+                                out[entry.name] = body
                             }
                         }
                     }
@@ -1767,6 +1803,15 @@ class Monomorphizer(
          *  flipped to on after both env-var settings ran green on the
          *  full :interpreter:test suite (5325 passed, 0 failed).
          *  MEZZE_MONO_CLOSURES=0 remains a runtime kill-switch. */
+        /**
+         * Concretise a NAMED callback's body with the type its use settled,
+         * before the splice's purity guard inspects it.
+         * `MEZZE_SPLICE_CONCRETE=0` restores the generic body.
+         */
+        val SPLICE_CONCRETE_BODY: Boolean by lazy {
+            System.getenv("MEZZE_SPLICE_CONCRETE") != "0"
+        }
+
         val closuresEnabled: Boolean by lazy {
             System.getenv("MEZZE_MONO_CLOSURES") != "0"
         }
