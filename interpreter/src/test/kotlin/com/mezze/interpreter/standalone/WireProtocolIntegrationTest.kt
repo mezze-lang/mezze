@@ -50,6 +50,7 @@ class WireProtocolIntegrationTest {
             // Send HELLO
             WireFrameCodec.writeFlush(out, WireFrame.of(MessageType.HELLO, Hello(
                 client = "wire-protocol-integration-test",
+                hashScheme = com.mezze.language.ast.hashing.HashScheme.VERSION,
                 capabilities = listOf("core", "exit_code"),
             )))
 

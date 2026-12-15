@@ -663,6 +663,9 @@ object NativeBuildPath {
             irElementSizes = irElementSizes,
             engineOptions = engine.fromToml,
             engineOverrides = engine.fromFlags,
+            // What the app's hashes mean: the runtime that loads it checks this first.
+            hashScheme = RuntimeHandshake.hashScheme,
+            mezVersion = RuntimeHandshake.mezVersion,
         )
     )
 

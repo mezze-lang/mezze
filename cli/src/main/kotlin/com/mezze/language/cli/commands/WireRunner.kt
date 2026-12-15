@@ -1821,6 +1821,8 @@ internal class WireSession private constructor(
             termRows = termRows,
             termCols = termCols,
             term = term,
+            mezVersion = RuntimeHandshake.mezVersion,
+            hashScheme = RuntimeHandshake.hashScheme,
         )))
         val reply = try {
             WireFrameCodec.read(fromChild)
@@ -1832,10 +1834,17 @@ internal class WireSession private constructor(
             return null
         }
         return when (reply.type) {
-            MessageType.WELCOME -> reply.decode<Welcome>().agreedCapabilities
+            MessageType.WELCOME -> {
+                val welcome = reply.decode<Welcome>()
+                // A runtime older than its own refusal says WELCOME to anything: refuse it here.
+                RuntimeHandshake.refusal(welcome)?.let { why ->
+                    System.err.println("${Glyphs.CROSS} ${RuntimeHandshake.withRuntimePath(why)}")
+                    return null
+                }
+                welcome.agreedCapabilities
+            }
             MessageType.REJECT -> {
-                val r = reply.decode<Reject>()
-                System.err.println("Error: runtime rejected handshake (${r.reason}): ${r.detail}")
+                System.err.println("${Glyphs.CROSS} ${RuntimeHandshake.rejected(reply.decode<Reject>())}")
                 null
             }
             else -> {

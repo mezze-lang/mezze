@@ -529,3 +529,33 @@ tasks.register<Test>("bench") {
     // Always re-run; bench output is informational, never up-to-date.
     outputs.upToDateWhen { false }
 }
+
+// ─── Runtime build identity ─────────────────────────────────────────────
+//
+// `META-INF/mezze/runtime-build.properties`: which mez built this runtime, as
+// `VERSION+GIT_SHA` — the form the CLI gives its own (ProjectStore.binaryIdentity).
+// The runtime reports it in WELCOME, so a refused handshake can name the build
+// the runtime came from (RuntimeBuild.kt).
+val runtimeBuildDir = layout.buildDirectory.dir("generated/runtime-build")
+val generateRuntimeBuild by tasks.registering {
+    description = "Write the runtime's build identity (version + git SHA) as a resource."
+    val versionString = project.version.toString()
+    val gitSha = try {
+        val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        proc.inputStream.bufferedReader().readLine()?.trim() ?: "unknown"
+    } catch (_: Exception) { "unknown" }
+    inputs.property("version", versionString)
+    inputs.property("gitSha", gitSha)
+    val out = runtimeBuildDir
+    outputs.dir(out)
+    doLast {
+        val dir = out.get().asFile.resolve("META-INF/mezze")
+        dir.mkdirs()
+        dir.resolve("runtime-build.properties").writeText("version=$versionString+$gitSha\n")
+    }
+}
+sourceSets["main"].resources.srcDir(runtimeBuildDir)
+tasks.named("processResources") { dependsOn(generateRuntimeBuild) }

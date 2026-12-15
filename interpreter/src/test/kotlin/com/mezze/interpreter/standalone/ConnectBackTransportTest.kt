@@ -64,6 +64,7 @@ class ConnectBackTransportTest {
             writeBytes(StoreSerialization.serializeEmbeddedAppMeta(StoreSerialization.EmbeddedAppMeta(
                 appName = "t", entryHash = main.hash.hex, entryName = "main",
                 performerRecords = checked.performerRecords.map { it.toList() }, resultPrintType = null,
+                hashScheme = com.mezze.language.ast.hashing.HashScheme.VERSION,
             )))
         }
         return Load(fnsCborPath = fns.path, metaCborPath = meta.path, cwd = dir.toString())
@@ -95,7 +96,8 @@ class ConnectBackTransportTest {
                 val inp = socket.getInputStream()
 
                 WireFrameCodec.writeFlush(out, WireFrame.of(MessageType.HELLO, Hello(
-                    client = "connect-back-test", capabilities = listOf("core", "exit_code"))))
+                    client = "connect-back-test", capabilities = listOf("core", "exit_code"),
+                    hashScheme = com.mezze.language.ast.hashing.HashScheme.VERSION)))
                 assertEquals(MessageType.WELCOME, WireFrameCodec.read(inp)?.type, "the handshake survives the JVM's own output")
 
                 WireFrameCodec.writeFlush(out, WireFrame.of(MessageType.LOAD, load))

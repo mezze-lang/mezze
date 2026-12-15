@@ -86,6 +86,12 @@ data class MezzeHash private constructor(
  * covers, to an encoding in [MezzeHashBuilder], or to the digest. Not for a new
  * construct that existing code cannot contain.
  *
+ * It is THE hash-encoding version: the golden tests (`DeclIdentityGoldenTest`,
+ * `TypedHashGoldenTest`, `StdlibHashGoldenTest`) pin it beside full hash values,
+ * so an encoding change fails them until this is bumped and the values updated;
+ * the wire handshake (`com.mezze.wire.Toolchain`) and a built app's metadata
+ * (`EmbeddedAppMeta.hashScheme`) carry it, and a runtime of another refuses the code.
+ *
  *  1: SHA-512 over the walk, unversioned.
  *  2: the scheme digested first; a lambda's hash covers the types it is lowered at.
  */

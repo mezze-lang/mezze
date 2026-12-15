@@ -32,7 +32,7 @@ object EmbeddedAppLoader {
             val descBytes = readEntry(cl, "META-INF/mezze/embedded-app.meta")
                 ?: return  // resource present but descriptor missing — abort
 
-            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes)
+            val desc = StoreSerialization.deserializeEmbeddedAppMeta(descBytes, RuntimeBuild.version)
             if (System.getProperty("org.graalvm.nativeimage.imagecode") == "buildtime") {
                 // A native image keeps what is decoded here, in its heap: decode it all.
                 EmbeddedApp.functions = StoreSerialization.deserializeFunctionIRList(fnBytes)

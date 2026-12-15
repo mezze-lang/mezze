@@ -75,6 +75,7 @@ class EvalServingTest {
             entryName = null,
             performerRecords = emptyList(),
             resultPrintType = printType,
+            hashScheme = com.mezze.language.ast.hashing.HashScheme.VERSION,
         )
     )
 

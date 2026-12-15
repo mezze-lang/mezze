@@ -1,5 +1,6 @@
 package com.mezze.interpreter.standalone
 
+import com.mezze.language.ast.hashing.HashScheme
 import com.mezze.wire.Hello
 import com.mezze.wire.MessageType
 import com.mezze.wire.Reject
@@ -101,7 +102,7 @@ class SocketTransportAuthTest {
         // The boundary: the gate must open for a legitimate client, or it is just a
         // closed door.
         val secret = "d".repeat(64)
-        val frames = handshakeWith(Hello(client = "mez-repl", token = secret), requiredToken = secret)
+        val frames = handshakeWith(Hello(client = "mez-repl", token = secret, hashScheme = HashScheme.VERSION), requiredToken = secret)
 
         assertTrue(frames.none { it.type == MessageType.REJECT },
             "a client presenting the session token must pass: ${frames.map { it.type }}")
@@ -115,7 +116,7 @@ class SocketTransportAuthTest {
         // The default transport is inherited pipes, where the OS already decided who
         // may write. Demanding a secret there would break every existing client for
         // no gain.
-        val frames = handshakeWith(Hello(client = "mez-dev"), requiredToken = null)
+        val frames = handshakeWith(Hello(client = "mez-dev", hashScheme = HashScheme.VERSION), requiredToken = null)
         assertTrue(frames.any { it.type == MessageType.WELCOME },
             "stdio must handshake unchanged: ${frames.map { it.type }}")
     }
@@ -124,7 +125,7 @@ class SocketTransportAuthTest {
     @Test
     fun `a stray token on stdio is harmless`() {
         // A client that always sets the field should not be punished for it.
-        val frames = handshakeWith(Hello(client = "mez-dev", token = "whatever"), requiredToken = null)
+        val frames = handshakeWith(Hello(client = "mez-dev", token = "whatever", hashScheme = HashScheme.VERSION), requiredToken = null)
         assertTrue(frames.any { it.type == MessageType.WELCOME })
     }
 

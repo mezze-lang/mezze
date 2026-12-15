@@ -148,14 +148,24 @@ internal class RuntimeSession private constructor(
             // of any socket client (see WireListener / the socket-token rules).
             WireFrameCodec.writeFlush(
                 out,
-                WireFrame.of(MessageType.HELLO, Hello(client = client, token = session.token)),
+                WireFrame.of(MessageType.HELLO, Hello(
+                    client = client, token = session.token,
+                    mezVersion = RuntimeHandshake.mezVersion, hashScheme = RuntimeHandshake.hashScheme,
+                )),
             )
             val reply = try { WireFrameCodec.read(input) } catch (_: Exception) { null }
             when (reply?.type) {
-                MessageType.WELCOME -> return RuntimeSession(socket, out, input)
+                MessageType.WELCOME -> {
+                    // A runtime older than its own refusal says WELCOME to anything: refuse it here.
+                    val why = RuntimeHandshake.refusal(reply.decode<com.mezze.wire.Welcome>())
+                        ?: return RuntimeSession(socket, out, input)
+                    System.err.println("${Glyphs.CROSS} $why")
+                }
                 MessageType.REJECT -> {
                     val r = reply.decode<Reject>()
-                    System.err.println("${Glyphs.CROSS} the runtime refused the connection: ${r.reason}")
+                    // The reason alone for anything else: a refused token says nothing about why.
+                    val shown = if (r.reason == com.mezze.wire.Toolchain.REJECT_REASON) r.detail else r.reason
+                    System.err.println("${Glyphs.CROSS} the runtime refused the connection: $shown")
                 }
                 null -> System.err.println("${Glyphs.CROSS} the runtime closed the connection before WELCOME")
                 else -> System.err.println("${Glyphs.CROSS} unexpected handshake reply: ${reply.type}")

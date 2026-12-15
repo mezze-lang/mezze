@@ -639,6 +639,12 @@ object RuntimeServer {
             )))
             throw WireProtocolException("PROTO_VERSION", "incompatible major version")
         }
+        // Code arrives by hash: a client whose hashes are computed another way
+        // would have this runtime run something other than what it named.
+        com.mezze.wire.Toolchain.refusal(RuntimeBuild.version, RuntimeBuild.hashScheme, hello.mezVersion, hello.hashScheme)?.let { why ->
+            send(WireFrame.of(MessageType.REJECT, com.mezze.wire.Reject(reason = com.mezze.wire.Toolchain.REJECT_REASON, detail = why)))
+            throw WireProtocolException("PROTO_HASH_ENCODING", why)
+        }
         val agreedMinor = minOf(hello.versionMinor, WireProtocol.PROTOCOL_VERSION_MINOR)
         val agreedCaps = hello.capabilities.intersect(ADVERTISED_CAPABILITIES.toSet()).toList()
         send(WireFrame.of(MessageType.WELCOME, Welcome(
@@ -825,12 +831,14 @@ object RuntimeServer {
         val shipped: List<FunctionIR>
         val meta: StoreSerialization.DeserializedEmbeddedAppMeta
         try {
+            // The meta first: it says what the functions' hashes mean.
+            meta = StoreSerialization.deserializeEmbeddedAppMeta(metaFile.readBytes(), RuntimeBuild.version)
             shipped = StoreSerialization.deserializeFunctionIRList(fnsFile.readBytes())
-            meta = StoreSerialization.deserializeEmbeddedAppMeta(metaFile.readBytes())
         } catch (e: Exception) {
             state.forgetLoadedClosure()
             sendExited(send, state, code = 1, reason = "error", detail = ExitDetail(
-                message = "decode failed: ${e.javaClass.simpleName}: ${e.message}"
+                message = if (e is StoreSerialization.HashEncodingMismatchException) e.message ?: ""
+                else "decode failed: ${e.javaClass.simpleName}: ${e.message}"
             ))
             return
         }
@@ -1174,8 +1182,8 @@ object RuntimeServer {
         val functions: List<FunctionIR>
         val meta: StoreSerialization.DeserializedEmbeddedAppMeta
         try {
+            meta = StoreSerialization.deserializeEmbeddedAppMeta(metaFile.readBytes(), RuntimeBuild.version)
             functions = StoreSerialization.deserializeFunctionIRList(fnsFile.readBytes())
-            meta = StoreSerialization.deserializeEmbeddedAppMeta(metaFile.readBytes())
         } catch (e: Exception) {
             return EvalPrep.Refused(
                 EvalError.Kind.DECODE_FAILED,
@@ -1558,13 +1566,14 @@ object RuntimeServer {
         val rt = Runtime.version().toString()
         val vendor = System.getProperty("java.vm.vendor") ?: "unknown"
         return RuntimeInfo(
-            runtimeVersion = "0.1.0",
+            runtimeVersion = RuntimeBuild.version,
             runtimeGitSha = "",
             jvmVendor = vendor,
             jvmVersion = rt,
             truffleVersion = "24.2.2",
             languagesAvailable = listOf(MezzeLanguage.ID),
             jitEnabled = (System.getenv("MEZZE_JIT") == "1"),
+            hashScheme = RuntimeBuild.hashScheme,
         )
     }
 }

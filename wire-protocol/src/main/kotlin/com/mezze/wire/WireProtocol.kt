@@ -229,6 +229,15 @@ data class Hello(
      * (the codec sets `ignoreUnknownKeys` and `encodeDefaults = false`).
      */
     @SerialName("token") val token: String? = null,
+    /**
+     * The mez that is connecting: its version (`VERSION+GIT_SHA`) and the hash
+     * encoding (`HashScheme.VERSION`) its compiler names code by. Code is LOADed
+     * by hash, so a runtime refuses a client whose hashes mean something else —
+     * see [Toolchain]. Null from a client older than the check, which is refused
+     * for the same reason: it cannot say what its hashes mean.
+     */
+    @SerialName("mez_version") val mezVersion: String? = null,
+    @SerialName("hash_scheme") val hashScheme: Int? = null,
 )
 
 @Serializable
@@ -262,6 +271,12 @@ data class RuntimeInfo(
     @SerialName("term_rows") val termRows: Int = 0,
     @SerialName("term_cols") val termCols: Int = 0,
     @SerialName("term") val term: String = "",
+    /**
+     * The hash encoding the runtime reads code by — the client's half of the
+     * [Toolchain] check, against a runtime older than the server-side refusal.
+     * Null from such a runtime. [runtimeVersion] names the mez that built it.
+     */
+    @SerialName("hash_scheme") val hashScheme: Int? = null,
     // NOTE: deliberately NO `token` field here. The session secret travels
     // client → server in [Hello] and never comes back: this class is part of
     // [Welcome], and WELCOME is the frame most likely to be logged or traced

@@ -374,6 +374,7 @@ class EvalClosureTest {
             StoreSerialization.EmbeddedAppMeta(
                 appName = "app", entryHash = "ab".repeat(32), entryName = "main",
                 performerRecords = emptyList(),
+                hashScheme = com.mezze.language.ast.hashing.HashScheme.VERSION,
             )
         )
         assertNull(StoreSerialization.deserializeEmbeddedAppMeta(bytes).resultPrintType)

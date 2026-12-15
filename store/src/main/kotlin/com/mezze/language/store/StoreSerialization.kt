@@ -236,10 +236,34 @@ object StoreSerialization {
         val engineOptions: Map<String, String> = emptyMap(),
         /** Engine options from `--engine-opt` at build time; win over the run-time env. */
         val engineOverrides: Map<String, String> = emptyMap(),
+        /**
+         * The hash encoding (`HashScheme.VERSION`) the app's code was compiled
+         * under: its functions are found by hash, and a runtime reading another
+         * encoding would take one function for another. Checked by
+         * [deserializeEmbeddedAppMeta]. Null from a build older than the check —
+         * refused, since it cannot say what its hashes mean.
+         */
+        val hashScheme: Int? = null,
+        /** The mez that compiled the app (`VERSION+GIT_SHA`), for the refusal's message. */
+        val mezVersion: String? = null,
     )
 
     fun serializeEmbeddedAppMeta(meta: EmbeddedAppMeta): ByteArray =
         cbor.encodeToByteArray(EmbeddedAppMeta.serializer(), meta)
+
+    /** An app's code was compiled under another hash encoding than this runtime reads: see [EmbeddedAppMeta.hashScheme]. */
+    class HashEncodingMismatchException(message: String) : RuntimeException(message)
+
+    /** Null when an app compiled under [appScheme] can run here; otherwise why not. */
+    fun hashEncodingRefusal(appScheme: Int?, appMezVersion: String?, runtimeVersion: String?): String? {
+        val here = com.mezze.language.ast.hashing.HashScheme.VERSION
+        if (appScheme == here) return null
+        val built = "this app was compiled by mez ${appMezVersion ?: "(unknown version)"} with " +
+            (if (appScheme == null) "no hash encoding (it predates the check)" else "hash encoding $appScheme")
+        return "$built, but this runtime${runtimeVersion?.let { " (mez $it)" } ?: ""} reads hash encoding $here — " +
+            "its code is found by hash, and a hash names different code under a different encoding. " +
+            "Rebuild the app with the mez whose runtime runs it."
+    }
 
     /**
      * Convenience wrapper used by EmbeddedAppLoader's build-time init —
@@ -247,8 +271,15 @@ object StoreSerialization {
      * performer records to match what `MezzeLanguage.setFunctionsForDirectExecution`
      * expects.
      */
-    fun deserializeEmbeddedAppMeta(bytes: ByteArray): DeserializedEmbeddedAppMeta {
+    @JvmOverloads
+    fun deserializeEmbeddedAppMeta(
+        bytes: ByteArray,
+        /** The reading runtime's mez version, for the refusal's message. */
+        runtimeVersion: String? = null,
+    ): DeserializedEmbeddedAppMeta {
         val raw = cbor.decodeFromByteArray(EmbeddedAppMeta.serializer(), bytes)
+        // Before anything is read by hash: an app of another encoding names other code.
+        hashEncodingRefusal(raw.hashScheme, raw.mezVersion, runtimeVersion)?.let { throw HashEncodingMismatchException(it) }
         return DeserializedEmbeddedAppMeta(
             appName = raw.appName,
             entryHash = raw.entryHash,
