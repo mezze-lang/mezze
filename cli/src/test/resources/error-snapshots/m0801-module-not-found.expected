@@ -1,12 +1,13 @@
-error[M0801]: Module not found: std::doesnotexist. Searched in: stdlib/std/doesnotexist.mz
-  --> m0801-module-not-found.mz:1:1
+error[M0801]: Module not found: std::doesnotexist — 'std' has no module or folder 'doesnotexist'.
+  --> m0801-module-not-found.mz:1:10
    |
  1 | use std::doesnotexist::{ foo }
-     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              ^^^^^^^^^^^^
  2 | let main = {} -> foo
  3 | 
    |
-  = hint: check the module path spelling and ensure the file exists
+  = hint: `std` contains: abilities, bool, char, codebase, codec, collections, comptime, datetime, effects, float, frac, fs, … (22 in all)
+  = hint: searched: stdlib/std/doesnotexist.mz
 
 error[V0702]: Undefined variable or function: foo. Did you mean: Err, Some, Ok
   --> m0801-module-not-found.mz:2:18

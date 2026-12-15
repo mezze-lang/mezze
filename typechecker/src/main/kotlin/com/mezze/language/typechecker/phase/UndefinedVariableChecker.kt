@@ -82,8 +82,11 @@ internal fun checkUndefinedVariables(
                     else emptyList()
                 if (preludeMethodCarriers.isEmpty()) importFrom = freeFunctionCarriers
                 // `q::name` with nothing imported as `q`: the module a `use` would bring in.
+                // Imported is what the module WRITES: a `use` of a module that failed brings no bindings,
+                // and is still not a missing import.
                 val qualifierImported = undefinedVar.qualifier?.fullPath?.let { q ->
-                    importContext?.importedBindings?.keys?.any { it.startsWith("$q::") } == true
+                    importContext?.importedBindings?.keys?.any { it.startsWith("$q::") } == true ||
+                        parsedModule == null || writesQualifier(parsedModule, q)
                 } ?: true
                 val unimportedQualifier = if (undefinedVar.isQualified && !qualifierImported) unimportedModuleFor(undefinedVar, catalog) else null
                 buildString {
@@ -170,6 +173,19 @@ internal fun importAdvice(modulePath: String, name: String, module: ParsedModule
         }
     }
     return "try `use $modulePath::{ $name }`"
+}
+
+/** Whether [module] has a `use` that names something [qualifier] — `use a::q`, `use x as q`, or a group of submodules `use a::{ q }`. */
+private fun writesQualifier(module: ParsedModule, qualifier: String): Boolean = module.decls.any { d ->
+    val (path, alias) = when (d) {
+        is ParsedUseDecl -> d.path to d.alias
+        is ParsedPubUseDecl -> d.path to d.alias
+        else -> return@any false
+    }
+    when (path) {
+        is ParsedUsePath.Module -> (alias ?: path.path.segments.last()) == qualifier || path.path.segments.joinToString("::") == qualifier
+        is ParsedUsePath.Selective -> path.items.any { (it.alias ?: it.name) == qualifier }
+    }
 }
 
 /** The project's own modules (not the stdlib's, which the snapshot answers) that export a value named [name]. */
