@@ -682,3 +682,36 @@ WARMUP-DOMINATED — so 1.32x supersedes it, and every datetime row at n=2e5 in 
 ledger is unusable as a baseline for the same reason. The 1.57x should not have been
 quoted (including by me, as the justification for picking this block) without
 re-measuring first.
+
+### CORRECTION, immediately: the "argument shape" rule is refuted by the table it was drawn from
+
+The section above ends by proposing that the 2.37x is reached by ARGUMENT SHAPE —
+"how much record there is to build" — and calls it the first hint of a triage rule.
+**That is wrong, and the data refuting it was already in hand.** Lined up by shape,
+all eight same-op A/Bs:
+
+| op | arguments | ratio |
+|---|---|---|
+| `sorted_map::empty` | none | 1.17x |
+| `nat::from_int` | 1 long | 1.19x |
+| `instant_from_millis` | 1 long | 1.32x |
+| `frac::numerator` | 1 record | 1.54x |
+| `instant_to_millis` | 1 record | 1.67x |
+| **`frac::add`** | **2 records** | **1.54x** |
+| **`instant_add`** | **2 records** | **2.37x** |
+
+**Two ops of IDENTICAL shape differ by 1.54x in yield.** That is the same shape of
+refutation that killed the parameter-count hypothesis (two one-long ops differing
+3.9x in route cost, `f301a6e62`), arriving by the same route: a new extreme reading
+got an explanation attached before it was checked against the rows already there.
+
+There is a weak monotone trend across the column — more record, more yield — and it
+is worth nothing as a triage rule, because the spread WITHIN a shape (1.54 vs 2.37)
+is as large as the spread ACROSS shapes (1.17 to 2.37). Ranking ~100-150 candidates
+on it would be ranking on noise.
+
+**So the standing conclusion is unchanged and now twice-tested: no static property
+of a native predicts what declaring it buys.** The ops can be measured but not
+ranked, which is exactly why the sweep is run broadly rather than triaged. What the
+batch does establish is the BAND — 1.17-2.37x, floor and ceiling both measured — and
+that it reliably pays something on small-bodied value ops.
