@@ -114,6 +114,30 @@ let go_alt_rec = { i, acc } ->
   if i <= 0 then acc
   else go_alt_rec { i = i - 1, acc = acc + (mk_alt_rec { x = i }).val }
 
+## ── 7. A TWO-FIELD VARIANT PAYLOAD — the one variant shape with NO fusion.
+##      `BytecodeCompiler` fuses a no-payload variant to a cached singleton and a
+##      SINGLE-field one to `MakeVariantSingleFieldPayload`, which stores the raw
+##      value and allocates no record at all. A payload with two fields falls to
+##      `MakeVariantSinglePayload` over a `MakeRecord`, so it allocates the record
+##      AND the variant. Rows 1-6 are all single-field, so nothing measured this.
+let mk_var2 = { x } -> if x > 0 then Pair { a = x, b = x } else Zero
+let go_var2 = { i, acc } ->
+  if i <= 0 then acc
+  else go_var2 {
+    i = i - 1,
+    acc = match mk_var2 { x = i } is
+      Pair { a, b } -> acc + a + b
+      Zero -> acc,
+  }
+
+## ── 8. THE TWO-FIELD RECORD CONTROL for row 7. 7 minus 8 is what the unfused
+##      two-field variant costs over the same record, the way 3 minus 2 is what
+##      the fused single-field one costs.
+let mk_rec2 = { x } -> { a = x, b = x }
+let go_rec2 = { i, acc } ->
+  if i <= 0 then acc
+  else go_rec2 { i = i - 1, acc = acc + (mk_rec2 { x = i }).a + (mk_rec2 { x = i }).b }
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -149,6 +173,18 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "5 Some/None merge", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "5 Some/None merge", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "5 Some/None merge", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 7 then do
+    let f = {} -> go_var2 { i = n, acc = 0 }
+    thrice { f = f }
+    report { name = "7 variant 2-field", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 variant 2-field", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 variant 2-field", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 8 then do
+    let f = {} -> go_rec2 { i = n, acc = 0 }
+    thrice { f = f }
+    report { name = "8 record 2-field ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 record 2-field ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 record 2-field ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else do
     let f = {} -> go_alt_rec { i = n, acc = 0 }
     thrice { f = f }

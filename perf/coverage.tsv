@@ -1057,3 +1057,7 @@ seq	group_by	1909696	3e4	100	seqsurface:7	2026-12-15
 datetime	java_parse_cached	194508	2e5	1	scratch DT.java:2	2026-12-15
 datetime	java_parse_withzone_percall	205947	2e5	1	scratch DT.java:1	2026-12-15
 datetime	java_format_cached	86724	2e5	1	scratch DT.java:3	2026-12-15
+variant	variant_2field_unfused	581	2e5	1	variantcost:7	2026-12-15
+variant	record_2field_control	542	2e5	1	variantcost:8	2026-12-15
+variant	variant_1field_fused	446	2e5	1	variantcost:3	2026-12-15
+variant	record_1field_control	475	2e5	1	variantcost:2	2026-12-15
