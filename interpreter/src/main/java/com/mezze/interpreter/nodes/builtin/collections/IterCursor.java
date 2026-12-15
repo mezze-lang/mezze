@@ -457,7 +457,7 @@ public abstract class IterCursor {
             if (a == END) return END;
             Object b = second.next();
             if (b == END) return END;
-            return MezzeRecord.fromFields(FIELD_FST_SND, new Object[]{a, b});
+            return MezzeRecord.wrapFstSnd(a, b);
         }
     }
 

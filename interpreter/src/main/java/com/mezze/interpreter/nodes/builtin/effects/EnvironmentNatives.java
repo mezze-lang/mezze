@@ -87,10 +87,7 @@ public final class EnvironmentNatives {
         int i = 0;
         for (var entry : env.entrySet()) {
             // Create tuple as a record with k/v fields
-            entries[i++] = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{entry.getKey(), entry.getValue()}
-            );
+            entries[i++] = MezzeRecord.wrapKV(entry.getKey(), entry.getValue());
         }
         return MezzeSeq.fromArray(entries);
     }

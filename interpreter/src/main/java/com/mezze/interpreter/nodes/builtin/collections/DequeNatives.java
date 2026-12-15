@@ -751,10 +751,7 @@ public final class DequeNatives {
         java.util.Iterator<Object> it1 = d1.iterator();
         java.util.Iterator<Object> it2 = d2.iterator();
         while (it1.hasNext() && it2.hasNext()) {
-            result = result.pushBack(MezzeRecord.fromFields(
-                FIELD_FST_SND,
-                new Object[]{it1.next(), it2.next()}
-            ));
+            result = result.pushBack(MezzeRecord.wrapFstSnd(it1.next(), it2.next()));
         }
         return result;
     }
@@ -764,10 +761,7 @@ public final class DequeNatives {
         MezzeDeque result = MezzeDeque.empty();
         long idx = 0;
         for (Object elem : deque) {
-            result = result.pushBack(MezzeRecord.fromFields(
-                new String[]{"val", "idx"},
-                new Object[]{elem, idx}
-            ));
+            result = result.pushBack(MezzeRecord.wrapValIdx(elem, idx));
             idx++;
         }
         return result;
@@ -872,10 +866,7 @@ public final class DequeNatives {
         // Returns deque of {k, v} records
         MezzeDeque result = MezzeDeque.empty();
         for (MezzeMap.Entry entry : (Iterable<MezzeMap.Entry>) (Object) map) {
-            MezzeRecord rec = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{entry.key(), entry.value()}
-            );
+            MezzeRecord rec = MezzeRecord.wrapKV(entry.key(), entry.value());
             result = result.pushBack(rec);
         }
         return result;
@@ -887,10 +878,7 @@ public final class DequeNatives {
         MezzeDeque result = MezzeDeque.empty();
         for (Object entryObj : map.rawEntries()) {
             MezzeSortedMap.RawEntry entry = (MezzeSortedMap.RawEntry) entryObj;
-            MezzeRecord rec = MezzeRecord.fromFields(
-                new String[]{"k", "v"},
-                new Object[]{entry.key(), entry.value()}
-            );
+            MezzeRecord rec = MezzeRecord.wrapKV(entry.key(), entry.value());
             result = result.pushBack(rec);
         }
         return result;

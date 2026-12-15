@@ -51,7 +51,7 @@
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
 | `get` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, list_fold_compare, list_ops_compare, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, qsort_mut, qsort_native, qsort_pure, random_cost, recfields, recordcost, recsplit, seq_fold_compare, seqsurface, setprobe, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
-| `group_by` | 2 119 120 | 100 | 21 191 | 100.0x walk | seqsurface:7 |
+| `group_by` | 1 909 696 | 100 | 19 096 | 90.1x walk | seqsurface:7 |
 | `group_consecutive` | **UNMEASURED** | | | | |
 | `group_consecutive_by` | **UNMEASURED** | | | | |
 | `head` | **UNMEASURED** | | | | |
@@ -127,7 +127,7 @@
 | `upper_bound` | **UNMEASURED** | | | | |
 | `variance` | **UNMEASURED** | | | | |
 | `windows` | 364 353 | 100 | 3 643 | 17.2x walk | seqsurface:5 |
-| `zip` | 1 619 792 | 100 | 16 197 | 76.4x walk | seqsurface:9 |
+| `zip` | 398 120 | 100 | 3 981 | 18.8x walk | seqsurface:9 |
 | `zip3` | **UNMEASURED** | | | | |
 | `zip4` | **UNMEASURED** | | | | |
 | `zip_with` | **UNMEASURED** | | | | |

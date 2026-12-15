@@ -598,8 +598,7 @@ public final class IterNatives {
                 if (a == IterCursor.END) return true;
                 Object b = right.next();
                 if (b == IterCursor.END) return true;
-                if (!consumer.accept(MezzeRecord.fromFields(
-                        FIELD_FST_SND, new Object[]{a, b}))) {
+                if (!consumer.accept(MezzeRecord.wrapFstSnd(a, b))) {
                     return false;
                 }
             }

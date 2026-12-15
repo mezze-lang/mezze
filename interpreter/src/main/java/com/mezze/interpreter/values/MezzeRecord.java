@@ -520,6 +520,15 @@ public final class MezzeRecord implements TruffleObject {
     private static final Shape SHAPE_A_B;
     /** `{ k, v }` — the entry record EVERY map walk yields. */
     private static final Shape SHAPE_K_V;
+    /** `{ fst, snd }` — the pair record `zip` and friends yield PER ELEMENT. */
+    private static final Shape SHAPE_FST_SND;
+    private static final Shape SHAPE_FST_SND_THD;
+    private static final Shape SHAPE_FST_SND_THD_FTH;
+    /** `{ key, values }` — one per GROUP in `group_by`. */
+    private static final Shape SHAPE_KEY_VALUES;
+    /** `{ value, index }` / `{ val, idx }` — `enumerate`, per element. */
+    private static final Shape SHAPE_VALUE_INDEX;
+    private static final Shape SHAPE_VAL_IDX;
     private static final Shape SHAPE_S;
     /** `{ it: … }` — the receiver record a one-parameter ability op takes. */
     public static final Shape SHAPE_IT;
@@ -544,6 +553,14 @@ public final class MezzeRecord implements TruffleObject {
                 new FieldLocation(FieldLocation.StorageType.OBJECT, 1)
             }
         );
+        SHAPE_FST_SND = allObjectShape(com.mezze.language.truffleir.NativeHofNames.PAIR_FST, com.mezze.language.truffleir.NativeHofNames.PAIR_SND);
+        SHAPE_FST_SND_THD = allObjectShape(com.mezze.language.truffleir.NativeHofNames.PAIR_FST, com.mezze.language.truffleir.NativeHofNames.PAIR_SND,
+            com.mezze.language.truffleir.NativeHofNames.PAIR_THD);
+        SHAPE_FST_SND_THD_FTH = allObjectShape(com.mezze.language.truffleir.NativeHofNames.PAIR_FST, com.mezze.language.truffleir.NativeHofNames.PAIR_SND,
+            com.mezze.language.truffleir.NativeHofNames.PAIR_THD, com.mezze.language.truffleir.NativeHofNames.PAIR_FTH);
+        SHAPE_KEY_VALUES = allObjectShape("key", "values");
+        SHAPE_VALUE_INDEX = allObjectShape("value", "index");
+        SHAPE_VAL_IDX = allObjectShape("val", "idx");
         SHAPE_K_V = new Shape(
             new String[]{"k", "v"},
             new FieldLocation[]{
@@ -626,6 +643,54 @@ public final class MezzeRecord implements TruffleObject {
      */
     public static MezzeRecord wrapKV(Object k, Object v) {
         return new MezzeRecord(SHAPE_K_V, EMPTY_LONGS, EMPTY_DOUBLES, new Object[]{k, v}, true);
+    }
+
+    /** An all-object {@link Shape}, the only kind these wrap factories need. */
+    private static Shape allObjectShape(String... names) {
+        FieldLocation[] locations = new FieldLocation[names.length];
+        for (int i = 0; i < names.length; i++) {
+            locations[i] = new FieldLocation(FieldLocation.StorageType.OBJECT, i);
+        }
+        return new Shape(names, locations);
+    }
+
+    /**
+     * `{fst, snd}` — the pair record `zip` yields PER ELEMENT, and the most
+     * common shape in the builtins after `{k, v}`.
+     * Uses pre-cached shape - NO @TruffleBoundary, JIT-friendly.
+     */
+    public static MezzeRecord wrapFstSnd(Object fst, Object snd) {
+        return new MezzeRecord(SHAPE_FST_SND, EMPTY_LONGS, EMPTY_DOUBLES, new Object[]{fst, snd}, true);
+    }
+
+    /** `{fst, snd, thd}` — three-way zip. NO @TruffleBoundary. */
+    public static MezzeRecord wrapFstSndThd(Object fst, Object snd, Object thd) {
+        return new MezzeRecord(SHAPE_FST_SND_THD, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{fst, snd, thd}, true);
+    }
+
+    /** `{fst, snd, thd, fth}` — four-way zip. NO @TruffleBoundary. */
+    public static MezzeRecord wrapFstSndThdFth(Object fst, Object snd, Object thd, Object fth) {
+        return new MezzeRecord(SHAPE_FST_SND_THD_FTH, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{fst, snd, thd, fth}, true);
+    }
+
+    /** `{key, values}` — one per GROUP in `group_by`. NO @TruffleBoundary. */
+    public static MezzeRecord wrapKeyValues(Object key, Object values) {
+        return new MezzeRecord(SHAPE_KEY_VALUES, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{key, values}, true);
+    }
+
+    /** `{value, index}` — `enumerate`, per element. NO @TruffleBoundary. */
+    public static MezzeRecord wrapValueIndex(Object value, Object index) {
+        return new MezzeRecord(SHAPE_VALUE_INDEX, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{value, index}, true);
+    }
+
+    /** `{val, idx}` — the other spelling of the same idea. NO @TruffleBoundary. */
+    public static MezzeRecord wrapValIdx(Object val, Object idx) {
+        return new MezzeRecord(SHAPE_VAL_IDX, EMPTY_LONGS, EMPTY_DOUBLES,
+            new Object[]{val, idx}, true);
     }
 
     // ==================== Promise capability record shapes ====================

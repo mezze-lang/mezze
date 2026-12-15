@@ -613,10 +613,7 @@ public final class SeqNatives {
         int len = Math.min(seq1.size(), seq2.size());
         Object[] result = new Object[len];
         for (int i = 0; i < len; i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_FST_SND,
-                new Object[]{seq1.get(i), seq2.get(i)}
-            );
+            result[i] = MezzeRecord.wrapFstSnd(seq1.get(i), seq2.get(i));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -625,10 +622,7 @@ public final class SeqNatives {
     public static MezzeSeq zipWithIndex(MezzeSeq seq) {
         Object[] result = new Object[seq.size()];
         for (int i = 0; i < seq.size(); i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_VALUE_INDEX,
-                new Object[]{seq.get(i), (long) i}
-            );
+            result[i] = MezzeRecord.wrapValueIndex(seq.get(i), (long) i);
         }
         return MezzeSeq.fromArray(result);
     }
@@ -1184,10 +1178,7 @@ public final class SeqNatives {
         Object[] result = new Object[groups.size()];
         int idx = 0;
         for (var entry : groups.entrySet()) {
-            result[idx++] = MezzeRecord.fromFields(
-                FIELD_KEY_VALUES,
-                new Object[]{entry.getKey(), MezzeSeq.fromArray(entry.getValue().toArray())}
-            );
+            result[idx++] = MezzeRecord.wrapKeyValues(entry.getKey(), MezzeSeq.fromArray(entry.getValue().toArray()));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -1236,8 +1227,7 @@ public final class SeqNatives {
         Object[] result = new Object[groups.size()];
         for (int i = 0; i < result.length; i++) {
             Object[] g = groups.get(i);
-            result[i] = MezzeRecord.fromFields(FIELD_KEY_VALUES,
-                new Object[]{g[0], MezzeSeq.fromArray(((java.util.ArrayList<?>) g[1]).toArray())});
+            result[i] = MezzeRecord.wrapKeyValues(g[0], MezzeSeq.fromArray(((java.util.ArrayList<?>) g[1]).toArray()));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -1743,10 +1733,7 @@ public final class SeqNatives {
         int minLen = Math.min(seq1.size(), Math.min(seq2.size(), seq3.size()));
         Object[] result = new Object[minLen];
         for (int i = 0; i < minLen; i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_FST_SND_THD,
-                new Object[]{seq1.get(i), seq2.get(i), seq3.get(i)}
-            );
+            result[i] = MezzeRecord.wrapFstSndThd(seq1.get(i), seq2.get(i), seq3.get(i));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -1756,10 +1743,7 @@ public final class SeqNatives {
         int minLen = Math.min(Math.min(seq1.size(), seq2.size()), Math.min(seq3.size(), seq4.size()));
         Object[] result = new Object[minLen];
         for (int i = 0; i < minLen; i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_FST_SND_THD_FTH,
-                new Object[]{seq1.get(i), seq2.get(i), seq3.get(i), seq4.get(i)}
-            );
+            result[i] = MezzeRecord.wrapFstSndThdFth(seq1.get(i), seq2.get(i), seq3.get(i), seq4.get(i));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -1772,10 +1756,7 @@ public final class SeqNatives {
         int idx = 0;
         for (int i = 0; i < seq1.size(); i++) {
             for (int j = 0; j < seq2.size(); j++) {
-                result[idx++] = MezzeRecord.fromFields(
-                    FIELD_FST_SND,
-                    new Object[]{seq1.get(i), seq2.get(j)}
-                );
+                result[idx++] = MezzeRecord.wrapFstSnd(seq1.get(i), seq2.get(j));
             }
         }
         return MezzeSeq.fromArray(result);

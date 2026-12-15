@@ -578,10 +578,7 @@ public final class SetNatives {
         Object[] result = new Object[groups.size()];
         int idx = 0;
         for (var entry : groups.entrySet()) {
-            result[idx++] = MezzeRecord.fromFields(
-                new String[]{"key", "values"},
-                new Object[]{entry.getKey(), fromArray(entry.getValue().toArray())}
-            );
+            result[idx++] = MezzeRecord.wrapKeyValues(entry.getKey(), fromArray(entry.getValue().toArray()));
         }
         return MezzeList.of(result);
     }
@@ -599,8 +596,7 @@ public final class SetNatives {
         Object[] result = new Object[groups.size()];
         for (int i = 0; i < result.length; i++) {
             Object[] g = groups.get(i);
-            result[i] = MezzeRecord.fromFields(new String[]{"key", "values"},
-                new Object[]{g[0], fromArray(((java.util.ArrayList<?>) g[1]).toArray())});
+            result[i] = MezzeRecord.wrapKeyValues(g[0], fromArray(((java.util.ArrayList<?>) g[1]).toArray()));
         }
         return MezzeList.of(result);
     }

@@ -122,10 +122,36 @@ Optimising against a 3.5x-noisy row would have produced a number either way.
   to fill them". The walk was already the fast part. Read the javadoc before
   rewriting the loop.
 
-- Still open on this surface: 61 OTHER `fromFields` call sites in the builtins
-  allocate an inline `new String[]{...}` per call. Each needs its own cached
-  shape, so it is a mechanical sweep rather than one fix, and it belongs with the
-  bulk record→scalar pass.
+- **The same fix, swept across the builtins — `seq::zip` 3.49x.** 21 other
+  per-element `fromFields` sites were building 6 more shapes the same way. Added
+  cached shapes and `wrap*` factories for `{fst,snd}`, `{fst,snd,thd}`,
+  `{fst,snd,thd,fth}`, `{key,values}`, `{value,index}` and `{val,idx}`, then
+  converted 24 sites across 10 files mechanically.
+
+  A/B'd properly: both arms built through the same pipeline, the factories present
+  in BOTH, only the call sites differing, n=3e4, min of 3.
+
+  | op | `fromFields` | `wrap*` | |
+  |---|---|---|---|
+  | `seq::zip` | 1 391 446 | **398 120** | **3.49x** |
+  | `seq::group_by` | 1 969 075 | 1 909 696 | 1.03x — NOTHING |
+
+  **THE SPLIT IS THE PROOF.** `{fst, snd}` is built PER ELEMENT, so the per-call
+  shape lookup dominated it; `{key, values}` is built PER GROUP — a handful per
+  call — so the same lookup was always amortised away. A shape fast path is worth
+  only what its construction frequency is worth, which is why `group_by`'s six
+  converted sites are kept for consistency and claimed for nothing.
+
+  CAVEAT: `seqsurface` prints WARMUP-DOMINATED on the FAST arm's zip rows and not
+  the slow arm's — expected, since a fixed warmup is a larger share of a smaller
+  number, but it means 398 120 is soft and the true ratio could be either side of
+  3.49x. The direction and order are not in doubt; the checksum (sum=3000000) is
+  identical across arms.
+
+- Still open on this surface: the remaining `fromFields` sites that are NOT
+  per-element, and the ones whose values arrive as an existing `Object[]` rather
+  than an inline array (4 in `MapNatives`), which need `withAllObjects` instead.
+  Neither is worth a shape until something measures them hot.
 - `recordcost` prints ONE row with no argument — the same all-rows gap
   `asyncsurface`, `collfold` and `str_bench` have. Arity 5+, nested records and
   record UPDATE (`{ r | x = 1 }`) have no rows.

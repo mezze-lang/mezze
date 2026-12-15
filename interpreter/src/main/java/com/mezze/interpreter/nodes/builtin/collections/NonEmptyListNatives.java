@@ -325,10 +325,7 @@ public final class NonEmptyListNatives {
         int len = Math.min(list1.size(), list2.size());
         Object[] result = new Object[len];
         for (int i = 0; i < len; i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_FST_SND,
-                new Object[]{list1.get(i), list2.get(i)}
-            );
+            result[i] = MezzeRecord.wrapFstSnd(list1.get(i), list2.get(i));
         }
         return new MezzeNonEmptyList(result);
     }

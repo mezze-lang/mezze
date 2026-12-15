@@ -714,16 +714,10 @@ public final class MapNatives {
         var ctx = ScalarCall.prepare2(f, "acc", "entry");
         java.util.Iterator<MezzeMap.Entry> iter = map.iterator();
         MezzeMap.Entry first = iter.next();
-        MezzeRecord acc = MezzeRecord.fromFields(
-            FIELD_K_V,
-            new Object[]{first.key(), first.value()}
-        );
+        MezzeRecord acc = MezzeRecord.wrapKV(first.key(), first.value());
         while (iter.hasNext()) {
             MezzeMap.Entry entry = iter.next();
-            MezzeRecord current = MezzeRecord.fromFields(
-                FIELD_K_V,
-                new Object[]{entry.key(), entry.value()}
-            );
+            MezzeRecord current = MezzeRecord.wrapKV(entry.key(), entry.value());
             Object result = ctx.call2(callNode, acc, current);
             acc = (MezzeRecord) result;
         }
@@ -884,10 +878,7 @@ public final class MapNatives {
         for (int i = 0; i < ks.length; i++) {
             if (m2.containsKey(ks[i])) {
                 outK[n] = ks[i];
-                outV[n] = MezzeRecord.fromFields(
-                    FIELD_FST_SND,
-                    new Object[]{vs[i], m2.get(ks[i])}
-                );
+                outV[n] = MezzeRecord.wrapFstSnd(vs[i], m2.get(ks[i]));
                 n++;
             }
         }

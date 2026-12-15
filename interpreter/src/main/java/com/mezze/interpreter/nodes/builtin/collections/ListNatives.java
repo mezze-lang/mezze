@@ -422,10 +422,7 @@ public final class ListNatives {
         Object[] src2 = list2.toArray();
         Object[] result = new Object[len];
         for (int i = 0; i < len; i++) {
-            result[i] = MezzeRecord.fromFields(
-                FIELD_FST_SND,
-                new Object[]{src1[i], src2[i]}
-            );
+            result[i] = MezzeRecord.wrapFstSnd(src1[i], src2[i]);
         }
         return MezzeList.of(result);
     }
@@ -883,10 +880,7 @@ public final class ListNatives {
         Object[] result = new Object[groups.size()];
         int idx = 0;
         for (var entry : groups.entrySet()) {
-            result[idx++] = MezzeRecord.fromFields(
-                new String[]{"key", "values"},
-                new Object[]{entry.getKey(), MezzeList.of(entry.getValue().toArray())}
-            );
+            result[idx++] = MezzeRecord.wrapKeyValues(entry.getKey(), MezzeList.of(entry.getValue().toArray()));
         }
         return MezzeList.of(result);
     }
@@ -902,8 +896,7 @@ public final class ListNatives {
         Object[] result = new Object[groups.size()];
         for (int i = 0; i < result.length; i++) {
             Object[] g = groups.get(i);
-            result[i] = MezzeRecord.fromFields(new String[]{"key", "values"},
-                new Object[]{g[0], MezzeList.of(((java.util.ArrayList<?>) g[1]).toArray())});
+            result[i] = MezzeRecord.wrapKeyValues(g[0], MezzeList.of(((java.util.ArrayList<?>) g[1]).toArray()));
         }
         return MezzeList.of(result);
     }
@@ -920,10 +913,7 @@ public final class ListNatives {
         Object[] src = list.toArray();
         Object[] result = new Object[src.length];
         for (int i = 0; i < src.length; i++) {
-            result[i] = MezzeRecord.fromFields(
-                new String[]{"value", "index"},
-                new Object[]{src[i], (long) i}
-            );
+            result[i] = MezzeRecord.wrapValueIndex(src[i], (long) i);
         }
         return MezzeList.of(result);
     }
