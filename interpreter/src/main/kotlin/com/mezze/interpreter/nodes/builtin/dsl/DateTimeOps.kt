@@ -16,7 +16,15 @@ import com.mezze.language.truffleir.SlotKind
  *     seq::size   (NOT)       8 522     x37.7   19
  *     bytes::size (NOT)       8 893     x39.3   19
  *
- * 12x in time and 6.3x in allocation, purely from the ABI. Every op in this file
+ * THAT 12x IS NOT WHAT DECLARING BUYS — corrected 2026-12-15, same correction as
+ * DequeOps carries. `map::size` has a DEDICATED INLINE OPERATION, applied on the
+ * record ABI too, so the table compares the inline-operation tier against the
+ * record ABI across two different ops with different bodies. Five same-op A/Bs,
+ * where the declaration is the only variable, all land in **1.17-1.57x**
+ * (`sorted_map::empty` 1.17, `nat::from_int` 1.19, `frac::numerator` 1.54,
+ * `instant_from_millis` 1.57, `frac::add` 1.54). Quote the band, not the 12x.
+ *
+ * Every op in this file
  * is an O(1) conversion whose own body is a field read or an `Instant.ofEpochMilli`,
  * so the marshalling IS the cost — which is exactly the shape that table says pays.
  *
@@ -44,6 +52,21 @@ object DateTimeOps {
     ) { args -> DateTimeNatives.instantFromMillis(args.long(0)) }
 
     // ==================== Duration ====================
+    // PURITY CORRECTED 2026-12-15: `from_days`, `from_hours` and `from_minutes`
+    // multiply (86400/3600/60 * n) through `Math.multiplyExact` and THROW
+    // ArithmeticException on overflow, so they cannot be `pure` — eliding a call
+    // that throws deletes an error the program should have seen. They shipped
+    // `pure = true` in the first datetime batch earlier today, which contradicted
+    // the standard the 23 ops at the bottom of this file are held to. `from_seconds`,
+    // `from_millis` and `from_nanos` genuinely cannot overflow (the seconds field is
+    // a long; millis and nanos only divide), and `Instant.ofEpochMilli` is in range
+    // for every long, so those stay `pure = true`.
+    //
+    // Metadata only TODAY: `pure` has no codegen consumer (measured — its only
+    // reader is `NativeSignatures.export()`), so this changes no behaviour and the
+    // gate that passed before the flip still covers these ops. It is fixed because
+    // the flag crosses the build boundary as data and becomes a real bug the day
+    // something honours it.
     private val DURATION_MONOTONIC = NativeOp("__native_duration_monotonic",
         listOf(), SlotKind.OBJECT,
     ) { _ -> DateTimeNatives.durationMonotonic() }
@@ -61,15 +84,15 @@ object DateTimeOps {
     ) { args -> DateTimeNatives.durationFromSeconds(args.long(0)) }
 
     private val DURATION_FROM_MINUTES = NativeOp("__native_duration_from_minutes",
-        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
+        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
     ) { args -> DateTimeNatives.durationFromMinutes(args.long(0)) }
 
     private val DURATION_FROM_HOURS = NativeOp("__native_duration_from_hours",
-        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
+        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
     ) { args -> DateTimeNatives.durationFromHours(args.long(0)) }
 
     private val DURATION_FROM_DAYS = NativeOp("__native_duration_from_days",
-        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
+        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
     ) { args -> DateTimeNatives.durationFromDays(args.long(0)) }
 
     // ==================== Zone ====================
@@ -97,4 +120,130 @@ object DateTimeOps {
     private val ZONE_DECODE = NativeOp("__native_zone_decode",
         listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
     ) { args -> DateTimeNatives.zoneDecode(args.string(0)) }
+
+    // ──────────────────────────────────────────────────────────────────────
+    // THE REST OF THE INSTANT/DURATION SURFACE, declared 2026-12-15.
+    //
+    // 23 ops that were still on the record ABI. Same family and same shape as
+    // the batch above, which measured the best yield of any so far (1.57x on
+    // `instant_from_millis`): every body here is one `java.time` call on an
+    // immutable value, so the marshalling IS the cost.
+    //
+    // PURITY IS PER-OP AND READ OFF `java.time`'s CONTRACTS, not off the shape
+    // of the name — `pure` lets the compiler ELIDE the call, and eliding an op
+    // that throws deletes an error the program should have seen. `Duration.plus`,
+    // `minus`, `negated`, `abs`, `toMillis`, `toNanos`, `Instant.plus`, `minus`,
+    // `Duration.between`, `Instant.ofEpochSecond` and `toEpochMilli` all throw
+    // (ArithmeticException on overflow, DateTimeException out of range), and
+    // `DateTimeFormatter.ISO_INSTANT.format` throws for an out-of-range instant.
+    // Those keep the conservative default. The comparisons, the field reads and
+    // `Duration.toString` are total, so they are `pure = true`.
+    //
+    // NOTE, measured 2026-12-15: `pure` currently has NO codegen consumer — its
+    // only reader is `NativeSignatures.export()`, which writes it out as data. So
+    // the scalar-ABI win does NOT depend on it and a wrong value cannot misbehave
+    // TODAY. It is set correctly anyway, because the flag is carried across the
+    // build boundary and becomes a correctness bug the day something honours it.
+
+    private fun inst(a: NativeArgs, i: Int, name: String) =
+        NativeHelpers.asInstant(a.obj(i), name)
+
+    private fun dur(a: NativeArgs, i: Int, name: String) =
+        NativeHelpers.asDuration(a.obj(i), name)
+
+    // ---- Duration: total ----
+    private val DURATION_COMPARE = NativeOp("__native_duration_compare",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { args -> DateTimeNatives.durationCompare(dur(args, 0, "a"), dur(args, 1, "b")) }
+
+    private val DURATION_EQUALS = NativeOp("__native_duration_equals",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { args -> DateTimeNatives.durationEquals(dur(args, 0, "a"), dur(args, 1, "b")) }
+
+    private val DURATION_IS_NEGATIVE = NativeOp("__native_duration_is_negative",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { args -> DateTimeNatives.durationIsNegative(dur(args, 0, "d")) }
+
+    private val DURATION_TO_SECONDS = NativeOp("__native_duration_to_seconds",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { args -> DateTimeNatives.durationToSeconds(dur(args, 0, "d")) }
+
+    private val DURATION_ENCODE = NativeOp("__native_duration_encode",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { args -> DateTimeNatives.durationEncode(dur(args, 0, "d")) }
+
+    // ---- Duration: can throw, so NOT pure ----
+    private val DURATION_ADD = NativeOp("__native_duration_add",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.durationAdd(dur(args, 0, "a"), dur(args, 1, "b")) }
+
+    private val DURATION_SUB = NativeOp("__native_duration_sub",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.durationSub(dur(args, 0, "a"), dur(args, 1, "b")) }
+
+    private val DURATION_NEGATE = NativeOp("__native_duration_negate",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.durationNegate(dur(args, 0, "d")) }
+
+    private val DURATION_ABS = NativeOp("__native_duration_abs",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.durationAbs(dur(args, 0, "d")) }
+
+    private val DURATION_TO_MILLIS = NativeOp("__native_duration_to_millis",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { args -> DateTimeNatives.durationToMillis(dur(args, 0, "d")) }
+
+    private val DURATION_TO_NANOS = NativeOp("__native_duration_to_nanos",
+        listOf(Param("d", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { args -> DateTimeNatives.durationToNanos(dur(args, 0, "d")) }
+
+    // ---- Instant: total ----
+    private val INSTANT_AFTER = NativeOp("__native_instant_after",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { args -> DateTimeNatives.instantAfter(inst(args, 0, "a"), inst(args, 1, "b")) }
+
+    private val INSTANT_BEFORE = NativeOp("__native_instant_before",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { args -> DateTimeNatives.instantBefore(inst(args, 0, "a"), inst(args, 1, "b")) }
+
+    private val INSTANT_EQUALS = NativeOp("__native_instant_equals",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { args -> DateTimeNatives.instantEquals(inst(args, 0, "a"), inst(args, 1, "b")) }
+
+    private val INSTANT_COMPARE = NativeOp("__native_instant_compare",
+        listOf(Param("a", SlotKind.OBJECT), Param("b", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { args -> DateTimeNatives.instantCompare(inst(args, 0, "a"), inst(args, 1, "b")) }
+
+    private val INSTANT_NANO_OF_SECOND = NativeOp("__native_instant_nano_of_second",
+        listOf(Param("i", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { args -> DateTimeNatives.instantNanoOfSecond(inst(args, 0, "i")) }
+
+    private val INSTANT_TO_SECONDS = NativeOp("__native_instant_to_seconds",
+        listOf(Param("i", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { args -> DateTimeNatives.instantToSeconds(inst(args, 0, "i")) }
+
+    // ---- Instant: can throw, so NOT pure ----
+    private val INSTANT_ADD = NativeOp("__native_instant_add",
+        listOf(Param("i", SlotKind.OBJECT), Param("d", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.instantAdd(inst(args, 0, "i"), dur(args, 1, "d")) }
+
+    private val INSTANT_SUB_DURATION = NativeOp("__native_instant_sub_duration",
+        listOf(Param("i", SlotKind.OBJECT), Param("d", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.instantSubDuration(inst(args, 0, "i"), dur(args, 1, "d")) }
+
+    private val INSTANT_DIFF = NativeOp("__native_instant_diff",
+        listOf(Param("end", SlotKind.OBJECT), Param("start", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.instantDiff(inst(args, 0, "end"), inst(args, 1, "start")) }
+
+    private val INSTANT_FROM_SECONDS_NANOS = NativeOp("__native_instant_from_seconds_nanos",
+        listOf(Param("seconds", SlotKind.LONG), Param("nanos", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.instantFromSecondsNanos(args.long(0), args.long(1)) }
+
+    private val INSTANT_TO_MILLIS = NativeOp("__native_instant_to_millis",
+        listOf(Param("i", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { args -> DateTimeNatives.instantToMillis(inst(args, 0, "i")) }
+
+    private val INSTANT_ENCODE = NativeOp("__native_instant_encode",
+        listOf(Param("i", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { args -> DateTimeNatives.instantEncode(inst(args, 0, "i")) }
 }

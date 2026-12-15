@@ -406,6 +406,30 @@ object NativeHelpers {
         )
     }
 
+    /**
+     * Bit-for-bit `NativeDispatch.asInstant`, minus the record lookup — same
+     * message, `got:` clause included, so a wrong type reports identically
+     * whichever ABI the call arrived on.
+     */
+    fun asInstant(value: Any?, name: String):
+        com.mezze.interpreter.nodes.builtin.io.DateTimeNatives.MezzeInstant {
+        if (value is com.mezze.interpreter.nodes.builtin.io.DateTimeNatives.MezzeInstant) return value
+        throw com.mezze.interpreter.runtime.NativeTypeMismatchException(
+            "Expected Instant for field '" + name + "', got: " +
+                (if (value == null) "null" else value.javaClass.name),
+        )
+    }
+
+    /** Bit-for-bit `NativeDispatch.asDuration`, minus the record lookup. */
+    fun asDuration(value: Any?, name: String):
+        com.mezze.interpreter.nodes.builtin.io.DateTimeNatives.MezzeDuration {
+        if (value is com.mezze.interpreter.nodes.builtin.io.DateTimeNatives.MezzeDuration) return value
+        throw com.mezze.interpreter.runtime.NativeTypeMismatchException(
+            "Expected Duration for field '" + name + "', got: " +
+                (if (value == null) "null" else value.javaClass.name),
+        )
+    }
+
     fun asDeque(value: Any?, name: String): com.mezze.datastructures.deque.MezzeDeque<*> {
         if (value is com.mezze.datastructures.deque.MezzeDeque<*>) return value
         throw com.mezze.interpreter.runtime.NativeTypeMismatchException(
