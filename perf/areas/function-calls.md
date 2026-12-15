@@ -137,10 +137,34 @@ measured replacement.
     frame slot index 4`. Something still reads a slot the stripped param list no
     longer declares.
 
-  **SO THE FIX IS IN PIECE 3, NOT PIECE 5**: the splice must penetrate a nested
-  lambda, so that `f { x = i }` inside `go` is beta-reduced and `f` becomes
-  genuinely dead. This page already records "monomorphise the local lambda nobody
-  could reach — 314x", so nested-lambda handling has been reached here before.
+  **THE SPLICE IS PUNTED BY A PURITY GUARD, and the nested lambda is a red
+  herring.** `substituteInExpr`'s nested-lambda branch is correct — it filters out
+  only the keys a nested lambda's params actually SHADOW, and `go`'s params are
+  `i, acc`, so it descends. What stops the splice is one step earlier:
+  `isSafeToInline` punts any method-style call whose receiver is not a plain
+  `TypedVar`, and for an UNANNOTATED `{ x } -> x * 2 + 1` the `*` IS an ability
+  method. Traced:
+
+  ```
+  [splice-guard] f captures=0 safeToInline=false   <- step, unannotated
+  [splice-guard] f captures=0 safeToInline=true    <- step_mono, annotated
+  ```
+
+  Which is exactly why the annotated twin costs 1 146 and row 3 costs 12 050:
+  annotated, the arithmetic is a primitive op, the splice runs, the folder param
+  dies. Unannotated, the splice never happens and every call allocates a folder.
+
+  **RELAXING THE GUARD FOR A CONCRETE RECEIVER WAS TRIED AND DOES NOT WORK**
+  (2026-12-15). A concrete receiver would have its dispatch already settled by
+  mono, so splicing could not change it — but this guard runs on the GENERIC
+  closure body, BEFORE substitution, so the receiver still carries type variables
+  and `isConcrete` is false exactly when it needs to be true. The attempt flipped
+  one unrelated `captures=1` body to safe and left row 3 at 13 337 against its
+  11 506 baseline. Reverted; the reasoning is recorded in the guard itself.
+
+  **SO THE FIX IS TO RUN THE GUARD AFTER SUBSTITUTION**, when the callback body is
+  concrete and `x * 2` has become a primitive op — not to widen it beforehand, and
+  not Piece 5's stripping, which is a consequence rather than the cause.
 
 - **A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).
   With one callback the HOF is specialised and inlined to nothing — every call

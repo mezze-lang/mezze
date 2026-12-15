@@ -397,6 +397,14 @@ object LambdaSubstitution {
         val safe = closureBodies.filterValues {
             it.captures.isEmpty() && isSafeToInline(it.body)
         }
+        com.mezze.language.typechecker.debug.DebugLogger.debug(
+            com.mezze.language.typechecker.debug.DebugLogger.Category.Monomorphization
+        ) {
+            closureBodies.entries.joinToString("; ", prefix = "[splice-guard] ") { (k, lam) ->
+                "$k captures=${lam.captures.size} safeToInline=${isSafeToInline(lam.body)} " +
+                    "bodyKind=${lam.body::class.simpleName}"
+            }
+        }
         if (safe.isEmpty()) return body
         // If the decl body is itself a TypedLambda whose params include
         // the closure keys, DON'T let the nested-lambda-shadow branch
@@ -426,6 +434,21 @@ object LambdaSubstitution {
                     // a receiver that's not a plain record read) is
                     // likely an ability method — hard to reason about
                     // whether splicing changes dispatch. Punt.
+                    //
+                    // THIS PUNT IS WHAT COSTS `defunc` row 3 its 12 050 ps, and
+                    // relaxing it for a CONCRETE receiver was tried on
+                    // 2026-12-15 and does NOT work. `{ x } -> x * 2 + 1`
+                    // unannotated makes `*` an ability method, so the whole
+                    // splice is punted — `[splice-guard] f captures=0
+                    // safeToInline=false`, against `true` for the annotated twin
+                    // — leaving the folder param live so every call allocates a
+                    // fresh `MakeLambdaIR(<folder>)`. But this guard runs on the
+                    // GENERIC body, BEFORE substitution, so the receiver still
+                    // carries type variables: `isConcrete` is false exactly when
+                    // it would need to be true. The attempt flipped one unrelated
+                    // `captures=1` body to safe and left row 3 at 13 337 against
+                    // its 11 506 baseline. To work, the guard has to run AFTER
+                    // substitution — which is where the ~10x on this shape is.
                     val fn = x.function
                     if (fn is com.mezze.language.typedast.TypedFieldAccess) {
                         // A field access on a `TypedVar` is a plain
