@@ -572,3 +572,63 @@ non-tail — is the one users usually write as a tail-recursive fold, which is
 already fused. The shapes real recursive code actually takes, tree walks and fib,
 are the branching ones this cannot help. A general 4.4x would need the convention
 itself to change, not a transform for one shape of body.
+
+## THE CEILING FOR LOOPING NON-TAIL RECURSION IS 7.9x, AND THE DISMISSAL ABOVE WAS WRONG (2026-12-15)
+
+The section above closed the recursion thread with "not started, and the reason is
+honest: the shape it fixes is the one users usually write as a tail-recursive fold,
+which is already fused." **That was an assumption about user behaviour, not a
+measurement, and it was used to decline work.** Measured now, and it does not hold.
+
+**TAIL RECURSION IS ALREADY A LOOP, and the bytecode says so outright.** For
+`tsum { n, acc } -> if n <= 0 then acc else tsum { n = n - 1, acc = acc + n }`,
+`MEZZE_DUMP_BC` prints FOURTEEN instructions of which the recursion is ONE:
+
+```
+ 9 [036] 0d3 c.FusedLongTailLoop  config(Integer 74328) child0..child4
+10 [054] 026 return
+locals(2) = _stl_n, _stl_acc
+```
+
+No call, no frame, unboxed `long` locals — `_stl_` is the self-tail-loop tier
+chosen by `allTailCallsAreSelfScalar` in `BytecodeCompiler`.
+
+**THE CEILING.** Both shapes in ONE program, same arithmetic, same 3e8 frames per
+arm, each warmed before the other is timed, five reps:
+
+| per frame | ps |
+|---|---|
+| tail — `FusedLongTailLoop` | 259 273 301 308 313 |
+| non-tail — `CallDirect1` | 2 056 2 072 2 072 2 073 2 224 |
+
+**7.9x on minima.** The non-tail column reproduces `surface:37`'s independently
+measured 1 989-2 018, which is the probe's own check. And 259 ps/frame is BELOW
+Java's primitive-parameter recursion (429-453): a fused loop is a `for` loop, so
+the transform does not merely reach Java here, it passes it — Java does not do this
+transform either.
+
+**SO THE TRANSFORM IS WORTH ~7x AND IS THE LARGEST SINGLE WIN LEFT ON CALLS.**
+`n + rsum { n = n - 1 }` is tail recursion modulo an associative operator: with an
+accumulator it becomes exactly `tsum`, which is already a loop. Conditions, each of
+which must be checked and not assumed:
+
+- the combining operator must be ASSOCIATIVE. Mezze `Int` is wrapping two's
+  complement, where `+` and `*` are associative, so reassociation is observationally
+  identical. `Float` is NOT associative and must be excluded outright.
+- the function must be PURE — reassociating changes the order in which the operands
+  are produced, so any effect in the body would be reordered with it.
+- no order-dependent failure: if evaluating an operand can throw, the order it
+  throws in is observable.
+
+**WHERE IT STOPS, and this is the honest limit of "just compile it to a loop".**
+Branching recursion — `fib`, and every tree walk — has no accumulator form. It can
+always be turned into an explicit stack machine, but that trades cheap native frames
+for heap traffic and is normally SLOWER, not faster; the 139-byte-per-iteration
+lesson from the spread is the same economics. So the 4.4x closes for linear
+recursion and stays open for branching, which is most real recursive code.
+
+**CAVEAT BEFORE REUSING THE TIER.** `FusedLongTailLoop` is 2x faster on JVM and
+**4.5x SLOWER on SVM** (208/414 against 2 280/511, same tier chosen on both) — see
+`project_fused_tier_is_a_pessimisation_on_svm`. A transform that lowers into this
+tier inherits that split, so it needs AB_NATIVE=1 before it ships, exactly like the
+all-long spread.
