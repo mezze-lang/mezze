@@ -235,6 +235,11 @@ class Monomorphizer(
             // and `f = f` → `f = <literal folder>` in forwarded records
             // (so transitive fold_go picks up the same closure). Only
             // runs when the request has closureArgs AND the flag is on.
+            DebugLogger.debug(DebugLogger.Category.Monomorphization) {
+                "[splice] decl=${decl.name} closureArgs=${req.closureArgs.keys} " +
+                    "closureBodies=${req.closureBodies.keys} enabled=$closuresEnabled " +
+                    "willSplice=${req.closureArgs.isNotEmpty() && req.closureBodies.isNotEmpty() && closuresEnabled}"
+            }
             val specializedNewBody = if (req.closureArgs.isNotEmpty()
                 && req.closureBodies.isNotEmpty()
                 && closuresEnabled
@@ -711,10 +716,14 @@ class Monomorphizer(
         // inner call's TypedVar stamp.
         if (siteType != null) {
             val bindings = HashMap<String, MezzeType>()
-            if (unify(callee.scheme.type, siteType, bindings)) {
-                val args = buildArgsFromBindings(typeParams, bindings)
-                if (args != null) return args
+            val unified = unify(callee.scheme.type, siteType, bindings)
+            val args = if (unified) buildArgsFromBindings(typeParams, bindings) else null
+            DebugLogger.debug(DebugLogger.Category.Monomorphization) {
+                "[derive] callee=${callee.name} typeParams=${typeParams.map { it.name }} " +
+                    "unify=$unified bindings=${bindings.keys} args=${args?.map { MonoDriver.detailedPublic(it) }} " +
+                    "scheme=${MonoDriver.detailedPublic(callee.scheme.type)} site=${MonoDriver.detailedPublic(siteType)}"
             }
+            if (args != null) return args
         }
 
         // Fallback: unify the callee's declared paramType against the
