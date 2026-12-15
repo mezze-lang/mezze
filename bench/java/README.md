@@ -63,7 +63,8 @@ to show what elision is worth (47x) and as the cautionary example.
 | **function call**, honest comparand | **634** | **210** (k7 record escaping) | **3.0x** | `coresurface` k6 |
 | function call, loop-carried | 651 | **782** (k5 dependent chain) | **0.83x — MEZZE WINS** | `coresurface` k14 |
 | ability (dict) call | 630 | 54 / 847 | — | `coresurface` k9 — **free over a plain call** |
-| **spawn + await** | **842 000** | **3 420 761** | **0.25x — MEZZE WINS 4x** | vs a Loom virtual thread (k13) |
+| ~~spawn + await~~ | ~~842 000~~ **RETRACTED** | ~~3 420 761~~ | ~~0.25x~~ | the Mezze figure is wrong by ~7x |
+| **spawn + await**, re-measured 2026-12-15 | **5 816 620** | **5 426 459** | **1.07x — PARITY** | `asyncsurface:1` against k13, same n=2e3, min of 3 |
 
 Caveats that belong next to the numbers: the loop row compares the SAME SOURCE,
 where Java vectorises and Mezze cannot, so part of 4.2x is that capability; the

@@ -13,7 +13,21 @@ virtual thread, run a trivial body, wait for its result:
 |---|---|
 | `Thread.ofVirtual().start()` + `join()` | 5 324 047 - 5 999 554 |
 | `newVirtualThreadPerTaskExecutor().submit()` + `get()` | 3 694 968 - 4 866 857 |
-| **Mezze `Async.spawn` + `await`** | **10 212 547 - 11 165 827** |
+| **Mezze `Async.spawn` + `await`** | ~~10 212 547 - 11 165 827~~ → **5 816 620** (2026-12-15) |
+
+**RE-MEASURED 2026-12-15, AND TWO PAGES DISAGREED BY 12x.** This table said Mezze
+was ~10.2M against Loom's ~5.3M, i.e. 2x slower. `bench/java/README.md` said
+842 000 against 3 420 761 and called it "MEZZE WINS 4x". Neither had a ledger row.
+
+Measured at the same n=2e3, min of 3 each: **Mezze 5 816 620 ps, Java virtual
+thread 5 426 459 ps — 1.07x, parity.** The Loom side of this table was right (its
+5 324 047 matches today's 5 426 459); the Mezze side was high and
+`bench/java`'s was low by ~7x. Both now carry the retraction, and the ledger has
+its first `spawn`/`await` rows.
+
+Caveat kept deliberately: `asyncsurface` prints WARMUP-DOMINATED on these rows
+("slowest warmup pass was 13x the minimum"), so they are soft to about 50%. They
+are the same order, which is the claim — not a precise ratio.
 
 **Loom itself is 5.3 us and Mezze is 1.9x it.** `asyncsurface` reports the same
 row as "x3314172/100 floor" because its floor is a counted loop — a true ratio

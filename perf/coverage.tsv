@@ -1043,3 +1043,5 @@ calls	own_hof_two_callbacks	892	2e7	1	defunc:4	2026-12-15
 calls	own_hof_literal_callback	646	2e7	1	defunc:10	2026-12-15
 effects	abort_per_handler_crossed	48294	1e6	1	effectsurface:18 minus 19	2026-12-15
 effects	install_per_extra_handler	20051	1e6	1	effectsurface:19 minus 5	2026-12-15
+async	spawn_await	5816620	2e3	1	asyncsurface:1	2026-12-15
+async	java_vthread_spawn_join	5426459	2e3	1	bench/java k13	2026-12-15
