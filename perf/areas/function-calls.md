@@ -492,3 +492,35 @@ the callee branches**, the compiler already knowing the shape because it counts
 self-calls to pick the fused self-tail-call tier. Whether a cutoff can be applied
 per CALLEE rather than per specialization is the open question, and it is the one
 to answer before writing anything.
+
+### CORRECTION 2: `@InliningCutoff` is the WRONG TOOL, and the real per-site lever is `forceInlining()` itself
+
+Point 3 of the correction above named `@InliningCutoff` as Truffle's per-site
+inlining control. It is not. It is
+`com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff`, and
+`HostCompilerDirectives` governs **how the interpreter's own Java is compiled**
+(host compilation), not how guest call targets are partially evaluated.
+`TrampolineRootNode` already uses it twice, for exactly that purpose. It has no
+bearing on guest recursive inlining, so the design in that paragraph cannot be
+built as described.
+
+**The per-site lever that DOES exist is whether `forceInlining()` is called.**
+Both relevant operations force it unconditionally today:
+
+- `CallDirect1.createForceInlined(target)` — `DirectCallNode.create` + `forceInlining()`
+- `CallIndirectScalar1.createInlined(target)` — the same two lines
+
+and `InliningRecursionDepth` bounds the result either way. `DirectCallNode` offers
+`forceInlining()` with no counterpart that forbids it, so the only per-site choice
+is FORCE or LET-THE-POLICY-DECIDE (a plain `DirectCallNode.create`). That is
+enough for the design, inverted once more:
+
+> Raise the global horizon, and force inlining ONLY where the callee is linearly
+> self-recursive. A branching callee gets a plain `DirectCallNode`, leaving
+> Truffle's own policy and budget to curb the ~2^k expansion.
+
+The compiler can already tell these apart — it counts self-calls to choose the
+fused self-tail-call tier — so the classification is available where the node is
+created. Whether declining to force is ENOUGH to protect fib at depth 16 is the
+empirical question, and it needs a real build: unlike everything above, this one
+cannot be answered with an engine option.
