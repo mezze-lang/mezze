@@ -189,6 +189,19 @@ measured replacement.
   the flag on and off (`MEZZE_SPLICE_CONCRETE=0`); `:typechecker:test`,
   `:ast:test`, `:interpreter:test`, `:cli:test` and `:cli:nativeCompile` green.
 
+  **AND A LITERAL CALLBACK WAS NEVER BROKEN — only a NAMED one was.** New row 10
+  passes the identical lambda inline (`f = { x } -> x * 2 + 1`) instead of by
+  name, and reads 646 ps with the fix OFF and 654 with it ON: literal callbacks
+  take the other branch of `closureBodiesAt` and were always spliced. So the wart
+  was specifically that **naming your callback cost 18x** (11 576 against 646),
+  and it is now 1.37x (887 against 646). That remaining 1.37x is the last of it.
+
+  | spelling | ps/iter |
+  |---|---|
+  | inline arithmetic, no HOF (row 1) | 770 |
+  | HOF with a LITERAL callback (row 10) | **646** |
+  | HOF with a NAMED callback (row 3) | **887** (was 11 576) |
+
   **BREADTH, measured rather than assumed: user-defined HOFs only.** `collfold`'s
   collection folds do not move (seq 211 against 220, set 2258 against 2289),
   because those callbacks go to NATIVE folds rather than to a HOF mono

@@ -82,6 +82,13 @@ let k_named = { n } -> do
 ##      inline cache can settle — but nothing INLINES the callback.
 let k_hof = { n } -> apply_fold { n = n, f = step }
 
+## ── 10. THE SAME HOF WITH A LITERAL CALLBACK, not a named one. Row 3 passes
+##      `f = step`, a NAMED reference, which is the branch of `closureBodiesAt`
+##      that 2026-12-15 taught to concretise before the splice's purity guard
+##      sees it. A literal lambda takes the other branch, so 10 against 3 says
+##      whether that fix reaches the commonest HOF spelling of all.
+let k_hof_literal = { n } -> apply_fold { n = n, f = { x } -> x * 2 + 1 }
+
 ## ── 4. THE SAME HOF, TWO callbacks. The indirect call inside `apply_fold` now
 ##      sees two targets, so the cache is bimorphic. Half the work each so the
 ##      per-iteration figure stays comparable.
@@ -125,6 +132,12 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     k_named { n = n }
     report { name = "2 named fn      ", n = n, r = time_it { f = {} -> k_named { n = n } } }
     report { name = "2 named fn      ", n = n, r = time_it { f = {} -> k_named { n = n } } }
+  else if k == 10 then do
+    k_hof_literal { n = n }
+    k_hof_literal { n = n }
+    report { name = "10 own HOF literal", n = n, r = time_it { f = {} -> k_hof_literal { n = n } } }
+    report { name = "10 own HOF literal", n = n, r = time_it { f = {} -> k_hof_literal { n = n } } }
+    report { name = "10 own HOF literal", n = n, r = time_it { f = {} -> k_hof_literal { n = n } } }
   else if k == 3 then do
     k_hof { n = n }
     report { name = "3 own HOF       ", n = n, r = time_it { f = {} -> k_hof { n = n } } }
