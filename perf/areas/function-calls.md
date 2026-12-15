@@ -218,3 +218,47 @@ measured replacement.
 - **A constrained call inside a do-block loop is 4.8x the same call at top
   level** (3 004 ps against 622). The remainder is a non-inlined call through
   the trampoline; the 39x that used to sit on top of it was the by-name lookup.
+
+## Self-recursion: 4.5x Java per frame, and a 450-FRAME CEILING (2026-12-15)
+
+**Recursion had ZERO ledger rows and zero Java comparand** — the most fundamental
+operation in a functional language, with four dedicated bench cases (`fib`,
+`fib_profile`, `fib_warmup`, `fold_recursive`), none of which ever produced a
+ps/op figure. Added `surface:37`, whose depth comes from argv[3] so one build
+sweeps every depth, with a matching Java kernel (`Rec.java`, same NON-tail shape —
+the `+` happens after the call returns, so depth n really holds n frames).
+
+| depth | Mezze ps/frame | Java ps/frame | |
+|---|---|---|---|
+| 64 | 1 238 | 375 | 3.3x |
+| 128 | 1 655 | — | |
+| 384 | 1 940 | — | |
+| 448 | 2 134 | — | |
+| **480** | **STACK OVERFLOW** | fine at 8 192 | |
+| 1 024 (`-Xss64m`) | 1 982 | 427 | 4.6x |
+| 4 096 (`-Xss64m`) | **1 935** | 442 | **4.4x** |
+
+**TWO SEPARATE FINDINGS, and the second is the one a user meets first.**
+
+1. **A frame costs ~1 940 ps against Java's ~440 — 4.4x.** That is the largest
+   language-feature gap measured in this whole effort: ordinary calls are ~184 ps
+   and 3.0x Java at worst, ability dispatch is free, pattern matching is at the
+   floor. Recursion is worse than any of them, and the per-frame cost FLATTENS
+   once the stack is big enough (1 982 at depth 1 024, 1 935 at 4 096), so the
+   4.4x is a fixed per-frame cost and not a depth effect.
+
+2. **The default launcher overflows between 448 and 480 frames.** Java manages
+   8 192 in the same shape without tuning. `MEZZE_JAVA_OPTS="-Xss64m"` removes the
+   ceiling entirely — depth 1 024 and 4 096 both run — so this is a LAUNCHER
+   DEFAULT, not a language limit. A Truffle frame is far larger than a Java one,
+   so ~450 Mezze frames exhaust the stack that would hold tens of thousands of
+   Java frames.
+
+   The failure is at least graceful — `Error: Resource exhausted: Stack overflow`,
+   a guest error and not a host crash — but it arrives at a depth an ordinary
+   recursive program reaches easily, and nothing tells the user that a stack flag
+   fixes it.
+
+   NOT CHANGED HERE: raising the launcher's default stack is a one-line change
+   with a memory cost per platform thread, and it interacts with the virtual-thread
+   story, so it is flagged rather than taken. The workaround is recorded above.

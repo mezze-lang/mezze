@@ -222,6 +222,28 @@ let l_list_empty = { i, acc } -> go_lempty { i = i, acc = acc, xs = build_list {
 let l_list_head = { i, acc } -> go_lhead { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_nth = { i, acc } -> go_lnth { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 
+## SELF-RECURSION AT DEPTH — the one general language feature with NO ledger row.
+##
+## `fib`, `fib_profile`, `fib_warmup` and `fold_recursive` all exist as cases and
+## none of them has ever produced a ps/op figure or a Java comparand, so the most
+## fundamental operation in a functional language was unmeasured. These three rows
+## are the SAME kernel at three depths, differing in nothing else, so the question
+## they answer is exactly "does a deep stack cost more per frame than a shallow
+## one". `rsum` is deliberately NOT tail recursive — the `+` happens after the
+## call returns — so depth n really does hold n frames.
+let rsum: { n: Int } -> Int = { n } ->
+  if n <= 0 then 0
+  else n + rsum { n = n - 1 }
+
+## Divide each row by its depth for the per-frame cost. Run each at its own n so
+## every row does about the same TOTAL number of frames.
+let l_rec_d64 = { i, acc } -> if i <= 0 then acc
+  else l_rec_d64 { i = i - 1, acc = acc + rsum { n = 64 } }
+## Depth comes from argv index 3 so ONE build sweeps every depth — the ceiling
+## has to be bisected, and rebuilding per probe is how an afternoon disappears.
+let l_rec_dparam = { i, acc, d } -> if i <= 0 then acc
+  else l_rec_dparam { i = i - 1, d = d, acc = acc + rsum { n = d } }
+
 ## MUTUAL RECURSION AND HIGHER-ORDER CALLS, warm.
 ##
 ## `bench/cases/recursion_perf` already had both shapes but called each ONCE per
@@ -421,6 +443,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
   # steady state and flagged. Both sides produce a PER-OP cost, so they do not
   # need the same n for the ratio to mean something.
   let floor_n = arg_at { args = args, i = 2, def = 4000000 }
+  let rec_depth = arg_at { args = args, i = 3, def = 1024 }
   let floor = min_of { thunk = {} -> control_loop { i = floor_n, acc = 0 }, warm = warm, k = k }
   let floor_ps = (floor.min * 1000) / floor_n
   let n_s = int::to_str { n = n }
@@ -485,6 +508,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "mutual rec x64/iter  ", thunk = {} -> l_mutual { i = n, acc = 0 } }
   report { idx = 35, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "higher-order call    ", thunk = {} -> l_hof { i = n, acc = 0 } }
+  report { idx = 36, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "self rec depth 64    ", thunk = {} -> l_rec_d64 { i = n, acc = 0 } }
+  report { idx = 37, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "self rec depth=argv3 ", thunk = {} -> l_rec_dparam { i = n, acc = 0, d = rec_depth } }
   report { idx = 31, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "list::is_empty  (OB) ", thunk = {} -> l_list_empty { i = n, acc = 0 } }
   report { idx = 32, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

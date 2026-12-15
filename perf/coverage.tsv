@@ -1066,3 +1066,12 @@ map	java_hashmap_keys_handfilled	1780525	5e4	1000	scratch MB.java:2	2026-12-15
 map	java_hashmap_keyset_toarray	1932103	5e4	1000	scratch MB.java:1	2026-12-15
 map	java_hashmap_entries_to_kv	3710103	5e4	1000	scratch MB.java:3	2026-12-15
 set	to_seq	1662041	5e4	1000	mapsurface:32	2026-12-15
+calls	self_recursion_depth_64	79212	2e3	64	surface:37	2026-12-15
+calls	self_recursion_depth_128	211879	2e3	128	surface:37	2026-12-15
+calls	self_recursion_depth_384	744995	2e3	384	surface:37	2026-12-15
+calls	self_recursion_depth_448	956013	2e3	448	surface:37	2026-12-15
+calls	self_recursion_depth_1024_xss64m	2029046	2e3	1024	surface:37	2026-12-15
+calls	self_recursion_depth_4096_xss64m	7927523	2e3	4096	surface:37	2026-12-15
+calls	java_self_recursion_depth_64	24035	102400	64	scratch Rec.java	2026-12-15
+calls	java_self_recursion_depth_1024	437775	6400	1024	scratch Rec.java	2026-12-15
+calls	java_self_recursion_depth_8192	3625868	800	8192	scratch Rec.java	2026-12-15
