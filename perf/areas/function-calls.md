@@ -524,3 +524,51 @@ fused self-tail-call tier — so the classification is available where the node 
 created. Whether declining to force is ENOUGH to protect fib at depth 16 is the
 empirical question, and it needs a real build: unlike everything above, this one
 cannot be answered with an engine option.
+
+### AND THE PREMISE OF THAT DESIGN IS WRONG TOO: fib wants an OPTIMUM, not less
+
+The per-site design assumes branching recursion is protected by inlining it LESS.
+Bounded that before building it, by taking inlining away entirely at depth 16.
+`fib(38)` steady state, five reps each:
+
+| | ms |
+|---|---|
+| d=4, inlining on | 170 168 177 171 166 |
+| d=16, inlining on | 302 309 295 323 307 |
+| **d=16, `engine.Inlining=false`** | **463 480 461 460 454** |
+
+**No inlining is WORSE than too much** — 2.7x the depth-4 baseline against depth
+16's 1.8x. fib does not want less inlining; it wants an OPTIMUM, and the shipped
+depth 4 is close to it. "Protect the branching case by declining to force" aims at
+the wrong end of a non-monotonic curve.
+
+Strictly this bounds rather than refutes: `engine.Inlining=false` kills all guest
+inlining, while declining to force at one site leaves Truffle's own policy running,
+and where that policy lands is untested. But the per-site lever is FORCE or
+DON'T-FORCE, and neither is a DEPTH control — the horizon is one number per engine.
+There is no way in this API to run fib at 4 while rsum runs at 16, which is what
+the 1.65x would require.
+
+**So the recursion thread closes here, and it closes understood rather than fixed:**
+
+- the gap is 4.4x, and **67% of it is the boxed-`Object[]` convention**, reproduced
+  in plain Java (kernels 14/15/16);
+- escape analysis removes that cost wherever it can inline, which is why ordinary
+  calls are 184 ps and recursion is not;
+- the horizon is the only lever Truffle offers on it, it is worth **1.65x** on
+  linear recursion, and it cannot be raised globally because branching recursion
+  has its optimum at the current value;
+- so it stays a PER-APP decision, which is the right granularity for something
+  that depends on the shape of the recursion:
+  `engine = { "compiler.InliningRecursionDepth" = "16" }`.
+
+**What is left, and why it was not started.** The other route to the same 67% is to
+stop the box forming at all — for a linearly self-recursive function over `Int`
+whose combining operator is associative, `n + rsum { n = n - 1 }` can become a LOOP
+with an accumulator, the non-tail analogue of the existing self-tail-loop tier,
+which would beat Java's 429 ps outright because there would be no call. Not
+started, and the reason is honest: the shape it fixes — linear, associative,
+non-tail — is the one users usually write as a tail-recursive fold, which is
+already fused. The shapes real recursive code actually takes, tree walks and fib,
+are the branching ones this cannot help. A general 4.4x would need the convention
+itself to change, not a transform for one shape of body.
