@@ -56,7 +56,8 @@ SORTED_SET, DEQUE, MAP, SORTED_MAP, BYTES, OTHER`:
 
 | kind | outcome |
 |---|---|
-| range / seq / bytes | fuses directly |
+| range / seq | fuses directly |
+| **bytes** | source ONLY, and only under a `fold` sink — NOT a stage. `bytes::map`'s callback result and `bytes::from_seq`'s elements both go through `byteValue()`, so peeling either as an element stage DROPS THE TRUNCATION and computes a different answer: `bytes::map { f = { x } -> x * 2 }` over a byte of 200 is 144, not 400. Deliberately absent from both `isAnyElementCollection` and `ELEMENT_COLLECTION_PREFIXES` (verified 2026-12-15) |
 | list | `RawList`, but ONLY when at least one stage is present, else `return null` |
 | set / sorted_set / deque | `promoteOpaqueSource` — fuses by promotion (the move that once made set and deque **7x SLOWER**, now guarded) |
 | **map / sorted_map** | **`return null` — never fuses** |
@@ -75,6 +76,12 @@ container kinds instead. Driving the source off the cursor protocol would make
 every container a fusable source in ONE change, user-defined types included,
 rather than adding `RawMap`, `RawDeque` and so on one kind at a time — which is
 the same op-by-op trap as porting natives, just at container scale.
+
+**Verified again 2026-12-15** against `NativeHofNames.isAnyElementCollection`
+(`isSeq || isIter || isList || isSet || isSortedSet || isDeque`) and
+`ELEMENT_COLLECTION_PREFIXES = [SEQ, ITER, LIST, SET, SORTED_SET, DEQUE]` — the
+table above still holds exactly. `MAP`, `SORTED_MAP`, `BYTES` and `NEL` have name
+constants but appear in NEITHER predicate, and there is no `BUFFER` constant at all.
 
 Stages are `Map, Filter, Take, Drop, TakeWhile, DropWhile, Enumerate, Zip,
 FlatMap`; sinks are rich (about twenty, including `Fold, Sum, Count, ToSeq,
