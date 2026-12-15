@@ -108,6 +108,16 @@ object NatOps {
     ) { args -> PrimitiveNatives.natGte(args.long(0), args.long(1)) }
 
     // ==================== conversions ====================
+    /**
+     * THE ONE-PARAMETER POINT of the route's parameter-count test (2026-12-15).
+     * Body is a sign compare and a fused single-payload `Some`/`None`, so it is
+     * as near to nothing as a native gets — paired with `sorted_map::empty`,
+     * which is the same shape with ZERO parameters.
+     */
+    private val FROM_INT = NativeOp("__native_nat_from_int",
+        listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
+    ) { args -> NatNatives.fromInt(args.long(0)) }
+
     private val TO_INT = NativeOp("__native_nat_to_int",
         listOf(Param("n", SlotKind.LONG)), SlotKind.LONG, pure = true,
     ) { args -> NatNatives.toInt(args.long(0)) }

@@ -4,14 +4,14 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 12 with a bench row · 5 with a number · point floor `sorted_map::size` = 419 ps · walk floor `sorted_map::insert` = 282 ps/elem
+`std::collections::sorted_map` · 38 operations · 12 with a bench row · 6 with a number · point floor `sorted_map::size` = 419 ps · walk floor `sorted_map::insert` = 282 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `ceiling_key` | — | | | | called in dsmore, no number |
 | `contains_key` | 12 070 |  |  | 28.8x | dsmore:2 |
 | `drop` | **UNMEASURED** | | | | |
-| `empty` | — | | | | called in dsmore, no number |
+| `empty` | 5 232 |  |  | 12.5x | surface:41 |
 | `entries` | **UNMEASURED** | | | | |
 | `equals` | **UNMEASURED** | | | | |
 | `filter` | **UNMEASURED** | | | | |
@@ -51,7 +51,7 @@
 
 `drop`, `entries`, `equals`, `filter`, `filter_keys`, `filter_values`, `from_list`, `from_map`, `invert`, `is_empty`, `keys`, `map_keys`, `map_values`, `max_entry`, `max_key`, `min_entry`, `min_key`, `partition`, `range`, `singleton`, `sub_map`, `sum_values`, `tail_map`, `to_list`, `to_map`, `values`
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (2)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -59,4 +59,5 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `sorted_map::empty_record_abi` | 6 128 | surface:41 |
 | `sorted_map::fold_elem` | 1 009 | collfold |

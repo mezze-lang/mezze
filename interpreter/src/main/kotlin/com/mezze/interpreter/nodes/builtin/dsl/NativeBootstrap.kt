@@ -24,7 +24,7 @@ object NativeBootstrap {
     internal val FILES = listOf(
         "FloatOps", "BoolOps", "IntOps", "NatOps", "CharOps", "StringOps", "MapOps",
         "SeqOps", "ListOps", "SetOps", "BytesOps", "DequeOps", "MutOps", "RandomOps",
-        "DateTimeOps", "FracOps",
+        "DateTimeOps", "FracOps", "SortedMapOps",
     )
 
     private fun touch(file: String) {
@@ -45,6 +45,7 @@ object NativeBootstrap {
             "MutOps" -> MutOps.MARKER
             "DateTimeOps" -> DateTimeOps.MARKER
             "FracOps" -> FracOps.MARKER
+            "SortedMapOps" -> SortedMapOps.MARKER
             else -> throw IllegalArgumentException("no native declaration file $file")
         }
     }

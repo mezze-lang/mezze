@@ -321,3 +321,50 @@ per-call shape lookup fixed elsewhere today at 2.15x and 3.49x. All 6 constructi
 sites now use a cached `SHAPE_FRAC`. It is present in BOTH arms above, so the
 1.54x is the ABI alone; the shape fix has no number of its own here because frac
 had no prior baseline to compare against.
+
+## What declaring a native actually buys: 1.17-1.57x, unpredictably (2026-12-15)
+
+Five same-op A/Bs now exist — same build pipeline, same n=3e6, min of 3, the ONLY
+difference being whether the native is declared in a `*Ops.kt` file. The route
+cost is the subtraction:
+
+| op | parameters | record ABI | scalar ABI | ratio | route |
+|---|---|---|---|---|---|
+| `sorted_map::empty` | 0 | 6 128 | 5 232 | 1.17x | **896** |
+| `nat::from_int` | 1 long | 11 293 | 9 500 | 1.19x | **1 793** |
+| `frac::numerator` | 1 record | 8 746 | 5 691 | 1.54x | **3 055** |
+| `instant_from_millis` | 1 long | 19 391 | 12 386 | 1.57x | **7 005** |
+| `frac::add` | 2 records | 35 494 | 23 107 | 1.54x | **12 387** |
+
+**THE PARAMETER-COUNT HYPOTHESIS IS DEAD.** Rows 41 and 42 were added specifically
+to test it, holding body size as near fixed as the stdlib allows — a
+zero-argument op against a one-long-argument op, both with bodies that do
+essentially nothing. The route did roughly double (896 -> 1 793), which looked
+like support. Then `instant_from_millis`, with the IDENTICAL one-long-parameter
+shape, costs **7 005 — 3.9x more than `nat::from_int`**. Parameter count does not
+predict the route, body size does not predict it, and a zero-argument native still
+pays 896 ps, so there is a fixed floor as well.
+
+**NO STATIC PROPERTY OF A SIGNATURE PREDICTS THE YIELD.** The remaining ~1 000
+undeclared natives cannot be ranked, only measured. What IS stable is the ratio
+band: every one of the five lands between 1.17x and 1.57x. So the sweep is worth
+running broadly rather than triaged, and no individual op is worth a measurement
+budget.
+
+**AND THE 12x IN `DequeOps` IS NOT WHAT DECLARING BUYS.** That table reads
+`seq::size` (undeclared, 8 522) against `map::size` (declared, 726) and concludes
+12x. But `map::size` is NOT on the scalar ABI — it has a DEDICATED INLINE
+OPERATION, which that same comment says the emitter applies "on the RECORD ABI
+too". So the 12x compares the INLINE-OPERATION tier against the record ABI, across
+two different ops with different bodies — a cross-op comparison standing in for a
+same-op one. The tiers, properly separated:
+
+| tier | cost |
+|---|---|
+| dedicated inline operation | ~420 ps |
+| scalar ABI (declared) | **1.17-1.57x better than record** |
+| record ABI (undeclared) | the baseline |
+
+The order of magnitude is in the INLINE OPERATION, not the declaration. The
+comment in `DequeOps.kt` now says so where someone will read it, because quoting
+12x as a declaration sweep's yield would promise about 8x more than it delivers.

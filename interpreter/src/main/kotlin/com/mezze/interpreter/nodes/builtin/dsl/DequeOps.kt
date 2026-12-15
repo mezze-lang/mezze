@@ -58,6 +58,25 @@ object DequeOps {
      *     seq::size   (NOT)       8 522     x37.7  19
      *     bytes::size (NOT)       8 893     x39.3  19
      *
+     * READ THE 12x CAREFULLY — IT IS NOT WHAT DECLARING BUYS. `map::size` is not
+     * on the scalar ABI; it has a DEDICATED INLINE OPERATION, which the note
+     * below says the emitter applies "on the RECORD ABI too". So this table
+     * compares the INLINE-OPERATION tier against the record ABI, across two
+     * DIFFERENT ops with different bodies. Five same-op A/Bs taken 2026-12-15 —
+     * where the only difference is whether the native is declared — put the
+     * scalar ABI at 1.17x to 1.57x:
+     *
+     *     sorted_map::empty  (0 params)   6 128 -> 5 232   1.17x
+     *     nat::from_int      (1 long)    11 293 -> 9 500   1.19x
+     *     frac::numerator    (1 record)   8 746 -> 5 691   1.54x
+     *     frac::add          (2 records) 35 494 -> 23 107  1.54x
+     *     instant_from_millis(1 long)    19 391 -> 12 386  1.57x
+     *
+     * The order of magnitude lives in the INLINE OPERATION, not in the
+     * declaration. Quoting 12x as the yield of a declaration sweep over the
+     * ~1 000 undeclared natives would have promised roughly 8x more than it can
+     * deliver.
+     *
      * 12x in time and 6.3x in allocation, and the line between them is exactly
      * this table: an undeclared native is reached through
      * `CallNativeIR(arg=MakeRecordIR(...))`, so a `MezzeRecord` is built per

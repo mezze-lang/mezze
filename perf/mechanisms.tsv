@@ -479,3 +479,5 @@ DirectModulo	by 7, the shape the m7 helpers use	726	1e8	1	divcost:8	2026-12-11
 CallNativeRecord	the ROUTE priced again on datetime::instant_from_millis — 19391 record ABI vs 12386 scalar, so 7005 ps of route, independently matching the 6.6 ns above	7005	3e6	1	datetimesurface:1	2026-12-15
 CallNativeRecord	THE ROUTE IS NOT A CONSTANT — one record param on frac::numerator	3055	3e6	1	surface:39	2026-12-15
 CallNativeRecord	THE ROUTE IS NOT A CONSTANT — two record params on frac::add, 4x the one-param cost	12387	3e6	1	surface:40	2026-12-15
+CallNativeRecord	ZERO parameters still pays a route — sorted_map::empty, the fixed floor	896	3e6	1	surface:41	2026-12-15
+CallNativeRecord	one LONG param on nat::from_int — 1793, against 7005 for the SAME shape on instant_from_millis, so the signature does NOT predict the route	1793	3e6	1	surface:42	2026-12-15

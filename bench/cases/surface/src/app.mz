@@ -36,6 +36,8 @@ use std::int
 use std::char
 use std::collections::list
 use std::frac
+use std::nat
+use std::collections::sorted_map
 
 type Shape = |
   Circle { r: Int },
@@ -222,6 +224,26 @@ let go_lnth = { i, acc, xs } ->
 let l_list_empty = { i, acc } -> go_lempty { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_head = { i, acc } -> go_lhead { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
 let l_list_nth = { i, acc } -> go_lnth { i = i, acc = acc, xs = build_list { n = 64, acc = list::empty {} } }
+
+## THE ROUTE'S PARAMETER-COUNT TEST. Three route costs measured on 2026-12-15 —
+## 3 055 ps for one record param, 7 005 for one long, 12 387 for two records —
+## spread 4x, which killed "~7 ns a native call" as a constant and suggested the
+## route scales with WHAT IS MARSHALLED. Both frac rows also moved by an
+## IDENTICAL 1.54x although `add` does ~4x the work of `numerator`.
+##
+## These two rows are the test, and the pair is chosen so BODY SIZE is held as
+## near fixed as the stdlib allows: `sorted_map::empty` takes NO arguments and
+## returns an empty map, `nat::from_int` takes ONE long and returns a fused
+## `Some`/`None` after a sign compare. If the route is parameter-driven, the
+## zero-argument one should show almost none of it.
+let l_sm_empty = { i, acc } -> if i <= 0 then acc
+  else l_sm_empty { i = i - 1, acc = acc + sorted_map::size { m = sorted_map::empty {} } }
+
+let l_nat_from_int = { i, acc } -> if i <= 0 then acc
+  else l_nat_from_int { i = i - 1,
+    acc = acc + match nat::from_int { n = i } is
+      Some { val } -> 1
+      None -> 0 }
 
 ## FRAC — ENTIRELY UNMEASURED before this: no ledger row, no bench case, and no
 ## bench anywhere even imported the module. It is also 14 of the 31 remaining
@@ -522,6 +544,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
            label = "mutual rec x64/iter  ", thunk = {} -> l_mutual { i = n, acc = 0 } }
   report { idx = 35, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "higher-order call    ", thunk = {} -> l_hof { i = n, acc = 0 } }
+  report { idx = 41, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "sorted_map::empty  0p", thunk = {} -> l_sm_empty { i = n, acc = 0 } }
+  report { idx = 42, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
+           label = "nat::from_int      1p", thunk = {} -> l_nat_from_int { i = n, acc = 0 } }
   report { idx = 39, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,
            label = "frac::numerator      ", thunk = {} -> l_frac_num { i = n, acc = 0, f = frac::from_int { n = 3 } } }
   report { idx = 40, sel = sel, floor_ps = floor_ps, n = n, warm = warm, k = k,

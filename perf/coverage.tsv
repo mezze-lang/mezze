@@ -1081,3 +1081,7 @@ frac	numerator	5691	3e6	1	surface:39	2026-12-15
 frac	numerator_record_abi	8746	3e6	1	surface:39	2026-12-15
 frac	add	23107	3e6	1	surface:40	2026-12-15
 frac	add_record_abi	35494	3e6	1	surface:40	2026-12-15
+sorted_map	empty	5232	3e6	1	surface:41	2026-12-15
+sorted_map	empty_record_abi	6128	3e6	1	surface:41	2026-12-15
+nat	from_int	9500	3e6	1	surface:42	2026-12-15
+nat	from_int_record_abi	11293	3e6	1	surface:42	2026-12-15

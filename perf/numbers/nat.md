@@ -4,13 +4,13 @@
 
 # nat
 
-`std::nat` · 12 operations · 0 with a bench row · 0 with a number
+`std::nat` · 12 operations · 1 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `clamp` | **UNMEASURED** | | | | |
 | `from_float` | **UNMEASURED** | | | | |
-| `from_int` | **UNMEASURED** | | | | |
+| `from_int` | 9 500 |  |  | — | surface:42 |
 | `from_str` | **UNMEASURED** | | | | |
 | `is_even` | **UNMEASURED** | | | | |
 | `is_odd` | **UNMEASURED** | | | | |
@@ -21,6 +21,16 @@
 | `to_int` | **UNMEASURED** | | | | |
 | `to_str` | **UNMEASURED** | | | | |
 
-## Unmeasured (12 of 12)
+## Unmeasured (11 of 12)
 
-`clamp`, `from_float`, `from_int`, `from_str`, `is_even`, `is_odd`, `is_zero`, `max`, `min`, `subtract_to_int`, `to_int`, `to_str`
+`clamp`, `from_float`, `from_str`, `is_even`, `is_odd`, `is_zero`, `max`, `min`, `subtract_to_int`, `to_int`, `to_str`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `nat::from_int_record_abi` | 11 293 | surface:42 |

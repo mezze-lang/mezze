@@ -22,14 +22,14 @@ was reverted.
 | [map](datastructures/collections-map.md) | 53 | 20 | 17 | 38% |
 | [set](datastructures/collections-set.md) | 52 | 18 | 16 | 35% |
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 10 | 7 | 22% |
-| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 12 | 5 | 32% |
+| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 12 | 6 | 32% |
 | [str](datastructures/str.md) | 32 | 10 | 6 | 31% |
 | [iter](datastructures/collections-iter.md) | 31 | 16 | 14 | 52% |
 | [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 3 | 4 | 10% |
 | [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
 | [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **182** | **136** | **29%** |
+| **subtotal** | **631** | **182** | **137** | **29%** |
 
 ## Core types
 
@@ -49,9 +49,9 @@ was reverted.
 | [frac](numbers/frac.md) | 18 | 3 | 2 | 17% |
 | [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
 | [float](numbers/float.md) | 13 | 2 | 0 | 15% |
-| [nat](numbers/nat.md) | 12 | 0 | 0 | 0% |
+| [nat](numbers/nat.md) | 12 | 1 | 1 | 8% |
 | [bool](numbers/bool.md) | 7 | 0 | 0 | 0% |
-| **subtotal** | **102** | **8** | **4** | **8%** |
+| **subtotal** | **102** | **9** | **5** | **9%** |
 
 ## Effects
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 182 | 136 | 29% |
+| Data structures | 631 | 182 | 137 | 29% |
 | Effects | 566 | 0 | 8 | 0% |
-| Numbers and math | 102 | 8 | 4 | 8% |
+| Numbers and math | 102 | 9 | 5 | 9% |
 | Core types | 98 | 20 | 13 | 20% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **214** | **165** | **15%** |
+| **TOTAL** | **1474** | **215** | **167** | **15%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
