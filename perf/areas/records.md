@@ -368,3 +368,67 @@ same-op one. The tiers, properly separated:
 The order of magnitude is in the INLINE OPERATION, not the declaration. The
 comment in `DequeOps.kt` now says so where someone will read it, because quoting
 12x as a declaration sweep's yield would promise about 8x more than it delivers.
+
+## WHERE BOXING ACTUALLY SURVIVES IN MEZZE (2026-12-15)
+
+Standing direction from the user: **no boxed values and no `Object[]` for Mezze.**
+Mapped against measurement, because three of the four places it looked like it
+should apply turned out not to need the work — and one of them makes things worse.
+
+**1. INSIDE A COMPILATION UNIT: already unboxed.** `boxingEliminationTypes =
+{long, double, boolean}` is ON in `@GenerateBytecode`. The long comment above that
+flag is a LOG, not the current state — it was off, the compile/deopt storm it
+describes went stale on Truffle 25.0.3, and it was turned on 2026-11-03 when a tail
+loop carrying a `let` went 2 665 -> 705 ps. Read the flag, not the paragraph.
+
+**2. FIELD READS: THE BOX DOES NOT SURVIVE, so a typed read buys nothing.**
+`ReadFieldByName` has no `long`-returning specialization — every read returns
+`Object`, and `case STORAGE_LONG -> record.getLongField(i)` autoboxes. That looks
+like a gap and is not one. `recsplit`, n=2e7, seven processes, unimodal:
+
+| | ps/iter | bytes/iter |
+|---|---|---|
+| k1 control, 2 params | 217 | 1.15 |
+| k2 field read only | 437 | **1.59** |
+
+A surviving `Long` is 16 bytes/iter. At 1.59 the box is GONE — escape analysis
+removes it, because the value is consumed by arithmetic in the same compilation
+unit. The 220 ps net is the shape guard and the array access, which a typed
+specialization does not touch. **Do not add one for its own sake.**
+
+**3. SO IT SURVIVES AT EXACTLY THREE BOUNDARIES**, all now measured, and all of
+them places escape analysis cannot see through:
+
+| boundary | measured | status |
+|---|---|---|
+| into a record that SURVIVES | 139 bytes/iter (carried spread) | open, see below |
+| across a NON-INLINED call | 16.35 bytes/frame (recursion d=4096) | Truffle's ABI |
+| into collections | `Long.valueOf` per element | FIXED — seq/set/map sweep |
+
+**4. AND UNBOXING THE SPREAD MAKES IT WORSE, MEASURED TWICE.** The obvious reading
+of the directive is to turn on the `long[]` spread result everywhere. It allocates
+MORE:
+
+| k5 carried spread, n=2e7 | bytes/iter | ps/iter |
+|---|---|---|
+| `Object[]` path (shipped on JVM) | 138.81 | 8 916 |
+| `long[]` path (`MEZZE_FORCE_LONG_SPREAD=1`) | **169.48** | 10 306 |
+
++30 bytes/iter and 1.16x slower. A plausible reason is that `Object` storage holds
+ALREADY-BOXED references that `getField` returns without allocating, while `long[]`
+storage makes each downstream read mint a fresh box — turning one shared box into
+one box per read. **NOT ESTABLISHED**, and recorded as unexplained rather than
+asserted. What is established is that "unboxed storage" is not "less allocation"
+here, which is why the AOT-only gate on that path is right on JVM.
+
+**WHAT THE DIRECTIVE ACTUALLY POINTS AT.** Of the three surviving boundaries, the
+call is Truffle's `CallTarget.call(Object[])` and cannot be typed away — it can only
+be NOT CROSSED. Which is the loop transform: a linear non-tail self-recursion
+lowered to `FusedLongTailLoop` has no call, no `Object[]` and no box, and is
+measured at 259 ps/frame against 2 056 — **7.9x**, see function-calls.md. That is
+the one place where "no boxed Objects" is both reachable and measured to pay, and it
+is the work the directive selects.
+
+Remaining, in the same spirit but unpriced: the ~1 000 natives still on the record
+ABI, where a declaration moves them to the scalar one (1.17-1.57x, no static
+property predicts which).
