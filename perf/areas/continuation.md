@@ -122,10 +122,29 @@ never been measured on its own.
   `ResumeFallThroughSemanticsTest` and `ScopeHookLifecycleTest` now pass with the
   flag on, including `finalize_scope`.
 
-  **AND THE REMAINING 13 EXPOSE THE REAL TRADE, which no amount of plumbing
-  removes.** They are 5 in `AbortNeverSurfacesAsAValueTest`, 4 in
-  `AbortEndsItsOwnPerformTest`, 4 in `InheritedHandlerAbortTest`, and what they
-  have in common is an abort in an EXPRESSION position:
+  **THE REMAINING 13, NAMED — three causes, not one.** An earlier version of this
+  entry said they all shared an expression position; that is true of seven of
+  them and wrong about the rest.
+
+  | # | cause | symptom |
+  |---|---|---|
+  | 7 | the sentinel reaches a CONSUMER | 6 `MezzeInternalError`, 1 visible leak: `expected: <aborted> but was: <xAbortSignal(...)y>` |
+  | 3 | ownership resolves UNOWNED on the TASK path | `expected: <7> but was: <-1>` — and -1 is literally `AbortSignal.UNOWNED` |
+  | 1 | a NON-ABORT exception path disturbed | `expected: <boom> but was: <1005>` |
+  | 1 | abort in a loop of blocks | `expected: <21> but was: <321>` |
+
+  The three `-1`s are the inherited-handler and task cases: the signal travels out
+  through `SpawnSupport` / `MezzeSuspend`, which know only about the EXCEPTION, so
+  nothing routes it and its owner field surfaces. That is not an expression
+  problem and needs those boundaries taught about the signal.
+
+  The `boom` case matters most despite being one test: my change should not touch
+  a non-abort exception at all, so `UnwrapAbortSignal` is altering control flow
+  for ordinary values somewhere — wrong rather than merely incomplete, and the
+  first thing to chase.
+
+  The seven CONSUMER failures are the trade proper: an abort in an EXPRESSION
+  position:
   `((Count.count {} + 1) * 2)` must abort, so the `+` must not consume the
   sentinel. An exception propagates through every expression position for free;
   a sentinel needs a check at every value-CONSUMING site — binary operands, call
