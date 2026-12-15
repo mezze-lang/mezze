@@ -91,6 +91,20 @@
 
 `all`, `and_then`, `await`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `fold_concurrent_ordered`, `for_each_concurrent`, `get_reason`, `go`, `inspect`, `is_cancelled`, `is_done`, `is_failed`, `is_pending`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `map_concurrent`, `map_ok`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `par_filter`, `par_for_each`, `par_map`, `park`, `park_any`, `park_until`, `promise_eq`, `promise_failed`, `promise_from`, `promise_id`, `promise_neq`, `promise_of`, `race`, `recover`, `remove_callback`, `run`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `settled_result`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `try_await`, `try_join`, `try_join3`, `try_par_filter`, `try_par_for_each`, `try_par_map`, `wait_on`, `with_cancellation`, `with_timeout`, `yield_now`
 
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `async::java_vthread_spawn_join` | 5 426 459 | bench/java k13 |
+| `async::join_two_tasks` | 8 172 822 | asyncsurface:3 |
+| `async::scoped_empty` | 456 990 | asyncsurface:4 |
+| `async::scoped_one_task` | 5 994 338 | asyncsurface:5 |
+| `async::spawn_await` | 5 816 620 | asyncsurface:1 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `async::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

@@ -1045,3 +1045,6 @@ effects	abort_per_handler_crossed	48294	1e6	1	effectsurface:18 minus 19	2026-12-
 effects	install_per_extra_handler	20051	1e6	1	effectsurface:19 minus 5	2026-12-15
 async	spawn_await	5816620	2e3	1	asyncsurface:1	2026-12-15
 async	java_vthread_spawn_join	5426459	2e3	1	bench/java k13	2026-12-15
+async	join_two_tasks	8172822	2e3	1	asyncsurface:3	2026-12-15
+async	scoped_empty	456990	2e3	1	asyncsurface:4	2026-12-15
+async	scoped_one_task	5994338	2e3	1	asyncsurface:5	2026-12-15

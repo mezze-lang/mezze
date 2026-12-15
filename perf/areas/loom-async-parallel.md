@@ -50,6 +50,25 @@ surface in the same session had 37x-122x cliffs of its own making.
 - A reused-scheduler spawn (the executor variant is 30% cheaper than
   thread-per-task).
 - **`parallel` has no numbers of its own** — no row separates it from `spawn`.
+  **PARTLY CLOSED 2026-12-15**: the scope and join rows now exist (min of 3,
+  n=2e3), though `parallel` itself still has none.
+
+  | row | ps/op | |
+  |---|---|---|
+  | `scoped, empty` | **456 990** | a scope with NO task in it |
+  | `spawn + await` | 5 816 620 | |
+  | `scoped + one task` | **5 994 338** | spawn+await plus ~178 000 |
+  | `join of two tasks` | **8 172 822** | 1.4x one spawn+await, not 2x |
+
+  So a scope costs almost nothing once a task is inside it, and two tasks joined
+  cost well under twice one — both worth knowing before anyone optimises either.
+  The empty scope at ~457 ns is the only standalone number here and is the one
+  to look at: `BytecodeCompiler` mentions "scoped resources like Parallel's
+  per-scope ForkJoinPool", so that figure may be pool setup.
+
+  ALL FIVE ROWS ARE SOFT. `asyncsurface` prints WARMUP-DOMINATED or UNDER-WARMED
+  on most passes (up to "36x the minimum"), so treat them as orders of magnitude,
+  not ratios — which is itself the third open item on this page.
 - Harness defects: with no row argument `asyncsurface` prints the header and NO
   rows; and row 1 at n=2000 does not finish in 400 s while n=800 takes under a
   second, though per-op cost FALLS with n (36.7 us at 100 to 10.2 at 400), so
