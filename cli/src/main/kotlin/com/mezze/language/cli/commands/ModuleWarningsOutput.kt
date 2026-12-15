@@ -125,6 +125,21 @@ internal object ModuleWarningsOutput {
         val count = bounds.size / 2
         val errorLine = c.startLine
         if (errorLine < 1 || errorLine > count) return
+        // The bytes below are the common case: a span on one ASCII line with no tab inside it. A span
+        // over lines, or under a wide character or a tab, is underlined as the formatter underlines it.
+        val lineFrom = bounds[2 * (errorLine - 1)]
+        val lineTo = bounds[2 * (errorLine - 1) + 1]
+        var simple = c.startLine == c.endLine
+        if (simple) for (i in lineFrom until lineTo) if (source[i] < 0) { simple = false; break }
+        if (simple) for (i in (lineFrom + c.startCol - 1).coerceAtLeast(lineFrom) until minOf(lineFrom + c.endCol, lineTo)) {
+            if (source[i] == TAB) { simple = false; break }
+        }
+        if (!simple) {
+            val loc = com.mezze.language.parsedast.Loc("", c.startLine, c.startCol, c.endLine, c.endCol)
+            out.add(com.mezze.language.typechecker.SourceContext.formatCodeSnippet(
+                com.mezze.language.typechecker.SourceContext.Lines.of(source), loc).toByteArray(Charsets.UTF_8))
+            return
+        }
         val first = maxOf(1, errorLine - 2)
         val last = minOf(count, errorLine + 2)
         val width = digits(last)

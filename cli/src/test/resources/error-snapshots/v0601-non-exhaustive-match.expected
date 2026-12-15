@@ -3,9 +3,11 @@ error[V0601]: This match expression doesn't handle all cases. Missing case: Blue
    |
  1 | type Color = | Red, Green, Blue |
  2 | let describe = { c: Color } -> match c is
-                                    ^
+                                    ^^^^^^^^^^
  3 |   Red -> "warm"
  4 |   Green -> "cool"
+       ^^^^^^^^^^^^^^^
+ 5 | 
    |
   = hint: add a case for: Blue
 

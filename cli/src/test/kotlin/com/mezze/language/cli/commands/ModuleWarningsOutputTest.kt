@@ -37,6 +37,8 @@ class ModuleWarningsOutputTest {
         val ws = listOf(
             TypeChecker.TypeCheckWarning("first", Loc(f, 1, 5, 1, 5), code),
             TypeChecker.TypeCheckWarning("a tab before", Loc(f, 2, 6, 2, 6), code),
+            // `b =<tab>"`: the underline runs out to the tab's stop, as the formatter draws it.
+            TypeChecker.TypeCheckWarning("a tab inside", Loc(f, 2, 6, 2, 10), code),
             TypeChecker.TypeCheckWarning("not ascii — ünï", Loc(f, 3, 10, 3, 14), null),
             TypeChecker.TypeCheckWarning("across lines", Loc(f, 4, 2, 6, 1), code),
             TypeChecker.TypeCheckWarning("last line", Loc(f, 17, 1, 17, 7), code),
