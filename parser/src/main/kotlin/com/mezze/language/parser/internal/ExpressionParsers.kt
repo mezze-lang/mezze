@@ -1043,10 +1043,17 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                 // generic "Do block is empty / must end with expression"
                 // message which buried the real error.
                 var fatalFailure: ParseResult.Failure? = null
+                // A statement of this block that failed INSIDE itself — past its first
+                // token: that failure is where the block is wrong. Without it the block
+                // reported its shape instead ("must end with a result expression", at the
+                // statement BEFORE), pointing a line above the mistake.
+                var statementFailure: ParseResult.Failure? = null
+                var statementStart = -1
                 fun keepIfFatal(f: ParseResult.Failure) {
                     if (f.isFatal && (fatalFailure == null || f.position > fatalFailure!!.position)) {
                         fatalFailure = f
                     }
+                    if (f.position > statementStart && statementStart >= 0) statementFailure = f
                 }
 
                 // Track the column of the first *code* token in the do block to
@@ -1076,6 +1083,7 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                         break
                     }
 
+                    statementStart = currentStream.getSourcePosition()
                     // Try to parse a let statement
                     val letToken = tok(TokenType.LET)(currentStream)
                     if (letToken is ParseResult.Success) {
@@ -1282,6 +1290,8 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                     // detected after the LHS was already consumed). Surface that
                     // instead of the generic do-block-shape message.
                     fatalFailure!!
+                } else if (statementFailure != null) {
+                    statementFailure!!
                 } else {
                     // Did a dedented line close the block (vs. running out of input)?
                     // If so the "ends with a let" error is most often a mis-indent — that
@@ -2357,7 +2367,7 @@ internal val ParseSession.additiveExpression: Parser<ParsedExpr>
                         "'$doubleOp' is not a valid operator in Mezze. " +
                         if (doubleOp == "++") "For string concatenation, use string interpolation: \"\$(s1)\$(s2)\""
                         else "Use '${op.text}' with two operands instead",
-                        opStream.position,
+                        nextToken.position,
                         nextToken.line,
                         nextToken.column,
                         // We've already consumed a valid LHS; this error
@@ -2384,10 +2394,13 @@ internal val ParseSession.additiveExpression: Parser<ParsedExpr>
                         )
                     }
                     is ParseResult.Failure -> {
-                        // Right side failed - give a better error message
-                        result = ParseResult.Failure(
+                        // A right side that failed inside itself says where; one that
+                        // could not start is "nothing after the operator", at the operator.
+                        // (A failure's position is a SOURCE offset, never a token index:
+                        // the alternations keep the deepest failure by comparing them.)
+                        result = if (right.position > rhsStream.getSourcePosition()) right else ParseResult.Failure(
                             "Expected expression after '${op.text}' operator",
-                            opStream.position,
+                            op.position,
                             op.line,
                             op.column
                         )
@@ -2421,7 +2434,7 @@ internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
                         "'$doubleOp' is not a valid operator in Mezze" +
                         if (doubleOp == "**") ". For exponentiation, use a function like math::pow"
                         else "",
-                        opStream.position,
+                        nextToken.position,
                         nextToken.line,
                         nextToken.column
                     )
@@ -2444,10 +2457,13 @@ internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
                         )
                     }
                     is ParseResult.Failure -> {
-                        // Right side failed - give a better error message
-                        result = ParseResult.Failure(
+                        // A right side that failed inside itself says where; one that
+                        // could not start is "nothing after the operator", at the operator.
+                        // (A failure's position is a SOURCE offset, never a token index:
+                        // the alternations keep the deepest failure by comparing them.)
+                        result = if (right.position > rhsStream.getSourcePosition()) right else ParseResult.Failure(
                             "Expected expression after '${op.text}' operator",
-                            opStream.position,
+                            op.position,
                             op.line,
                             op.column
                         )

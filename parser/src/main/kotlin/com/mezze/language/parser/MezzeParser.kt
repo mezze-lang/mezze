@@ -456,192 +456,12 @@ internal class ParseSession {
         }
     }
 
-    fun parseWithRecovery(source: String, file: String? = null): MezzeParser.ParseResultWithRecovery {
-        currentSource = source
-        currentFile = file
-        SyntaxMetadata.clear()
-
-        val errors = mutableListOf<ParseException>()
-        val decls = mutableListOf<ParsedDecl>()
-        val orphanComments = mutableListOf<ParsedComment>()
-
-        try {
-            val lexer = Lexer(source)
-            val tokens = lexer.tokenize()
-            initParseBudget(tokens.size)
-
-            // Lexer-level errors (unterminated strings, unknown characters)
-            // are reported up front with the real lexer message rather than
-            // being silently skipped downstream and surfacing as a generic
-            // "Do block must end with a result expression". Each error keeps
-            // its position so editors can underline the offending span.
-            for (tok in tokens) {
-                if (tok.type == TokenType.ERROR) {
-                    val isUnterminatedString = tok.text.startsWith("Unterminated string")
-                    val lexCode = if (isUnterminatedString)
-                        com.mezze.language.parsedast.diagnostics.ErrorCode.P0001_UNTERMINATED_STRING
-                    else
-                        com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER
-                    val lexHints = if (isUnterminatedString)
-                        listOf("add a closing `\"` to terminate the string literal")
-                    else
-                        emptyList()
-                    errors.add(ParseException(
-                        tok.text,  // e.g. "Unterminated string"
-                        tok.position,
-                        tok.line,
-                        tok.column,
-                        source,
-                        file,
-                        code = lexCode,
-                        hints = lexHints
-                    ))
-                }
-            }
-
-            var stream = TokenStream(tokens)
-
-            val (startStream, leadingBlock) = skipNewlinesCollectAnnotations(stream)
-            stream = startStream
-            var pendingBlock = leadingBlock
-
-            while (stream.current()?.type != TokenType.EOF) {
-                when (val result = parsedTopLevelItem(stream)) {
-                    is ParseResult.Success -> {
-                        val decl = attachAnnotationsToDecl(result.value, pendingBlock)
-                        decls.add(decl)
-                        pendingBlock = AnnotationBlock(emptyList(), null, null)
-
-                        val afterDecl = result.remaining
-                        val nextToken = afterDecl.current()
-                        // Same-line comment right after the code is a trailing
-                        // comment — but ONLY a regular `#` one. A `##` doc block
-                        // is always the LEADING doc of the FOLLOWING decl, never
-                        // trailing; capturing it here (which mis-fired when a
-                        // do-block decl's loc bled onto the next line's `##`)
-                        // silently stole the next decl's doc comment.
-                        if (nextToken?.type == TokenType.COMMENT &&
-                            nextToken.line == getLastDeclLine(decl) && followsCode(afterDecl) &&
-                            !nextToken.text.startsWith("##")) {
-                            val text = nextToken.text
-                            val isDoc = text.startsWith("##")
-                            val commentFile = currentFile ?: "<unknown>"
-                            val loc = Loc(commentFile, nextToken.line, nextToken.column, nextToken.line, nextToken.column + text.length - 1)
-                            decls[decls.size - 1] = attachTrailingComment(decls.last(), ParsedComment(text, isDoc, loc))
-                            stream = afterDecl.advance()
-                        } else {
-                            stream = afterDecl
-                        }
-
-                        val (nextStream, betweenBlock) = skipNewlinesCollectAnnotations(stream)
-                        pendingBlock = betweenBlock
-                        stream = nextStream
-                    }
-                    is ParseResult.Failure -> {
-                        errors.add(ParseException(
-                            result.message,
-                            result.position,
-                            result.line,
-                            result.column,
-                            source,
-                            file,
-                            code = result.code,
-                            hints = result.hints
-                        ))
-
-                        // Synchronize: skip to next top-level declaration
-                        stream = synchronizeToNextDeclaration(stream)
-                        pendingBlock = AnnotationBlock(emptyList(), null, null)
-                    }
-                }
-            }
-
-            orphanComments.addAll(pendingBlock.regularComments)
-
-            // Mirror parseParsedModule. No identities: a declaration's identity
-            // includes what its names resolve to, so it is stamped once the
-            // module's imports are known (DeclIdentity), never at parse time.
-            val parsedModule =
-                resolveParsedImplDeclarations(ParsedModule(file ?: "<unknown>", decls, orphanComments, moduleDocOf(leadingBlock, decls.firstOrNull())))
-
-            return MezzeParser.ParseResultWithRecovery(parsedModule, errors)
-        } catch (e: ParseException) {
-            // The anti-hang backstop (P0132) — and any other hard parse abort —
-            // must NOT escape the recovery API (the LSP/check/completion path
-            // reuses one long-lived parser and expects a collected error list,
-            // never a throw). Record it and return whatever declarations parsed
-            // cleanly before the abort, so the frontend shows a located
-            // diagnostic instead of falling over.
-            errors.add(e)
-            val partial =
-                resolveParsedImplDeclarations(ParsedModule(file ?: "<unknown>", decls, orphanComments))
-            return MezzeParser.ParseResultWithRecovery(partial, errors)
-        } catch (e: StackOverflowError) {
-            // Ultimate anti-crash backstop: pathologically deep input can overflow
-            // the parser's recursive descent before a depth guard trips. Convert it
-            // to a located P0131 instead of crashing the frontend, and return an
-            // empty module carrying just the diagnostic.
-            errors.add(ParseException(
-                "Input is nested too deeply for the parser to process safely.",
-                0, 1, 1, source, file,
-                code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0131_NESTING_TOO_DEEP,
-                hints = listOf("check for runaway or unbalanced `(`/`[`/`{`/`->` nesting")
-            ))
-            return MezzeParser.ParseResultWithRecovery(
-                ParsedModule(file ?: "<unknown>", emptyList(), emptyList()), errors
-            )
-        } finally {
-            currentSource = null
-            currentFile = null
-        }
-    }
-
-    private fun synchronizeToNextDeclaration(stream: TokenStream): TokenStream {
-        var current = stream.advance() // Skip at least one token
-
-        while (current.current()?.type != TokenType.EOF) {
-            val token = current.current() ?: break
-
-            // Only consider keywords at COLUMN 1 as top-level declaration boundaries.
-            // Without this, a recovery from a lambda-body parse error (e.g. P0121's
-            // `{p} -> let x = p + 1`) would re-enter parsing at the indented `let x = ...`
-            // and successfully parse it as a new top-level decl — surfacing a cascading
-            // V0702 "Undefined p" error against the indented body. Top-level decls in
-            // Mezze always start at column 1; indented `let`/`use`/etc. are bodies.
-            if (token.type == TokenType.NEWLINE) {
-                val afterNewline = skipNewlines(current)
-                val nextToken = afterNewline.current()
-
-                if (nextToken != null &&
-                    isDeclarationStart(nextToken.type) &&
-                    nextToken.column == 1) {
-                    return afterNewline
-                }
-            }
-
-            // Also sync if we directly hit a declaration keyword at column 1
-            // (after skipping bad tokens within a broken inner scope).
-            if (isDeclarationStart(token.type) && token.column == 1) {
-                return current
-            }
-
-            current = current.advance()
-        }
-
-        return current
-    }
-
-    private fun isDeclarationStart(type: TokenType): Boolean {
-        return type in setOf(
-            TokenType.LET,
-            TokenType.TYPE,
-            TokenType.EFFECT,
-            TokenType.ABILITY,
-            TokenType.IMPL,
-            TokenType.USE,
-            TokenType.PUB
-        )
-    }
+    /**
+     * Every independent syntax error of [source], and the declarations that parsed: see
+     * [recoverModule]. Never throws.
+     */
+    fun parseWithRecovery(source: String, file: String? = null): MezzeParser.ParseResultWithRecovery =
+        recoverModule(source, file)
 
 
     internal val parsedModuleParser: Parser<ParsedModule> = { stream ->
@@ -712,7 +532,7 @@ internal class ParseSession {
      * `match` reports the following line as its last, so the line number alone calls a comment
      * on that line a trailing one.
      */
-    private fun followsCode(at: TokenStream): Boolean =
+    internal fun followsCode(at: TokenStream): Boolean =
         at.position > 0 && at.buffer.array[at.position - 1].type != TokenType.NEWLINE
 
     internal fun attachAnnotationsToDecl(decl: ParsedDecl, block: AnnotationBlock): ParsedDecl {
@@ -1472,12 +1292,29 @@ class MezzeParser {
     /** One token of [lex]: its kind, its text, and where it is in the file. */
     data class LexedToken(val kind: String, val text: String, val line: Int, val column: Int, val endLine: Int, val endColumn: Int)
 
+    /**
+     * The declarations of a file that parsed, and every syntax error of the rest.
+     *
+     * [dependsOnBroken] are the declarations that parsed but name something a broken one
+     * declares (or name one of those, and so on): what a checker says of them is mostly what the
+     * broken declaration's absence did, so [isCascade] tells a frontend not to say it. [brokenNames]
+     * are the names written in the broken declarations: an import only they use is not unused.
+     */
     data class ParseResultWithRecovery(
         val module: ParsedModule,
-        val errors: List<ParseException>
+        val errors: List<ParseException>,
+        val dependsOnBroken: List<Loc> = emptyList(),
+        val brokenNames: Set<String> = emptySet(),
     ) {
         val hasErrors: Boolean get() = errors.isNotEmpty()
         val isSuccess: Boolean get() = errors.isEmpty()
+
+        /** Whether a diagnostic at [loc] is in a declaration that depends on a broken one. */
+        fun isCascade(loc: Loc?): Boolean = loc != null && dependsOnBroken.any { d ->
+            loc.file == d.file &&
+            (loc.startLine > d.startLine || (loc.startLine == d.startLine && loc.startCol >= d.startCol)) &&
+                (loc.startLine < d.endLine || (loc.startLine == d.endLine && loc.startCol <= d.endCol))
+        }
     }
 
 

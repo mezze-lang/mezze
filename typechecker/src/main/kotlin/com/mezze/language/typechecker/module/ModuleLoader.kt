@@ -143,7 +143,8 @@ class ModuleLoader(
         fun toModuleError(error: ResolverModuleError): ModuleError = when (error) {
             is ResolverModuleError.ModuleNotFound -> ModuleError.ModuleNotFound(error.modulePath, error.searchPaths, error.suggestion)
             is ResolverModuleError.CircularDependency -> ModuleError.CircularDependency(error.cycle)
-            is ResolverModuleError.ParseError -> ModuleError.ParseError(error.modulePath, error.error, error.loc, error.detail, error.parseCode, error.parseHints)
+            is ResolverModuleError.ParseError -> ModuleError.ParseError(error.modulePath, error.error, error.loc, error.detail, error.parseCode, error.parseHints,
+                error.more.map { toModuleError(it) as ModuleError.ParseError })
             is ResolverModuleError.AmbiguousModule -> ModuleError.AmbiguousModule(error.modulePath, error.locations)
             is ResolverModuleError.ExportNotFound -> ModuleError.ExportNotFound(error.modulePath, error.exportName, error.loc)
             // The module path is genuinely not known on this arm -- the error

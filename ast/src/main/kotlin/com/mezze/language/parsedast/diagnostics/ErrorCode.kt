@@ -72,6 +72,8 @@ enum class ErrorCode {
     P0136_MALFORMED_QUOTE, // a quote `( … ) or a splice ~x / ~( … ) that is not well formed, or `~` outside a quote
     P0138_OR_PATTERN_NESTED, // `Some { val = Red | Pink }` — `|` separates whole ARM alternatives, so write `Some { val = Red } | Some { val = Pink }`
     P0139_NOT_MEZZE_SYNTAX, // `not x`, `return x`, a tuple `(a, b)`, a positional field `t.0` — another language's spelling; the message names Mezze's own
+    P0140_UNCLOSED_DELIMITER, // a `(`, `[` or `{` still open where its declaration ends — the next declaration (or the end of the file) came before its closer
+    P0141_TOO_MANY_PARSE_ERRORS, // a file with more syntax errors than one report shows: the rest of the file was not read
 
     // ─── Typechecker: type mismatches (T02xx) ────────────────────────────
     T0201_TYPE_MISMATCH,

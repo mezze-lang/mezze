@@ -194,7 +194,7 @@ class CheckCommand {
             // the rest, hiding any independent errors in sibling decls.
             // Checking needs types, not IR: lowering is for build and dev.
             com.mezze.language.typechecker.Lowering.enabled = false
-            val result = typeChecker.checkParsedModule(parsedModule, projectRoot, enablePrelude = true)
+            val result = com.mezze.language.langservice.diagnostics.ParseCascades.result(parseResult, typeChecker.checkParsedModule(parsedModule, projectRoot, enablePrelude = true), source)
             val typeCheckTime = (System.nanoTime() - typeCheckStart) / 1_000_000.0
             val totalTime = (System.nanoTime() - startTime) / 1_000_000.0
 
@@ -573,7 +573,7 @@ class CheckCommand {
             // ALL collected errors (#218), not just the first one — sibling
             // declarations with independent failures used to be hidden.
             val rawResult = com.mezze.language.typechecker.PhaseTiming.phase("app", "check-total") {
-                typeChecker.checkParsedModule(ast, root.toPath(), enablePrelude = true)
+                com.mezze.language.langservice.diagnostics.ParseCascades.result(parseResult, typeChecker.checkParsedModule(ast, root.toPath(), enablePrelude = true), source)
             }
             val totalTime = (System.nanoTime() - startTime) / 1_000_000.0
             if (com.mezze.language.typechecker.PhaseTiming.on) {
@@ -735,8 +735,8 @@ class CheckCommand {
             var errCount = 0
             var warnings: List<TypeChecker.TypeCheckWarning> = emptyList()
             try {
-                val r = TypeChecker(strictTopLevel = true)
-                    .checkParsedModule(parseResult.module, root.toPath(), enablePrelude = true)
+                val r = com.mezze.language.langservice.diagnostics.ParseCascades.result(parseResult, TypeChecker(strictTopLevel = true)
+                    .checkParsedModule(parseResult.module, root.toPath(), enablePrelude = true), src)
                 if (parseResult.errors.isNotEmpty()) {
                     errs.append(ParseErrorFormatter.formatAll(parseResult.errors))
                     errCount += parseResult.errors.size

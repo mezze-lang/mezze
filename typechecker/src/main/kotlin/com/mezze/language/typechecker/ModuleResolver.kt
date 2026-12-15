@@ -306,7 +306,10 @@ sealed class ModuleError(message: String) : Exception(message) {
         override val code = ErrorCode.M0802_CIRCULAR_DEPENDENCY
     }
 
-    /** Where the parser said what ([loc], [detail], [parseCode], [parseHints]), when it did. */
+    /**
+     * Where the parser said what ([loc], [detail], [parseCode], [parseHints]), when it did; [more]
+     * are the module's other syntax errors, each as the parser said it.
+     */
     data class ParseError(
         val modulePath: String,
         val error: String,
@@ -314,6 +317,7 @@ sealed class ModuleError(message: String) : Exception(message) {
         val detail: String? = null,
         val parseCode: ErrorCode = ErrorCode.UNCATEGORIZED,
         val parseHints: List<String> = emptyList(),
+        val more: List<ParseError> = emptyList(),
     ) :
         ModuleError("Failed to parse module $modulePath: ${error.removePrefix("Parse error: ")}") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
@@ -1538,11 +1542,16 @@ class ModuleResolver(
             // the result, and every error, is the sequential parse's.
             ?: MezzeParser().parseParsedModuleParallel(src.text, file = nameOf(src.filePath), executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
     } catch (e: ParseException) {
-        throw ModuleError.ParseError(
+        fun of(e: ParseException) = ModuleError.ParseError(
             src.modulePath, e.message ?: "Unknown parse error",
             loc = Loc(nameOf(src.filePath), e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 },
             detail = e.errorMessage, parseCode = e.code, parseHints = e.hints,
         )
+        // A file that does not parse is read again, recovering, for every one of its syntax errors:
+        // the throwing parse stops at the first. Only a file that failed pays for it.
+        val all = runCatching { MezzeParser().parseWithRecovery(src.text, file = nameOf(src.filePath)).errors }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: listOf(e)
+        throw of(all.first()).copy(more = all.drop(1).map { of(it) })
     } catch (e: Exception) {
         throw ModuleError.ParseError(
             src.modulePath,

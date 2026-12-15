@@ -132,6 +132,27 @@ class LspFeaturesTest {
     }
 
     @Test
+    fun `a file with broken declarations still has hover below them, and every syntax error`() {
+        val (uri, _) = openSingleFile(
+            "let bad1 = if then else\n" +
+                "let uses_bad = {} -> bad1\n" +
+                "let bad2 = [1, 2,\n" +
+                "let helper = {x: Int} -> x + 1\n"
+        )
+        val diags = client.awaitDiagnostics(uri, 10_000)?.diagnostics ?: fail("expected diagnostics")
+        // One per broken declaration, each where it is: `then`, and the `[` never closed.
+        assertEquals(
+            listOf(Range(Position(0, 14), Position(0, 18)), Range(Position(2, 11), Position(2, 12))),
+            diags.map { it.range },
+            diags.map { it.message }.toString(),
+        )
+        // `uses_bad` names a broken declaration: "undefined bad1" would be the syntax error again.
+        assertTrue(diags.none { "bad1" in it.message }, diags.map { it.message }.toString())
+        val hover = hoverAt(uri, line = 3, character = 4) ?: fail("expected a hover on `helper` below the broken declarations")
+        assertTrue(hoverText(hover).contains("Int"), hoverText(hover))
+    }
+
+    @Test
     fun `hover finds a name after non-ASCII text on its line`() {
         val line = "let main = {} -> do\n  let g = { s = \"é😀\", n = 1 }\n  g.n"
         val (uri, _) = openSingleFile(line)

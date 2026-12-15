@@ -1078,9 +1078,18 @@ private fun handleFmtCommand(args: List<String>) {
             }
         } catch (e: Exception) {
             errorCount++
-            println("Error formatting ${file.path}: ${e.message}")
+            // A file that does not parse is never written: printing it from what parsed would
+            // drop the broken text. Say every syntax error, as `mez check` does.
+            val syntax = runCatching { MezzeParser().parseWithRecovery(file.readText(), file = file.path).errors }.getOrDefault(emptyList())
+            if (syntax.isNotEmpty()) {
+                println(com.mezze.language.langservice.printing.ParseErrorFormatter.formatAll(syntax))
+                println("Not formatted: ${file.path} has syntax errors; it was left as it is")
+            } else {
+                println("Error formatting ${file.path}: ${e.message}")
+            }
         }
     }
+    val readable = filesToFormat.size - errorCount
 
     // Print summary
     println()
@@ -1089,13 +1098,13 @@ private fun handleFmtCommand(args: List<String>) {
             println("$unformattedCount file(s) need formatting")
             kotlin.system.exitProcess(1)
         } else {
-            println("All ${filesToFormat.size} file(s) are formatted correctly")
+            if (errorCount == 0) println("All ${filesToFormat.size} file(s) are formatted correctly") else if (readable > 0) println("$readable other file(s) are formatted correctly")
         }
     } else {
         if (formattedCount > 0) {
             println("Formatted $formattedCount file(s)")
         } else {
-            println("All ${filesToFormat.size} file(s) are already formatted")
+            if (errorCount == 0) println("All ${filesToFormat.size} file(s) are already formatted") else if (readable > 0) println("$readable other file(s) are already formatted")
         }
     }
 

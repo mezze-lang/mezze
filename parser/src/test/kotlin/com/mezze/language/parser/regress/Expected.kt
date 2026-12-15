@@ -19,21 +19,21 @@ object Expected {
         Case("A", "parse", "let x = perform") to
             "ERR Expected identifier but got end of file @15 1:16 UNCATEGORIZED []",
         Case("A", "parse", "let x = (1 *)") to
-            "ERR Expected an expression, but got '(' @8 1:9 UNCATEGORIZED []",
+            "ERR Expected expression after '*' operator @11 1:12 UNCATEGORIZED []",
         Case("A", "parse", "let x = (1 +)") to
-            "ERR Expected an expression, but got '(' @8 1:9 UNCATEGORIZED []",
+            "ERR Expected expression after '+' operator @11 1:12 UNCATEGORIZED []",
         Case("A", "parse", "let x = (1 -)") to
-            "ERR Expected an expression, but got '(' @8 1:9 UNCATEGORIZED []",
+            "ERR Expected expression after '-' operator @11 1:12 UNCATEGORIZED []",
         Case("A", "parse", "let x = {a = 1 +}") to
-            "ERR Expected an expression, but got '{' @8 1:9 UNCATEGORIZED []",
+            "ERR Expected expression after '+' operator @15 1:16 UNCATEGORIZED []",
         Case("A", "parse", "let y = f { a = \"a \$(1 +)\" }") to
             "ERR Expected an expression, but got string @16 1:17 UNCATEGORIZED []",
         Case("A", "parse", "let y = [1, \"a \$(1 +)\"]") to
             "ERR Expected ',' between seq elements or ']' to close seq, but got string @12 1:13 UNCATEGORIZED []",
         Case("A", "parse", "let y = 1 + \"a \$(1 +)\"") to
-            "ERR Expected expression after '+' operator @5 1:11 UNCATEGORIZED []",
+            "ERR Expected expression after '+' operator @10 1:11 UNCATEGORIZED []",
         Case("A", "rec", "let y = (1 *)\nlet z = 2") to
-            "decls=ParsedIntLit@t.mz:2:9-2:9 errors=Expected an expression, but got '(' @8 1:9 UNCATEGORIZED []",
+            "decls=ParsedIntLit@t.mz:2:9-2:9 errors=Expected expression after '*' operator @11 1:12 UNCATEGORIZED []",
         Case("A", "parse", "let x = ()") to
             "ERR Empty parentheses '()' are not valid in Mezze.\n   \u2022 Use '{}' for an empty record\n   \u2022 Use '{} -> expr' for a no-argument lambda @8 1:9 UNCATEGORIZED []",
         Case("A", "parse", "let x = () -> 1") to

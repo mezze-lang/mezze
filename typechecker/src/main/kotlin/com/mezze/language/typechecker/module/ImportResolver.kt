@@ -361,16 +361,20 @@ class ImportResolver(
      * like any other module's, and not again by each importer.
      */
     private fun failedLoad(modulePath: String, errors: List<ModuleError>) = ProcessResult.Failure(errors.map { e ->
-        val loc = (e as? ModuleError.ParseError)?.loc ?: return@map e
-        ModuleError.ImportedModuleFailed(modulePath, listOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-            phase = "Parse",
-            message = e.detail ?: e.message,
-            loc = loc,
-            // As the parser says it of a file it is given: its code, where it has one.
-            code = e.parseCode,
-            hints = e.parseHints,
-            origin = ErrorOrigin(e.modulePath, 0),
-        )))
+        if (e !is ModuleError.ParseError || e.loc == null) return@map e
+        // Every syntax error of the module, not only the first the parser met.
+        ModuleError.ImportedModuleFailed(modulePath, (listOf(e) + e.more).filter { it.loc != null }.mapIndexed { i, p ->
+            com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                phase = "Parse",
+                message = p.detail ?: p.message,
+                loc = p.loc,
+                // As the parser says it of a file it is given: its code, where it has one.
+                code = p.parseCode,
+                hints = p.parseHints,
+                // One origin per error: an importer keeps one copy of each, not one of them all.
+                origin = ErrorOrigin(p.modulePath, i),
+            )
+        })
     })
 
     /**

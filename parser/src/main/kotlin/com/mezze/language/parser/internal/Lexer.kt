@@ -136,12 +136,29 @@ class Lexer(
     private val source: String,
     startLine: Int = 1,
     startColumn: Int = 1,
+    /**
+     * Source offsets of opening quotes whose string is read as UNTERMINATED at the first of its
+     * lines that begins a top-level declaration. Only error recovery passes any: a string may span
+     * lines, so an unclosed one runs on through the declarations below it to the next quote.
+     */
+    private val breakStringsAt: Set<Int> = emptySet(),
 ) {
     private var position = 0
     private var line = startLine
     private var column = startColumn
 
     companion object {
+        /** The words that start a top-level declaration, written in column 1. */
+        val declarationWords: Set<String> = setOf("let", "pub", "type", "newtype", "effect", "ability", "impl", "use")
+
+        /** Whether the line starting at [at] of [source] begins with a [declarationWords] word, in column 1. */
+        fun startsDeclarationLine(source: String, at: Int): Boolean {
+            var end = at
+            while (end < source.length && source[end].isLetter()) end++
+            if (end == at || source.substring(at, end) !in declarationWords) return false
+            return end < source.length && (source[end] == ' ' || source[end] == '\t')
+        }
+
         // Static keywords map shared across all Lexer instances
         private val keywords = mapOf(
             InternedTokens.LET to TokenType.LET,
@@ -380,7 +397,11 @@ class Lexer(
     private fun lexString(start: Int, startLine: Int, startColumn: Int): Token {
         advance()  // skip opening quote
 
+        val breaks = start in breakStringsAt
         while (!isAtEnd() && current() != '"') {
+            if (breaks && current() == '\n' && startsDeclarationLine(source, position + 1)) {
+                return Token(TokenType.ERROR, "Unterminated string", start, startLine, startColumn)
+            }
             // No line++ here: advance() below already counts the newline. Doing
             // it in both places counted every newline inside a string twice, so
             // every position after a multi-line string was reported N lines too

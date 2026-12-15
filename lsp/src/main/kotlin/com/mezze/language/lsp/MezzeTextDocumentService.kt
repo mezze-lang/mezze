@@ -678,7 +678,9 @@ class MezzeTextDocumentService(
 
             // The editor needs types, never IR: lowering is for build and dev.
             com.mezze.language.typechecker.Lowering.enabled = false
-            val result = typeChecker.checkParsedModule(parsedModule, projectRoot, null, enablePrelude = true)
+            // What parsed is checked; what is said only because a broken declaration is missing is not.
+            val result = com.mezze.language.langservice.diagnostics.ParseCascades.result(
+                parseResult, typeChecker.checkParsedModule(parsedModule, projectRoot, null, enablePrelude = true), content)
 
             typeAliases = typeChecker.getTypeAliases()
 

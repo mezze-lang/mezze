@@ -135,6 +135,16 @@ fun ErrorCode.explain(): String = when (this) {
         "and `~( … )` the value of an expression; `...~xs` splices a list into a sequence or " +
         "a record. `~` means nothing outside a quote, and quotes do not nest."
 
+    ErrorCode.P0140_UNCLOSED_DELIMITER ->
+        "A `(`, `[` or `{` is opened and never closed: the declaration it is in ends — " +
+        "at the next declaration starting in column 1, or at the end of the file — while " +
+        "it is still open. The error points at the bracket that is still open; add its " +
+        "closer (`)`, `]` or `}`) where the expression it starts should end.\n"
+
+    ErrorCode.P0141_TOO_MANY_PARSE_ERRORS ->
+        "The file has more syntax errors than one report lists. The parser stopped " +
+        "reading after the last one shown; fix those and check again to see the rest.\n"
+
     ErrorCode.P0139_NOT_MEZZE_SYNTAX ->
         "This is another language's spelling of something Mezze writes differently.\n\n" +
         "- There is no `not` operator: negate a Bool with its method, `b.not {}` " +

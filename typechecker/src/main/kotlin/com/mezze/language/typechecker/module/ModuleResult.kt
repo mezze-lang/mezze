@@ -160,6 +160,8 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         val detail: String? = null,
         val parseCode: ErrorCode = ErrorCode.UNCATEGORIZED,
         val parseHints: List<String> = emptyList(),
+        /** The module's other syntax errors, each as the parser said it. */
+        val more: List<ParseError> = emptyList(),
     ) : ModuleError("Failed to parse module $modulePath: ${error.removePrefix("Parse error: ")}") {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
