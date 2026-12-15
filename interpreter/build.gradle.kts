@@ -213,6 +213,37 @@ val benchClassPatterns = listOf(
     "**/MicroBenchmarkTest*",
 )
 
+// ==================== generated ops index ====================
+// `META-INF/mezze/native-ops.txt` maps each native to the *Ops.kt file that
+// declares it, so NativeBootstrap can load one declaration file instead of all
+// of them. It used to be CHECKED IN AND HAND-EDITED — adding a declaration file
+// meant copying every one of its native names into a resource, and
+// NativeOpsIndexTest existed to notice when that drifted, writing the correct
+// file to `build/native-ops.txt` for a human to copy over. The generator was
+// always there; it was wearing a test and being applied by hand. Now it runs.
+val generatedOpsIndexDir: Provider<Directory> =
+    layout.buildDirectory.dir("generated/mezze-resources")
+
+val generateNativeOpsIndex by tasks.registering(JavaExec::class) {
+    description = "Writes META-INF/mezze/native-ops.txt from the NativeOp declarations."
+    dependsOn(tasks.named("compileKotlin"), tasks.named("compileJava"))
+    // DELIBERATELY NOT runtimeClasspath: that contains this project's own
+    // processResources output, and processResources depends on this task, so
+    // using it would close a cycle. The generator needs compiled CLASSES plus
+    // external and sibling-project jars, which is exactly this.
+    classpath = sourceSets.main.get().output.classesDirs +
+        configurations.named("runtimeClasspath").get()
+    mainClass.set("com.mezze.interpreter.nodes.builtin.dsl.NativeOpsIndexWriter")
+    val indexFile = generatedOpsIndexDir.map { it.file("META-INF/mezze/native-ops.txt") }
+    outputs.file(indexFile)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(indexFile.get().asFile.absolutePath)
+    })
+}
+
+sourceSets.named("main") { resources.srcDir(generatedOpsIndexDir) }
+tasks.named("processResources") { dependsOn(generateNativeOpsIndex) }
+
 tasks.test {
     applyCommonTestConfig()
     // Everything that does not read the clock runs in parallel forks; each fork

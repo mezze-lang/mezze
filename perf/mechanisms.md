@@ -13,13 +13,13 @@ The inventory is the interpreter's own `@Operation` classes, so it
 cannot drift from the code: an operation added to the language
 appears below as **UNMEASURED** without anyone remembering it.
 
-`161 operations · 153 with an emit site · 26 with a number`
+`164 operations · 155 with an emit site · 26 with a number`
 
 An operation's cost is not one number, so a row carries its REGIME.
 A record that does not escape costs 432 ps and the same record
 carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 
-## Native call ABI (1 of 22 numbered)
+## Native call ABI (1 of 23 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -34,6 +34,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallNativeLL` | — | | | emitted, no number |
 | `CallNativeLLB` | — | | | emitted, no number |
 | `CallNativeLLL` | — | | | emitted, no number |
+| `CallNativeLLLL` | — | | | emitted, no number |
 | `CallNativeOB` | — | | | emitted, no number |
 | `CallNativeOBO` | — | | | emitted, no number |
 | `CallNativeOD` | — | | | emitted, no number |
@@ -46,6 +47,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallNativeRecord` | bool read via HANDLERS — SUPERSEDED, is_empty is InlineContainerIsEmpty at 326 | 6 374 |  | buffersurface:2 |
 | `CallNativeRecord` | field write via HANDLERS — SUPERSEDED, clear is InlineBufferClear at 308 | 6 197 |  | buffersurface:6 |
 | `CallNativeRecord` | one byte appended — SUPERSEDED, write_byte is InlineBufferWriteByte at 1 682 | 20 544 |  | buffersurface:3 |
+| `CallNativeRecord` | the ROUTE priced again on datetime::instant_from_millis — 19391 record ABI vs 12386 scalar, so 7005 ps of route, independently matching the 6.6 ns above | 7 005 |  | datetimesurface:1 |
 | `CallNativeScalar` | — | | | emitted, no number |
 | `CallNativeScalarWithNode` | — | | | emitted, no number |
 
@@ -250,7 +252,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InterpolateString1` | one slot | 9 873 |  | allocsurface:4 |
 | `MatchStringInterp` | — | | | emitted, no number |
 
-## Everything else (4 of 29 numbered)
+## Everything else (4 of 31 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -283,6 +285,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `DirectOr` | — | | | emitted, no number |
 | `DirectSubtract` | — | | | emitted, no number |
 | `InlineScalarInspect` | — | | | emitted, no number |
+| `IsAbortSignal` | **UNMEASURED** | | | no emit site found |
 | `IsLongBacked` | — | | | emitted, no number |
 | `IsNotNull` | — | | | emitted, no number |
 | `IterFoldDynamic` | — | | | emitted, no number |
@@ -292,12 +295,13 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `PrimEquals` | — | | | emitted, no number |
 | `PrimNotNull` | — | | | emitted, no number |
 | `TypedInspect` | — | | | emitted, no number |
+| `UnwrapAbortSignal` | — | | | emitted, no number |
 
-## No emit site found in BytecodeCompiler (8)
+## No emit site found in BytecodeCompiler (9)
 
 Worth resolving, not worth assuming. Either these are superseded
 by a narrower sibling and are dead weight in the DSL, or they are
 reached some way this scan does not see — and the second case
 means the counts above are wrong.
 
-`AddLong`, `CallByHash`, `ListToArray`, `MakeLambdaByHash`, `Perform`, `PopHandlerChain`, `PushHandlerChain`, `TailCallByHash`
+`AddLong`, `CallByHash`, `IsAbortSignal`, `ListToArray`, `MakeLambdaByHash`, `Perform`, `PopHandlerChain`, `PushHandlerChain`, `TailCallByHash`
