@@ -632,3 +632,53 @@ recursion and stays open for branching, which is most real recursive code.
 `project_fused_tier_is_a_pessimisation_on_svm`. A transform that lowers into this
 tier inherits that split, so it needs AB_NATIVE=1 before it ships, exactly like the
 all-long spread.
+
+## THE DECLARATION BAND IS 1.17-2.37x, NOT 1.17-1.57x — AND A JAR-SURGERY A/B MEASURES NOTHING (2026-12-15)
+
+Declared the remaining 23 instant/duration natives (`9c524544d`) and measured them
+properly. Two findings, and the method one comes first because it nearly produced a
+published non-result.
+
+### `isScalarABI` IS BAKED AT BUILD TIME. DO NOT A/B IT IN A BUILT JAR.
+
+`native-signatures.tsv` is a loose resource inside every built app
+(`META-INF/mezze/native-signatures.tsv`), and `NativeSignatures.read()` treats an
+absent signature as the record ABI. So stripping two lines from a COPY of the jar
+looks like a perfect one-build A/B: both arms the same binary, differing in nothing
+but those lines. **It measures nothing.** `isScalarABI` is set by `ParamScalarizer`,
+an `ast` pass that runs at BUILD time, and stored on the IR node; a built app
+embeds the already-lowered IR, so the choice is fixed at `mez build` and the jar's
+TSV is never consulted for it.
+
+Three rows came back flat that way and would have been published as "declaring
+instant/duration buys nothing". What caught it was a POSITIVE CONTROL — stripping
+`instant_from_millis`, an op already measured at 1.57x, which also read flat
+(9 696 vs 9 884). An op known to respond showing no response is the mechanism, not
+the finding. **An ABI A/B needs TWO BUILDS.**
+
+### The numbers, two builds, n=1e7 (where the WARMUP-DOMINATED flag clears), min of 5, interleaved
+
+| row | declared | record ABI | ratio |
+|---|---|---|---|
+| `instant_from_millis` — CONTROL | 9 696 | 12 822 | **1.32x** |
+| `instant_to_millis` | 4 735 | 7 900 | **1.67x** |
+| `add_duration` (`instant_add`) | 9 660 | 22 866 | **2.37x** |
+
+Spreads ±5-8%, and the control MOVED, which is what makes the other two readable.
+
+**2.37x IS ABOVE THE BAND.** The five earlier same-op A/Bs put declaring at
+1.17-1.57x and that figure has been quoted ever since, including as the reason not
+to expect much from the sweep. `instant_add` is the only op of the eight taking
+**TWO RECORD ARGUMENTS** (`i: Instant`, `d: Duration`), so the record ABI builds a
+two-field record and resolves both names per call. **The band is 1.17-2.37x**, and
+the top of it is reached by argument SHAPE, not by body size — consistent with the
+earlier refutation that no static property predicts the yield, while giving the
+first hint of what correlates: how much record there is to build.
+
+**CAVEAT ON THE CONTROL'S OWN HISTORY.** `instant_from_millis` was recorded at 1.57x
+in the first datetime batch; re-measured here against a genuinely different build it
+is 1.32x. The original was taken at n=2e5, which this case flags
+WARMUP-DOMINATED — so 1.32x supersedes it, and every datetime row at n=2e5 in the
+ledger is unusable as a baseline for the same reason. The 1.57x should not have been
+quoted (including by me, as the justification for picking this block) without
+re-measuring first.

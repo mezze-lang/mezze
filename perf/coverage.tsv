@@ -573,6 +573,23 @@ bytes	to_seq	389643	1e6	1024	bytesurface:12	2026-12-10
 # ── datetime, from datetimesurface at n=2e5, per=1 throughout.
 datetime	instant_from_millis	20246	2e5	1	datetimesurface:1	2026-12-10
 datetime	instant_to_millis	8057	2e5	1	datetimesurface:2	2026-12-10
+# ⚠ EVERY datetime row above is at n=2e5, which this case flags WARMUP-DOMINATED;
+# they are not usable as a before/after baseline. The rows below are the first
+# scalar-ABI A/B on this case done properly: TWO BUILDS (the ABI is baked at BUILD
+# time by ParamScalarizer, so editing native-signatures.tsv inside a built jar
+# changes NOTHING — a jar-surgery attempt read flat on all three rows and a
+# positive control caught it). n=1e7 where the warm-up flag clears, min of 5,
+# interleaved, matched regime via `bench/java/run.sh --opts`.
+datetime	instant_from_millis_declared_n1e7	9696	1e7	1	datetimesurface:1	2026-12-15
+datetime	instant_from_millis_RECORD_abi_n1e7	12822	1e7	1	datetimesurface:1	2026-12-15
+datetime	instant_to_millis_declared_n1e7	4735	1e7	1	datetimesurface:2	2026-12-15
+datetime	instant_to_millis_RECORD_abi_n1e7	7900	1e7	1	datetimesurface:2	2026-12-15
+datetime	instant_add_declared_n1e7	9660	1e7	1	datetimesurface:3	2026-12-15
+datetime	instant_add_RECORD_abi_n1e7	22866	1e7	1	datetimesurface:3	2026-12-15
+# 1.32x (control, live — proves the A/B), 1.67x, and 2.37x. The 2.37x is ABOVE the
+# 1.17-1.57x band the five earlier same-op A/Bs established, and instant_add is the
+# only one of the eight taking TWO record arguments, so the record ABI builds a
+# two-field record and resolves both names. The band is now 1.17-2.37x.
 datetime	add	23085	2e5	1	datetimesurface:3	2026-12-10
 datetime	diff	22395	2e5	1	datetimesurface:4	2026-12-10
 datetime	decompose	60824	2e5	1	datetimesurface:5	2026-12-10
