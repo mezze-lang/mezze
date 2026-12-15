@@ -78,3 +78,15 @@
 ## Unmeasured (48 of 66)
 
 `abs_duration`, `add_days`, `add_duration`, `add_hours`, `add_millis`, `add_minutes`, `add_seconds`, `after`, `before`, `compose`, `day`, `days_in_month`, `diff_millis`, `diff_nanos`, `diff_seconds`, `duration_days`, `duration_decode`, `duration_encode`, `duration_hours`, `duration_millis`, `duration_minutes`, `duration_nanos`, `duration_to_nanos`, `duration_zero`, `epoch`, `format_date`, `format_datetime`, `format_time`, `instant_decode`, `instant_encode`, `instant_from_seconds`, `instant_nano_of_second`, `instant_to_seconds`, `is_negative_duration`, `minute`, `month`, `negate_duration`, `second`, `sub_duration`, `sub_duration_from_instant`, `test_clock_advance`, `test_clock_at`, `test_clock_monotonic`, `test_clock_now`, `test_clock_set`, `zone_decode`, `zone_encode`, `zone_id`
+
+## Rows that bind to no declared op (3)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `datetime::java_format_cached` | 86 724 | scratch DT.java:3 |
+| `datetime::java_parse_cached` | 194 508 | scratch DT.java:2 |
+| `datetime::java_parse_withzone_percall` | 205 947 | scratch DT.java:1 |

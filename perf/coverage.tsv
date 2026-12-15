@@ -1054,3 +1054,6 @@ map	values	6564528	5e4	1000	mapsurface:19	2026-12-15
 set	to_seq	4382520	5e4	1000	mapsurface:32	2026-12-15
 seq	zip	398120	3e4	100	seqsurface:9	2026-12-15
 seq	group_by	1909696	3e4	100	seqsurface:7	2026-12-15
+datetime	java_parse_cached	194508	2e5	1	scratch DT.java:2	2026-12-15
+datetime	java_parse_withzone_percall	205947	2e5	1	scratch DT.java:1	2026-12-15
+datetime	java_format_cached	86724	2e5	1	scratch DT.java:3	2026-12-15

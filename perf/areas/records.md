@@ -157,3 +157,34 @@ Optimising against a 3.5x-noisy row would have produced a number either way.
   record UPDATE (`{ r | x = 1 }`) have no rows.
 - Nothing measures allocation directly. The rule in use is to **count GC pauses,
   not nanoseconds** (`Pause Young` lines), and the count includes the build.
+
+## datetime — measured against Java, and NOT the gap it looked like (2026-12-15)
+
+`datetime::parse` is the largest single-op cost in the whole ledger outside the
+parked async and abort rows: **311 965 ps**, with `format` at 115 566 and
+`format_iso8601` at 111 248. It had NO Java comparand, so the size said nothing.
+
+Written and measured (`DT.java` in the session scratchpad — same pattern
+`yyyy-MM-dd HH:mm:ss`, same input `2021-01-01 00:00:00`, accumulated result so
+C2 cannot fold it, min of 7 passes):
+
+| | ps/iter | Mezze / Java |
+|---|---|---|
+| Java `parse`, pattern AND zone cached | 194 508 | **1.60x** |
+| Java `parse`, `.withZone()` per call | 205 947 | 1.51x |
+| Java `format`, fully cached | 86 724 | **1.33x** |
+
+**So Mezze is 1.6x Java on parse and 1.33x on format, and `DateTimeFormatter`
+itself is most of both numbers.** 312 ns is not a Mezze problem; parsing a
+timestamp with a pattern formatter costs ~195 ns in plain Java.
+
+AND THE OBVIOUS FIX IS WORTH ALMOST NOTHING. `DateTimeNatives.parse` calls
+`formatterFor(pattern).withZone(z.zoneId)` on EVERY call, allocating a fresh
+formatter each time, and caching the `(pattern, zone)` pair instead looks like the
+next move. In Java that whole pattern costs **11 439 ps — 5.9%** — so at best it
+is under 4% of Mezze's parse. Not worth the cache.
+
+The pattern cache itself was already done (see `DateTimeNatives.formatterFor` and
+its javadoc: `ofPattern` was 211 ns a call before it). What is left is the ~1.5x
+Mezze overhead over `java.time` — variant wrapping, record arguments, boundary —
+and that is a general cost, not a datetime one.
