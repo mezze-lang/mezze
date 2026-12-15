@@ -653,11 +653,11 @@ class DestructuringRenameTypeCheckerTest {
                 let result = if v then 1 else 0
             """.trimIndent()
 
-            // This SHOULD fail - String cannot unify with Bool (| True, False |)
+            // This SHOULD fail - a Str is no Bool
             // If it doesn't fail, there's a bug in the typechecker
-            // Note: IfExpression is unified with MatchExpression at the type level,
-            // so the error message is about pattern matching on True/False
-            assertTypeCheckFails(code, "True")
+            // An `if` is a match on True and False, but it is reported as the condition it is
+            // (it read "Cannot use constructor 'True' on non-variant type", once for each constructor).
+            assertTypeCheckFails(code, "The `if` condition must be Bool, but this is Str")
         }
     }
 

@@ -88,7 +88,7 @@ class ImportFailureReportTest {
     // A module with nothing wrong but its one import.
     private fun via(dep: String) = "use $dep\n\npub let f = { x: Int } -> $dep::f { x = x } + 1\n"
 
-    private val leafError = "l.mz: Cannot use '-' with Str, Int. To enable this, implement: impl NumSub Int for Str having 'out = ... where { ... }"
+    private val leafError = "l.mz: Cannot use '-' on Int and Str: `Int - …` takes Float, Int or Nat on the right, and the right side is Str."
     private fun hasErrors(at: String, module: String) = "$at.mz: Module '$module' has errors"
     private fun undefined(at: String, name: String, suggestion: String = "") =
         "$at.mz: Undefined variable or function: $name" + if (suggestion.isEmpty()) "" else ". Did you mean: $suggestion"
@@ -146,7 +146,7 @@ class ImportFailureReportTest {
         write("x", leaf); write("y", "pub let f = { x: Int } -> x && true\n")
         assertEquals(listOf(
             leafError.replace("l.mz", "x.mz"),
-            "y.mz: Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
+            "y.mz: Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
             undefined("y", "true", "True, Err, Some"),
             hasErrors("app", "x"), hasErrors("app", "y"), undefined("app", "x::f"), undefined("app", "y::f"),
         ), errors(app("x", "y")))
@@ -158,8 +158,8 @@ class ImportFailureReportTest {
         assertEquals(listOf(
             leafError,
             hasErrors("m", "l"),
-            "m.mz: Field 'r' type mismatch: expected Int, got Bool",
-            "m.mz: Cannot use '&&' with Int. To enable this, implement: impl LogicalAnd for Int where { ... }",
+            // One fault, once: the left side. Its right side, not the left side's type, is not a second fault.
+            "m.mz: Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
             undefined("m", "l::f", "f"), undefined("m", "l::g", "g"),
             hasErrors("app", "m"), undefined("app", "m::f", "main"),
         ), errors(app("m")))
@@ -251,7 +251,7 @@ class ImportFailureReportTest {
         // are undefined), and the app's five failed imports and five undefined names.
         val failedImports = (broken + 1 until n).sumOf { i -> offsets.count { i - it >= broken } }
         assertEquals(1 + 3 * failedImports + 2 * top.size, reported.size, "diagnostics reported")
-        assertEquals(1, reported.count { "Cannot use '-' with Str" in it }, "the broken module's error, once")
+        assertEquals(1, reported.count { "Cannot use '-' on Int and Str" in it }, "the broken module's error, once")
         assertEquals(reported.size, reported.toSet().size, "no diagnostic twice")
     }
 }

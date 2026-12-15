@@ -40,6 +40,8 @@ internal class Site(
     val right: MezzeType? = null,
     /** The way from those two to the two being unified. */
     val prefix: List<MismatchStep> = emptyList(),
+    /** The operator whose right side is being met with what its left side's impl takes, and the left side's type. */
+    val operator: Pair<ParsedBinaryOp, MezzeType>? = null,
 )
 
 /** What a rejected module is reported with, in the order its diagnostics are listed. */
@@ -155,6 +157,22 @@ internal class Diagnosis(private val c: Checker) {
         for (k in ctors) solving += Entry(group, 0, seq++, classifyFault(SolveFault(
             com.mezze.language.typechecker.printing.Faults.constructorOnNonVariant(k, t), at, ErrorCode.V0704_UNKNOWN_CONSTRUCTOR,
         )))
+        return true
+    }
+
+    /**
+     * An `if` condition of type [ty] at [at] that is no Bool, nor anything that may yet be one: reported once, at the
+     * condition. An `if` is a match on `True` and `False`, and was reported as each constructor asked of a non-variant.
+     */
+    fun notABool(ty: MezzeType, at: Loc?): Boolean {
+        val t = shown(ty)
+        if (t is VarType || t is VariantType || t is TypeApplication || t is EffectRow || (t !is FunctionType && t.holdsTypeVar())) return false
+        family("IfCondition")
+        solving += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = com.mezze.language.typechecker.printing.Faults.conditionNotBool(t), loc = at,
+            code = ErrorCode.T0201_TYPE_MISMATCH,
+            hints = listOf("an `if` takes a Bool: compare the value to get one, e.g. `n > 0`"),
+        ))
         return true
     }
 
@@ -309,6 +327,7 @@ internal class Diagnosis(private val c: Checker) {
         skolem(x)?.let { throw it }
         callerRowsJoined(x, site)?.let { throw it }
         if (x.kind == "mismatch" && throughGiven(a, b)) return
+        site.operator?.let { (op, left) -> if (x.kind == "mismatch" && operatorSides(op, left, shown(site.left ?: if (site.flip) b else a))) return }
         infinite(x, site)?.let { fault ->
             inOperation(fault, site.loc)?.let { throw it }
             family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
@@ -530,11 +549,114 @@ internal class Diagnosis(private val c: Checker) {
         return fault
     }
 
+    // ---- operators --------------------------------------------------------------
+
+    /** The binary operators of the module, by where each is written: a use of its ability there is the operator's. */
+    private val operators = HashMap<Loc, ParsedBinaryOp>()
+
+    /** What is reported of each operator so far: one fault an operator, whichever way it is found. */
+    private val operatorFaults = HashMap<Loc, Entry>()
+
+    /** The top-level binding each operator is written in. */
+    private val operatorIn = HashMap<Loc, String>()
+
+    /** The calls of a function by its name, by where the name is written: a use its constraint asks there is that call's. */
+    private val calls = HashMap<Loc, ParsedFunctionCall>()
+
+    /** [e] is typed: what its ability says of it is worded as the operator. */
+    fun operator(e: ParsedBinaryOp) {
+        operators[e.loc] = e
+        top?.name?.let { operatorIn[e.loc] = it }
+    }
+
+    /** [e] is typed: a function it calls by name may ask, at that name, what an operator in its body needs. */
+    fun called(e: ParsedFunctionCall) {
+        val f = e.function as? ParsedIdentifier ?: return
+        calls[f.loc] = e
+    }
+
+    /**
+     * A use of an operator's ability, asked where a top-level function is called ([o] at the call's name): the function's
+     * body uses the operator on what it is given — `f = { a: 'a } -> a + 1` called with a Str. Worded as that operator,
+     * at the argument that its left side is, when it is one of the function's parameters by name.
+     */
+    private fun operatorThroughCall(o: Obligation, args: List<MezzeType>): Boolean {
+        if (!com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(o.ability.hash)) return false
+        val call = calls[o.site] ?: return false
+        val name = (call.function as ParsedIdentifier).localName
+        val classParams = args.size - 1
+        val op = operators.entries.filter { (at, op) -> operatorIn[at] == name && op.op.resolved?.ability?.name == o.ability.name }
+            .map { it.value }.minWithOrNull(compareBy({ it.loc.startLine }, { it.loc.startCol })) ?: return false
+        val worded = operatorFaults().fault(op, o.ability.name, classParams, args.last(), if (classParams > 0) args.first() else null,
+            leftLacks = if (classParams == 0) true else null) ?: return false
+        val param = (op.left as? ParsedIdentifier)?.localName
+        val given = (call.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == param }
+        val (head, reason) = worded.message.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        val what = if (given != null) "`$param`" else "what it is given"
+        val message = "$head: `$name` uses `${op.op.symbol}` on $what (line ${op.loc.startLine}, col ${op.loc.startCol}), " +
+            "and here $what is ${prettyPrint(args.last())}. " +
+            // What the left side is was just said.
+            reason.replace(Regex(", and the left side is .*\\.$"), ".").replaceFirstChar { it.uppercase() }
+        family("Ability")
+        solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = message, loc = given?.value?.loc ?: call.loc, code = worded.code, hints = worded.hints,
+        ))
+        return true
+    }
+
+    private fun prettyPrint(t: MezzeType) = com.mezze.language.ast.prettyPrintType(t)
+
+    private fun operatorFaults() = com.mezze.language.typechecker.printing.OperatorFaults(c.registry) { abilityImplsFor(c.context, c.registry, it) }
+
+    /**
+     * An operator of a one-type ability (`==`, `<`, `&&`) whose right side [right] is not of the left side's type [left]:
+     * reported at the right side, as the operator — unless the left side's own fault is reported already, which is the one.
+     */
+    private fun operatorSides(op: ParsedBinaryOp, left: MezzeType, right: MezzeType): Boolean {
+        if (op.loc in operatorFaults) return true
+        val a = op.op.resolved?.ability ?: return false
+        val worded = operatorFaults().fault(op, a.name, 0, shown(left), right, leftLacks = false) ?: return false
+        val error = operatorError(worded)
+        // In an impl's or a performer's operation, as any mismatch there: the operation's fault.
+        inOperation(error, error.loc)?.let { throw it }
+        family("BinaryOperation")
+        val entry = Entry(group, 0, seq++, error)
+        solving += entry
+        operatorFaults[op.loc] = entry
+        return true
+    }
+
+    /**
+     * A use of an operator's ability no impl meets ([o] rooted at the operator [op]), with the ability's arguments [args] in
+     * its declaration's order — the right side's type first for `NumAdd 'r for 'l`, the left side's last. It takes the place
+     * of what its right side was found to be: a left side the operator has nothing for is the fault, not the right side.
+     */
+    private fun operatorUnmet(op: ParsedBinaryOp, o: Obligation, args: List<MezzeType>): Boolean {
+        val left = args.lastOrNull() ?: return false
+        val classParams = args.size - 1
+        val right = if (classParams > 0) args.first() else null
+        val worded = operatorFaults().fault(op, o.ability.name, classParams, left, right, leftLacks = if (classParams == 0) true else null) ?: return false
+        operatorFaults.remove(op.loc)?.let { solving.remove(it) }
+        family("Ability")
+        val entry = Entry(group, 3, seq++, operatorError(worded))
+        solving += entry
+        operatorFaults[op.loc] = entry
+        return true
+    }
+
+    private fun operatorError(w: com.mezze.language.typechecker.printing.OperatorFaults.Worded) = TypeChecker.TypeCheckError(
+        phase = "Constraint Solving", message = w.message, loc = w.loc, code = w.code, hints = w.hints,
+    )
+
     /** The group an unmet use was last reported in: only the first of a declaration's is reported. */
     private var unmetIn = -1
 
     private fun unmet(o: Obligation): Boolean {
         val fault = unmetFault(o) ?: return false
+        var root = o
+        while (true) root = root.parent ?: break
+        operators[root.site]?.let { op -> if (operatorUnmet(op, root, root.args.map { shown(it) })) return true }
+        if (operatorThroughCall(root, root.args.map { shown(it) })) return true
         if (fault.code != ErrorCode.V0408_NO_IMPLEMENTATION) {
             if (unmetIn == group) return true
             unmetIn = group

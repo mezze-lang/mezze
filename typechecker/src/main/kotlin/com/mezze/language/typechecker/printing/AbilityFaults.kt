@@ -287,7 +287,8 @@ internal class AbilityFaults(
     internal fun generateAbilityErrorMessage(abilityName: String, typeArgs: List<MezzeType>, loc: Loc? = null): String {
         val hasFunctionType = typeArgs.any { it is MezzeType.FunctionType }
         val typeNames = typeArgs.map { prettyPrintType(it) }.joinToString(", ")
-        val primaryType = typeArgs.firstOrNull()?.let { prettyPrintType(it) } ?: typeNames
+        // An ability's arguments come in its declaration's order, `NumAdd 'r for 'l` as `[r, l]`: the receiver is the LAST.
+        val primaryType = typeArgs.lastOrNull()?.let { prettyPrintType(it) } ?: typeNames
 
         val operator = loc?.let { SyntaxMetadata.getOperatorSyntax(it) }
 
@@ -307,9 +308,8 @@ internal class AbilityFaults(
                     "Try adding `use std::${stdModuleForType(primaryType)}::{ * }` (or import the specific symbol used)." +
                     formatAbilityCandidates(abilityName)
             } else {
-                // typeArgs here is `[receiver, class-args…]` (see solveAbilityRequired's
-                // `[receiver] + typeArgs`), so the receiver leads and the class-args follow.
-                val classArgsRendered = typeArgs.drop(1).map { prettyPrintType(it) }
+                // The class-args are the ones before the receiver.
+                val classArgsRendered = typeArgs.dropLast(1).map { prettyPrintType(it) }
                 val skeleton = renderImplSkeleton(abilityName, primaryType, classArgsRendered)
                 val advice = registry.lookupAbility(abilityName)?.metadata?.missing
                     ?: "To enable this, implement: $skeleton"
@@ -320,7 +320,7 @@ internal class AbilityFaults(
         // The fact is the compiler's; the advice is the ability author's when they
         // wrote one (`#{ missing: "…" }` on the declaration), else a skeleton impl.
         fun notImplemented(): String {
-            val classArgsRendered = typeArgs.drop(1).map { prettyPrintType(it) }
+            val classArgsRendered = typeArgs.dropLast(1).map { prettyPrintType(it) }
             val skeleton = renderImplSkeleton(abilityName, primaryType, classArgsRendered)
             // Nothing visible implements it: before saying "write an impl",
             // check whether one already exists and is merely unimported.
@@ -328,7 +328,8 @@ internal class AbilityFaults(
             if (home != null) return "`$abilityName` isn't imported here, so `$typeNames` can't use it"
             // BUG 49a: an impl for exactly this type exists, in a module nothing
             // here imports. Writing the suggested skeleton would be V0407 or V0406.
-            concreteImplHome(abilityName, typeArgs.firstOrNull())?.let { h ->
+            // Only for an ability over one type: the home found matches the receiver alone, not the class-args.
+            if (typeArgs.size == 1) concreteImplHome(abilityName, typeArgs.single())?.let { h ->
                 return "$typeNames does not implement '$abilityName' here: `${h.modulePath}` has " +
                     "`impl $abilityName for ${h.implTarget}`, and `$typeNames` is `${h.implTarget}`, but " +
                     "nothing in this module imports `${h.modulePath}`. Add " +

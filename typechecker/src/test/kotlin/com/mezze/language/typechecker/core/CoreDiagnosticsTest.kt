@@ -417,7 +417,114 @@ class CoreDiagnosticsTest {
     @Test
     fun `an operator no impl is for`() = reported(
         """let f = { x: Int } -> x + "a"""",
-        "V0402: Cannot use '+' with Str, Int.",
+        "V0402: Cannot use '+' on Int and Str: `Int + …` takes Float, Int or Nat on the right, and the right side is Str.",
+    )
+
+    // ---- operators: worded as the operator written, once, at the side at fault ----
+    // `a + b` is checked as `a.add { r = b }`. Each of these was worded from that: a field `r` nobody wrote, the
+    // ability's arguments in declaration order (right side first), an impl to write for a builtin, a fault twice.
+
+    /** [code] is rejected with exactly one diagnostic, shown as `CODE @line:col-line:col message`. */
+    private fun once(code: String): String {
+        val told = check(code)
+        assertNull(told.outcome.internalFailure, "inference checks the module")
+        assertEquals(1, told.errors.size, "one diagnostic: ${told.errors.map(::shown)}")
+        val e = told.errors.single()
+        return "${e.code.name.substringBefore('_')} @${e.loc?.startLine}:${e.loc?.startCol}-${e.loc?.endLine}:${e.loc?.endCol} ${e.message}"
+    }
+
+    private fun hintsOf(code: String): List<String> = check(code).errors.single().hints
+
+    @Test
+    fun `an equality between two types is reported at the right side, as the operator`() = assertEquals(
+        "T0201 @1:14-1:16 Cannot use '==' on Int and Str: both sides must be the same type, and the left side is Int but the right side is Str.",
+        once("""let y = 1 == "1""""),
+    )
+
+    @Test
+    fun `an ordering between two types names no field r`() = assertEquals(
+        "T0201 @1:13-1:15 Cannot use '<' on Int and Str: both sides must be the same type, and the left side is Int but the right side is Str.",
+        once("""let y = 1 < "a""""),
+    )
+
+    @Test
+    fun `a logical operator on a non-Bool left side is one fault, at the left side`() = assertEquals(
+        "V0402 @1:9-1:9 Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
+        once("let y = 5 && True"),
+    )
+
+    @Test
+    fun `a logical operator on a non-Bool right side is reported at the right side`() = assertEquals(
+        "T0201 @1:17-1:17 Cannot use '||' on Bool and Int: `||` works on Bool, and the right side is Int.",
+        once("let y = True || 3"),
+    )
+
+    @Test
+    fun `an addition the left side's impls do not take names the sides in the order written`() {
+        val code = "let x = 1\nlet y = x + \"a\""
+        assertEquals(
+            "V0402 @2:13-2:15 Cannot use '+' on Int and Str: `Int + …` takes Float, Int or Nat on the right, and the right side is Str.",
+            once(code),
+        )
+        // How text is joined, not an impl to write for a builtin, nor a list of every impl.
+        assertEquals(1, hintsOf(code).size, hintsOf(code).toString())
+        assertTrue(hintsOf(code).single().startsWith("`+` does not join text"), hintsOf(code).toString())
+    }
+
+    @Test
+    fun `an addition on a left side nothing adds is reported at the left side, with the types it works on`() = assertEquals(
+        "V0402 @1:9-1:11 Cannot use '+' on Str: `+` works on Float, Frac, Int and Nat, and the left side is Str.",
+        once("""let y = "a" + 1"""),
+    )
+
+    @Test
+    fun `an addition on an Option says to take the value out`() {
+        val code = "let y = Some { val = 1 } + 1"
+        assertEquals(
+            "V0402 @1:9-1:24 Cannot use '+' on Option Int: `+` works on Float, Frac, Int and Nat, and the left side is Option Int.",
+            once(code),
+        )
+        assertTrue(hintsOf(code).single().startsWith("the left side is an Option, not the value inside it"), hintsOf(code).toString())
+    }
+
+    @Test
+    fun `an operator on a type the module declares offers the impl to write`() {
+        val code = "type Money = { c: Int }\nlet m: Money = { c = 1 }\nlet y = m + m"
+        assertEquals(
+            "V0402 @3:9-3:9 Cannot use '+' on Money: `+` works on Float, Frac, Int and Nat, and the left side is Money.",
+            once(code),
+        )
+        assertEquals(listOf("to give Money a `+`, write `impl NumAdd Money for Money having 'out = … where { … }`"), hintsOf(code))
+    }
+
+    @Test
+    fun `an operator a generic function uses is reported at the argument that reaches it`() = assertEquals(
+        "V0402 @2:17-2:19 Cannot use '+' on Str: `f` uses `+` on `a` (line 1, col 22), and here `a` is Str. " +
+            "`+` works on Float, Frac, Int and Nat.",
+        once("let f = { a: 'a } -> a + 1\nlet y = f { a = \"s\" }"),
+    )
+
+    @Test
+    fun `an operator over two lines is reported at the side at fault`() = assertEquals(
+        "V0402 @3:3-3:5 Cannot use '+' on Int and Str: `Int + …` takes Float, Int or Nat on the right, and the right side is Str.",
+        once("let a = 1\nlet y = a +\n  \"x\""),
+    )
+
+    @Test
+    fun `the impl offered for an ability over two types is for the receiver`() = reported(
+        // The ability's arguments come right side first (`Mix 'r for 'l` is `[r, l]`); the impl was offered for the right side.
+        """
+        ability Mix 'r for 'l where { mix: { it: 'l, r: 'r } -> Int }
+        impl Mix Int for Int where { mix = { it, r } -> it }
+        let y = "s".mix { r = 1 }
+        """,
+        "V0402: Int, Str does not implement 'Mix'. To enable this, implement: impl Mix Int for Str where { ... }",
+    )
+
+    @Test
+    fun `an if condition that is not a Bool is one fault, at the condition`() = assertEquals(
+        "T0201 @1:12-1:12 The `if` condition must be Bool, but this is Int.",
+        once("let y = if 5 then 1 else 2"),
     )
 
     @Test
@@ -585,7 +692,7 @@ class CoreDiagnosticsTest {
         """
         let fail5 = {x} -> if "not a bool" then Dog else Cat
         """,
-        "V0704: Cannot use constructor 'True' on non-variant type: Str",
+        "T0201: The `if` condition must be Bool, but this is Str.",
     )
 
     @Test

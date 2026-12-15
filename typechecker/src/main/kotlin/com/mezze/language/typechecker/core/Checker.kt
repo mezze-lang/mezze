@@ -1653,7 +1653,7 @@ class Checker(internal val input: CoreInput) {
             tail = false
             val c = infer(e.condition, env, PrimitiveTypes.BOOL_TYPE)
             consume(c.ty)
-            if (diag?.notAVariant(BOOL_CTORS, c.ty, e.loc) != true) s.unify(c.ty, PrimitiveTypes.BOOL_TYPE)
+            if (diag?.notABool(c.ty, e.condition.loc) != true) s.unify(c.ty, PrimitiveTypes.BOOL_TYPE)
             tail = wasTail
             val t = infer(e.thenBranch, env, expected)
             tail = wasTail
@@ -2264,6 +2264,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     private fun call(e: ParsedFunctionCall, env: Env): D {
+        diag?.called(e)
         // A lambda handed straight to a call: what the call takes decides its parameters' types, if anything does.
         (e.arguments as? ParsedRecordLit)?.entries?.forEach { en ->
             var v = (en as? ParsedRecordEntry.Field)?.value
@@ -2658,12 +2659,12 @@ class Checker(internal val input: CoreInput) {
 
     private fun binary(e: ParsedBinaryOp, env: Env): D {
         val op = e.op.resolved ?: error("the parser resolves every operator it accepts")
-        if (diag != null) com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol)
+        diag?.let { d -> com.mezze.language.ast.SyntaxMetadata.markAsOperator(e.loc, e.op.symbol); d.operator(e) }
         val wasTail = tail
         tail = false
         try {
             val access = ParsedMemberAccess(e.left, op.method, e.loc)
-            val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field("r", e.right, e.loc)), e.loc), e.loc)
+            val call = ParsedFunctionCall(access, ParsedRecordLit(listOf(ParsedRecordEntry.Field(OPERATOR_RIGHT, e.right, e.loc)), e.loc), e.loc)
             operatorCalls += call
             // The operator means the standard ability, by identity: a declaration that only shares its name is not it.
             val a = abilities.named(op.ability.name)?.takeIf { com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(it.hash) } ?: refuse(
@@ -2675,7 +2676,7 @@ class Checker(internal val input: CoreInput) {
             val recv = infer(e.left, env, null)
             consume(recv.ty)
             diag?.usedAt(e.loc, e.left.loc)
-            return abilityCall(call, access, recv, a, env)
+            return abilityCall(call, access, recv, a, env, operator = e)
         } finally { tail = wasTail }
     }
 
@@ -2884,7 +2885,7 @@ class Checker(internal val input: CoreInput) {
     }
 
     /** The method's parameters met by the call's arguments, the receiver as `it` where the method takes one. */
-    private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false) {
+    private fun passReceiver(fn: FunctionType, recvType: MezzeType, given: RecordType, call: ParsedFunctionCall? = null, method: String? = null, inherent: Boolean = false, operator: ParsedBinaryOp? = null) {
         // A method takes a record: an operation written otherwise is refused where it is declared.
         val p = s.prune(fn.paramType) as RecordType
         // An inherent method's receiver is one of its parameters like any other: the handlers it holds share a row with the
@@ -2900,6 +2901,13 @@ class Checker(internal val input: CoreInput) {
             val it = r.fields["it"] ?: return@let
             if (r.rowVar != null) return@let
             meet(receiver, it) { Site(call.loc, if (inherent) "Inherent method receiver for $method" else "Method call receiver binds it") }
+            // An operator's right side is its `r`: met alone, and a fault there is the operator's, at the right side.
+            val right = at.fields[OPERATOR_RIGHT]
+            val asked = r.fields[OPERATOR_RIGHT]
+            if (operator != null && right != null && asked != null && at.fields.size == 1 && r.fields.size == 2) {
+                meet(right, asked) { Site(operator.right.loc, "Operator '${operator.op.symbol}' right side", operator = operator to receiver) }
+                return
+            }
             val params = RecordType(r.fields - "it")
             // The arguments as a function's are: a name the method does not take, one it needs and is not given, and each
             // argument against its parameter, worded at that argument.
@@ -2920,7 +2928,7 @@ class Checker(internal val input: CoreInput) {
         s.unify(p, full)
     }
 
-    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env, pin: MezzeType? = null): D {
+    private fun abilityCall(e: ParsedFunctionCall, ma: ParsedMemberAccess, recv: D, a: AbilityDef, env: Env, pin: MezzeType? = null, operator: ParsedBinaryOp? = null): D {
         val (arg, at) = arguments(e, env)
         abilities.site = e.loc
         val declared = a.ops[ma.member]?.paramType as? RecordType
@@ -2931,7 +2939,7 @@ class Checker(internal val input: CoreInput) {
         val receiver = ob.args.last()
         if (pin != null) s.unify(ob.args[0], pin)
         s.unify(receiver, recv.ty)
-        passReceiver(fn, recv.ty, at, e, ma.member)
+        passReceiver(fn, recv.ty, at, e, ma.member, operator = operator)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)
         s.drain()
@@ -4102,4 +4110,5 @@ class Checker(internal val input: CoreInput) {
 }
 
 
-private val BOOL_CTORS = listOf(BuiltinTypes.TRUE, BuiltinTypes.FALSE)
+/** The field an operator's right side is passed in: `a + b` is `a.add { r = b }`. */
+private const val OPERATOR_RIGHT = "r"

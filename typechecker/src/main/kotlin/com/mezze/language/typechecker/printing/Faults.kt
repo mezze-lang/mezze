@@ -220,6 +220,9 @@ internal object Faults {
     )
 
     /** Constructor [constructor] used on [type], which is no variant. */
+    fun conditionNotBool(type: MezzeType): String =
+        "The `if` condition must be Bool, but this is ${prettyPrintType(type)}."
+
     fun constructorOnNonVariant(constructor: String, type: MezzeType): String =
         "Cannot use constructor '$constructor' on non-variant type: ${prettyPrintType(type)}. " +
             "`Ctor { … }` matches a VARIANT constructor; a record destructures as `{ field, … }` " +
