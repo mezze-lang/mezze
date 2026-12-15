@@ -1417,6 +1417,25 @@ class InferenceTest {
             "Annotate the receiver or call the method on a value of a known type.", e?.message)
     }
 
+    /**
+     * A method called on a name nothing defines — `true` for `True` — is refused for the name, with what it may have
+     * been meant as; not as a method whose receiver's type could not be determined, which names no fault the reader made.
+     */
+    @Test
+    fun `a method on a name nothing defines is refused for the name, not the method`() {
+        for (code in listOf(
+            "let c = true.to_str {}\n",
+            "let c = true.to_str {}.len {}\n",
+            "let f = {} -> nope.abs {}\n",
+            "let x = 5\nlet c = x.to_str {}\nlet d = true.to_str {}\n",
+        )) {
+            assertNull(internalFailure(code), "the check does not fail inside the compiler: $code")
+            val e = refusal(code)
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE, e?.code, "$code: ${e?.message}")
+        }
+        assertTrue(refusal("let c = true.to_str {}\n")!!.message.contains("True"), "it suggests True")
+    }
+
     @Test
     fun `an inherent method on a function is refused`() {
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")

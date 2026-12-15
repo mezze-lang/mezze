@@ -24,6 +24,8 @@ class DStr(val parts: List<Any>, loc: Loc, ty: MezzeType) : D(loc, ty)
 class DVar(val name: String, val qualifier: ParsedModulePath?, loc: Loc, ty: MezzeType) : D(loc, ty) {
     /** A native or `crash`: calling it performs nothing the program can see. */
     var native = false
+    /** A name nothing defines, reported as such: what is called on it is not a fault of its own. */
+    var undefined = false
 }
 
 class DParam(val name: String, val loc: Loc, val annotated: MezzeType?, val solved: MezzeType)

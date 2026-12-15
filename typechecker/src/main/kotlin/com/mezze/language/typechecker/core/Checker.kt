@@ -3180,6 +3180,9 @@ class Checker(internal val input: CoreInput) {
             val u = it.next()
             val d = u.call
             if (d.info.implHash != null) { it.remove(); continue }
+            // A receiver no name defines (`true.to_str {}`): the undefined name is the fault, reported as such with
+            // what it may have been meant as (`True`), not as a method whose receiver nothing determined.
+            if (d.recv is DVar && d.recv.undefined) { it.remove(); continue }
             val r = s.prune(d.recv.ty)
             if (!s.isUnbound(r) || !s.mentionsDeeper(r)) {
                 // A receiver an enclosing function holds may yet be said there: what the call takes and gives is that function's

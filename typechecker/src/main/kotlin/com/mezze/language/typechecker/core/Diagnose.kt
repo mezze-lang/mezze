@@ -609,13 +609,13 @@ internal class Diagnosis(private val c: Checker) {
                 family("undefined")
                 val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
                 undefined += UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
-                return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true }
+                return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true; it.undefined = true }
             }
             // An ability or an effect named where a value goes: reported with the names nothing defines.
             if (x.kind == "unknown-name" && e is ParsedVariantConstruct && e.value == null && x.node === e && inLets) {
                 family("undefined")
                 undefined += UndefinedVariable(e.constructor, e.loc)
-                return DVar(e.constructor, null, e.loc, s.fresh()).also { it.open = true }
+                return DVar(e.constructor, null, e.loc, s.fresh()).also { it.open = true; it.undefined = true }
             }
             throw x
         } finally {
