@@ -3,6 +3,7 @@ package com.mezze.language.langservice.printing
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.display
 import com.mezze.language.parser.ParseException
+import com.mezze.language.typechecker.SourceContext
 
 /**
  * Rust-style formatter for parse errors.
@@ -68,10 +69,13 @@ object ParseErrorFormatter {
             val lineNumStr = renderLine.toString()
             val padding = " ".repeat(lineNumStr.length)
             appendLine("$padding |")
-            appendLine("$lineNumStr | $renderContent")
-            val column = if (atEof) renderContent.length + 1 else error.column
+            // Shown as a terminal shows it — tabs expanded, a wide character two
+            // cells — and the caret placed under that, not under the raw column.
+            appendLine("$lineNumStr | ${SourceContext.expandTabs(renderContent)}")
+            val column = SourceContext.calculateVisualColumn(renderContent, if (atEof) renderContent.length + 1 else error.column)
             val pointer = " ".repeat(maxOf(0, column - 1)) +
-                if (atEof) "^ unexpected end of file" else "^".repeat(maxOf(1, error.length))
+                if (atEof) "^ unexpected end of file"
+                else "^".repeat(maxOf(1, SourceContext.calculateVisualColumn(renderContent, error.column + maxOf(1, error.length)) - column))
             appendLine("$padding | $pointer")
             appendLine("$padding |")
         }

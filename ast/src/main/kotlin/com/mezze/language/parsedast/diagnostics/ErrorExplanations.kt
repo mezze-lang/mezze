@@ -135,6 +135,15 @@ fun ErrorCode.explain(): String = when (this) {
         "and `~( … )` the value of an expression; `...~xs` splices a list into a sequence or " +
         "a record. `~` means nothing outside a quote, and quotes do not nest."
 
+    ErrorCode.P0139_NOT_MEZZE_SYNTAX ->
+        "This is another language's spelling of something Mezze writes differently.\n\n" +
+        "- There is no `not` operator: negate a Bool with its method, `b.not {}` " +
+        "(`(a == b).not {}` for an expression).\n" +
+        "- There is no `return`: a function's result is the value of its body, and a " +
+        "`do` block's result is its last expression.\n" +
+        "- There are no tuples: group values in a record, `{ a = 1, b = 2 }`, and read " +
+        "a field by its name, `r.a` — never by position (`t.0`).\n"
+
     ErrorCode.P0138_OR_PATTERN_NESTED ->
 
         "`|` separates the ALTERNATIVES OF AN ARM, so it belongs between whole " +

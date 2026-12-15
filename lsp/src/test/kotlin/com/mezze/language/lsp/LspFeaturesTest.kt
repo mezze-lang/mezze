@@ -83,6 +83,67 @@ class LspFeaturesTest {
         executor.shutdownNow()
     }
 
+    // ===== Diagnostic ranges ============================================
+    //
+    // A Loc is 1-based and inclusive, its columns UTF-16 code units; an LSP range
+    // is 0-based and end-EXCLUSIVE, in UTF-16 code units too. So a Loc maps by
+    // (line - 1, startCol - 1) .. (endLine - 1, endCol), and a tab, an é or an
+    // emoji before the span moves it by its code units, nothing else.
+
+    @Test
+    fun `diagnostic ranges are 0-based, end-exclusive UTF-16 for every kind of span`() {
+        val lines = listOf(
+            "let f = { a: Int } -> a",
+            "let x = f { a = y }",
+            "let u = { s = \"é😀\", n = f { a = \"s\" } }",
+            "\tlet t = f { a = \"s\" }",
+            "let m: Int = match 1 is",
+            "  1 -> \"a\"",
+            "  _ -> \"b\"",
+            "let main = {} -> {}",
+        )
+        val (uri, _) = openSingleFile(lines.joinToString("\n"))
+        val diags = client.awaitDiagnostics(uri, 10_000)?.diagnostics ?: emptyList()
+        fun on(line: Int) = diags.filter { it.range.start.line == line }.let {
+            assertEquals(1, it.size, "one diagnostic on line $line, got: ${diags.map { d -> d.range to d.message }}")
+            it.single()
+        }
+        // One character: `y`.
+        val y = lines[1].indexOf("y }")
+        assertEquals(Range(Position(1, y), Position(1, y + 1)), on(1).range)
+        // Several characters, after é (1 code unit) and an emoji (2).
+        val s = lines[2].indexOf("\"s\"")
+        assertEquals(33, s, "UTF-16 offset of the argument")
+        assertEquals(Range(Position(2, s), Position(2, s + 3)), on(2).range)
+        // After a tab: one code unit, whatever the editor draws.
+        val t = lines[3].indexOf("\"s\"")
+        assertEquals(Range(Position(3, t), Position(3, t + 3)), on(3).range)
+        // Over lines: from `match` to the end of the last arm's line.
+        assertEquals(Range(Position(4, lines[4].indexOf("match")), Position(6, lines[6].length + 1)), on(4).range)
+    }
+
+    @Test
+    fun `a parse error's range covers its span and no more`() {
+        val (uri, _) = openSingleFile("let a = True\nlet b = not a")
+        val d = client.awaitDiagnostics(uri, 10_000)?.diagnostics?.firstOrNull { it.message.startsWith("Mezze has no `not`") }
+            ?: fail("expected the P0139 diagnostic")
+        // `not` at 0-based 8..11, exclusive: three characters. It was 8..12, one past.
+        assertEquals(Range(Position(1, 8), Position(1, 11)), d.range)
+    }
+
+    @Test
+    fun `hover finds a name after non-ASCII text on its line`() {
+        val line = "let main = {} -> do\n  let g = { s = \"é😀\", n = 1 }\n  g.n"
+        val (uri, _) = openSingleFile(line)
+        // `n = 1` sits after é and the emoji: its UTF-16 offset, as the editor sends it.
+        val n = "  let g = { s = \"é😀\", n = 1 }".indexOf("n = 1")
+        assertEquals(23, n)
+        val hover = hoverAt(uri, line = 2, character = 4) ?: fail("expected a hover on `g.n`")
+        assertTrue(hoverText(hover).contains("Int"), hoverText(hover))
+        val onG = hoverAt(uri, line = 1, character = n + 4) ?: fail("expected a hover on the `1` after the emoji")
+        assertTrue(hoverText(onG).contains("Int"), hoverText(onG))
+    }
+
     // ===== Hover ======================================================
 
     @Test

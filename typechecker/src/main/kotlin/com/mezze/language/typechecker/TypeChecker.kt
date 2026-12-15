@@ -701,13 +701,16 @@ class TypeChecker(
                 if (importFailureErrors.isEmpty()) done else TypeCheckResult.Failure(
                     errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
                     typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
-                    warnings = (done as? TypeCheckResult.Failure)?.warnings ?: (done as? TypeCheckResult.Success)?.warnings ?: emptyList(),
+                    warnings = withoutFailedImportWarnings(
+                        (done as? TypeCheckResult.Failure)?.warnings ?: (done as? TypeCheckResult.Success)?.warnings ?: emptyList(),
+                        importFailureErrors,
+                    ),
                 )
             }
             is CoreResult.Rejected -> TypeCheckResult.Failure(
                 errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
                 expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
-                warnings = textWarnings(parsedModule, importContext, loadedModules),
+                warnings = withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors),
             )
         }
         } // end withHashResolver
@@ -741,6 +744,28 @@ class TypeChecker(
                 code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
             )
         }
+
+    /**
+     * [warnings] less each W0102 on a name whose import failed: the failure's own
+     * error already points at that name (or at its whole `use`), and "unused" is
+     * noise beside "not found" — removing the name is not the fix it suggests.
+     */
+    internal fun withoutFailedImportWarnings(
+        warnings: List<TypeCheckWarning>,
+        importFailures: List<TypeCheckError>,
+    ): List<TypeCheckWarning> {
+        if (importFailures.isEmpty()) return warnings
+        val failedAt = importFailures.mapNotNull { it.loc }
+        fun Loc.covers(l: Loc): Boolean =
+            file == l.file &&
+                (startLine < l.startLine || (startLine == l.startLine && startCol <= l.startCol)) &&
+                (endLine > l.endLine || (endLine == l.endLine && endCol >= l.endCol))
+        return warnings.filterNot { w ->
+            val at = w.loc
+            w.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0102_UNUSED_IMPORT &&
+                at != null && failedAt.any { it.covers(at) }
+        }
+    }
 
     /** The warnings [parsedModule]'s text gives, its types aside: dead code, then unused imports. */
     private fun textWarnings(

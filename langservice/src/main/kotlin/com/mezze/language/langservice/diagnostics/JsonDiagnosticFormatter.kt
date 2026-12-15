@@ -38,10 +38,20 @@ import kotlinx.serialization.json.JsonPrimitive
  *     get `location = null`.
  *   - `TypeChecker.TypeCheckWarning` → `severity = WARNING`, `code = null`.
  *
+ * Positions: see [POSITIONS], which every output carries as `positions`.
+ * A `location` is 1-based and INCLUSIVE at both ends, as [Loc] is; a fix's
+ * edits are half-open (end exclusive), so an insertion can be written.
+ *
  * Exit codes preserved: 0 on OK, non-zero on errors. The JSON only
  * affects stdout formatting.
  */
 object JsonDiagnosticFormatter {
+
+    /** What every position in the output means — written into it, so a consumer need not guess. */
+    const val POSITIONS: String =
+        "line and col count from 1; col counts UTF-16 code units (a tab is 1). " +
+            "A location's endLine:endCol is INCLUSIVE (its last character). " +
+            "A fix edit replaces start..end with newText, end EXCLUSIVE; start == end inserts."
 
     private val json = Json {
         prettyPrint = true
@@ -65,7 +75,8 @@ object JsonDiagnosticFormatter {
             startLine = e.line,
             startCol = e.column,
             endLine = e.line,
-            endCol = e.column + e.length.coerceAtLeast(1),
+            // Inclusive, like every other location: the error's last character.
+            endCol = e.column + e.length.coerceAtLeast(1) - 1,
         ),
         hints = e.hints,
         fixHints = emptyList(),
@@ -80,6 +91,7 @@ object JsonDiagnosticFormatter {
         hints = e.hints,
         fixHints = e.fixHints.map { it.toJson() },
         metadata = if (e.metadata.isEmpty()) null else coerceMetadata(e.metadata),
+        fixes = fixesOf(e.fixHints),
     )
 
     /**
@@ -97,6 +109,7 @@ object JsonDiagnosticFormatter {
         fixHints = e.fixHints.map { it.toJson() },
         metadata = if (e.metadata.isEmpty()) null else coerceMetadata(e.metadata),
         related = e.related.takeIf { it.isNotEmpty() }?.map { it.toJson() },
+        fixes = fixesOf(e.fixHints),
     )
 
     fun fromModuleError(e: ModuleError): DiagnosticJson = DiagnosticJson(
@@ -107,6 +120,7 @@ object JsonDiagnosticFormatter {
         hints = e.hints,
         fixHints = e.fixHints.map { it.toJson() },
         metadata = null,
+        fixes = fixesOf(e.fixHints),
     )
 
     fun fromWarning(w: TypeChecker.TypeCheckWarning): DiagnosticJson = DiagnosticJson(
@@ -174,6 +188,33 @@ object JsonDiagnosticFormatter {
         endCol = endCol,
     )
 
+    /** Just after [this] span: the exclusive end an edit of it is written with. */
+    private fun Loc.after(): PositionJson = PositionJson(endLine, endCol + 1)
+    private fun Loc.start(): PositionJson = PositionJson(startLine, startCol)
+    private fun Loc.replaceWith(text: String) = TextEditJson(file, start(), after(), text)
+    private fun Loc.insertBefore(text: String) = TextEditJson(file, start(), start(), text)
+    private fun Loc.insertAfter(text: String) = TextEditJson(file, after(), after(), text)
+
+    /**
+     * The fixes [hints] spell out exactly, each as the edits that make it — what
+     * an editor's quick fix applies, so a tool can apply it the same way. A hint
+     * whose edit needs more than its span (an import's place among the `use`s, a
+     * handler to wrap the code in, a declaration in another file) has none; its
+     * data is still in [DiagnosticJson.fixHints].
+     */
+    fun fixesOf(hints: List<FixHint>): List<FixJson> = hints.flatMap { h ->
+        when (h) {
+            is FixHint.Rename -> h.candidates.map { c -> FixJson("Replace with `$c`", listOf(h.loc.replaceWith(c))) }
+            is FixHint.RemoveRange -> listOf(FixJson(h.label, listOf(h.loc.replaceWith(""))))
+            is FixHint.WrapInConstructor -> listOf(
+                FixJson("Wrap in `${h.constructor}`", listOf(h.loc.insertBefore("${h.constructor} { "), h.loc.insertAfter(" }"))),
+            )
+            is FixHint.WrapInMethodCall -> h.methods.map { m -> FixJson("Append `.$m {}`", listOf(h.loc.insertAfter(".$m {}"))) }
+            is FixHint.Import, is FixHint.WrapInPerform, is FixHint.AddEffectToAnnotation,
+            is FixHint.AddPub, is FixHint.FillMatchArms -> emptyList()
+        }
+    }
+
     private fun FixHint.toJson(): FixHintJson = when (this) {
         is FixHint.Rename -> FixHintJson.Rename(loc.toJson(), candidates)
         is FixHint.Import -> FixHintJson.Import(loc.toJson(), name, candidateModules)
@@ -229,6 +270,7 @@ enum class Status { @SerialName("ok") OK, @SerialName("errors") ERRORS }
 enum class Severity { @SerialName("error") ERROR, @SerialName("warning") WARNING }
 
 @Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class CheckResultJson(
     val status: Status,
     /** Set in single-file mode (`mez check file.mz`). */
@@ -239,6 +281,9 @@ data class CheckResultJson(
     val diagnostics: List<DiagnosticJson>,
     /** Inferred top-level let bindings — only populated on success. */
     val bindings: List<BindingJson> = emptyList(),
+    /** What a line, a column and an end mean in this output: [JsonDiagnosticFormatter.POSITIONS]. Always written. */
+    @kotlinx.serialization.EncodeDefault
+    val positions: String = JsonDiagnosticFormatter.POSITIONS,
 )
 
 @Serializable
@@ -260,8 +305,29 @@ data class DiagnosticJson(
     /** Further places the diagnostic is about, after [location] — an import
      *  cycle's other `use`s. Omitted when there are none. */
     val related: List<SourceLocationJson>? = null,
+    /** Ready-to-apply fixes: each a title and the exact edits that make it.
+     *  Omitted when there are none. See [JsonDiagnosticFormatter.fixesOf]. */
+    val fixes: List<FixJson> = emptyList(),
 )
 
+/** A place to edit at: 1-based line and column, the column in UTF-16 code units. */
+@Serializable
+data class PositionJson(val line: Int, val col: Int)
+
+/** Replace [start] up to (not including) [end] with [newText]; [start] == [end] inserts. */
+@Serializable
+data class TextEditJson(
+    val file: String? = null,
+    val start: PositionJson,
+    val end: PositionJson,
+    val newText: String,
+)
+
+/** One fix of a diagnostic: what an editor would title it, and its edits, applied together. */
+@Serializable
+data class FixJson(val title: String, val edits: List<TextEditJson>)
+
+/** A span: 1-based, INCLUSIVE at both ends (endCol is the span's last character). */
 @Serializable
 data class SourceLocationJson(
     /** Absolute or project-relative path; may be null when the parser had

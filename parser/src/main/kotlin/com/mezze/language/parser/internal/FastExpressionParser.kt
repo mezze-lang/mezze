@@ -208,6 +208,8 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
                     } else {
                         val m = p + 1
                         val mt = type(m)
+                        // `t.0`: the full parser says what a positional field is in Mezze.
+                        if (mt == INTEGER || mt == FLOAT) bail()
                         if (mt != IDENTIFIER && mt != FOR) break
                         val ml = loc1(t[m])
                         r = ParsedMemberAccess(r, t[m].text, r.loc.spanTo(ml), ml)

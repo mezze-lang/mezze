@@ -143,6 +143,7 @@ internal val ParseSession.ifLetPostfixExpression: Parser<ParsedExpr>
                             )
                         }
                     } else {
+                        positionalField(currentStream, currentSource, currentFile)?.let { throw it }
                         val member = memberIdentifierParser(dotStream)
                         result = when (member) {
                             is ParseResult.Success -> {
@@ -2621,6 +2622,7 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                             )
                         }
                     } else {
+                        positionalField(currentStream, currentSource, currentFile)?.let { throw it }
                         val member = memberIdentifierParser(dotStream)
                         result = when (member) {
                             is ParseResult.Success -> {
@@ -2696,6 +2698,10 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                     // BUG FIX: Reject () syntax for function calls
                     // Mezze uses {} for function calls, not ()
                     val funcExpr = result.value
+                    if (funcExpr is ParsedIdentifier) {
+                        foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream.advance(), currentSource, currentFile)
+                            ?.let { throw it }
+                    }
                     val funcName = when (funcExpr) {
                         is ParsedIdentifier -> funcExpr.localName
                         is ParsedMemberAccess -> {
@@ -2725,6 +2731,8 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                     // skip this check as the identifier is likely a separate statement
                     val funcExpr = result.value
                     if (funcExpr is ParsedIdentifier) {
+                        foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream, currentSource, currentFile)
+                            ?.let { throw it }
                         val funcName = funcExpr.localName
                         val argName = token.text
                         // Throw exception directly to ensure the error message is shown
@@ -2754,6 +2762,10 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                 }
                 TokenType.STRING, TokenType.INTEGER, TokenType.FLOAT, TokenType.FRACTION, TokenType.BOOLEAN -> {
                     val funcExpr = result.value
+                    if (funcExpr is ParsedIdentifier) {
+                        foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream, currentSource, currentFile)
+                            ?.let { throw it }
+                    }
                     if (funcExpr is ParsedIdentifier || funcExpr is ParsedMemberAccess || funcExpr is ParsedVariantConstruct) {
                         val funcName = when (funcExpr) {
                             is ParsedIdentifier -> funcExpr.localName
@@ -2990,7 +3002,8 @@ internal val ParseSession.parenExpression: Parser<ParsedExpr>
                         is ParseResult.Failure -> innerResult
                         is ParseResult.Success -> {
                             when (val rparen = tok(TokenType.RPAREN)(innerResult.remaining)) {
-                                is ParseResult.Failure -> rparen
+                                is ParseResult.Failure ->
+                                    tupleLiteral(innerResult.remaining, currentSource, currentFile)?.let { throw it } ?: rparen
                                 is ParseResult.Success -> {
                                     val loc = spanLoc(lparen.value, rparen.value, file)
                                     ParseResult.Success(

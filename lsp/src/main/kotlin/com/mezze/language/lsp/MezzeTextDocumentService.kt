@@ -656,7 +656,8 @@ class MezzeTextDocumentService(
                 severity = DiagnosticSeverity.Error,
                 line = e.line - 1,  // LSP is 0-indexed
                 column = e.column - 1,
-                endColumn = e.column + e.length,
+                // 0-based and exclusive: the error's `length` characters from its column.
+                endColumn = e.column - 1 + e.length.coerceAtLeast(1),
                 // Prefer the stable P0xxx code; fall back to the legacy
                 // "PARSE_ERROR" tag for un-migrated sites (UNCATEGORIZED).
                 code = if (codeDisplay == "E0000") "PARSE_ERROR" else codeDisplay

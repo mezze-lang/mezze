@@ -49,8 +49,8 @@ class JsonDiagnosticFormatterTest {
         assertEquals(3, d.location?.startLine)
         assertEquals(5, d.location?.startCol)
         assertEquals(3, d.location?.endLine)
-        // endCol = startCol + length
-        assertEquals(12, d.location?.endCol)
+        // Inclusive like every other location: 7 characters from column 5 end at column 11.
+        assertEquals(11, d.location?.endCol)
         assertEquals(listOf("try this"), d.hints)
         assertTrue(d.fixHints.isEmpty())
         assertNull(d.metadata)
@@ -383,5 +383,65 @@ class JsonDiagnosticFormatterTest {
         // Parse as JSON to be format-agnostic about whitespace/indentation.
         val obj = parseJson(JsonDiagnosticFormatter.render(r))
         assertEquals(JsonPrimitive("ok"), obj["status"])
+    }
+
+    // ----- Fixes: the exact edits a FixHint makes -----
+
+    private fun edits(e: TypeCheckError): List<String> =
+        JsonDiagnosticFormatter.fromTypeCheckError(e).fixes.map { f ->
+            f.title + ": " + f.edits.joinToString(" + ") { "${it.start.line}:${it.start.col}-${it.end.line}:${it.end.col} '${it.newText}'" }
+        }
+
+    @Test
+    fun `a rename replaces the span, one fix per candidate, end exclusive`() {
+        // `r.abd` with `abd` at 2:11..2:13 inclusive: the edit ends at 2:14, exclusive.
+        val e = TypeCheckError("Field 'abd' not found", Loc("f.mz", 2, 9, 2, 13),
+            fixHints = listOf(FixHint.Rename(Loc("f.mz", 2, 11, 2, 13), listOf("abc", "abe"))))
+        assertEquals(listOf("Replace with `abc`: 2:11-2:14 'abc'", "Replace with `abe`: 2:11-2:14 'abe'"), edits(e))
+    }
+
+    @Test
+    fun `removing a range deletes it, wrapping inserts on both sides, a method call is appended`() {
+        val at = Loc("f.mz", 3, 18, 3, 22)
+        assertEquals(listOf("Remove duplicate field `a`: 3:18-3:23 ''"),
+            edits(TypeCheckError("dup", at, fixHints = listOf(FixHint.RemoveRange(at, "Remove duplicate field `a`")))))
+        assertEquals(listOf("Wrap in `Some`: 3:18-3:18 'Some { ' + 3:23-3:23 ' }'"),
+            edits(TypeCheckError("wrap", at, fixHints = listOf(FixHint.WrapInConstructor(at, "Some")))))
+        assertEquals(listOf("Append `.to_str {}`: 3:23-3:23 '.to_str {}'", "Append `.to_dbg {}`: 3:23-3:23 '.to_dbg {}'"),
+            edits(TypeCheckError("str", at, fixHints = listOf(FixHint.WrapInMethodCall(at, listOf("to_str", "to_dbg"))))))
+    }
+
+    @Test
+    fun `a hint whose edit needs more than its span has no fix, only its fixHint`() {
+        val at = Loc("f.mz", 1, 1, 1, 4)
+        val d = JsonDiagnosticFormatter.fromTypeCheckError(TypeCheckError("undefined", at,
+            fixHints = listOf(FixHint.Import(at, "map", listOf("std::collections::seq")))))
+        assertTrue(d.fixes.isEmpty(), "${d.fixes}")
+        assertEquals(1, d.fixHints.size)
+    }
+
+    @Test
+    fun `fixes render with their edits, and every output says what its positions mean`() {
+        val at = Loc("f.mz", 2, 11, 2, 13)
+        val e = TypeCheckError("x", at, fixHints = listOf(FixHint.Rename(at, listOf("abc"))))
+        val obj = parseJson(JsonDiagnosticFormatter.render(
+            JsonDiagnosticFormatter.errors("f.mz", null, listOf(JsonDiagnosticFormatter.fromTypeCheckError(e)))))
+        val fix = ((obj["diagnostics"] as JsonArray)[0] as JsonObject)["fixes"] as JsonArray
+        assertEquals(
+            """{"title":"Replace with `abc`","edits":[{"file":"f.mz","start":{"line":2,"col":11},"end":{"line":2,"col":14},"newText":"abc"}]}""",
+            fix[0].toString(),
+        )
+        assertEquals(JsonPrimitive(JsonDiagnosticFormatter.POSITIONS), obj["positions"])
+        assertEquals(
+            "line and col count from 1; col counts UTF-16 code units (a tab is 1). " +
+                "A location's endLine:endCol is INCLUSIVE (its last character). " +
+                "A fix edit replaces start..end with newText, end EXCLUSIVE; start == end inserts.",
+            JsonDiagnosticFormatter.POSITIONS,
+        )
+        val ok = parseJson(JsonDiagnosticFormatter.render(JsonDiagnosticFormatter.ok("f.mz", null, null, emptyList())))
+        assertEquals(JsonPrimitive(JsonDiagnosticFormatter.POSITIONS), ok["positions"])
+        // No fix: no `fixes` key.
+        val bare = JsonDiagnosticFormatter.render(JsonDiagnosticFormatter.errors(null, null, listOf(DiagnosticJson(Severity.ERROR, message = "x"))))
+        assertFalse(bare.contains("\"fixes\""), bare)
     }
 }

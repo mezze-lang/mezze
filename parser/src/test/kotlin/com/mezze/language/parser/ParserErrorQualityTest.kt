@@ -93,6 +93,11 @@ class ParserErrorQualityTest {
         Bad("let x = (1 +", mustMention = "expression"),
         Bad("let x = [1, 2", mustMention = "]"),
         Bad("let x = Foo.(", mustMention = "newtype"),
+        // ── another language's spelling (P0139) ─────────────────────────
+        Bad("let a = not 5", expectCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX, mustMention = ".not {}"),
+        Bad("let f = { a: Int } -> return a", expectCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX, mustMention = "no `return`"),
+        Bad("let t = (1, 2)", expectCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX, mustMention = "no tuples"),
+        Bad("let x = 1\nlet y = x.0", expectCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX, mustMention = "positional field"),
         // ── strings ─────────────────────────────────────────────────────
         Bad("let x = \"unterminated", expectCode = ErrorCode.P0001_UNTERMINATED_STRING, mustMention = "Unterminated"),
     )

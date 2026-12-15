@@ -71,6 +71,7 @@ enum class ErrorCode {
     P0137_EFFECT_ROW_MARKER_ORDER, // `<*, ...>` — the `*` marker comes LAST in a row, after the names and after `...`, so the canonical spelling is `<..., *>`. Both markers may co-occur; only the order is fixed, and it is the order the printer emits
     P0136_MALFORMED_QUOTE, // a quote `( … ) or a splice ~x / ~( … ) that is not well formed, or `~` outside a quote
     P0138_OR_PATTERN_NESTED, // `Some { val = Red | Pink }` — `|` separates whole ARM alternatives, so write `Some { val = Red } | Some { val = Pink }`
+    P0139_NOT_MEZZE_SYNTAX, // `not x`, `return x`, a tuple `(a, b)`, a positional field `t.0` — another language's spelling; the message names Mezze's own
 
     // ─── Typechecker: type mismatches (T02xx) ────────────────────────────
     T0201_TYPE_MISMATCH,

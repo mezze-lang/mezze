@@ -39,21 +39,27 @@ internal fun checkReservedName(name: String, isParameter: Boolean = false): Stri
     return null
 }
 
+/*
+ * A token's END is the position of its LAST character, inclusive, as every [Loc]
+ * end is. A token whose text runs over lines (a multi-line string) ends on a later
+ * line; one whose last character is itself a newline (a NEWLINE token) ends AT
+ * that newline, on the line it ends — not at "column 0" of the next line, which
+ * is no column at all, and which reached every span that closed on a newline.
+ */
 internal fun tokenEndLine(token: Token): Int {
     val text = token.text
     if (text.indexOf('\n') < 0) return token.line
     var newlines = 0
-    for (c in text) if (c == '\n') newlines++
+    for (i in 0 until text.length - 1) if (text[i] == '\n') newlines++
     return token.line + newlines
 }
 
 internal fun tokenEndCol(token: Token): Int {
-    val lastNewline = token.text.lastIndexOf('\n')
-    return if (lastNewline == -1) {
-        token.column + token.text.length - 1
-    } else {
-        token.text.length - lastNewline - 1
-    }
+    val text = token.text
+    if (text.isEmpty()) return token.column - 1
+    val last = text.length - 1
+    val newlineBefore = if (last == 0) -1 else text.lastIndexOf('\n', last - 1)
+    return if (newlineBefore == -1) token.column + last else last - newlineBefore
 }
 
 internal fun tokenLoc(token: Token, file: String): Loc {
@@ -88,6 +94,105 @@ internal fun spanLocTo(startToken: Token, stream: TokenStream, file: String): Lo
 internal fun streamLoc(stream: TokenStream, file: String): Loc {
     val token = stream.current() ?: stream.tokens.lastOrNull()
     return if (token != null) tokenLoc(token, file) else Loc(file, 1, 1, 1, 1)
+}
+
+/**
+ * P0139: [at] is another language's spelling — `not x`, `return x`, a tuple, a
+ * positional field. The error points at the foreign word itself (not the token
+ * the parser happened to stop on) and its hint gives Mezze's own form.
+ */
+internal fun notMezzeSyntax(
+    message: String,
+    hint: String,
+    at: Loc,
+    stream: TokenStream,
+    source: String?,
+    file: String?,
+): ParseException = ParseException(
+    message,
+    stream.getSourcePosition(),
+    at.startLine,
+    at.startCol,
+    source,
+    file,
+    length = if (at.endLine == at.startLine) (at.endCol - at.startCol + 1).coerceAtLeast(1) else 1,
+    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+    hints = listOf(hint),
+)
+
+/** What follows `not` / `return` in [stream], as source text for a hint: a name or a literal, else null. */
+internal fun simpleOperandText(stream: TokenStream): String? {
+    val t = stream.current() ?: return null
+    return when (t.type) {
+        TokenType.IDENTIFIER, TokenType.INTEGER, TokenType.FLOAT, TokenType.BOOLEAN -> t.text
+        else -> null
+    }
+}
+
+/**
+ * `not x` / `return x` (or `not(x)`): the reader came from a language where these
+ * are keywords. Mezze has neither — Bool negation is a method, and a body's value
+ * is its result — so say that, rather than "function calls must use {}".
+ * Null when [name] is neither.
+ */
+internal fun foreignKeywordCall(
+    name: String,
+    nameLoc: Loc,
+    operand: TokenStream,
+    source: String?,
+    file: String?,
+): ParseException? {
+    val arg = simpleOperandText(operand)
+    return when (name) {
+        "not" -> notMezzeSyntax(
+            "Mezze has no `not` operator: negate a Bool with its `.not {}` method",
+            if (arg != null) "write `$arg.not {}`; for an expression, parenthesise it first: `(a == b).not {}`"
+            else "write `b.not {}`; for an expression, parenthesise it first: `(a == b).not {}`",
+            nameLoc, operand, source, file,
+        )
+        "return" -> notMezzeSyntax(
+            "Mezze has no `return`: a function's result is the value of its body",
+            (if (arg != null) "write `$arg` on its own" else "write the value on its own") +
+                " — in a `do` block, the last expression is the block's result",
+            nameLoc, operand, source, file,
+        )
+        else -> null
+    }
+}
+
+/**
+ * `t.0`: a tuple's positional field. [atDot] is the stream at the `.`; null unless
+ * a number follows it directly. Without this the member access just ended there
+ * and the error named whatever a top-level declaration expected next.
+ */
+internal fun positionalField(atDot: TokenStream, source: String?, file: String?): ParseException? {
+    val dot = atDot.current() ?: return null
+    val num = atDot.peek(1) ?: return null
+    if (dot.type != TokenType.DOT || (num.type != TokenType.INTEGER && num.type != TokenType.FLOAT)) return null
+    if (num.line != dot.line || num.column != dot.column + 1) return null
+    val index = num.text.substringBefore('.')
+    return notMezzeSyntax(
+        "Mezze has no tuples, so there is no positional field `.${num.text}`",
+        "group the values in a record and read a field by its name: `{ first = a, second = b }.first`; " +
+            "for an element of a list, `xs.get { index = $index }`",
+        Loc(file ?: "<unknown>", dot.line, dot.column, num.line, tokenEndCol(num)),
+        atDot, source, file,
+    )
+}
+
+/**
+ * `(a, b)`: a tuple. [atComma] is the stream at the `,` after the first element of
+ * a parenthesised expression — where the parser wanted the `)`.
+ */
+internal fun tupleLiteral(atComma: TokenStream, source: String?, file: String?): ParseException? {
+    val comma = atComma.current() ?: return null
+    if (comma.type != TokenType.COMMA) return null
+    return notMezzeSyntax(
+        "Mezze has no tuples: group values in a record instead",
+        "name each value — `{ first = a, second = b }` — and read one back by its name, `r.first`",
+        tokenLoc(comma, file ?: "<unknown>"),
+        atComma, source, file,
+    )
 }
 
 internal fun createParseException(
