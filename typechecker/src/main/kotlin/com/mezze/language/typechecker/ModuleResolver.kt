@@ -487,6 +487,11 @@ class ModuleResolver(
     /** [file]'s name in what a build keeps ([sourceName]). */
     private fun nameOf(file: String): String = sourceName(file)
 
+    /** The modules this resolver's project can import and what each exports: what an import diagnostic suggests from. */
+    val catalog: com.mezze.language.typechecker.module.ModuleCatalog by lazy {
+        com.mezze.language.typechecker.module.ModuleCatalog(projectRoot)
+    }
+
     /** This project's file frontends (`[frontends]` in its `Mezze.toml`). */
     private val frontends by lazy { com.mezze.language.typechecker.macro.Frontends.of(projectRoot) }
 

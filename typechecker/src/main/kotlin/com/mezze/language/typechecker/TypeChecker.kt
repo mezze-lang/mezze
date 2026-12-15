@@ -675,6 +675,7 @@ class TypeChecker(
                 r.typing + r.solving + checkUndefinedVariables(
                     undefinedVars = r.undefined, peerBindingNames = r.peers, context = context, registry = registry,
                     implDeclarations = buildResult.implDeclarations, loadedModules = loadedModules, importContext = importContext,
+                    parsedModule = parsedModule, catalog = identityResolver.catalog,
                 ) + r.after
             ).toMutableList()
             // With every type solved for, the validators still look at what was typed.
@@ -1070,6 +1071,8 @@ class TypeChecker(
             is com.mezze.language.typechecker.module.ModuleError.ExportNotFound -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.PrivateExport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.InternalModuleAccess -> this.loc
+            // The segment of the path that is wrong, when the importer could tell which.
+            is com.mezze.language.typechecker.module.ModuleError.ModuleNotFound -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.CircularDependency -> uses.firstOrNull()
             else -> null
         } ?: at

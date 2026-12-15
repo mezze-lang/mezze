@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
  *   - unqualified bare name that's a method elsewhere -> "available as a
  *     method on Seq" (existing)
  *   - unqualified bare name that's a free function in an unimported
- *     stdlib module -> "exported from std::xxx — try use std::xxx::{X}"
+ *     stdlib module -> "exported from std::xxx — try use std::xxx::{ X }"
  *     (new in #171)
  */
 class UndefinedIdentifierSuggestionsTest {
@@ -63,7 +63,7 @@ class UndefinedIdentifierSuggestionsTest {
         // Now the typo of bare `println` (no import) should mention the source module.
         val msg = errFor("""println { msg = "hi" }""")
         assertTrue("exported from std::effects::log" in msg) { msg }
-        assertTrue("use std::effects::log::{println}" in msg) { msg }
+        assertTrue("use std::effects::log::{ println }" in msg) { msg }
     }
 
     @Test

@@ -169,7 +169,7 @@ internal class UnknownTypeValidator(
         if (WellKnownHashConstants.resolveTypeHash(qualified) != null) return
         errors.add(ValidationError.UnknownType(
             typeName = qualified,
-            availableTypes = registry.typeNames.sorted(),
+            availableTypes = typeCandidates(annotation.typeName),
             loc = annotation.loc,
         ))
     }
@@ -397,8 +397,31 @@ internal class UnknownTypeValidator(
         }
         errors.add(ValidationError.UnknownType(
             typeName = name,
-            availableTypes = registry.typeNames.sorted(),
+            availableTypes = typeCandidates(name),
             loc = loc,
         ))
+    }
+
+    /**
+     * The types an unknown [name] may have been meant as: those in scope, and the
+     * stdlib public types close to it — nameable here without an import, so as
+     * much a candidate as a local one (`LogLevl` is `LogLevel`).
+     */
+    private fun typeCandidates(name: String): List<String> {
+        val inScope = registry.typeNames.sorted()
+        val stdlib = runCatching {
+            com.mezze.language.typechecker.module.NameSuggest.closest(name, stdlibTypeNames, 3)
+                .filter { it !in inScope && com.mezze.language.typechecker.WellKnownHashConstants.resolveTypeHash(it) != null }
+        }.getOrDefault(emptyList())
+        return inScope + stdlib
+    }
+
+    private companion object {
+        /** Every public type a stdlib module declares. */
+        val stdlibTypeNames: Set<String> by lazy {
+            com.mezze.language.typechecker.module.ModuleCatalog.stdlibExports.values.flatten()
+                .filter { it.kind == com.mezze.language.typechecker.module.ExportedItemType.TYPE }
+                .map { it.name }.toSet()
+        }
     }
 }

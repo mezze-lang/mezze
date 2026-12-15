@@ -237,7 +237,9 @@ object ExplainDocs {
             ## How to fix
 
             - Declare the variable with `let` before using it.
-            - Import it with `use module::name` if it lives in another module.
+            - Import it with `use module::{ name }` if it lives in another module — the
+              message names the module that exports it, and when the file already
+              has a `use` of that module, the `{ … }` list to add it to.
             - Check the spelling — Mezze usually suggests a close match if one exists.
         """.trimIndent(),
 
@@ -256,7 +258,11 @@ object ExplainDocs {
 
             ## How to fix
 
-            - Check the spelling of the module path.
+            - Check the spelling of the module path. The error points at the first
+              segment that does not exist, lists what its folder holds instead, and
+              names the corrected path when one resolves.
+            - A type or value is not a module: `use std::option::Option` is
+              `use std::option::{ Option }`.
             - Verify the file exists at the expected location (Mezze maps
               `pkg::sub::mod` to `<pkg-root>/sub/mod.mz`).
             - If you're importing from another package, make sure it's listed in

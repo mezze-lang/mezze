@@ -69,6 +69,12 @@ object CompletionEngine {
             return useCompletions
         }
 
+        // Inside the `{ … }` of a `use a::b::{ … }`: what that module exports.
+        val itemCompletions = getImportItemCompletions(ctx, line, character)
+        if (itemCompletions != null) {
+            return itemCompletions
+        }
+
         // Ability/effect NAME in a `with …` constraint or `<…>` effect row.
         val abilityEffectNames = getAbilityEffectNameCompletions(ctx, line, character)
         if (abilityEffectNames != null) {
@@ -369,7 +375,9 @@ object CompletionEngine {
             com.mezze.language.typechecker.PrecompiledStdlib.stdlibTypedModules.values
                 .mapNotNull { filePathToModulePath(it.path) }
         } catch (_: Exception) { emptyList() }
-        val modules = (fromStore + fromStdlib).filter { it.isNotBlank() }.distinct()
+        // The project's modules from its files too: one nothing has checked yet is still importable.
+        val fromFiles = try { catalogFor(ctx)?.modules?.toList() ?: emptyList() } catch (_: Exception) { emptyList() }
+        val modules = (fromStore + fromStdlib + fromFiles).filter { it.isNotBlank() }.distinct()
         if (modules.isEmpty()) return emptyList()
 
         // The replacement covers just the already-typed path text, so accepting
@@ -397,6 +405,46 @@ object CompletionEngine {
             }
             .toList()
         return items
+    }
+
+    /** The modules [ctx]'s project can import, and what each exports; null when the document has no path. */
+    private fun catalogFor(ctx: CompletionContext): com.mezze.language.typechecker.module.ModuleCatalog? {
+        val dir = ctx.uriToPath(ctx.uri)?.parent ?: ctx.workspaceRoot?.let { java.nio.file.Paths.get(it) } ?: return null
+        return com.mezze.language.typechecker.ModuleResolver(dir).catalog
+    }
+
+    /**
+     * Completions inside the braces of `use a::b::{ … }`: the names module `a::b`
+     * exports, each with what it is, less the ones the braces already list.
+     * Returns null when the cursor is not in such a list.
+     */
+    private fun getImportItemCompletions(ctx: CompletionContext, line: Int, character: Int): List<CompletionCandidate>? {
+        val lines = ctx.content.lines()
+        val cur = lines.getOrNull(line) ?: return null
+        // The `use` may spread its list over several lines: read back to where it starts.
+        val before = (maxOf(0, line - 20) until line).joinToString("\n") { lines[it] } + "\n" + cur.substring(0, minOf(character, cur.length))
+        val m = Regex("""(?:^|\n)[ \t]*(?:pub\s+)?use\s+([\w:]+?)\s*::\s*\{([^}]*)$""").find(before) ?: return null
+        val modulePath = m.groupValues[1]
+        val listed = m.groupValues[2].split(',').mapNotNull { Regex("""^\s*(\w+)""").find(it)?.groupValues?.get(1) }.toSet()
+        val exports = try { catalogFor(ctx)?.exportsOf(modulePath) } catch (_: Exception) { null } ?: return emptyList()
+        return exports.filter { it.name !in listed || it.name == identifierPrefixAt(ctx, line, character) }
+            .sortedBy { it.name }
+            .map { e ->
+                val label = com.mezze.language.typechecker.module.NameSuggest.kindLabel(e.kind, e.name)
+                candidate(e.name) {
+                    kind = when (e.kind) {
+                        com.mezze.language.typechecker.module.ExportedItemType.FUNCTION ->
+                            if (label == "handler") CompletionKind.Class else CompletionKind.Function
+                        com.mezze.language.typechecker.module.ExportedItemType.TYPE,
+                        com.mezze.language.typechecker.module.ExportedItemType.CONSTRUCTOR -> CompletionKind.Struct
+                        com.mezze.language.typechecker.module.ExportedItemType.ABILITY,
+                        com.mezze.language.typechecker.module.ExportedItemType.EFFECT -> CompletionKind.Interface
+                    }
+                    detail = "$label from $modulePath"
+                    insertText = e.name
+                    sortText = e.name
+                }
+            }
     }
 
     /**
@@ -2282,27 +2330,11 @@ object CompletionEngine {
     }
 
     /**
-     * Build a NeutralTextEdit that inserts `use <module>::<name>` in the right place.
+     * The edit that imports [name] from [modulePath]: into the file's `use` of that
+     * module when it has one, else a new `use modulePath::{ name }` (see [ImportEdits]).
      */
     private fun buildAutoImportEdit(ctx: CompletionContext, modulePath: String, name: String): NeutralTextEdit? {
         val parsed = ctx.parsedModule ?: return null
-        val useDecls = parsed.decls.filterIsInstance<com.mezze.language.parsedast.ParsedUseDecl>()
-
-        val formatted = ctx.formatUseSnippet("use $modulePath::$name\n")
-        val newLine = if (formatted.endsWith("\n")) formatted else formatted + "\n"
-
-        if (useDecls.isNotEmpty()) {
-            val last = useDecls.maxBy { it.loc.endLine }
-            val insertLine = last.loc.endLine  // 1-based — that's the next line in 0-based LSP
-            return NeutralTextEdit(insertLine, 0, insertLine, 0, newLine)
-        }
-
-        val firstDecl = parsed.decls.firstOrNull()
-        if (firstDecl != null) {
-            val insertLine = firstDecl.loc.startLine - 1  // 1-based -> 0-based
-            return NeutralTextEdit(insertLine, 0, insertLine, 0, newLine + "\n")
-        }
-
-        return NeutralTextEdit(0, 0, 0, 0, newLine + "\n")
+        return ImportEdits.addImport(parsed, modulePath, name, ctx.formatUseSnippet)
     }
 }

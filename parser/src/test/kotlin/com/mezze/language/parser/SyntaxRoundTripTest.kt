@@ -23,6 +23,8 @@ import java.io.File
  *   arm-level `#{…}` occurs in the corpus; the normalizer reaches declarations,
  *   record fields and constructors, and a block anywhere else would fail here
  *   and be named.)
+ * - a `use` path's per-segment Locs. The encoder writes no span for the path
+ *   (it is the whole `use` line's), so the decoder has none to give back.
  */
 class SyntaxRoundTripTest {
 
@@ -49,6 +51,11 @@ class SyntaxRoundTripTest {
         is ParsedNewtypeDef, is ParsedTypeAliasDef -> def
     }
 
+    private fun ParsedUsePath.withoutSegmentLocs(): ParsedUsePath = when (this) {
+        is ParsedUsePath.Module -> copy(segmentLocs = emptyList())
+        is ParsedUsePath.Selective -> copy(segmentLocs = emptyList())
+    }
+
     private fun normalize(d: ParsedDecl): ParsedDecl = when (d) {
         is ParsedLetDecl -> d.copy(metadata = d.metadata.at(d.loc))
         is ParsedTypeDecl -> d.copy(metadata = d.metadata.at(d.loc), definition = normalizeDef(d.definition))
@@ -56,8 +63,8 @@ class SyntaxRoundTripTest {
         is ParsedImplAbilityDecl -> d.copy(metadata = d.metadata.at(d.loc))
         is ParsedEffectDecl -> d.copy(metadata = d.metadata.at(d.loc))
         is ParsedPerformerDecl -> d.copy(metadata = d.metadata.at(d.loc))
-        is ParsedUseDecl -> d.copy(metadata = d.metadata.at(d.loc))
-        is ParsedPubUseDecl -> d.copy(metadata = d.metadata.at(d.loc))
+        is ParsedUseDecl -> d.copy(metadata = d.metadata.at(d.loc), path = d.path.withoutSegmentLocs())
+        is ParsedPubUseDecl -> d.copy(metadata = d.metadata.at(d.loc), path = d.path.withoutSegmentLocs())
         is ParsedTopLevelExpr -> d.copy(metadata = d.metadata.at(d.loc))
     }
 

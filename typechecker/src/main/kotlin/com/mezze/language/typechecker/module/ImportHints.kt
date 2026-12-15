@@ -1,0 +1,48 @@
+package com.mezze.language.typechecker.module
+
+import com.mezze.language.parsedast.Loc
+import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.parsedast.diagnostics.FixHint
+import com.mezze.language.typechecker.TypeCheckError
+
+/**
+ * What to say of an ability or effect named where none of that name is in scope:
+ * the in-scope one it is closest to, and the stdlib modules that export it.
+ */
+object ImportHints {
+
+    /** The stdlib modules that export [name] as an [kind]. */
+    fun stdlibExporters(name: String, kind: ExportedItemType): List<String> = runCatching {
+        ModuleCatalog.stdlibExports.entries
+            .filter { (_, exports) -> exports.any { it.name == name && it.kind == kind } }
+            .map { it.key }.sorted()
+    }.getOrDefault(emptyList())
+
+    /** Every stdlib export of [kind], by name. */
+    private fun stdlibNames(kind: ExportedItemType): Set<String> = runCatching {
+        ModuleCatalog.stdlibExports.values.flatten().filter { it.kind == kind }.map { it.name }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** A `with` constraint naming [name], an ability nothing in scope declares; [inScope] are the ones that are. */
+    fun abilityNotDefined(name: String, loc: Loc?, inScope: Collection<String>): TypeCheckError {
+        val exporters = stdlibExporters(name, ExportedItemType.ABILITY)
+        val close = NameSuggest.closest(name, inScope + stdlibNames(ExportedItemType.ABILITY), 3)
+        val message = "Ability '$name' referenced in 'with' constraint is not defined or not imported. " + when {
+            exporters.isNotEmpty() -> "It is exported by ${exporters.first()}: add `use ${exporters.first()}::{ $name }`"
+            close.isNotEmpty() -> "Did you mean ${NameSuggest.list(close.map { "'$it'" }, or = true)}?"
+            else -> "Did you forget to import it with 'use'?"
+        }
+        return TypeCheckError(
+            message, loc,
+            code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+            hints = exporters.take(3).map { "import it: `use $it::{ $name }`" },
+            fixHints = buildList {
+                if (loc != null && exporters.isEmpty() && close.isNotEmpty() && spans(loc, name)) add(FixHint.Rename(loc, close))
+                if (loc != null && exporters.isNotEmpty()) add(FixHint.Import(loc, name, exporters))
+            },
+        )
+    }
+
+    /** Whether [loc] covers exactly [name] on one line: a rename may replace it. */
+    fun spans(loc: Loc, name: String): Boolean = loc.startLine == loc.endLine && loc.endCol - loc.startCol + 1 == name.length
+}

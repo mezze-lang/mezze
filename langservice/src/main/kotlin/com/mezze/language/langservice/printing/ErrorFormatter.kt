@@ -234,7 +234,7 @@ object ErrorFormatter {
     }.trimEnd()
 
     private fun formatModuleNotFoundError(error: ModuleError.ModuleNotFound): String =
-        renderModuleError(error)
+        renderModuleError(error, error.loc)
 
     private fun formatModuleCircularDependencyError(error: ModuleError.CircularDependency): String =
         renderModuleError(error, error.uses.firstOrNull())

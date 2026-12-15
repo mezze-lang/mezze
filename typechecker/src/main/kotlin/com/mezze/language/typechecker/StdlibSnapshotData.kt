@@ -276,6 +276,23 @@ object StdlibSnapshotData {
         byName
     }
 
+    /**
+     * Each stdlib module's public exports, name to kind: what an import diagnostic offers
+     * instead of a name the module does not export. A constructor is left out: a tag
+     * belongs to no module and is never imported.
+     */
+    val exportKinds: Map<String, Map<String, com.mezze.language.typechecker.module.ExportedItemType>> by lazy {
+        val out = HashMap<String, Map<String, com.mezze.language.typechecker.module.ExportedItemType>>()
+        for (path in cachedModules.keys) {
+            if (path.substringAfterLast("::").startsWith("_")) continue
+            val exports = cachedModules[path]!!.exports.filter { it.visibility == com.mezze.language.parsedast.Visibility.PUBLIC }
+            out[path] = exports
+                .filter { it.type != com.mezze.language.typechecker.module.ExportedItemType.CONSTRUCTOR }
+                .associate { it.name to it.type }
+        }
+        out
+    }
+
     /** [entry] as an importer reads it; its typed module and parsed body are read when first asked for. */
     fun moduleResult(entry: SnapshotModuleEntry): TypedModuleResult =
         cachedModules[entry.path]!!.toResult(lazy {

@@ -75,21 +75,68 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     open val hints: List<String> = emptyList()
     open val fixHints: List<FixHint> = emptyList()
 
+    /**
+     * No module at [modulePath]. When the importer knows its `use` line, [missing]
+     * says which segment is wrong and what is there instead, and [loc] is that
+     * segment as written.
+     */
     data class ModuleNotFound(
         val modulePath: String,
         val searchPaths: List<String>,
         val suggestion: String? = null,
-    ) : ModuleError(
-        "Module not found: $modulePath." +
-            (if (suggestion != null) " Did you mean '$suggestion'?" else "") +
-            " Searched in: ${searchPaths.joinToString(", ")}"
-    ) {
+        val missing: MissingSegment? = null,
+        val loc: Loc? = null,
+    ) : ModuleError(moduleNotFoundMessage(modulePath, searchPaths, suggestion, missing)) {
         override val code = ErrorCode.M0801_MODULE_NOT_FOUND
-        override val hints: List<String> = listOfNotNull(
-            suggestion?.let { "did you mean '$it'?" },
-            "check the module path spelling and ensure the file exists"
-        )
+        override val hints: List<String> = buildList {
+            val m = missing
+            if (m?.item != null) {
+                add("import it from its module: `use ${m.parentPath}::{ ${m.item.first} }`")
+            } else {
+                (suggestion ?: m?.correctedPath)?.let { add("did you mean `$it`?") }
+                if (m != null && m.siblings.isNotEmpty()) {
+                    val where = if (m.parentPath.isEmpty()) "the top level has" else "`${m.parentPath}` contains"
+                    val shown = m.siblings.take(MAX_LISTED)
+                    add("$where: ${shown.joinToString(", ")}" + (if (m.siblings.size > shown.size) ", … (${m.siblings.size} in all)" else ""))
+                }
+                if (m == null) add("check the module path spelling and ensure the file exists")
+                if (m != null && searchPaths.isNotEmpty()) add("searched: ${searchPaths.joinToString(", ")}")
+            }
+        }
+        override val fixHints: List<FixHint>
+            get() {
+                val m = missing ?: return emptyList()
+                val rewritten = m.rewrittenUse
+                return when {
+                    m.item != null && m.useLoc != null && rewritten != null -> listOf(FixHint.Rename(m.useLoc, listOf(rewritten)))
+                    loc != null && m.closest.isNotEmpty() -> listOf(FixHint.Rename(loc, m.closest))
+                    else -> emptyList()
+                }
+            }
     }
+
+    /**
+     * The segment of a `use` path that does not resolve: the [index]th, [segment],
+     * under [parentPath] (empty at the top level), whose modules and folders are
+     * [siblings], [closest] first among them; [correctedPath] the whole path with
+     * the closest spelling, when that resolves. [item] is set when [segment] is not
+     * a module at all but a name [parentPath] exports — `use std::option::Option`
+     * names a type, not a module — with [rewrittenUse] the `use` that imports it
+     * and [useLoc] the `use` as written.
+     */
+    data class MissingSegment(
+        val index: Int,
+        val segment: String,
+        val parentPath: String,
+        val siblings: List<String>,
+        val closest: List<String>,
+        val correctedPath: String? = null,
+        val item: Pair<String, ExportedItemType>? = null,
+        val rewrittenUse: String? = null,
+        val useLoc: Loc? = null,
+        /** The whole path is a folder of modules, not a module: [siblings] are its modules. */
+        val folder: Boolean = false,
+    )
 
     /**
      * Modules that import each other: [cycle] names each once and ends where it
@@ -189,40 +236,66 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         override val hints: List<String> = listOf("fix the errors reported in $modulePath first")
     }
 
+    /**
+     * A `use m::{ name }` whose [exportName] [modulePath] does not export. With what
+     * the importer knows: [availableExports] are the module's exports, [exportKinds]
+     * what each is, and [elsewhere] the other modules that export [exportName].
+     */
     data class ExportNotFound(
         val modulePath: String,
         val exportName: String,
         val loc: Loc? = null,
-        val availableExports: List<String> = emptyList()
-    ) : ModuleError("Export '$exportName' not found in module '$modulePath'") {
+        val availableExports: List<String> = emptyList(),
+        val exportKinds: Map<String, ExportedItemType> = emptyMap(),
+        val elsewhere: List<Pair<String, ExportedItemType>> = emptyList(),
+    ) : ModuleError(exportNotFoundMessage(modulePath, exportName, availableExports, elsewhere)) {
         override val code = ErrorCode.M0803_NOT_EXPORTED
+        private fun labelled(name: String) = exportKinds[name]?.let { "`$name` (${NameSuggest.kindLabel(it, name)})" } ?: "`$name`"
         override val hints: List<String>
             get() = buildList {
-                val closest = LevenshteinSuggest
-                    .closest(exportName, availableExports)
-                if (closest != null) {
-                    add("did you mean `$closest`?")
+                val close = NameSuggest.closest(exportName, availableExports)
+                if (close.isNotEmpty()) add("closest names $modulePath exports: ${close.joinToString(", ") { labelled(it) }}")
+                for ((other, kind) in elsewhere.take(3)) {
+                    add("`$exportName` is ${article(NameSuggest.kindLabel(kind, exportName))} exported by $other: `use $other::{ $exportName }`")
                 }
-                add("check that the symbol is declared `pub` in $modulePath")
+                if (close.isEmpty() && elsewhere.isEmpty()) {
+                    if (availableExports.isEmpty()) add("$modulePath exports nothing")
+                    else {
+                        val shown = availableExports.sorted().take(MAX_LISTED)
+                        add("$modulePath exports: ${shown.joinToString(", ") { labelled(it) }}" +
+                            if (availableExports.size > shown.size) ", … (${availableExports.size} in all)" else "")
+                    }
+                }
             }
         override val fixHints: List<FixHint>
             get() {
                 if (loc == null || availableExports.isEmpty()) return emptyList()
-                val close = LevenshteinSuggest.closestN(exportName, availableExports, 3)
+                val close = NameSuggest.closest(exportName, availableExports)
                 return if (close.isNotEmpty())
                     listOf(FixHint.Rename(loc, close))
                 else emptyList()
             }
     }
 
+    /**
+     * A `use m::{ name }` of a declaration [modulePath] has but does not make public.
+     * [declaredAt] is where it is declared, and [kind] its keyword (`let`, `type`).
+     */
     data class PrivateExport(
         val modulePath: String,
         val exportName: String,
-        val loc: Loc? = null
-    ) : ModuleError("'$exportName' exists in module '$modulePath' but is not public. Add 'pub' to export it.") {
+        val loc: Loc? = null,
+        val declaredAt: Loc? = null,
+        val kind: String? = null,
+    ) : ModuleError(
+        "'$exportName' exists in module '$modulePath' but is not public" +
+            (declaredAt?.let { " (declared at ${it.file}:${it.startLine})" } ?: "") +
+            ". Add 'pub' to export it."
+    ) {
         override val code = ErrorCode.M0803_NOT_EXPORTED
         override val hints: List<String> = listOf(
-            "add `pub` before the declaration in the source module"
+            if (kind != null && declaredAt != null) "write `pub $kind $exportName` at ${declaredAt.file}:${declaredAt.startLine} to export it"
+            else "add `pub` before the declaration in the source module"
         )
         override val fixHints: List<FixHint>
             get() = if (loc != null)
@@ -749,3 +822,54 @@ data class ImportedBinding(
     val valueConstraints: List<com.mezze.language.typedast.TypedAbilityConstraint> = emptyList(),
 )
 
+
+
+/** How many modules or names a diagnostic lists before it says how many there are. */
+internal const val MAX_LISTED = 12
+
+private fun article(word: String) = if (word.firstOrNull() in setOf('a', 'e', 'i', 'o', 'u')) "an $word" else "a $word"
+
+internal fun moduleNotFoundMessage(
+    modulePath: String,
+    searchPaths: List<String>,
+    suggestion: String?,
+    missing: ModuleError.MissingSegment?,
+): String {
+    if (missing == null) {
+        return "Module not found: $modulePath." +
+            (if (suggestion != null) " Did you mean '$suggestion'?" else "") +
+            " Searched in: ${searchPaths.joinToString(", ")}"
+    }
+    missing.item?.let { (name, kind) ->
+        return "Module not found: $modulePath. '$name' is ${article(NameSuggest.kindLabel(kind, name))} in module " +
+            "'${missing.parentPath}', not a module: import it with `use ${missing.parentPath}::{ $name }`"
+    }
+    if (missing.folder) {
+        return "Module not found: $modulePath — it is a folder of modules, not a module. Import one of its modules, " +
+            "e.g. `use $modulePath::${missing.siblings.firstOrNull() ?: "<module>"}`"
+    }
+    val where = if (missing.parentPath.isEmpty()) "there is no top-level module or folder '${missing.segment}'"
+        else "'${missing.parentPath}' has no module or folder '${missing.segment}'"
+    val fix = suggestion ?: missing.correctedPath
+    return "Module not found: $modulePath — $where." +
+        when {
+            fix != null -> " Did you mean '$fix'?"
+            missing.closest.isNotEmpty() -> " Did you mean ${NameSuggest.list(missing.closest.map { "'$it'" }, or = true)}?"
+            else -> ""
+        }
+}
+
+internal fun exportNotFoundMessage(
+    modulePath: String,
+    exportName: String,
+    availableExports: List<String>,
+    elsewhere: List<Pair<String, ExportedItemType>>,
+): String {
+    val close = NameSuggest.closest(exportName, availableExports, 3)
+    return "'$exportName' is not found in module '$modulePath'" + when {
+        close.isNotEmpty() -> ". Did you mean ${NameSuggest.list(close.map { "'$it'" }, or = true)}?" +
+            (if (elsewhere.isNotEmpty()) " ('$exportName' itself is exported by '${elsewhere.first().first}')" else "")
+        elsewhere.isNotEmpty() -> ". It is exported by ${NameSuggest.list(elsewhere.take(3).map { "'${it.first}'" }, or = true)}"
+        else -> ""
+    }
+}

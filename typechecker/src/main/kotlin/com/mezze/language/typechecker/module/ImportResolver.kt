@@ -104,7 +104,9 @@ class ImportResolver(
                 )
                 else -> continue
             }
-            val result = processUseDeclaration(usePath, alias, isPublic, loc)
+            // Where its segments are written: what a "module not found" points at.
+            val segmentLocs = (decl as? ParsedUseDecl)?.path?.segmentLocs ?: (decl as? ParsedPubUseDecl)?.path?.segmentLocs ?: emptyList()
+            val result = processUseDeclaration(usePath, alias, isPublic, loc, segmentLocs)
             when (result) {
                 is ProcessResult.Success -> {
                     // Two `use` statements may not bring DIFFERENT declarations
@@ -156,14 +158,15 @@ class ImportResolver(
         usePath: UsePath,
         alias: String?,
         isPublic: Boolean,
-        sourceLoc: Loc?
+        sourceLoc: Loc?,
+        segmentLocs: List<Loc>,
     ): ProcessResult {
         return when (usePath) {
             is ModulePath -> {
-                processModulePath(usePath, alias, isPublic, sourceLoc)
+                processModulePath(usePath, alias, isPublic, sourceLoc, segmentLocs)
             }
             is SelectivePath -> {
-                processSelectivePath(usePath, isPublic, sourceLoc)
+                processSelectivePath(usePath, isPublic, sourceLoc, segmentLocs)
             }
         }
     }
@@ -172,7 +175,8 @@ class ImportResolver(
         path: ModulePath,
         alias: String?,
         isPublic: Boolean,
-        sourceLoc: Loc? = null
+        sourceLoc: Loc? = null,
+        segmentLocs: List<Loc> = emptyList(),
     ): ProcessResult {
         if (!loader.getResolver().canAccessInternal(null, path)) {
             return ProcessResult.Failure(
@@ -268,8 +272,76 @@ class ImportResolver(
                     module = typedModule
                 )
             }
-            is ModuleLoadResult.Failure -> failedLoad(modulePath, loadResult.errors)
+            is ModuleLoadResult.Failure -> failedLoad(modulePath, loadResult.errors.map { explainNotFound(it, path.segments, segmentLocs, sourceLoc, alias) })
         }
+    }
+
+    /**
+     * A "module not found" for a `use` of [segments], said of the segment that is
+     * wrong: which one, what its folder holds instead, the closest of those — or,
+     * when the last segment is a name its module exports rather than a module
+     * (`use std::option::Option`), that, and the `use` that imports it.
+     *
+     * Anything else, and a path whose every segment exists, is returned as it is.
+     */
+    private fun explainNotFound(e: ModuleError, segments: List<String>, segmentLocs: List<Loc>, useLoc: Loc?, alias: String? = null): ModuleError {
+        if (e !is ModuleError.ModuleNotFound || e.missing != null || segments.isEmpty()) return e
+        // A catalog that cannot be read (no stdlib list, an unreadable project) says nothing more.
+        return runCatching { explainNotFoundIn(loader.getResolver().catalog, e, segments, segmentLocs, useLoc, alias) }.getOrNull() ?: e
+    }
+
+    private fun explainNotFoundIn(
+        catalog: ModuleCatalog,
+        e: ModuleError.ModuleNotFound,
+        segments: List<String>,
+        segmentLocs: List<Loc>,
+        useLoc: Loc?,
+        alias: String?,
+    ): ModuleError {
+        var known = 0
+        while (known < segments.size && catalog.isModuleOrFolder(segments.take(known + 1))) known++
+        if (known == segments.size) {
+            // Every segment exists, and the whole is a folder: name its modules.
+            val inside = catalog.childrenOf(segments).toList()
+            if (inside.isEmpty()) return e
+            val path = segments.joinToString("::")
+            return e.copy(
+                missing = ModuleError.MissingSegment(segments.size - 1, segments.last(), path, inside, emptyList(), folder = true),
+                loc = segmentLocs.lastOrNull()?.takeIf { segmentLocs.size == segments.size } ?: useLoc,
+            )
+        }
+        val segmentLoc = segmentLocs.getOrNull(known)?.takeIf { segmentLocs.size == segments.size }
+        val parent = segments.take(known)
+        val parentPath = parent.joinToString("::")
+        val bad = segments[known]
+        // The last segment, under a module that exports it: a name, not a module.
+        if (known == segments.size - 1 && known > 0) {
+            catalog.exportsOf(parentPath)?.firstOrNull { it.name == bad }?.let { item ->
+                val rewritten = "use $parentPath::{ $bad${alias?.let { " as $it" } ?: ""} }"
+                return e.copy(
+                    missing = ModuleError.MissingSegment(
+                        known, bad, parentPath, emptyList(), emptyList(),
+                        item = item.name to item.kind, rewrittenUse = rewritten, useLoc = useLoc,
+                    ),
+                    loc = segmentLoc ?: useLoc,
+                )
+            }
+        }
+        val siblings = catalog.childrenOf(parent).toList()
+        val closest = NameSuggest.closest(bad, siblings, 3)
+        // The whole path with each wrong segment spelled the closest way, when that is a module.
+        val corrected = closest.firstOrNull()?.let { fix ->
+            var path = parent + fix
+            for (seg in segments.drop(known + 1)) {
+                path = path + (if (catalog.isModuleOrFolder(path + seg)) seg
+                    else NameSuggest.closest(seg, catalog.childrenOf(path), 1).firstOrNull() ?: return@let null)
+            }
+            path.joinToString("::").takeIf { it in catalog.modules }
+        }
+        return e.copy(
+            missing = ModuleError.MissingSegment(known, bad, parentPath, siblings, closest, correctedPath = corrected),
+            loc = segmentLoc ?: useLoc,
+        )
     }
 
     /**
@@ -340,7 +412,8 @@ class ImportResolver(
     private fun processSelectivePath(
         path: SelectivePath,
         isPublic: Boolean,
-        sourceLoc: Loc? = null
+        sourceLoc: Loc? = null,
+        segmentLocs: List<Loc> = emptyList(),
     ): ProcessResult {
         val structuredPath = ModulePath(path.module)
 
@@ -553,24 +626,37 @@ class ImportResolver(
                             continue
                         }
 
-                        val existsButPrivate = checkIfItemExistsButPrivate(module, item.name)
+                        val privateDecl = privateDeclaration(module, item.name)
 
-                        if (existsButPrivate) {
+                        if (privateDecl != null) {
                             errors.add(ModuleError.PrivateExport(
                                 modulePath = modulePath,
                                 exportName = item.name,
                                 // The SPECIFIC symbol's span, not the whole `use`
                                 // line — the caret should sit under the one name
                                 // that failed to import, not the entire statement.
-                                loc = item.loc ?: sourceLoc
+                                loc = nameLoc(item) ?: sourceLoc,
+                                declaredAt = privateDecl.second,
+                                kind = privateDecl.first,
                             ))
                         } else {
-                            val availableExports = module.exports.keys.toList().sorted()
+                            // What the module offers instead: its own exports and what it
+                            // re-exports — never a bare tag, which belongs to no module and
+                            // cannot be imported (see the constructor check above).
+                            val kinds = (reexportedExports(module, mutableSetOf()).mapValues { it.value.second.type } +
+                                module.exports.mapValues { it.value.type })
+                                .filter { (n, k) -> k != ExportedItemType.CONSTRUCTOR || module.index.typeDeclarations[n] != null }
+                                .mapValues { (_, k) -> if (k == ExportedItemType.CONSTRUCTOR) ExportedItemType.TYPE else k }
+                            val elsewhere = runCatching { loader.getResolver().catalog.exportersOf(item.name) }
+                                .getOrDefault(emptyList())
+                                .filter { it.first != modulePath }
                             errors.add(ModuleError.ExportNotFound(
                                 modulePath = modulePath,
                                 exportName = item.name,
-                                loc = item.loc ?: sourceLoc,
-                                availableExports = availableExports
+                                loc = nameLoc(item) ?: sourceLoc,
+                                availableExports = kinds.keys.sorted(),
+                                exportKinds = kinds,
+                                elsewhere = elsewhere,
                             ))
                         }
                     }
@@ -634,7 +720,7 @@ class ImportResolver(
                             "group are submodules and resolve; these do not."
                     )))
                 }
-                failedLoad(modulePath, loadResult.errors)
+                failedLoad(modulePath, loadResult.errors.map { explainNotFound(it, path.module, segmentLocs, sourceLoc) })
             }
         }
     }
@@ -1226,26 +1312,31 @@ class ImportResolver(
         val walking: ThreadLocal<HashSet<String>> = ThreadLocal.withInitial { HashSet() }
     }
 
-    private fun checkIfItemExistsButPrivate(module: LoadedModule, itemName: String): Boolean {
+    /**
+     * Where [item]'s NAME is written — not its `as` alias: what a diagnostic points
+     * at and a rename replaces (`printn as p` keeps its `as p`).
+     */
+    private fun nameLoc(item: ImportItem): Loc? = item.loc?.let { l ->
+        if (item.alias == null) l else l.copy(endLine = l.startLine, endCol = l.startCol + item.name.length - 1)
+    }
+
+    /**
+     * The declaration [module] has of [itemName] but keeps private, as its keyword
+     * and where it is written — or null when it has none, or makes it public.
+     * Effects and abilities are always exported, so they are never private.
+     */
+    private fun privateDeclaration(module: LoadedModule, itemName: String): Pair<String, Loc?>? {
         val index = module.index
 
         index.letBindings[itemName]?.let { binding ->
-            return binding.visibility != Visibility.PUBLIC
+            return if (binding.visibility != Visibility.PUBLIC) "let" to binding.loc else null
         }
 
         index.typeDeclarations[itemName]?.let { typeDecl ->
-            return typeDecl.visibility != Visibility.PUBLIC
+            return if (typeDecl.visibility != Visibility.PUBLIC) "type" to typeDecl.loc else null
         }
 
-        if (index.abilityDeclarations.containsKey(itemName)) {
-            return false
-        }
-
-        if (index.effectDeclarations.containsKey(itemName)) {
-            return false
-        }
-
-        return false
+        return null
     }
 
     private fun collectTypeApplicationConstructors(type: MezzeType?, result: MutableSet<String>) =

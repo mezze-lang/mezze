@@ -52,12 +52,16 @@ data class ParsedQualifiedRef(
 @Serializable
 sealed interface ParsedUsePath {
     val loc: Loc
+    /** One per module-path segment, in order; empty when not known (a synthesised or quoted `use`). */
+    val segmentLocs: List<Loc>
 
     /** Simple module import: `use std::int` */
     @Serializable
     data class Module(
         val path: ParsedModulePath,
-        override val loc: Loc
+        override val loc: Loc,
+        /** Where each of [path]'s segments is written, when parsed from source: what an import error points at. */
+        override val segmentLocs: List<Loc> = emptyList(),
     ) : ParsedUsePath
 
     /** Selective import: `use std::int::{add, multiply as mul}` */
@@ -65,7 +69,9 @@ sealed interface ParsedUsePath {
     data class Selective(
         val modulePath: ParsedModulePath,
         val items: List<ParsedImportItem>,
-        override val loc: Loc
+        override val loc: Loc,
+        /** Where each of [modulePath]'s segments is written, when parsed from source. */
+        override val segmentLocs: List<Loc> = emptyList(),
     ) : ParsedUsePath
 }
 

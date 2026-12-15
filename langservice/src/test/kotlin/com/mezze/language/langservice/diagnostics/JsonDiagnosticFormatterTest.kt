@@ -114,6 +114,23 @@ class JsonDiagnosticFormatterTest {
     }
 
     @Test
+    fun `fromModuleError places a ModuleNotFound at the wrong segment, with its rename`() {
+        val segment = Loc("f.mz", 1, 10, 1, 19)
+        val e = ModuleError.ModuleNotFound(
+            "std::colections::seq", listOf("stdlib/std/colections/seq.mz"),
+            missing = ModuleError.MissingSegment(1, "colections", "std", listOf("collections", "effects"), listOf("collections"), "std::collections::seq"),
+            loc = segment,
+        )
+        val d = JsonDiagnosticFormatter.fromModuleError(e)
+        assertEquals("M0801", d.code)
+        assertEquals("Module not found: std::colections::seq — 'std' has no module or folder 'colections'. Did you mean 'std::collections::seq'?", d.message)
+        assertEquals(1, d.location?.startLine)
+        assertEquals(10, d.location?.startCol)
+        assertEquals(listOf("did you mean `std::collections::seq`?", "`std` contains: collections, effects", "searched: stdlib/std/colections/seq.mz"), d.hints)
+        assertTrue(d.fixHints.any { it is FixHintJson.Rename }, "expected a Rename fix-hint: ${d.fixHints}")
+    }
+
+    @Test
     fun `fromModuleError handles ExportNotFound with loc and fixHints`() {
         val loc = Loc("f.mz", 2, 1, 2, 10)
         val e = ModuleError.ExportNotFound(

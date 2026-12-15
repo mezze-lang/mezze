@@ -1861,12 +1861,15 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                 val stream1 = skipNewlines(useToken.remaining)
 
                 val pathSegments = mutableListOf<String>()
+                // Where each segment is written: an import error points at the one that is wrong.
+                val segmentLocs = mutableListOf<Loc>()
                 var currentStream = stream1
 
                 val firstSegment = identifierParser(currentStream)
                 when (firstSegment) {
                     is ParseResult.Success -> {
                         pathSegments.add(firstSegment.value.text)
+                        segmentLocs.add(tokenLoc(firstSegment.value, file))
                         currentStream = firstSegment.remaining
 
                         @Suppress("ControlFlowWithEmptyBody")
@@ -1894,7 +1897,7 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                                                     is ParseResult.Success -> {
                                                         val modulePath = ParsedModulePath(pathSegments)
                                                         val loc = spanLoc(useToken.value, rbrace.value, file)
-                                                        val path = ParsedUsePath.Selective(modulePath, items.value, loc)
+                                                        val path = ParsedUsePath.Selective(modulePath, items.value, loc, segmentLocs.toList())
                                                         ParseResult.Success(
                                                             if (visibility == Visibility.PUBLIC) {
                                                                 ParsedPubUseDecl(path, null, loc = loc)
@@ -1916,6 +1919,7 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                                     when (nextSegment) {
                                         is ParseResult.Success -> {
                                             pathSegments.add(nextSegment.value.text)
+                                            segmentLocs.add(tokenLoc(nextSegment.value, file))
                                             currentStream = nextSegment.remaining
                                             // Continue loop
                                         }
@@ -1959,7 +1963,7 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
 
                                     val modulePath = ParsedModulePath(pathSegments)
                                     val loc = spanLocTo(useToken.value, currentStream, file)
-                                    val path = ParsedUsePath.Module(modulePath, loc)
+                                    val path = ParsedUsePath.Module(modulePath, loc, segmentLocs.toList())
                                     return ParseResult.Success(
                                         if (visibility == Visibility.PUBLIC) {
                                             ParsedPubUseDecl(path, alias, loc = loc)

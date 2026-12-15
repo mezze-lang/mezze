@@ -367,11 +367,9 @@ class Checker(internal val input: CoreInput) {
             val written = ((decl as? ParsedLetDecl)?.typeAnnotation as? ParsedFunctionType)?.abilityConstraints ?: continue
             for (k in written) {
                 if (registry.abilityDeclarations.containsKey(k.abilityName) || k.abilityName in com.mezze.language.typechecker.abilities.BuiltInAbilities.getAllAbilityNames()) continue
-                throw com.mezze.language.typechecker.TypeCheckError(
-                    "Ability '${k.abilityName}' referenced in 'with' constraint is not defined or not imported. " +
-                        "Did you forget to import it with 'use'?",
-                    k.loc,
-                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED,
+                throw com.mezze.language.typechecker.module.ImportHints.abilityNotDefined(
+                    k.abilityName, k.loc,
+                    registry.abilityDeclarations.keys + com.mezze.language.typechecker.abilities.BuiltInAbilities.getAllAbilityNames(),
                 )
             }
         }

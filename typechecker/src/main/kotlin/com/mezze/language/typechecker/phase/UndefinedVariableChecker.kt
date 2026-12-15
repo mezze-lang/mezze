@@ -9,6 +9,7 @@ import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.typechecker.context.DeclarationRegistry
 import com.mezze.language.typechecker.context.TypingContext
+import com.mezze.language.typechecker.module.ModuleCatalog
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.TypedModuleResult
 import com.mezze.language.typechecker.validation.TypeValidator
@@ -22,6 +23,10 @@ internal fun checkUndefinedVariables(
     implDeclarations: Map<String, ParsedPerformerDecl>,
     loadedModules: Map<ModulePath, TypedModuleResult>,
     importContext: ModuleImportContext?,
+    /** The module being checked: its `use` lines are where a missing name is best added. */
+    parsedModule: ParsedModule? = null,
+    /** The project's modules and what they export, beyond the ones this module imports. */
+    catalog: ModuleCatalog? = null,
 ): List<TypeChecker.TypeCheckError> {
     if (undefinedVars.isEmpty()) return emptyList()
 
@@ -34,6 +39,8 @@ internal fun checkUndefinedVariables(
 
     return undefinedVars.map { undefinedVar ->
         var privateItemForFix: PrivateItemResult? = null
+        // The modules that export the name, when it is one an import would bring in.
+        var importFrom: List<String> = emptyList()
         val isBuiltInAbility = BuiltInAbilities.isBuiltInAbility(undefinedVar.name)
         val isUserDefinedAbility = registry.lookupAbility(undefinedVar.name) != null
         val isEffect = registry.lookupEffect(undefinedVar.name) != null
@@ -70,8 +77,15 @@ internal fun checkUndefinedVariables(
                 val similarNames = validator.findSimilarNames(undefinedVar.name, candidateNames)
                 val preludeMethodCarriers = findPreludeMethodCarriers(undefinedVar.name)
                 val freeFunctionCarriers =
-                    if (!undefinedVar.isQualified) findStdlibFreeFunctionCarriers(undefinedVar.name, loadedModules)
+                    if (!undefinedVar.isQualified) (findStdlibFreeFunctionCarriers(undefinedVar.name, loadedModules) +
+                        projectValueExporters(undefinedVar.name, catalog)).distinct().take(3)
                     else emptyList()
+                if (preludeMethodCarriers.isEmpty()) importFrom = freeFunctionCarriers
+                // `q::name` with nothing imported as `q`: the module a `use` would bring in.
+                val qualifierImported = undefinedVar.qualifier?.fullPath?.let { q ->
+                    importContext?.importedBindings?.keys?.any { it.startsWith("$q::") } == true
+                } ?: true
+                val unimportedQualifier = if (undefinedVar.isQualified && !qualifierImported) unimportedModuleFor(undefinedVar, catalog) else null
                 buildString {
                     append("Undefined variable or function: ${undefinedVar.name}")
                     if (similarNames.isNotEmpty()) {
@@ -88,7 +102,12 @@ internal fun checkUndefinedVariables(
                         if (freeFunctionCarriers.size > 1) {
                             append(" (also: ${freeFunctionCarriers.drop(1).joinToString(", ")})")
                         }
-                        append(" — try `use $first::{${undefinedVar.name}}`")
+                        append(" — ${importAdvice(first, undefinedVar.name, parsedModule)}")
+                    }
+                    if (unimportedQualifier != null) {
+                        val q = undefinedVar.qualifier?.fullPath
+                        append(". '$q' is not imported here; '${undefinedVar.name.substringAfterLast("::")}' is exported from $unimportedQualifier")
+                        append(" — add `use $unimportedQualifier`")
                     }
                 }
             }
@@ -112,6 +131,8 @@ internal fun checkUndefinedVariables(
                         undefinedVar.loc!!, similarNames.take(3)
                     ))
                 }
+                // Bring it in: the editor adds it to an existing `use` of that module, or writes one.
+                if (importFrom.isNotEmpty()) add(FixHint.Import(undefinedVar.loc!!, undefinedVar.name, importFrom))
             }
         }
         TypeChecker.TypeCheckError(
@@ -122,6 +143,57 @@ internal fun checkUndefinedVariables(
             fixHints = undefFixHints,
         )
     }
+}
+
+/**
+ * How to bring [name] in from [modulePath], said against what [module] already
+ * imports: added to the `use` of that module it has, reached through a whole-module
+ * `use` it has, or a new `use`.
+ */
+internal fun importAdvice(modulePath: String, name: String, module: ParsedModule?): String {
+    val uses = module?.decls?.mapNotNull { d ->
+        when (d) {
+            is ParsedUseDecl -> d.path to d.alias
+            is ParsedPubUseDecl -> d.path to d.alias
+            else -> null
+        }
+    } ?: emptyList()
+    for ((path, alias) in uses) {
+        if (path is ParsedUsePath.Selective && path.modulePath.segments.joinToString("::") == modulePath) {
+            val items = path.items.map { it.alias?.let { a -> "${it.name} as $a" } ?: it.name } + name
+            return "add it to the existing import: `use $modulePath::{ ${items.joinToString(", ")} }`"
+        }
+    }
+    for ((path, alias) in uses) {
+        if (path is ParsedUsePath.Module && path.path.segments.joinToString("::") == modulePath) {
+            return "it is reachable through your `use $modulePath` as `${alias ?: path.path.segments.last()}::$name`"
+        }
+    }
+    return "try `use $modulePath::{ $name }`"
+}
+
+/** The project's own modules (not the stdlib's, which the snapshot answers) that export a value named [name]. */
+private fun projectValueExporters(name: String, catalog: ModuleCatalog?): List<String> =
+    runCatching {
+        catalog?.exportersOf(name)
+            ?.filter { (m, k) -> !com.mezze.language.ast.ModulePathConventions.isStdlib(m) && k == com.mezze.language.typechecker.module.ExportedItemType.FUNCTION }
+            ?.map { it.first }
+    }.getOrNull() ?: emptyList()
+
+/**
+ * For `q::name` where nothing is imported as `q`: the module named `…::q` that
+ * exports `name`, which `use …::q` would bring in — or null.
+ */
+private fun unimportedModuleFor(v: com.mezze.language.typechecker.types.UndefinedVariable, catalog: ModuleCatalog?): String? {
+    val qualifier = v.qualifier ?: return null
+    if (qualifier.segments.size != 1 || catalog == null) return null
+    val item = v.name.substringAfterLast("::")
+    return runCatching {
+        catalog.modules.filter { it == qualifier.fullPath || it.endsWith("::${qualifier.fullPath}") }
+            .filter { m -> catalog.exportsOf(m)?.any { it.name == item } == true }
+            .sortedWith(compareBy({ !com.mezze.language.ast.ModulePathConventions.isStdlib(it) }, { it }))
+            .firstOrNull()
+    }.getOrNull()
 }
 
 /** Result of a private-qualified-item check: message + the (modulePath, declName) needed for an AddPub fix. */

@@ -141,6 +141,8 @@ object JsonDiagnosticFormatter {
     private fun extractModuleErrorLoc(e: ModuleError): Loc? = when (e) {
         is ModuleError.ExportNotFound -> e.loc
         is ModuleError.PrivateExport -> e.loc
+        // Set when the importer could tell which segment of the path is wrong.
+        is ModuleError.ModuleNotFound -> e.loc
         else -> null
     }
 

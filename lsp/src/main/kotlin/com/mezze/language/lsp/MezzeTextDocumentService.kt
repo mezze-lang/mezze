@@ -4776,33 +4776,16 @@ class MezzeTextDocumentService(
      * We never try to merge into an existing `use mod::{a, b}` braced list —
      * that's a formatter problem, not ours.
      */
+    /**
+     * The edit that imports [name] from [modulePath]: added to the file's `use` of
+     * that module when it has one, else a new `use modulePath::{ name }` line after
+     * the last `use`, formatted as `mez fmt` writes it. Null when it is imported.
+     */
     private fun buildAutoImportEdit(state: DocumentState, modulePath: String, name: String): TextEdit? {
         val parsed = state.parsedModule ?: return null
-        val useDecls = parsed.decls.filterIsInstance<com.mezze.language.parsedast.ParsedUseDecl>()
-
-        // Route through the Formatter so the inserted text gets the same
-        // spacing / style the user would get from `mez fmt`. Today a bare
-        // `use a::b` round-trips unchanged, but routing here means the day
-        // we tweak the formatter style (e.g. `use { a as b }` width), the
-        // quick-fix lands consistent without a second change site.
-        val formatted = formatter.formatSnippet("use $modulePath::$name\n")
-        val newLine = if (formatted.endsWith("\n")) formatted else formatted + "\n"
-
-        if (useDecls.isNotEmpty()) {
-            // Insert at start of the line just after the last `use` decl.
-            val last = useDecls.maxBy { it.loc.endLine }
-            val insertLine = last.loc.endLine  // 1-based — that's the next line in 0-based LSP
-            return TextEdit(Range(Position(insertLine, 0), Position(insertLine, 0)), newLine)
-        }
-
-        // No imports yet — find the first non-use decl and insert above it.
-        val firstDecl = parsed.decls.firstOrNull()
-        if (firstDecl != null) {
-            val line = firstDecl.loc.startLine - 1  // 1-based -> 0-based
-            return TextEdit(Range(Position(line, 0), Position(line, 0)), newLine + "\n")
-        }
-
-        return TextEdit(Range(Position(0, 0), Position(0, 0)), newLine + "\n")
+        return com.mezze.language.langservice.completion.ImportEdits
+            .addImport(parsed, modulePath, name) { formatter.formatSnippet(it) }
+            ?.toLsp()
     }
 
     /**

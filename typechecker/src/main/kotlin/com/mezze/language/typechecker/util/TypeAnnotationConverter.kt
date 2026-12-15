@@ -515,7 +515,12 @@ object TypeAnnotationConverter {
         if (unknownEffects.isEmpty()) return
 
         val name = unknownEffects.first()
-        val suggestion = LevenshteinSuggest.closest(name, knownEffects)
+        // The effects in scope, and the stdlib's: a stdlib effect is as likely what was meant.
+        val stdlibEffects = runCatching {
+            com.mezze.language.typechecker.module.ModuleCatalog.stdlibExports.values.flatten()
+                .filter { it.kind == com.mezze.language.typechecker.module.ExportedItemType.EFFECT }.map { it.name }
+        }.getOrDefault(emptyList())
+        val suggestion = com.mezze.language.typechecker.module.NameSuggest.closest(name, knownEffects + stdlibEffects, 1).firstOrNull()
         val didYouMean = suggestion?.let { ". Did you mean `$it`?" } ?: ""
 
         // Catch STAYS: we are already building the "effect not defined" diagnostic,
@@ -527,14 +532,16 @@ object TypeAnnotationConverter {
                 ?.filter { it.declName == name }
                 ?.map { it.modulePath }
                 ?.distinct()
-                ?: emptyList()
+                ?.takeIf { it.isNotEmpty() }
+                // No store (a CLI check): the stdlib's own exports answer the same question.
+                ?: com.mezze.language.typechecker.module.ImportHints.stdlibExporters(name, com.mezze.language.typechecker.module.ExportedItemType.EFFECT)
         } catch (_: Exception) { emptyList() }
 
         val hints = if (candidateModules.isNotEmpty()) {
-            candidateModules.take(3).map { "import it: `use ${it}::{$name}`" }
+            candidateModules.take(3).map { "import it: `use ${it}::{ $name }`" }
         } else listOf(
-            "declare `effect $name { ... }` in this module, or",
-            "import it: `use some_module::$name`",
+            "declare `effect $name where { ... }` in this module, or",
+            "import it from the module that declares it: `use some_module::{ $name }`",
         )
 
         val fixHints = buildList {

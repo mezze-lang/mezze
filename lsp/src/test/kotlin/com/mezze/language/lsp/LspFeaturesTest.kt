@@ -3842,6 +3842,134 @@ class LspFeaturesTest {
         assertEquals(1, cycle.single().range.start.line, "at a's `use b`")
     }
 
+    // ===== Imports: completion and quick fixes ==============================
+
+    private fun completionsAt(uri: String, line: Int, character: Int): List<CompletionItem> {
+        val result = server.textDocumentService.completion(CompletionParams().apply {
+            textDocument = TextDocumentIdentifier(uri)
+            position = Position(line, character)
+        }).get(10, TimeUnit.SECONDS)
+        return if (result.isLeft) result.left else result.right.items
+    }
+
+    private fun quickFixes(uri: String, diagnostic: Diagnostic): List<CodeAction> =
+        (server.textDocumentService.codeAction(CodeActionParams().apply {
+            textDocument = TextDocumentIdentifier(uri)
+            range = diagnostic.range
+            context = CodeActionContext(listOf(diagnostic))
+        }).get(10, TimeUnit.SECONDS) ?: emptyList()).mapNotNull { if (it.isRight) it.right else null }
+
+    @Test
+    fun `completion inside a use list offers what that module exports, with its kind`() {
+        val ws = mkProject(
+            "app.mz" to "use util::{ twice,  }\nlet main = {} -> twice { n = 1 }",
+            "util.mz" to "pub let twice = { n: Int } -> n * 2\npub let thrice = { n: Int } -> n * 3\nlet hidden = 1\npub type Shape = | Circle { r: Int } |\neffect Beep where { beep: {} -> {} }",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        client.awaitDiagnostics(uri, 5_000)
+        val items = completionsAt(uri, 0, "use util::{ twice, ".length)
+        val byLabel = items.associateBy { it.label }
+        assertEquals(setOf("thrice", "Shape", "Beep"), byLabel.keys, "the exports not yet listed: ${items.map { it.label }}")
+        assertEquals(CompletionItemKind.Function, byLabel.getValue("thrice").kind)
+        assertEquals("value from util", byLabel.getValue("thrice").detail)
+        assertEquals(CompletionItemKind.Struct, byLabel.getValue("Shape").kind)
+        assertEquals(CompletionItemKind.Interface, byLabel.getValue("Beep").kind)
+    }
+
+    @Test
+    fun `module path completion offers a project module no check has loaded`() {
+        val ws = mkProject(
+            "app.mz" to "use ut\nlet main = {} -> 1",
+            "util/strings.mz" to "pub let shout = { s: Str } -> s",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        client.awaitDiagnostics(uri, 5_000)
+        val labels = completionsAt(uri, 0, "use ut".length).map { it.label }
+        assertEquals(listOf("util::strings"), labels)
+    }
+
+    @Test
+    fun `an unimported name's quick fix adds it to the use of its module`() {
+        val ws = mkProject(
+            "app.mz" to "use util::{ twice }\nlet main = {} -> thrice { n = twice { n = 1 } }",
+            "util.mz" to "pub let twice = { n: Int } -> n * 2\npub let thrice = { n: Int } -> n * 3",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "V0702" } }
+            ?.diagnostics ?: emptyList()
+        val undefined = diags.firstOrNull { it.code?.left == "V0702" } ?: fail("expected V0702, got: ${diags.map { it.message }}")
+        val fix = quickFixes(uri, undefined).firstOrNull { it.title == "Import `thrice` from `util`" }
+            ?: fail("expected the import fix, got: ${quickFixes(uri, undefined).map { it.title }}")
+        val edit = fix.edit.changes.getValue(uri).single()
+        assertEquals(", thrice", edit.newText)
+        assertEquals(Range(Position(0, "use util::{ twice".length), Position(0, "use util::{ twice".length)), edit.range)
+    }
+
+    @Test
+    fun `an unimported name with no use of its module gets a new use line`() {
+        val ws = mkProject(
+            "app.mz" to "use other::{ k }\nlet main = {} -> thrice { n = k }",
+            "util.mz" to "pub let thrice = { n: Int } -> n * 3",
+            "other.mz" to "pub let k = 1",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "V0702" } }
+            ?.diagnostics ?: emptyList()
+        val undefined = diags.firstOrNull { it.code?.left == "V0702" } ?: fail("expected V0702, got: ${diags.map { it.message }}")
+        val fix = quickFixes(uri, undefined).firstOrNull { it.title == "Import `thrice` from `util`" }
+            ?: fail("expected the import fix, got: ${quickFixes(uri, undefined).map { it.title }}")
+        val edit = fix.edit.changes.getValue(uri).single()
+        assertEquals("use util::{ thrice }\n", edit.newText)
+        assertEquals(Range(Position(1, 0), Position(1, 0)), edit.range)
+    }
+
+    @Test
+    fun `a misspelled import's quick fix replaces just the name`() {
+        val ws = mkProject(
+            "app.mz" to "use util::{ twcie }\nlet main = {} -> 1",
+            "util.mz" to "pub let twice = { n: Int } -> n * 2",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "M0803" } }
+            ?.diagnostics ?: emptyList()
+        val notFound = diags.firstOrNull { it.code?.left == "M0803" } ?: fail("expected M0803, got: ${diags.map { it.message }}")
+        assertEquals("'twcie' is not found in module 'util'. Did you mean 'twice'?", notFound.message.lines().first())
+        assertEquals(Range(Position(0, 12), Position(0, 17)), notFound.range)
+        val fix = quickFixes(uri, notFound).firstOrNull { it.title == "Replace with `twice`" }
+            ?: fail("expected the rename fix, got: ${quickFixes(uri, notFound).map { it.title }}")
+        val edit = fix.edit.changes.getValue(uri).single()
+        assertEquals("twice", edit.newText)
+        assertEquals(Range(Position(0, 12), Position(0, 17)), edit.range)
+    }
+
+    @Test
+    fun `a misspelled module segment is underlined alone, and its quick fix renames it`() {
+        val ws = mkProject(
+            "app.mz" to "use utl::strings::{ shout }\nlet main = {} -> shout { s = \"x\" }",
+            "util/strings.mz" to "pub let shout = { s: Str } -> s",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "M0801" } }
+            ?.diagnostics ?: emptyList()
+        val notFound = diags.firstOrNull { it.code?.left == "M0801" } ?: fail("expected M0801, got: ${diags.map { it.message }}")
+        assertEquals(Range(Position(0, 4), Position(0, 7)), notFound.range)
+        val fix = quickFixes(uri, notFound).firstOrNull { it.title == "Replace with `util`" }
+            ?: fail("expected the rename fix, got: ${quickFixes(uri, notFound).map { it.title }}")
+        assertEquals(Range(Position(0, 4), Position(0, 7)), fix.edit.changes.getValue(uri).single().range)
+    }
+
     private fun mkProject(vararg files: Pair<String, String>): Path {
         val ws = tempDir.resolve("ws").also { it.toFile().mkdirs() }
         ws.resolve("Mezze.toml").toFile().writeText("""
@@ -3860,7 +3988,7 @@ class LspFeaturesTest {
         """.trimIndent())
         val src = ws.resolve("src").also { it.toFile().mkdirs() }
         for ((name, content) in files) {
-            src.resolve(name).toFile().writeText(content + "\n")
+            src.resolve(name).toFile().apply { parentFile.mkdirs() }.writeText(content + "\n")
         }
         return ws
     }
