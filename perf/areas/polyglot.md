@@ -388,3 +388,62 @@ round-trip, and **~620 bytes/link not yet apportioned**. That allocation is the 
 component never measured per-object — every other candidate on this surface has now
 been priced, and five of nine priced predictions were wrong, so the next step is to
 apportion those bytes before touching code again.
+
+## JS INTEROP DOES NOT COMPILE, AND THE SECOND REASON IS STRUCTURAL (2026-12-16)
+
+The user asked for JS and Python interop alongside the JVM. Before measuring either,
+the JS case was rebuilt against the current runtime — the four cached operations live
+in language-agnostic `PolyglotNatives`/`core.mz`, so JS should have inherited them
+free. **It cannot be rebuilt at all.**
+
+**CAUSE 1 — a one-line syntax break.** `mezze-js` 0.5.1 `src/js.mz:95`:
+
+```mezze
+let _ = perform Runtime in Polyglot.close_context { ctx = scope }
+```
+
+`let _ = …` is now rejected (P0128). One error, seven cascades. Patching it locally
+(`let _ = e` -> `e`) clears all eight and exposes:
+
+**CAUSE 2 — THE CHAINING API IS FORBIDDEN TO THIRD-PARTY PACKAGES.** `js.mz:238`
+declares `impl Result JsForeign InteropError`, whose documented purpose is exactly
+the ergonomic the user is asking about:
+
+```
+.property { name = … }
+  .call { args = [data] }
+  .str {}          # "with no `match` between steps"
+```
+
+V0406 refuses it. The rule's gate, in `AbilityValidator`:
+
+```kotlin
+if (isApplied && ownerPackage != null && ownerPackage == myPackage) continue
+```
+
+An inherent impl on an APPLIED type you do not own is allowed when the owner's FIRST
+PATH SEGMENT matches yours. `Result` is owned by `std::result` -> `std`, and
+`std::effects::http` -> `std`, which is why the stdlib's own
+`impl Result Response HttpError` (http.mz:927) is legal. `mezze_js::js` -> `mezze_js`,
+so **no third-party package can ever offer this API as written.**
+
+The compiler's own hint names the legal route: *"declare an ability here and
+implement it for the receiver: an ability you own may be implemented for any type."*
+So the upstream fix is to convert the inherent impl into an ability plus impl.
+
+**AND NOTE HOW THE JVM SURFACE AVOIDS IT.** `jvm.mz` declares no `impl Result …` at
+all: its value verbs return `JvmForeign` and chain directly, and only the final
+crossing yields a `Result`. That is why `.method {}.method {}` chains without a
+`match` today on the JVM. **JVM chaining is ergonomically fine and merely slow
+(288 ns a link); JS chaining is ergonomically BROKEN.** Two different problems that
+both present as "interop chaining is bad".
+
+**CONSEQUENCES FOR THE NUMBERS ON THIS PAGE.** Every JS figure here is from the
+prebuilt Nov-12 binary, which still runs and still reproduces (control 16 vs 16,
+read 176 vs 165, re-verified today). It predates the four cached operations, so
+**whether JS inherited those wins is UNMEASURED and unmeasurable until the provider
+compiles.** `.deps` is gitignored, so the local patch is not committed; the case is
+left as it was found, with the manifest carrying a warning.
+
+**PYTHON remains at zero** and is now known to be gated behind the same wall: a
+provider package has to compile, and the one published polyglot provider does not.

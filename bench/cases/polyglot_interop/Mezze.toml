@@ -7,6 +7,10 @@ name = "polyglot_interop"
 path = "src/app.mz"
 entry = "main"
 
+# ⚠ THIS CASE CANNOT BE REBUILT. `mezze-js` as resolved (0.5.1 — note the manifest
+# asks for 0.6.0, so the lock and the manifest disagree) does NOT compile against the
+# current Mezze compiler, for two reasons, the second of which is structural. See
+# perf/areas/polyglot.md. Only the prebuilt Nov-12 `.build/` still runs.
 [dependencies]
 mezze-js = "github:mezze-lang/mezze-js@0.6.0"
 
