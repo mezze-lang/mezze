@@ -1293,6 +1293,9 @@ class ModuleResolver(
                 .filterIsInstance<ParsedUseDecl>()
                 .map { ModuleIdentity.segments(it.path) }
         }
+
+        /** Whether [modulePath] (`std::abilities::compare`) is one the prelude brings into every module. */
+        internal fun isPreludeModule(modulePath: String): Boolean = PRELUDE_MODULES.any { it.joinToString("::") == modulePath }
     }
 
     

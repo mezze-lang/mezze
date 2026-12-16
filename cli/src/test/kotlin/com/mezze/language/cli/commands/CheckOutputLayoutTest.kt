@@ -205,4 +205,26 @@ class CheckOutputLayoutTest {
         assertEquals(c4, c3)
         assertEquals(body(coldOut), body(edited), "the edit check")
     }
+
+    @Test
+    fun `an ability clashing with the prelude's is a diagnostic like any other, naming where the other one comes from`() {
+        // Nothing is imported: the prelude's `Eq` is in scope all the same, and the diagnostic says so. It is the file's
+        // result, so the report closes with the summary line every check prints.
+        write("clash.mz", """
+            ability Eq for 'a where { eq: { it: 'a, other: 'a } -> Bool }
+
+            let main = {} -> 1
+        """)
+        val (code, out) = cold("clash.mz")
+        assertEquals(4, code, out)
+        assertTrue(
+            "error[V0701]: `Eq` is the standard library's ability (std::abilities::compare, always in scope through the prelude), " +
+                "and it already declares `eq`" in out,
+            out,
+        )
+        assertTrue("clash.mz:1:27" in out, out)
+        assertTrue("= hint: to give your type the standard `Eq`, implement it instead of declaring it: `impl Eq for T where { eq = { it, r } -> … }`" in out, out)
+        assertFalse("Exception" in out || "\tat " in out, out)
+        assertEquals("Checked 1 module: 1 error, 0 warnings shown", lastLine(out), out)
+    }
 }

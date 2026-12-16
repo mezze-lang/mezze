@@ -305,4 +305,85 @@ class CallAndBranchMessageTest {
         assertEquals(true, e.hints.contains("`f {}` is missing `a`, so it is still a function (curried); pass `a` to get the Int"), "${e.hints}")
         assertAt(e, src, 3, "f {}")
     }
+
+    // ---- an operation called through its ability's name is worded as any call's ----
+
+    @Test
+    fun `an ability operation called through its ability's name with a misspelled argument names the one it takes`() {
+        val src = "let b = Eq.eq { it = 1, x = 2 }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, e.code)
+        assertEquals("`Eq.eq` takes `r`, not `x`", e.message)
+        assertEquals(listOf("`Eq.eq` takes `it`, `r`"), e.hints)
+        assertAt(e, src, 1, "x")
+    }
+
+    @Test
+    fun `an ability operation called through its ability's name with an argument of the wrong type is that argument's`() {
+        val src = "let b = Eq.eq { it = 1, r = \"s\" }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("`r` must have the same type as `it` (Int), but this is Str", e.message)
+        assertEquals(listOf("`Eq.eq` takes `r` and `it` as one type, so a call cannot make them differ"), e.hints)
+        assertAt(e, src, 1, "\"s\"")
+    }
+
+    @Test
+    fun `an ability operation called through its ability's name without the receiver is not offered another name for it`() {
+        // `x` is no misspelling of `it`: the receiver is the value the operation works on, and both ways to give it are named.
+        val src = "let b = Eq.eq { r = 1, x = 2 }"
+        val e = rejected(src)
+        assertEquals("`Eq.eq` does not take `x`", e.message)
+        assertEquals(
+            listOf("`Eq.eq` takes `r`", "pass the value as `it` (`Eq.eq { it = value, r = … }`), or call the operation on it: `value.eq { r = … }`"),
+            e.hints,
+        )
+        assertAt(e, src, 1, "x")
+    }
+
+    @Test
+    fun `an ability operation called through its ability's name missing an argument names it`() {
+        val src = "let a = { it = 1 }\nlet b = Eq.eq { ...a }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
+        assertEquals("`Eq.eq` needs `r`, which this call does not give", e.message)
+        assertAt(e, src, 2, "{ ...a }")
+    }
+
+    @Test
+    fun `an ability operation called through its ability's name missing the receiver says what the receiver is`() {
+        val src = "let a = { r = 1 }\nlet b = Eq.eq { ...a }"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0202_RECORD_MISSING_FIELDS, e.code)
+        assertEquals("`Eq.eq` needs the value it works on, given as `it`, which this call does not give", e.message)
+        assertEquals(listOf("pass the value as `it` (`Eq.eq { it = value, r = … }`), or call the operation on it: `value.eq { r = … }`"), e.hints)
+        assertAt(e, src, 2, "{ ...a }")
+    }
+
+    @Test
+    fun `an ability operation called without its receiver is curried, and the receiver is named where its result was meant`() {
+        val src = "let y: Bool = Eq.eq { r = 1 }"
+        val e = rejected(src)
+        assertEquals(
+            "`Eq.eq { … }` is missing `it`, so it is still a function (curried); pass `it` to get the Bool — " +
+                "`it` is the value the operation works on; or call it on that value: `value.eq { … }`",
+            e.hints.first(),
+        )
+        assertAt(e, src, 1, "Eq.eq { r = 1 }")
+    }
+
+    @Test
+    fun `an ability operation given its receiver alone is curried, said so where its result was meant`() {
+        val src = "let y: Bool = Eq.eq { it = 1 }"
+        val e = rejected(src)
+        assertEquals("`Eq.eq { … }` is missing `r`, so it is still a function (curried); pass `r` to get the Bool", e.hints.first())
+    }
+
+    @Test
+    fun `an effect operation given some of its arguments is curried, said so where its result was meant`() {
+        val src = "effect Log where {\n  log: { msg: Str, n: Int } -> Int <Log>\n}\nlet y: Int = Log.log { msg = \"a\" }"
+        val e = rejected(src)
+        assertEquals("`Log.log { … }` is missing `n`, so it is still a function (curried); pass `n` to get the Int", e.hints.first())
+        assertAt(e, src, 4, "Log.log { msg = \"a\" }")
+    }
 }

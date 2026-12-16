@@ -1,5 +1,6 @@
 package com.mezze.language.typechecker.printing
 
+import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.PrimitiveTypes
 import com.mezze.language.ast.prettyPrintType
@@ -46,6 +47,36 @@ internal object Faults {
             call.arguments.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
             hints = listOf("$who takes ${params.joinToString(", ") { "`$it`" }}: pass ${missing.joinToString(", ") { "`$it = …`" }}"),
         )
+    }
+
+    /**
+     * `Ability.op { … }` passing [extra], which the operation does not take: it takes [params], the call passes [given].
+     * Worded as any call's; where the call gives no receiver (`it`), no other name is guessed to be it, and the
+     * operation's two forms are named.
+     */
+    fun staticOperationExtra(call: ParsedFunctionCall, name: String?, extra: Collection<String>, params: Collection<String>, given: Collection<String>): TypeCheckError {
+        if (Keywords.IT !in params || Keywords.IT in given) return extraCallFields(call, name, extra, params, given)
+        val op = (call.function as? ParsedMemberAccess)?.member ?: return extraCallFields(call, name, extra, params, given)
+        val fault = ArgumentFaults.notTaken(name, extra.toList(), params.filter { it != Keywords.IT }, given, call.arguments, call.loc)
+        return TypeCheckError(fault.message, fault.loc, errorType = fault.errorType, code = fault.code, hints = fault.hints + receiverHint(name, op, params))
+    }
+
+    /** `Ability.op { … }` not passing [missing] of the operation's arguments [params]: the receiver `it` first, it is what the operation works on. */
+    fun staticOperationMissing(call: ParsedFunctionCall, name: String?, op: String, missing: List<String>, params: Collection<String>): TypeCheckError {
+        if (Keywords.IT !in missing) return methodMissingArguments(call, name, missing, params)
+        val who = name?.let { "`$it`" } ?: "the operation"
+        return TypeCheckError(
+            "$who needs the value it works on, given as `it`, which this call does not give",
+            call.arguments.loc, errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0202_RECORD_MISSING_FIELDS,
+            hints = listOf(receiverHint(name, op, params)),
+        )
+    }
+
+    private fun receiverHint(name: String?, op: String, params: Collection<String>): String {
+        val rest = params.filter { it != Keywords.IT }.joinToString(", ") { "$it = …" }
+        val args = if (rest.isEmpty()) "{}" else "{ $rest }"
+        val through = name?.let { "`${it.substringBeforeLast('.')}.$op { it = value${if (rest.isEmpty()) "" else ", $rest"} }`" } ?: "`{ it = value, … }`"
+        return "pass the value as `it` ($through), or call the operation on it: `value.$op $args`"
     }
 
     /**

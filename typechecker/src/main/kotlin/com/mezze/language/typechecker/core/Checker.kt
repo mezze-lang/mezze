@@ -2701,6 +2701,7 @@ class Checker(internal val input: CoreInput) {
             val declared = (a.ops[ma.member]?.paramType as? RecordType)?.fields?.keys ?: return@let
             val fields = lit.entries.filterIsInstance<ParsedRecordEntry.Field>()
             if (fields.size == lit.entries.size && fields.all { it.name in declared } && declared.any { k -> fields.none { it.name == k } }) {
+                a.ops[ma.member]?.let { op -> diag?.partial(e, declared.filter { k -> fields.none { it.name == k } }, op.returnType) }
                 abilityOperationValue(ma, a, fields, env)?.let { return it }
             }
         }
@@ -2709,7 +2710,23 @@ class Checker(internal val input: CoreInput) {
         val params = s.prune(fn.paramType) as RecordType
         // Called so with its receiver given (`A.op { it = v, … }`), the receiver among the arguments chooses the impl.
         val arg = infer(e.arguments, env, params)
-        s.unify((s.prune(arg.ty) as? RecordType)?.let { fitted(s.record(params), s.record(it)) } ?: arg.ty, params)
+        // The arguments as a function's are: a name the operation does not take, one it needs and is not given, and each
+        // argument against its parameter, worded at that argument — the receiver `it` among them, as the call writes it.
+        val p = s.record(params)
+        val given = (s.prune(arg.ty) as? RecordType)?.let(s::record)
+        var met = true
+        if (given != null && p.rowVar == null && given.fields.keys.any { it !in p.fields }) {
+            throw TypeError("extra-field", "an argument the operation does not take").worded {
+                Faults.staticOperationExtra(e, origins.name(e), given.fields.keys.filter { it !in p.fields }, p.fields.keys, given.fields.keys)
+            }
+        }
+        if (given != null && given.rowVar == null && p.fields.keys.any { it !in given.fields }) {
+            throw TypeError("record-fields", "an operation called without all its arguments").worded {
+                Faults.staticOperationMissing(e, origins.name(e), ma.member, p.fields.keys.filter { it !in given.fields }, p.fields.keys)
+            }
+        }
+        if (given != null) met = argumentsMet(e, p, given)
+        if (met) s.unify((s.prune(arg.ty) as? RecordType)?.let { fitted(s.record(params), s.record(it)) } ?: arg.ty, params)
         took(ob.args + ob.assoc.values, arg)
         include(fn.effects)
         if (fn.effects?.rowVar == null && !carriesRow(fn.returnType, HashSet()) && !carriesRow(s.resolve(fn.returnType), HashSet())) charge(fn.paramType)

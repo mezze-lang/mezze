@@ -51,7 +51,7 @@ class OperatorAbilityIdentityTest {
             """.trimIndent(),
         )
         assertTrue(
-            e?.contains("declares operation 'eq', which ability Eq in scope already declares") == true,
+            e?.contains("`Eq` is the standard library's ability (std::abilities::compare, always in scope through the prelude), and it already declares `eq`") == true,
             "expected the shared-operation-name error; got: $e",
         )
     }
@@ -70,7 +70,7 @@ class OperatorAbilityIdentityTest {
             """.trimIndent(),
         )
         assertTrue(
-            e?.contains("Ability 'Weird' declares operation 'eq', which ability Eq in scope already declares") == true,
+            e?.contains("Ability `Weird` declares operation `eq`, which the standard library's `Eq` (std::abilities::compare, always in scope through the prelude) already declares") == true,
             "expected the shared-operation-name error; got: $e",
         )
     }

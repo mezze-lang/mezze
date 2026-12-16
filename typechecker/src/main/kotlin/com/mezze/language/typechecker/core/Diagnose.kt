@@ -115,18 +115,28 @@ internal class Diagnosis(private val c: Checker) {
         val name = c.origins.name(call) ?: return
         val shown = if ((call.arguments as? ParsedRecordLit)?.entries?.isEmpty() == true) "$name {}" else "$name { … }"
         partials[loc] = shown to (missing to result)
+        // An operation called through its ability or type without the value it works on: that value is what is missing.
+        val op = c.origins[call] as? Origin.Operation
+        if (op != null && op.through != Origin.Through.EFFECT && com.mezze.language.ast.Keywords.IT in missing) receivers[loc] = op.member
     }
+
+    /** Of [partials], the operations whose receiver (`it`) is among what they still need: the operation's name, by place. */
+    private val receivers = HashMap<Loc, String>()
 
     /** The value whose place is [value] is used where [at] is: an operator's left operand, as the operator is. */
     fun usedAt(at: Loc?, value: Loc?) { if (at != null && value != null) usedAs[at] = value }
 
     /** What to say of a function value used at [at] as the result it would give: it is a call that still needs arguments. */
     private fun curried(at: Loc?): String? {
-        val (written, rest) = partials[at ?: return null] ?: usedAs[at]?.let { partials[it] } ?: return null
+        val place = (if (partials.containsKey(at ?: return null)) at else usedAs[at]) ?: return null
+        val (written, rest) = partials[place] ?: return null
         val (missing, result) = rest
         val names = missing.joinToString(", ") { "`$it`" }
         val type = com.mezze.language.ast.prettyPrintType(shown(result))
-        return "`$written` is missing $names, so it is still a function (curried); pass $names to get the $type"
+        val said = "`$written` is missing $names, so it is still a function (curried); pass $names to get the $type"
+        // The receiver missing: the value the operation works on, which the method form writes before the dot.
+        val op = receivers[place] ?: return said
+        return "$said — `it` is the value the operation works on; or call it on that value: `value.$op { … }`"
     }
 
     /** Whether a fault of the group being typed is already reported: what it left half-typed says nothing more. */

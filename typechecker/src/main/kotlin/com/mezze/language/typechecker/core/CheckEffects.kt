@@ -78,6 +78,7 @@ internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, wri
         val declared = (written.paramType as? RecordType)?.fields?.keys ?: return@let
         val fields = lit.entries.filterIsInstance<ParsedRecordEntry.Field>()
         if (fields.size == lit.entries.size && fields.all { it.name in declared } && declared.any { k -> fields.none { it.name == k } }) {
+            diag?.partial(e, declared.filter { k -> fields.none { it.name == k } }, written.returnType)
             operationValue(ma, effect, fields, env)?.let { return it }
         }
     }

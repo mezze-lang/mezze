@@ -570,13 +570,15 @@ class ContextBuilder {
         val allParsedTypeDecls = typeDecls + importedTypes
 
         val localValidationRegistry = DeclarationRegistry.from(allParsedTypeDecls, abilityDecls, effectDecls)
-        AbilityValidator.validateNameCollisions(localValidationRegistry)
+        AbilityValidator.validateNameCollisions(localValidationRegistry, localTypeNames = module.decls.filterIsInstance<ParsedTypeDecl>().mapTo(HashSet()) { it.name })
         // Before the impl checks below, so the ROOT CAUSE wins: `type Id = Int;
         // impl Norm for Id` would otherwise report V0706 ("the impl can never be
         // found"), which is true but downstream — the alias is the mistake, and
         // V0706 narrows to function-type aliases once this rule is in force.
         TypeAliasTargetValidator.validate(module, localValidationRegistry)
-        AbilityValidator.validateNoSharedOperationNames(abilityDecls, importedAbilities)
+        // An imported ability is placed at the item of this module's `use` that names it.
+        val importItems = module.decls.filterIsInstance<ParsedUseDecl>().flatMap { (it.path as? ParsedUsePath.Selective)?.items.orEmpty() }
+        AbilityValidator.validateNoSharedOperationNames(abilityDecls, importedAbilities) { name -> importItems.firstOrNull { (it.alias ?: it.name) == name }?.loc }
 
         for (abilityDecl in abilityDecls.values) {
             AbilityValidator.validateAbilityDeclaration(abilityDecl)

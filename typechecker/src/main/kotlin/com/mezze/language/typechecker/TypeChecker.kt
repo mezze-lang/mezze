@@ -526,7 +526,10 @@ class TypeChecker(
             currentModulePath = currentModulePath
         ) } } catch (e: com.mezze.language.typechecker.TypeCheckError) {
             // Same reason as below: a failed import is the cause, the thrown error its consequence.
-            if (importFailureErrors.isEmpty()) throw e
+            // A pass that left its imports unmerged is checked again with them merged, which words the fault as it is.
+            if (importFailureErrors.isEmpty() && pass.deferred) throw e
+            // Otherwise the declarations' fault is the module's diagnostic, returned as every other one is —
+            // not thrown past the callers that read a result.
             return TypeCheckResult.Failure(
                 errors = importFailureErrors + TypeCheckError(
                     phase = "Context", message = e.message, loc = e.loc,

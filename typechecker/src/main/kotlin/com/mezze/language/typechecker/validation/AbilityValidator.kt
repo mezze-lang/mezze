@@ -756,6 +756,7 @@ object AbilityValidator {
     fun validateNoSharedOperationNames(
         local: Map<String, ParsedAbilityDecl>,
         imported: Map<String, ParsedAbilityDecl>,
+        importedAt: (String) -> Loc? = { null },
     ) {
         val byOp = LinkedHashMap<String, MutableList<ParsedAbilityDecl>>()
         val seen = HashSet<Any>()
@@ -767,95 +768,201 @@ object AbilityValidator {
             if (decls.size < 2) continue
             // Report where the user can act: a declaration in this module.
             val at = decls.lastOrNull { it in local.values } ?: decls.last()
-            val others = decls.filter { it !== at }.joinToString(", ") { it.name }
-            throw TypeCheckError(
-                "Ability '${at.name}' declares operation '$op', which ability $others in scope " +
-                    "already declares. An operation name must mean one ability in a scope — rename one " +
-                    "of the operations, or do not import both abilities into this module.",
-                loc = at.loc,
-                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-            )
+            val others = decls.filter { it !== at }
+            // Two imports: placed where this module names the later one, not in the module that declares it.
+            val atUse = imported.entries.firstOrNull { it.value === at }?.key?.let(importedAt)
+            throw sharedOperation(op, at, at in local.values, others, local.values, atUse)
         }
     }
 
+    /**
+     * Where an ability declaration [d] comes from, as a reader of this module sees it: declared here, the standard
+     * library's (and whether the prelude puts it in every scope), or another module's.
+     */
+    private class Origin(val module: String?, val prelude: Boolean, val local: Boolean) {
+        /** `the standard library's `Eq` (std::abilities::compare, always in scope through the prelude)`, and so on. */
+        fun describe(name: String): String = when {
+            local -> "`$name`, declared in this module,"
+            prelude -> "the standard library's `$name` ($module, always in scope through the prelude)"
+            module != null && module.startsWith("std::") -> "the standard library's `$name` (imported from $module)"
+            module != null -> "`$name` (imported from $module)"
+            else -> "`$name`"
+        }
+    }
+
+    private fun originOf(d: ParsedAbilityDecl, locals: Collection<ParsedAbilityDecl>): Origin =
+        if (locals.any { it === d }) Origin(null, prelude = false, local = true)
+        else originOf(d.name, com.mezze.language.typechecker.module.ExportedItemType.ABILITY, d.loc.file)
+
+    /** Where a declaration [name] of [kind], written in [file], comes from: the standard library module that exports it, or [file]. */
+    private fun originOf(name: String, kind: com.mezze.language.typechecker.module.ExportedItemType, file: String): Origin {
+        val f = file.replace('\\', '/')
+        val std = com.mezze.language.typechecker.module.ImportHints.stdlibExporters(name, kind)
+            .firstOrNull { m -> val rel = m.replace("::", "/") + ".mz"; f == rel || f.endsWith("/$rel") }
+        if (std != null) return Origin(std, com.mezze.language.typechecker.ModuleResolver.isPreludeModule(std), local = false)
+        return Origin(f.takeIf { it.isNotEmpty() && !it.startsWith("<") }, prelude = false, local = false)
+    }
+
+    /** `the standard library's ability `Eq` (std::abilities::compare, always in scope through the prelude)`, for a [what] not declared here. */
+    private fun elsewhere(what: String, name: String, o: Origin, builtIn: Boolean): String = when {
+        o.prelude -> "the standard library's $what `$name` (${o.module}, always in scope through the prelude)"
+        o.module?.startsWith("std::") == true -> "the standard library's $what `$name` (${o.module})"
+        o.module != null -> "the $what `$name` imported from ${o.module}"
+        builtIn -> "the built-in $what `$name`, always in scope"
+        else -> "the $what `$name` in scope"
+    }
+
+    private fun builtInAbility(name: String): String {
+        val d = BuiltInAbilities.getRawAbilityDeclarations()[name]
+        return elsewhere("ability", name, d?.let { originOf(it, emptyList()) } ?: Origin(null, false, false), builtIn = true)
+    }
+
+    private fun typeElsewhere(name: String, d: ParsedTypeDecl): String =
+        elsewhere("type", name, originOf(name, com.mezze.language.typechecker.module.ExportedItemType.TYPE, d.loc.file), builtIn = d.loc.file.startsWith("<"))
+
+    /** [op] as [d] declares it, its parameters named: `eq = { it, r } -> …`. */
+    private fun opShape(d: ParsedAbilityDecl, op: String): String {
+        val params = (d.operations.firstOrNull { it.name == op }?.paramType as? ParsedRecordType)?.entries?.map { it.name }
+        return "$op = ${params?.let { "{ ${it.joinToString(", ")} }" } ?: "{ … }"} -> …"
+    }
+
+    /** The name of operation [op] in [d], where [d] declares it: what the diagnostic points at. */
+    private fun opNameLoc(d: ParsedAbilityDecl, op: String): Loc? = d.operations.firstOrNull { it.name == op }?.loc?.let {
+        Loc(it.file, it.startLine, it.startCol, it.startLine, it.startCol + op.length - 1)
+    }
+
+    /**
+     * Ability [at] (declared in this module where [atIsLocal]) declares [op], which each of [others] declares too: worded
+     * by where the others come from — the standard library, through the prelude, being in scope though nothing was
+     * imported — and by whether [at] means to BE the standard ability of its name.
+     */
+    private fun sharedOperation(
+        op: String, at: ParsedAbilityDecl, atIsLocal: Boolean, others: List<ParsedAbilityDecl>, locals: Collection<ParsedAbilityDecl>,
+        atUse: Loc? = null,
+    ): TypeCheckError {
+        val other = others.first()
+        val o = originOf(other, locals)
+        val loc = if (atIsLocal) opNameLoc(at, op) ?: at.loc else atUse ?: at.loc
+        if (!atIsLocal) {
+            // Neither is this module's: two imports bring the one name.
+            val a = originOf(at, locals)
+            return TypeCheckError(
+                "${a.describe(at.name).replaceFirstChar { it.uppercase() }} and ${o.describe(other.name)} both declare operation `$op`. " +
+                    "An operation name must mean one ability in a scope.",
+                loc = loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf("import only one of the two abilities into this module, or rename the operation in the module you own"),
+            )
+        }
+        val std = o.module?.startsWith("std::") == true
+        val sameName = other.name == at.name
+        val message = when {
+            sameName && std ->
+                "`${at.name}` is the standard library's ability (${o.module}${if (o.prelude) ", always in scope through the prelude" else ""}), " +
+                    "and it already declares `$op`: this `ability ${at.name}` would be a second ability whose `$op` means something else. " +
+                    "An operation name must mean one ability in a scope."
+            else ->
+                "Ability `${at.name}` declares operation `$op`, which ${o.describe(other.name)} already declares. " +
+                    "An operation name must mean one ability in a scope."
+        }
+        val hints = buildList {
+            if (std) add("to give your type the standard `${other.name}`, implement it instead of declaring it: `impl ${other.name} for T where { ${opShape(other, op)} }`")
+            val rename = if (sameName) "name your ability something else, such as `My${at.name}`, and its operation too (`my_$op`)"
+                else "rename the operation `$op` in `${at.name}`"
+            add(if (std) "to declare an ability of your own, $rename" else if (o.local) "rename the operation in one of the two abilities" else "$rename, or do not import `${other.name}` into this module")
+        }
+        return TypeCheckError(message, loc = loc, code = ErrorCode.V0701_DUPLICATE_DECLARATION, hints = hints)
+    }
+
+    /**
+     * A type, an ability, an effect and a variant constructor in one scope may not share a name. Where one of the two
+     * is not this module's — the prelude's, a built-in, an import — the diagnostic says where it comes from and is
+     * placed at the one this module declares; [localTypeNames] are the types this module declares.
+     */
     fun validateNameCollisions(
-        registry: DeclarationRegistry
+        registry: DeclarationRegistry,
+        localTypeNames: Set<String>? = null,
     ) {
         val abilityDeclarations = registry.abilityDeclarations
         val typeDeclarations = registry.typeDeclarations
         val effectDeclarations = registry.effectDeclarations
+        fun isLocal(typeName: String) = localTypeNames?.contains(typeName) ?: !typeDeclarations[typeName]!!.loc.file.startsWith("<")
+        val rename = { what: String, name: String -> "give the $what another name, such as `My$name`" }
         for ((typeName, typeDecl) in typeDeclarations) {
             if (BuiltInAbilities.isBuiltInAbility(typeName)) {
                 throw TypeCheckError(
-                    "Cannot define type '$typeName': name conflicts with built-in ability '$typeName'. " +
-                    "Types and built-in abilities must have unique names.",
+                    "Cannot declare type `$typeName`: `$typeName` is already ${builtInAbility(typeName)}. " +
+                        "A type and an ability in one scope must have different names.",
                     loc = typeDecl.loc,
                     code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                    hints = listOf(rename("type", typeName), "to give your type the standard `$typeName`, implement it: `impl $typeName for YourType where { … }`"),
                 )
             }
         }
         for ((abilityName, abilityDecl) in abilityDeclarations) {
-            if (typeDeclarations.containsKey(abilityName)) {
-                throw TypeCheckError(
-                    "Cannot define type '$abilityName': name conflicts with ability '$abilityName'. " +
-                    "Abilities and types must have unique names.",
-                    loc = typeDeclarations[abilityName]?.loc ?: abilityDecl.loc,
-                    code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                )
-            }
+            val typeDecl = typeDeclarations[abilityName] ?: continue
+            // The type is not this module's: the ability this module declares is what takes a name already taken.
+            if (!isLocal(abilityName)) throw TypeCheckError(
+                "Cannot declare ability `$abilityName`: `$abilityName` is already ${typeElsewhere(abilityName, typeDecl)}. " +
+                    "An ability and a type in one scope must have different names.",
+                loc = abilityDecl.loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf(rename("ability", abilityName)),
+            )
+            throw TypeCheckError(
+                "Cannot declare type `$abilityName`: this module also declares ability `$abilityName`. " +
+                    "An ability and a type in one scope must have different names.",
+                loc = typeDecl.loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf("rename the type or the ability"),
+            )
         }
         for ((abilityName, abilityDecl) in abilityDeclarations) {
             if (effectDeclarations.containsKey(abilityName)) {
                 throw TypeCheckError(
-                    "Cannot define effect '$abilityName': name conflicts with ability '$abilityName'. " +
-                    "Abilities and effects must have unique names.",
+                    "Cannot declare effect `$abilityName`: this module also declares ability `$abilityName`. " +
+                        "An ability and an effect in one scope must have different names.",
                     loc = effectDeclarations[abilityName]?.loc ?: abilityDecl.loc,
                     code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                    hints = listOf("rename the effect or the ability"),
                 )
             }
         }
         for ((typeName, typeDecl) in typeDeclarations) {
-            if (effectDeclarations.containsKey(typeName)) {
-                throw TypeCheckError(
-                    "Cannot define type '$typeName': name conflicts with effect '$typeName'. " +
-                    "Types and effects must have unique names.",
-                    loc = typeDecl.loc,
-                    code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                )
-            }
+            val effectDecl = effectDeclarations[typeName] ?: continue
+            if (!isLocal(typeName)) throw TypeCheckError(
+                "Cannot declare effect `$typeName`: `$typeName` is already ${typeElsewhere(typeName, typeDecl)}. " +
+                    "An effect and a type in one scope must have different names.",
+                loc = effectDecl.loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf(rename("effect", typeName)),
+            )
+            throw TypeCheckError(
+                "Cannot declare type `$typeName`: this module also declares effect `$typeName`. " +
+                    "A type and an effect in one scope must have different names.",
+                loc = typeDecl.loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf("rename the type or the effect"),
+            )
         }
         for ((typeName, typeDecl) in typeDeclarations) {
             val definition = typeDecl.definition
             if (definition is ParsedVariantDef) {
                 for (constructor in definition.constructors) {
                     val constructorName = constructor.name
-                    if (BuiltInAbilities.isBuiltInAbility(constructorName)) {
-                        throw TypeCheckError(
-                            "Cannot define variant constructor '$constructorName' in type '$typeName': " +
-                            "name conflicts with built-in ability '$constructorName'. " +
-                            "Variant constructors and abilities must have unique names.",
-                            loc = constructor.loc,
-                            code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                        )
+                    val clash = when {
+                        BuiltInAbilities.isBuiltInAbility(constructorName) -> builtInAbility(constructorName)
+                        abilityDeclarations.containsKey(constructorName) -> "the ability `$constructorName` this module declares"
+                        effectDeclarations.containsKey(constructorName) -> "the effect `$constructorName` this module declares"
+                        else -> continue
                     }
-                    if (abilityDeclarations.containsKey(constructorName)) {
-                        throw TypeCheckError(
-                            "Cannot define variant constructor '$constructorName' in type '$typeName': " +
-                            "name conflicts with ability '$constructorName'. " +
-                            "Variant constructors and abilities must have unique names.",
-                            loc = constructor.loc,
-                            code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                        )
-                    }
-                    if (effectDeclarations.containsKey(constructorName)) {
-                        throw TypeCheckError(
-                            "Cannot define variant constructor '$constructorName' in type '$typeName': " +
-                            "name conflicts with effect '$constructorName'. " +
-                            "Variant constructors and effects must have unique names.",
-                            loc = constructor.loc,
-                            code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                        )
-                    }
+                    throw TypeCheckError(
+                        "Cannot declare variant constructor `$constructorName` in type `$typeName`: `$constructorName` is already $clash. " +
+                            "A variant constructor must not share its name with an ability or an effect.",
+                        loc = constructor.loc,
+                        code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                        hints = listOf("rename the constructor"),
+                    )
                 }
             }
         }
