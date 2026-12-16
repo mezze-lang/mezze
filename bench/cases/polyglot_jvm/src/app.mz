@@ -96,6 +96,23 @@ let invoke_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
         Err { ... } -> 0
       invoke_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
 
+## ---- THE WRAPPER, PRICED WITH NO INTEROP AT ALL ----
+## `ok` is `perform Runtime in Polyglot.check { on = it }`, and `checkOk` does a
+## field read, an isErrored() test and `MezzeVariant.ok(empty)` — NO interop message
+## whatever. So this row is exactly the per-crossing machinery: two CallDirect hops
+## through the verb (both LazyStub, canBypass=false), the `perform Runtime in`
+## handler install, the args record, the boundary dispatch, the Result allocation and
+## the Result unwrap in the match. Whatever this costs is what caching interop
+## messages can never reach.
+let ok_loop: { cls: JvmForeign, n: Int, acc: Int } -> Int =
+  { cls, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match cls.ok {} is
+        Ok { ... } -> 1
+        Err { ... } -> 0
+      ok_loop { cls = cls, n = n - 1, acc = acc + got }
+
 ## ---- class lookup: the first crossing, priced on its own ----
 let class_loop: { n: Int, acc: Int } -> Int <Jvm> =
   { n, acc } ->
@@ -179,6 +196,7 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   if want { sel = sel, row = 6 } then class_loop { n = 2000, acc = 0 } else 0
   if want { sel = sel, row = 7 } then fine_reps { arr = arr, reps = 50, acc = 0 } else 0
   if want { sel = sel, row = 8 } then bulk_reps { arr = arr, reps = 50, acc = 0 } else 0
+  if want { sel = sel, row = 9 } then ok_loop { cls = cls, n = 200000, acc = 0 } else 0
 
   println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
 
@@ -229,6 +247,13 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
     let fg = fine_reps { arr = arr, reps = arr_reps, acc = 0 }
     let f1 = monotonic {}
     say { label = "array FINE  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = f0, t1 = f1 }, got = fg }
+  else {}
+
+  if want { sel = sel, row = 9 } then do
+    let w0 = monotonic {}
+    let wg = ok_loop { cls = cls, n = iters, acc = 0 }
+    let w1 = monotonic {}
+    say { label = "WRAPPER only (ok{})   ", per = ns_per { n = iters, t0 = w0, t1 = w1 }, got = wg }
   else {}
 
   if want { sel = sel, row = 8 } then do

@@ -248,3 +248,44 @@ per-call argument marshalling: `argArrayOf` does `seq.toArray()` and then a SECO
 `Object[]` copy to unwrap the foreigns — two allocations and two copies per invoke
 that the host baseline never pays. Unpriced, and the next thing to measure rather
 than fix.
+
+## THE WRAPPER IS THE GAP, NOT THE MESSAGE (2026-12-16) — and it explains four failed predictions
+
+After three cached operations the read row was still 8.3x the host protocol, so the
+remaining cost was priced instead of guessed at. `ok {}` is the probe: it is
+`perform Runtime in Polyglot.check { on = it }`, and `checkOk` does a field read, an
+`isErrored()` test and `MezzeVariant.ok(empty)` — **no interop message whatever**. So
+it measures the per-crossing machinery alone.
+
+| row | ns | what it contains |
+|---|---|---|
+| **`ok {}` — WRAPPER, zero interop** | **89** | verb hops, `perform Runtime in`, args record, boundary dispatch, `Result` alloc + unwrap |
+| read — `get {}.int {}`, TWO crossings | 124 | the above twice, plus two CACHED interop messages |
+| Java, host protocol, one `getMember` | 14.4 | |
+
+**A CACHED CROSSING IS ~62 ns AND THE MESSAGE INSIDE IT IS ~15-17** — i.e. the
+message is at roughly HOST PARITY (14.4). What is left is ours: the wrapper.
+
+Caveat kept deliberately: `check` is NOT one of the three cached natives, so its 89 ns
+still carries the `@TruffleBoundary` + `NativeDispatch` hop a cached crossing skips.
+Differencing the two puts that hop at ~27 ns and leaves **~45 ns of Mezze-side
+wrapper per crossing**.
+
+**THIS IS WHY FOUR PREDICTIONS FAILED.** Every one aimed at the interop message — the
+handler chain (79 samples → 4%), host overload re-selection (131 samples → less than
+the read's gain), `as_int` (half the row → noise). The message was never the cost; it
+is now ~28% of the read row. The one prediction that held, `read_member`, is the one
+where the mechanism had been measured in isolation first.
+
+**SO MORE CACHED OPS ARE NOT THE WORK.** 33 `getUncached` sites remain and caching
+them buys ~15 ns each at most. The work is the wrapper, and the bytecode already
+names its parts: two `CallDirect` hops through `LazyStub` with `canBypass(false)`,
+the `perform Runtime in` install, a `MakeRecord` per call, and six instructions of
+`ReadVariantTag`/`PrimEquals`/`ReadVariantField`/`NonExhaustiveMatch` unwrapping the
+`Result` — plus ~354 bytes/crossing of `Foreign`/`Result`/args-record churn.
+
+Of those, the `canBypass(false)` from a lazy-stub callee is now worth re-pricing: it
+was dismissed at sub-1% of a 160 ns gap, which was right, but it is a different
+proposition against a 45 ns wrapper, and the fix already exists for the INDIRECT
+gates (`peekForwardTargetNoClosures`) and was simply never applied to
+`CallDirect1/2/3`.

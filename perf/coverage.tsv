@@ -1238,3 +1238,8 @@ polyglot	jvm_invoke_3ops_cached	348000	2e6	1	polyglot_jvm:5	2026-12-16
 # CallDirect hops through LazyStub with canBypass=false, the `perform Runtime in`
 # install, and six instructions of Result unwrapping) plus ~354 bytes/crossing of
 # Foreign/Result/args-record churn. Price that chain next, do not add a 4th op.
+polyglot	jvm_WRAPPER_only_ok_no_interop	89000	2e6	1	polyglot_jvm:9	2026-12-16
+# THE DECOMPOSITION: wrapper 89 (zero interop), read row 124 for TWO crossings, so a
+# cached crossing is ~62 and the message inside it ~15-17 against Java's 14.4 — the
+# MESSAGE IS AT HOST PARITY and the wrapper is the 8.3x. Caching the remaining 33
+# getUncached sites buys ~15 ns each at most; the work is the wrapper.
