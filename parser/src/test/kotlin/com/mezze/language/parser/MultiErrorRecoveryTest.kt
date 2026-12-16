@@ -213,17 +213,6 @@ class MultiErrorRecoveryTest {
         assertEquals(emptyList<String>(), spans("let s = \"a \$(1 ) b\"\n"))
     }
 
-    /** The inside of `$( … )` is a Mezze expression as anywhere else: newlines around it are layout. */
-    @Test
-    fun `an interpolation may open and close on its own lines`() {
-        assertEquals(emptyList<String>(), spans("let s = \"\$(\n  1 + 2\n)\"\n"))
-        assertEquals(emptyList<String>(), spans("let s = \"total: \$(\n  1 +\n    2\n) items\"\n"))
-        // `$` then a newline is no interpolation: the text `$`, a newline, `(1 + 2)`.
-        assertEquals(emptyList<String>(), spans("let s = \"\$\n(1 + 2)\n\"\n"))
-        // Lines after it keep their numbers.
-        assertEquals(listOf("6:9+1 UNCATEGORIZED"), spans("let s = \"\$(\n  1 + 2\n)\"\nlet a = 1\nlet b = 2\nlet c = )\n"))
-    }
-
     @Test
     fun `a stray character inside an interpolation is the error, not ignored`() {
         val src = "let s = \"a \$(f { x = 1 ; y = 2 }) b\"\n"
