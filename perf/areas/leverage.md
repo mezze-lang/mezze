@@ -5,6 +5,56 @@ datastructures would directly make all ops better or something — find such
 strategies."** Correct, and the ledger already proves it. This page is the ranked
 answer, and it is the planning page for optimisation work from here.
 
+## WHY I KEPT DRIFTING TO PER-OP WORK — the instrument is op-shaped
+
+**User, twice: "i see yiu are back to per op optmisation" and "why did you do in per
+op stuff rather than first look at high level langauge features".** The cause is
+mechanical, not inattention, and it is worth writing down because it will happen
+again otherwise.
+
+`perf/coverage.tsv` is the designated source of truth and the skill's first rule is
+to pick the target from it. **419 rows, and 83% of them are individual ops:**
+
+| | rows | share |
+|---|---|---|
+| data-structure / op groups (map 64, set 43, datetime 38, seq 35, bytes 30, …) | 348 | **83%** |
+| language-feature groups (calls 34, effects 14, mutation 6, async 5, variant 4) | 63 | 15% |
+
+"Take the largest measured gap from the ledger" therefore lands on an OP almost
+every time. The ledger cannot rank what it does not contain, and it barely contains
+features. **So plan from the table below, and use coverage.tsv to record, not to
+choose.**
+
+## THE LANGUAGE FEATURES, and what is actually known about each
+
+| feature | state |
+|---|---|
+| function calls | measured — 3.0x Java against an honest comparand |
+| recursion | measured and CLOSED — 4.4x, 67% of it the boxed-`Object[]` convention; **loop transform worth 7.9x, not built** |
+| records: build / field read | measured — free, or at the floor |
+| **records: spread / update** | **OPEN — ~2 746 ps net where the explicit spelling is 0** |
+| variants | measured, closed |
+| pattern matching | measured — at the floor |
+| abilities / dispatch | measured — free over a plain call |
+| effects / handlers | measured — handler-chain depth is free |
+| continuations: `resume` | measured — free |
+| continuations: `abort` | 30x — **PARKED by the user until everything else is done** |
+| **continuations: `park` / yield** | **NO LEDGER ROW AT ALL** |
+| async spawn + await | measured — 1.07x, parity |
+| fusion | measured — 6 of 11 containers; **map/sorted_map 1.9x available, user types never** |
+| **iter WITH EFFECTS** | **NEVER MEASURED — and its page flags it as a fuser CORRECTNESS question too** |
+| strings | measured — 1.6x Java |
+| mutation (`Mut`) | 6 rows only |
+| **polyglot — JS** | baselines only, 2026-11-12, "nothing is optimised here yet"; 6.5x fine-vs-bulk open |
+| **polyglot — Python** | **NO BENCH AT ALL** (`mezze-python` wired in the CLI, never measured) |
+| **polyglot — JVM** | **NO BENCH AT ALL** — `polyglot/jvm.mz` has 18 ops, none in any case |
+| comptime / macros | build-time, outside the runtime-speed scope |
+| startup / module loading | outside scope by user direction |
+
+**The feature-level gaps, in order: iter-with-effects (unmeasured + correctness),
+polyglot Python and JVM (zero), polyglot JS (stale), `park`/yield (no row), record
+spread (open), map fusion (1.9x in hand).** None of these is an op.
+
 ## THE EVIDENCE THAT PER-OP IS THE WRONG UNIT
 
 Four of the wins shipped on 2026-12-15 look like four op fixes. They are TWO causes:
