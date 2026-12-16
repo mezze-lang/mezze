@@ -3218,6 +3218,21 @@ internal fun ParseSession.parseParsedInterpolatedString(
             }
             when (exprResult) {
                 is ParseResult.Success -> {
+                    // An interpolation holds ONE expression. Tokens after it were silently dropped — `$(1 2)`
+                    // read as `$(1)` — so code the reader can see did nothing.
+                    var k = 0
+                    while (exprResult.remaining.peek(k)?.type == TokenType.NEWLINE) k++
+                    val extra = exprResult.remaining.peek(k)
+                    if (extra != null && extra.type != TokenType.EOF) {
+                        return ParseResult.Failure(
+                            message = "in string interpolation: unexpected `${extra.text}` after the expression — `\$( … )` holds one expression",
+                            position = extra.position,
+                            line = extra.line,
+                            column = extra.column,
+                            isFatal = true,
+                            hints = listOf("to show two values, write two interpolations: `\$(a) \$(b)`"),
+                        )
+                    }
                     parts.add(ParsedStringPart.Interpolation(exprResult.value))
                 }
                 is ParseResult.Failure -> {

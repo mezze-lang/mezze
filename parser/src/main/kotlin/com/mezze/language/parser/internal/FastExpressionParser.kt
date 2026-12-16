@@ -311,7 +311,13 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
                 } catch (e: LexerException) {
                     bail()
                 }
-                parts.add(ParsedStringPart.Interpolation(FastExpressionParser(s, TokenBuffer(tokens)).expr(0)))
+                val inner = FastExpressionParser(s, TokenBuffer(tokens))
+                val e = inner.expr(0)
+                // One expression only: anything after it is the full parser's to report (`$(1 2)` dropped the `2`).
+                var k = inner.pos
+                while (k < tokens.size && (tokens[k].type == NEWLINE || tokens[k].type == COMMENT)) k++
+                if (k < tokens.size && tokens[k].type != EOF) bail()
+                parts.add(ParsedStringPart.Interpolation(e))
                 for (k in i until j) {
                     if (content[k] == '\n') { line++; col = 1 } else col++
                 }

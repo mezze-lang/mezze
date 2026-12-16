@@ -202,6 +202,17 @@ class MultiErrorRecoveryTest {
         assertEquals(listOf("1:13+1 P0110"), spans("let s = \"hi \$() bye\"\n"))
     }
 
+    /** `$( … )` holds one expression: `$(1 2)` read as `$(1)`, dropping the `2` the reader can see. */
+    @Test
+    fun `tokens after an interpolation's expression are an error, not dropped`() {
+        val e = recover("let s = \"a \$(1 2) b\"\n").errors.single()
+        assertEquals("in string interpolation: unexpected `2` after the expression — `\$( … )` holds one expression", e.errorMessage)
+        assertEquals(1 to 16, e.line to e.column)
+        // One expression over several lines, and one with trailing space, are still fine.
+        assertEquals(emptyList<String>(), spans("let s = \"a \$(1 +\n  2) b\"\n"))
+        assertEquals(emptyList<String>(), spans("let s = \"a \$(1 ) b\"\n"))
+    }
+
     @Test
     fun `a stray character inside an interpolation is the error, not ignored`() {
         val src = "let s = \"a \$(f { x = 1 ; y = 2 }) b\"\n"
