@@ -738,6 +738,28 @@ public final class PolyglotNatives {
         }
     }
 
+    /**
+     * The failure half of an `as_long`, for a caller that coerced with a cached
+     * library. Keeps the numpy `.item()` retry, which is the only reason
+     * {@link #coerceScalar} has a catch block at all.
+     */
+    @TruffleBoundary
+    public static MezzeVariant asLongFailure(Object d, Throwable first) {
+        Object item = numpyItem(d);
+        if (item != null) {
+            try { return MezzeVariant.ok(InteropLibrary.getUncached().asLong(item)); }
+            catch (Throwable ignore) { /* item didn't coerce either */ }
+        }
+        return MezzeVariant.err(translateException(first));
+    }
+
+    /** Slow path of {@code InlineForeignAsLong} — see {@link #readMemberGeneric}. */
+    @TruffleBoundary
+    public static Object asLongGeneric(Object fObj) {
+        MezzeRecord rec = MezzeRecord.fromFields(new String[]{"val"}, new Object[]{fObj});
+        return inInnerContext(rec, null, () -> asLong(rec));
+    }
+
     @TruffleBoundary
     public static MezzeVariant isNull(MezzeRecord args) {
         MezzeForeign f = asForeign(args);

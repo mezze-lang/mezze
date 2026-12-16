@@ -1226,3 +1226,15 @@ polyglot	jvm_read_member_unchanged_ctl	122000	2e6	1	polyglot_jvm:4	2026-12-16
 # gained LESS in ratio. Third time this session a sample count oversold a lead.
 # Still 19x Java's 20.1 vs read's 8.5x, so something else dominates invoke —
 # argArrayOf does seq.toArray() plus a second Object[] copy per call, unpriced.
+# as_int (as_long) cached too, 2026-12-16 — the THIRD op. Totals, min of 7:
+polyglot	jvm_read_3ops_cached	119000	2e6	1	polyglot_jvm:4	2026-12-16
+polyglot	jvm_invoke_3ops_cached	348000	2e6	1	polyglot_jvm:5	2026-12-16
+# read 205 -> 119 (1.72x), invoke 539 -> 348 (1.55x). Still 8.3x / 17.3x the host.
+# as_long's OWN contribution was noise on read (122 -> 119) and ~9% on invoke —
+# the FOURTH failed prediction today. The read row is `get{}.int{}`, two crossings,
+# so caching the coercion was expected to matter and did not. Caching all three
+# message types recovered 1.5-1.7x and then STOPPED: the remaining gap is not in
+# the interop messages, it is the wrapper chain around each crossing (two
+# CallDirect hops through LazyStub with canBypass=false, the `perform Runtime in`
+# install, and six instructions of Result unwrapping) plus ~354 bytes/crossing of
+# Foreign/Result/args-record churn. Price that chain next, do not add a 4th op.

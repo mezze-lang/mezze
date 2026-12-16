@@ -167,14 +167,18 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   let arr = jvm_ints { vals = seq::range { start = 0, end = elems } }
 
   # warm every shape before any of them is timed
-  control_bare { n = 200000, acc = 0 }
-  control_loop { s = s, n = 200000, acc = 0 }
-  control_loop { s = "hello", n = 200000, acc = 0 }
-  read_loop { cls = cls, n = 200000, acc = 0 }
-  invoke_loop { cls = math, arg = arg, n = 200000, acc = 0 }
-  class_loop { n = 2000, acc = 0 }
-  fine_reps { arr = arr, reps = 50, acc = 0 }
-  bulk_reps { arr = arr, reps = 50, acc = 0 }
+  # WARM ONLY THE SELECTED ROW. Warming every kernel made the allocation
+  # measurement unreadable: with a 2e6 timed row against ~600k warm-up
+  # operations, ~23% of the GC log belonged to kernels that were not being
+  # measured. Only the row-to-row DIFFERENCE survived that, not the absolutes.
+  if want { sel = sel, row = 1 } then control_bare { n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 2 } then control_loop { s = s, n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 3 } then control_loop { s = "hello", n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 4 } then read_loop { cls = cls, n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 5 } then invoke_loop { cls = math, arg = arg, n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 6 } then class_loop { n = 2000, acc = 0 } else 0
+  if want { sel = sel, row = 7 } then fine_reps { arr = arr, reps = 50, acc = 0 } else 0
+  if want { sel = sel, row = 8 } then bulk_reps { arr = arr, reps = 50, acc = 0 } else 0
 
   println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
 

@@ -600,6 +600,43 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      */
     @Operation
     /**
+     * `polyglot::as_int` (`__native_polyglot_as_long`) with a CACHED
+     * {@code InteropLibrary}.
+     *
+     * <p>WHY THIS ONE MATTERS MORE THAN IT LOOKS: the `read` row of
+     * `bench/cases/polyglot_jvm` is `cls.get { name }.int {}` — TWO crossings, not
+     * one. Caching only `read_member` left the second half on the old path, which is
+     * why the row stayed at 8.5x the host protocol after a 1.63x gain. A coercion is
+     * also the last step of nearly every chain, since a value verb yields a Foreign
+     * and only the crossing back returns a `Result`.
+     *
+     * <p>Guards as for the other two. The numpy `.item()` retry — the only reason
+     * {@code coerceScalar} has a catch at all — stays on the failure path in
+     * {@code asLongFailure}, so a successful coercion never pays for it.
+     */
+    public static final class InlineForeignAsLong {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            Object d = f.getDelegate();
+            try {
+                return com.mezze.interpreter.values.MezzeVariant.ok(lib.asLong(d));
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                        .asLongFailure(d, t);
+            }
+        }
+
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                    .asLongGeneric(f);
+        }
+    }
+
+    @Operation
+    /**
      * `polyglot::invoke_member` with a CACHED {@code InteropLibrary}.
      *
      * <p>THE WORST ROW ON THIS SURFACE: 516 ns against 20.1 for Java driving the same

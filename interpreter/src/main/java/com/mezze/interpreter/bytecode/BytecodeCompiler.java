@@ -3637,6 +3637,23 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::as_int → InlineForeignAsLong. The read row is TWO
+                    // crossings (`get{}.int{}`), so caching read_member alone left
+                    // half of it on the old path.
+                    if (mr.getFields().size() == 1
+                            && "__native_polyglot_as_long".equals(recName)) {
+                        NodeIR alOn = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) alOn = fld.getValue();
+                        }
+                        if (alOn != null) {
+                            recordFusedEmit("inline-foreign-as-long:" + recName);
+                            b.beginInlineForeignAsLong();
+                            emitNode(alOn, b, argCount, localMap);
+                            b.endInlineForeignAsLong();
+                            return;
+                        }
+                    }
                     // polyglot::invoke_member → InlineForeignInvokeMember. Same
                     // reasoning as the read below, and the bigger prize: invoke is
                     // 516 ns against Java's 20.1 because an UNCACHED library also
