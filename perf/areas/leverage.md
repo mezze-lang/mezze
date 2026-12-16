@@ -22,23 +22,63 @@ per op across ~150 ops, cannot be ranked (parameter count and argument shape hav
 both been tested and refuted), and needs a separate A/B per op to know if it paid.
 **Same effort, an order of magnitude less reach.**
 
-## S1 — GENERALISE THE FUSION SOURCE (biggest reach)
+## S1 — MAP FUSION IS WORTH 1.9x, AND THE CURSOR PROTOCOL IS NOT THE WAY (measured 2026-12-16)
 
-Fusion removes per-element boxing OUTRIGHT, because a fused chain compiles the
-callback into one loop where escape analysis deletes the box. It is worth up to
-**1503x** (`seq::map` + `size`). It reaches six container kinds, and the narrow end
-is the SOURCE:
+Scoped it before building, and two of my own assumptions died.
 
-- `map` (53 ops) and `sorted_map` (38) **never fuse** — `return null`
-- every **user-defined** structure never fuses, and there is no mechanism by which
-  one could
+### The ceiling, measured with NO compiler change
 
-`iter::cursor` / `cursor_next` ALREADY EXIST in the stdlib and are unused — they are
-the pull view of a chain. Driving the source off that protocol makes every container
-a fusable source in ONE change, user types included, instead of adding `RawMap`,
-`RawDeque` one kind at a time. **~91 stdlib ops plus all user types, from one
-change.** It also dissolves the `to_seq` cost class: `map::to_seq` has to materialise
-a `{k, v}` per entry precisely BECAUSE a map chain cannot fuse.
+`map.to_seq |> seq.filter |> seq.fold` already fuses today (seq source, one stage,
+fold sink), so the ceiling is measurable by writing the pipeline both ways. A map of
+1 000 entries, 400 passes, ns per ELEMENT, min of five:
+
+| kernel | ns/elem | |
+|---|---|---|
+| **A** native `map::fold { map::filter }` — refused by the fuser | **90** | |
+| **B** the seq spelling, fuses, pays `map::to_seq` every pass | **47** | **1.9x faster than A** |
+| **D** the same, seq materialised ONCE outside the loop | **39** | |
+| **C** `map::fold` alone, no stage (control) | **21** | |
+
+**FIRST ASSUMPTION DEAD: the cursor protocol is not worth building.** `B - D = 8
+ns/elem` is the whole cost of materialising `to_seq` per pass — 17% of B. A
+cursor-driven source materialises nothing, so it buys that 8 and no more: **~1.2x on
+top of a promotion that already gets 1.9x.** This page claimed the cursor protocol
+was the highest-reach change available; it is a 1.2x refinement of a 1.9x fix, and
+the 1.9x needs no protocol at all. `iter::cursor` stays unused.
+
+**SECOND ASSUMPTION DEAD: the source is not the blocker.** `set`, `sorted_set` and
+`deque` already "fuse" by SYNTHESISING a `to_seq` copy (`promoteOpaqueSource`), so a
+map source is two more branches of the same shape. What actually stops map is the
+CALLBACK ARITY:
+
+| | callback |
+|---|---|
+| `set::filter` | `p: { val: 'a }` — one field |
+| `set::fold` | `f: { acc, x }` — the seq shape |
+| **`map::filter`** | **`p: { k, v }`** |
+| **`map::fold`** | **`f: { acc, k, v }`** |
+
+A fused loop passes ONE element per step. set and deque were easy because their
+callbacks already take one; map's want two. `ChainHofClassifier` matches HOFs "by
+(name, paramNames)" — purely structural — so a `[k, v]` callback never matches a
+classifier expecting `[x]`, whatever the source does. **"map/sorted_map never fuse"
+is really "map's callbacks have the wrong arity for a fused loop."**
+
+### So the work is callback adaptation, and it is bounded
+
+The fuser already carries record-valued elements — `enumerate` and `zip` yield
+`{value, index}` and pair records that downstream stages consume as a single `x`.
+What is missing is binding a `{k, v}` callback's two parameters from one element
+record's fields, i.e. synthesising `k = x.k`, `v = x.v` into the callback body. The
+machinery exists (`remapCalleeBody`, `lambdaLets`, and the paramName lookups at
+lines 371/1016/1143).
+
+**Reach, stated honestly** — not the 91 ops this page first claimed. Only map's
+element-wise HOFs can fuse, and only in CHAINS with at least one stage (the
+`hasStages` guard is there because "a copy with nothing to fuse is pure loss"):
+`filter, map_values, filter_keys, filter_values, fold, count, any, all, none, find,
+reduce, partition, flat_map, group_by_value, min_by, max_by` across map and
+sorted_map — **~30-40 ops, at ~1.9x, from one change.**
 
 ## S2 — UNBOX THE HOF CALLBACK BOUNDARY (deepest, hardest)
 
