@@ -851,6 +851,21 @@ class MezzeTextDocumentService(
                             diagnostics.add(createDiagnosticFromRecoveryError(error.copy(loc = at, related = emptyList())))
                         }
                     }
+                    // An imported module with syntax errors fails this one with errors that are all in
+                    // that module's file: the line at this file's `use` that says so is a warning, and
+                    // without it a file whose own code is clean would show nothing at all.
+                    result.warnings.filter { it.code == WarningCode.W0601_IMPORTED_MODULE_INCOMPLETE }.forEach { warning ->
+                        val loc = warning.loc
+                        diagnostics.add(createDiagnostic(
+                            message = warning.message,
+                            severity = DiagnosticSeverity.Warning,
+                            line = loc?.startLine?.minus(1) ?: 0,
+                            column = loc?.startCol?.minus(1) ?: 0,
+                            endLine = loc?.endLine?.minus(1),
+                            endColumn = loc?.endCol,
+                            code = warning.code?.display(),
+                        ))
+                    }
                     // Even on Failure, the typechecker may emit a partial
                     // typedModule for the decls that DID solve. Hand it to
                     // the LSP state so hover/inlay/cmd-click on surviving

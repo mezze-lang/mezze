@@ -127,13 +127,26 @@ class ImportResolver(
                     importContext = importContext.merge(result.context)
                     result.modules.forEach { loadedModules[ModulePath.parse(it.modulePath)] = it }
                 }
-                is ProcessResult.Failure -> for (e in result.errors) {
-                    // A diagnostic reached through two imports is reported once,
-                    // through the first: without this, once per import path.
-                    errors += if (e is ModuleError.ImportedModuleFailed) {
-                        e.copy(diagnostics = e.diagnostics.filter { d -> d.origin.let { it == null || seenOrigins.add(it) } })
-                    } else e
-                    errorsAt += loc
+                is ProcessResult.Failure -> {
+                    for (e in result.errors) {
+                        // A diagnostic reached through two imports is reported once,
+                        // through the first: without this, once per import path.
+                        errors += when (e) {
+                            is ModuleError.ImportedModuleFailed ->
+                                e.copy(diagnostics = e.diagnostics.filter { d -> d.origin.let { it == null || seenOrigins.add(it) } })
+                            is ModuleError.ImportedModuleIncomplete ->
+                                e.copy(diagnostics = e.diagnostics.filter { d -> d.origin.let { it == null || seenOrigins.add(it) } })
+                            else -> e
+                        }
+                        errorsAt += loc
+                    }
+                    // What it imported all the same is in scope, as any import's is.
+                    result.context?.let { partial ->
+                        val incomingLabel = result.modules.firstOrNull()?.modulePath ?: "another import"
+                        ambiguousImportedNames(importContext, partial, incomingLabel).forEach { errors += it; errorsAt += null }
+                        importContext = importContext.merge(partial)
+                        result.modules.forEach { loadedModules[ModulePath.parse(it.modulePath)] = it }
+                    }
                 }
             }
         }
@@ -191,16 +204,25 @@ class ImportResolver(
             is ModuleLoadResult.Success -> {
                 val module = loadResult.module
 
+                // What a module it imports, with syntax errors, makes it fail by: then it is imported as checked.
+                var importsIncomplete: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError> = emptyList()
                 val typedModule = typeChecker?.let { checker ->
                     cycleClosedBy(module.modulePath, sourceLoc)?.let { return it }
                     val typeCheckResult = checker.typeCheckModule(module)
                     when (typeCheckResult) {
                         is ModuleTypeCheckResult.Success -> typeCheckResult.module
-                        is ModuleTypeCheckResult.Failure -> return failedImport(modulePath, typeCheckResult.errors)
+                        is ModuleTypeCheckResult.Failure -> typeCheckResult.partial?.also { importsIncomplete = diagnosticsOf(typeCheckResult.errors) }
+                            ?: return failedImport(modulePath, typeCheckResult.errors, module)
                     }
                 }
 
                 val qualifierName = alias ?: path.segments.lastOrNull()
+                if (module.syntaxErrors != null || importsIncomplete.isNotEmpty()) {
+                    val ownExports = typedModule?.exports?.takeIf { it.isNotEmpty() } ?: module.exports
+                    val exportsToUse = reexportedExports(module, mutableSetOf()).mapValues { (_, v) -> v.second } + ownExports
+                    val context = buildContextFromExports(exports = exportsToUse, modulePath = modulePath, alias = qualifierName, isQualified = true)
+                    return incomplete(module, emptyList(), context, typedModule, qualifierName, importsIncomplete)
+                }
 
                 // Everything below is a function of the module as checked, its
                 // qualifier and the view of the sources: shared by its importers.
@@ -348,12 +370,48 @@ class ImportResolver(
      * A `use` of [modulePath], which failed with [errors]: the module's own
      * diagnostics, as it reported them, for the importer to report once each.
      */
-    private fun failedImport(modulePath: String, errors: List<ModuleTypeCheckResult.TypeCheckError>) =
-        ProcessResult.Failure(listOf(ModuleError.ImportedModuleFailed(modulePath, errors.map { e ->
-            e.diagnostic ?: com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-                phase = e.phase, message = e.message, loc = e.loc, code = e.code, origin = e.origin,
+    private fun failedImport(modulePath: String, errors: List<ModuleTypeCheckResult.TypeCheckError>, module: LoadedModule? = null) =
+        ProcessResult.Failure(listOf(ModuleError.ImportedModuleFailed(modulePath, syntaxDiagnostics(module?.syntaxErrors) + diagnosticsOf(errors))))
+
+    /** A module's errors as it said them, for its importer to report once each. */
+    private fun diagnosticsOf(errors: List<ModuleTypeCheckResult.TypeCheckError>) = errors.map { e ->
+        e.diagnostic ?: com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+            phase = e.phase, message = e.message, loc = e.loc, code = e.code, origin = e.origin,
+        )
+    }
+
+    /**
+     * A `use` of [module], which has syntax errors: what parsed is imported ([context]); the importer
+     * reports each syntax error once, where it is, and is told at its `use` that the module is
+     * incomplete — with [errors], this `use`'s own (a name that did not parse, among them).
+     */
+    private fun incomplete(
+        module: LoadedModule,
+        errors: List<ModuleError>,
+        context: ModuleImportContext,
+        typedModule: TypedModuleResult?,
+        qualifier: String?,
+        /** The syntax errors of modules it imports, which it was checked against what parsed of. */
+        imported: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
+    ): ProcessResult.Failure = ProcessResult.Failure(
+        listOf(ModuleError.ImportedModuleIncomplete(module.modulePath, syntaxDiagnostics(module.syntaxErrors) + imported, module.unparsed, qualifier)) + errors,
+        context,
+        listOfNotNull(typedModule),
+    )
+
+    /** Every syntax error of a module, each as the parser said it and where: one origin each, so an importer keeps one copy of each. */
+    private fun syntaxDiagnostics(e: ModuleError.ParseError?): List<com.mezze.language.typechecker.TypeChecker.TypeCheckError> =
+        if (e == null) emptyList() else (listOf(e) + e.more).filter { it.loc != null }.mapIndexed { i, p ->
+            com.mezze.language.typechecker.TypeChecker.TypeCheckError(
+                phase = "Parse",
+                message = p.detail ?: p.message,
+                loc = p.loc,
+                // As the parser says it of a file it is given: its code, where it has one.
+                code = p.parseCode,
+                hints = p.parseHints,
+                origin = ErrorOrigin(p.modulePath, i),
             )
-        })))
+        }
 
     /**
      * A `use` of [modulePath], which could not be loaded. A module that does not
@@ -363,18 +421,7 @@ class ImportResolver(
     private fun failedLoad(modulePath: String, errors: List<ModuleError>) = ProcessResult.Failure(errors.map { e ->
         if (e !is ModuleError.ParseError || e.loc == null) return@map e
         // Every syntax error of the module, not only the first the parser met.
-        ModuleError.ImportedModuleFailed(modulePath, (listOf(e) + e.more).filter { it.loc != null }.mapIndexed { i, p ->
-            com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-                phase = "Parse",
-                message = p.detail ?: p.message,
-                loc = p.loc,
-                // As the parser says it of a file it is given: its code, where it has one.
-                code = p.parseCode,
-                hints = p.parseHints,
-                // One origin per error: an importer keeps one copy of each, not one of them all.
-                origin = ErrorOrigin(p.modulePath, i),
-            )
-        })
+        ModuleError.ImportedModuleFailed(modulePath, syntaxDiagnostics(e))
     })
 
     /**
@@ -434,14 +481,17 @@ class ImportResolver(
             is ModuleLoadResult.Success -> {
                 val module = loadResult.module
 
+                var importsIncomplete: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError> = emptyList()
                 val typedModule = typeChecker?.let { checker ->
                     cycleClosedBy(module.modulePath, sourceLoc)?.let { return it }
                     val typeCheckResult = checker.typeCheckModule(module)
                     when (typeCheckResult) {
                         is ModuleTypeCheckResult.Success -> typeCheckResult.module
-                        is ModuleTypeCheckResult.Failure -> return failedImport(modulePath, typeCheckResult.errors)
+                        is ModuleTypeCheckResult.Failure -> typeCheckResult.partial?.also { importsIncomplete = diagnosticsOf(typeCheckResult.errors) }
+                            ?: return failedImport(modulePath, typeCheckResult.errors, module)
                     }
                 }
+                val isIncomplete = module.syntaxErrors != null || importsIncomplete.isNotEmpty()
 
                 val exportsToUse = typedModule?.exports?.takeIf { it.isNotEmpty() } ?: module.exports
 
@@ -535,6 +585,12 @@ class ImportResolver(
                                 "write it freely wherever its type is in scope, and import " +
                                 "the type instead.",
                         ))
+                        continue
+                    }
+                    // A name the module would declare but does not: where its syntax error is, not "not found".
+                    val unparsed = module.unparsed[item.name]
+                    if (unparsed != null && !module.exports.containsKey(item.name)) {
+                        errors.add(ModuleError.UnparsedImport(modulePath, item.name, unparsed, nameLoc(item) ?: sourceLoc, item.alias ?: item.name))
                         continue
                     }
                     if (!module.exports.containsKey(item.name)) {
@@ -666,7 +722,7 @@ class ImportResolver(
                     }
                 }
 
-                if (errors.isNotEmpty()) {
+                if (errors.isNotEmpty() && !isIncomplete) {
                     return ProcessResult.Failure(errors)
                 }
 
@@ -694,6 +750,8 @@ class ImportResolver(
                         )
                     )
                 }
+
+                if (isIncomplete) return incomplete(module, errors, context, typedModule, null, importsIncomplete)
 
                 ProcessResult.Success(
                     context = context,
@@ -1431,7 +1489,10 @@ class ImportResolver(
         }
 
         data class Failure(
-            val errors: List<ModuleError>
+            val errors: List<ModuleError>,
+            /** What the `use` imported all the same: from a module with syntax errors, what parsed. */
+            val context: ModuleImportContext? = null,
+            val modules: List<TypedModuleResult> = emptyList(),
         ) : ProcessResult()
     }
 

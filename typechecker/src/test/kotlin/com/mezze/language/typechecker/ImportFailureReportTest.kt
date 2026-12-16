@@ -115,6 +115,9 @@ class ImportFailureReportTest {
         ), errors(app("b", "c")))
     }
 
+    private fun unparsed(at: String, name: String, where: String) =
+        "$at.mz: '$name' in module 'l' has a syntax error (l.mz:$where) \u2014 fix it there"
+
     @Test
     fun `a leaf that does not parse, under a diamond, is reported once where the parser stopped`() {
         write("l", "pub let f = { x: Int } -> x +\n\npub let g = (\n"); write("b", mid("l")); write("c", mid("l"))
@@ -124,10 +127,12 @@ class ImportFailureReportTest {
             // it (not the `{` its lambda starts at), and the `(` never closed.
             "l.mz: Expected expression after '+' operator",
             "l.mz: This `(` is never closed",
-            hasErrors("b", "l"), undefined("b", "l::f", "f"), undefined("b", "l::g", "g"),
-            hasErrors("c", "l"), undefined("c", "l::f", "f"), undefined("c", "l::g", "g"),
+            // What parsed of `l` is imported: each use of a name that did not parse says where its
+            // syntax error is - not "Module 'l' has errors" and "undefined".
+            unparsed("b", "f", "1:29"), unparsed("b", "g", "3:13"),
+            unparsed("c", "f", "1:29"), unparsed("c", "g", "3:13"),
             hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
-        ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first()}" })
+        ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first().replace(project.toString() + "/", "")}" })
         assertEquals(listOf(1 to 29, 3 to 13), reported.take(2).map { it.loc!!.let { l -> l.startLine to l.startCol } }, "where the parser stopped")
     }
 

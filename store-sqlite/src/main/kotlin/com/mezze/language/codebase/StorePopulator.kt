@@ -202,6 +202,9 @@ object StorePopulator {
                 // reading the new text, would take the old tree as its own and run stale code.
                 // Left to the compile of the new text, which writes it.
                 if (sha256 != src.sourceHash.hex) continue
+                // A module with syntax errors is what parsed of it: kept under its text's hash, the
+                // next read would take that for the whole module and never see the errors.
+                if (com.mezze.language.typechecker.ModuleResolver.hasSyntaxErrors(loadedPath)) continue
                 // Indexed already, from this very text and this very typed tree:
                 // every row below is a function of those two (and the file, which
                 // the module row names), so writing them again changes nothing.

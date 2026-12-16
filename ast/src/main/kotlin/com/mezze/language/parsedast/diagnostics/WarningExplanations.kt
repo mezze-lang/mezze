@@ -48,6 +48,13 @@ fun WarningCode.explain(): String = when (this) {
         "This uses a declaration its author marked `#{ deprecated: True }`. The " +
         "author's `since` and `note` fields, when present, say when and what to use " +
         "instead. It still works; the warning is the author asking you to move off it."
+
+    WarningCode.W0601_IMPORTED_MODULE_INCOMPLETE ->
+        "A module this one imports has syntax errors. They are reported as errors in that " +
+        "module's file, where they are fixed. Until then, what parsed there is imported as " +
+        "usual and this module is checked against it; a name whose declaration did not parse " +
+        "(or uses one that did not) is reported where this module imports it. The check fails " +
+        "while the other module has errors."
 }
 
 /** Look up a warning explanation by its display code ("W0101") or full name. */

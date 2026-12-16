@@ -103,6 +103,8 @@ class ModuleLoader(
             givenParsed = parsedModule,
             identity = resolverModule.identity,
             released = released,
+            syntaxErrors = resolverModule.syntaxErrors?.error?.let { toModuleError(it) as ModuleError.ParseError },
+            unparsed = resolverModule.syntaxErrors?.unavailable.orEmpty(),
         )
     }
 

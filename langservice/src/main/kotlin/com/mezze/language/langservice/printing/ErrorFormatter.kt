@@ -200,6 +200,8 @@ object ErrorFormatter {
             is ModuleError.AmbiguousImportedName -> renderModuleError(error)
             is ModuleError.ImportError -> formatModuleImportError(error)
             is ModuleError.ImportedModuleFailed -> renderModuleError(error)
+            is ModuleError.ImportedModuleIncomplete -> renderModuleError(error)
+            is ModuleError.UnparsedImport -> renderModuleError(error, error.loc)
             is ModuleError.ExportNotFound -> formatModuleExportNotFoundError(error)
             is ModuleError.PrivateExport -> formatModulePrivateExportError(error)
             is ModuleError.InternalModuleAccess -> formatModuleInternalModuleAccessError(error)

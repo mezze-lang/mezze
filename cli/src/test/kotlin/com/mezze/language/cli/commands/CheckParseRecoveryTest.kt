@@ -97,6 +97,66 @@ class CheckParseRecoveryTest {
         assertTrue("This `[` is never closed" in out && "src/lib.mz:5:16" in out, out)
     }
 
+    private fun brokenLibProject(app: String) {
+        dir.resolve("Mezze.toml").writeText("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[[app]]\nname = \"p\"\npath = \"src/app.mz\"\nentry = \"main\"\n\n[dependencies]\n")
+        dir.resolve("src").toFile().mkdirs()
+        dir.resolve("src/lib.mz").writeText(brokenLib)
+        dir.resolve("src/app.mz").writeText(app)
+    }
+
+    private val brokenLib = "pub let one = 1\n\npub let two = (1 +\n\npub let three = two + 1\n"
+    private val fixedLib = "pub let one = 1\n\npub let two = (1 + 1)\n\npub let three = two + 1\n"
+
+    @Test
+    fun `an importer of a module with a syntax error gets what parsed, one error per name that did not, and a warning at its use`() {
+        brokenLibProject("use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}\n")
+        val (code, out) = mez("check", "src/app.mz")
+        assertTrue(code != 0, out)
+        assertTrue("error: Expected expression after '+' operator" in out && "src/lib.mz:3:18" in out, out)
+        assertTrue("error[M0804]: 'two' in module 'lib' has a syntax error (src/lib.mz:3:18) — fix it there" in out && "src/app.mz:1:17" in out, out)
+        assertTrue("warning[W0601]: Module 'lib' has 1 syntax error (src/lib.mz:3:18)" in out, out)
+        // `one` parsed and is imported; `two`'s uses are not "undefined": the import says why.
+        assertFalse("V0702" in out || "Undefined" in out, out)
+        assertFalse("Module 'lib' has errors" in out, out)
+    }
+
+    @Test
+    fun `json says the same of an importer of a module with a syntax error`() {
+        brokenLibProject("use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}\n")
+        val (code, out) = mez("check", "--json")
+        assertTrue(code != 0, out)
+        val json = Json.parseToJsonElement(out.substring(out.indexOf("{"))).jsonObject
+        val said = json["diagnostics"]!!.jsonArray.map { d ->
+            val o = d.jsonObject
+            val l = o["location"]!!.jsonObject
+            "${o["severity"]!!.jsonPrimitive.content} ${o["code"]?.jsonPrimitive?.content} ${l["file"]!!.jsonPrimitive.content}:${l["startLine"]!!.jsonPrimitive.content}:${l["startCol"]!!.jsonPrimitive.content}"
+        }
+        assertEquals(
+            setOf("error null src/lib.mz:3:18", "error M0804 src/app.mz:1:17", "warning W0601 src/app.mz:1:1"),
+            said.filter { it.startsWith("error") || "W0601" in it }.toSet(),
+            said.toString(),
+        )
+        assertEquals(3, said.count { it.startsWith("error") || "W0601" in it }, "each once: $said")
+    }
+
+    @Test
+    fun `fixing the module passes, and breaking it again fails again - no run replays another`() {
+        brokenLibProject("use lib::{ one }\n\nlet total = {} -> one + 1\n\nlet main = {} -> {}\n")
+        // A file written within the times' granularity of a check is read again: wait it out, so a replay is possible.
+        fun settle() = Thread.sleep(2_100)
+        assertEquals(4, mez("check").first)
+        dir.resolve("src/lib.mz").writeText(fixedLib); settle()
+        assertEquals(0, mez("check").first, "fixed")
+        settle()
+        assertEquals(0, mez("check").first, "fixed, again")
+        dir.resolve("src/lib.mz").writeText(brokenLib); settle()
+        val (code, out) = mez("check")
+        assertEquals(4, code, out)
+        assertTrue("src/lib.mz:3:18" in out, out)
+        settle()
+        assertEquals(4, mez("check").first, "broken, again")
+    }
+
     @Test
     fun `fmt leaves a file with syntax errors as it is, and says every error`() {
         dir.resolve("broken.mz").writeText(source)

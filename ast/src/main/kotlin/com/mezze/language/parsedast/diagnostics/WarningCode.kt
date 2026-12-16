@@ -17,6 +17,8 @@ package com.mezze.language.parsedast.diagnostics
  *   no shadowing WARNING. Range kept reserved so codes stay stable.
  * - `W03xx` redundant / dead code (constant condition, discarded value, ...)
  * - `W04xx` effect / handler hygiene (unused handler, ...)
+ * - `W05xx` author-written (deprecated, ...)
+ * - `W06xx` imports (an imported module that is incomplete, ...)
  */
 enum class WarningCode {
     // ─── Unused / dead bindings (W01xx) ──────────────────────────────────
@@ -34,7 +36,10 @@ enum class WarningCode {
     W0401_UNUSED_HANDLER,    // `perform Handler in body` where body performs no op of the handler's effect
 
     // ─── Author-written (W05xx) ──────────────────────────────────────────
-    W0501_DEPRECATED;        // a use of a declaration marked `#{ deprecated: True }`
+    W0501_DEPRECATED,        // a use of a declaration marked `#{ deprecated: True }`
+
+    // ─── Imports (W06xx) ─────────────────────────────────────────────────
+    W0601_IMPORTED_MODULE_INCOMPLETE; // an imported module has syntax errors: only what parsed of it is imported
 
     /** The wire code, e.g. "W0101". */
     fun display(): String = name.substringBefore('_')

@@ -147,6 +147,11 @@ class TypeChecker(
              * code. `mez check` prints them beside the errors — an unused `parse` is the clue to an undefined `pars`.
              */
             val warnings: List<TypeCheckWarning> = emptyList(),
+            /**
+             * The module's own check, which passed: it fails only because a module it imports has
+             * syntax errors ([errors] are those). What parsed there is what this was checked against.
+             */
+            val checked: Success? = null,
         ) : TypeCheckResult()
     }
 
@@ -355,6 +360,14 @@ class TypeChecker(
         // module is still checked for everything else (see the import Failure
         // branch below).
         val importFailureErrors = mutableListOf<TypeCheckError>()
+        // An imported module with syntax errors: said once, at its `use`, as a warning (its errors are
+        // reported where they are). The names it would declare but does not, as this module imports
+        // them: a use of one is not "undefined" — the import says why it is missing.
+        val importWarnings = mutableListOf<TypeCheckWarning>()
+        val unparsedImported = HashSet<String>()
+        val unparsedQualified = HashMap<String, Pair<String, Map<String, com.mezze.language.typechecker.module.Unparsed>>>()
+        // Whether every import that failed failed only for being incomplete.
+        var onlyIncompleteImports = true
         val shouldInjectPrelude = !ModulePathConventions.isStdlib(currentModulePath)
         val hasUserImports = hasImportsParsed(module)
         // Not wrapped in `try { … } catch (_: Exception) { null }`. Touching the
@@ -469,10 +482,25 @@ class TypeChecker(
                     // it is; then one line at each failed `use` — except a `use` that
                     // is part of a cycle already reported there.
                     val failed = importResult.errors
-                    failed.forEach { e -> if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleFailed) importFailureErrors.addAll(e.diagnostics) }
+                    failed.forEach { e ->
+                        if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleFailed) { importFailureErrors.addAll(e.diagnostics); onlyIncompleteImports = false }
+                        if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleIncomplete) importFailureErrors.addAll(e.diagnostics)
+                    }
+                    val toldIncomplete = HashSet<String>()
                     failed.forEachIndexed { i, e ->
                         if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleFailed &&
                             e.diagnostics.any { d -> inOneCycle(d, currentModulePath, e.modulePath) }) return@forEachIndexed
+                        if (e is com.mezze.language.typechecker.module.ModuleError.ImportedModuleIncomplete) {
+                            e.qualifier?.let { q -> unparsedQualified[q] = e.modulePath to e.unparsed }
+                            if (toldIncomplete.add(e.modulePath)) importWarnings.add(TypeCheckWarning(
+                                message = e.message ?: "Module '${e.modulePath}' has syntax errors",
+                                loc = importResult.at.getOrNull(i),
+                                code = com.mezze.language.parsedast.diagnostics.WarningCode.W0601_IMPORTED_MODULE_INCOMPLETE,
+                            ))
+                            return@forEachIndexed
+                        }
+                        if (e is com.mezze.language.typechecker.module.ModuleError.UnparsedImport) unparsedImported.add(e.localName)
+                        onlyIncompleteImports = false
                         importFailureErrors.add(e.toImportTypeCheckError(importResult.at.getOrNull(i)))
                     }
                     applyResolvedImports(importResult.partialContext, complete = false)
@@ -672,8 +700,9 @@ class TypeChecker(
         // What inference found, as the module's diagnostics, in the order they are listed.
         val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
             val found = (
-                r.typing + r.solving + checkUndefinedVariables(
-                    undefinedVars = r.undefined, peerBindingNames = r.peers, context = context, registry = registry,
+                r.typing + r.solving + unparsedUses(r.undefined, unparsedQualified) + checkUndefinedVariables(
+                    undefinedVars = r.undefined.filter { u -> !(u.qualifier == null && u.name in unparsedImported) && unparsedAt(u, unparsedQualified) == null },
+                    peerBindingNames = r.peers, context = context, registry = registry,
                     implDeclarations = buildResult.implDeclarations, loadedModules = loadedModules, importContext = importContext,
                     parsedModule = parsedModule, catalog = identityResolver.catalog,
                 ) + r.after
@@ -699,23 +728,53 @@ class TypeChecker(
                         currentModulePath, identityNames, importsBuildTime, importsPerformerEffects,
                     )
                 }
-                if (importFailureErrors.isEmpty()) done else TypeCheckResult.Failure(
+                if (importFailureErrors.isEmpty() && importWarnings.isEmpty()) done else TypeCheckResult.Failure(
                     errors = distinctDiagnostics(importFailureErrors + ((done as? TypeCheckResult.Failure)?.errors ?: emptyList())),
                     typedModule = (done as? TypeCheckResult.Failure)?.typedModule ?: (done as? TypeCheckResult.Success)?.typedModule, importContext = importContext,
-                    warnings = withoutFailedImportWarnings(
+                    warnings = importWarnings + withoutFailedImportWarnings(
                         (done as? TypeCheckResult.Failure)?.warnings ?: (done as? TypeCheckResult.Success)?.warnings ?: emptyList(),
                         importFailureErrors, parsedModule,
                     ),
+                    checked = (done as? TypeCheckResult.Success)?.takeIf { onlyIncompleteImports && importWarnings.isNotEmpty() },
                 )
             }
             is CoreResult.Rejected -> TypeCheckResult.Failure(
                 errors = distinctDiagnostics(importFailureErrors + coreWorded(core.rejection)), typedModule = core.rejection.partial?.typed,
                 expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
-                warnings = withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors, parsedModule),
+                warnings = importWarnings + withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors, parsedModule),
             )
         }
         } // end withHashResolver
         } // end TypeNameQualifier.with
+    }
+
+    /**
+     * The module and the reason [u], a qualified name (`lib::two`), names something a module imported
+     * whole would declare but does not ([unparsed]: by qualifier, the module and its unparsed names).
+     */
+    private fun unparsedAt(
+        u: com.mezze.language.typechecker.types.UndefinedVariable,
+        unparsed: Map<String, Pair<String, Map<String, com.mezze.language.typechecker.module.Unparsed>>>,
+    ): Pair<String, com.mezze.language.typechecker.module.Unparsed>? {
+        if (unparsed.isEmpty()) return null
+        val q = u.qualifier?.fullPath ?: return null
+        val (modulePath, names) = unparsed[q] ?: return null
+        val name = u.name.substringAfterLast("::")
+        return names[name]?.let { modulePath to it }
+    }
+
+    /** Each use of a name a module imported whole would declare but does not: why it is missing, where it is used. */
+    private fun unparsedUses(
+        undefined: List<com.mezze.language.typechecker.types.UndefinedVariable>,
+        unparsed: Map<String, Pair<String, Map<String, com.mezze.language.typechecker.module.Unparsed>>>,
+    ): List<TypeCheckError> = if (unparsed.isEmpty()) emptyList() else undefined.mapNotNull { u ->
+        val (modulePath, why) = unparsedAt(u, unparsed) ?: return@mapNotNull null
+        TypeCheckError(
+            phase = "ImportResolution",
+            message = why.describe(u.name.substringAfterLast("::"), modulePath),
+            loc = u.loc,
+            code = ErrorCode.M0804_MODULE_HAS_ERRORS,
+        )
     }
 
     /** A module's diagnostics as they are listed: one per place and message, and one per unresolved method call. */
@@ -1076,6 +1135,7 @@ class TypeChecker(
     private fun com.mezze.language.typechecker.module.ModuleError.toImportTypeCheckError(at: Loc?): TypeCheckError {
         val loc = when (this) {
             is com.mezze.language.typechecker.module.ModuleError.ExportNotFound -> this.loc
+            is com.mezze.language.typechecker.module.ModuleError.UnparsedImport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.PrivateExport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.InternalModuleAccess -> this.loc
             // The segment of the path that is wrong, when the importer could tell which.

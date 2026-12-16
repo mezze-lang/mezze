@@ -4083,6 +4083,27 @@ class LspFeaturesTest {
         assertEquals(Range(Position(0, 4), Position(0, 7)), fix.edit.changes.getValue(uri).single().range)
     }
 
+    @Test
+    fun `an importer of a module with a syntax error shows a warning at its use and an error at each name that did not parse, and nothing else`() {
+        val ws = mkProject(
+            "app.mz" to "use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}",
+            "lib.mz" to "pub let one = 1\n\npub let two = (1 +\n\npub let three = 3",
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        val diags = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+            ?.diagnostics ?: fail("expected the importer's diagnostics, got: ${client.awaitDiagnostics(uri, 1)?.diagnostics?.map { it.message }}")
+        val said = diags.map { "${it.severity} ${it.code?.left} ${it.range.start.line}:${it.range.start.character} ${it.message.lines().first()}" }
+        assertEquals(
+            listOf(
+                "Error M0804 0:16 'two' in module 'lib' has a syntax error (src/lib.mz:3:18) — fix it there",
+                "Warning W0601 0:0 Module 'lib' has 1 syntax error (src/lib.mz:3:18): what does not parse there is missing from it until it is fixed",
+            ),
+            said,
+        )
+    }
+
     private fun mkProject(vararg files: Pair<String, String>): Path {
         val ws = tempDir.resolve("ws").also { it.toFile().mkdirs() }
         ws.resolve("Mezze.toml").toFile().writeText("""

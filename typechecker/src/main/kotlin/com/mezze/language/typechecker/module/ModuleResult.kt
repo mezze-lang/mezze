@@ -40,6 +40,13 @@ data class LoadedModule(
      * only for its exports and its checked result, so normally nothing does.
      */
     private val released: com.mezze.language.typechecker.ReleasedTree? = null,
+    /**
+     * Set when its file has syntax errors: the first, carrying the rest ([ModuleError.ParseError.more]).
+     * The module is then what parsed, less what depends on what did not; [unparsed] are the names it
+     * would declare but does not.
+     */
+    val syntaxErrors: ModuleError.ParseError? = null,
+    val unparsed: Map<String, Unparsed> = emptyMap(),
 ) {
     val modulePath: String get() = path.fullPath
 
@@ -53,6 +60,22 @@ data class LoadedModule(
 
     /** Whether it re-exports (`pub use`) anything: known without its tree. */
     val reexports: Boolean get() = released?.reexports ?: givenIndex.pubUseDeclarations.isNotEmpty()
+}
+
+/**
+ * A name a module's file would declare but does not, its declaration having a syntax error at [at] -
+ * or, with [dependsOn], using that broken name, whose syntax error is at [at].
+ */
+data class Unparsed(val at: Loc?, val dependsOn: String? = null) {
+    /** Where its syntax error is, as a reader finds it: `src/lib.mz:3:12`. */
+    val where: String? get() = at?.let { "${it.file}:${it.startLine}:${it.startCol}" }
+
+    /** What is wrong with [name] in [modulePath], and where to fix it. */
+    fun describe(name: String, modulePath: String): String {
+        val place = where?.let { " ($it)" }.orEmpty()
+        return if (dependsOn == null) "'$name' in module '$modulePath' has a syntax error$place — fix it there"
+        else "'$name' in module '$modulePath' uses '$dependsOn', which has a syntax error$place — fix it there"
+    }
 }
 
 data class ExportedItem(
@@ -239,6 +262,42 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     }
 
     /**
+     * The imported module [modulePath] has syntax errors ([diagnostics], each where it is): what
+     * parsed is imported, and the importer is told, once, at its `use`, that the module is
+     * incomplete. [unparsed] are the names it would declare but does not; [qualifier] is what a
+     * whole-module `use` reaches them through.
+     */
+    data class ImportedModuleIncomplete(
+        val modulePath: String,
+        val diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
+        val unparsed: Map<String, Unparsed>,
+        val qualifier: String? = null,
+        /** What it says: of all its syntax errors, those another `use` reports included. */
+        val summary: String = incompleteMessage(modulePath, diagnostics),
+    ) : ModuleError(summary) {
+        override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
+        override val hints: List<String> = listOf("what parsed is imported; fix the syntax errors in $modulePath for the rest")
+    }
+
+    /**
+     * `use m::{ name }` of an [itemName] that [modulePath] would declare but does not: its
+     * declaration has a syntax error, or uses one that has ([unparsed]). [loc] is the name in the `use`.
+     */
+    data class UnparsedImport(
+        val modulePath: String,
+        val itemName: String,
+        val unparsed: Unparsed,
+        val loc: Loc? = null,
+        /** The name it is imported as. */
+        val localName: String = itemName,
+    ) : ModuleError(unparsed.describe(itemName, modulePath)) {
+        override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
+        override val hints: List<String> = listOf(
+            "'${unparsed.dependsOn ?: itemName}' is missing from $modulePath until its declaration parses"
+        )
+    }
+
+    /**
      * A `use m::{ name }` whose [exportName] [modulePath] does not export. With what
      * the importer knows: [availableExports] are the module's exports, [exportKinds]
      * what each is, and [elsewhere] the other modules that export [exportName].
@@ -327,7 +386,12 @@ sealed class ModuleTypeCheckResult {
     ) : ModuleTypeCheckResult()
 
     data class Failure(
-        val errors: List<TypeCheckError>
+        val errors: List<TypeCheckError>,
+        /**
+         * The module as checked, when it fails only because a module it imports has syntax errors
+         * ([errors] are those): an importer imports it, as checked against what parsed there.
+         */
+        val partial: TypedModuleResult? = null,
     ) : ModuleTypeCheckResult()
 
     data class TypeCheckError(
@@ -830,6 +894,19 @@ data class ImportedBinding(
 internal const val MAX_LISTED = 12
 
 private fun article(word: String) = if (word.firstOrNull() in setOf('a', 'e', 'i', 'o', 'u')) "an $word" else "a $word"
+
+/** [modulePath] is incomplete: it, or modules it imports, have the syntax errors [diagnostics]. */
+private fun incompleteMessage(modulePath: String, diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String {
+    val n = diagnostics.size
+    val errors = "$n syntax error${if (n == 1) "" else "s"}" +
+        diagnostics.firstOrNull()?.loc?.let { " (${it.file}:${it.startLine}:${it.startCol}${if (n > 1) ", and more" else ""})" }.orEmpty()
+    val broken = diagnostics.mapNotNull { it.origin?.modulePath }.distinct()
+    return when {
+        broken.isEmpty() || broken == listOf(modulePath) -> "Module '$modulePath' has $errors: what does not parse there is missing from it until it is fixed"
+        broken.size == 1 -> "Module '$modulePath' imports '${broken.single()}', which has $errors: it was checked against what parsed there"
+        else -> "Module '$modulePath' imports modules with $errors (${broken.joinToString(", ") { "'$it'" }}): it was checked against what parsed there"
+    }
+}
 
 internal fun moduleNotFoundMessage(
     modulePath: String,

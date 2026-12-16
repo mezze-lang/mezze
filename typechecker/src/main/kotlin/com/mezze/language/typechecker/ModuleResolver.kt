@@ -149,6 +149,12 @@ data class Module(
      * it is asked, and keeps nothing. Its [exports] and [dependencies] stay, as checked.
      */
     val released: ReleasedTree? = null,
+    /**
+     * Set for a module whose file has syntax errors: it is what parsed, less what depends on what
+     * did not ([SyntaxErrors]). Such a module is never recorded or kept as checked: only its text
+     * read again says what it is.
+     */
+    val syntaxErrors: SyntaxErrors? = null,
 ) {
     val name: String get() = path.fullPath
 
@@ -163,6 +169,12 @@ data class Module(
         com.mezze.language.typechecker.module.ModuleLoader.exportsOf(exports)
     }
 }
+
+/**
+ * A module's syntax errors: [error] is the first, carrying the rest ([ModuleError.ParseError.more]);
+ * [unavailable] the names its file would declare but does not, each with why.
+ */
+class SyntaxErrors(val error: ModuleError.ParseError, val unavailable: Map<String, com.mezze.language.typechecker.module.Unparsed>)
 
 /** See [Module.stamp]. */
 class StampInfo internal constructor(private val surfaceOf: Lazy<ModuleIdentity.Surface>, val token: String) {
@@ -918,6 +930,12 @@ class ModuleResolver(
         }
 
         /** [modulePath] as cached, a restored module's tree left unread: for what only its record answers. */
+        /** Whether [modulePath], as this process last read it, has syntax errors ([Module.syntaxErrors]). */
+        @JvmStatic
+        @JvmOverloads
+        fun hasSyntaxErrors(modulePath: String, world: World = World.DEFAULT): Boolean =
+            peekFromCache(world, modulePath)?.syntaxErrors != null
+
         internal fun peekFromCache(world: World, modulePath: String): Module? {
             val c = caches(world)
             synchronized(c.lock) { return c.modules[modulePath] }
@@ -1542,16 +1560,29 @@ class ModuleResolver(
             // the result, and every error, is the sequential parse's.
             ?: MezzeParser().parseParsedModuleParallel(src.text, file = nameOf(src.filePath), executor = FilePiecePool.executor, parallelism = FilePiecePool.parallelism)
     } catch (e: ParseException) {
+        fun locOf(e: ParseException) =
+            Loc(nameOf(src.filePath), e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 }
         fun of(e: ParseException) = ModuleError.ParseError(
             src.modulePath, e.message ?: "Unknown parse error",
-            loc = Loc(nameOf(src.filePath), e.line, e.column, e.line, e.column + maxOf(1, e.length) - 1).takeIf { e.line > 0 },
+            loc = locOf(e),
             detail = e.errorMessage, parseCode = e.code, parseHints = e.hints,
         )
         // A file that does not parse is read again, recovering, for every one of its syntax errors:
         // the throwing parse stops at the first. Only a file that failed pays for it.
-        val all = runCatching { MezzeParser().parseWithRecovery(src.text, file = nameOf(src.filePath)).errors }.getOrNull()
-            ?.takeIf { it.isNotEmpty() } ?: listOf(e)
-        throw of(all.first()).copy(more = all.drop(1).map { of(it) })
+        val recovered = runCatching { MezzeParser().parseWithRecovery(src.text, file = nameOf(src.filePath)) }.getOrNull()
+            ?.takeIf { it.errors.isNotEmpty() }
+        val all = recovered?.errors ?: listOf(e)
+        val error = of(all.first()).copy(more = all.drop(1).map { of(it) })
+        if (recovered == null || frontends.forFile(src.filePath) != null) throw error
+        // The module is what parsed, less what names what did not: an importer gets the rest, and
+        // is told of these errors where it imports it ([Module.syntaxErrors]).
+        val dropped = recovered.dependsOnBroken.toHashSet()
+        val unavailable = recovered.unavailable.mapValues { (_, u) ->
+            com.mezze.language.typechecker.module.Unparsed(locOf(u.error), u.dependsOn)
+        }
+        brokenParses[src.filePath] = src.hash to SyntaxErrors(error, unavailable)
+        val module = recovered.module
+        if (dropped.isEmpty()) module else module.copy(decls = module.decls.filter { it.loc !in dropped })
     } catch (e: Exception) {
         throw ModuleError.ParseError(
             src.modulePath,
@@ -1817,6 +1848,13 @@ class ModuleResolver(
      * [prefetch]), taken by the first pass that loads each.
      */
     private val prefetched = java.util.concurrent.ConcurrentHashMap<String, Raw>()
+
+    /** The syntax errors of each file this resolver parsed that has some, with the text's hash. */
+    private val brokenParses = java.util.concurrent.ConcurrentHashMap<String, Pair<Hash, SyntaxErrors>>()
+
+    /** [src]'s syntax errors, when its text, as read, has some. */
+    private fun syntaxErrorsOf(src: Source): SyntaxErrors? =
+        brokenParses[src.filePath]?.takeIf { it.first == src.hash }?.second
 
     /** What a stamping pass works on: a module's source, parsed, and who resolves its imports. */
     private class Raw(val source: Source, val parsed: ParsedModule, val resolver: ModuleResolver)
@@ -2320,6 +2358,7 @@ class ModuleResolver(
                 declTable = com.mezze.language.typechecker.module.DeclSymbols.of(module),
                 keyable = members.size == 1 && path !in expandedHere &&
                     raws.getValue(path).resolver.frontends.forFile(raws.getValue(path).source.filePath) == null,
+                syntaxErrors = raws.getValue(path).resolver.syntaxErrorsOf(raws.getValue(path).source),
             ) }
         }
     }
@@ -2342,10 +2381,12 @@ class ModuleResolver(
         val sources = members.associateWith { raws.getValue(it).source.hash }
         // A macro's output depends on modules this does not follow, and a frontend's file on its tool:
         // such a module is stamped each time, never recorded.
-        val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
-            members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null }
-
         val builtModules = g.built ?: buildModules(g, raws) { dep -> declarationsOf(world, dep) }
+        // A module with syntax errors is never recorded: a record says its text is what its tree is,
+        // and the next run would take what parsed for the whole of it.
+        val recordable = recordsOn() && overlaidPaths(world).isEmpty() &&
+            members.none { it in expandedHere || raws.getValue(it).resolver.frontends.forFile(raws.getValue(it).source.filePath) != null } &&
+            builtModules.none { it.syntaxErrors != null }
         members.forEachIndexed { i, path ->
             val built = builtModules[i]
             val module = built.parsedModule!!

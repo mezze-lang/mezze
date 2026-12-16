@@ -94,6 +94,12 @@ class ModuleTypeChecker(
 
             /** What each module that failed its last check here warned of, beside its errors ([failedWarningsOf]). */
             val failedWarnings = java.util.concurrent.ConcurrentHashMap<String, ModuleWarnings>()
+
+            /**
+             * How each module with syntax errors checked, as what parsed, in a view of the sources (epoch) and
+             * under an identity: such a module is in no other cache, and each of its importers asks.
+             */
+            val incomplete = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, com.mezze.language.typedast.Hash?, ModuleTypeCheckResult>>()
         }
 
         /** See [Caches.verdicts]. [failure] is how it failed — null when it checks. */
@@ -826,6 +832,8 @@ class ModuleTypeChecker(
         // (an edit check restores a module it knows unchanged only when something asks) is restored, unread.
         val held = ModuleResolver.peekFromCache(world, path)
             ?: moduleResolver?.let { r -> try { r.resolveStamped(path) } catch (_: ModuleError) { null } }
+        // A module with syntax errors does not check, whatever what parsed of it does.
+        if (held?.syntaxErrors != null) return false
         held?.takeIf { it.identity != null }?.let { raw ->
             val stub = LoadedModule(
                 path = com.mezze.language.ast.ModulePath.parse(path), filePath = raw.filePath,
@@ -838,6 +846,7 @@ class ModuleTypeChecker(
         // answer for it, and its importers report them when they import it.
         val resolver = moduleResolver ?: return false
         val loaded = (ModuleLoader(resolver).loadModule(path) as? ModuleLoadResult.Success)?.module ?: return false
+        if (loaded.syntaxErrors != null) return false
         return try {
             typeCheckModule(loaded) is ModuleTypeCheckResult.Success
         } catch (e: ModuleError) {
@@ -866,6 +875,16 @@ class ModuleTypeChecker(
         // way again. Checking it once per importer re-checked a module once per
         // import PATH to it — exponential in the depth of a broken project.
         val asImported = importContext.importedBindings.isEmpty()
+        // A module with syntax errors is checked as what parsed, and that check is kept nowhere but
+        // here, for this view of the sources: not as checked (a later run, or a module whose trace
+        // names it, would take what parsed for the module), and not as a verdict (it does not check).
+        val incomplete = module.syntaxErrors != null
+        if (incomplete) {
+            if (asImported) c.incomplete[module.modulePath]?.takeIf { it.first == epoch && it.second == module.identity }?.let { return it.third }
+            return checkUncached(module, importContext, c, epoch, incomplete = true).also {
+                if (asImported) c.incomplete[module.modulePath] = Triple(epoch, module.identity, it)
+            }
+        }
         if (asImported) c.verdicts[module.modulePath]
             ?.takeIf { it.epoch == epoch && it.identity == module.identity }
             ?.failure?.let { return it }
@@ -885,11 +904,25 @@ class ModuleTypeChecker(
             }
             return ModuleTypeCheckResult.Success(cached)
         }
+        return checkUncached(module, importContext, c, epoch, incomplete = false)
+    }
 
-        val (result, moduleContext) = checkNow(module, importContext)
+    /** [module] checked now; kept as checked, and as a verdict, unless it is [incomplete]. */
+    private fun checkUncached(
+        module: LoadedModule,
+        importContext: ModuleImportContext,
+        c: Caches,
+        epoch: Long,
+        incomplete: Boolean,
+    ): ModuleTypeCheckResult {
+        val asImported = importContext.importedBindings.isEmpty()
+        val (checkedNow, moduleContext) = checkNow(module, importContext)
         val parsedModule = module.parsedModule!!
         run {
-            return when (result) {
+            // Failed only because a module it imports has syntax errors: the module as checked, for its
+            // importers, and kept nowhere — what it was checked against is not the whole of that module.
+            val dependsOnIncomplete = (checkedNow as? TypeChecker.TypeCheckResult.Failure)?.checked
+            return when (val result = dependsOnIncomplete ?: checkedNow) {
                 is TypeChecker.TypeCheckResult.Success -> {
                     val typeContext = result.typeContext
                     val updatedExports = if (typeContext.isNotEmpty()) {
@@ -931,36 +964,49 @@ class ModuleTypeChecker(
                     )
                     made = typedModule
 
-                    putInGlobalCache(world, module.modulePath, typedModule)
+                    if (dependsOnIncomplete != null) {
+                        val failure = checkedNow as TypeChecker.TypeCheckResult.Failure
+                        c.failedWarnings[module.modulePath] = ModuleWarnings(module.modulePath, module.filePath, null, failure.warnings)
+                        moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
+                        return ModuleTypeCheckResult.Failure(moduleErrors(module, failure.errors), partial = typedModule).also {
+                            if (asImported && !incomplete) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
+                        }
+                    }
                     c.failedWarnings.remove(module.modulePath)
-                    // Its imports checked, or it would not have.
-                    if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
-                    if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule, moduleResolver?.sourceTextOf(module.modulePath), resolvedModule)
+                    if (!incomplete) {
+                        putInGlobalCache(world, module.modulePath, typedModule)
+                        // Its imports checked, or it would not have.
+                        if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, null)
+                        if (world == World.DEFAULT) CheckedModuleCache.save(module, typedModule, moduleResolver?.sourceTextOf(module.modulePath), resolvedModule)
+                    }
 
                     moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
 
                     ModuleTypeCheckResult.Success(typedModule)
                 }
                 is TypeChecker.TypeCheckResult.Failure -> {
-                    val errors = result.errors.mapIndexed { i, error ->
-                        val origin = error.origin ?: ErrorOrigin(module.modulePath, i)
-                        ModuleTypeCheckResult.TypeCheckError(
-                            modulePath = module.modulePath,
-                            phase = error.phase,
-                            message = error.message,
-                            loc = error.loc,
-                            code = error.code,
-                            origin = origin,
-                            diagnostic = if (error.origin == null) error.copy(origin = origin) else error,
-                        )
-                    }
+                    val errors = moduleErrors(module, result.errors)
                     c.failedWarnings[module.modulePath] = ModuleWarnings(module.modulePath, module.filePath, null, result.warnings)
                     ModuleTypeCheckResult.Failure(errors).also {
-                        if (asImported) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
+                        if (asImported && !incomplete) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
                     }
                 }
             }
         }
+    }
+
+    /** [errors], [module]'s check's, as its importers get them: each with where it came from. */
+    private fun moduleErrors(module: LoadedModule, errors: List<TypeChecker.TypeCheckError>) = errors.mapIndexed { i, error ->
+        val origin = error.origin ?: ErrorOrigin(module.modulePath, i)
+        ModuleTypeCheckResult.TypeCheckError(
+            modulePath = module.modulePath,
+            phase = error.phase,
+            message = error.message,
+            loc = error.loc,
+            code = error.code,
+            origin = origin,
+            diagnostic = if (error.origin == null) error.copy(origin = origin) else error,
+        )
     }
 
     /** Check [module] — no cache read or written — with [importContext]: the result, and the context it started from. */

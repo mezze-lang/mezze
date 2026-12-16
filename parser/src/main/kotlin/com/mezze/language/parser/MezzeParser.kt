@@ -1299,13 +1299,20 @@ class MezzeParser {
      * declares (or name one of those, and so on): what a checker says of them is mostly what the
      * broken declaration's absence did, so [isCascade] tells a frontend not to say it. [brokenNames]
      * are the names written in the broken declarations: an import only they use is not unused.
+     * [unavailable] are the names the file would declare but does not: each a broken declaration
+     * declares, with its syntax error, and each a declaration in [dependsOnBroken] declares, with
+     * the broken name it depends on and that name's syntax error.
      */
     data class ParseResultWithRecovery(
         val module: ParsedModule,
         val errors: List<ParseException>,
         val dependsOnBroken: List<Loc> = emptyList(),
         val brokenNames: Set<String> = emptySet(),
+        val unavailable: Map<String, Unavailable> = emptyMap(),
     ) {
+        /** Why a name is missing: [error] is the syntax error; [dependsOn], when set, the broken name its declaration uses. */
+        data class Unavailable(val error: ParseException, val dependsOn: String? = null)
+
         val hasErrors: Boolean get() = errors.isNotEmpty()
         val isSuccess: Boolean get() = errors.isEmpty()
 

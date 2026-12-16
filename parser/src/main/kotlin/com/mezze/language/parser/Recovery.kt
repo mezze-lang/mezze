@@ -112,6 +112,8 @@ private fun ParseSession.recoverFrom(
     // Token ranges: of each declaration that parsed (in step with decls), and of each that did not.
     val parsedRanges = ArrayList<Pair<Int, Int>>()
     val brokenRanges = ArrayList<Pair<Int, Int>>()
+    // Where the syntax error of each broken declaration is, in step with brokenRanges.
+    val brokenErrorAt = ArrayList<Int>()
     var leadingBlock: ParseSession.AnnotationBlock? = null
     var stoppedAt: Token? = null
 
@@ -125,9 +127,17 @@ private fun ParseSession.recoverFrom(
         }
         val broken = HashSet<String>()
         val written = HashSet<String>()
-        for ((a, b) in brokenRanges) {
-            broken.addAll(declaredNames(tokens, a, b))
+        val unavailable = LinkedHashMap<String, MezzeParser.ParseResultWithRecovery.Unavailable>()
+        val errorAt = errors.associateBy { it.position }
+        for ((k, range) in brokenRanges.withIndex()) {
+            val (a, b) = range
+            val names = declaredNames(tokens, a, b)
+            broken.addAll(names)
             for (i in a until b) if (tokens[i].type == TokenType.IDENTIFIER) written.add(tokens[i].text)
+            // Its own error; one past the limit was not reported, and the last reported stands for it.
+            val at = brokenErrorAt.getOrNull(k) ?: tokens[a].position
+            val error = errorAt[at] ?: errors.lastOrNull { it.position <= at } ?: errors.firstOrNull() ?: continue
+            for (n in names) unavailable.putIfAbsent(n, MezzeParser.ParseResultWithRecovery.Unavailable(error))
         }
         val uses = parsedRanges.map { (a, b) ->
             (a until b).filter { tokens[it].type == TokenType.IDENTIFIER }.mapTo(HashSet()) { tokens[it].text }
@@ -137,16 +147,22 @@ private fun ParseSession.recoverFrom(
         while (changed) {
             changed = false
             for (k in decls.indices) {
-                if (dependent[k] || uses[k].none { it in broken }) continue
+                if (dependent[k]) continue
+                val on = uses[k].firstOrNull { it in broken } ?: continue
                 dependent[k] = true
                 changed = true
-                broken.addAll(declaredNames(tokens, parsedRanges[k].first, parsedRanges[k].second))
+                val names = declaredNames(tokens, parsedRanges[k].first, parsedRanges[k].second)
+                broken.addAll(names)
+                // Named after the broken declaration at the root, with its error.
+                val root = unavailable[on]?.let { u -> MezzeParser.ParseResultWithRecovery.Unavailable(u.error, u.dependsOn ?: on) }
+                if (root != null) for (n in names) unavailable.putIfAbsent(n, root)
             }
         }
         return MezzeParser.ParseResultWithRecovery(
             module, errors,
             dependsOnBroken = decls.indices.filter { dependent[it] }.map { decls[it].loc },
             brokenNames = written,
+            unavailable = unavailable,
         )
     }
 
@@ -201,9 +217,11 @@ private fun ParseSession.recoverFrom(
                     brokenRanges.add(start to end)
                     val lexError = (start until end).firstOrNull { tokens[it].type == TokenType.ERROR }
                     if (lexError != null) {
+                        brokenErrorAt.add(tokens[lexError].position)
                         for (i in lexError + 1 until end) if (tokens[i].type == TokenType.ERROR) silencedLexErrors.add(i)
                     } else {
                         val located = locate(result, tokens, start, end, source, file)
+                        brokenErrorAt.add(located.position)
                         errors.add(located)
                         errors.addAll(laterStatementErrors(located, tokens, start, end, source, file))
                     }
