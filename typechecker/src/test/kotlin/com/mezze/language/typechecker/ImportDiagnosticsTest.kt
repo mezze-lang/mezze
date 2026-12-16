@@ -209,6 +209,32 @@ class ImportDiagnosticsTest {
         assertEquals("std::effects::early_return", import.candidateModules.first())
     }
 
+    /**
+     * `return` alone — at the end of a `do` block's line, on a line of its own, as an `if` branch — with nothing named
+     * `return` imported, is another language's keyword: the parser's P0139 for `return x`, word for word, not
+     * "Undefined variable: return". Imported, it is early_return's function and works.
+     */
+    @Test
+    fun `a bare return is the return keyword Mezze does not have, unless it is imported`() {
+        for (src in listOf(
+            "let f = { y: Int } -> do\n  let a = y\n  return\n",
+            "let f = { y: Int } -> do\n  let a = y\n  return\n  a\n",
+            "let f = { y: Int } -> if y > 1 then return else 2\n",
+        )) {
+            val errors = errorsOf(src)
+            val e = only(ErrorCode.P0139_NOT_MEZZE_SYNTAX, errors)
+            assertEquals(com.mezze.language.parsedast.diagnostics.ForeignSyntax.RETURN_MESSAGE, e.message)
+            assertEquals(listOf(com.mezze.language.parsedast.diagnostics.ForeignSyntax.returnHint(null)), e.hints)
+            assertTrue(errors.none { it.code == ErrorCode.V0702_UNDEFINED_VARIABLE }, errors.map { it.message }.toString())
+            assertEquals("std::effects::early_return", e.fixHints.filterIsInstance<FixHint.Import>().single().candidateModules.first())
+        }
+        val imported = errorsOf(
+            "use std::effects::early_return::{ return, EarlyReturn }\n" +
+                "let f = { y: Int } -> perform EarlyReturn in do\n  if y > 1 then return { val = 0 } else {}\n  y\n",
+        )
+        assertTrue(imported.isEmpty(), imported.map { "${it.code}: ${it.message}" }.toString())
+    }
+
     /** A stdlib effect written with no import is an effect not imported — as `mez check` says, not an undefined name. */
     @Test
     fun `a stdlib effect written without its import is an effect not imported`() {

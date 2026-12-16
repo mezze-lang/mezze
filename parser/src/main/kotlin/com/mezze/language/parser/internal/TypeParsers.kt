@@ -119,6 +119,10 @@ internal val ParseSession.recordTypeEntryParser: Parser<ParsedRecordTypeEntry>
                                 TokenType.COMMA ->
                                     "Record type field '$fieldName' is missing a type annotation.\n" +
                                             "Expected format: { $fieldName: Type, ... }"
+                                // `{ x = Int }`: a value's `=` where a type's `:` goes.
+                                TokenType.ASSIGN ->
+                                    "Record type field '$fieldName' is written `$fieldName: Type`: in a type, a field takes `:`, not `=` " +
+                                            "(`=` gives a field its value in a record literal)"
                                 else ->
                                     "Record type field '$fieldName' is missing a type annotation. " +
                                             "Expected ':' followed by a type, but got ${tokenGotDescription(nextToken)}"
@@ -507,7 +511,9 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
                             // field with no arrow to own the row, which the same construct reports
                             // honestly when the record is written as a named alias.
                             val hasColon = stream2.advance().current()?.type == TokenType.COLON
-                            val innerFailure = if (hasColon) {
+                            // `{ x = Int }`: the entry parser says why (a value's `=` where a type's `:` goes).
+                            val hasAssign = stream2.advance().current()?.type == TokenType.ASSIGN
+                            val innerFailure = if (hasColon || hasAssign) {
                                 recordTypeEntryParser(stream2) as? ParseResult.Failure
                             } else {
                                 null
@@ -564,6 +570,14 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
                                             }
                                         }
                                         TokenType.COMMA -> stream3.failure("Unexpected comma in record type. Record type fields must have format: { field: Type }")
+                                        // `{ x: Int y: Int }`: the type before took `y` as its argument; the `,` is missing.
+                                        TokenType.COLON -> stream3.peek(-1)?.takeIf { it.type == TokenType.IDENTIFIER && !it.text.first().isUpperCase() && !it.text.startsWith("'") }?.let { field ->
+                                            failAt(
+                                                field, "Missing `,` before record type field '${field.text}'",
+                                                com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
+                                                listOf("separate the fields with commas: `{ a: Int, ${field.text}: Int }`"),
+                                            )
+                                        } ?: stream3.failure("Expected '}' to close record type, but got ${tokenGotDescription(currentToken)}. Record type format: { field: Type }")
                                         else -> stream3.failure("Expected '}' to close record type, but got ${tokenGotDescription(currentToken)}. Record type format: { field: Type }")
                                     }
                                 }

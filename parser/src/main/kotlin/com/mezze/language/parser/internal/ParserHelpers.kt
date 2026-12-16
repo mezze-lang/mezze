@@ -120,6 +120,99 @@ internal fun notMezzeSyntax(
     hints = listOf(hint),
 )
 
+/** A failure at [t] that names the real mistake: fatal, so no other reading of the code replaces it. */
+internal fun failAt(
+    t: Token,
+    message: String,
+    code: com.mezze.language.parsedast.diagnostics.ErrorCode,
+    hints: List<String> = emptyList(),
+): ParseResult.Failure = ParseResult.Failure(message, t.position, t.line, t.column, isFatal = true, code = code, hints = hints)
+
+/** The `=` of a `=>` at [at] (the two characters side by side), else null. */
+internal fun fatArrowAt(at: TokenStream): Token? {
+    val a = at.current() ?: return null
+    val b = at.peek(1) ?: return null
+    return if (a.type == TokenType.ASSIGN && b.type == TokenType.GT && b.line == a.line && b.column == a.column + 1) a else null
+}
+
+/**
+ * Where a match arm wanted its `->`, at [at]: a `=>`, or a pattern that was the word `case`
+ * (`case 1 -> 2`), says what was meant. Null when neither.
+ */
+internal fun armArrowMistake(at: TokenStream): ParseResult.Failure? {
+    fatArrowAt(at)?.let {
+        return failAt(
+            it, "`=>` is not Mezze: an arm's pattern and its result are joined by `->`",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+            listOf("write `pattern -> result`"),
+        )
+    }
+    val prev = if (at.position > 0) at.peek(-1) else null
+    val cur = at.current()
+    if (prev != null && cur != null && prev.type == TokenType.IDENTIFIER && prev.text == "case" && cur.line == prev.line) {
+        return failAt(
+            prev, "Mezze's match arms have no `case`: an arm starts with its pattern",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+            listOf("write `1 -> result`: each arm on its own line below `match x is`"),
+        )
+    }
+    return null
+}
+
+/** Where an `if` wanted its `then`, at [at]: a `=` there is a comparison written with one `=`. */
+internal fun ifConditionMistake(at: TokenStream): ParseResult.Failure? {
+    val t = at.current() ?: return null
+    if (t.type != TokenType.ASSIGN || fatArrowAt(at) != null) return null
+    return failAt(
+        t, "`=` does not compare: in a condition, equality is `==`",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
+        listOf("write `if a == b then … else …`; `=` binds a name, in a `let`"),
+    )
+}
+
+/** Where an `if` wanted its `else`, at [at] ([failure] says so): an `elif` is another language's; else what an `if` needs. */
+internal fun elseMistake(at: TokenStream, failure: ParseResult.Failure): ParseResult.Failure {
+    val t = at.current()
+    if (t != null && t.type == TokenType.IDENTIFIER && t.text in setOf("elif", "elsif", "elseif")) {
+        return failAt(
+            t, "Mezze has no `${t.text}`: write `else if`",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+            listOf("`if a then x else if b then y else z`"),
+        )
+    }
+    return ParseResult.Failure(
+        failure.message, failure.position, failure.line, failure.column, failure.isFatal, failure.code,
+        failure.hints + "an `if` is an expression, so it always has an `else`: `if c then a else b`",
+    )
+}
+
+private const val OPERATORS = "`+ - * / % == != < <= > >= && || |>`"
+
+/**
+ * The message and hints of a lexer ERROR token with text [text]: a character Mezze has no use for
+ * (named, with what Mezze writes instead when that is clear), or the lexer's own message.
+ */
+internal fun unexpectedCharacter(text: String): Pair<String, List<String>> {
+    if (text.startsWith("Unterminated string")) return text to listOf("add a closing `\"` to terminate the string literal")
+    if (text.length != 1) return text to emptyList()
+    return when (val c = text[0]) {
+        '$' -> "`$` is not a Mezze operator" to listOf(
+            "`\$( … )` puts a value into a string, and only inside one: `\"total: \$(n)\"`",
+            "Mezze's operators are $OPERATORS",
+        )
+        ';' -> "Mezze has no `;`: each statement goes on its own line" to listOf(
+            "in a `do` block, write one statement per line, at the block's indentation",
+        )
+        '&' -> "`&` is not a Mezze operator" to listOf("logical and is `&&`")
+        '^', '?' -> "`$c` is not a Mezze operator" to listOf("Mezze's operators are $OPERATORS")
+        '\\' -> "`\\` belongs inside a string, as an escape (`\"\\n\"`)" to emptyList()
+        '\'' -> "`'` does not start a string: Mezze's strings are in double quotes" to listOf(
+            "write `\"…\"`; `'a` (a quote before a name) is a type variable",
+        )
+        else -> "Unexpected character '$c'" to emptyList()
+    }
+}
+
 /** What follows `not` / `return` in [stream], as source text for a hint: a name or a literal, else null. */
 internal fun simpleOperandText(stream: TokenStream): String? {
     val t = stream.current() ?: return null
@@ -151,11 +244,18 @@ internal fun foreignKeywordCall(
             nameLoc, operand, source, file,
         )
         "return" -> notMezzeSyntax(
-            "Mezze has no `return` keyword: a function's result is the value of its body",
-            (if (arg != null) "write `$arg` on its own" else "write the value on its own") +
-                " — in a `do` block, the last expression is the block's result. To leave early, " +
-                "`std::effects::early_return` has a `return` function: `return { val = ${arg ?: "v"} }`, " +
-                "run under `perform EarlyReturn in …`",
+            com.mezze.language.parsedast.diagnostics.ForeignSyntax.RETURN_MESSAGE,
+            com.mezze.language.parsedast.diagnostics.ForeignSyntax.returnHint(arg),
+            nameLoc, operand, source, file,
+        )
+        "fn", "def" -> notMezzeSyntax(
+            "Mezze has no `$name` keyword: a function is a lambda bound with `let`",
+            "write `let f = { x: Int } -> x + 1`; it is called with named arguments, `f { x = 2 }`",
+            nameLoc, operand, source, file,
+        )
+        "and", "or" -> notMezzeSyntax(
+            "Mezze has no `$name` keyword: logical $name is `${if (name == "and") "&&" else "||"}`",
+            "write `a ${if (name == "and") "&&" else "||"} b`",
             nameLoc, operand, source, file,
         )
         else -> null

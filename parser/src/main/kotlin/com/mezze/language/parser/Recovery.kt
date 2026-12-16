@@ -10,10 +10,12 @@ import com.mezze.language.parser.internal.Lexer
 import com.mezze.language.parser.internal.Token
 import com.mezze.language.parser.internal.TokenType
 import com.mezze.language.parser.internal.doExpression
+import com.mezze.language.parser.internal.expression
 import com.mezze.language.parser.internal.lib.ParseResult
 import com.mezze.language.parser.internal.lib.TokenBuffer
 import com.mezze.language.parser.internal.lib.TokenStream
 import com.mezze.language.parser.internal.resolveParsedImplDeclarations
+import com.mezze.language.parser.internal.unexpectedCharacter
 
 /*
  * Error recovery: every independent syntax error of a file in one pass, and the declarations
@@ -33,10 +35,11 @@ import com.mezze.language.parser.internal.resolveParsedImplDeclarations
  * - A string left open runs on, a string being allowed to span lines, to the next quote however
  *   far down. When a failure is inside such a string's declaration and the string swallowed a
  *   line that starts a declaration, the file is read again with that string ended there.
- * - Inside a `do` block, the statements after a broken one are read too, each from its own line
- *   at the block's column, so two broken statements give two errors. A statement read that way
- *   whose only fault is the block's shape (it ends with a `let`) is not reported: that is what
- *   the broken statement did to the block.
+ * - A declaration that parses only because the parser passed over a character it has no use for
+ *   (`let x = 2 $ 4`) is broken all the same: that character is its one error.
+ * - After a broken line, the lines after it are read too, at every level of nesting it is in:
+ *   the statements of each enclosing `do` block, the arms of each enclosing `match`, so two broken
+ *   statements give two errors however deep they are (see [laterStatementErrors]).
  *
  * At most [MAX_PARSE_ERRORS] are reported; then one P0141 says the rest was not read.
  */
@@ -194,7 +197,19 @@ private fun ParseSession.recoverFrom(
         while (stream.current()?.type != TokenType.EOF) {
             if (errors.size >= MAX_PARSE_ERRORS) { stoppedAt = stream.current(); break }
             val start = stream.position
-            when (val result = parsedTopLevelItem(stream)) {
+            val result = parsedTopLevelItem(stream)
+            // A declaration that parsed only because the parser passed over a character it has no
+            // use for (`let x = 2 $ 4`) is broken all the same: that character is its one error.
+            val strayAt = if (result !is ParseResult.Success) -1 else {
+                val extent = maxOf(syncPoint(tokens, start), result.remaining.position)
+                (start until extent).firstOrNull { tokens[it].type == TokenType.ERROR }?.also { stray ->
+                    brokenRanges.add(start to extent)
+                    brokenErrorAt.add(tokens[stray].position)
+                    for (i in stray + 1 until extent) if (tokens[i].type == TokenType.ERROR) silencedLexErrors.add(i)
+                    stream = TokenStream(buffer, extent)
+                } ?: -1
+            }
+            if (strayAt < 0) when (result) {
                 is ParseResult.Success -> {
                     val decl = attachAnnotationsToDecl(result.value, pendingBlock)
                     decls.add(decl)
@@ -219,6 +234,20 @@ private fun ParseSession.recoverFrom(
                     if (lexError != null) {
                         brokenErrorAt.add(tokens[lexError].position)
                         for (i in lexError + 1 until end) if (tokens[i].type == TokenType.ERROR) silencedLexErrors.add(i)
+                    } else if (strayItem(result, tokens, start)) {
+                        // Not a declaration: what is left of the one before it, or something else at the top.
+                        val prev = parsedRanges.lastOrNull()
+                        val follows = prev != null && decls.size == parsedRanges.size &&
+                            (prev.second until start).all { isTrivia(tokens[it]) } &&
+                            (tokens[start].column > 1 || tokens[start].line == tokens[lastCode(tokens, prev.first, prev.second)].line)
+                        val error = if (follows) {
+                            decls.removeAt(decls.size - 1)
+                            parsedRanges.removeAt(parsedRanges.size - 1)
+                            brokenRanges[brokenRanges.size - 1] = prev!!.first to end
+                            leftOver(tokens, prev.first, start, end, source, file)
+                        } else notADeclaration(tokens, start, source, file)
+                        brokenErrorAt.add(error.position)
+                        errors.add(error)
                     } else {
                         val located = locate(result, tokens, start, end, source, file)
                         brokenErrorAt.add(located.position)
@@ -273,7 +302,69 @@ private fun syncPoint(tokens: Array<Token>, start: Int): Int {
     return j
 }
 
-private fun lexError(t: Token, source: String, file: String?, runaway: Set<Int>): ParseException {
+/**
+ * Whether [failure], of the top-level item at token [start], is that nothing there starts one:
+ * no declaration word, and the parser's generic "expected" at that very token (which names
+ * whichever kind of declaration it tried last, as in "Expected 'effect'").
+ */
+private fun strayItem(failure: ParseResult.Failure, tokens: Array<Token>, start: Int): Boolean {
+    val t = tokens[start]
+    return t.type !in DECLARATION_STARTS && failure.code == ErrorCode.UNCATEGORIZED &&
+        failure.line == t.line && failure.column == t.column
+}
+
+/** The last token of tokens [from] until [to] that is not trivia. */
+private fun lastCode(tokens: Array<Token>, from: Int, to: Int): Int {
+    var k = to - 1
+    while (k > from && isTrivia(tokens[k])) k--
+    return k
+}
+
+/**
+ * Token [at] (and what follows it, up to [end]) continues the declaration at [declStart], which
+ * parsed complete without it: said at [at], with what the declaration's kind says was meant.
+ */
+private fun leftOver(tokens: Array<Token>, declStart: Int, at: Int, end: Int, source: String, file: String?): ParseException {
+    val t = tokens[at]
+    var k = declStart
+    while (k < at && (isTrivia(tokens[k]) || tokens[k].type == TokenType.PUB)) k++
+    val kind = tokens[k].type
+    val (message, hint) = when {
+        t.type == TokenType.ARROW ->
+            "Unexpected `->`: a lambda's parameters go in braces" to
+                "write `{ x } -> …`, or with types `{ x: Int } -> …` (not `(x) -> …` or `x -> …`)"
+        t.type == TokenType.PIPE && (kind == TokenType.TYPE || kind == TokenType.NEWTYPE) ->
+            "A variant type lists its cases between two `|`, separated by commas" to
+                "write `type C = |Red, Green|`; a case may carry fields: `|Circle { r: Float }, Square { side: Float }|`"
+        t.type == TokenType.DOT && kind == TokenType.USE -> {
+            val path = (k + 1 until end).filter { tokens[it].type == TokenType.IDENTIFIER && tokens[it].line == t.line }
+                .joinToString("::") { tokens[it].text }
+            "A module path is separated by `::`, not `.`" to "write `use $path`"
+        }
+        else -> "Unexpected ${tokenGotDescription(t)}: the declaration before it is complete without it" to
+            "remove it, or put it where it belongs in that declaration"
+    }
+    return ParseException(
+        message, t.position, t.line, t.column, source, file,
+        length = lengthOnLine(t, source), code = ErrorCode.P0101_EXPECTED_TOKEN, hints = listOf(hint),
+    )
+}
+
+/** Token [at] starts no declaration, at the top of the file or after a complete one. */
+private fun notADeclaration(tokens: Array<Token>, at: Int, source: String, file: String?): ParseException {
+    val t = tokens[at]
+    val next = tokens.getOrNull(at + 1)
+    val comment = t.type == TokenType.SLASH && next != null && next.line == t.line && next.column == t.column + 1 &&
+        (next.type == TokenType.SLASH || next.type == TokenType.STAR)
+    return ParseException(
+        "Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got ${tokenGotDescription(t)}",
+        t.position, t.line, t.column, source, file,
+        length = lengthOnLine(t, source), code = ErrorCode.P0101_EXPECTED_TOKEN,
+        hints = if (comment) listOf("a comment starts with `#`: `# like this`") else listOf("each declaration starts in column 1 with its word: `let x = 1`"),
+    )
+}
+
+private fun lexError(t: Token,source: String, file: String?, runaway: Set<Int>): ParseException {
     val unterminated = t.text.startsWith("Unterminated string")
     val hints = if (!unterminated) emptyList() else if (t.position in runaway) {
         val nl = source.indexOf('\n', t.position)
@@ -294,11 +385,12 @@ private fun lexError(t: Token, source: String, file: String?, runaway: Set<Int>)
             "a string may span lines: this one ran on into the declaration at line $line",
         )
     } else listOf("add a closing `\"` to terminate the string literal")
+    val (message, charHints) = unexpectedCharacter(t.text)
     return ParseException(
-        if (t.text.length == 1) "Unexpected character '${t.text}'" else t.text,
+        message,
         t.position, t.line, t.column, source, file,
         code = if (unterminated) ErrorCode.P0001_UNTERMINATED_STRING else ErrorCode.P0002_UNEXPECTED_CHARACTER,
-        hints = hints,
+        hints = if (unterminated) hints else charHints,
     )
 }
 
@@ -455,9 +547,20 @@ private fun nextLine(tokens: Array<Token>, i: Int, limit: Int): Int {
 }
 
 /**
- * The errors of the statements after the one [first] is in, when that one is a statement of a
- * `do` block: each later statement line at the block's column is read as a block of its own,
- * up to the line that leaves the block. Only within the declaration's tokens [start] until [end].
+ * The errors after [first] in the declaration's tokens [start] until [end], found by reading on
+ * from the line after the broken one, at every nesting level that line is in:
+ *
+ * - a line that is a statement of a `do` block is read with the statements after it at its
+ *   column, as a block of their own;
+ * - a line that is an arm of a `match` has its body read as an expression;
+ * - any other line is passed over.
+ *
+ * Each unit is read only up to a bracket it did not open, so a line closing what the broken
+ * statement opened is not taken for a statement. After a unit, reading goes on from the line
+ * after it: deeper, at its level, or out to the levels around it, so a broken statement inside a
+ * `do` in a `match` arm, or in a lambda in a `do`, does not hide the statements after the nested
+ * block. A unit whose only fault is the block's shape (it ends with a `let`) is not reported:
+ * that is what the broken statement did to the block.
  */
 private fun ParseSession.laterStatementErrors(
     first: ParseException,
@@ -468,48 +571,110 @@ private fun ParseSession.laterStatementErrors(
     file: String?,
 ): List<ParseException> {
     val found = ArrayList<ParseException>()
-    var error = first
+    var at = tokenAt(tokens, first.line, first.column)
+    if (at !in start until end) return found
+    // Lines deeper than this column, after [at], belong to the unit [at] is in.
+    var column = tokens[lineStart(tokens, at)].column
     while (found.size < MAX_PARSE_ERRORS) {
-        val at = tokenAt(tokens, error.line, error.column)
-        if (at !in start until end) return found
-        val lineHead = lineStart(tokens, at)
-        val column = tokens[lineHead].column
-        if (column <= 1 || !inDoBlock(tokens, lineHead, start)) return found
-        // The next line at the block's column, past the broken statement's own continuation lines.
         var next = nextLine(tokens, at, end)
         while (next < end && tokens[next].column > column) next = nextLine(tokens, next, end)
-        if (next >= end || tokens[next].column < column) return found
-        var blockEnd = next
-        while (blockEnd < end && (blockEnd == next || tokens[blockEnd].column >= column)) blockEnd = nextLine(tokens, blockEnd, end)
-        val eofAt = tokens[blockEnd.coerceAtMost(tokens.size - 1)]
-        val slice = ArrayList<Token>(blockEnd - next + 2)
-        slice.add(Token(TokenType.DO, "do", tokens[next].position, tokens[next].line, tokens[next].column))
-        for (i in next until blockEnd) slice.add(tokens[i])
+        if (next >= end || tokens[next].column <= 1) return found
+        val head = tokens[next]
+        // A line that closes a bracket opened above: part of the statement that opened it.
+        if (isCloser(head.type)) {
+            at = next
+            column = head.column
+            continue
+        }
+        val opener = blockOpener(tokens, next, start)
+        val slice = ArrayList<Token>()
+        val unitEnd: Int
+        when (opener) {
+            TokenType.DO -> {
+                var blockEnd = next
+                while (blockEnd < end && (blockEnd == next || tokens[blockEnd].column >= head.column)) blockEnd = nextLine(tokens, blockEnd, end)
+                unitEnd = balancedEnd(tokens, next, blockEnd)
+                slice.add(Token(TokenType.DO, "do", head.position, head.line, head.column))
+                for (i in next until unitEnd) slice.add(tokens[i])
+            }
+            TokenType.IS -> {
+                var armEnd = nextLine(tokens, next, end)
+                while (armEnd < end && tokens[armEnd].column > head.column) armEnd = nextLine(tokens, armEnd, end)
+                unitEnd = balancedEnd(tokens, next, armEnd)
+                // The arm's body: what follows its first `->` outside brackets.
+                var depth = 0
+                var arrow = -1
+                for (i in next until unitEnd) {
+                    val ty = tokens[i].type
+                    if (closerOf(ty) != null) depth++
+                    else if (isCloser(ty)) depth--
+                    else if (ty == TokenType.ARROW && depth == 0) { arrow = i; break }
+                }
+                if (arrow >= 0) for (i in arrow + 1 until unitEnd) slice.add(tokens[i])
+            }
+            else -> unitEnd = nextLine(tokens, next, end)
+        }
+        val unitLast = maxOf(next, unitEnd - 1)
+        if (slice.all { isTrivia(it) || it.type == TokenType.DO }) {
+            at = unitLast
+            column = head.column
+            continue
+        }
+        val eofAt = tokens[unitEnd.coerceAtMost(tokens.size - 1)]
         slice.add(Token(TokenType.EOF, "", eofAt.position, eofAt.line, eofAt.column))
-        val r = doExpression(TokenStream(slice))
-        if (r !is ParseResult.Failure || r.code in BLOCK_SHAPE) return found
         val sliceTokens = slice.toTypedArray()
-        if (r.line > 0 && tokenAt(sliceTokens, r.line, r.column).let { it < 1 || it >= sliceTokens.size - 1 }) return found
-        error = locate(r, sliceTokens, 1, sliceTokens.size - 1, source, file)
+        val firstCode = if (opener == TokenType.DO) 1 else 0
+        val r = if (opener == TokenType.DO) doExpression(TokenStream(slice)) else expression(TokenStream(slice))
+        val failure = (r as? ParseResult.Failure)?.takeIf { f ->
+            f.code !in BLOCK_SHAPE &&
+                !(f.line > 0 && tokenAt(sliceTokens, f.line, f.column).let { it < firstCode || it >= sliceTokens.size - 1 })
+        }
+        if (failure == null) {
+            at = unitLast
+            column = head.column
+            continue
+        }
+        val error = locate(failure, sliceTokens, firstCode, sliceTokens.size - 1, source, file)
         if (error.code == ErrorCode.P0140_UNCLOSED_DELIMITER) return found
+        val errorAt = tokenAt(tokens, error.line, error.column)
+        if (errorAt <= at || errorAt >= end) return found
         found.add(error)
+        at = errorAt
+        column = tokens[lineStart(tokens, at)].column
     }
     return found
 }
 
+private fun isCloser(type: TokenType) = type == TokenType.RPAREN || type == TokenType.RBRACKET || type == TokenType.RBRACE
+
+/** Tokens [from] until [to], cut before a closing bracket that nothing in them opened. */
+private fun balancedEnd(tokens: Array<Token>, from: Int, to: Int): Int {
+    var depth = 0
+    for (i in from until to) {
+        val ty = tokens[i].type
+        if (closerOf(ty) != null) depth++
+        else if (isCloser(ty)) {
+            if (depth == 0) return i
+            depth--
+        }
+    }
+    return to
+}
+
 /**
- * Whether the line starting at token [head] is a statement of a `do` block: walking up over the
- * lines at its column or deeper, the line above the block's first statement ends in `do`.
+ * What the line starting at token [head] is inside: walking up over the lines at its column or
+ * deeper, the last token of the line above them (`do` for a statement of a block, `is` for an arm
+ * of a `match`); null when the declaration's first line is reached.
  */
-private fun inDoBlock(tokens: Array<Token>, head: Int, start: Int): Boolean {
+private fun blockOpener(tokens: Array<Token>, head: Int, start: Int): TokenType? {
     val column = tokens[head].column
     var first = head
     while (true) {
         var prev = first - 1
         while (prev >= start && isTrivia(tokens[prev])) prev--
-        if (prev < start) return false
+        if (prev < start) return null
         val prevHead = lineStart(tokens, prev)
-        if (tokens[prevHead].column < column) return tokens[prev].type == TokenType.DO
+        if (tokens[prevHead].column < column) return tokens[prev].type
         first = prevHead
     }
 }

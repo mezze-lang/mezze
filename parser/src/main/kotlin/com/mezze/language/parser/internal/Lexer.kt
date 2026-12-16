@@ -484,11 +484,8 @@ class Lexer(
                         advance()
                     }
                 }
-                current() == '\n' -> {
-                    line++
-                    column = 1
-                    advance()
-                }
+                // advance() counts the newline itself: counting it here too put every line
+                // after a multi-line interpolation one further down per newline in it.
                 else -> advance()
             }
         }

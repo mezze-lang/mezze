@@ -221,7 +221,7 @@ class CheckCommand {
                         // A file with errors shows its warnings beside them.
                         println()
                         printWarnings(result.warnings, source)
-                        println(CheckReport.summary(1, CheckReport.Counts(parseResult.errors.size, result.warnings.size, result.warnings.size)))
+                        println(CheckReport.summary(modulesRead(file), CheckReport.Counts(parseResult.errors.size, result.warnings.size, result.warnings.size)))
                         kotlin.system.exitProcess(3)
                     }
                     printWarnings(result.warnings, source)
@@ -232,7 +232,7 @@ class CheckCommand {
                         println()
                         println("Parse: ${String.format("%.1f", parseTime)}ms | Check: ${String.format("%.1f", typeCheckTime)}ms | Total: ${String.format("%.1f", totalTime)}ms")
                     }
-                    println(CheckReport.summary(1, CheckReport.Counts(0, result.warnings.size, result.warnings.size)))
+                    println(CheckReport.summary(modulesRead(file), CheckReport.Counts(0, result.warnings.size, result.warnings.size)))
                 }
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> {
                     if (jsonMode) {
@@ -251,17 +251,16 @@ class CheckCommand {
                     val total = parseResult.errors.size + result.errors.size
                     if (total > 1) {
                         println()
-                        val parts = buildList {
-                            if (parseResult.errors.isNotEmpty()) add("${parseResult.errors.size} parse")
-                            if (result.errors.isNotEmpty()) add("${result.errors.size} type")
-                        }
-                        println("($total errors: ${parts.joinToString(" + ")})")
+                        // By kind: an imported module's syntax error is a syntax error, a `use` that fails an import error.
+                        val kinds = result.errors.groupingBy { ErrorKind.of(it) }.eachCount().toMutableMap()
+                        kinds.merge(ErrorKind.SYNTAX, parseResult.errors.size, Int::plus)
+                        println("($total errors: ${ErrorKind.breakdown(kinds)})")
                     }
                     printExplainHint(result.errors.map { it.code })
                     // A file with errors shows its warnings beside them.
                     if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
                     val errors = parseResult.errors.size + result.errors.size
-                    println(CheckReport.summary(1, CheckReport.Counts(errors, result.warnings.size, result.warnings.size)))
+                    println(CheckReport.summary(modulesRead(file), CheckReport.Counts(errors, result.warnings.size, result.warnings.size)))
                     kotlin.system.exitProcess(if (parseResult.errors.isNotEmpty()) 3 else 4)
                 }
             }

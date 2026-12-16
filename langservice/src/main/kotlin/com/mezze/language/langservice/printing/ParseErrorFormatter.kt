@@ -18,9 +18,10 @@ import com.mezze.language.typechecker.SourceContext
  *      |       ^^^
  *      |
  *
- * Long-form fix advice baked into legacy parser messages is trimmed to
- * the first short sentence; the rest is dropped (will eventually move
- * behind `mez --explain CODE`).
+ * A message that runs on past its first sentence is shown as that sentence;
+ * the rest of its first line, the advice, is shown as a hint when the error
+ * has none of its own (`Function calls must use {} syntax.` and then how).
+ * Lines after the first (worked examples) are dropped.
  */
 object ParseErrorFormatter {
 
@@ -80,7 +81,8 @@ object ParseErrorFormatter {
             appendLine("$padding |")
         }
 
-        for (hint in error.hints) {
+        val advice = adviceAfterFirstSentence(error.errorMessage)
+        for (hint in error.hints.ifEmpty { listOfNotNull(advice) }) {
             appendLine("  = hint: $hint")
         }
     }.trimEnd()
@@ -91,6 +93,13 @@ object ParseErrorFormatter {
      * For Rust-style output we want a single-line headline. Keep just the
      * first sentence (up to the first `\n` or `.`-followed-by-space).
      */
+    /** The rest of [raw]'s first line after the sentence [trimToFirstSentence] keeps; null when there is none. */
+    private fun adviceAfterFirstSentence(raw: String): String? {
+        val firstLine = raw.substringBefore('\n').trim()
+        val dotIdx = firstLine.indexOf(". ")
+        return if (dotIdx > 0) firstLine.substring(dotIdx + 2).trim().takeIf { it.isNotEmpty() } else null
+    }
+
     private fun trimToFirstSentence(raw: String): String {
         val firstLine = raw.substringBefore('\n').trim()
         // If the first line is itself a multi-sentence blob, keep just sentence 1.

@@ -153,7 +153,19 @@ internal fun checkUndefinedVariables(
                 add(FixHint.Import(undefinedVar.loc!!, undefinedVar.name, importFrom))
             }
         }
-        TypeChecker.TypeCheckError(
+        if (!undefinedVar.isQualified && !undefinedVar.called && undefinedVar.name == "return") {
+            // `return` alone, with no `return` imported: another language's keyword, as `return x` is to the
+            // parser (P0139); the same words. Called (`return { val = x }`), it is early_return's function, and
+            // the message above names its import. The import stays a fix either way.
+            TypeChecker.TypeCheckError(
+                phase = "Validation",
+                message = com.mezze.language.parsedast.diagnostics.ForeignSyntax.RETURN_MESSAGE,
+                loc = undefinedVar.loc,
+                code = ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+                hints = listOf(com.mezze.language.parsedast.diagnostics.ForeignSyntax.returnHint(null)),
+                fixHints = undefFixHints,
+            )
+        } else TypeChecker.TypeCheckError(
             phase = "Validation",
             message = message,
             loc = undefinedVar.loc,

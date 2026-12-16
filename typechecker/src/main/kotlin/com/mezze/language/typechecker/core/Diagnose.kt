@@ -783,7 +783,8 @@ internal class Diagnosis(private val c: Checker) {
             if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && inLets) {
                 family("undefined")
                 val name = e.qualifier?.let { "${it.segments.joinToString("::")}::${e.localName}" } ?: e.localName
-                undefined += UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null)
+                undefined += UndefinedVariable(name, e.loc, e.qualifier?.let { ModulePath(it.segments) }, e.qualifier != null,
+                    called = (outer as? ParsedFunctionCall)?.function === e)
                 return DVar(e.localName, e.qualifier, e.loc, s.fresh()).also { it.open = true; it.undefined = true }
             }
             // An ability or an effect named where a value goes: reported with the names nothing defines.

@@ -8,5 +8,7 @@ data class UndefinedVariable(
     val name: String,
     val loc: Loc?,
     val qualifier: ModulePath? = null,
-    val isQualified: Boolean = false
+    val isQualified: Boolean = false,
+    /** Whether it is the function of a call (`return { val = x }`), not a value written alone. */
+    val called: Boolean = false,
 )

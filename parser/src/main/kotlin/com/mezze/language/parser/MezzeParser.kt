@@ -146,9 +146,10 @@ internal class ParseSession {
 
             tokens.find { it.type == TokenType.ERROR }?.let { bad ->
                 throw ParseException(
-                    if (bad.text.length == 1) "Unexpected character '${bad.text}'" else bad.text,
+                    com.mezze.language.parser.internal.unexpectedCharacter(bad.text).first,
                     bad.position, bad.line, bad.column, source, file,
                     code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER,
+                    hints = com.mezze.language.parser.internal.unexpectedCharacter(bad.text).second,
                 )
             }
 
@@ -226,9 +227,10 @@ internal class ParseSession {
             initParseBudget(tokens.size)
             tokens.find { it.type == TokenType.ERROR }?.let { bad ->
                 throw ParseException(
-                    if (bad.text.length == 1) "Unexpected character '${bad.text}'" else bad.text,
+                    com.mezze.language.parser.internal.unexpectedCharacter(bad.text).first,
                     bad.position, bad.line, bad.column, source, file,
                     code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER,
+                    hints = com.mezze.language.parser.internal.unexpectedCharacter(bad.text).second,
                 )
             }
             val stream = TokenStream(tokens)
@@ -400,19 +402,12 @@ internal class ParseSession {
             val firstError = tokens.find { it.type == com.mezze.language.parser.internal.TokenType.ERROR }
             if (firstError != null) {
                 val isUnterminatedString = firstError.text.startsWith("Unterminated string")
-                val msg = if (firstError.text.length == 1) {
-                    "Unexpected character '${firstError.text}'"
-                } else {
-                    firstError.text
-                }
+                val msg = com.mezze.language.parser.internal.unexpectedCharacter(firstError.text).first
                 val lexCode = if (isUnterminatedString)
                     com.mezze.language.parsedast.diagnostics.ErrorCode.P0001_UNTERMINATED_STRING
                 else
                     com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER
-                val lexHints = if (isUnterminatedString)
-                    listOf("add a closing `\"` to terminate the string literal")
-                else
-                    emptyList()
+                val lexHints = com.mezze.language.parser.internal.unexpectedCharacter(firstError.text).second
                 throw ParseException(
                     msg,
                     firstError.position,

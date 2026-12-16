@@ -68,6 +68,7 @@ object JsonDiagnosticFormatter {
 
     fun fromParseException(e: ParseException): DiagnosticJson = DiagnosticJson(
         severity = Severity.ERROR,
+        kind = ErrorKind.SYNTAX,
         code = e.code.takeIf { it != ErrorCode.UNCATEGORIZED }?.display(),
         message = e.errorMessage,
         location = SourceLocationJson(
@@ -102,6 +103,7 @@ object JsonDiagnosticFormatter {
      */
     fun fromTypeCheckError(e: TypeChecker.TypeCheckError): DiagnosticJson = DiagnosticJson(
         severity = Severity.ERROR,
+        kind = ErrorKind.of(e),
         code = e.code.takeIf { it != ErrorCode.UNCATEGORIZED }?.display(),
         message = e.message,
         location = e.loc?.toJson(),
@@ -114,6 +116,7 @@ object JsonDiagnosticFormatter {
 
     fun fromModuleError(e: ModuleError): DiagnosticJson = DiagnosticJson(
         severity = Severity.ERROR,
+        kind = ErrorKind.IMPORT,
         code = e.code.takeIf { it != ErrorCode.UNCATEGORIZED }?.display(),
         message = e.message ?: e.javaClass.simpleName,
         location = extractModuleErrorLoc(e)?.toJson(),
@@ -161,7 +164,7 @@ object JsonDiagnosticFormatter {
             status = Status.OK,
             file = file,
             app = app,
-            summary = SummaryJson(errors = 0, warnings = warningDiags.size),
+            summary = SummaryJson(errors = 0, syntaxErrors = 0, importErrors = 0, typeErrors = 0, warnings = warningDiags.size),
             diagnostics = warningDiags,
             bindings = bindings,
         )
@@ -170,11 +173,18 @@ object JsonDiagnosticFormatter {
     fun errors(file: String?, app: String?, diagnostics: List<DiagnosticJson>): CheckResultJson {
         val errorCount = diagnostics.count { it.severity == Severity.ERROR }
         val warningCount = diagnostics.count { it.severity == Severity.WARNING }
+        val kinds = diagnostics.filter { it.severity == Severity.ERROR }.groupingBy { it.kind ?: ErrorKind.of(it.code) }.eachCount()
         return CheckResultJson(
             status = if (errorCount == 0) Status.OK else Status.ERRORS,
             file = file,
             app = app,
-            summary = SummaryJson(errors = errorCount, warnings = warningCount),
+            summary = SummaryJson(
+                errors = errorCount,
+                syntaxErrors = kinds[ErrorKind.SYNTAX] ?: 0,
+                importErrors = kinds[ErrorKind.IMPORT] ?: 0,
+                typeErrors = kinds[ErrorKind.TYPE] ?: 0,
+                warnings = warningCount,
+            ),
             diagnostics = diagnostics,
             bindings = emptyList(),
         )
@@ -290,12 +300,52 @@ data class CheckResultJson(
     val positions: String = JsonDiagnosticFormatter.POSITIONS,
 )
 
+/**
+ * The counts of a check. [errors] is every error; [syntaxErrors], [importErrors] and [typeErrors]
+ * split it by [ErrorKind], an imported module's syntax errors among the syntax errors.
+ */
 @Serializable
-data class SummaryJson(val errors: Int, val warnings: Int)
+data class SummaryJson(
+    val errors: Int,
+    val syntaxErrors: Int,
+    val importErrors: Int,
+    val typeErrors: Int,
+    val warnings: Int,
+)
+
+/** What kind of mistake an error is, as a check's summary counts it. */
+enum class ErrorKind(val label: String) {
+    /** The code does not parse: in the file checked or in a module it imports. */
+    SYNTAX("syntax"),
+    /** A `use` that cannot be satisfied: a module not found, a name it does not export, one that did not parse there. */
+    IMPORT("import"),
+    /** Everything else the checker finds. */
+    TYPE("type");
+
+    companion object {
+        /** A checker error's kind: a syntax error it carries from a module (phase `Parse`) or a `P` code is syntax; an `M` code, import. */
+        fun of(e: TypeChecker.TypeCheckError): ErrorKind =
+            if (e.phase == "Parse") SYNTAX else of(e.code.takeIf { it != ErrorCode.UNCATEGORIZED }?.display())
+
+        /** The kind a displayed code ([ErrorCode.display]) names; an error without one is a type error. */
+        fun of(code: String?): ErrorKind = when (code?.firstOrNull()) {
+            'P' -> SYNTAX
+            'M' -> IMPORT
+            else -> TYPE
+        }
+
+        /** `1 syntax + 2 type`: each kind of [errors] there is, in this order. */
+        fun breakdown(counts: Map<ErrorKind, Int>): String =
+            entries.mapNotNull { k -> counts[k]?.takeIf { it > 0 }?.let { "$it ${k.label}" } }.joinToString(" + ")
+    }
+}
 
 @Serializable
 data class DiagnosticJson(
     val severity: Severity,
+    /** What [JsonDiagnosticFormatter.errors] counts this error as; not written (the summary carries it). */
+    @kotlinx.serialization.Transient
+    val kind: ErrorKind? = null,
     /** Stable error code (e.g. "T0201", "M0801"). Null for warnings and
      *  for errors that haven't yet been migrated off `UNCATEGORIZED`. */
     val code: String? = null,

@@ -188,6 +188,100 @@ class MultiErrorRecoveryTest {
     }
 
     @Test
+    fun `an error inside a string interpolation is placed inside it`() {
+        // Not at the string's opening quote ("Expected an expression, but got string").
+        val r = recover("let s = \"a \$(1 +) b\"\n")
+        assertEquals(listOf("1:16+1 UNCATEGORIZED"), spans("let s = \"a \$(1 +) b\"\n"))
+        assertEquals("in string interpolation: Expected expression after '+' operator", r.errors.single().errorMessage)
+        // Escapes before it and the string's earlier lines count as written.
+        assertEquals(listOf("2:14+1 UNCATEGORIZED"), spans("let s = \"line1\nl2 \\\"q\\\" \$(x +\n    * 2) b\"\n"))
+        // Its offset in the file is where it is, too.
+        val e = recover("let s = \"a \$(1 +) b\"\n").errors.single()
+        assertEquals(15, e.position)
+    }
+
+    @Test
+    fun `a stray character inside an interpolation is the error, not ignored`() {
+        val src = "let s = \"a \$(f { x = 1 ; y = 2 }) b\"\n"
+        val e = recover(src).errors.single()
+        assertEquals(ErrorCode.P0002_UNEXPECTED_CHARACTER, e.code)
+        assertEquals(1 to 24, e.line to e.column)
+    }
+
+    @Test
+    fun `lines after a multi-line interpolation keep their line numbers`() {
+        // Each newline inside `$( … )` was counted twice: the error below was reported two lines too far down.
+        val src = "let s = \"a \$(f {\n  x = 1\n}) b\"\n\nlet t = = 3\n"
+        assertEquals(listOf("5:9+1 UNCATEGORIZED"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
+    }
+
+    @Test
+    fun `broken statements in a do inside a match arm are all reported, in every arm`() {
+        val src = "let f = { y: Int } -> match y is\n  1 -> do\n    let a = = 1\n    let b = = 2\n    a\n  _ -> do\n    let c = = 3\n    c\n"
+        assertEquals(listOf("3:13+1 UNCATEGORIZED", "4:13+1 UNCATEGORIZED", "7:13+1 UNCATEGORIZED"), spans(src))
+    }
+
+    @Test
+    fun `broken statements after a nested block are reported too`() {
+        // A lambda's `do` inside a `do`: the outer block's statements after it.
+        val lambda = "let f = { y: Int } -> do\n  let g = { z: Int } -> do\n    let a = = 1\n    let b = = 2\n    a\n  let h = = 5\n  g { z = 1 }\n"
+        assertEquals(listOf("3:13+1 UNCATEGORIZED", "4:13+1 UNCATEGORIZED", "6:11+1 UNCATEGORIZED"), spans(lambda))
+        // A `match` inside a `do`: past its other arms, to the block's statements.
+        val match = "let f = { y: Int } -> do\n  let a = 1\n  let g = match y is\n    1 -> do\n      let b = = 2\n      b\n    _ -> 2\n  let c = = 4\n  c\n"
+        assertEquals(listOf("5:15+1 UNCATEGORIZED", "8:11+1 UNCATEGORIZED"), spans(match))
+    }
+
+    @Test
+    fun `a line closing what a broken statement opened is not read as a statement`() {
+        val src = "let f = { y: Int } -> do\n  let r = {\n    a = = 1\n  }\n  let c = = 2\n  r\n"
+        assertEquals(listOf("3:9+1 UNCATEGORIZED", "5:11+1 UNCATEGORIZED"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
+    }
+
+    @Test
+    fun `a stray character in a declaration that otherwise parses breaks it, once`() {
+        // `$` was skipped: `let x = 2` parsed, and the `4` after it was a top-level expression of its own.
+        val src = "let x = 2 \$ 4\nlet y = x + 1\nlet z = 1\n"
+        val r = recover(src)
+        val e = r.errors.single()
+        assertEquals(ErrorCode.P0002_UNEXPECTED_CHARACTER, e.code)
+        assertEquals(1 to 11, e.line to e.column)
+        assertEquals("`\$` is not a Mezze operator", e.errorMessage)
+        assertTrue(e.hints.any { "only inside one" in it }, e.hints.toString())
+        assertEquals(listOf("y", "z"), names(r.module.decls))
+        assertEquals(listOf(2), r.dependsOnBroken.map { it.startLine })
+        assertTrue("x" in r.brokenNames)
+        // `~` is a token (a quote's splice); the `$` after it is still the one error.
+        val r2 = recover("let x = 2 ~ 3 \$ 4\n")
+        assertEquals(listOf("1:15+1 P0002"), spans("let x = 2 ~ 3 \$ 4\n"))
+        assertTrue(r2.module.decls.isEmpty())
+        // A `;` says what Mezze writes instead.
+        assertEquals("Mezze has no `;`: each statement goes on its own line", recover("let a = 1; let b = 2\n").errors.single().errorMessage)
+    }
+
+    @Test
+    fun `what is left after a complete declaration is its error, not a declaration of its own`() {
+        // Each was "Expected 'effect' but got …", the last kind of declaration tried, and what had parsed
+        // (`let f = (x)`, `type C = Red`, `use std`) was checked as if it were the declaration.
+        fun one(src: String): ParseException = recover(src).errors.single()
+        val lambda = one("let f = (x) -> x + 1\n")
+        assertEquals("Unexpected `->`: a lambda's parameters go in braces", lambda.errorMessage)
+        assertEquals(1 to 13, lambda.line to lambda.column)
+        assertEquals("Unexpected `->`: a lambda's parameters go in braces", one("let f = x -> x + 1\n").errorMessage)
+        val variant = one("type C = Red | Green\n")
+        assertEquals("A variant type lists its cases between two `|`, separated by commas", variant.errorMessage)
+        assertEquals(1 to 14, variant.line to variant.column)
+        val use = one("use std.int\n")
+        assertEquals("A module path is separated by `::`, not `.`", use.errorMessage)
+        assertEquals(listOf("write `use std::int`"), use.hints)
+        val r = recover("let a = 1\nlet f = (x) -> x + 1\nlet g = f\n")
+        assertEquals(listOf("a"), names(r.module.decls).filter { it != "g" })
+        assertTrue("f" in r.brokenNames && r.dependsOnBroken.map { it.startLine } == listOf(3), r.dependsOnBroken.toString())
+        val top = one("/* hi */\nlet a = 1\n")
+        assertEquals("Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got '/'", top.errorMessage)
+        assertEquals(listOf("a comment starts with `#`: `# like this`"), top.hints)
+    }
+
+    @Test
     fun `a file without errors depends on nothing`() {
         val r = recover("let a = 1\nlet b = a\n")
         assertTrue(r.isSuccess && r.dependsOnBroken.isEmpty() && r.brokenNames.isEmpty())

@@ -5,7 +5,7 @@ object Expected {
         Case("A", "parse", "let x = )") to
             "ERR Expected an expression, but got ')' @8 1:9 UNCATEGORIZED []",
         Case("A", "parse", "let x = \"a \$(1 +) b\"") to
-            "ERR Expected an expression, but got string @8 1:9 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @15 1:16 UNCATEGORIZED []",
         Case("A", "parse", "let x = if 1 then") to
             "ERR Expected an expression, but got end of file @17 1:18 UNCATEGORIZED []",
         Case("A", "parse", "let x = 99999999999999999999") to
@@ -27,11 +27,11 @@ object Expected {
         Case("A", "parse", "let x = {a = 1 +}") to
             "ERR Expected expression after '+' operator @15 1:16 UNCATEGORIZED []",
         Case("A", "parse", "let y = f { a = \"a \$(1 +)\" }") to
-            "ERR Expected an expression, but got string @16 1:17 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @23 1:24 UNCATEGORIZED []",
         Case("A", "parse", "let y = [1, \"a \$(1 +)\"]") to
-            "ERR Expected ',' between seq elements or ']' to close seq, but got string @12 1:13 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 UNCATEGORIZED []",
         Case("A", "parse", "let y = 1 + \"a \$(1 +)\"") to
-            "ERR Expected expression after '+' operator @10 1:11 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 UNCATEGORIZED []",
         Case("A", "rec", "let y = (1 *)\nlet z = 2") to
             "decls=ParsedIntLit@t.mz:2:9-2:9 errors=Expected expression after '*' operator @11 1:12 UNCATEGORIZED []",
         Case("A", "parse", "let x = ()") to
@@ -103,7 +103,7 @@ object Expected {
         Case("C", "rec", "let s = \"}\"\nlet f = {x} -> x\nlet r = {x = 1}") to
             "decls=ParsedStringLit@t.mz:1:9-1:11,ParsedLambda@t.mz:2:9-2:16,ParsedRecordLit@t.mz:3:9-3:15 errors=",
         Case("C", "rec", "let a = {x = 1}}\nlet f = {x} -> x") to
-            "decls=ParsedRecordLit@t.mz:1:9-1:15,ParsedLambda@t.mz:2:9-2:16 errors=Expected 'effect' but got '}' @15 1:16 UNCATEGORIZED []",
+            "decls=ParsedLambda@t.mz:2:9-2:16 errors=Unexpected '}': the declaration before it is complete without it @15 1:16 P0101_EXPECTED_TOKEN [remove it, or put it where it belongs in that declaration]",
         Case("D", "parse", "let caf\u00e9 = 1") to
             "OK ParsedIntLit@t.mz:1:12-1:12",
         Case("D", "parse", "let \u5909\u6570 = 2") to

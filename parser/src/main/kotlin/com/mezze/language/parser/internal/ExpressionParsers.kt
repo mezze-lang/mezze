@@ -170,6 +170,12 @@ internal val ParseSession.ifLetPostfixExpression: Parser<ParsedExpr>
         result
     }
 
+private val BRACE_BODY_OPERATORS = setOf(
+    TokenType.PLUS, TokenType.MINUS, TokenType.STAR, TokenType.SLASH, TokenType.PERCENT,
+    TokenType.EQ, TokenType.NEQ, TokenType.LT, TokenType.GT, TokenType.LTE, TokenType.GTE,
+    TokenType.AND, TokenType.OR, TokenType.PIPE_OP,
+)
+
 internal val ParseSession.lambdaOrRecordExpression: Parser<ParsedExpr>
     get() = { stream ->
         if (stream.current()?.type != TokenType.LBRACE) {
@@ -184,6 +190,36 @@ internal val ParseSession.lambdaOrRecordExpression: Parser<ParsedExpr>
             }
         }
     }
+
+/**
+ * `{ x: Int } x + 1` or `{ x: Int } => x + 1`, [atFirstField] at `x`: typed parameters, then on the
+ * same line a body without the `->` between. Null when the braces are not followed that way (a
+ * record literal written with `:` is P0129's).
+ */
+internal fun ParseSession.lambdaWithoutArrow(atFirstField: TokenStream): ParseResult.Failure? {
+    val params = lambdaParameters(atFirstField) as? ParseResult.Success ?: return null
+    if (params.value !is ParsedLambdaParams.Typed) return null
+    val rbrace = tok(TokenType.RBRACE)(skipNewlines(params.remaining)) as? ParseResult.Success ?: return null
+    val after = rbrace.remaining
+    val next = after.current() ?: return null
+    fatArrowAt(after)?.let {
+        return failAt(
+            it, "`=>` is not Mezze: a lambda's parameters and its body are joined by `->`",
+            com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+            listOf("write `{ … } -> body`, e.g. `{ x: Int } -> x + 1`"),
+        )
+    }
+    val ends = next.type in setOf(
+        TokenType.EOF, TokenType.NEWLINE, TokenType.COMMENT, TokenType.COMMA,
+        TokenType.RPAREN, TokenType.RBRACKET, TokenType.RBRACE,
+    )
+    if (ends || next.line != rbrace.value.line) return null
+    return failAt(
+        next, "Expected `->` after the lambda's parameters, but got ${tokenGotDescription(next)}",
+        com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
+        listOf("a function is its parameters, `->`, then its body: `{ x: Int } -> x + 1`"),
+    )
+}
 
 
 internal val ParseSession.lambdaExpression: Parser<ParsedExpr>
@@ -513,7 +549,21 @@ internal val ParseSession.recordLiteral: Parser<ParsedExpr>
                             val loc = spanLoc(recordStartToken, rbrace.value, file)
                             ParseResult.Success(ParsedRecordLit(collectedEntries, loc), rbrace.remaining)
                         }
-                        is ParseResult.Failure -> rbrace
+                        is ParseResult.Failure -> {
+                            // `{ x + 1 }`: one punned field and then an operator — braces used to group an expression.
+                            val op = stream2.current()
+                            val single = collectedEntries.singleOrNull() as? ParsedRecordEntry.Field
+                            if (op != null && single != null && op.type in BRACE_BODY_OPERATORS &&
+                                (single.value == null || (single.value as? ParsedIdentifier)?.localName == single.name)) {
+                                ParseResult.Failure(
+                                    rbrace.message, rbrace.position, rbrace.line, rbrace.column, rbrace.isFatal, rbrace.code,
+                                    rbrace.hints + listOf(
+                                        "braces make a record (`{ ${single.name} = 1 }`) or a lambda's parameters, not a block",
+                                        "to group an expression, use parentheses: `(${single.name} ${op.text} …)`; a lambda's body needs neither: `{ x: Int } -> x + 1`",
+                                    ),
+                                )
+                            } else rbrace
+                        }
                     }
                 }
             }
@@ -557,7 +607,8 @@ internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
                     // position). Catch it here — otherwise `a` puns as a field and
                     // the stray `:` surfaces later as a misleading "Expected '}'".
                     if (stream1.current()?.type == TokenType.COLON) {
-                        stream1.failure(
+                        // Typed parameters with a body after them: a lambda without its `->`.
+                        lambdaWithoutArrow(stream) ?: stream1.failure(
                             "Record fields bind with `=`, not `:`: write " +
                                 "`{ ${ident.value.text} = value }`. A `:` here reads as a " +
                                 "type annotation, which only belongs in a type position.",
@@ -826,7 +877,7 @@ internal val ParseSession.ifExpression: Parser<ParsedExpr>
                     is ParseResult.Success -> {
                         val stream2 = skipNewlines(condition.remaining)
                         when (val thenToken = tok(TokenType.THEN)(stream2)) {
-                            is ParseResult.Failure -> return@parser thenToken
+                            is ParseResult.Failure -> return@parser ifConditionMistake(stream2) ?: thenToken
                             is ParseResult.Success -> {
                                 val stream3 = skipNewlines(thenToken.remaining)
                                 when (val thenBranch = expression(stream3)) {
@@ -834,7 +885,7 @@ internal val ParseSession.ifExpression: Parser<ParsedExpr>
                                     is ParseResult.Success -> {
                                         val stream4 = skipNewlines(thenBranch.remaining)
                                         when (val elseToken = tok(TokenType.ELSE)(stream4)) {
-                                            is ParseResult.Failure -> return@parser elseToken
+                                            is ParseResult.Failure -> return@parser elseMistake(stream4, elseToken)
                                             is ParseResult.Success -> {
                                                 val stream5 = skipNewlines(elseToken.remaining)
                                                 when (val elseBranch = expression(stream5)) {
@@ -1515,6 +1566,18 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                             "  Pattern2 -> result2",
                                         )
                                     )
+                                } else if (tok != null && tok.line > expr.value.loc.endLine) {
+                                    // `match x` and the arms below: the `is` that ends the line is missing.
+                                    val end = expr.value.loc
+                                    ParseResult.Failure(
+                                        "Expected `is` after the match expression, at the end of its line",
+                                        expr.remaining.getSourcePosition(),
+                                        end.endLine,
+                                        end.endCol + 1,
+                                        isFatal = true,
+                                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0122_MATCH_NEEDS_IS,
+                                        hints = listOf("write `match x is`, then each arm on its own line: `pattern -> result`"),
+                                    )
                                 } else {
                                     isToken
                                 }
@@ -1659,7 +1722,7 @@ internal val ParseSession.matchCase: Parser<ParsedMatchCase>
                                                     is ParseResult.Failure -> expr
                                                 }
                                             }
-                                            is ParseResult.Failure -> arrow
+                                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
                                         }
                                     }
                                     is ParseResult.Failure -> guardExp
@@ -1698,7 +1761,7 @@ internal val ParseSession.matchCase: Parser<ParsedMatchCase>
                                     is ParseResult.Failure -> expr
                                 }
                             }
-                            is ParseResult.Failure -> arrow
+                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
                         }
                     }
                 }
@@ -1859,7 +1922,7 @@ private fun ParseSession.parseIfLetBindingsAndBody(
                         is ParseResult.Failure -> expr
                     }
                 }
-                is ParseResult.Failure -> arrow
+                is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
             }
         }
         is ParseResult.Failure -> {
@@ -2314,6 +2377,16 @@ internal val ParseSession.comparisonExpression: Parser<ParsedExpr>
             if (op?.type == TokenType.EQ || op?.type == TokenType.NEQ ||
                 op?.type == TokenType.LT || op?.type == TokenType.GT ||
                 op?.type == TokenType.LTE || op?.type == TokenType.GTE) {
+                // `<>`: another language's not-equal.
+                val gt = currentStream.peek(1)
+                if (op.type == TokenType.LT && gt != null && gt.type == TokenType.GT && gt.line == op.line && gt.column == op.column + 1) {
+                    result = failAt(
+                        op, "`<>` is not Mezze: not-equal is `!=`",
+                        com.mezze.language.parsedast.diagnostics.ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+                        listOf("write `a != b`"),
+                    )
+                    break
+                }
                 val opStream = skipNewlines(currentStream.advance())
                 val right = additiveExpression(opStream)
                 result = when (right) {
@@ -2433,6 +2506,7 @@ internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
                     result = ParseResult.Failure(
                         "'$doubleOp' is not a valid operator in Mezze" +
                         if (doubleOp == "**") ". For exponentiation, use a function like math::pow"
+                        else if (doubleOp == "//") ". A comment starts with `#`: `# like this`"
                         else "",
                         nextToken.position,
                         nextToken.line,
@@ -2746,6 +2820,12 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                     // For complex expressions (like `@.show {}` followed by newline and identifier),
                     // skip this check as the identifier is likely a separate statement
                     val funcExpr = result.value
+                    // `a and b`: the word another language writes for `&&` (or `||`), on the same line.
+                    if ((token.text == "and" || token.text == "or") && token.line == funcExpr.loc.endLine &&
+                        currentStream.peek(1)?.let { it.line == token.line && it.type != TokenType.NEWLINE && it.type != TokenType.EOF } == true) {
+                        foreignKeywordCall(token.text, tokenLoc(token, currentFile ?: "<unknown>"), currentStream.advance(), currentSource, currentFile)
+                            ?.let { throw it }
+                    }
                     if (funcExpr is ParsedIdentifier) {
                         foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream, currentSource, currentFile)
                             ?.let { throw it }
@@ -2974,7 +3054,7 @@ internal val ParseSession.literalExpression: Parser<ParsedExpr>
                 val loc = tokenLoc(token, file)
 
                 if (hasUnescapedInterpolation(stringContent)) {
-                    parseParsedInterpolatedString(stringContent, stream.advance(), loc)
+                    parseParsedInterpolatedString(stringContent, stream.advance(), loc, token.position + 1)
                 } else {
                     val processedContent = processEscapeSequences(stringContent)
                     ParseResult.Success(
@@ -3051,7 +3131,9 @@ internal fun ParseSession.desugarBinaryOperatorParsed(
 internal fun ParseSession.parseParsedInterpolatedString(
     content: String,
     remaining: TokenStream,
-    loc: Loc
+    loc: Loc,
+    /** Where [content]'s first character is in the file: what an error inside an interpolation is placed by. */
+    contentStart: Int = -1,
 ): ParseResult<ParsedExpr> {
     val parts = mutableListOf<ParsedStringPart>()
     var i = 0
@@ -3099,19 +3181,34 @@ internal fun ParseSession.parseParsedInterpolatedString(
             // Parse the expression inside $(...). Narrowly catch only the
             // exceptions the inner Lexer/parser can actually raise; broader
             // catches mask real bugs (NPE etc.) as parser errors (#209).
+            // Tokens at their place in the file, so an error inside points there, not at the string.
+            val base = if (contentStart >= 0) contentStart + i + 2 else -1
             val exprResult: ParseResult<ParsedExpr> = try {
-                val lexer = Lexer(exprText, startLine = exprStartLine, startColumn = exprStartCol)
-                val tokens = lexer.tokenize()
-                val exprStream = TokenStream(tokens)
-                expression(exprStream)
+                val lexed = Lexer(exprText, startLine = exprStartLine, startColumn = exprStartCol).tokenize()
+                val tokens = if (base < 0) lexed else lexed.map { it.copy(position = it.position + base) }
+                val bad = tokens.firstOrNull { it.type == TokenType.ERROR }
+                if (bad != null) {
+                    val (message, hints) = unexpectedCharacter(bad.text)
+                    ParseResult.Failure(
+                        message = message,
+                        position = if (base < 0) remaining.getSourcePosition() else bad.position,
+                        line = bad.line,
+                        column = bad.column,
+                        isFatal = true,
+                        code = if (bad.text.startsWith("Unterminated string")) com.mezze.language.parsedast.diagnostics.ErrorCode.P0001_UNTERMINATED_STRING
+                            else com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER,
+                        hints = hints,
+                    )
+                } else expression(TokenStream(tokens))
             } catch (e: com.mezze.language.parser.internal.LexerException) {
                 // Lexer error inside the slice — surface the real reason and
                 // point at the start of the interpolation in the file.
                 ParseResult.Failure(
                     message = "in string interpolation: ${e.message ?: "lexer error"}",
-                    position = remaining.getSourcePosition(),
+                    position = if (base < 0) remaining.getSourcePosition() else base,
                     line = exprStartLine,
                     column = exprStartCol,
+                    isFatal = true,
                 )
             }
             when (exprResult) {
@@ -3119,17 +3216,15 @@ internal fun ParseSession.parseParsedInterpolatedString(
                     parts.add(ParsedStringPart.Interpolation(exprResult.value))
                 }
                 is ParseResult.Failure -> {
-                    // Forward the nested failure verbatim — its line/column
-                    // already carry file coordinates (we passed startLine /
-                    // startColumn to the inner Lexer), and its code/hints
-                    // describe the real problem. Just annotate that it
-                    // happened inside an interpolation. Fixes #209.
+                    // The failure inside, where it is: its tokens carry file coordinates. Fatal, so
+                    // no other reading of the code around the string replaces it (#209).
                     return ParseResult.Failure(
-                        message = "in string interpolation: ${exprResult.message}",
+                        message = if ("string interpolation" in exprResult.message) exprResult.message
+                            else "in string interpolation: ${exprResult.message}",
                         position = exprResult.position,
                         line = exprResult.line,
                         column = exprResult.column,
-                        isFatal = exprResult.isFatal,
+                        isFatal = true,
                         code = exprResult.code,
                         hints = exprResult.hints,
                     )
