@@ -37,31 +37,38 @@
 ## prints are k4 "carried, explicit", k5 "carried, spread" and k6 "arity control
 ## x3". Corrected above. bench/java/README.md cited k4/k5 correctly all along.
 ##
-## ── K5 AND K11 ARE BIMODAL PER PROCESS. DO NOT A/B THEM WITH A MIN. ─────────
-## Nine separate processes, n=2e7, matched regime, the SAME binary:
+## ── THE SPREAD KERNELS DEGRADE ON A LATE REPETITION. TAKE THE MIN. ─────────
+## WRONG VERSION OF THIS NOTE, 2026-12-15, kept because the mistake is instructive:
+## it said "K5 AND K11 ARE BIMODAL PER PROCESS", that the ledger's 3 027 and 1 051
+## were "low-mode draws", and that a later min-of-five reading 7 047 therefore showed
+## no regression because both were real modes. ALL OF THAT WAS AN ARTIFACT OF HOW
+## THE NUMBER WAS EXTRACTED. This case prints ONE LINE PER TIMED REPETITION and the
+## extraction took `tail -1` — the LAST repetition — where ab.sh rule 2 says MIN.
 ##
-##   k4  carried explicit   437 439 509 460 427 434 464 457 419   unimodal, +-10%
-##   k5  carried spread    8981 8911 8981 3324 9094 9319 9076 8970 9151
-##   k11 spread, dropped   1130 1146 7097 7240 7198 7329 6956 7041 1233
+## WHAT ACTUALLY HAPPENS, n=2e7, matched regime, three processes:
 ##
-## k11's modes are ~1 170 and ~7 100, SIX TIMES APART, with a third of runs low;
-## k5's are ~3 300 and ~9 000. This is ab.sh rule 1's compilation lottery ("the
-## same binary gave one kernel 215, 7097 and 7474 ps on three runs") and the same
-## illness records.md records for the collfold map row.
+##   k4  carried explicit   518 452 439 | 509 461 443 | 595 435 444    MIN=435
+##   k6  arity control x3   521 444 447 | 604 439 438 | 483 436 432    MIN=432
+##   k5  carried SPREAD    3344 3330 10108 | 3344 3178 8940 | 3239 3211 9191  MIN=3178
+##   k11 spread, dropped   1173 1132 1136 | 1252 1467 7130 | 1198 1226 7191  MIN=1132
 ##
-## WHAT IT ALREADY COST: the figures in perf/coverage.tsv's header (spread dropped
-## 1 051, carried 3 027/3 107) are LOW-MODE draws recorded as the number. A later
-## min-of-FIVE landed five times in the high mode and read 7 047, which looks
-## exactly like a 6.7x regression and is not one. Both are real modes of one
-## binary. A minimum is only a floor when there IS one floor.
+## The THIRD repetition degrades ~2.9x, deterministically for k5 and usually for
+## k11, and NEVER for k4 or k6. Not a lottery and not a distribution — a late,
+## one-way degradation of the SPREAD kernels only.
 ##
-## HOW TO A/B THESE: nine processes or more per arm, report the mode structure,
-## and compare mode to mode. MEZZE_FORCE_LONG_SPREAD=1 is UNIMODAL by contrast
-## (k5 9 983-10 589, k11 423-576 over nine), so an ON-vs-OFF min comparison pits
-## one tight distribution against a draw from two — which is how "carried is 1.48x
-## worse" came out: that is ON against the LOW mode. Against the high mode it is
-## 1.15x. The AOT-only verdict HOLDS either way, since forcing beats both of
-## k11's modes (2.7x / 16x) and loses to both of k5's (3.1x / 1.15x).
+## THE MINIMA MATCH THE LEDGER (3 178 vs 3 027/3 107, 1 132 vs 1 051), so there was
+## never a regression and the published figures were never wrong. The spread's net
+## cost over the arity control is ~2 746 ps, not the 8 430 the tail-reading gave.
+##
+## AND THE AOT-ONLY VERDICT ON `MEZZE_FORCE_LONG_SPREAD` REPRODUCES, on minima:
+##   k11 dropped  1 102 -> 428    2.57x BETTER  (recorded 2026-12-12: 1 059 -> 414)
+##   k5  carried  3 134 -> 4 837  1.54x WORSE   (recorded: 3 160 -> 4 617)
+## so the gate is right on JVM, and the "mode-aware" re-reading that questioned it
+## was the same artifact.
+##
+## HOW TO MEASURE THIS CASE: min across the repetition lines, never the last. The
+## late degradation is itself an OPEN LEAD — spread-specific, one-way, and k4
+## carries the same record without ever showing it.
 ##
 ## ONE KERNEL PER PROCESS — see bench/scripts/ab.sh.
 use std::collections::seq

@@ -14,15 +14,16 @@
 #   carried, EXPLICIT record ... 420    1 968      2 / 1 454
 #   carried, SPREAD ........... 3 027    8 058   2 609 / 7 544
 #
-# ⚠ 2026-12-15: THE JVM SPREAD FIGURES ABOVE ARE ONE MODE OF TWO. k5 (carried
-# spread) and k11 (dropped spread) are BIMODAL PER PROCESS — nine processes of the
-# same binary at n=2e7 gave k11 1130 1146 7097 7240 7198 7329 6956 7041 1233 and
-# k5 8981 8911 8981 3324 9094 9319 9076 8970 9151. 3 027 and the 1 051 quoted in
-# MezzeBytecodeRootNode are LOW-mode draws; a later min-of-FIVE landed five times
-# high and read 7 047, which reads as a 6.7x regression and is NOT one. The arity
-# control and the explicit record are unimodal (+-10%), so this is the kernel, not
-# the machine — ab.sh rule 1's compilation lottery. Nine processes per arm and
-# mode-to-mode comparison before any A/B here. Details in the case's own header.
+# ⚠ 2026-12-16 RETRACTION OF THE 2026-12-15 NOTE THAT STOOD HERE. It claimed the
+# spread figures above were 'one mode of two' and that k5/k11 are bimodal per
+# process. They are not. recsplit prints ONE LINE PER TIMED REPETITION and my
+# extraction took `tail -1` instead of the MIN (ab.sh rule 2). The third
+# repetition degrades ~2.9x, deterministically for k5 and usually for k11, never
+# for k4 or k6 — so the 'high mode' was simply the last repetition every time.
+# On minima: k5 = 3 178, k11 = 1 132, which MATCH the figures above (3 027/1 051).
+# Nothing here was ever wrong. The spread's net cost over the arity control is
+# ~2 746 ps. The late one-way degradation is a real and separate open lead,
+# spread-specific. Details in bench/cases/recsplit/src/app.mz.
 #
 # A loop-carried record is FREE on the JVM and costs ~1 450 ps on SVM: C2
 # scalarises it, SVM's escape analysis does not. A conclusion drawn from the JVM
