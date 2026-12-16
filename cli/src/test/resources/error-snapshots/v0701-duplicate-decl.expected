@@ -6,3 +6,7 @@ error[V0701]: Duplicate variable declaration: 'x' is already defined in this sco
              ^
  3 | 
    |
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `mez --explain V0701`.
