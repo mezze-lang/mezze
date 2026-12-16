@@ -4350,6 +4350,43 @@ class LspFeaturesTest {
         }
     }
 
+    @Test
+    fun `hover on a binding of a generic record or variant alias names each type variable once`() {
+        // A named generic type prints as its name and its arguments. The arguments
+        // were printed each with a naming of its own, so `Pair 'a 'b` read `Pair 'a 'a`.
+        val (uri, _) = openSingleFile("""
+            type Pair 'k 'v = { l: 'k, r: 'v }
+            type Two 'x 'y = | One { a: 'x }, Other { b: 'y } |
+            let first = { p: Pair 'a 'b } -> p.l
+            let both = { p: Pair 'a 'b } -> p
+            let nested = { q: Pair (Pair 'a 'b) 'c } -> q
+            let either = { t: Two 'a 'b } -> t
+            let bound = { p: Pair 'a 'b } -> do
+              let kept = p
+              kept
+            let matched = { p: Pair (Pair 'a 'b) 'c } ->
+              match p is
+                { l = inner, ... } -> inner
+        """.trimIndent())
+        val cases = listOf(
+            Triple(2, 14, "param p : Pair 'a 'b"),
+            Triple(2, 34, "p : Pair 'a 'b"),
+            Triple(3, 13, "param p : Pair 'a 'b"),
+            Triple(3, 32, "p : Pair 'a 'b"),
+            Triple(4, 15, "param q : Pair (Pair 'a 'b) 'c"),
+            Triple(4, 44, "q : Pair (Pair 'a 'b) 'c"),
+            Triple(5, 15, "param t : Two 'a 'b"),
+            Triple(7, 6, "kept : Pair 'a 'b"),
+            Triple(8, 2, "kept : Pair 'a 'b"),
+            Triple(11, 10, "inner : Pair 'a 'b"),
+            Triple(11, 27, "inner : Pair 'a 'b"),
+        )
+        for ((line, ch, expected) in cases) {
+            val content = hoverText(hoverAt(uri, line = line, character = ch) ?: error("no hover at $line:$ch"))
+            assertTrue(content.contains(expected), "$line:$ch: expected \"$expected\" in hover, got: $content")
+        }
+    }
+
     private fun hoverAt(uri: String, line: Int, character: Int): Hover? {
         return server.textDocumentService.hover(HoverParams().apply {
             textDocument = TextDocumentIdentifier(uri)

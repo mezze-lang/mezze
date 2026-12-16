@@ -68,6 +68,11 @@ private fun collectTypeVarsRecursive(
             fieldEntries.forEach { (_, fieldType) ->
                 recurse(fieldType)
             }
+            // A named record's arguments (`Pair 'a 'b`) are what it PRINTS with. They are
+            // normally its fields' variables, met already; a phantom one (`type Tag 'a =
+            // { n: Int }`) is met only here, and one never collected was named apart by
+            // every printer that names this type's variables, and never renamed with them.
+            type.typeArgs.forEach { recurse(it) }
         }
         is MezzeType.VariantType -> {
             val constructorEntries = if (sortFields) {

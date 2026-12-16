@@ -644,7 +644,12 @@ private fun prettyPrintTypeWithAliasesUnshared(
         val aliasName = if (aliasMatch.typeArgs.isEmpty()) {
             aliasMatch.aliasName
         } else {
-            val typeArgsStr = aliasMatch.typeArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintTypeWithAliases(it, typeAliases, showExpansion)) }
+            // Under THIS type's naming: the arguments are its variables, not types of
+            // their own. Each printed alone named its first variable `'a`, so the
+            // parameter `p : Pair 'a 'b` hovered as `Pair 'a 'a`.
+            val typeArgsStr = aliasMatch.typeArgs.joinToString(" ") {
+                parenthesizeTypeArg(prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping))
+            }
             "${aliasMatch.aliasName} $typeArgsStr"
         }
 
@@ -697,7 +702,7 @@ private fun prettyPrintWithAliasCheck(
                 // `Tree 'a`; unifyTypesForAlias sees payload `value: Int`
                 // vs alias `value: 'a`, binds `'a → Int`, returns `[Int]`.
                 inferTypeArguments(type, aliasDef, aliasInfo.typeParams)?.let { concreteArgs ->
-                    val argsStr = concreteArgs.joinToString(" ") { prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping) }
+                    val argsStr = concreteArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping)) }
                     return "$aliasName $argsStr"
                 }
                 val typeVars = mutableListOf<MezzeType>()
@@ -713,7 +718,7 @@ private fun prettyPrintWithAliasCheck(
                     }
                 }
                 if (orderedArgs.size == aliasInfo.typeParams.size) {
-                    val argsStr = orderedArgs.joinToString(" ") { prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping) }
+                    val argsStr = orderedArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping)) }
                     return "$aliasName $argsStr"
                 }
                 if (aliasInfo.typeParams.isNotEmpty()) {
@@ -731,7 +736,7 @@ private fun prettyPrintWithAliasCheck(
         val aliasName = if (aliasMatch.typeArgs.isEmpty()) {
             aliasMatch.aliasName
         } else {
-            val typeArgsStr = aliasMatch.typeArgs.joinToString(" ") { prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping) }
+            val typeArgsStr = aliasMatch.typeArgs.joinToString(" ") { parenthesizeTypeArg(prettyPrintWithAliasCheck(it, typeAliases, showExpansion, typeVarMapping)) }
             "${aliasMatch.aliasName} $typeArgsStr"
         }
 
@@ -854,7 +859,10 @@ private fun findTypeAliasForType(type: MezzeType, typeAliases: Map<String, TypeA
     when (type) {
         is MezzeType.RecordType -> type.identity.displayNameOrNull()?.let { n ->
             typeAliases[n]?.let { info ->
-                val args = if (info.typeParams.isEmpty()) emptyList()
+                // The stamped arguments first, as a variant's are: they are what was
+                // written, a phantom parameter included, which the fields cannot recover.
+                val args = if (type.typeArgs.size == info.typeParams.size && type.typeArgs.isNotEmpty()) type.typeArgs
+                           else if (info.typeParams.isEmpty()) emptyList()
                            else inferTypeArguments(type, info.definition, info.typeParams) ?: emptyList()
                 return TypeAliasMatch(n, args)
             }

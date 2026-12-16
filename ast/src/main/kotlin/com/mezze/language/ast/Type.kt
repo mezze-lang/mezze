@@ -222,7 +222,10 @@ sealed interface MezzeType {
         is FunctionType -> copy(paramType = f(paramType), returnType = f(returnType),
             abilityConstraints = abilityConstraints.map { c -> c.copy(typeArgs = c.typeArgs.map(f), associatedTypeBindings = c.associatedTypeBindings.mapValues { (_, v) -> f(v) }) },
             effects = effects?.let { mapEffectRowChildren(it, f) })
-        is RecordType -> copy(fields = fields.mapValues { (_, v) -> f(v) })
+        // A named record's printing arguments move with its fields: left behind, a
+        // renaming gave `Pair` fields `'a`/`'b` under its old arguments, which then
+        // printed as variables of their own.
+        is RecordType -> copy(fields = fields.mapValues { (_, v) -> f(v) }, typeArgs = if (typeArgs.isEmpty()) typeArgs else typeArgs.map(f))
         // #194: rewrite `typeArgs` in step with the constructor payloads, else a
         // substitution leaves `typeArgs` stale (`['a]`) against already-substituted
         // payloads (`Int`) — an inconsistent applied variant.
