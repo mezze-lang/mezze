@@ -8691,3 +8691,50 @@ Tests: `CallbackEffectsChargedOnlyWhenNotCarriedTest`, `VacuousResultRowTest`
 its own, failure NAMED — the snapshot build reports only the importer that lost
 a name).
 Gates: see the commit that lands this entry.
+
+## FUSION DROPS EFFECTS ON A SHORT-CIRCUITING SINK (found 2026-12-16, OPEN)
+
+**`ChainCanonicalizer.isEffectSafe` is a stub:**
+
+```kotlin
+private fun isEffectSafe(chain: FusedChainIR, allFunctions: Map<Hash, FunctionIR>): Boolean {
+    return true
+}
+```
+
+Every sink branch calls it before accepting a fusion candidate, so a chain is fused
+without anyone asking whether its stages perform. `perf/areas/iter-with-effects.md`
+flagged it as a question; it is now a demonstrated behaviour difference.
+
+**REPRODUCTION** — one `seq::map` whose callback prints, consumed by `seq::any`,
+over `seq::range { start = 0, end = 20 }`. The printed lines ARE the observable
+effect count:
+
+| spelling | callback invocations |
+|---|---|
+| `any { xs = mapped, … }` — fuses | **4** |
+| the same, with `seq::size { xs = mapped }` read first so the seq must materialise | **20** |
+
+Same source, same operations; the only difference is whether the fuser could fold
+the map stage into the sink.
+
+**WHY IT IS A BUG WHATEVER THE "RIGHT" ANSWER IS.** `seq::map` in Mezze is EAGER —
+its type returns `['b]`, a materialised seq — so eager semantics demand 20. A lazy
+pipeline would defend 4. The defect is not which number is correct: it is that the
+SAME PROGRAM produces different side effects depending on whether an optimisation
+fired, and nothing in the compiler checks.
+
+**SCOPE.** Short-circuiting sinks are `any`, `all`, `find` (and `find_index`), over
+any fusable source — seq, iter, list, set, sorted_set, deque. An effectful stage
+before one of those is enough. A pure stage is unaffected: fusion preserves the
+ORDER and COUNT of callback invocations for everything that runs to completion, which
+is why this has not surfaced before — **no bench or test puts a `perform` or a
+`println` in a pipeline callback**, as iter-with-effects.md records.
+
+**WHAT A FIX HAS TO DECIDE FIRST, and it is a semantics call, not an implementation
+one:** whether `map`'s eagerness is guaranteed. If yes, `isEffectSafe` must refuse a
+chain whose stage performs when the sink short-circuits. If `map` is to be lazy over
+a fusable source, that is a language decision and the eager spelling needs a defined
+way to force. Either way the stub must stop returning `true` unconditionally.
+
+Probe kept at the reproduction above; it needs no build (`mez dev --no-watch`).
