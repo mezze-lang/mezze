@@ -60,7 +60,7 @@ class CheckParseRecoveryTest {
         assertTrue("error[V0402]" in out && "broken.mz:7:13" in out, out)
         // `uses_bad` is only wrong because `bad1` is missing: not reported.
         assertFalse("V0702" in out || "Undefined variable" in out, out)
-        assertTrue("(3 errors: 2 parse + 1 type)" in out, out)
+        assertTrue("(3 errors: 2 syntax + 1 type)" in out, out)
     }
 
     @Test
@@ -118,6 +118,25 @@ class CheckParseRecoveryTest {
         // `one` parsed and is imported; `two`'s uses are not "undefined": the import says why.
         assertFalse("V0702" in out || "Undefined" in out, out)
         assertFalse("Module 'lib' has errors" in out, out)
+    }
+
+    /**
+     * The counts by kind: the imported module's syntax error is a syntax error, the name it leaves missing an import
+     * error, and the module read is counted. It said "(3 errors: 3 type)" and "Checked 1 module".
+     */
+    @Test
+    fun `an imported module's syntax error is counted as a syntax error, in text and json`() {
+        brokenLibProject("use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet bad = one + \"s\"\n\nlet main = {} -> {}\n")
+        val (_, out) = mez("check", "src/app.mz")
+        assertTrue("(3 errors: 1 syntax + 1 import + 1 type)" in out, out)
+        assertTrue("Checked 2 modules: 3 errors" in out, out)
+        val (_, json) = mez("check", "--json", "src/app.mz")
+        val summary = Json.parseToJsonElement(json.substring(json.indexOf("{"))).jsonObject["summary"]!!.jsonObject
+        assertEquals(
+            listOf(3, 1, 1, 1),
+            listOf("errors", "syntaxErrors", "importErrors", "typeErrors").map { summary[it]!!.jsonPrimitive.content.toInt() },
+            summary.toString(),
+        )
     }
 
     @Test
