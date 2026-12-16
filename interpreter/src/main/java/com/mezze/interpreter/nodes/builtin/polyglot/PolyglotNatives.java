@@ -753,6 +753,20 @@ public final class PolyglotNatives {
         return MezzeVariant.err(translateException(first));
     }
 
+    /** The failure half of an array read, for a caller using a cached library. */
+    @TruffleBoundary
+    public static MezzeForeign readArrayFailure(MezzeForeign f, Throwable t) {
+        return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
+    }
+
+    /** Slow path of {@code InlineForeignReadArray} — see {@link #readMemberGeneric}. */
+    @TruffleBoundary
+    public static Object readArrayGeneric(Object fObj, Object idxObj) {
+        MezzeRecord rec = MezzeRecord.fromFields(
+                new String[]{"val", "index"}, new Object[]{fObj, idxObj});
+        return inInnerContext(rec, null, () -> readArray(rec));
+    }
+
     /** Slow path of {@code InlineForeignAsLong} — see {@link #readMemberGeneric}. */
     @TruffleBoundary
     public static Object asLongGeneric(Object fObj) {

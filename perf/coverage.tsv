@@ -1243,3 +1243,14 @@ polyglot	jvm_WRAPPER_only_ok_no_interop	89000	2e6	1	polyglot_jvm:9	2026-12-16
 # cached crossing is ~62 and the message inside it ~15-17 against Java's 14.4 — the
 # MESSAGE IS AT HOST PARITY and the wrapper is the 8.3x. Caching the remaining 33
 # getUncached sites buys ~15 ns each at most; the work is the wrapper.
+# read_array cached — the FOURTH op, aimed at the fine-vs-bulk trap. Isolated harness:
+polyglot	jvm_array_FINE_4ops_cached	125000	2e6	1	polyglot_jvm:7	2026-12-16
+polyglot	jvm_array_BULK_isolated	69000	2e6	1	polyglot_jvm:8	2026-12-16
+# FINE 205 -> 125 (1.64x) against the one-op isolated baseline. The BULK row has NO
+# isolated baseline (its 26 came from the contaminated shared-process harness), so
+# NOTHING is claimed about the 5.5x fine-vs-bulk ratio narrowing. The fine row also
+# contains as_int, cached in the same batch, so the two are not separated.
+# WRAPPER DECOMPOSITION, all measured: ~27 ns boundary+NativeDispatch hop (what
+# caching removes), ~12 ns handler install (MEZZE_SKIP_HANDLER_INVALIDATE probe on
+# the wrapper row: 94 -> 82), ~50 ns verb hops + args record + Result round-trip,
+# ~15 ns interop message (AT HOST PARITY with Java's 14.4).

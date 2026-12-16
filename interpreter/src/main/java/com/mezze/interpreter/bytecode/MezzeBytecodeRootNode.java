@@ -600,6 +600,42 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      */
     @Operation
     /**
+     * `polyglot::read_array` with a CACHED {@code InteropLibrary}.
+     *
+     * <p>AIMED AT A KNOWN-BAD ROW: reading a guest array one element at a time is
+     * 5.5x reading it in bulk on the JVM host and 6.4x on JS, and
+     * `perf/areas/polyglot.md` has carried that as the obvious target since the JS
+     * baselines were taken. Per-element reads are also exactly where an UNCACHED
+     * library hurts most — the boundary + `NativeDispatch` hop it skips is ~27 ns of
+     * the ~89 ns per-crossing wrapper, paid once per ELEMENT here.
+     *
+     * <p>The index arrives as a `long`; the guards are the same semantics as the
+     * other three (main-context, non-errored receiver only).
+     */
+    public static final class InlineForeignReadArray {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                long index,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            try {
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        lib.readArrayElement(f.getDelegate(), index), f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                        .readArrayFailure(f, t);
+            }
+        }
+
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, Object index) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                    .readArrayGeneric(f, index);
+        }
+    }
+
+    @Operation
+    /**
      * `polyglot::as_int` (`__native_polyglot_as_long`) with a CACHED
      * {@code InteropLibrary}.
      *

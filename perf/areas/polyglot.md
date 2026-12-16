@@ -289,3 +289,51 @@ was dismissed at sub-1% of a 160 ns gap, which was right, but it is a different
 proposition against a 45 ns wrapper, and the fix already exists for the INDIRECT
 gates (`peekForwardTargetNoClosures`) and was simply never applied to
 `CallDirect1/2/3`.
+
+## FOURTH FIX: `read_array` — the fine row 1.64x (2026-12-16)
+
+| row | isolated baseline | now | |
+|---|---|---|---|
+| array per-element (`at` + `int`) | 205 | **125** | **1.64x** |
+| array bulk (`to_ints` + fold) | — | 69 | no isolated baseline |
+
+Gate: 8 063 tests, 0 failures. Four of 36 `getUncached` sites cached.
+
+**NOTHING IS CLAIMED ABOUT THE 5.5x FINE-VS-BULK RATIO.** The bulk row's old 26 ns
+came from the contaminated shared-process harness where every row ran warmer; there
+is no isolated baseline for it, and this case's per-row warm-up (50 reps) probably
+under-warms a one-crossing-plus-fold kernel. The fine row improved; the ratio is
+unmeasured. Also unseparated: `arr.at {}.int {}` is TWO crossings and `as_int` was
+cached in the same batch.
+
+## WHERE THE REMAINING GAP IS, fully decomposed (2026-12-16)
+
+Per crossing, every line measured rather than inferred:
+
+| component | ns | status |
+|---|---|---|
+| boundary + `NativeDispatch` hop | ~27 | **removable by caching** — what these four ops do |
+| verb hops + args record + `Result` alloc/unwrap | ~50 | **no safe fix yet** |
+| handler install / invalidate | ~12 | unsound to skip; needs a real fix |
+| the interop message itself | ~15 | **AT HOST PARITY** (Java 14.4) |
+
+**So the message is done and the wrapper is everything.** The ~50 ns is where "really
+fast" now lives. Its largest identified part is the un-bypassed verb call: a one-arg
+scalar call to a LAZY-STUB callee emits `ScalarABIMarker` + `CallDirect2` with
+`canBypass(false)`, because `isBdslCallee` and the `canBypass` test both return false
+for a `LazyStubRootNode` at emit time.
+
+**WHY THAT IS NOT YET FIXED, and what a fix must handle.** Both decisions are taken
+at EMIT time and are entangled:
+
+- peeking through the stub at emit time (`peekForwardTargetNoClosures`) would force
+  eager resolution of the callee, which is the precise thing the lazy stub exists to
+  prevent — a startup cost paid to win ~ns of steady state;
+- the marker cannot be deferred to runtime: `TrampolineRootNode.normalizeArgs` strips
+  it, but `resolveScalarTarget` bypasses to the INNER BDSL root, which does not. Emit
+  the marker and bypass and the arguments shift SILENTLY.
+
+So it needs the marker decision and the bypass to move together, and it wants a
+ceiling probe first — the way `MEZZE_SKIP_HANDLER_INVALIDATE` priced the handler
+install for free. Fixing it would help EVERY cross-module direct call, not just
+interop, which is why it is worth doing properly rather than quickly.

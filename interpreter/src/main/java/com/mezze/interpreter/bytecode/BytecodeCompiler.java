@@ -3637,6 +3637,25 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::read_array → InlineForeignReadArray, aimed at the
+                    // 5.5x fine-vs-bulk array trap: the ~27 ns boundary hop a cached
+                    // op skips is paid once per ELEMENT on that path.
+                    if (mr.getFields().size() == 2
+                            && "__native_polyglot_read_array".equals(recName)) {
+                        NodeIR raOn = null, raIdx = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) raOn = fld.getValue();
+                            else if ("index".equals(fld.getName())) raIdx = fld.getValue();
+                        }
+                        if (raOn != null && raIdx != null) {
+                            recordFusedEmit("inline-foreign-read-array:" + recName);
+                            b.beginInlineForeignReadArray();
+                            emitNode(raOn, b, argCount, localMap);
+                            emitNode(raIdx, b, argCount, localMap);
+                            b.endInlineForeignReadArray();
+                            return;
+                        }
+                    }
                     // polyglot::as_int → InlineForeignAsLong. The read row is TWO
                     // crossings (`get{}.int{}`), so caching read_member alone left
                     // half of it on the old path.
