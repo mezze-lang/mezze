@@ -212,3 +212,39 @@ fast one does not apply.
    extra builds to get four numbers on one harness. The shared harness had said the
    win was 1.55x and that invoke regressed 11%; both were wrong, and the real win is
    larger than the one it reported.
+
+## SECOND FIX: `invoke_member` CACHED TOO — ~1.4x, and a prediction that failed (2026-12-16)
+
+`InlineForeignInvokeMember`, the same shape as the read operation. Fields `val`,
+`name`, `args`, matched by NAME. It carries one extra piece of semantics: an errored
+foreign among the ARGUMENTS short-circuits the call, so `firstErroredOf` runs before
+the invoke exactly as `invokeMember` does with `firstErroredArg` — missing that would
+have been a behaviour change no timing would show.
+
+| | before | after | Java protocol | still off by |
+|---|---|---|---|---|
+| member read (control, untouched) | 122 | 122 | 14.4 | 8.5x |
+| **invoke** | 539 | **382** | 20.1 | **19x** |
+
+Gate: 8 063 tests, 0 failures. Two of 36 `getUncached` sites now cached.
+
+**THE PREDICTION FAILED, and it is the third of its kind this session.** Invoke was
+expected to gain MORE than the read's 1.63x: it sat at 26x the host protocol where
+read was 12x, and the extra was attributed to host overload re-selection on the
+strength of 131 of 375 profile samples
+(`selectOverload`/`findBestCandidate`/`doOverloadedUncached`). It gained LESS in ratio
+(~1.4x). Together with the handler chain (79 samples → 4%) and the overload lead
+here, the rule is now established three times over: **a sample count finds
+candidates, it does not size them.** Each candidate has to be priced on its own.
+
+**AND REP COUNT NEARLY PRODUCED A FOURTH WRONG NUMBER.** On the same build, min of 4
+reads **483** and min of 7 reads **382**. The kernel spans 382-700. Under ~7 reps it
+looks settled and is not; "invoke only improved 7%" was the reading that nearly went
+out.
+
+**WHAT STILL DOMINATES INVOKE** is therefore not the library and not the overloads.
+At 19x against read's 8.5x on the same receiver, the obvious remaining suspect is
+per-call argument marshalling: `argArrayOf` does `seq.toArray()` and then a SECOND
+`Object[]` copy to unwrap the foreigns — two allocations and two copies per invoke
+that the host baseline never pays. Unpriced, and the next thing to measure rather
+than fix.

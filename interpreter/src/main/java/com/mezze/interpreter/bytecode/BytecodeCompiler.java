@@ -3637,6 +3637,29 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::invoke_member → InlineForeignInvokeMember. Same
+                    // reasoning as the read below, and the bigger prize: invoke is
+                    // 516 ns against Java's 20.1 because an UNCACHED library also
+                    // cannot cache Truffle's host overload selection. Fields are
+                    // `val`, `name`, `args` — matched by NAME for the same reason.
+                    if (mr.getFields().size() == 3
+                            && "__native_polyglot_invoke_member".equals(recName)) {
+                        NodeIR ivOn = null, ivName = null, ivArgs = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) ivOn = fld.getValue();
+                            else if ("name".equals(fld.getName())) ivName = fld.getValue();
+                            else if ("args".equals(fld.getName())) ivArgs = fld.getValue();
+                        }
+                        if (ivOn != null && ivName != null && ivArgs != null) {
+                            recordFusedEmit("inline-foreign-invoke:" + recName);
+                            b.beginInlineForeignInvokeMember();
+                            emitNode(ivOn, b, argCount, localMap);
+                            emitNode(ivName, b, argCount, localMap);
+                            emitNode(ivArgs, b, argCount, localMap);
+                            b.endInlineForeignInvokeMember();
+                            return;
+                        }
+                    }
                     // polyglot::read_member → InlineForeignReadMember, which does
                     // the read with a CACHED InteropLibrary. Measured 2026-12-16: a
                     // member read is 174 ns against 14.4 for Java driving the same

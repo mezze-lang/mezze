@@ -1025,15 +1025,77 @@ public final class PolyglotNatives {
         if (f.isErrored()) return f;
         MezzeForeign badArg = firstErroredArg(args, "args");
         if (badArg != null) return badArg;
-        String name = getString(args, "name");
-        Object[] rawArgs = getArgArray(args, "args");
+        return invokeMemberOn(f, getString(args, "name"), getField(args, "args"));
+    }
+
+    /**
+     * The body of {@link #invokeMember} from a scalar call site, for
+     * {@code InlineForeignInvokeMember} — the BDSL operation that invokes with a
+     * CACHED {@code InteropLibrary}. Same split as {@link #readMemberOn}: one body,
+     * so the fast and slow paths cannot drift.
+     */
+    @TruffleBoundary
+    public static MezzeForeign invokeMemberOn(MezzeForeign f, String name, Object argsVal) {
+        if (f.isErrored()) return f;
+        MezzeForeign badArg = firstErroredOf(argsVal);
+        if (badArg != null) return badArg;
         try {
             Object result = InteropLibrary.getUncached().invokeMember(
-                f.getDelegate(), name, rawArgs);
+                f.getDelegate(), name, argArrayOf(argsVal, "args"));
             return new MezzeForeign(result, f.getSourceLanguage());
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
         }
+    }
+
+    /** The failure half of an invoke, for a caller that invoked with a cached library. */
+    @TruffleBoundary
+    public static MezzeForeign invokeFailure(MezzeForeign f, Throwable t) {
+        return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
+    }
+
+    /** {@link #getArgArray}'s conversion, reachable without a record. */
+    public static Object[] argArrayOf(Object v, String name) {
+        Object[] raw;
+        if (v instanceof MezzeSeq seq) {
+            raw = seq.toArray();
+        } else if (v instanceof Object[] arr) {
+            raw = arr;
+        } else {
+            throw new NativeTypeMismatchException(
+                "Expected Seq for field '" + name + "', got: " +
+                (v == null ? "null" : v.getClass().getSimpleName()));
+        }
+        Object[] out = new Object[raw.length];
+        for (int i = 0; i < raw.length; i++) {
+            Object x = raw[i];
+            out[i] = x instanceof MezzeForeign f ? f.getDelegate() : x;
+        }
+        return out;
+    }
+
+    /** {@link #firstErroredArg}'s check, reachable without a record. */
+    public static MezzeForeign firstErroredOf(Object v) {
+        Object[] raw;
+        if (v instanceof MezzeSeq seq) raw = seq.toArray();
+        else if (v instanceof Object[] arr) raw = arr;
+        else return null;
+        for (Object x : raw) {
+            if (x instanceof MezzeForeign mf && mf.isErrored()) return mf;
+        }
+        return null;
+    }
+
+    /**
+     * Slow path of {@code InlineForeignInvokeMember}. Rebuilds the record and goes
+     * through {@link #inInnerContext} + {@link #invokeMember}, exactly what
+     * {@code putPolyglotValueOp} registers — see {@link #readMemberGeneric}.
+     */
+    @TruffleBoundary
+    public static Object invokeMemberGeneric(Object fObj, Object nameObj, Object argsObj) {
+        MezzeRecord rec = MezzeRecord.fromFields(
+                new String[]{"val", "name", "args"}, new Object[]{fObj, nameObj, argsObj});
+        return inInnerContext(rec, null, () -> invokeMember(rec));
     }
 
     // ==================== Arrays ====================

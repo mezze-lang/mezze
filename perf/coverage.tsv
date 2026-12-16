@@ -1215,3 +1215,14 @@ polyglot	jvm_invoke_AFTER_untouched	516000	2e6	1	polyglot_jvm:5	2026-12-16
 # read 1.63x. invoke UNCHANGED, as predicted — invoke_member still goes through
 # getUncached, so a move there would have meant the model was wrong. read is now
 # 8.7x Java's 14.4 ns, down from 14.2x. One of 36 getUncached sites done.
+# invoke_member cached too, 2026-12-16. SAME harness, one kernel per process.
+# NOTE THE REP COUNT: min-of-4 read 483 and min-of-7 reads 382 on the SAME build —
+# this kernel spans 382-700, so fewer than ~7 reps looks settled and is not.
+polyglot	jvm_invoke_AFTER_cached_lib	382000	2e6	1	polyglot_jvm:5	2026-12-16
+polyglot	jvm_read_member_unchanged_ctl	122000	2e6	1	polyglot_jvm:4	2026-12-16
+# invoke ~1.4x (min 539 -> 382, median ~566 -> 404); read unchanged at 122 as the
+# control. PREDICTION FAILED: invoke was expected to gain MORE than read's 1.63x
+# because its 26x gap carried host overload re-selection (131 of 375 samples). It
+# gained LESS in ratio. Third time this session a sample count oversold a lead.
+# Still 19x Java's 20.1 vs read's 8.5x, so something else dominates invoke —
+# argArrayOf does seq.toArray() plus a second Object[] copy per call, unpriced.

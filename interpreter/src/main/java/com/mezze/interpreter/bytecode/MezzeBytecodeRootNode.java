@@ -600,6 +600,56 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      */
     @Operation
     /**
+     * `polyglot::invoke_member` with a CACHED {@code InteropLibrary}.
+     *
+     * <p>THE WORST ROW ON THIS SURFACE: 516 ns against 20.1 for Java driving the same
+     * protocol through the polyglot API — 26x, where a member read was 12x. The extra
+     * is HOST OVERLOAD RE-SELECTION: `HostExecuteNode.selectOverload` /
+     * `findBestCandidate` / `doOverloadedUncached` were 131 of 375 profile samples,
+     * and they fire BECAUSE the call goes through an uncached library. `Math.abs` has
+     * four overloads and an uncached invoke re-resolves them every call; a cached
+     * library caches the choice per receiver type, member name and argument types.
+     *
+     * <p>Guards are the same semantics as {@code InlineForeignReadMember}: a
+     * main-context, non-errored receiver only. Note the EXTRA one this operation
+     * needs — an errored foreign among the ARGUMENTS short-circuits the call
+     * (`a.method { args = [errored] }` yields that error rather than handing the
+     * guest a dead delegate), so `firstErroredOf` runs before the invoke, exactly as
+     * {@code invokeMember} does with `firstErroredArg`.
+     */
+    public static final class InlineForeignInvokeMember {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                String name,
+                Object argsVal,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            com.mezze.interpreter.values.MezzeForeign bad =
+                    com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                            .firstErroredOf(argsVal);
+            if (bad != null) return bad;
+            try {
+                Object result = lib.invokeMember(f.getDelegate(), name,
+                        com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                                .argArrayOf(argsVal, "args"));
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        result, f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                        .invokeFailure(f, t);
+            }
+        }
+
+        /** Errored receiver, inner-context receiver, or a non-String member name. */
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, Object name, Object argsVal) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                    .invokeMemberGeneric(f, name, argsVal);
+        }
+    }
+
+    @Operation
+    /**
      * `polyglot::read_member` with a CACHED {@code InteropLibrary}.
      *
      * <p>WHY: `PolyglotNatives` does every interop message through
