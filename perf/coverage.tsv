@@ -1254,3 +1254,14 @@ polyglot	jvm_array_BULK_isolated	69000	2e6	1	polyglot_jvm:8	2026-12-16
 # caching removes), ~12 ns handler install (MEZZE_SKIP_HANDLER_INVALIDATE probe on
 # the wrapper row: 94 -> 82), ~50 ns verb hops + args record + Result round-trip,
 # ~15 ns interop message (AT HOST PARITY with Java's 14.4).
+# CHAINING, measured 2026-12-16 (user: "we want jvm interop to be almost seamless.
+# chaining the interop etc"). Isolated harness, min of 7:
+polyglot	jvm_chain_x2_valueOf_int	366000	2e6	1	polyglot_jvm:10	2026-12-16
+polyglot	jvm_chain_x3_plus_intValue	679000	2e6	1	polyglot_jvm:11	2026-12-16
+# MARGINAL LINK = 679 - 366 = 313 ns, which is a STANDALONE INVOKE (348). Chaining is
+# strictly ADDITIVE: no sharing or elision between links, so the per-link wrapper is
+# the whole story for chains. Arithmetic checks: 348 + 18 = 366; + 313 = 679.
+# SEAMLESS IS REACHABLE: strip the wrapper and each link falls to its ~15-20 ns
+# message, so a 3-link chain would be ~50-60 against the host's ~60. Nothing about
+# chaining itself is structural. AIM AT INVOKE: 348 vs a cached read's 62, and real
+# chains are mostly method calls. Invoke allocates 907 B/crossing vs read's 395.

@@ -96,6 +96,32 @@ let invoke_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
         Err { ... } -> 0
       invoke_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
 
+## ---- CHAINING: the marginal cost of one more link ----
+## The user's target is seamless CHAINING, and a chain pays the whole per-crossing
+## wrapper once per LINK. These two rows differ by exactly one link, so their
+## difference is the marginal cost of chaining — which is the number that decides
+## whether a chain is seamless, not the cost of any single crossing.
+##   chain2 = valueOf -> int          (2 crossings)
+##   chain3 = valueOf -> intValue -> int  (3 crossings)
+let chain2_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
+  { cls, arg, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match cls.method { name = "valueOf", args = [arg] }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      chain2_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
+
+let chain3_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
+  { cls, arg, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match cls.method { name = "valueOf", args = [arg] }
+                   .method { name = "intValue", args = [] }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      chain3_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
+
 ## ---- THE WRAPPER, PRICED WITH NO INTEROP AT ALL ----
 ## `ok` is `perform Runtime in Polyglot.check { on = it }`, and `checkOk` does a
 ## field read, an isErrored() test and `MezzeVariant.ok(empty)` — NO interop message
@@ -197,6 +223,8 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   if want { sel = sel, row = 7 } then fine_reps { arr = arr, reps = 50, acc = 0 } else 0
   if want { sel = sel, row = 8 } then bulk_reps { arr = arr, reps = 50, acc = 0 } else 0
   if want { sel = sel, row = 9 } then ok_loop { cls = cls, n = 200000, acc = 0 } else 0
+  if want { sel = sel, row = 10 } then chain2_loop { cls = cls, arg = arg, n = 100000, acc = 0 } else 0
+  if want { sel = sel, row = 11 } then chain3_loop { cls = cls, arg = arg, n = 100000, acc = 0 } else 0
 
   println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
 
@@ -247,6 +275,20 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
     let fg = fine_reps { arr = arr, reps = arr_reps, acc = 0 }
     let f1 = monotonic {}
     say { label = "array FINE  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = f0, t1 = f1 }, got = fg }
+  else {}
+
+  if want { sel = sel, row = 10 } then do
+    let p0 = monotonic {}
+    let pg = chain2_loop { cls = cls, arg = arg, n = iters, acc = 0 }
+    let p1 = monotonic {}
+    say { label = "chain x2 (valueOf,int) ", per = ns_per { n = iters, t0 = p0, t1 = p1 }, got = pg }
+  else {}
+
+  if want { sel = sel, row = 11 } then do
+    let q0 = monotonic {}
+    let qg = chain3_loop { cls = cls, arg = arg, n = iters, acc = 0 }
+    let q1 = monotonic {}
+    say { label = "chain x3 (+intValue)  ", per = ns_per { n = iters, t0 = q0, t1 = q1 }, got = qg }
   else {}
 
   if want { sel = sel, row = 9 } then do
