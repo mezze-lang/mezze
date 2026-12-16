@@ -3168,9 +3168,14 @@ internal fun ParseSession.parseParsedInterpolatedString(
             // deep in the expression parser (which surfaces confusing
             // messages like "Expected 'perform' but got end of file").
             if (exprText.isBlank()) {
-                return remaining.failure(
+                // At the `$(`, in the string, as any error inside an interpolation is.
+                return ParseResult.Failure(
                     "Empty interpolation \$(): nothing between the parens. " +
                     "Did you mean to put an expression there, or write \\\$() to escape the dollar sign?",
+                    if (contentStart >= 0) contentStart + i else remaining.getSourcePosition(),
+                    contentLine,
+                    contentCol,
+                    isFatal = true,
                     code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0110_EMPTY_INTERPOLATION
                 )
             }

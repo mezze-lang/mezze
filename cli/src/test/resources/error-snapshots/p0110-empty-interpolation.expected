@@ -1,8 +1,9 @@
 error[P0110]: Empty interpolation $(): nothing between the parens.
-  --> p0110-empty-interpolation.mz:1:30
+  --> p0110-empty-interpolation.mz:1:22
   |
 1 | let main = {} -> "hi $() bye"
-  |                              ^
+  |                      ^
   |
+  = hint: Did you mean to put an expression there, or write \$() to escape the dollar sign?
 
 error: aborting due to 1 previous parse error

@@ -198,6 +198,8 @@ class MultiErrorRecoveryTest {
         // Its offset in the file is where it is, too.
         val e = recover("let s = \"a \$(1 +) b\"\n").errors.single()
         assertEquals(15, e.position)
+        // An empty one is at its `$(`, not past the string's end.
+        assertEquals(listOf("1:13+1 P0110"), spans("let s = \"hi \$() bye\"\n"))
     }
 
     @Test
