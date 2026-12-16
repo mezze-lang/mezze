@@ -920,11 +920,17 @@ class ModuleTypeChecker(
         val parsedModule = module.parsedModule!!
         // Failed by declarations of its own, each placed: the rest of it, checked again without them, is what
         // its importers get — never a declaration whose type is not known. Kept nowhere, as below.
-        val failed = (checkedNow as? TypeChecker.TypeCheckResult.Failure)?.takeIf { it.checked == null }?.failed
-        val withoutFailed = failed?.let { f ->
-            val (again, context) = checkNow(module, importContext, f.without(parsedModule))
-            ((again as? TypeChecker.TypeCheckResult.Failure)?.checked ?: again as? TypeChecker.TypeCheckResult.Success)
-                ?.also { moduleContext = context }
+        // Checked again without them, what fails then fails for want of them (an impl a `let` needs): it goes too,
+        // and the rest is checked again — until it checks, or what fails cannot be put down to what was left out.
+        var failed = (checkedNow as? TypeChecker.TypeCheckResult.Failure)?.takeIf { it.checked == null }?.failed
+        var withoutFailed: TypeChecker.TypeCheckResult.Success? = null
+        while (failed != null) {
+            val (again, context) = checkNow(module, importContext, failed.without(parsedModule), prior = failed)
+            withoutFailed = ((again as? TypeChecker.TypeCheckResult.Failure)?.checked ?: again as? TypeChecker.TypeCheckResult.Success)
+            if (withoutFailed != null) { moduleContext = context; break }
+            // Each round leaves out more, or it is over.
+            val more = (again as? TypeChecker.TypeCheckResult.Failure)?.takeIf { it.checked == null }?.failed
+            failed = more?.takeIf { it.at.size > failed!!.at.size }
         }
         run {
             // Failed only because a module it imports has syntax errors: the module as checked, for its
@@ -935,7 +941,7 @@ class ModuleTypeChecker(
                 is TypeChecker.TypeCheckResult.Success -> {
                     val typeContext = result.typeContext
                     // What failed to check is not exported: its type is not known.
-                    val exports = if (withoutFailed == null) module.exports
+                    val exports = if (withoutFailed == null || failed == null) module.exports
                         else module.exports.filter { (name, e) -> name !in failed.names && e.originalName !in failed.names }
                     val updatedExports = if (typeContext.isNotEmpty()) {
                         exports.mapValues { (_, export) ->
@@ -982,8 +988,16 @@ class ModuleTypeChecker(
                         // Its tree, less what failed, is not what the resolver holds of it.
                         if (withoutFailed == null) moduleResolver?.updateModuleExports(module.modulePath, resolvedModule, typeContext)
                         return ModuleTypeCheckResult.Failure(
-                            moduleErrors(module, failure.errors), partial = typedModule,
-                            unavailable = if (withoutFailed == null) emptyMap() else failed.names,
+                            // With what checking it again without what failed found of its own.
+                            moduleErrors(module, failure.errors + (if (withoutFailed == null) null else failed?.foundAgain).orEmpty()), partial = typedModule,
+                            unavailable = if (withoutFailed == null || failed == null) emptyMap() else failed.names,
+                            failedImpls = if (withoutFailed == null || failed == null) emptyList() else failed.impls,
+                            // What an importer reads of it is what checked: its index, without what failed.
+                            checkedPart = if (withoutFailed == null || failed == null) null else module.copy(
+                                exports = exportsOut,
+                                givenIndex = com.mezze.language.typechecker.ProgramIndex.build(resolvedModule),
+                                givenParsed = resolvedModule,
+                            ),
                         ).also {
                             if (asImported && !incomplete) c.verdicts[module.modulePath] = Verdict(epoch, module.identity, it)
                         }
@@ -1031,6 +1045,8 @@ class ModuleTypeChecker(
         importContext: ModuleImportContext,
         /** Its tree less what failed to check, when it is checked again without that ([TypeChecker.TypeCheckResult.Failure.failed]). */
         without: com.mezze.language.parsedast.ParsedModule? = null,
+        /** With [without]: what failed, which a fault of this check is put down to. */
+        prior: FailedDeclarations? = null,
     ): Pair<TypeChecker.TypeCheckResult, TypingContext> {
         if (isTypeChecking(world, module.modulePath)) {
             val cycle = getTypeCheckingStack(world) + module.modulePath
@@ -1041,6 +1057,7 @@ class ModuleTypeChecker(
         try {
             val moduleContext = buildModuleContext(importContext)
             val typeChecker = TypeChecker.withContext(moduleContext, strictTopLevel)
+            if (prior != null) { typeChecker.priorFailed = prior; typeChecker.priorModule = module.parsedModule }
             val modulePath = java.nio.file.Paths.get(module.filePath).parent ?: java.nio.file.Paths.get(".")
             val parsedModule = without ?: module.parsedModule
                 ?: throw IllegalStateException("LoadedModule for '${module.modulePath}' has no parsedModule")

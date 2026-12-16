@@ -541,12 +541,15 @@ internal class Diagnosis(private val c: Checker) {
         // annotation fails to ask for it — never a fault of the listed fields alone.
         if (args.none { it is FunctionType } && o.args.any { s.holdsCallerWrittenRow(it) }) return null
         val name = o.ability.name
+        // Which impl is missing: an importer of a module whose impl failed to check is told that instead.
+        val missing = mapOf(com.mezze.language.typechecker.module.FailedDeclarations.MISSING_IMPL to
+            com.mezze.language.typechecker.module.MissingImpl.of(name, args.lastOrNull()))
         val fault = if (args.all(::isConcreteType) || functionOperandHasNoImpl(c.context, c.registry, name, args, o.ability.hash)) {
             val (hints, fixes) = faults.abilityImportAdvice(name, args, o.site)
             // A constraint written with types for arguments is asked before solving starts: V0408 there.
             val code = if (o.written) ErrorCode.V0408_NO_IMPLEMENTATION else ErrorCode.V0402_ABILITY_NOT_SATISFIED
             SolveFault(faults.generateAbilityErrorMessage(name, args, operators[o.site]?.op?.symbol), o.site, code, listOfNotNull(curried(o.site)) + hints, fixes,
-                fallbackCode = ErrorCode.V0408_NO_IMPLEMENTATION)
+                fallbackCode = ErrorCode.V0408_NO_IMPLEMENTATION, metadata = missing)
         } else {
             val closed = args.map(::closeOpenRecords)
             if (!closed.all(::isConcreteType)) return null
@@ -554,7 +557,7 @@ internal class Diagnosis(private val c: Checker) {
             // Found once solving is done, with no constraint of its own to show: it is given a placeholder one. An open record is
             // printed as it is, `{ name: Str, ... }`: closed, it read as a record of the listed fields alone, which it is not.
             SolveFault(faults.generateAbilityErrorMessage(name, args, operators[o.site]?.op?.symbol), o.site, ErrorCode.V0402_ABILITY_NOT_SATISFIED, hints, fixes,
-                left = IntType, right = IntType)
+                left = IntType, right = IntType, metadata = missing)
         }
         return fault
     }
@@ -696,7 +699,7 @@ internal class Diagnosis(private val c: Checker) {
         }
         if (e.member in names) return
         if (inLets) family("member") else families += "member"
-        throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(e, names, open)
+        throw com.mezze.language.typechecker.printing.Faults.fieldNotFound(e, names, open, receiver = t)
     }
 
     /** A declaration's value against what its annotation writes, by shape alone, before its types are compared. */

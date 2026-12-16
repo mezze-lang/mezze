@@ -808,8 +808,14 @@ fun ErrorCode.explain(): String = when (this) {
         "Check that the binding is declared `pub` in the source module."
 
     ErrorCode.M0804_MODULE_HAS_ERRORS ->
-        "The imported module has type errors and cannot be used. " +
-        "Fix the errors in the imported module first."
+        "Something this module needs from an imported module failed there. A declaration of that module " +
+        "that did not parse or check — a value, a type, an ability, an effect, an impl, a performer — is " +
+        "missing until it is fixed, and so is every declaration of it that uses one (a function whose type " +
+        "names a failed type, an impl for it, a performer of a failed effect). Importing one, or calling an " +
+        "operation a failed impl would give, is this error, which says where the fault is: fix it there. " +
+        "The rest of the module is imported as usual. When the module fails as a whole — it is in an import " +
+        "cycle, or its fault is in a `use` or belongs to no one declaration — nothing of it is imported, and " +
+        "the error at the `use` says why."
 
     ErrorCode.M0805_AMBIGUOUS_MODULE ->
         "A module path resolved to more than one source — e.g. a local file and a " +

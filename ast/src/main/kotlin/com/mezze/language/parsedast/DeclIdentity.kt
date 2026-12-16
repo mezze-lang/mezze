@@ -68,6 +68,29 @@ class IdentityGroup(val modules: List<ParsedModule>) {
     fun node(member: Int, index: Int): Int = offsets[member] + index
 
     /**
+     * What each declaration of the one member uses of the others, as its identity is computed from: by
+     * index, the declarations it names ([named]: a value, a type, a constructor, an ability, an effect, a
+     * performer), and those that provide an operation it calls by its bare name or as a method ([members]:
+     * every ability, effect and impl declaring one of that name). Names that mean no declaration of the
+     * module (an import, a builtin) are asked of [scope], given the index of the declaration that names them.
+     */
+    class References(val named: List<java.util.BitSet>, val members: List<java.util.BitSet>)
+
+    fun references(modulePath: String, scope: (Int) -> IdentityScope = { IdentityScope.NONE }): References {
+        require(modules.size == 1) { "references are read of one module" }
+        val named = List(size) { java.util.BitSet() }
+        val members = List(size) { java.util.BitSet() }
+        val providers = MemberProviders()
+        for (n in 0 until size) {
+            Walker(
+                MezzeHashBuilder(true), locals[0], scope(n), { j -> named[n].set(j); Ref.InGroup }, modulePath, providers,
+                settled = false, memberRef = { j -> members[n].set(j); Ref.InGroup },
+            ).decl(modules[0].decls[n])
+        }
+        return References(named, members)
+    }
+
+    /**
      * Stamp every declaration of every member. [scopes] and [modulePaths] are per
      * member; a module path salts NOMINAL types only — two modules that each
      * declare `newtype Id = Str` declare two types.
@@ -471,6 +494,8 @@ private class Walker(
     private val members: MemberProviders,
     /** Whether a name's providers, once all identified, are hashed from the list kept; a walk for references asks each. */
     private val settled: Boolean,
+    /** How a provider of a member name of the group is referred to: as any other name, unless a walk for references tells the two apart. */
+    private val memberRef: (Int) -> Ref = nodeRef,
 ) {
     /** Type-level names a declaration binds itself: parameters, associated types. */
     private var typeLocals: Set<String> = emptySet()
@@ -646,7 +671,7 @@ private class Walker(
         for (t in targets) {
             val r = when (t) {
                 is Referent.Known -> Ref.Known(t.hash)
-                is Referent.Pending -> nodeRef(t.node)
+                is Referent.Pending -> memberRef(t.node)
             }
             when (r) {
                 is Ref.Known -> known.add(r.hash.hex)

@@ -202,9 +202,12 @@ class ImportResolver(
 
         return when (loadResult) {
             is ModuleLoadResult.Success -> {
-                val module = loadResult.module
+                var module = loadResult.module
 
                 // What a module it imports, with syntax errors, makes it fail by: then it is imported as checked.
+                var failedImpls: List<FailedImpl> = emptyList()
+                // What checked of it, when not all of it did: what is read of it here.
+                var readAs: LoadedModule? = null
                 var importsIncomplete: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError> = emptyList()
                 // Its declarations that failed to check, when the rest of it did: what it would declare but does not.
                 var unchecked: Map<String, Unparsed> = emptyMap()
@@ -216,6 +219,9 @@ class ImportResolver(
                         is ModuleTypeCheckResult.Failure -> typeCheckResult.partial?.also {
                             importsIncomplete = diagnosticsOf(typeCheckResult.errors)
                             unchecked = typeCheckResult.unavailable
+                            failedImpls = typeCheckResult.failedImpls
+                            // What failed is not what an importer reads of it: the rest, as checked.
+                            typeCheckResult.checkedPart?.let { part -> module = part; readAs = part }
                         }
                             ?: return failedImport(modulePath, typeCheckResult.errors, module)
                     }
@@ -225,8 +231,8 @@ class ImportResolver(
                 if (module.syntaxErrors != null || importsIncomplete.isNotEmpty()) {
                     val ownExports = typedModule?.exports?.takeIf { it.isNotEmpty() || unchecked.isNotEmpty() } ?: module.exports
                     val exportsToUse = reexportedExports(module, mutableSetOf()).mapValues { (_, v) -> v.second } + ownExports
-                    val context = buildContextFromExports(exports = exportsToUse, modulePath = modulePath, alias = qualifierName, isQualified = true)
-                    return incomplete(module, emptyList(), context, typedModule, qualifierName, importsIncomplete, unchecked)
+                    val context = buildContextFromExports(exports = exportsToUse, modulePath = modulePath, alias = qualifierName, isQualified = true, given = readAs)
+                    return incomplete(module, emptyList(), context, typedModule, qualifierName, importsIncomplete, unchecked, failedImpls)
                 }
 
                 // Everything below is a function of the module as checked, its
@@ -249,7 +255,8 @@ class ImportResolver(
                     exports = exportsToUse,
                     modulePath = modulePath,
                     alias = qualifierName,
-                    isQualified = true
+                    isQualified = true,
+                    given = readAs,
                 )
 
                 // `xs.length {}` render as `'a`. (See issue #213.)
@@ -405,8 +412,10 @@ class ImportResolver(
         imported: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
         /** Its declarations that failed to check (or use one that did). */
         unchecked: Map<String, Unparsed>,
+        /** Its impls that failed to check (or use a declaration that did). */
+        failedImpls: List<FailedImpl>,
     ): ProcessResult.Failure = ProcessResult.Failure(
-        listOf(ModuleError.ImportedModuleIncomplete(module.modulePath, syntaxDiagnostics(module.syntaxErrors) + imported, module.unparsed + unchecked, qualifier)) + errors,
+        listOf(ModuleError.ImportedModuleIncomplete(module.modulePath, syntaxDiagnostics(module.syntaxErrors) + imported, module.unparsed + unchecked, qualifier, failedImpls = failedImpls)) + errors,
         context,
         listOfNotNull(typedModule),
     )
@@ -491,8 +500,11 @@ class ImportResolver(
 
         return when (loadResult) {
             is ModuleLoadResult.Success -> {
-                val module = loadResult.module
+                var module = loadResult.module
 
+                var failedImpls: List<FailedImpl> = emptyList()
+                // What checked of it, when not all of it did: what is read of it here.
+                var readAs: LoadedModule? = null
                 var importsIncomplete: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError> = emptyList()
                 // Its declarations that failed to check, when the rest of it did: what it would declare but does not.
                 var unchecked: Map<String, Unparsed> = emptyMap()
@@ -504,6 +516,9 @@ class ImportResolver(
                         is ModuleTypeCheckResult.Failure -> typeCheckResult.partial?.also {
                             importsIncomplete = diagnosticsOf(typeCheckResult.errors)
                             unchecked = typeCheckResult.unavailable
+                            failedImpls = typeCheckResult.failedImpls
+                            // What failed is not what an importer reads of it: the rest, as checked.
+                            typeCheckResult.checkedPart?.let { part -> module = part; readAs = part }
                         }
                             ?: return failedImport(modulePath, typeCheckResult.errors, module)
                     }
@@ -515,7 +530,8 @@ class ImportResolver(
                 var context = buildContextFromSelectiveImports(
                     exports = exportsToUse,
                     modulePath = modulePath,
-                    items = path.items
+                    items = path.items,
+                    given = readAs,
                 )
 
                 // dispatch produces a bare TypeVar. (Same fix as #213, extended
@@ -780,7 +796,7 @@ class ImportResolver(
                     )
                 }
 
-                if (isIncomplete) return incomplete(module, errors, context, typedModule, null, importsIncomplete, unchecked)
+                if (isIncomplete) return incomplete(module, errors, context, typedModule, null, importsIncomplete, unchecked, failedImpls)
 
                 ProcessResult.Success(
                     context = context,
@@ -851,7 +867,9 @@ class ImportResolver(
         exports: Map<String, ExportedItem>,
         modulePath: String,
         alias: String?,
-        isQualified: Boolean
+        isQualified: Boolean,
+        /** The module as it is read: what checked of it, when not all of it did. */
+        given: LoadedModule? = null,
     ): ModuleImportContext {
         val bindings = mutableMapOf<String, ImportedBinding>()
         val types = mutableMapOf<String, ParsedTypeDecl>()
@@ -865,7 +883,7 @@ class ImportResolver(
         val effectsByHash = mutableMapOf<Hash, ParsedEffectDecl>()
         val abilitiesByHash = mutableMapOf<Hash, ParsedAbilityDecl>()
 
-        val module = loader.getModule(modulePath)
+        val module = given ?: loader.getModule(modulePath)
 
         for ((name, export) in exports) {
             val bindingKey = if (isQualified && alias != null) {
@@ -1056,7 +1074,9 @@ class ImportResolver(
     private fun buildContextFromSelectiveImports(
         exports: Map<String, ExportedItem>,
         modulePath: String,
-        items: List<ImportItem>
+        items: List<ImportItem>,
+        /** The module as it is read: what checked of it, when not all of it did. */
+        given: LoadedModule? = null,
     ): ModuleImportContext {
         val bindings = mutableMapOf<String, ImportedBinding>()
         val types = mutableMapOf<String, ParsedTypeDecl>()
@@ -1070,7 +1090,7 @@ class ImportResolver(
         val effectsByHash = mutableMapOf<Hash, ParsedEffectDecl>()
         val abilitiesByHash = mutableMapOf<Hash, ParsedAbilityDecl>()
 
-        val module = loader.getModule(modulePath)
+        val module = given ?: loader.getModule(modulePath)
 
         for (item in items) {
             val export = exports[item.name] ?: continue

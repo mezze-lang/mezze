@@ -166,12 +166,12 @@ class TypeErrorImportTest {
     }
 
     @Test
-    fun `a module whose type error is in a type or impl fails as a whole, as before`() {
-        // What an impl gets wrong reaches every use of the ability: nothing of the module is taken as checked.
+    fun `a module whose type error is in an impl - the rest of it imports (DeclarationErrorImportTest has each kind)`() {
+        // It used to fail as a whole: `one` was "undefined" in the importer. The impl is left out, and only it.
         val root = project("pub let one = 1\n\npub type Box = { v: Int }\n\nimpl Box where {\n  size = {it} -> it.v + \"a\"\n}\n")
         val r = failure(check(root, "use lib::{ one }\n\nlet total = {} -> one + 1\n"))
-        assertTrue(r.errors.any { it.loc?.file?.endsWith("lib.mz") == true }, said(r).toString())
-        assertTrue(warned(r).isEmpty(), "not imported as incomplete: ${r.warnings}")
+        assertEquals(listOf("lib.mz 6:25: V0402"), said(r))
+        assertEquals(listOf("Module 'lib' has 1 type error (src/lib.mz:6:25): its declarations that failed to check are missing until it is fixed"), warned(r))
     }
 
     @Test

@@ -32,6 +32,8 @@ internal class SolveFault(
     val fieldName: String? = null,
     /** The code of a fault whose site gave none: what the kind of thing asked says. */
     val fallbackCode: ErrorCode = ErrorCode.UNCATEGORIZED,
+    /** What the fault is about, for a reader of diagnostics rather than of their text ([TypeChecker.TypeCheckError.metadata]). */
+    val metadata: Map<String, Any> = emptyMap(),
 )
 
 internal fun classifyFault(
@@ -135,6 +137,7 @@ internal fun classifyFault(
         code = code,
         hints = error.hints + hints + abilityHintLines,
         fixHints = error.fixHints + solverFixHints + abilityFixHints,
+        metadata = error.metadata,
     )
 }
 

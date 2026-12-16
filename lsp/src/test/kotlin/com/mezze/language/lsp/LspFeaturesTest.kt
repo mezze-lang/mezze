@@ -3945,9 +3945,10 @@ class LspFeaturesTest {
     fun `a failed import is one diagnostic at the use, and the imported module's own stay in its file`() {
         val ws = mkProject(
             "app.mz" to "use util\nlet main = {} -> util::twice { n = 1 }\n",
-            // The fault is in an impl, which every use of its type reaches: the module fails as a whole. (One in
-            // a `let` fails only that `let`: the rest is imported, as the type-error import test shows.)
-            "util.mz" to "pub let twice = { n: Int } -> n\n\npub type Box = { v: Int }\n\nimpl Box where {\n  bad = {it} -> nope\n}\n",
+            // The fault is in a `use`, which no one declaration of the module can be left out for: it fails as a
+            // whole. (One in a declaration fails only that declaration and what uses it: the rest is imported, as
+            // the type-error and declaration-error import tests show — an impl's fault, the example here before.)
+            "util.mz" to "use nowhere::{ thing }\n\npub let twice = { n: Int } -> n\n",
         )
         openProject(ws)
         val appUri = ws.resolve("src/app.mz").toUri().toString()
@@ -3955,9 +3956,12 @@ class LspFeaturesTest {
         val diags = client.awaitDiagnosticsMatching(appUri, 10_000) { p -> p.diagnostics.any { it.code?.left == "M0804" } }
             ?.diagnostics ?: emptyList()
         val failed = diags.filter { it.code?.left == "M0804" }
-        assertEquals(listOf("Module 'util' has errors"), failed.map { it.message.lines().first() }, "one line for the failed import: ${diags.map { it.message }}")
+        // It says why nothing of util is imported, and where to look.
+        assertEquals(listOf("Module 'util' has 1 error (src/util.mz:1:5) that no one declaration of it can be left out for: nothing of it is imported until it is fixed"),
+            failed.map { it.message.lines().first() }, "one line for the failed import: ${diags.map { it.message }}")
         assertEquals(0, failed.single().range.start.line, "at its `use`")
-        assertTrue(diags.none { "nope" in it.message }, "util's own error is util's, not app's: ${diags.map { it.message }}")
+        assertTrue(diags.none { "nowhere" in it.message }, "util's own error is util's, not app's: ${diags.map { it.message }}")
+        assertTrue(diags.none { it.code?.left == "V0702" }, "nothing of util is \"undefined\" at its uses: ${diags.map { it.message }}")
     }
 
     @Test
@@ -4161,6 +4165,46 @@ class LspFeaturesTest {
         val fixed = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.none { it.code?.left == "W0601" || it.code?.left == "M0804" } }
         assertEquals(emptyList<String>(), said(fixed).filter { it.startsWith("Error") || "W0601" in it })
         // Broken again: the errors come back, as they were.
+        edit(broken, 3)
+        val again = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(again))
+    }
+
+    @Test
+    fun `an importer of a module whose impl fails - one error where its operation is called, and the rest imports - fixed and broken again in one session`() {
+        val broken = "pub let one = 1\n\npub type Box = { v: Int }\n\nability Measure for 'a where {\n  measure: {it: 'a} -> Int\n}\n\n" +
+            "impl Measure for Box where {\n  measure = {it} -> it.v + \"a\"\n}\n"
+        val fixedText = broken.replace("it.v + \"a\"", "it.v + 1")
+        val ws = mkProject(
+            "app.mz" to "use lib::{ one, Box, Measure }\n\nlet s = {b: Box} -> b.measure {} + one\n\nlet main = {} -> {}",
+            "lib.mz" to broken,
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        val libUri = ws.resolve("src/lib.mz").toUri().toString()
+        openFile(libUri, broken)
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        fun said(p: org.eclipse.lsp4j.PublishDiagnosticsParams?) =
+            p?.diagnostics.orEmpty().map { "${it.severity} ${it.code?.left} ${it.range.start.line}:${it.range.start.character} ${it.message.lines().first()}" }
+        // Not "Module 'lib' has errors" and `one` undefined, nor "Box does not implement 'Measure'": the impl's fault, where it is.
+        val expected = listOf(
+            "Error M0804 2:20 'impl Measure for Box' in module 'lib' has a type error (src/lib.mz:10:28) — fix it there",
+            "Warning W0601 0:0 Module 'lib' has 1 type error (src/lib.mz:10:28): its declarations that failed to check are missing until it is fixed",
+        )
+        val first = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(first))
+
+        fun edit(text: String, version: Int) {
+            server.textDocumentService.didChange(DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(libUri, version), listOf(TextDocumentContentChangeEvent(text)),
+            ))
+            Thread.sleep(400)
+            ws.resolve("src/lib.mz").toFile().writeText(text)
+            server.textDocumentService.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(libUri), text))
+        }
+        edit(fixedText, 2)
+        val fixed = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.none { it.code?.left == "W0601" || it.code?.left == "M0804" } }
+        assertEquals(emptyList<String>(), said(fixed).filter { it.startsWith("Error") || "W0601" in it })
         edit(broken, 3)
         val again = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
         assertEquals(expected, said(again))

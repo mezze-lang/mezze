@@ -80,7 +80,8 @@ data class Unparsed(val at: Loc?, val dependsOn: String? = null, val typeError: 
      */
     fun reachedAs(qualified: String, modulePath: String): Unparsed = copy(dependsOn = when {
         dependsOn == null -> qualified
-        "::" in dependsOn -> dependsOn
+        // Qualified already, or an impl (`impl Measure for Box`), which no module path names.
+        "::" in dependsOn || dependsOn.startsWith("impl ") -> dependsOn
         else -> "$modulePath::$dependsOn"
     })
 
@@ -270,9 +271,20 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     data class ImportedModuleFailed(
         val modulePath: String,
         val diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>,
-    ) : ModuleError("Module '$modulePath' has errors") {
+        /**
+         * The import cycle it is in, when the importer knows it and [diagnostics] do not say it: a module of a cycle
+         * checked while the cycle is, which fails with nothing of its own to say.
+         */
+        val inCycle: List<String>? = null,
+    ) : ModuleError(
+        inCycle?.let { "Module '$modulePath' is in an import cycle (${(it + it.first()).joinToString(" -> ")}): nothing of it is imported until the cycle is broken" }
+            ?: failedMessage(modulePath, diagnostics)
+    ) {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
-        override val hints: List<String> = listOf("fix the errors reported in $modulePath first")
+        override val hints: List<String> = listOf(
+            if (inCycle != null || diagnostics.any { it.metadata.containsKey(com.mezze.language.typechecker.TypeChecker.IMPORT_CYCLE) }) "break the cycle: move what its modules share into a module none of them imports"
+            else "fix the errors reported in $modulePath first"
+        )
     }
 
     /**
@@ -288,6 +300,8 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         val qualifier: String? = null,
         /** What it says: of all its syntax errors, those another `use` reports included. */
         val summary: String = incompleteMessage(modulePath, diagnostics),
+        /** Its impls that failed to check: a use that needs one is told where it fails, not that there is none. */
+        val failedImpls: List<FailedImpl> = emptyList(),
     ) : ModuleError(summary) {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
@@ -438,6 +452,10 @@ sealed class ModuleTypeCheckResult {
          * one that did), each with where its type error is. [partial] is the module without them.
          */
         val unavailable: Map<String, Unparsed> = emptyMap(),
+        /** With [unavailable]: the module's impls that failed, which an importer that needs one is told of. */
+        val failedImpls: List<FailedImpl> = emptyList(),
+        /** With [unavailable]: the module as an importer reads it — its index and exports without what failed. */
+        val checkedPart: LoadedModule? = null,
     ) : ModuleTypeCheckResult()
 
     data class TypeCheckError(
@@ -940,6 +958,44 @@ data class ImportedBinding(
 internal const val MAX_LISTED = 12
 
 private fun article(word: String) = if (word.firstOrNull() in setOf('a', 'e', 'i', 'o', 'u')) "an $word" else "a $word"
+
+/** The import cycle [modulePath] is in, as [diagnostics] report it (`a -> b -> a`), if it is in one. */
+private fun cycleOf(modulePath: String, diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String? =
+    diagnostics.firstNotNullOfOrNull { d ->
+        val members = (d.metadata[com.mezze.language.typechecker.TypeChecker.IMPORT_CYCLE] as? List<*>)?.map { it.toString() }
+        members?.takeIf { modulePath in it }?.let { (it + it.first()).joinToString(" -> ") }
+    }
+
+/**
+ * [modulePath] failed as a whole, with [diagnostics] — nothing of it is imported: why, and where to look. An import
+ * cycle it is in; or errors of its own no one declaration of it is the place of (one in a `use`, one with no place in
+ * its file, or one that what failed with it cannot account for); or a module it imports, which failed so.
+ */
+private fun failedMessage(modulePath: String, diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String {
+    cycleOf(modulePath, diagnostics)?.let { return "Module '$modulePath' is in an import cycle ($it): nothing of it is imported until the cycle is broken" }
+    // Its own errors, less its imports' failing: those are said where they are.
+    val own = diagnostics.filter {
+        (it.origin == null || it.origin.modulePath == modulePath) &&
+            it.code != ErrorCode.M0804_MODULE_HAS_ERRORS && it.code != ErrorCode.M0802_CIRCULAR_DEPENDENCY
+    }
+    if (own.isEmpty()) {
+        diagnostics.firstNotNullOfOrNull { d ->
+            (d.metadata[com.mezze.language.typechecker.TypeChecker.IMPORT_CYCLE] as? List<*>)?.map { it.toString() }?.let { (it + it.first()).joinToString(" -> ") }
+        }?.let { return "Module '$modulePath' imports a module in an import cycle ($it): nothing of it is imported until the cycle is broken" }
+        val broken = diagnostics.mapNotNull { it.origin?.modulePath }.filter { it != modulePath }.distinct()
+        return when (broken.size) {
+            0 -> if (diagnostics.isEmpty()) "Module '$modulePath' failed to check: nothing of it is imported until it checks"
+                else "Module '$modulePath' fails with the modules it imports: nothing of it is imported until they are fixed"
+            1 -> "Module '$modulePath' fails with '${broken.single()}', which it imports: nothing of it is imported until that is fixed"
+            else -> "Module '$modulePath' fails with the modules it imports (${broken.joinToString(", ") { "'$it'" }}): nothing of it is imported until they are fixed"
+        }
+    }
+    val n = own.size
+    val placed = own.firstOrNull { it.loc != null }?.loc
+    val where = if (placed == null) "with no place in its file" else "(${placed.file}:${placed.startLine}:${placed.startCol}${if (n > 1) ", and more" else ""})"
+    return "Module '$modulePath' has $n error${if (n == 1) "" else "s"} $where that no one declaration of it can be left out for: " +
+        "nothing of it is imported until ${if (n == 1) "it is" else "they are"} fixed"
+}
 
 /** [modulePath] is incomplete: it, or modules it imports, have the syntax or type errors [all]. */
 private fun incompleteMessage(modulePath: String, all: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String {

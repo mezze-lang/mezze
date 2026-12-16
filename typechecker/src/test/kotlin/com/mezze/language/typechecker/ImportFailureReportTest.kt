@@ -91,7 +91,10 @@ class ImportFailureReportTest {
     private fun via(dep: String) = "use $dep\n\npub let f = { x: Int } -> $dep::f { x = x } + 1\n"
 
     private val leafError = "l.mz: Cannot use '-' on Int and Str: `Int - …` takes Float, Int or Nat on the right, and the right side is Str."
-    private fun hasErrors(at: String, module: String) = "$at.mz: Module '$module' has errors"
+    /** At [at], the one line for a `use` of [module], which is in [cycle] (or imports a module in it, [through]). */
+    private fun inCycle(at: String, module: String, cycle: String, through: Boolean = false) =
+        "$at.mz: Module '$module' " + (if (through) "imports a module in an import cycle" else "is in an import cycle") +
+            " ($cycle): nothing of it is imported until the cycle is broken"
     /** At [at], a use of [name], which is missing: its declaration failed to check, or uses [root], which did. */
     private fun missing(at: String, name: String, module: String, root: String? = null, file: String = "l", where: String = "1:31") =
         "$at.mz: '$name' in module '$module' " + (if (root == null) "has" else "uses '$root', which has") +
@@ -196,8 +199,8 @@ class ImportFailureReportTest {
         val reported = failure(app("a")).errors
         assertEquals(listOf(
             "a.mz: Circular dependency detected: a -> b -> c -> a",
-            undefined("c", "a::f", "f"), undefined("b", "c::f", "f"), undefined("a", "b::f", "f"),
-            hasErrors("app", "a"), undefined("app", "a::f"),
+            // Not "undefined" at each use of what the cycle's `use`s name, nor beyond it: the cycle is why, said once.
+            inCycle("app", "a", "a -> b -> c -> a"),
         ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first()}" })
         val cycle = reported.first()
         assertEquals(ErrorCode.M0802_CIRCULAR_DEPENDENCY, cycle.code)
@@ -210,7 +213,7 @@ class ImportFailureReportTest {
         write("a", via("b")); write("b", via("c")); write("c", via("a"))
         val reported = errors(app("c"))
         assertEquals(listOf("a.mz: Circular dependency detected: a -> b -> c -> a"), reported.filter { "Circular" in it })
-        assertEquals(listOf(hasErrors("app", "c")), reported.filter { "has errors" in it }, "only the module outside the cycle says its import failed")
+        assertEquals(listOf(inCycle("app", "c", "a -> b -> c -> a")), reported.filter { "is in an import cycle" in it }, "only the module outside the cycle says its import failed")
     }
 
     @Test
@@ -218,8 +221,8 @@ class ImportFailureReportTest {
         write("a", "use a\n\npub let f = { x: Int } -> x + 1\n"); write("c", via("a"))
         assertEquals(listOf(
             "a.mz: Circular dependency detected: a -> a",
-            hasErrors("c", "a"), undefined("c", "a::f", "f"),
-            hasErrors("app", "c"), undefined("app", "c::f"),
+            inCycle("c", "a", "a -> a"),
+            inCycle("app", "c", "a -> a", through = true),
         ), errors(app("c")))
     }
 
@@ -228,10 +231,9 @@ class ImportFailureReportTest {
         write("a", via("b")); write("b", via("a")); write("x", leaf)
         assertEquals(listOf(
             "a.mz: Circular dependency detected: a -> b -> a",
-            undefined("b", "a::f", "f"), undefined("a", "b::f", "f"),
             leafError.replace("l.mz", "x.mz"),
             // The cycle fails `a` as a whole; `x` is imported less its `f`.
-            hasErrors("app", "a"), missing("app", "f", "x", file = "x"), undefined("app", "a::f", "x::g"),
+            inCycle("app", "a", "a -> b -> a"), missing("app", "f", "x", file = "x"),
         ), errors(app("a", "x")))
     }
 

@@ -256,7 +256,13 @@ internal object Faults {
     )
 
     /** A field read off a record known not to have it; [fieldNames] are the ones it has, or — when [isOpen] — the ones it writes. */
-    fun fieldNotFound(expr: ParsedMemberAccess, fieldNames: Set<String>, isOpen: Boolean): TypeCheckError {
+    fun fieldNotFound(
+        expr: ParsedMemberAccess,
+        fieldNames: Set<String>,
+        isOpen: Boolean,
+        /** The type it was read off, when known: a method of its that an impl failed to give it is why. */
+        receiver: MezzeType? = null,
+    ): TypeCheckError {
         val suggestion = com.mezze.language.typechecker.util.StringDistance.findSimilar(expr.member, fieldNames.toList(), 3, maxResults = 1).firstOrNull()
         val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
         val len = expr.member.length
@@ -273,7 +279,9 @@ internal object Faults {
             ) else emptyList()
         val metadata = mapOf(
             "field" to expr.member,
-            "availableFields" to fieldNames.toList()
+            "availableFields" to fieldNames.toList(),
+            com.mezze.language.typechecker.module.FailedDeclarations.MISSING_IMPL to
+                com.mezze.language.typechecker.module.MissingImpl.of(null, receiver, method = expr.member),
         )
         return if (!isOpen) TypeCheckError(
             message = "Field '${expr.member}' not found in record.$didYouMean Available fields: ${fieldNames.joinToString()}",
