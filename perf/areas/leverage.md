@@ -58,21 +58,33 @@ kind, but one fix reaches 45 op implementations.
 Note the interaction with S1: fusion makes this moot wherever it applies, so S1
 first, and S2 only for what cannot fuse.
 
-## S3 — FINISH THE CACHED-SHAPE SWEEP (cheapest, proven, ready now)
+## S3 — THE CACHED-SHAPE SWEEP IS ALREADY DONE (checked the same day it was listed)
 
-The fix from `c0ba0db6b`/`6291190b5` — a pre-built `Shape` constant instead of a
-per-call `ShapeCache.getOrCreateAllObjects(fieldNames)`, which allocates an
-`Arrays$ArrayList` and hashes + equals-walks the field names through a
-`ConcurrentHashMap` on every call. **76 wrapper sites landed; 29 per-call lookups
-remain** — `SeqNatives` 7, `ListNatives` 6, `DequeNatives` 5, `ScalarCall` 3,
-`MapNatives` 2. At least one is on a per-element path and was deferred by hand:
+**Listed here as "cheapest, proven, ready now — 29 sites remain", and that was wrong
+within the hour.** 29 is the count of per-call `ShapeCache` lookups left in the
+collections natives; it is NOT the count of sites where one costs anything. A
+per-call shape lookup only matters when the op is CALLED PER ELEMENT. Classified by
+reading all 29 rather than counting them:
 
-```java
-// SeqNatives:1625 — "Still use fromFields for {i: index} since it's less common"
-args[closureValues.length] = MezzeRecord.fromFields(FIELD_I, new Object[]{index});
-```
+| | sites | matters? |
+|---|---|---|
+| `return MezzeRecord.fromFields(...)` after a loop — `partition`, `unzip`, `split_at`, `span` | 28 | **no** — once per call |
+| `prepareArgsIndex` → `{i: index}` built per element | 1 | yes, but see below |
 
-Mechanical, the pattern is established, and each site is a `wrapXxx` away.
+The 28 are `partition`/`unzip`/`split_at`-shaped: they build ONE result record per
+call however big the collection is, so the lookup is amortised to nothing. The one
+per-element site is `prepareArgsIndex`, used by exactly ONE op — `seq::fill_with` —
+which also pays an un-inlined `IndirectCallNode.call` per element that dominates the
+shape lookup entirely.
+
+**So `6291190b5` already harvested this.** The sweep took the per-element sites,
+which is why it measured 3.49x, and what is left is cold by construction. **Do not
+sweep the remaining 29** — and this is recorded so the next person does not count
+them again and reach the same wrong conclusion.
+
+The lesson is the one `group_by` already taught (`records.md`: "per-group, not
+per-element") and I repeated it an hour after writing it down on this page: a count
+of call sites is not a measure of cost. Classify by call frequency first.
 
 ## S4 — MAKE `ChainCanonicalizer` ABI-AGNOSTIC (cleanup-grade)
 
