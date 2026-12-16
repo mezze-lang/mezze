@@ -161,14 +161,9 @@ class LiteralPatternTypeCheckingTest {
         val exception = assertThrows<TypeCheckError> {
             parseAndTypeCheck(code)
         }
-        // Check that the error message mentions incompatible types (either generic unification error or specific ability error)
-        assertTrue(
-            exception.message?.contains("type mismatch", ignoreCase = true) == true ||
-            exception.message?.contains("not compatible", ignoreCase = true) == true ||
-            exception.message?.contains("incompatible types", ignoreCase = true) == true ||
-            exception.message?.contains("does not implement ability", ignoreCase = true) == true,
-            "Exception message should contain 'type mismatch', 'not compatible', 'incompatible types', or 'does not implement ability', but was: '${exception.message}'"
-        )
+        // Worded as the arms that disagree, as `0 -> "zero"; x -> 5` is: `x + 1` is Int by `NumAdd`'s `'out`. It was
+        // "Type mismatch for associated type 'out': expected Int but got Str", which named neither arm.
+        assertEquals("this arm is Int, but the arms before it are Str", exception.message)
     }
 
     // ========== Nested Match with Literal Patterns ==========

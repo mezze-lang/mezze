@@ -1485,6 +1485,55 @@ class InferenceTest {
         assertEquals("n * 2", code.lines()[0].substring(e.loc!!.startCol - 1, e.loc!!.endCol))
     }
 
+    /**
+     * An operator's result is its impl's `'out`. Where the place it goes asks for another type, the fault is that place's,
+     * worded as it is for a literal of the operator's type (`5` for `1 + 2`): it was "Type mismatch for associated type
+     * 'out': expected Int but got Str" in each case but the function argument, which blamed the impl for what the place
+     * asked. Each case: the code, the error code and message, and the text the span covers.
+     */
+    @Test
+    fun `an operator's result where another type is asked is worded as the place it goes`() {
+        val cases = listOf(
+            listOf("let x: Str = 1 + 2\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Int", "1 + 2"),
+            listOf("let a = 1.5\nlet x: Str = a * 2.0\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Float", "a * 2.0"),
+            listOf("let x: Str = (1 + 2) + 3\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Int", "(1 + 2) + 3"),
+            listOf("let f = { s: Str } -> s\nlet y = f { s = 1 + 2 }\n", "T0201", "`s` must be Str, but this is Int", "1 + 2"),
+            listOf("let g: {} -> Str = {} -> 1 + 2\n", "T0210", "Type annotation mismatch for 'g': declared as {} -> Str but expression has type {} -> Int", "{} -> 1 + 2"),
+            listOf("let r: { s: Str } = { s = 1 + 2 }\n", "T0210", "Type annotation mismatch for 'r': declared as { s: Str } but expression has type { s: Int }", "{ s = 1 + 2 }"),
+            listOf("let c = True\nlet v = if c then \"a\" else 1 + 2\n", "T0201", "the `else` branch is Int, but the `then` branch is Str", "1 + 2"),
+            listOf("let c = True\nlet v = if c then 1 + 2 else \"a\"\n", "T0201", "the `else` branch is Str, but the `then` branch is Int", "\"a\""),
+            listOf("let n = 3\nlet v = match n is\n  0 -> \"a\"\n  _ -> n + 1\n", "T0201", "this arm is Int, but the arms before it are Str", "n + 1"),
+            listOf("let v = [\"a\", 1 + 2]\n", "T0201", "Seq element at index 1 has type Int but seq expects Str", "1 + 2"),
+            listOf("let v = [1 + 2, \"a\"]\n", "T0201", "Seq element at index 1 has type Str but seq expects Int", "\"a\""),
+            listOf("let h = { n: Int } -> do\n  let s: Str = n * 2\n  s\n", "T0201", "Type annotation mismatch for 'let binding in do block': declared as Str but expression has type Int", "n * 2"),
+        )
+        for ((code, err, message, span) in cases) {
+            val e = refusal(code)!!
+            assertEquals(message, e.message, code)
+            assertEquals(err, e.code.name.substringBefore('_'), code)
+            val at = e.loc!!
+            assertEquals(span, code.lines()[at.startLine - 1].substring(at.startCol - 1, at.endCol), code)
+        }
+    }
+
+    /** A written `having` the impl does not give is still the associated type's mismatch: there the program wrote the 'item. */
+    @Test
+    fun `a written having the impl does not give is worded as the associated type`() {
+        val code = """
+            ability Container for 'c having 'item where {
+              fetch: { it: 'c, index: Int } -> 'item
+            }
+            impl Container for [Int] having 'item = Int where {
+              fetch = { it, index } -> 0
+            }
+            let g: { c: 'c } with Container 'c having 'item = Str -> Str = { c } -> c.fetch { index = 0 }
+            let x = g { c = [1] }
+        """.trimIndent() + "\n"
+        val result = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(code, "test.mz"), Paths.get("."))
+        val errors = (result as? TypeChecker.TypeCheckResult.Failure)?.errors.orEmpty()
+        assertTrue(errors.any { it.message == "Type mismatch for associated type 'item': expected Int but got Str" }, "${errors.map { it.message }}")
+    }
+
     @Test
     fun `an inherent method on a function is refused`() {
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")

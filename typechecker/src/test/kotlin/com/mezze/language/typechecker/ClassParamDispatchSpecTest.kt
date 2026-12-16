@@ -11,8 +11,9 @@ import org.junit.jupiter.api.Test
  *     impl Combine A for A having 'out = Str where { combine = … -> "222" }
  *
  * The TYPECHECKER gets this right — `with_b : {} -> Int` and
- * `with_a : {} -> Str`, and the wrong-result-type variant is a clean T0201
- * ("Type mismatch for associated type 'out': expected Int but got Str"). So the
+ * `with_a : {} -> Str`, and the wrong-result-type variant is a clean T0210
+ * ("Type annotation mismatch for 'bad': declared as {} -> Str but expression
+ * has type {} -> Int" — the Int the class param chose). So the
  * first test here ACCEPTS, and BUG 38's defect was at runtime where this suite
  * cannot see it:
  *
@@ -83,10 +84,10 @@ class ClassParamDispatchSpecTest : VariantSpecBase() {
               x.combine { other = y }
             $MAIN
             """,
-            "T0201",
+            "T0210",
             "`A` combined with `B` resolves `out = Int`, so a Str annotation is a " +
-                "mismatch — and the message names the associated type: \"Type " +
-                "mismatch for associated type 'out': expected Int but got Str\". " +
+                "mismatch — the annotation's, which says the body is `{} -> Int`: " +
+                "the Int the impl the class param chose gives. " +
                 "The class param really is driving resolution here, which is what " +
                 "makes the runtime divergence a dispatch bug rather than a typing " +
                 "one.",

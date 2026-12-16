@@ -199,9 +199,6 @@ class Store(private val registry: DeclarationRegistry) {
     /** What the meta variable [v] is bound to, itself perhaps a bound variable; null when it is unbound. */
     fun link(v: VarType): MezzeType? = if (v.variable.id < 0) bound[-v.variable.id - 1] else null
 
-    /** [v] made unbound again: a diagnosis asks what would follow had it not been decided yet. */
-    fun unbind(v: VarType) { bound[-v.variable.id - 1] = null }
-
     private fun bind(v: VarType, t: MezzeType, through: MezzeType? = null) {
         val k = -v.variable.id - 1
         if (foreign[k]) {

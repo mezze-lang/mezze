@@ -210,9 +210,6 @@ internal class Diagnosis(private val c: Checker) {
         com.mezze.language.typechecker.printing.Faults.variantConstructorArity(e.constructor, r.fields.keys, given, e.loc)?.let { family("constructor"); throw it }
     }
 
-    /** A block's statement is done: what its impls gave is settled there, so a later mismatch is that place's own. */
-    fun settle() { given.clear() }
-
     fun rejection(): Rejection = Rejection(
         typing.map { it.error },
         solving.sortedWith(compareBy<Entry> { it.group }.thenBy { it.rank }.thenBy { it.seq }).map { it.error },
@@ -336,10 +333,6 @@ internal class Diagnosis(private val c: Checker) {
         fixed(x)?.let { throw it }
         skolem(x)?.let { throw it }
         callerRowsJoined(x, site)?.let { throw it }
-        // An interpolation asks its expression for a Str whatever the expression is: the expression's type, an impl's
-        // associated type among it (`$(1 + 2)` is Int by `NumAdd`'s `'out`), is what is at odds with it — worded as the
-        // interpolation, as `$(5)` is, not as the impl giving the type its use already made Str.
-        if (x.kind == "mismatch" && site.errorContext !is ErrorContext.StringInterpolation && throughGiven(a, b)) return
         site.operator?.let { (op, left) -> if (x.kind == "mismatch" && operatorSides(op, left, shown(site.left ?: if (site.flip) b else a))) return }
         infinite(x, site)?.let { fault ->
             inOperation(fault, site.loc)?.let { throw it }
@@ -446,14 +439,9 @@ internal class Diagnosis(private val c: Checker) {
         c.abilities.unmet = ::unmet
     }
 
-    /** An associated type an impl gave, and the variable that stood for it: settled after every equality. */
-    private class Given(val o: Obligation, val name: String, val v: VarType, val type: MezzeType)
-
-    private val given = HashMap<Int, Given>()
-
     private fun decided(o: Obligation, name: String, v: MezzeType, type: MezzeType) {
         val head = s.prune(v)
-        if (head is VarType && s.isUnbound(head)) { s.unify(head, type); given[head.variable.id] = Given(o, name, head, type); return }
+        if (head is VarType && s.isUnbound(head)) { s.unify(head, type); return }
         // How the result is used has decided it already.
         val mark = s.mark()
         val woken = s.wokenCount
@@ -468,56 +456,6 @@ internal class Diagnosis(private val c: Checker) {
         solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
             phase = "Constraint Solving", message = com.mezze.language.typechecker.printing.Faults.associatedType(name, e, g), loc = o.site, code = code,
         ))
-    }
-
-    /** Every variable an impl decided that [t] reaches, through what each variable on the way was bound to. */
-    private fun reach(t: MezzeType, into: LinkedHashMap<Int, Given>, seen: HashSet<Int>) {
-        when (t) {
-            IntType, FloatType, StringType, FracType, CharType, BytesType, is EffectRow -> Unit
-            is VarType -> if (t.variable.id < 0 && seen.add(t.variable.id)) {
-                given[t.variable.id]?.let { into[t.variable.id] = it }
-                s.link(t)?.let { reach(it, into, seen) }
-            }
-            is RecordType -> for (x in t.fields.values) reach(x, into, seen)
-            is VariantType -> { for (x in t.constructors.values) if (x != null) reach(x, into, seen); for (x in t.typeArgs) reach(x, into, seen) }
-            is NewtypeType -> reach(t.wrappedType, into, seen)
-            is TypeApplication -> for (x in t.args) reach(x, into, seen)
-            is FunctionType -> { reach(t.paramType, into, seen); reach(t.returnType, into, seen) }
-        }
-    }
-
-    /**
-     * Two types that differ only by what impls decided: the types are made
-     * equal first and each impl's associated type found at odds with its use
-     * afterwards, so that is what is reported — at the use of the ability.
-     */
-    private fun throughGiven(a: MezzeType, b: MezzeType): Boolean {
-        if (given.isEmpty()) return false
-        val found = LinkedHashMap<Int, Given>()
-        val seen = HashSet<Int>()
-        reach(a, found, seen); reach(b, found, seen)
-        if (found.isEmpty()) return false
-        for (g in found.values) s.unbind(g.v)
-        val mark = s.mark()
-        val woken = s.wokenCount
-        val met = try { s.unify(a, b); true } catch (x: TypeError) { false }
-        if (!met) {
-            s.rollback(mark, woken)
-            for (g in found.values) s.unify(g.v, g.type)
-            return false
-        }
-        var reported = false
-        for (g in found.values) {
-            val m = s.mark()
-            val w = s.wokenCount
-            try { s.unify(g.v, g.type) } catch (x: TypeError) {
-                s.rollback(m, w)
-                given.remove(g.v.variable.id)
-                associated(g.o, g.name, g.type, g.v)
-                reported = true
-            }
-        }
-        return true
     }
 
     /**

@@ -3942,7 +3942,6 @@ class Checker(internal val input: CoreInput) {
         val statements = ArrayList<DStmt>(e.statements.size)
         val wasInResult = inResult
         for (st in e.statements) {
-            diag?.settle()
             tail = false
             inResult = false
             when (st) {
@@ -4102,7 +4101,6 @@ class Checker(internal val input: CoreInput) {
         }
         tail = wasTail
         inResult = wasInResult
-        diag?.settle()
         val result = infer(e.result, scope, expected)
         for (u in lets) reportUnused(u.name, since, u.loc, u.kind, u.patterns, u.binding)
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }

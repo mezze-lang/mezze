@@ -129,12 +129,17 @@ class CoreDiagnosticsTest {
         "T0210: Type annotation mismatch for 'a'",
     )
 
+    /**
+     * `1 + 2` is Int, by `NumAdd`'s `'out`: against a Str annotation it is the annotation's mismatch, as `let s: Str = 3`
+     * is — not "Type mismatch for associated type 'out': expected Int but got Str", which blamed the impl for a type the
+     * program's annotation asked for.
+     */
     @Test
-    fun `an operator's result used as another type is reported at the operator`() = reported(
+    fun `an operator's result used as another type is the annotation's mismatch`() = reported(
         """
         let s: Str = 1 + 2
         """,
-        "T0201: Type mismatch for associated type 'out': expected Int but got Str",
+        "T0210: Type annotation mismatch for 's': declared as Str but expression has type Int",
     )
 
     @Test
