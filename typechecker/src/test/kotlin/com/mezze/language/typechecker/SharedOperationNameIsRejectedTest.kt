@@ -141,6 +141,14 @@ class SharedOperationNameIsRejectedTest {
     }
 
     @Test
+    fun `one ability declaring an operation twice is placed at the second`() {
+        val e = rejected("ability Dup for 'a where { go: { it: 'a } -> Int, go: { it: 'a } -> Int }\nlet main = {} -> 1")
+        assertEquals(ErrorCode.V0701_DUPLICATE_DECLARATION, e.code)
+        assertEquals("Ability `Dup` declares operation `go` twice. An ability's operations must have different names.", e.message)
+        assertEquals("1:51-1:52", span(e))
+    }
+
+    @Test
     fun `two abilities of this module declaring one operation name`() {
         val e = rejected("ability Weigh for 'a where { rank: { it: 'a } -> Int }\nability Price for 'a where { rank: { it: 'a } -> Int }\nlet main = {} -> 1")
         assertEquals(
@@ -189,7 +197,7 @@ class SharedOperationNameIsRejectedTest {
     fun `a type named as a prelude ability names the ability's module`() {
         val e = rejected("type Eq = { x: Int }\nlet main = {} -> 1")
         assertEquals(
-            "Cannot declare type `Eq`: `Eq` is already the standard library's ability `Eq` (std::abilities::compare, always in scope through the prelude). " +
+            "Cannot define type `Eq`: `Eq` is already the standard library's ability `Eq` (std::abilities::compare, always in scope through the prelude). " +
                 "A type and an ability in one scope must have different names.",
             e.message,
         )
@@ -201,7 +209,7 @@ class SharedOperationNameIsRejectedTest {
     fun `an ability named as a built-in type is placed at the ability, not in the compiler`() {
         val e = rejected("ability Option for 'a where { opt: { it: 'a } -> Int }\nlet main = {} -> 1")
         assertEquals(
-            "Cannot declare ability `Option`: `Option` is already the built-in type `Option`, always in scope. " +
+            "Cannot define ability `Option`: `Option` is already the built-in type `Option`, always in scope. " +
                 "An ability and a type in one scope must have different names.",
             e.message,
         )
@@ -214,7 +222,7 @@ class SharedOperationNameIsRejectedTest {
     fun `a variant constructor named as a prelude ability names the ability's module`() {
         val e = rejected("type P = | Eq, Ne |\nlet main = {} -> 1")
         assertEquals(
-            "Cannot declare variant constructor `Eq` in type `P`: `Eq` is already the standard library's ability `Eq` " +
+            "Cannot define variant constructor `Eq` in type `P`: `Eq` is already the standard library's ability `Eq` " +
                 "(std::abilities::compare, always in scope through the prelude). A variant constructor must not share its name with an ability or an effect.",
             e.message,
         )

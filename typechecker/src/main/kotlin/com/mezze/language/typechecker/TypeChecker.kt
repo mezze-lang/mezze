@@ -197,7 +197,7 @@ class TypeChecker(
          * A field added to either type now has exactly one conversion to update,
          * rather than a copy that silently drops whatever it has not heard of.
          */
-        fun toException(): com.mezze.language.typechecker.TypeCheckError =
+        fun toException(additional: List<com.mezze.language.typechecker.TypeCheckError> = emptyList()): com.mezze.language.typechecker.TypeCheckError =
             com.mezze.language.typechecker.TypeCheckError(
                 message = message,
                 loc = loc,
@@ -206,6 +206,7 @@ class TypeChecker(
                 code = code,
                 hints = hints,
                 fixHints = fixHints,
+                additional = additional,
             )
     }
 
@@ -531,10 +532,13 @@ class TypeChecker(
             // Otherwise the declarations' fault is the module's diagnostic, returned as every other one is —
             // not thrown past the callers that read a result.
             return TypeCheckResult.Failure(
-                errors = importFailureErrors + TypeCheckError(
-                    phase = "Context", message = e.message, loc = e.loc,
-                    code = e.code, hints = e.hints, fixHints = e.fixHints,
-                ),
+                // Each problem the check found at once (an impl missing one method and carrying another), not the first alone.
+                errors = importFailureErrors + (listOf(e) + e.additional).map { d ->
+                    TypeCheckError(
+                        phase = "Context", message = d.message, loc = d.loc,
+                        code = d.code, hints = d.hints, fixHints = d.fixHints,
+                    )
+                },
                 importContext = importContext,
             )
         }
@@ -1295,7 +1299,8 @@ class TypeChecker(
                 // A copy that enumerates fields silently loses whatever is added
                 // later; `toException()` keeps the enumeration in ONE place so the
                 // next field cannot go missing the same way.
-                throw error.toException()
+                // The rest of what the check found rides along, for the reporters that read it ([TypeCheckError.additional]).
+                throw error.toException(additional = result.errors.drop(1).map { it.toException() })
             }
         }
     }
@@ -1358,7 +1363,8 @@ class TypeChecker(
                 // A copy that enumerates fields silently loses whatever is added
                 // later; `toException()` keeps the enumeration in ONE place so the
                 // next field cannot go missing the same way.
-                throw error.toException()
+                // The rest of what the check found rides along, for the reporters that read it ([TypeCheckError.additional]).
+                throw error.toException(additional = result.errors.drop(1).map { it.toException() })
             }
         }
     }

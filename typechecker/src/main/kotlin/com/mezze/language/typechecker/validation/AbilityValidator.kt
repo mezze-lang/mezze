@@ -769,6 +769,13 @@ object AbilityValidator {
             // Report where the user can act: a declaration in this module.
             val at = decls.lastOrNull { it in local.values } ?: decls.last()
             val others = decls.filter { it !== at }
+            // One ability declaring the operation twice: the second is the duplicate.
+            if (others.isEmpty()) throw TypeCheckError(
+                "Ability `${at.name}` declares operation `$op` twice. An ability's operations must have different names.",
+                loc = at.operations.lastOrNull { it.name == op }?.loc?.let { Loc(it.file, it.startLine, it.startCol, it.startLine, it.startCol + op.length - 1) } ?: at.loc,
+                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf("remove one of the two, or rename it"),
+            )
             // Two imports: placed where this module names the later one, not in the module that declares it.
             val atUse = imported.entries.firstOrNull { it.value === at }?.key?.let(importedAt)
             throw sharedOperation(op, at, at in local.values, others, local.values, atUse)
@@ -891,7 +898,7 @@ object AbilityValidator {
         for ((typeName, typeDecl) in typeDeclarations) {
             if (BuiltInAbilities.isBuiltInAbility(typeName)) {
                 throw TypeCheckError(
-                    "Cannot declare type `$typeName`: `$typeName` is already ${builtInAbility(typeName)}. " +
+                    "Cannot define type `$typeName`: `$typeName` is already ${builtInAbility(typeName)}. " +
                         "A type and an ability in one scope must have different names.",
                     loc = typeDecl.loc,
                     code = ErrorCode.V0701_DUPLICATE_DECLARATION,
@@ -903,14 +910,14 @@ object AbilityValidator {
             val typeDecl = typeDeclarations[abilityName] ?: continue
             // The type is not this module's: the ability this module declares is what takes a name already taken.
             if (!isLocal(abilityName)) throw TypeCheckError(
-                "Cannot declare ability `$abilityName`: `$abilityName` is already ${typeElsewhere(abilityName, typeDecl)}. " +
+                "Cannot define ability `$abilityName`: `$abilityName` is already ${typeElsewhere(abilityName, typeDecl)}. " +
                     "An ability and a type in one scope must have different names.",
                 loc = abilityDecl.loc,
                 code = ErrorCode.V0701_DUPLICATE_DECLARATION,
                 hints = listOf(rename("ability", abilityName)),
             )
             throw TypeCheckError(
-                "Cannot declare type `$abilityName`: this module also declares ability `$abilityName`. " +
+                "Cannot define type `$abilityName`: this module also declares ability `$abilityName`. " +
                     "An ability and a type in one scope must have different names.",
                 loc = typeDecl.loc,
                 code = ErrorCode.V0701_DUPLICATE_DECLARATION,
@@ -920,7 +927,7 @@ object AbilityValidator {
         for ((abilityName, abilityDecl) in abilityDeclarations) {
             if (effectDeclarations.containsKey(abilityName)) {
                 throw TypeCheckError(
-                    "Cannot declare effect `$abilityName`: this module also declares ability `$abilityName`. " +
+                    "Cannot define effect `$abilityName`: this module also declares ability `$abilityName`. " +
                         "An ability and an effect in one scope must have different names.",
                     loc = effectDeclarations[abilityName]?.loc ?: abilityDecl.loc,
                     code = ErrorCode.V0701_DUPLICATE_DECLARATION,
@@ -931,14 +938,14 @@ object AbilityValidator {
         for ((typeName, typeDecl) in typeDeclarations) {
             val effectDecl = effectDeclarations[typeName] ?: continue
             if (!isLocal(typeName)) throw TypeCheckError(
-                "Cannot declare effect `$typeName`: `$typeName` is already ${typeElsewhere(typeName, typeDecl)}. " +
+                "Cannot define effect `$typeName`: `$typeName` is already ${typeElsewhere(typeName, typeDecl)}. " +
                     "An effect and a type in one scope must have different names.",
                 loc = effectDecl.loc,
                 code = ErrorCode.V0701_DUPLICATE_DECLARATION,
                 hints = listOf(rename("effect", typeName)),
             )
             throw TypeCheckError(
-                "Cannot declare type `$typeName`: this module also declares effect `$typeName`. " +
+                "Cannot define type `$typeName`: this module also declares effect `$typeName`. " +
                     "A type and an effect in one scope must have different names.",
                 loc = typeDecl.loc,
                 code = ErrorCode.V0701_DUPLICATE_DECLARATION,
@@ -957,7 +964,7 @@ object AbilityValidator {
                         else -> continue
                     }
                     throw TypeCheckError(
-                        "Cannot declare variant constructor `$constructorName` in type `$typeName`: `$constructorName` is already $clash. " +
+                        "Cannot define variant constructor `$constructorName` in type `$typeName`: `$constructorName` is already $clash. " +
                             "A variant constructor must not share its name with an ability or an effect.",
                         loc = constructor.loc,
                         code = ErrorCode.V0701_DUPLICATE_DECLARATION,

@@ -302,7 +302,7 @@ class ConstructorResolutionTest {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
 
-        assertTrue(exception.message?.contains("conflicts with built-in ability") == true,
+        assertTrue(exception.message?.contains("`Inspect` is already the standard library's ability `Inspect` (std::abilities::inspect") == true,
             "Should report conflict with built-in ability, got: ${exception.message}")
     }
 
