@@ -64,17 +64,31 @@ data class LoadedModule(
 
 /**
  * A name a module's file would declare but does not, its declaration having a syntax error at [at] -
- * or, with [dependsOn], using that broken name, whose syntax error is at [at].
+ * or, with [dependsOn], using that broken name, whose syntax error is at [at]. With [typeError], the
+ * declaration parsed but failed to check, and [at] is where its (first) type error is.
  */
-data class Unparsed(val at: Loc?, val dependsOn: String? = null) {
-    /** Where its syntax error is, as a reader finds it: `src/lib.mz:3:12`. */
+data class Unparsed(val at: Loc?, val dependsOn: String? = null, val typeError: Boolean = false) {
+    /** Where its error is, as a reader finds it: `src/lib.mz:3:12`. */
     val where: String? get() = at?.let { "${it.file}:${it.startLine}:${it.startCol}" }
+
+    /** What is wrong with it: a syntax error, or a type error. */
+    val fault: String get() = if (typeError) "a type error" else "a syntax error"
+
+    /**
+     * As a module that imports it from [modulePath] (as [qualified], `lib::two`) is missing what uses it: named
+     * after the declaration at the root, which [at] is the error of.
+     */
+    fun reachedAs(qualified: String, modulePath: String): Unparsed = copy(dependsOn = when {
+        dependsOn == null -> qualified
+        "::" in dependsOn -> dependsOn
+        else -> "$modulePath::$dependsOn"
+    })
 
     /** What is wrong with [name] in [modulePath], and where to fix it. */
     fun describe(name: String, modulePath: String): String {
         val place = where?.let { " ($it)" }.orEmpty()
-        return if (dependsOn == null) "'$name' in module '$modulePath' has a syntax error$place — fix it there"
-        else "'$name' in module '$modulePath' uses '$dependsOn', which has a syntax error$place — fix it there"
+        return if (dependsOn == null) "'$name' in module '$modulePath' has $fault$place — fix it there"
+        else "'$name' in module '$modulePath' uses '$dependsOn', which has $fault$place — fix it there"
     }
 }
 
@@ -262,10 +276,10 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     }
 
     /**
-     * The imported module [modulePath] has syntax errors ([diagnostics], each where it is): what
-     * parsed is imported, and the importer is told, once, at its `use`, that the module is
-     * incomplete. [unparsed] are the names it would declare but does not; [qualifier] is what a
-     * whole-module `use` reaches them through.
+     * The imported module [modulePath] has syntax or type errors ([diagnostics], each where it is):
+     * what parsed and checked is imported, and the importer is told, once, at its `use`, that the
+     * module is incomplete. [unparsed] are the names it would declare but does not (or whose
+     * declarations failed to check); [qualifier] is what a whole-module `use` reaches them through.
      */
     data class ImportedModuleIncomplete(
         val modulePath: String,
@@ -276,12 +290,15 @@ sealed class ModuleError(override val message: String) : Exception(message) {
         val summary: String = incompleteMessage(modulePath, diagnostics),
     ) : ModuleError(summary) {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
-        override val hints: List<String> = listOf("what parsed is imported; fix the syntax errors in $modulePath for the rest")
+        override val hints: List<String> = listOf(
+            if (diagnostics.all { it.phase == "Parse" }) "what parsed is imported; fix the syntax errors in $modulePath for the rest"
+            else "what checked is imported; fix the errors in $modulePath for the rest"
+        )
     }
 
     /**
      * `use m::{ name }` of an [itemName] that [modulePath] would declare but does not: its
-     * declaration has a syntax error, or uses one that has ([unparsed]). [loc] is the name in the `use`.
+     * declaration has a syntax or type error, or uses one that has ([unparsed]). [loc] is the name in the `use`.
      */
     data class UnparsedImport(
         val modulePath: String,
@@ -293,7 +310,7 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     ) : ModuleError(unparsed.describe(itemName, modulePath)) {
         override val code = ErrorCode.M0804_MODULE_HAS_ERRORS
         override val hints: List<String> = listOf(
-            "'${unparsed.dependsOn ?: itemName}' is missing from $modulePath until its declaration parses"
+            "'${unparsed.dependsOn ?: itemName}' is missing from $modulePath until its declaration ${if (unparsed.typeError) "checks" else "parses"}"
         )
     }
 
@@ -392,6 +409,11 @@ sealed class ModuleTypeCheckResult {
          * ([errors] are those): an importer imports it, as checked against what parsed there.
          */
         val partial: TypedModuleResult? = null,
+        /**
+         * With [partial], when the module's own declarations failed to check: those that did (or use
+         * one that did), each with where its type error is. [partial] is the module without them.
+         */
+        val unavailable: Map<String, Unparsed> = emptyMap(),
     ) : ModuleTypeCheckResult()
 
     data class TypeCheckError(
@@ -895,16 +917,32 @@ internal const val MAX_LISTED = 12
 
 private fun article(word: String) = if (word.firstOrNull() in setOf('a', 'e', 'i', 'o', 'u')) "an $word" else "a $word"
 
-/** [modulePath] is incomplete: it, or modules it imports, have the syntax errors [diagnostics]. */
-private fun incompleteMessage(modulePath: String, diagnostics: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String {
+/** [modulePath] is incomplete: it, or modules it imports, have the syntax or type errors [all]. */
+private fun incompleteMessage(modulePath: String, all: List<com.mezze.language.typechecker.TypeChecker.TypeCheckError>): String {
+    // Its own errors, when it has any: what is missing of it is theirs. Else those of the modules it imports.
+    val own = all.filter { it.origin == null || it.origin.modulePath == modulePath }
+    val diagnostics = own.ifEmpty { all }
     val n = diagnostics.size
-    val errors = "$n syntax error${if (n == 1) "" else "s"}" +
+    val syntax = diagnostics.count { it.phase == "Parse" }
+    fun count(k: Int, what: String) = "$k $what error${if (k == 1) "" else "s"}"
+    val counted = when (syntax) {
+        n -> count(n, "syntax")
+        0 -> count(n, "type")
+        else -> "${count(syntax, "syntax")} and ${count(n - syntax, "type")}"
+    }
+    val errors = counted +
         diagnostics.firstOrNull()?.loc?.let { " (${it.file}:${it.startLine}:${it.startCol}${if (n > 1) ", and more" else ""})" }.orEmpty()
-    val broken = diagnostics.mapNotNull { it.origin?.modulePath }.distinct()
+    val broken = if (own.isNotEmpty()) emptyList() else diagnostics.mapNotNull { it.origin?.modulePath }.distinct()
+    // What an importer is missing of it, and what it was checked against.
+    val (missing, against) = when (syntax) {
+        n -> "what does not parse there is missing from it until it is fixed" to "what parsed there"
+        0 -> "its declarations that failed to check are missing until it is fixed" to "what checked there"
+        else -> "what does not parse or check there is missing from it until it is fixed" to "what parsed and checked there"
+    }
     return when {
-        broken.isEmpty() || broken == listOf(modulePath) -> "Module '$modulePath' has $errors: what does not parse there is missing from it until it is fixed"
-        broken.size == 1 -> "Module '$modulePath' imports '${broken.single()}', which has $errors: it was checked against what parsed there"
-        else -> "Module '$modulePath' imports modules with $errors (${broken.joinToString(", ") { "'$it'" }}): it was checked against what parsed there"
+        broken.isEmpty() || broken == listOf(modulePath) -> "Module '$modulePath' has $errors: $missing"
+        broken.size == 1 -> "Module '$modulePath' imports '${broken.single()}', which has $errors: it was checked against $against"
+        else -> "Module '$modulePath' imports modules with $errors (${broken.joinToString(", ") { "'$it'" }}): it was checked against $against"
     }
 }
 

@@ -20,7 +20,9 @@ import kotlin.io.path.writeText
  * What a check reports when a module it imports, directly or not, fails.
  *
  * Each diagnostic is reported once, by the module that has it, as it said it and
- * where; a module whose import failed says only that, at its `use`. One error low
+ * where; a module whose import failed says only that, at its `use`. A module whose
+ * `let`s failed to check is imported less them: a use of one, or of one that uses
+ * one, says where the fault at the root is (TypeErrorImportTest has the rest). One error low
  * in a diamond-shaped project used to reach the top once per import PATH to it —
  * exponential in the depth, enough to run `mez check` out of memory on 40 modules
  * — and then once per import with every importer's prefix in front of it.
@@ -69,7 +71,7 @@ class ImportFailureReportTest {
 
     /** What checking [appText] reports, in order: each diagnostic's file and the first line of its message. */
     private fun errors(appText: String): List<String> = failure(appText).errors.map { e ->
-        "${e.loc?.file?.substringAfterLast('/') ?: "-"}: ${e.message.lines().first()}"
+        "${e.loc?.file?.substringAfterLast('/') ?: "-"}: ${e.message.lines().first().replace(project.toString() + "/", "")}"
     }
 
     private fun failure(appText: String): TypeChecker.TypeCheckResult.Failure {
@@ -90,16 +92,21 @@ class ImportFailureReportTest {
 
     private val leafError = "l.mz: Cannot use '-' on Int and Str: `Int - …` takes Float, Int or Nat on the right, and the right side is Str."
     private fun hasErrors(at: String, module: String) = "$at.mz: Module '$module' has errors"
+    /** At [at], a use of [name], which is missing: its declaration failed to check, or uses [root], which did. */
+    private fun missing(at: String, name: String, module: String, root: String? = null, file: String = "l", where: String = "1:31") =
+        "$at.mz: '$name' in module '$module' " + (if (root == null) "has" else "uses '$root', which has") +
+            " a type error ($file.mz:$where) \u2014 fix it there"
     private fun undefined(at: String, name: String, suggestion: String = "") =
         "$at.mz: Undefined variable or function: $name" + if (suggestion.isEmpty()) "" else ". Did you mean: $suggestion"
 
     @Test
     fun `a failing leaf imported by one module`() {
         write("l", leaf); write("m", mid("l"))
+        // `l::g` checked and is imported; `l::f` did not, nor `m::f`, which uses it: each use says where the fault is.
         assertEquals(listOf(
             leafError,
-            hasErrors("m", "l"), undefined("m", "l::f", "f"), undefined("m", "l::g", "g"),
-            hasErrors("app", "m"), undefined("app", "m::f", "main"),
+            missing("m", "f", "l"),
+            missing("app", "f", "m", "l::f"),
         ), errors(app("m")))
     }
 
@@ -108,10 +115,10 @@ class ImportFailureReportTest {
         write("l", leaf); write("b", mid("l")); write("c", mid("l"))
         assertEquals(listOf(
             leafError,
-            hasErrors("b", "l"), undefined("b", "l::f", "f"), undefined("b", "l::g", "g"),
+            missing("b", "f", "l"),
             // `c`'s own; the leaf's, reached again through `c`, is not repeated.
-            hasErrors("c", "l"), undefined("c", "l::f", "f"), undefined("c", "l::g", "g"),
-            hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
+            missing("c", "f", "l"),
+            missing("app", "f", "b", "l::f"), missing("app", "f", "c", "l::f"),
         ), errors(app("b", "c")))
     }
 
@@ -131,7 +138,9 @@ class ImportFailureReportTest {
             // syntax error is - not "Module 'l' has errors" and "undefined".
             unparsed("b", "f", "1:29"), unparsed("b", "g", "3:13"),
             unparsed("c", "f", "1:29"), unparsed("c", "g", "3:13"),
-            hasErrors("app", "b"), hasErrors("app", "c"), undefined("app", "b::f"), undefined("app", "c::f"),
+            // `b::f` and `c::f` use `l::f`: missing in turn, and said where the fault is (by TypeErrorImportTest's rule).
+            "app.mz: 'f' in module 'b' uses 'l::f', which has a syntax error (l.mz:1:29) \u2014 fix it there",
+            "app.mz: 'f' in module 'c' uses 'l::f', which has a syntax error (l.mz:1:29) \u2014 fix it there",
         ), reported.map { "${it.loc?.file?.substringAfterLast('/') ?: "-"}: ${it.message.lines().first().replace(project.toString() + "/", "")}" })
         assertEquals(listOf(1 to 29, 3 to 13), reported.take(2).map { it.loc!!.let { l -> l.startLine to l.startCol } }, "where the parser stopped")
     }
@@ -141,11 +150,12 @@ class ImportFailureReportTest {
         write("l", leaf); write("m1", mid("l")); write("m2", mid("m1")); write("m3", mid("m2")); write("m4", mid("m3"))
         assertEquals(listOf(
             leafError,
-            hasErrors("m1", "l"), undefined("m1", "l::f", "f"), undefined("m1", "l::g", "g"),
-            hasErrors("m2", "m1"), undefined("m2", "m1::f"), undefined("m2", "m1::g"),
-            hasErrors("m3", "m2"), undefined("m3", "m2::f"), undefined("m3", "m2::g"),
-            hasErrors("m4", "m3"), undefined("m4", "m3::f"), undefined("m4", "m3::g"),
-            hasErrors("app", "m4"), undefined("app", "m4::f"),
+            // Each module up the chain is missing its `f`, which uses the one below: each says where the fault is.
+            missing("m1", "f", "l"),
+            missing("m2", "f", "m1", "l::f"),
+            missing("m3", "f", "m2", "l::f"),
+            missing("m4", "f", "m3", "l::f"),
+            missing("app", "f", "m4", "l::f"),
         ), errors(app("m4")))
     }
 
@@ -156,7 +166,7 @@ class ImportFailureReportTest {
             leafError.replace("l.mz", "x.mz"),
             "y.mz: Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
             undefined("y", "true", "True, Err, Some"),
-            hasErrors("app", "x"), hasErrors("app", "y"), undefined("app", "x::f"), undefined("app", "y::f"),
+            missing("app", "f", "x", file = "x"), missing("app", "f", "y", file = "y", where = "1:27"),
         ), errors(app("x", "y")))
     }
 
@@ -165,11 +175,10 @@ class ImportFailureReportTest {
         write("l", leaf); write("m", mid("l", "pub let h = { x: Int } -> x && True\n"))
         assertEquals(listOf(
             leafError,
-            hasErrors("m", "l"),
             // One fault, once: the left side. Its right side, not the left side's type, is not a second fault.
             "m.mz: Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
-            undefined("m", "l::f", "f"), undefined("m", "l::g", "g"),
-            hasErrors("app", "m"), undefined("app", "m::f", "main"),
+            missing("m", "f", "l"),
+            missing("app", "f", "m", "l::f"),
         ), errors(app("m")))
     }
 
@@ -177,9 +186,8 @@ class ImportFailureReportTest {
     fun `a selective import of a failing module`() {
         write("l", leaf)
         val reported = errors("use l::{ f }\nlet total = {} -> f { x = 1 }\nlet main = {} -> {}\n")
-        assertEquals(listOf(leafError, hasErrors("app", "l")), reported.take(2))
-        // What it suggests depends on what else this process has read.
-        assertTrue(reported.drop(2).single().startsWith(undefined("app", "f")), "$reported")
+        // One error at the import, none at the use: `f` is missing from `l` until it checks.
+        assertEquals(listOf(leafError, missing("app", "f", "l")), reported)
     }
 
     @Test
@@ -222,7 +230,8 @@ class ImportFailureReportTest {
             "a.mz: Circular dependency detected: a -> b -> a",
             undefined("b", "a::f", "f"), undefined("a", "b::f", "f"),
             leafError.replace("l.mz", "x.mz"),
-            hasErrors("app", "a"), hasErrors("app", "x"), undefined("app", "a::f"), undefined("app", "x::f"),
+            // The cycle fails `a` as a whole; `x` is imported less its `f`.
+            hasErrors("app", "a"), missing("app", "f", "x", file = "x"), undefined("app", "a::f", "x::g"),
         ), errors(app("a", "x")))
     }
 
@@ -254,11 +263,12 @@ class ImportFailureReportTest {
         assertEquals(1, checks["g$broken"], "the broken module is checked once: $checks")
         assertTrue(checks.values.all { it == 1 }, "no module is checked twice: $checks")
 
-        // Every diagnostic once: the broken module's own error, three per failed
-        // import of every module above it (it has errors; its `pick` and `same`
-        // are undefined), and the app's five failed imports and five undefined names.
-        val failedImports = (broken + 1 until n).sumOf { i -> offsets.count { i - it >= broken } }
-        assertEquals(1 + 3 * failedImports + 2 * top.size, reported.size, "diagnostics reported")
+        // Every diagnostic once: the broken module's own error, and one at each use of its failed `pick`
+        // (in each module that imports it directly, whose `via` that uses it is missing in turn - and used
+        // by none above). What checked of each module is imported as usual: no other module fails.
+        val usesOfBroken = offsets.count { broken + it < n }
+        assertEquals(1 + usesOfBroken, reported.size, "diagnostics reported: $reported")
+        assertEquals(usesOfBroken, reported.count { "'pick$broken' in module 'g$broken' has a type error" in it }, "$reported")
         assertEquals(1, reported.count { "Cannot use '-' on Int and Str" in it }, "the broken module's error, once")
         assertEquals(reported.size, reported.toSet().size, "no diagnostic twice")
     }

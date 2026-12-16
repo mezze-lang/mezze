@@ -788,7 +788,9 @@ class MezzeTextDocumentService(
                             "or stdlib failed to load. Check earlier log lines for stdlib hydration counts."
                         )
                     }
-                    if (persistToStore && store != null && typedMod != null && filePath != null && rootDir != null && pkgName != null) {
+                    // A file with syntax errors checks as what parsed of it: kept under its text's hash, an
+                    // importer's next read would take that for the whole module and never see the errors.
+                    if (persistToStore && parseResult.errors.isEmpty() && store != null && typedMod != null && filePath != null && rootDir != null && pkgName != null) {
                         // Use ModulePath.derive so the modulePath we write
                         // matches what `mez dev` writes for the same file —
                         // `(modulePath, sourceHash)` rows are then shared.

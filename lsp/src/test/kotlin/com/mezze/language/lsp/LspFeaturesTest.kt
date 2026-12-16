@@ -3925,7 +3925,9 @@ class LspFeaturesTest {
     fun `a failed import is one diagnostic at the use, and the imported module's own stay in its file`() {
         val ws = mkProject(
             "app.mz" to "use util\nlet main = {} -> util::twice { n = 1 }\n",
-            "util.mz" to "pub let twice = { n: Int } -> nope\n",
+            // The fault is in an impl, which every use of its type reaches: the module fails as a whole. (One in
+            // a `let` fails only that `let`: the rest is imported, as the type-error import test shows.)
+            "util.mz" to "pub let twice = { n: Int } -> n\n\npub type Box = { v: Int }\n\nimpl Box where {\n  bad = {it} -> nope\n}\n",
         )
         openProject(ws)
         val appUri = ws.resolve("src/app.mz").toUri().toString()
@@ -4102,6 +4104,86 @@ class LspFeaturesTest {
             ),
             said,
         )
+    }
+
+    @Test
+    fun `an importer of a module with a type error shows a warning at its use and an error at each name that failed to check - fixed and broken again in one session`() {
+        val broken = "pub let one = 1\n\npub let two = 1 + \"a\"\n\npub let three = 3\n"
+        val ws = mkProject(
+            "app.mz" to "use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}",
+            "lib.mz" to broken,
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        val libUri = ws.resolve("src/lib.mz").toUri().toString()
+        openFile(libUri, broken)
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        fun said(p: org.eclipse.lsp4j.PublishDiagnosticsParams?) =
+            p?.diagnostics.orEmpty().map { "${it.severity} ${it.code?.left} ${it.range.start.line}:${it.range.start.character} ${it.message.lines().first()}" }
+        val expected = listOf(
+            "Error M0804 0:16 'two' in module 'lib' has a type error (src/lib.mz:3:19) — fix it there",
+            "Warning W0601 0:0 Module 'lib' has 1 type error (src/lib.mz:3:19): its declarations that failed to check are missing until it is fixed",
+        )
+        val first = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(first))
+
+        fun edit(text: String, version: Int) {
+            server.textDocumentService.didChange(DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(libUri, version), listOf(TextDocumentContentChangeEvent(text)),
+            ))
+            Thread.sleep(400)
+            // Saved: the editor writes the file, then says so.
+            ws.resolve("src/lib.mz").toFile().writeText(text)
+            server.textDocumentService.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(libUri), text))
+        }
+        // Fixed: the importer is clean — what it was checked against before was not the whole module.
+        edit("pub let one = 1\n\npub let two = 1 + 2\n\npub let three = 3\n", 2)
+        val fixed = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.none { it.code?.left == "W0601" || it.code?.left == "M0804" } }
+        assertEquals(emptyList<String>(), said(fixed).filter { it.startsWith("Error") || "W0601" in it })
+        // Broken again: the errors come back, as they were.
+        edit(broken, 3)
+        val again = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(again))
+    }
+
+    @Test
+    fun `an importer of a module with a syntax error - fixed and broken again in one session, its errors come back as they were`() {
+        val broken = "pub let one = 1\n\npub let two = (1 +\n\npub let three = 3\n"
+        val ws = mkProject(
+            "app.mz" to "use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}",
+            "lib.mz" to broken,
+        )
+        openProject(ws)
+        val uri = ws.resolve("src/app.mz").toUri().toString()
+        val libUri = ws.resolve("src/lib.mz").toUri().toString()
+        openFile(libUri, broken)
+        openFile(uri, ws.resolve("src/app.mz").toFile().readText())
+        fun said(p: org.eclipse.lsp4j.PublishDiagnosticsParams?) =
+            p?.diagnostics.orEmpty().map { "${it.severity} ${it.code?.left} ${it.range.start.line}:${it.range.start.character} ${it.message.lines().first()}" }
+        val expected = listOf(
+            "Error M0804 0:16 'two' in module 'lib' has a syntax error (src/lib.mz:3:18) — fix it there",
+            "Warning W0601 0:0 Module 'lib' has 1 syntax error (src/lib.mz:3:18): what does not parse there is missing from it until it is fixed",
+        )
+        val first = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(first))
+
+        fun edit(text: String, version: Int) {
+            server.textDocumentService.didChange(DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(libUri, version), listOf(TextDocumentContentChangeEvent(text)),
+            ))
+            Thread.sleep(400)
+            // Saved: the editor writes the file, then says so.
+            ws.resolve("src/lib.mz").toFile().writeText(text)
+            server.textDocumentService.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(libUri), text))
+        }
+        // Fixed: the importer is clean — what it was checked against before was not the whole module.
+        edit("pub let one = 1\n\npub let two = 1 + 2\n\npub let three = 3\n", 2)
+        val fixed = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.none { it.code?.left == "W0601" || it.code?.left == "M0804" } }
+        assertEquals(emptyList<String>(), said(fixed).filter { it.startsWith("Error") || "W0601" in it })
+        // Broken again: the errors come back, as they were.
+        edit(broken, 3)
+        val again = client.awaitDiagnosticsMatching(uri, 10_000) { p -> p.diagnostics.any { it.code?.left == "W0601" } }
+        assertEquals(expected, said(again))
     }
 
     private fun mkProject(vararg files: Pair<String, String>): Path {

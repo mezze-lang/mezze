@@ -39,7 +39,7 @@ enum class WarningCode {
     W0501_DEPRECATED,        // a use of a declaration marked `#{ deprecated: True }`
 
     // ─── Imports (W06xx) ─────────────────────────────────────────────────
-    W0601_IMPORTED_MODULE_INCOMPLETE; // an imported module has syntax errors: only what parsed of it is imported
+    W0601_IMPORTED_MODULE_INCOMPLETE; // an imported module has syntax or type errors: only what parsed and checked of it is imported
 
     /** The wire code, e.g. "W0101". */
     fun display(): String = name.substringBefore('_')
