@@ -715,3 +715,47 @@ of a native predicts what declaring it buys.** The ops can be measured but not
 ranked, which is exactly why the sweep is run broadly rather than triaged. What the
 batch does establish is the BAND — 1.17-2.37x, floor and ceiling both measured — and
 that it reliably pays something on small-bodied value ops.
+
+## THE RECORD ABI CANNOT BE "CLEANED UP" YET — THE FUSER ONLY MATCHES IT (2026-12-16)
+
+Asked directly: can the record ABI for natives be finished off and deleted? Not as
+things stand, and the blocker is structural rather than effort.
+
+**`ChainCanonicalizer` MATCHES ONLY RECORD-ABI NODES.** Its master gate is
+
+```kotlin
+if (node !is CallNativeIR || node.isScalarABI) return null
+```
+
+and `isScalarABI` appears at **32 sites** in that file, every one of them a refusal.
+A fused chain is recognised by pattern-matching `CallNativeIR(arg = MakeRecordIR(…))`
+and reading the source out of a NAMED FIELD (`NativeHofNames.srcFieldFor`). A scalar
+call has no record to read fields from, so the fuser declines it.
+
+**So declaring a fusable op does not merely fail to pay — it DELETES the fusion.**
+`ContainerSizeInlineTest` pins the consequence, with the trade measured:
+
+| | |
+|---|---|
+| declaring `bytes::size` (fuser never mentions `__native_bytes_`) | **2.2x**, kept |
+| declaring `seq::size` | 2 182 vs 2 217 undeclared — **~2%**, dropped |
+| what dropping it protects | `seq::map` + `size`, **1503x** on the fused path |
+
+Four ops — `seq/list/set/deque::size` — are deliberately left on the record ABI
+because 2% is not worth 1503x. The record ABI is therefore LOAD-BEARING, not legacy.
+
+**THE END STATE, AND WHAT IT COSTS.** The 914 natives still on the record ABI split
+374 guarded / 540 free. Finishing the migration and deleting the record path needs
+one prerequisite, and it is a well-defined piece of work rather than a research
+question: **make `ChainCanonicalizer` ABI-agnostic** — teach its 32 match sites to
+read a scalar argument list as well as a `MakeRecordIR`'s named fields. The fusion
+suite is the safety net (`FlatMapFusionTest`, `TakeFusionTest`,
+`SpanningPipelineFusionTest`, `CompoundFolderFusionTest`, `EnumerateSinkFusionTest`,
+`KeyedFusionOrdTest`, `CapturedOperandFusionTest`, `FolderFieldReadFusionTest`,
+`ParallelChunkFusionTest`, and `ContainerSizeInlineTest` for the guard itself).
+
+Only after that can the 374 be declared. Worth being honest about the prize: they
+are container ops, which the standing rule prices at ~1.2x, so the payoff is the
+CLEANUP — one ABI instead of two, and `isScalarABI` stops being a special case the
+fuser has to dodge — rather than a speed win. The speed is in the ~100-150
+small-bodied value ops, which need no fuser change at all.
