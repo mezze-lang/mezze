@@ -3193,7 +3193,12 @@ internal fun ParseSession.parseParsedInterpolatedString(
                 val tokens = if (base < 0) lexed else lexed.map { it.copy(position = it.position + base) }
                 val bad = tokens.firstOrNull { it.type == TokenType.ERROR }
                 if (bad != null) {
-                    val (message, hints) = unexpectedCharacter(bad.text)
+                    // A string escape written inside `$( … )`: that is code, where `\n` means nothing.
+                    val (message, hints) = if (bad.text.startsWith("\\")) {
+                        "`\\` is a string escape, and `\$( … )` holds code, where it means nothing" to listOf(
+                            "put the escape outside the interpolation: `\"\$(a)\\n\"`; the expression inside `\$( … )` follows the rules of `( … )` in code",
+                        )
+                    } else unexpectedCharacter(bad.text)
                     ParseResult.Failure(
                         message = message,
                         position = if (base < 0) remaining.getSourcePosition() else bad.position,

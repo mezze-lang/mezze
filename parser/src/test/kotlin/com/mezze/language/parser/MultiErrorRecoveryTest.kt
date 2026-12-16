@@ -224,6 +224,12 @@ class MultiErrorRecoveryTest {
         assertEquals(1, inCode.size, "parentheses opening a line in code: $inCode")
         assertEquals(1, inString.size, "the same inside `\$( … )`: $inString")
         assertEquals(emptyList<String>(), spans("let s = \"\$\n(1 + 2)\n\"\n"))
+        // `\n` WRITTEN (backslash, n) inside `$( … )` is a string escape in code: refused, and said so.
+        val e = recover("let s = \"\$(\\n 1 + 2\\n)\"\n").errors.single()
+        assertEquals("in string interpolation: `\\` is a string escape, and `\$( … )` holds code, where it means nothing", e.errorMessage)
+        assertEquals(1 to 12, e.line to e.column)
+        // The same escape OUTSIDE the interpolation is just text.
+        assertEquals(emptyList<String>(), spans("let s = \"\$\\n(1 + 2)\\n\"\n"))
     }
 
     @Test
