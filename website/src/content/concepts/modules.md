@@ -33,6 +33,21 @@ use std::collections::map as m
 m::empty {}
 -->
 
+So can a selected name, whatever it is: a value, a type, an ability, an
+effect or a handler.
+
+<!--mezze-code
+use std::effects::log::{ Log as Logger, Console as Out }
+
+let shout : { msg: Str } -> {} <Logger> = { msg } -> Logger.log { level = Info, msg }
+
+let main = {} -> perform Out in shout { msg = "hi" }
+-->
+
+The new name is only what this file calls it. `Logger` is still `Log`, so a
+function from a module that calls it something else fits the same row, and
+types and messages print it as `<Log>`.
+
 ## pub decides what escapes
 
 A declaration is private to its module unless marked `pub`.

@@ -101,6 +101,9 @@ internal fun constraintConversionConfigFor(registry: DeclarationRegistry): TypeA
         associatedTypesForEffect = { name ->
             registry.effectDeclarations[name]?.associatedTypes ?: emptyList()
         },
+        effectName = { name, stamped, at ->
+            com.mezze.language.typechecker.util.EffectNames.declared(name, stamped, at, registry::lookupEffect)
+        },
     )
 
 /** How a call's argument is named in a diagnostic: its one field, its first few, or the name passed whole. */

@@ -2280,6 +2280,7 @@ class Checker(internal val input: CoreInput) {
                 val r = f.receiver
                 val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
                     ?: (r as? ParsedVariantConstruct)?.takeIf { it.value == null }?.constructor
+                    ?: qualifiedOwner(r)
                 if (named != null && env.lookup(named) == null && named !in tops) {
                     if (registry.lookupEffect(named) != null || input.imports?.importedEffects?.containsKey(named) == true) return effectOp(e, f, named, env)
                     registry.lookupAbility(named)?.let { return staticOp(e, f, abilities.of(it), env) }
@@ -3286,7 +3287,9 @@ class Checker(internal val input: CoreInput) {
      * its row is the operation's and is performed where it is called. Null when the effect has no such operation, or it
      * is `comptime`, which has its own rule.
      */
-    internal fun operationValue(access: ParsedMemberAccess, effect: String, given: List<ParsedRecordEntry.Field>, env: Env): D? {
+    internal fun operationValue(access: ParsedMemberAccess, written: String, given: List<ParsedRecordEntry.Field>, env: Env): D? {
+        // Its operations are filed under the effect's declared name, whatever spelling (`Logger`, `l::Log`) reached it.
+        val effect = registry.lookupEffect(written)?.name ?: written
         val op = (context.getEffectOperationType(effect) as? RecordType)?.fields?.get(access.member) as? FunctionType ?: return null
         if (com.mezze.language.typechecker.comptime.ComptimeRules.isComptime(registry.resolveEffectHash(effect), access.member)) return null
         val declared = (op.paramType as? RecordType)?.fields?.keys ?: return null
@@ -3325,10 +3328,21 @@ class Checker(internal val input: CoreInput) {
         return infer(ParsedDo(lets, function, loc), env, null)
     }
 
+    /**
+     * `l::Log` in `l::Log.op`, under `use std::effects::log as l`: the effect or ability a whole-module import reaches
+     * qualified, by the key the import files it under. Null for anything else — a qualified VALUE's field is a field.
+     */
+    private fun qualifiedOwner(r: ParsedExpr): String? {
+        val q = (r as? ParsedIdentifier)?.qualifier ?: return null
+        val key = "${q.segments.joinToString("::")}::${r.localName}"
+        return key.takeIf { registry.lookupEffect(it) != null || registry.lookupAbility(it) != null }
+    }
+
     private fun member(e: ParsedMemberAccess, env: Env): D {
         val r = e.receiver
         val named = (r as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
             ?: (r as? ParsedVariantConstruct)?.takeIf { it.value == null }?.constructor
+            ?: qualifiedOwner(r)
         if (named != null && env.lookup(named) == null && named !in tops) {
             // An ability's operation follows the rules of a function in a record, as an effect's does: read without being called it
             // is the function of its arguments that calls it, and each call of that function chooses the impl.

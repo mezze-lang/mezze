@@ -1055,8 +1055,11 @@ class ImportResolver(
                 }
 
                 val performerImpl = index.performersByName[item.name]
-                if (performerImpl != null && !impls.containsKey(item.name)) {
-                    impls[item.name] = performerImpl
+                // Known here by the name the import gives it: `{ Console as Out }` makes `perform Out in …`,
+                // as a whole-module import makes `perform log::Console in …` (see buildContextFromExports).
+                val performerLocal = item.alias ?: item.name
+                if (performerImpl != null && !impls.containsKey(performerLocal)) {
+                    impls[performerLocal] = performerImpl
                     // A performer is `impl SomeEffect for X`, and registering its
                     // PerformerTypeInfo (which is what lets a `perform X { … }`
                     // handler-config record be type-checked) requires the EFFECT

@@ -251,6 +251,10 @@ class TypeValidator(
                 // was stamped from the generated stdlib table and compared against
                 // an inferred side carrying the local declaration.
                 resolveAbilityHash = { name -> registry.resolveAbilityHash(name) },
+                // `<Logger>` under `{ Log as Logger }` is the row the body performs, `<Log>`.
+                effectName = { name, stamped, at ->
+                    com.mezze.language.typechecker.util.EffectNames.declared(name, stamped, at, registry::lookupEffect)
+                },
                 resolveTypeAlias = { name ->
                     registry.lookupType(name)?.let { d ->
                         com.mezze.language.typechecker.context.ContextBuilder

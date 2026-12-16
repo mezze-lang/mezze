@@ -9,6 +9,7 @@ import com.mezze.language.typechecker.abilities.BuiltInAbilities
 import com.mezze.language.ast.ScopedEffectConstants
 import com.mezze.language.typechecker.util.AbilityImplFactory
 import com.mezze.language.typechecker.util.TypeAnnotationConverter
+import com.mezze.language.typechecker.util.EffectNames
 import com.mezze.language.typechecker.util.WellKnownTypeApp
 import com.mezze.language.typechecker.validation.AbilityValidator
 import com.mezze.language.typechecker.validation.DuplicateDeclarationValidator
@@ -288,8 +289,10 @@ class ContextBuilder {
         for (perfDecl in resolvedParsedPerformerDecls) {
             ctx = addEffectPerformer(ctx, perfDecl, allEffectDecls)
         }
-        for ((_, perfDecl) in importedImpls) {
-            ctx = addEffectPerformer(ctx, perfDecl, allEffectDecls)
+        // Under the name this module calls it: `{ ExceptionToResult as ToResult }` is `perform ToResult in …`, and a
+        // whole-module import's `perform exception::ExceptionToResult in …`; `perform` looks its types up by that name.
+        for ((localName, perfDecl) in importedImpls) {
+            ctx = addEffectPerformer(ctx, perfDecl, allEffectDecls, localName)
         }
 
         val allParsedAbilityDeclsForHash = abilityDecls + importedAbilities
@@ -967,7 +970,8 @@ class ContextBuilder {
     private fun addEffectPerformer(
         ctx: TypingContext,
         implDecl: ParsedPerformerDecl,
-        effectDecls: Map<String, ParsedEffectDecl>
+        effectDecls: Map<String, ParsedEffectDecl>,
+        localName: String = implDecl.performerName,
     ): TypingContext {
         val effectDecl = effectDecls[implDecl.effect.localName] ?: return ctx
         val hasAssocTypes = effectDecl.associatedTypes.isNotEmpty()
@@ -1030,7 +1034,7 @@ class ContextBuilder {
                 it.name == ScopedEffectConstants.INITIALIZE_SCOPE
             },
         )
-        return ctx.extendWithPerformerTypeInfo(contentHash, performerInfo)
+        return ctx.extendWithPerformerTypeInfo(contentHash, performerInfo, localName)
     }
 
     private fun addAbilityImpl(
@@ -1383,6 +1387,11 @@ class ContextBuilder {
             names.mapNotNull { name ->
                 currentEffectDecls[name]?.contentHash?.let { name to it }
             }.toMap()
+        },
+        effectName = { name, stamped, at ->
+            EffectNames.declared(name, stamped, at) { n, h ->
+                if (h == null) currentEffectDecls[n] else currentEffectDecls.values.firstOrNull { it.contentHash == h }
+            }
         },
         honorOpenRowVars = true,
         stripTickFromTypeVars = true,

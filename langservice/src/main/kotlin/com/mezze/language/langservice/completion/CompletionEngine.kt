@@ -1091,6 +1091,25 @@ object CompletionEngine {
             return prettyPrintTypeWithAliases(type, ctx.typeAliases)
         }
 
+        // `Effect.` / `Ability.`: the operations it declares, under whatever name this module gives it — a renamed
+        // import (`{ Log as Logger }`) reaches the same declaration. A value of the name shadows it, as in the checker.
+        if (receiverName != null && receiverName[0].isUpperCase()) {
+            val pm = ctx.parsedModule
+            val ops = (pm?.decls?.filterIsInstance<ParsedEffectDecl>()?.find { it.name == receiverName } ?: result.importedEffects[receiverName])
+                ?.operations?.map { Triple(it.name, it.paramType, it.returnType) to "op of effect" }
+                ?: (pm?.decls?.filterIsInstance<ParsedAbilityDecl>()?.find { it.name == receiverName } ?: result.importedAbilities[receiverName])
+                    ?.operations?.map { Triple(it.name, it.paramType, it.returnType) to "op of ability" }
+            if (ops != null) {
+                return ops.filter { (op, _) -> op.first.startsWith(partialMethod) }.map { (op, what) ->
+                    candidate(op.first) {
+                        kind = CompletionKind.Method
+                        detail = "${HoverInfo.formatTypeAnnotation(op.second)} -> ${HoverInfo.formatTypeAnnotation(op.third)}"
+                        documentation = "$what `$receiverName`"
+                    }
+                }
+            }
+        }
+
         val receiverType = if (receiverName != null) {
             findReceiverType(receiverName, result, line, character, ctx)
         } else {

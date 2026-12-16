@@ -50,6 +50,14 @@ object TypeAnnotationConverter {
          * concrete type through. Empty list → no associated types → no seed.
          */
         val associatedTypesForEffect: (String) -> List<String> = { emptyList() },
+        /**
+         * The name an effect written as [String] is known by in a row: its DECLARED name. A row is a set of
+         * names, so `<Logger>` under `use std::effects::log::{ Log as Logger }` (or `<l::Log>` under
+         * `use std::effects::log as l`) must say `Log`, the name every operation of that effect performs —
+         * written as it was, it was a different effect from the one the body performs. The hash, when the
+         * row was stamped where it was written, decides which declaration the name meant there.
+         */
+        val effectName: (name: String, stamped: Hash?, at: com.mezze.language.parsedast.Loc?) -> String = { n, _, _ -> n },
     )
 
     fun convertWith(
@@ -119,6 +127,7 @@ object TypeAnnotationConverter {
         associatedTypesForEffect = { name ->
             registry.lookupEffect(name)?.associatedTypes ?: emptyList()
         },
+        effectName = { name, stamped, at -> EffectNames.declared(name, stamped, at, registry::lookupEffect) },
     )
 
     /**
@@ -225,17 +234,21 @@ object TypeAnnotationConverter {
                     val rowVar = if (parsedRow.isPolymorphic) {
                         sharedRowVar.getOrCreate()
                     } else null
-                    val hashes = config.resolveEffectHashes(parsedRow.effects.filter { it !in stamped }.toSet()) +
-                        stamped.filterKeys { it in parsedRow.effects }
+                    // Each name as the effect it means is called where it was declared (see [ConversionConfig.effectName]).
+                    val declared = HashMap<String, String>()
+                    for (n in parsedRow.allEffectNames) declared[n] = config.effectName(n, stamped[n], parsedRow.loc)
+                    val hashes = (config.resolveEffectHashes(parsedRow.effects.filter { it !in stamped }.toSet()) +
+                        stamped.filterKeys { it in parsedRow.effects }).mapKeys { (n, _) -> declared[n] ?: n }
+                    val rowNames = parsedRow.effects.mapTo(LinkedHashSet()) { declared[it] ?: it }
                     if (config.convertEffectAnnotations) {
                         // Explicit `having` clauses first.
                         val annotated = parsedRow.effectAnnotations.map { ea ->
                             MezzeType.EffectInstance(
-                                name = ea.name,
+                                name = declared[ea.name] ?: ea.name,
                                 associatedTypes = ea.associatedTypes.mapValues { (_, ta) -> recurse(ta) }
                             )
                         }
-                        val explicitlyInstanced = annotated.map { it.name }.toSet()
+                        val explicitlyInstanced = parsedRow.effectAnnotations.map { it.name }.toSet()
                         // Effects written WITHOUT `having` that nonetheless DECLARE
                         // associated types: seed a fresh var per associated type so
                         // the body's solved type (e.g. `Str` from a `throw`) can be
@@ -249,7 +262,7 @@ object TypeAnnotationConverter {
                                 val assocNames = config.associatedTypesForEffect(name)
                                 if (assocNames.isEmpty()) null
                                 else MezzeType.EffectInstance(
-                                    name = name,
+                                    name = declared[name] ?: name,
                                     associatedTypes = assocNames.associate { assoc ->
                                         val normalized = assoc.removePrefix("'")
                                         normalized to MezzeType.VarType(TypeVar.fresh())
@@ -258,10 +271,10 @@ object TypeAnnotationConverter {
                             }
                         val effectInstances = (annotated + synthesized).toSet()
                         if (effectInstances.isEmpty()) {
-                            MezzeType.EffectRow.simple(parsedRow.effects.toSet(), rowVar, parsedRow.isPerformed, hashes)
+                            MezzeType.EffectRow.simple(rowNames, rowVar, parsedRow.isPerformed, hashes)
                         } else {
                             MezzeType.EffectRow(
-                                effects = parsedRow.effects.toSet(),
+                                effects = rowNames,
                                 effectInstances = effectInstances,
                                 rowVar = rowVar,
                                 performed = parsedRow.isPerformed,
@@ -269,7 +282,7 @@ object TypeAnnotationConverter {
                             )
                         }
                     } else {
-                        MezzeType.EffectRow.simple(parsedRow.effects.toSet(), rowVar, parsedRow.isPerformed, hashes)
+                        MezzeType.EffectRow.simple(rowNames, rowVar, parsedRow.isPerformed, hashes)
                     }
                 }
                 val abilityConstraints = annotation.abilityConstraints.map { constraint ->
@@ -472,6 +485,7 @@ object TypeAnnotationConverter {
         resolveTypeAlias: (String) -> Pair<ParsedTypeAnnotation, List<String>>? = { null },
         resolveTypeHash: (String) -> Hash? = { null },
         resolveAbilityHash: (String) -> Hash? = { WellKnownHashConstants.resolveAbilityHash(it) },
+        effectName: (name: String, stamped: Hash?, at: com.mezze.language.parsedast.Loc?) -> String = { n, _, _ -> n },
     ): MezzeType = convertWith(
         annotation,
         ConversionConfig(
@@ -480,6 +494,7 @@ object TypeAnnotationConverter {
             resolveTypeAlias = resolveTypeAlias,
             honorOpenRowVars = true,
             convertEffectAnnotations = true,
+            effectName = effectName,
         ),
         typeVarCache = typeVarCache ?: mutableMapOf(),
     )

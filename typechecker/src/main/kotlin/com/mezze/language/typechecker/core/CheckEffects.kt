@@ -49,10 +49,16 @@ private fun Checker.eachCallbackItsRow(fn: FunctionType): FunctionType {
 }
 
 /** `Effect.op { args }`: the operation's declared arrow for this use, and its effect among what the function performs. */
-internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, effect: String, env: Checker.Env): D {
-    origins.operation(e, effect, ma.member, Origin.Through.EFFECT)
-    val decl = registry.lookupEffect(effect) ?: input.imports?.importedEffects?.get(effect)
-        ?: throw Faults.effectNotDefined(effect, effect, e.loc)
+internal fun Checker.effectOp(e: ParsedFunctionCall, ma: ParsedMemberAccess, written: String, env: Checker.Env): D {
+    // Named in a diagnostic as the call was written (`Logger.log`)…
+    origins.operation(e, written, ma.member, Origin.Through.EFFECT)
+    val decl = registry.lookupEffect(written) ?: input.imports?.importedEffects?.get(written)
+        ?: throw Faults.effectNotDefined(written, written, e.loc)
+    // …and performed under the name the effect is declared with, which a renamed import (`{ Log as Logger }`)
+    // or a qualified one (`l::Log`) only spells differently: an effect row names it by that.
+    val effect = com.mezze.language.typechecker.util.EffectNames.declared(written, null, e.loc) { n, h ->
+        registry.lookupEffect(n, h) ?: input.imports?.importedEffects?.get(n)?.takeIf { h == null }
+    }
     val ops = context.getEffectOperationType(effect) as? RecordType ?: throw Faults.effectNotDefined(effect, effect, e.loc)
     val written = ops.fields[ma.member] as? FunctionType ?: throw TypeError("no-method", "no operation '${ma.member}' in effect '$effect'").worded { Faults.operationNotFound(ma, "Operation", "effect '$effect'", "operations", ops.fields.keys) }
     // Under a handler whose performer binds the effect's associated types, the operation is typed with those bindings;

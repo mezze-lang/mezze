@@ -423,11 +423,11 @@ data class TypingContext(
         return localInfos + parentInfos
     }
 
-    fun extendWithPerformerTypeInfo(contentHash: Hash, info: PerformerTypeInfo): TypingContext {
-        val existingHashes = performerAssociatedTypesByName[info.performerName] ?: emptyList()
+    fun extendWithPerformerTypeInfo(contentHash: Hash, info: PerformerTypeInfo, localName: String = info.performerName): TypingContext {
+        val existingHashes = performerAssociatedTypesByName[localName] ?: emptyList()
         return copy(
             performerAssociatedTypes = performerAssociatedTypes.with(contentHash, info),
-            performerAssociatedTypesByName = performerAssociatedTypesByName.with(info.performerName, (existingHashes + contentHash))
+            performerAssociatedTypesByName = performerAssociatedTypesByName.with(localName, (existingHashes + contentHash))
         )
     }
 

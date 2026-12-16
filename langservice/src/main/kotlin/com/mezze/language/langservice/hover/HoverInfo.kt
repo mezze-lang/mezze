@@ -77,8 +77,31 @@ object HoverInfo {
      * Coordinates are 0-based to match the LSP's Position; Loc and
      * TypedAstLookup are 1-based, and the conversion happens inside.
      */
-    fun at(ctx: Context, line: Int, character: Int): String? =
-        findHoverInfo(ctx, line, character)
+    fun at(ctx: Context, line: Int, character: Int): String? {
+        val base = findHoverInfo(ctx, line, character)
+        val text = ctx.content.lines().getOrNull(line) ?: return base
+        if (isInsideLineComment(text, character) || isInsideString(text, character)) return base
+        val word = extractWordAt(text, character) ?: return base
+        val (module, name) = renamedImport(ctx.parsedModule, word) ?: return base
+        val result = ctx.typeCheckResult
+        // A renamed effect or ability is its declaration, under the name it has here: every row and message says
+        // `<Log>`, and nothing else on the page connects that to the `Logger` the reader wrote.
+        val declared = result?.importedEffects?.get(word)?.takeIf { it.name == name }?.let { formatEffectHover(it, module) }
+            ?: result?.importedAbilities?.get(word)?.takeIf { it.name == name }?.let { formatAbilityHover(it, module) }
+            ?: base
+            ?: return null
+        return "$declared\n\n`$word` — alias of `$module::$name`"
+    }
+
+    /** The (module, declared name) a selective import renames to [word] — `use m::{ Name as word }` — or null. */
+    private fun renamedImport(module: ParsedModule?, word: String): Pair<String, String>? {
+        for (d in module?.decls.orEmpty()) {
+            val path = (d as? ParsedUseDecl)?.path ?: (d as? ParsedPubUseDecl)?.path
+            val selective = path as? ParsedUsePath.Selective ?: continue
+            selective.items.firstOrNull { it.alias == word && it.name != word }?.let { return selective.modulePath.toString() to it.name }
+        }
+        return null
+    }
 
     /**
      * Find hover information at a position.

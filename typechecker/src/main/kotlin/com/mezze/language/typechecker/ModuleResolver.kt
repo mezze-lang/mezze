@@ -2385,22 +2385,50 @@ class ModuleResolver(
     private fun reclassifyByImports(parsed: ParsedModule, moduleOf: (String) -> ParsedModule?): ParsedModule {
         if (parsed.decls.none { it is ParsedPerformerDecl }) return parsed
         val abilities = HashSet<String>(); val effects = HashSet<String>()
+        // An imported effect spelled another way here — renamed (`{ Log as Journal }`) or qualified (`l::Log`) — by
+        // that spelling, to its declared name.
+        val declaredAs = HashMap<String, String>()
         fun addDecls(m: ParsedModule) {
             m.decls.forEach { d -> if (d is ParsedAbilityDecl) abilities += d.name else if (d is ParsedEffectDecl) effects += d.name }
         }
         addDecls(parsed)
         for (use in parsed.decls.filterIsInstance<ParsedUseDecl>()) when (val p = use.path) {
-            is ParsedUsePath.Module -> moduleOf(p.path.toString())?.let(::addDecls)
+            is ParsedUsePath.Module -> moduleOf(p.path.toString())?.let { m ->
+                addDecls(m)
+                val local = use.alias ?: p.path.shortName
+                m.decls.forEach { d -> if (d is ParsedEffectDecl) declaredAs["$local::${d.name}"] = d.name }
+            }
             is ParsedUsePath.Selective -> moduleOf(p.modulePath.toString())?.let { m ->
                 val ab = m.decls.filterIsInstance<ParsedAbilityDecl>().mapTo(HashSet()) { it.name }
                 val ef = m.decls.filterIsInstance<ParsedEffectDecl>().mapTo(HashSet()) { it.name }
                 for (item in p.items) {
                     if (item.name in ab) { abilities += item.name; item.alias?.let { abilities += it } }
-                    if (item.name in ef) { effects += item.name; item.alias?.let { effects += it } }
+                    if (item.name in ef) { effects += item.name; item.alias?.let { effects += it; declaredAs[it] = item.name } }
                 }
             }
         }
-        return ImplClassifier.reclassifyImportedAbilityImpls(parsed, abilities, effects)
+        return byDeclaredEffectNames(ImplClassifier.reclassifyImportedAbilityImpls(parsed, abilities, effects), declaredAs)
+    }
+
+    /**
+     * [parsed] with each performer of an effect this module spells another way (see [reclassifyByImports]) naming the
+     * effect by its declared name. This is what importers of the performer read: `impl Journal for Loud`, under
+     * `{ Log as Journal }`, handles `Log` in every module, none of which can resolve `Journal`. Identity is unchanged:
+     * the performer was stamped against what the name meant here.
+     */
+    private fun byDeclaredEffectNames(parsed: ParsedModule, declaredAs: Map<String, String>): ParsedModule {
+        if (declaredAs.isEmpty()) return parsed
+        var changed = false
+        val decls = parsed.decls.map { d ->
+            if (d !is ParsedPerformerDecl) return@map d
+            val spelled = d.effect.toString()
+            val name = declaredAs[spelled] ?: return@map d
+            // The module's own effect of the spelled name wins, as it does when the module is checked.
+            if (d.effect.qualifier == null && parsed.decls.any { it is ParsedEffectDecl && it.name == spelled }) return@map d
+            changed = true
+            d.copy(effect = ParsedQualifiedRef(name, null, d.effect.loc))
+        }
+        return if (changed) parsed.copy(decls = decls) else parsed
     }
 
     /**

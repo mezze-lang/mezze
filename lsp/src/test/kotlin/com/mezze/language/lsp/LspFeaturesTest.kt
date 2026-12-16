@@ -562,6 +562,52 @@ class LspFeaturesTest {
             "to_str completion doc should not show generic `it: 'a`, got: $doc")
     }
 
+    // ===== An effect imported under another name =====================
+    //
+    // `use std::effects::log::{ Log as Logger }` is `Log` under the name `Logger`: the file checks, the name hovers
+    // as the effect with a line saying whose alias it is, and `Logger.` completes the effect's operations.
+
+    private val renamedEffectSrc = listOf(
+        "use std::effects::log::{ Log as Logger, Console as Out }",
+        "",
+        "let shout : { msg: Str } -> {} <Logger> = { msg } -> Logger.log { level = Info, msg }",
+        "",
+        "let main = {} -> perform Out in shout { msg = \"hi\" }",
+    )
+
+    @Test
+    fun `an effect imported under another name checks, and hovers as its declaration and alias`() {
+        val (uri, _) = openSingleFile(renamedEffectSrc.joinToString("\n"))
+        val diags = client.awaitDiagnostics(uri, 10_000)?.diagnostics ?: emptyList()
+        assertTrue(diags.isEmpty(), "the renamed effect is the effect: ${diags.map { it.message }}")
+        val inRow = hoverAt(uri, line = 2, character = renamedEffectSrc[2].indexOf("Logger") + 1) ?: fail("a hover on `Logger` in the row")
+        assertTrue(hoverText(inRow).contains("effect Log where"), hoverText(inRow))
+        assertTrue(hoverText(inRow).contains("`Logger` — alias of `std::effects::log::Log`"), hoverText(inRow))
+    }
+
+    @Test
+    fun `completion after a renamed effect offers its operations, and the row offers its name`() {
+        val (uri, _) = openSingleFile(renamedEffectSrc.joinToString("\n"))
+        client.awaitDiagnostics(uri, 10_000)
+        val edited = renamedEffectSrc.toMutableList().also { it.add("let more = {} -> Logger.") }
+        server.textDocumentService.didChange(DidChangeTextDocumentParams(
+            VersionedTextDocumentIdentifier(uri, 2),
+            listOf(TextDocumentContentChangeEvent(edited.joinToString("\n")))
+        ))
+        Thread.sleep(800)
+        fun labels(line: Int, character: Int): List<String> {
+            val r = server.textDocumentService.completion(CompletionParams().apply {
+                textDocument = TextDocumentIdentifier(uri)
+                position = Position(line, character)
+            }).get(5, TimeUnit.SECONDS)
+            return (if (r.isLeft) r.left else r.right.items).map { it.label }
+        }
+        val afterDot = labels(5, edited[5].length)
+        assertTrue("log" in afterDot, "`Logger.` offers the effect's operation `log`: $afterDot")
+        val inRow = labels(2, edited[2].indexOf("<Logger") + "<Lo".length)
+        assertTrue("Logger" in inRow, "the row offers the name the effect has here: $inRow")
+    }
+
     @Test
     fun `completion offers an unimported stdlib type or effect with an auto-import edit`() {
         // Typing a type/effect prefix should surface unimported stdlib
