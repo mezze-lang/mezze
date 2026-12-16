@@ -3204,7 +3204,10 @@ internal fun ParseSession.parseParsedInterpolatedString(
                             else com.mezze.language.parsedast.diagnostics.ErrorCode.P0002_UNEXPECTED_CHARACTER,
                         hints = hints,
                     )
-                } else expression(TokenStream(tokens))
+                } else {
+                    // The inside of `$( … )` is an expression as anywhere else: newlines around it are layout.
+                    expression(TokenStream(tokens.dropWhile { it.type == TokenType.NEWLINE || it.type == TokenType.COMMENT }))
+                }
             } catch (e: com.mezze.language.parser.internal.LexerException) {
                 // Lexer error inside the slice — surface the real reason and
                 // point at the start of the interpolation in the file.
