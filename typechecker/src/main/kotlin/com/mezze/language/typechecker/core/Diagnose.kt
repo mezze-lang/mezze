@@ -336,7 +336,10 @@ internal class Diagnosis(private val c: Checker) {
         fixed(x)?.let { throw it }
         skolem(x)?.let { throw it }
         callerRowsJoined(x, site)?.let { throw it }
-        if (x.kind == "mismatch" && throughGiven(a, b)) return
+        // An interpolation asks its expression for a Str whatever the expression is: the expression's type, an impl's
+        // associated type among it (`$(1 + 2)` is Int by `NumAdd`'s `'out`), is what is at odds with it — worded as the
+        // interpolation, as `$(5)` is, not as the impl giving the type its use already made Str.
+        if (x.kind == "mismatch" && site.errorContext !is ErrorContext.StringInterpolation && throughGiven(a, b)) return
         site.operator?.let { (op, left) -> if (x.kind == "mismatch" && operatorSides(op, left, shown(site.left ?: if (site.flip) b else a))) return }
         infinite(x, site)?.let { fault ->
             inOperation(fault, site.loc)?.let { throw it }
@@ -664,10 +667,42 @@ internal class Diagnosis(private val c: Checker) {
     /** The group an unmet use was last reported in: only the first of a declaration's is reported. */
     private var unmetIn = -1
 
+    /** Each variable an interpolation made Str, by its id: the interpolated expression's type, unknown until then. */
+    private val interpolatedAt = HashMap<Int, Site>()
+
+    /** [expr], an interpolated expression's type, met the interpolation's Str at [site]: what was unknown of it is the interpolation's. */
+    fun interpolating(expr: MezzeType, site: () -> Site, meet: () -> Unit) {
+        val v = s.prune(expr).takeIf { s.isUnbound(it) } as VarType?
+        meet()
+        if (v != null && s.prune(v) == StringType) interpolatedAt[v.variable.id] = site()
+    }
+
+    /** The interpolation that made [t] Str, when one did: [t] is linked to the variable it met. */
+    private fun interpolatedAs(t: MezzeType): Site? {
+        var x: MezzeType? = t
+        while (x is VarType && x.variable.id < 0) { interpolatedAt[x.variable.id]?.let { return it }; x = s.link(x) }
+        return null
+    }
+
+    /**
+     * A use whose result an interpolation made Str (`{ n } -> "$(n * 2)"`), with no impl of its ability giving a Str: the
+     * interpolation's fault, worded as an interpolation's is, at the interpolated expression.
+     */
+    private fun interpolatedUnmet(o: Obligation): Boolean {
+        val site = o.assoc.values.firstNotNullOfOrNull(::interpolatedAs) ?: return false
+        family("StringInterpolation")
+        solving += Entry(group, 0, seq++, classifyFault(SolveFault(
+            "String interpolation requires String type, but this expression is a result of '${o.ability.name}', and no impl of '${o.ability.name}' gives a Str",
+            site.loc, ErrorCode.T0201_TYPE_MISMATCH, errorContext = site.errorContext,
+        )))
+        return true
+    }
+
     private fun unmet(o: Obligation): Boolean {
-        val fault = unmetFault(o) ?: return false
+        val fault = unmetFault(o) ?: return interpolatedUnmet(o)
         var root = o
         while (true) root = root.parent ?: break
+        if (interpolatedUnmet(root)) return true
         operators[root.site]?.let { op -> if (operatorUnmet(op, root, root.args.map { shown(it) })) return true }
         if (operatorThroughCall(root, root.args.map { shown(it) })) return true
         if (fault.code != ErrorCode.V0408_NO_IMPLEMENTATION) {

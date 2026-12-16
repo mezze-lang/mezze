@@ -1436,6 +1436,55 @@ class InferenceTest {
         assertTrue(refusal("let c = true.to_str {}\n")!!.message.contains("True"), "it suggests True")
     }
 
+    /**
+     * An interpolation needs a Str. `"sum: $(1 + 2)"` was worded as the operator's ("Type mismatch for associated type
+     * 'out': expected Int but got Str"), because Str was pushed into `1 + 2`; it is worded as the interpolation's, as
+     * `"$(5)"` already was.
+     */
+    @Test
+    fun `an operator inside an interpolation that is not a Str is worded as the interpolation`() {
+        for (code in listOf("let s = \"sum: \$(1 + 2)\"\n", "let s = \"\$(5)\"\n", "let n = 3\nlet s = \"\$(n * 2) items\"\n")) {
+            val e = refusal(code)
+            assertTrue(e!!.message.startsWith("String interpolation requires String type, but expression has type Int"), "$code: ${e.message}")
+        }
+        // A Str inside is fine, operator or not.
+        assertNull(refusal("let n = 3\nlet s = \"\$((n * 2).to_str {}) items\"\n"))
+    }
+
+    /**
+     * Whatever gives the interpolated expression its type only once an impl is chosen — the operation called as a method
+     * or on its ability, a generic function whose result is an operator's, a Float operator — the fault is the
+     * interpolation's, with its hint, at the interpolated expression; as a comparison's Bool and a method's Int already were.
+     */
+    @Test
+    fun `an interpolated expression typed by an impl is worded as the interpolation`() {
+        val cases = listOf(
+            Triple("let s = \"sum: \$(1 + 2)\"\n", "Int", "1 + 2"),
+            Triple("let a = 3\nlet s = \"v: \$(a.add { r = 4 })\"\n", "Int", "a.add { r = 4 }"),
+            Triple("let a = 3\nlet s = \"v: \$(NumAdd.add { it = a, r = 4 })\"\n", "Int", "NumAdd.add { it = a, r = 4 }"),
+            Triple("let add = { a, b } -> a + b\nlet s = \"v: \$(add { a = 1, b = 2 })\"\n", "Int", "add { a = 1, b = 2 }"),
+            Triple("let a = 1.5\nlet s = \"v: \$(a * 2.0)\"\n", "Float", "a * 2.0"),
+            Triple("let a = 1\nlet b = 2\nlet s = \"eq: \$(a == b)\"\n", "Bool", "a == b"),
+            Triple("let xs = [1, 2]\nlet s = \"n: \$(xs.size {})\"\n", "Int", "xs.size {}"),
+        )
+        for ((code, type, expr) in cases) {
+            val e = refusal(code)!!
+            assertEquals("String interpolation requires String type, but expression has type $type", e.message, code)
+            assertTrue(e.hints.any { it.startsWith("interpolated expressions must produce a `Str`") }, "$code: ${e.hints}")
+            val at = e.loc!!
+            assertEquals(expr, code.lines()[at.startLine - 1].substring(at.startCol - 1, at.endCol), code)
+        }
+        // With a Str made of it, each is fine.
+        assertNull(refusal("let add = { a, b } -> a + b\nlet s = \"v: \$((add { a = 1, b = 2 }).to_str {})\"\n"))
+        // An operand nothing determines: no impl of the operator gives a Str. Worded as the interpolation, not as a result
+        // "forced to that type externally (e.g. by a `perform … in` handler …)".
+        val code = "let g = { n } -> \"x \$(n * 2)\"\n"
+        val e = refusal(code)!!
+        assertEquals("String interpolation requires String type, but this expression is a result of 'NumMul', and no impl of 'NumMul' gives a Str", e.message)
+        assertTrue(e.hints.any { it.startsWith("interpolated expressions must produce a `Str`") }, "${e.hints}")
+        assertEquals("n * 2", code.lines()[0].substring(e.loc!!.startCol - 1, e.loc!!.endCol))
+    }
+
     @Test
     fun `an inherent method on a function is refused`() {
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")

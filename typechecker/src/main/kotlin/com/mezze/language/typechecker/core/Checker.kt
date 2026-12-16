@@ -1574,7 +1574,11 @@ class Checker(internal val input: CoreInput) {
             val parts = e.parts.map { p ->
                 when (p) {
                     is ParsedStringPart.Literal -> p.value
-                    is ParsedStringPart.Interpolation -> infer(p.expr, env, StringType).also { meet(it.ty, StringType) { interpolated(e, p) }; s.drain() }
+                    is ParsedStringPart.Interpolation -> infer(p.expr, env, StringType).also { d ->
+                        // A diagnosis remembers that the interpolation made the expression's type Str, should an impl later say otherwise.
+                        diag?.interpolating(d.ty, { interpolated(e, p) }) { meet(d.ty, StringType) { interpolated(e, p) } } ?: meet(d.ty, StringType) { interpolated(e, p) }
+                        s.drain()
+                    }
                 }
             }
             tail = wasTail
