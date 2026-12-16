@@ -161,6 +161,28 @@ class DevWatchTest {
         }
     }
 
+    /**
+     * A program that does not compile when `mez dev` starts runs nothing, and dev says so: the start used to print
+     * `running · ^C to stop` above the error as if it ran. It waits for a fix, then runs the fixed program.
+     */
+    @Test
+    @Timeout(value = 6, unit = TimeUnit.MINUTES)
+    fun `a program that does not compile at the start waits for a fix and never says running`() {
+        program()
+        write("src/a.mz", "pub let v = {} -> 1 + \"x\"\n")
+        val dev = Dev(emptyMap())
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(180)
+        while (System.nanoTime() < end && synchronized(dev.errs) { dev.errs.none { "waiting for a fix" in it } }) {
+            check(dev.process.isAlive) { "mez dev ended:\n${dev.errs.joinToString("\n")}" }
+            Thread.sleep(50)
+        }
+        val shown = synchronized(dev.errs) { dev.errs.toList() }
+        assertTrue(shown.any { "waiting for a fix" in it }, "says it waits for a fix:\n${shown.joinToString("\n")}")
+        assertTrue(shown.none { "running · ^C to stop" in it }, "never says running before anything runs:\n${shown.joinToString("\n")}")
+        module("a", 4)
+        dev.awaitLine("V 4 1 1")
+    }
+
     @Test
     fun `a burst of saves is one compile of their union`() {
         program()

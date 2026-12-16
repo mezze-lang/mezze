@@ -387,13 +387,18 @@ object WireRunner {
                     first = false
                     if (done.log.isNotEmpty()) System.err.print(done.log)
                     for (line in console.banner(watchedDirLabel, done.secs)) System.err.println(line)
-                    // The first run's separator precedes its output.
-                    System.err.println(console.separator("running · ^C to stop"))
-                    System.err.println(console.blank())
+                    // The first run's separator precedes its output. A first compile that fails runs nothing:
+                    // it says so ("waiting for a fix"), as a later broken save does — never "running".
                     if (next != null) {
+                        System.err.println(console.separator("running · ^C to stop"))
+                        System.err.println(console.blank())
                         launchRun(next, null)
                         prevHashes = next.hashes
-                    } else inErrorState = true
+                    } else {
+                        System.err.println(console.blank())
+                        System.err.println(console.errorSeparator(appFile.name))
+                        inErrorState = true
+                    }
                     return null
                 }
                 val changed = done.changed.map { it.fileName.toString() }.sorted().let { names ->
