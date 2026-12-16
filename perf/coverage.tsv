@@ -1265,3 +1265,16 @@ polyglot	jvm_chain_x3_plus_intValue	679000	2e6	1	polyglot_jvm:11	2026-12-16
 # message, so a 3-link chain would be ~50-60 against the host's ~60. Nothing about
 # chaining itself is structural. AIM AT INVOKE: 348 vs a cached read's 62, and real
 # chains are mostly method calls. Invoke allocates 907 B/crossing vs read's 395.
+# Single-pass argument marshalling, 2026-12-16 — invoke 348 -> 322 (1.08x), chain
+# links 313 -> 288. Three array allocations per invoke (two toArray()s plus the
+# unwrap copy) collapsed to one pass, one allocation.
+polyglot	jvm_invoke_single_pass_args	322000	2e6	1	polyglot_jvm:5	2026-12-16
+polyglot	jvm_chain_marginal_link	288000	2e6	1	polyglot_jvm:10-11	2026-12-16
+# ⚠ LAZY-STUB BYPASS FOR CallDirect1/2/3: MEASURED, NO EFFECT, REVERTED. The change
+# was LIVE — 25 CallDirect2/3 sites went canBypass(false) -> (true), verified in the
+# bytecode dump — and nothing moved: invoke 365 vs 322, chain x2 392 vs 351, chain x3
+# 666 vs 639, all within each other's spreads. So the un-bypassed verb hop is NOT the
+# cost and removing it does not free the intermediate Foreign. Reverted rather than
+# kept on the 'might help elsewhere' argument: it skips normalizeArgs' parameterCount
+# ==1 raw-record probe, a real correctness surface, and an unmeasured benefit does not
+# pay for that. DO NOT RE-ATTEMPT without a case that shows a win.

@@ -337,3 +337,54 @@ So it needs the marker decision and the bypass to move together, and it wants a
 ceiling probe first — the way `MEZZE_SKIP_HANDLER_INVALIDATE` priced the handler
 install for free. Fixing it would help EVERY cross-module direct call, not just
 interop, which is why it is worth doing properly rather than quickly.
+
+## CHAINING, ANSWERED (2026-12-16)
+
+User: ".method {} . method {} etc without converting back to mezze — that should be
+seamless." Measured directly:
+
+| | ns |
+|---|---|
+| chain x2 (`valueOf` -> `int`) | 351 |
+| chain x3 (`+ intValue`) | 639 |
+| **marginal link** | **288** |
+| host equivalent per link | ~20 |
+
+**Chaining is strictly ADDITIVE and NOT seamless.** The marginal link costs the same
+as a standalone invoke, which is the proof that nothing is shared: were the
+intermediate `JvmForeign` being scalar-replaced, a chained link would be cheaper than
+a fresh one. Each link also allocates **~620 bytes** — roughly 20 objects, where the
+handle itself is ~24.
+
+### What was tried, with results
+
+| change | result |
+|---|---|
+| cached `read_member` | **1.63x** |
+| cached `invoke_member` | **1.4x** |
+| cached `as_int` | noise |
+| cached `read_array` | **1.64x** (array row) |
+| single-pass argument marshalling | **1.08x** |
+| **lazy-stub bypass for `CallDirect1/2/3`** | **no effect — REVERTED** |
+
+**THE BYPASS IS A MEASURED NEGATIVE, and it was live when measured.** 25
+`CallDirect2/3` sites flipped `canBypass(false)` -> `(true)`, confirmed in the
+bytecode dump, and nothing moved. That refutes the hypothesis built up over several
+turns here: that the un-bypassed verb hop cut each link into its own compilation unit
+and was why the intermediate foreign could not be elided. Removing the hop freed
+nothing.
+
+It was REVERTED rather than kept for "it might help elsewhere" — the sibling fix on
+the INDIRECT gates was worth 8.6x, which is exactly the reasoning that tempts one to
+keep an unmeasured change. It skips `normalizeArgs`' `parameterCount == 1`
+raw-record probe, a real correctness surface, and an unmeasured benefit does not pay
+for that.
+
+### What is left, and it is the only unexamined part
+
+A link is 288 ns of which the interop message is ~15-20 (at host parity). The
+remainder: `perform Runtime in` (~12 ns measured), the args record, the `Result`
+round-trip, and **~620 bytes/link not yet apportioned**. That allocation is the one
+component never measured per-object — every other candidate on this surface has now
+been priced, and five of nine priced predictions were wrong, so the next step is to
+apportion those bytes before touching code again.

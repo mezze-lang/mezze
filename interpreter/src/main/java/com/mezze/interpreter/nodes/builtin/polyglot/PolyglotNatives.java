@@ -1073,11 +1073,11 @@ public final class PolyglotNatives {
     @TruffleBoundary
     public static MezzeForeign invokeMemberOn(MezzeForeign f, String name, Object argsVal) {
         if (f.isErrored()) return f;
-        MezzeForeign badArg = firstErroredOf(argsVal);
-        if (badArg != null) return badArg;
+        Object marshalled = marshalArgsOrErrored(argsVal, "args");
+        if (marshalled instanceof MezzeForeign badArg) return badArg;
         try {
             Object result = InteropLibrary.getUncached().invokeMember(
-                f.getDelegate(), name, argArrayOf(argsVal, "args"));
+                f.getDelegate(), name, (Object[]) marshalled);
             return new MezzeForeign(result, f.getSourceLanguage());
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
@@ -1088,6 +1088,57 @@ public final class PolyglotNatives {
     @TruffleBoundary
     public static MezzeForeign invokeFailure(MezzeForeign f, Throwable t) {
         return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
+    }
+
+    /**
+     * Marshal an argument seq in ONE pass and ONE allocation: unwrap each
+     * {@code MezzeForeign} to its delegate while checking for an errored one.
+     *
+     * <p>WHAT THIS REPLACES, on every invoke: {@code firstErroredOf} called
+     * {@code seq.toArray()}, then {@code argArrayOf} called it AGAIN, then copied
+     * into a second array to unwrap — THREE allocations and three passes for a
+     * one-element argument list. Invoke allocates 907 bytes a crossing against a
+     * read's 395, and invoke is the expensive link in a chain (348 ns against a
+     * cached read's 62), so this is the argument half of that difference.
+     *
+     * <p>Returns the {@code Object[]} on success, or the first errored foreign — an
+     * errored ARGUMENT short-circuits the call, so the caller must check the type.
+     * The array is built before the error is known, which costs one dead array on a
+     * path that is already an error.
+     */
+    public static Object marshalArgsOrErrored(Object v, String name) {
+        if (v instanceof MezzeSeq seq) {
+            int n = seq.size();
+            Object[] out = new Object[n];
+            MezzeForeign bad = null;
+            for (int i = 0; i < n; i++) {
+                Object x = seq.get(i);
+                if (x instanceof MezzeForeign f) {
+                    if (f.isErrored() && bad == null) bad = f;
+                    out[i] = f.getDelegate();
+                } else {
+                    out[i] = x;
+                }
+            }
+            return bad != null ? bad : out;
+        }
+        if (v instanceof Object[] arr) {
+            Object[] out = new Object[arr.length];
+            MezzeForeign bad = null;
+            for (int i = 0; i < arr.length; i++) {
+                Object x = arr[i];
+                if (x instanceof MezzeForeign f) {
+                    if (f.isErrored() && bad == null) bad = f;
+                    out[i] = f.getDelegate();
+                } else {
+                    out[i] = x;
+                }
+            }
+            return bad != null ? bad : out;
+        }
+        throw new NativeTypeMismatchException(
+            "Expected Seq for field '" + name + "', got: " +
+            (v == null ? "null" : v.getClass().getSimpleName()));
     }
 
     /** {@link #getArgArray}'s conversion, reachable without a record. */

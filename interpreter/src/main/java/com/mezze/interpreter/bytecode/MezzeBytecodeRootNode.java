@@ -697,14 +697,17 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 String name,
                 Object argsVal,
                 @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
-            com.mezze.interpreter.values.MezzeForeign bad =
-                    com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
-                            .firstErroredOf(argsVal);
-            if (bad != null) return bad;
+            // ONE pass, ONE allocation: unwrap the foreigns and spot an errored
+            // argument together. Was three allocations (two toArray()s plus the
+            // unwrap copy) for a one-element argument list.
+            Object marshalled = com.mezze.interpreter.nodes.builtin.polyglot
+                    .PolyglotNatives.marshalArgsOrErrored(argsVal, "args");
+            if (marshalled instanceof com.mezze.interpreter.values.MezzeForeign bad) {
+                return bad;
+            }
             try {
                 Object result = lib.invokeMember(f.getDelegate(), name,
-                        com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
-                                .argArrayOf(argsVal, "args"));
+                        (Object[]) marshalled);
                 return new com.mezze.interpreter.values.MezzeForeign(
                         result, f.getSourceLanguage());
             } catch (Throwable t) {
