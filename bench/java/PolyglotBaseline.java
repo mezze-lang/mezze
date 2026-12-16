@@ -1,0 +1,131 @@
+// THE HOST BASELINE FOR INTEROP. Mezze's target is the HOST doing the same
+// crossing itself, not another guest (user, 2026-12-16: "i mean running jvm interop
+// vs pure jvm ... same running js interop js graaljs directly").
+//
+// perf/areas/polyglot.md compared Mezze-to-JVM against Mezze-to-JS, which prices
+// one guest against another and says nothing about OUR layer's tax. This file
+// supplies the two comparands that do:
+//
+//   FLOOR     — plain Java doing the work directly (k1, k2). The total interop tax.
+//   PROTOCOL  — Java driving the SAME Truffle interop protocol through the polyglot
+//               API (k3-k6). The gap between this and Mezze is OURS; the gap between
+//               this and the floor is Truffle's and not ours to remove.
+//
+// Run through run_polyglot.sh, which assembles the classpath (GraalJS is not in the
+// gradle cache — its jars are bundled in bench/cases/polyglot_interop/.build/lib)
+// and passes the same JVM options the Mezze launcher uses, INCLUDING
+// truffle-runtime: without it Truffle falls back to an interpreted runtime with no
+// JIT, which would hand the baseline a loss it has not earned.
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Value;
+
+public final class PolyglotBaseline {
+
+    // The floors must DEPEND ON THE LOOP VARIABLE or C2 folds them: the first
+    // version read 0.0 ns/iter for both, which is the "it was deleted" floor.
+    /** 1. FLOOR — a static field read in plain Java. */
+    static long directField(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += (Integer.MAX_VALUE - i) / 1000000;
+        return acc;
+    }
+
+    /** 2. FLOOR — a static method call in plain Java. */
+    static long directInvoke(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += Math.abs((int) -i);
+        return acc;
+    }
+
+    private static Context ctx;
+    private static Value hostInteger, hostMath, jsObj, jsFn, jsArr;
+
+    private static void setup() {
+        ctx = Context.newBuilder().allowAllAccess(true).build();
+        // `asValue(Class)` exposes the INSTANCE members plus a `static` view; the
+        // statics live under that view. Mezze's `Jvm.class` calls
+        // `env.lookupHostSymbol`, which returns exactly this static symbol, so
+        // this is the matched receiver and the per-iteration cost is ONE member
+        // read, not two.
+        hostInteger = ctx.asValue(Integer.class).getMember("static");
+        hostMath = ctx.asValue(Math.class).getMember("static");
+        try {
+            jsObj = ctx.eval("js", "({ x: 42 })");
+            jsFn = ctx.eval("js", "(function (v) { return v + 1; })");
+            jsArr = ctx.eval("js", "(function(){ const a = []; for (let i=0;i<1000;i++) a.push(i); return a; })()");
+        } catch (Exception e) {
+            jsObj = null; jsFn = null; jsArr = null;   // no JS language on the classpath
+        }
+    }
+
+    /** 3. PROTOCOL — host member read, the peer of Mezze's `get` + `int` (174 ns). */
+    static long hostMember(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += hostInteger.getMember("MAX_VALUE").asInt() / 1000000;
+        return acc;
+    }
+
+    /** 4. PROTOCOL — host invoke, the peer of Mezze's `method` + `int` (410 ns). */
+    static long hostInvoke(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += hostMath.invokeMember("abs", -7).asInt();
+        return acc;
+    }
+
+    /** 5. PROTOCOL — JS member read, the peer of Mezze's read (176 ns). */
+    static long jsMember(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += jsObj.getMember("x").asInt();
+        return acc;
+    }
+
+    /** 6. PROTOCOL — JS function call, the peer of Mezze's invoke (286 ns). */
+    static long jsInvoke(long n) {
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += jsFn.execute(7).asInt();
+        return acc;
+    }
+
+    /** 7. PROTOCOL — JS array element read, per element; peer of Mezze's FINE row. */
+    static long jsArrayFine(long n) {
+        long acc = 0;
+        for (long r = n; r > 0; r--)
+            for (int i = 0; i < 1000; i++) acc += jsArr.getArrayElement(i).asInt();
+        return acc;
+    }
+
+    public static void main(String[] args) {
+        int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        long n = args.length > 1 ? Long.parseLong(args[1]) : 2_000_000L;
+        setup();
+        String label;
+        java.util.function.LongUnaryOperator f;
+        switch (k) {
+            case 1 -> { label = "1 FLOOR  direct field "; f = PolyglotBaseline::directField; }
+            case 2 -> { label = "2 FLOOR  direct invoke"; f = PolyglotBaseline::directInvoke; }
+            case 3 -> { label = "3 PROTO  host getMember"; f = PolyglotBaseline::hostMember; }
+            case 4 -> { label = "4 PROTO  host invokeMember"; f = PolyglotBaseline::hostInvoke; }
+            case 5 -> { label = "5 PROTO  js getMember "; f = PolyglotBaseline::jsMember; }
+            case 6 -> { label = "6 PROTO  js execute   "; f = PolyglotBaseline::jsInvoke; }
+            case 7 -> { label = "7 PROTO  js array FINE"; f = PolyglotBaseline::jsArrayFine; }
+            default -> { System.out.println("usage: PolyglotBaseline <1-7> <n>"); return; }
+        }
+        if (k >= 5 && jsObj == null) {
+            System.out.println(label + "  SKIPPED — no JS language on the classpath");
+            return;
+        }
+        long checksum = 0;
+        for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 3; r++) {
+            long t0 = System.nanoTime();
+            checksum = f.applyAsLong(n);
+            long dt = System.nanoTime() - t0;
+            if (dt < best) best = dt;
+        }
+        // ns/iter, the unit polyglot.md reports, so the two are comparable without
+        // arithmetic at the reader's end. k7 divides by elements, not iterations.
+        long units = (k == 7) ? n * 1000 : n;
+        System.out.printf("%s %8.1f ns/iter  sum=%d%n", label, (double) best / units, checksum);
+    }
+}

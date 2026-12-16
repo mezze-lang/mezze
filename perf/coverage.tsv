@@ -1181,3 +1181,26 @@ polyglot	js_index_rerun	189000	4e6	1	polyglot_interop	2026-12-16
 # only unstable row. And the FINE-vs-BULK trap GENERALISES: 5.5x on the JVM against
 # 6.4x on JS, so it is a property of the crossing protocol, not of GraalJS.
 # PYTHON IS STILL ZERO.
+# ⚠ THE COMPARAND ABOVE WAS WRONG. Those rows price Mezze-to-JVM against
+# Mezze-to-JS, which compares two guests and says NOTHING about our own layer.
+# User, 2026-12-16: "i mean running jvm interop vs pure jvm ... same running js
+# interop js graaljs directly". The HOST is the yardstick, as it is everywhere
+# else in this ledger. bench/java/PolyglotBaseline.java + run_polyglot.sh supply it:
+# plain Java (the FLOOR) and Java driving the SAME Truffle protocol through the
+# polyglot API (the PROTOCOL baseline). Min of 3 processes, matched regime,
+# truffle-runtime on the classpath so the baseline gets the optimizing runtime.
+polyglot	java_FLOOR_direct_field	600	1e6	1	java:PolyglotBaseline:1	2026-12-16
+polyglot	java_FLOOR_direct_invoke	500	1e6	1	java:PolyglotBaseline:2	2026-12-16
+polyglot	java_PROTO_host_getMember	14400	1e6	1	java:PolyglotBaseline:3	2026-12-16
+polyglot	java_PROTO_host_invokeMember	20100	1e6	1	java:PolyglotBaseline:4	2026-12-16
+polyglot	java_PROTO_js_getMember	10400	1e6	1	java:PolyglotBaseline:5	2026-12-16
+polyglot	java_PROTO_js_execute	27100	1e6	1	java:PolyglotBaseline:6	2026-12-16
+# THE ANSWER: our interop is 10-20x the SAME protocol driven from Java.
+#   host member read   Mezze 174 000 ps vs 14 400  = 12.1x
+#   host invoke        Mezze 410 000     vs 20 100  = 20.4x   <-- worst
+#   js member read     Mezze 176 000     vs 10 400  = 16.9x
+#   js execute         Mezze 286 000     vs 27 100  = 10.6x
+# Truffle's own protocol is 10-27 ns a crossing. Ours is 174-410. The earlier
+# 'JVM read is at PARITY with JS read' is true and IRRELEVANT — both are ~17x off
+# the host. Against the raw floor (0.5-0.6 ns) it is 290-820x, but most of that is
+# Truffle's protocol and not ours to remove; the 10-20x is ours.
