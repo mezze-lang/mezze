@@ -164,3 +164,51 @@ for the polyglot natives — the same dedicated-node tier as the existing inline
 NOT `SpecializedCallIR`: that enum lists 50+ ops but is constructed only in a test
 and never emitted by the compiler, so that tier is dead and must not be revived by
 mistake.
+
+## FIRST FIX: `read_member` THROUGH A CACHED `InteropLibrary` — 1.63x (2026-12-16)
+
+`InlineForeignReadMember`, a BDSL operation doing the read with
+`@CachedLibrary("f.getDelegate()")` instead of `InteropLibrary.getUncached` behind a
+`@TruffleBoundary`. Emitted from `BytecodeCompiler` for
+`__native_polyglot_read_member`.
+
+| | before | after | |
+|---|---|---|---|
+| member read (`get` + `int`) | 205 | **126** | **1.63x** |
+| invoke (`method` + `int`) | 539 | 516 | unchanged, as predicted |
+
+One harness, one kernel per process, min of 3. Gate: 8 063 tests, 0 failures, with
+all 8 polyglot/JVM suites running. Read is now **8.7x** Java's 14.4 ns, down from
+14.2x; **one of 36 `getUncached` sites**.
+
+Invoke staying put is the control: `invoke_member` still goes through
+`getUncached`, so a move there would have meant the model was wrong.
+
+**THE GUARDS ARE SEMANTICS.** An errored foreign short-circuits every value verb, and
+a foreign carrying an inner-context id must be messaged with that context ENTERED —
+`inInnerContext` brackets it and re-tags the result. Only a main-context, non-errored
+foreign takes the fast specialization; everything else, including a non-`MezzeForeign`
+receiver that `asForeign` would auto-wrap, falls through to a slow path that REBUILDS
+THE RECORD and goes through `inInnerContext` + `readMember`, which is exactly what
+`putPolyglotValueOp` registers. Fidelity over speed on a path reached only when the
+fast one does not apply.
+
+### Three artifacts on the way here, each of which looked like a result
+
+1. **THE FIRST BUILD WAS DEAD CODE.** `core.mz` declares `read_member: { on, name }`
+   but its impl forwards `__native_polyglot_read_member { val = on, name = name }`,
+   and `asForeign` reads `val`. The emit gate matched `"on"`, so the arm never fired —
+   while compiling, running and measuring clean. Confirmed by `MEZZE_DUMP_BC` showing
+   **zero** `c.InlineForeignReadMember` before measuring anything. Gating on field
+   NAMES rather than position is what made this a silent no-op instead of a
+   miscompile that read the member name as the receiver.
+2. **THE CASE VIOLATED `ab.sh` RULE 1** — all six rows timed in one JVM. After the
+   change the LATER invoke row read 450-503 against 406-460 before, on code the change
+   does not touch. Rows interfere in both directions: isolated, every row reads HIGHER
+   (read 126 vs 116, invoke 516 vs 450, fine 205 vs 171), because earlier rows had
+   been warming the later ones. Fixed with a kernel selector — `./polyglot_jvm <sel>`.
+3. **SO THE 406 INVOKE "REGRESSION" WAS THE HARNESS**, and the 180 read baseline was
+   too. Settling it took rebuilding the runtime at HEAD against the NEW case, i.e. two
+   extra builds to get four numbers on one harness. The shared harness had said the
+   win was 1.55x and that invoke regressed 11%; both were wrong, and the real win is
+   larger than the one it reported.

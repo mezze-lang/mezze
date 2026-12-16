@@ -19,6 +19,7 @@
 # with `allowAllAccess(true)`, so host lookup works in a built app out of the box.
 
 use std::effects::log::{ println, Console, Log }
+use std::effects::args::{ SystemArgs, argv }
 use std::effects::time::{ monotonic, SystemTime }
 use std::datetime::{ Duration, sub_duration, duration_to_nanos }
 use std::polyglot::jvm::{ Jvm, JvmHost, JvmForeign, from_int, jvm_ints }
@@ -26,6 +27,11 @@ use std::collections::seq
 use std::int
 use std::str
 
+## ONE KERNEL PER PROCESS — ab.sh rule 1. The first version of this case timed all
+## six rows in a single JVM and the rows interfered: caching the member read made
+## the LATER invoke row read 450-503 against 406-460 before, which is a compilation
+## lottery between rows and not an effect of the change. `./polyglot_jvm <sel>`
+## times row <sel> only (0 = all, for a quick look).
 let iters = 2000000
 ## Class lookup goes through `Env.lookupHostSymbol` at a boundary every call, so
 ## it gets its own much smaller count.
@@ -143,7 +149,17 @@ let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
 
-pub let main = {} -> perform Console in perform SystemTime in perform JvmHost in do
+## Per-case helper, copied from bench/cases/surface — `arg_at` is not stdlib.
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let want: { sel: Int, row: Int } -> Bool = { sel, row } -> sel == 0 || sel == row
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform JvmHost in do
+  let sel = arg_at { args = argv {}, i = 0, def = 0 }
   let s = "hello polyglot"
   let cls = Jvm.class { name = "java.lang.Integer" }
   let math = Jvm.class { name = "java.lang.Math" }
@@ -162,42 +178,58 @@ pub let main = {} -> perform Console in perform SystemTime in perform JvmHost in
 
   println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
 
-  let z0 = monotonic {}
-  let zg = control_bare { n = iters, acc = 0 }
-  let z1 = monotonic {}
-  say { label = "control BARE loop     ", per = ns_per { n = iters, t0 = z0, t1 = z1 }, got = zg }
+  if want { sel = sel, row = 1 } then do
+    let z0 = monotonic {}
+    let zg = control_bare { n = iters, acc = 0 }
+    let z1 = monotonic {}
+    say { label = "control BARE loop     ", per = ns_per { n = iters, t0 = z0, t1 = z1 }, got = zg }
+  else {}
 
-  let c0 = monotonic {}
-  let cg = control_loop { s = s, n = iters, acc = 0 }
-  let c1 = monotonic {}
-  say { label = "control str, BOUND    ", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+  if want { sel = sel, row = 2 } then do
+    let c0 = monotonic {}
+    let cg = control_loop { s = s, n = iters, acc = 0 }
+    let c1 = monotonic {}
+    say { label = "control str, BOUND    ", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+  else {}
 
-  let l0 = monotonic {}
-  let lg = control_loop { s = "hello", n = iters, acc = 0 }
-  let l1 = monotonic {}
-  say { label = "control str, LITERAL  ", per = ns_per { n = iters, t0 = l0, t1 = l1 }, got = lg }
+  if want { sel = sel, row = 3 } then do
+    let l0 = monotonic {}
+    let lg = control_loop { s = "hello", n = iters, acc = 0 }
+    let l1 = monotonic {}
+    say { label = "control str, LITERAL  ", per = ns_per { n = iters, t0 = l0, t1 = l1 }, got = lg }
+  else {}
 
-  let r0 = monotonic {}
-  let rg = read_loop { cls = cls, n = iters, acc = 0 }
-  let r1 = monotonic {}
-  say { label = "get + int (read)      ", per = ns_per { n = iters, t0 = r0, t1 = r1 }, got = rg }
+  if want { sel = sel, row = 4 } then do
+    let r0 = monotonic {}
+    let rg = read_loop { cls = cls, n = iters, acc = 0 }
+    let r1 = monotonic {}
+    say { label = "get + int (read)      ", per = ns_per { n = iters, t0 = r0, t1 = r1 }, got = rg }
+  else {}
 
-  let i0 = monotonic {}
-  let ig = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
-  let i1 = monotonic {}
-  say { label = "method + int (invoke) ", per = ns_per { n = iters, t0 = i0, t1 = i1 }, got = ig }
+  if want { sel = sel, row = 5 } then do
+    let i0 = monotonic {}
+    let ig = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
+    let i1 = monotonic {}
+    say { label = "method + int (invoke) ", per = ns_per { n = iters, t0 = i0, t1 = i1 }, got = ig }
+  else {}
 
-  let k0 = monotonic {}
-  let kg = class_loop { n = class_iters, acc = 0 }
-  let k1 = monotonic {}
-  say { label = "Jvm.class (lookup)    ", per = ns_per { n = class_iters, t0 = k0, t1 = k1 }, got = kg }
+  if want { sel = sel, row = 6 } then do
+    let k0 = monotonic {}
+    let kg = class_loop { n = class_iters, acc = 0 }
+    let k1 = monotonic {}
+    say { label = "Jvm.class (lookup)    ", per = ns_per { n = class_iters, t0 = k0, t1 = k1 }, got = kg }
+  else {}
 
-  let f0 = monotonic {}
-  let fg = fine_reps { arr = arr, reps = arr_reps, acc = 0 }
-  let f1 = monotonic {}
-  say { label = "array FINE  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = f0, t1 = f1 }, got = fg }
+  if want { sel = sel, row = 7 } then do
+    let f0 = monotonic {}
+    let fg = fine_reps { arr = arr, reps = arr_reps, acc = 0 }
+    let f1 = monotonic {}
+    say { label = "array FINE  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = f0, t1 = f1 }, got = fg }
+  else {}
 
-  let b0 = monotonic {}
-  let bg = bulk_reps { arr = arr, reps = arr_reps, acc = 0 }
-  let b1 = monotonic {}
-  say { label = "array BULK  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = b0, t1 = b1 }, got = bg }
+  if want { sel = sel, row = 8 } then do
+    let b0 = monotonic {}
+    let bg = bulk_reps { arr = arr, reps = arr_reps, acc = 0 }
+    let b1 = monotonic {}
+    say { label = "array BULK  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = b0, t1 = b1 }, got = bg }
+  else {}

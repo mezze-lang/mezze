@@ -1204,3 +1204,14 @@ polyglot	java_PROTO_js_execute	27100	1e6	1	java:PolyglotBaseline:6	2026-12-16
 # 'JVM read is at PARITY with JS read' is true and IRRELEVANT — both are ~17x off
 # the host. Against the raw floor (0.5-0.6 ns) it is 290-820x, but most of that is
 # Truffle's protocol and not ours to remove; the 10-20x is ours.
+# FIRST POLYGLOT OPTIMISATION, 2026-12-16: polyglot::read_member through a CACHED
+# InteropLibrary (BDSL op InlineForeignReadMember) instead of getUncached behind a
+# @TruffleBoundary. Measured on ONE harness, one kernel per process, min of 3 —
+# the earlier six-rows-in-one-JVM figures are NOT comparable and are superseded.
+polyglot	jvm_read_member_BEFORE_isolated	205000	2e6	1	polyglot_jvm:4	2026-12-16
+polyglot	jvm_read_member_AFTER_cached_lib	126000	2e6	1	polyglot_jvm:4	2026-12-16
+polyglot	jvm_invoke_BEFORE_isolated	539000	2e6	1	polyglot_jvm:5	2026-12-16
+polyglot	jvm_invoke_AFTER_untouched	516000	2e6	1	polyglot_jvm:5	2026-12-16
+# read 1.63x. invoke UNCHANGED, as predicted — invoke_member still goes through
+# getUncached, so a move there would have meant the model was wrong. read is now
+# 8.7x Java's 14.4 ns, down from 14.2x. One of 36 getUncached sites done.

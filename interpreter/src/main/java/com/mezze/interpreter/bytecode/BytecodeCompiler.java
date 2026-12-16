@@ -3637,6 +3637,38 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::read_member → InlineForeignReadMember, which does
+                    // the read with a CACHED InteropLibrary. Measured 2026-12-16: a
+                    // member read is 174 ns against 14.4 for Java driving the same
+                    // Truffle protocol, and uncached library dispatch is the largest
+                    // block in the profile. Gated on the FIELD NAMES, not just the
+                    // count, because the operation takes (receiver, name) positionally
+                    // and a record whose fields arrived in the other order would read
+                    // the name as the receiver.
+                    //
+                    // THE FIELD IS `val`, NOT `on`. core.mz's ability op is
+                    // `read_member: { on, name }` but its impl forwards
+                    // `__native_polyglot_read_member { val = on, name = name }`, and
+                    // `PolyglotNatives.asForeign` reads `val`. Matching on "on" made
+                    // this arm silently never fire — which is the right failure for a
+                    // name mismatch, and the reason to gate on names at all.
+                    if (mr.getFields().size() == 2
+                            && "__native_polyglot_read_member".equals(recName)) {
+                        NodeIR onNode = null;
+                        NodeIR nameNode = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) onNode = fld.getValue();
+                            else if ("name".equals(fld.getName())) nameNode = fld.getValue();
+                        }
+                        if (onNode != null && nameNode != null) {
+                            recordFusedEmit("inline-foreign-read:" + recName);
+                            b.beginInlineForeignReadMember();
+                            emitNode(onNode, b, argCount, localMap);
+                            emitNode(nameNode, b, argCount, localMap);
+                            b.endInlineForeignReadMember();
+                            return;
+                        }
+                    }
                     if (mr.getFields().size() == 1
                             && INLINE_SIZE_NATIVES.contains(recName)
                             && inlineAllowed(recName)) {

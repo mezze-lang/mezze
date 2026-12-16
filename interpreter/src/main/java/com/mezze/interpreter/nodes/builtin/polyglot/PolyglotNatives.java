@@ -937,7 +937,20 @@ public final class PolyglotNatives {
     public static MezzeForeign readMember(MezzeRecord args) {
         MezzeForeign f = asForeign(args);
         if (f.isErrored()) return f;
-        String name = getString(args, "name");
+        return readMemberOn(f, getString(args, "name"));
+    }
+
+    /**
+     * The body of {@link #readMember}, reachable from a scalar call site.
+     *
+     * <p>Split out for {@code InlineForeignReadMember}, the BDSL operation that
+     * does this read with a CACHED {@code InteropLibrary} instead of
+     * {@code getUncached}. That operation needs a slow path with identical
+     * semantics, and duplicating the body would be two things to keep in step.
+     */
+    @TruffleBoundary
+    public static MezzeForeign readMemberOn(MezzeForeign f, String name) {
+        if (f.isErrored()) return f;
         Object recv = f.getDelegate();
         try {
             Object result = InteropLibrary.getUncached(recv).readMember(recv, name);
@@ -945,6 +958,35 @@ public final class PolyglotNatives {
         } catch (Throwable t) {
             return MezzeForeign.errored(readFailure(recv, name, t), f.getSourceLanguage());
         }
+    }
+
+    /**
+     * The slow path of {@code InlineForeignReadMember}: anything its cached
+     * specialization refuses — an errored receiver, a foreign tagged with an
+     * inner-context id, or a member name that is not a String.
+     *
+     * <p>DELIBERATELY REBUILDS THE RECORD AND GOES THROUGH {@link #inInnerContext}
+     * + {@link #readMember}, which is exactly what {@code putPolyglotValueOp}
+     * registers. Fidelity matters more than speed here: this path is reached only
+     * when the fast one does not apply, and reimplementing the context
+     * enter/leave/re-tag by hand would be a second copy of the semantics to keep
+     * in step. The record allocation is the price of that, on the cold path only.
+     */
+    @TruffleBoundary
+    public static Object readMemberGeneric(Object fObj, Object nameObj) {
+        MezzeRecord args = MezzeRecord.fromFields(
+                new String[]{"val", "name"}, new Object[]{fObj, nameObj});
+        return inInnerContext(args, null, () -> readMember(args));
+    }
+
+    /**
+     * The failure half of a member read, for a caller that already did the read
+     * itself with a cached library. Boundaried: it is only reached when the read
+     * threw, so it costs a successful read nothing.
+     */
+    @TruffleBoundary
+    public static MezzeForeign readMemberFailure(MezzeForeign f, Object recv, String name, Throwable t) {
+        return MezzeForeign.errored(readFailure(recv, name, t), f.getSourceLanguage());
     }
 
     /**

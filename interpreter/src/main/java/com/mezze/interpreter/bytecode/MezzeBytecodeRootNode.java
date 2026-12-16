@@ -50,6 +50,8 @@ import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.ReportPolymorphism;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.DirectCallNode;
@@ -596,6 +598,58 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * 210. 0.8%, so the interface call is not the cost; that change was
      * reverted. See PERF-LOG.
      */
+    @Operation
+    /**
+     * `polyglot::read_member` with a CACHED {@code InteropLibrary}.
+     *
+     * <p>WHY: `PolyglotNatives` does every interop message through
+     * {@code InteropLibrary.getUncached} behind a {@code @TruffleBoundary}, and its
+     * own header has named the fix as a follow-up since it was written: "Hot
+     * dispatch on Foreign values (member reads inside a tight loop) would want a
+     * cached InteropLibrary specialization node". Measured 2026-12-16: a member read
+     * costs Mezze 174 ns against 14.4 ns for Java driving the SAME Truffle protocol
+     * through the polyglot API — 12.1x — and the uncached dispatch is the largest
+     * block in the profile (138 of 375 samples across
+     * {@code LibraryFactory.getUncached}/{@code dispatch}).
+     *
+     * <p>THREE OTHER CANDIDATES WERE PRICED AND DROPPED, so this is not a guess:
+     * the per-crossing handler install bought 4% under its own ceiling probe
+     * ({@code MEZZE_SKIP_HANDLER_INVALIDATE=1}) despite 79 samples; host overload
+     * re-selection is the SAME root cause, since an uncached library cannot cache
+     * the overload choice either; and `canBypass=false` from a lazy-stub callee is
+     * real but worth under 1 ns of a 160 ns gap.
+     *
+     * <p>THE GUARDS ARE THE SEMANTICS, not an optimisation. An errored foreign
+     * short-circuits every value verb, and a foreign tagged with an inner-context id
+     * must be messaged with that context ENTERED — `PolyglotNatives.inInnerContext`
+     * brackets it and re-tags the result. Only a main-context, non-errored foreign
+     * takes the zero-overhead path, which is what this specialization is; everything
+     * else falls through to {@code readMemberOn}, which keeps the old behaviour.
+     */
+    public static final class InlineForeignReadMember {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                String name,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            Object recv = f.getDelegate();
+            try {
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        lib.readMember(recv, name), f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                        .readMemberFailure(f, recv, name, t);
+            }
+        }
+
+        /** Errored receiver, inner-context receiver, or a non-String member name. */
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, Object name) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
+                    .readMemberGeneric(f, name);
+        }
+    }
+
     @Operation
     public static final class InlineMapSize {
         @Specialization
