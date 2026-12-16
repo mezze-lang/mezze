@@ -3478,6 +3478,26 @@ class LspFeaturesTest {
         assertEquals("", restEdit.newText, "the name after `...` is deleted")
     }
 
+    @Test
+    fun `a warning's own fixes are its quick fixes - an unnecessary prelude import is removed`() {
+        // W0105 has no fix of the editor's own: the typechecker's fix on the warning is offered, and only once.
+        val (uri, _) = openSingleFile("""
+            use std::abilities::compare::{ Eq }
+            let same : { a: 'a, b: 'a } with Eq 'a -> Bool = { a, b } -> a == b
+        """.trimIndent())
+        val diags = client.awaitDiagnostics(uri, 5_000)
+        val d = diags!!.diagnostics.firstOrNull { it.code?.left == "W0105" }
+            ?: fail("no W0105 among ${diags.diagnostics.map { "${it.code?.left}: ${it.message}" }}")
+        val actions = server.textDocumentService.codeAction(CodeActionParams().apply {
+            textDocument = TextDocumentIdentifier(uri); range = d.range; context = CodeActionContext(listOf(d))
+        }).get(5, TimeUnit.SECONDS) ?: emptyList()
+        val fixes = actions.mapNotNull { if (it.isRight) it.right else null }
+        assertEquals(listOf("Remove the `use` of `Eq`"), fixes.map { it.title })
+        val edit = fixes.single().edit.changes[uri]!!.single()
+        assertEquals(Range(Position(0, 0), Position(1, 0)), edit.range, "the whole `use` line")
+        assertEquals("", edit.newText)
+    }
+
     // ===== Cross-module go-to-definition (in-memory fallback) =========
 
     // Disabled for the same reason as

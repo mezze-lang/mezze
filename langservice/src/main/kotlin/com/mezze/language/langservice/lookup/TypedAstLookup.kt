@@ -209,8 +209,10 @@ object TypedAstLookup {
             is TypedBuildTime -> walkExprs(expr.expr, visit)
             is TypedStringLit -> expr.parts.filterIsInstance<TypedStringPart.Interpolation>()
                 .forEach { walkExprs(it.expr, visit) }
+            // An effect operation's argument (`Log.log { level = Info, msg }`) is code like any call's.
+            is TypedPerformOp -> walkExprs(expr.arg, visit)
             is TypedVar, is TypedIntLit, is TypedNatLit, is TypedFloatLit,
-            is TypedBoolLit, is TypedCharLit, is TypedFracLit, is TypedPerformOp -> {}
+            is TypedBoolLit, is TypedCharLit, is TypedFracLit -> {}
         }
     }
 
@@ -311,9 +313,17 @@ object TypedAstLookup {
                     findInExpr(it.expr, line, col, expr)
                 }
             }
+            // An effect operation's argument: what the cursor is on in `Log.log { level = Info, msg }` is in it.
+            is TypedPerformOp -> findInExpr(expr.arg, line, col, expr)
+                ?: (expr.arg as? TypedRecord)?.entries?.firstNotNullOfOrNull { entry ->
+                    when (entry) {
+                        is TypedRecordEntry.Field -> findInExpr(entry.value, line, col, expr.arg)
+                        is TypedRecordEntry.Spread -> findInExpr(entry.expr, line, col, expr.arg)
+                    }
+                }
             // Leaf nodes — no children
             is TypedVar, is TypedIntLit, is TypedNatLit, is TypedFloatLit,
-            is TypedBoolLit, is TypedCharLit, is TypedFracLit, is TypedPerformOp -> null
+            is TypedBoolLit, is TypedCharLit, is TypedFracLit -> null
         }
 
         // If a child matched, return it (more specific). Otherwise return this node.
@@ -366,6 +376,7 @@ object TypedAstLookup {
                 }
             }
             is TypedFieldAccess -> findLambdaParamAtName(expr.record, line, col)
+            is TypedPerformOp -> findLambdaParamAtName(expr.arg, line, col)
             is TypedPipe -> findLambdaParamAtName(expr.left, line, col)
                 ?: findLambdaParamAtName(expr.right, line, col)
             else -> null
@@ -445,6 +456,7 @@ object TypedAstLookup {
                 }
             }
             is TypedFieldAccess -> findNestedLetAtName(expr.record, line, col)
+            is TypedPerformOp -> findNestedLetAtName(expr.arg, line, col)
             is TypedPipe -> findNestedLetAtName(expr.left, line, col)
                 ?: findNestedLetAtName(expr.right, line, col)
             else -> null

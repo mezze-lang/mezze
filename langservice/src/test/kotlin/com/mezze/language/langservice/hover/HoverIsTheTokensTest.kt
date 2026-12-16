@@ -26,6 +26,7 @@ class HoverIsTheTokensTest {
 
     private val src = """
         use std::effects::log::{ Console, println }
+        use std::effects::log as lg
         type Shape = | Circle { r: Int }, Square { side: Int } |
         let area = { s: Shape } -> match s is
           Circle { r } -> r * r * 3
@@ -41,6 +42,10 @@ class HoverIsTheTokensTest {
           match { pair = Some { val = total }, label = p.name } is
             { pair = Some { val }, label } if val > 3 -> println { msg = describe { n = val } }
             _ -> println { msg = "$(p.name) and more" }
+        type Pair 'a 'b = { left: 'a, right: 'b }
+        let wrap: { o: Option Int, rs: [Str], res: Result Str Int, b: Bytes } -> Shape = { o, rs, res, b } -> Circle { r = 1 }
+        let keep: { p: Pair 'a 'b, f: Float, c: Char, ok: Bool } with Eq 'a -> 'a = { p, f, c, ok } -> if ok then p.left else p.left
+        let shout: { msg: Str, level: lg::LogLevel } -> {} <lg::Log> = { msg, level } -> lg::Log.log { level, msg }
     """.trimIndent()
 
     private val ctx: HoverInfo.Context by lazy {
@@ -80,6 +85,63 @@ class HoverIsTheTokensTest {
             }
         }
         assertTrue(wrong.isEmpty(), "a bare type is a literal's or a constructed value's, never an enclosing expression's:\n" + wrong.joinToString("\n"))
+    }
+
+    /**
+     * Every name an annotation writes — a built-in type, a declared one, one reached through a module, a type variable,
+     * a field — hovers as that name. None has a typed expression of its own, and since hover stopped showing the
+     * enclosing node they showed nothing at all.
+     */
+    @Test
+    fun `every name in an annotation hovers as itself`() {
+        val module = ctx.parsedModule!!
+        val missing = ArrayList<String>()
+        for (d in module.decls.filterIsInstance<com.mezze.language.parsedast.ParsedLetDecl>()) {
+            val a = d.typeAnnotation ?: continue
+            for (l in a.loc.startLine..a.loc.endLine) {
+                val text = lines[l - 1]
+                val from = if (l == a.loc.startLine) a.loc.startCol - 1 else 0
+                val to = if (l == a.loc.endLine) minOf(a.loc.endCol, text.length) else text.length
+                var c = from
+                while (c < to) {
+                    if (!HoverInfo.isIdentifierChar(text[c])) { c++; continue }
+                    val word = HoverInfo.extractWordAt(text, c)!!
+                    if (word != "with") {
+                        // The name is in what is shown: the code, or (a module alias) the line saying what it stands for.
+                        val shown = HoverInfo.at(ctx, l - 1, c)
+                        val named = shown != null &&
+                            Regex("(^|[^A-Za-z0-9_'])" + Regex.escape(word) + "($|[^A-Za-z0-9_'])").containsMatchIn(shown)
+                        if (!named) missing += "$l:${c + 1} `$word` shows ${shown ?: "nothing"}"
+                    }
+                    c += word.length
+                }
+            }
+        }
+        assertTrue(missing.isEmpty(), "each name in an annotation hovers as itself:\n" + missing.joinToString("\n"))
+    }
+
+    @Test
+    fun `a built-in type in an annotation says what it is and where its functions are`() {
+        val opt = at("let wrap", "Option").orEmpty()
+        assertTrue(opt.startsWith("```mezze\nOption 'a : | Some { val: 'a }, None |\n```"), opt)
+        assertTrue("always in scope" in opt && "`std::option`" in opt, opt)
+        val int = at("let wrap", "Int").orEmpty()
+        assertTrue(int.startsWith("```mezze\nInt\n```") && "whole number" in int, int)
+        assertEquals("Shape : | Circle { r: Int }, Square { side: Int } |", code(at("let wrap", "Shape")))
+    }
+
+    @Test
+    fun `a type variable says what it stands for there`() {
+        val inType = at("type Pair", "'a").orEmpty()
+        assertTrue("type parameter of `Pair`" in inType, inType)
+        val inLet = at("let keep", "'a", nth = 1).orEmpty()
+        assertTrue("type variable of `keep`" in inLet && "must implement `Eq`" in inLet, inLet)
+    }
+
+    @Test
+    fun `an annotation's field shows its type`() {
+        assertEquals("o : Option Int", code(at("let wrap", "o:")))
+        assertEquals("rs : [Str]", code(at("let wrap", "rs:")))
     }
 
     @Test

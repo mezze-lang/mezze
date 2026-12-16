@@ -102,6 +102,67 @@ class RuntimeHandshakeTest {
         assertTrue(why in result.second, result.second)
     }
 
+    /**
+     * `mez dev`'s own runtime, refused for its encoding: the refusal is all that is said. It used to be followed by
+     * "the runtime failed to start" — the runtime started fine, and the line sent the reader looking for a crash.
+     */
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @Test
+    fun `a dev runtime refused for its encoding says only the refusal`() {
+        for (reply in listOf(
+            WireFrame.of(MessageType.WELCOME, welcome(HashScheme.VERSION + 1, version = "nightly-old+1234567")),
+            WireFrame.of(MessageType.REJECT, Reject(reason = Toolchain.REJECT_REASON,
+                detail = Toolchain.refusal("nightly-new+7654321", HashScheme.VERSION + 1, ProjectStore.binaryIdentity, HashScheme.VERSION)!!)),
+        )) {
+            val printed = devSessionAgainst(reply)
+            assertTrue(!printed.first, "no session is opened")
+            assertTrue("hash encoding ${HashScheme.VERSION + 1}" in printed.second, printed.second)
+            assertTrue("failed to start" !in printed.second, "only the refusal:\n${printed.second}")
+        }
+    }
+
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @Test
+    fun `a dev runtime that dies before WELCOME still says it failed to start`() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val fake = thread { server.accept().use { s -> WireFrameCodec.read(s.getInputStream()) } }
+            val (opened, err) = openDev(server)
+            fake.join(10_000)
+            assertTrue(!opened)
+            assertTrue("the runtime failed to start" in err, err)
+        }
+    }
+
+    /** `mez dev`'s session opened against a runtime that answers HELLO with [reply]: whether it opened, and what was printed. */
+    private fun devSessionAgainst(reply: WireFrame): Pair<Boolean, String> =
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val fake = thread {
+                server.accept().use { s ->
+                    WireFrameCodec.read(s.getInputStream())
+                    WireFrameCodec.writeFlush(s.getOutputStream(), reply)
+                    try { s.getInputStream().read() } catch (_: Exception) {}
+                }
+            }
+            openDev(server).also { fake.join(10_000) }
+        }
+
+    private fun openDev(server: ServerSocket): Pair<Boolean, String> {
+        // A child that lives through the handshake and is gone soon after, as a refused runtime is.
+        val child = ProcessBuilder("sleep", "2").start()
+        val socket = java.net.Socket(InetAddress.getLoopbackAddress(), server.localPort)
+        val err = ByteArrayOutputStream()
+        val saved = System.err
+        System.setErr(PrintStream(err, true))
+        val session = try {
+            WireSession.open(child, socket.getOutputStream(), socket.getInputStream(), Thread {}, timing = false, stderrTail = null)
+        } finally {
+            System.setErr(saved)
+            socket.close()
+            child.destroyForcibly()
+        }
+        return (session != null) to err.toString()
+    }
+
     @Test
     fun `a WELCOME of this encoding is no refusal`() {
         assertNull(RuntimeHandshake.refusal(welcome(HashScheme.VERSION, version = "anything")), "only the encoding decides")

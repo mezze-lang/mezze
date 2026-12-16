@@ -1044,6 +1044,8 @@ data class WarningRow(
     val endLine: Int,
     val endCol: Int,
     val message: String,
+    /** What else the warning carries — its hints and fixes — as its maker encoded them; opaque here. */
+    val extra: String? = null,
 )
 
 /**

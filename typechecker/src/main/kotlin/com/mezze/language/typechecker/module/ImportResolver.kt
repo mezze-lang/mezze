@@ -354,6 +354,10 @@ class ImportResolver(
                 )
             }
         }
+        // The last segment, a built-in type or constructor: `use std::option::Option` imports what is always in scope.
+        if (known == segments.size - 1 && (com.mezze.language.ast.BuiltinTypes.isReservedTypeName(bad) ||
+                bad in com.mezze.language.ast.BuiltinTypeDocs.constructors)
+        ) return ModuleError.BuiltinImport(parentPath, bad, segmentLoc ?: useLoc, useLoc)
         val siblings = catalog.childrenOf(parent).toList()
         val closest = NameSuggest.closest(bad, siblings, 3)
         // The whole path with each wrong segment spelled the closest way, when that is a module.
@@ -697,6 +701,17 @@ class ImportResolver(
                                 }
                                 else -> {}
                             }
+                            continue
+                        }
+
+                        // A built-in type or constructor: no module has it to give, and none need give it.
+                        if (com.mezze.language.ast.BuiltinTypes.isReservedTypeName(item.name) ||
+                            item.name in com.mezze.language.ast.BuiltinTypeDocs.constructors
+                        ) {
+                            val at = item.loc
+                            val removal = if (at != null && sourceLoc != null)
+                                ImportHints.itemRemoval(sourceLoc, path.items.mapNotNull { it.loc }, at) else null
+                            errors.add(ModuleError.BuiltinImport(modulePath, item.name, nameLoc(item) ?: sourceLoc, removal))
                             continue
                         }
 

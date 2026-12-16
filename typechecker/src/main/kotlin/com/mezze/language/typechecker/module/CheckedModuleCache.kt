@@ -306,8 +306,9 @@ object CheckedModuleCache {
     fun rowsOf(warnings: List<TypeChecker.TypeCheckWarning>, filePath: String?): List<com.mezze.language.store.WarningRow> =
         warnings.map { w ->
             val loc = w.loc
-            if (loc == null) com.mezze.language.store.WarningRow(w.code?.name, null, 0, 0, 0, 0, w.message)
-            else com.mezze.language.store.WarningRow(w.code?.name, loc.file.takeIf { it != filePath }, loc.startLine, loc.startCol, loc.endLine, loc.endCol, w.message)
+            val extra = WarningExtras.encode(w.hints, w.fixHints)
+            if (loc == null) com.mezze.language.store.WarningRow(w.code?.name, null, 0, 0, 0, 0, w.message, extra)
+            else com.mezze.language.store.WarningRow(w.code?.name, loc.file.takeIf { it != filePath }, loc.startLine, loc.startCol, loc.endLine, loc.endCol, w.message, extra)
         }
 
     /** [rows] as the warnings they were made from ([rowsOf]). */
@@ -316,7 +317,8 @@ object CheckedModuleCache {
             val code = r.code?.let(CODES::get)
             val loc = if (r.startLine == 0) null
                 else com.mezze.language.parsedast.Loc(r.file ?: filePath.orEmpty(), r.startLine, r.startCol, r.endLine, r.endCol)
-            TypeChecker.TypeCheckWarning(r.message, loc, code)
+            val (hints, fixHints) = WarningExtras.decode(r.extra)
+            TypeChecker.TypeCheckWarning(r.message, loc, code, hints, fixHints)
         }
 
     /** A released typed body read back, from [bytes] — its kept encoding; its parsed module only when asked for. */
@@ -385,5 +387,5 @@ object CheckedModuleCache {
     }
 
     /** Bump when what an entry holds changes: one kept under another is never read. */
-    private const val KEY_FORMAT = "v12"
+    private const val KEY_FORMAT = "v13"
 }

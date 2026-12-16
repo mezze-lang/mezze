@@ -1294,6 +1294,24 @@ class ModuleResolver(
                 .map { ModuleIdentity.segments(it.path) }
         }
 
+        /**
+         * The module path of the module read from [file] (`src/price.mz` → `price`), in any world, or null when no
+         * module loaded from it: what a diagnostic names a declaration's module by, its file being only where it is.
+         */
+        fun modulePathOfFile(file: String): String? {
+            val f = file.replace('\\', '/')
+            if (f.isEmpty() || f.startsWith("<")) return null
+            for (c in worlds.values) {
+                val raw = synchronized(c.lock) { c.modules.toMap() }
+                for ((path, m) in raw) {
+                    val p = m.filePath.replace('\\', '/')
+                    if (p.isEmpty()) continue
+                    if (p == f || p.endsWith("/$f") || f.endsWith("/$p")) return path
+                }
+            }
+            return null
+        }
+
         /** Whether [modulePath] (`std::abilities::compare`) is one the prelude brings into every module. */
         internal fun isPreludeModule(modulePath: String): Boolean = PRELUDE_MODULES.any { it.joinToString("::") == modulePath }
     }

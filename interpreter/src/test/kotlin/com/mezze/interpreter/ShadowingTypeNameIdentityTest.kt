@@ -45,7 +45,7 @@ class ShadowingTypeNameIdentityTest {
     private fun assertReserved(name: String, decl: String) {
         val e = errorFrom("$decl\nlet a: Int = 1\na")
         assertTrue(
-            e?.contains("Cannot declare a type named '$name': it is a built-in type") == true,
+            e?.contains("Cannot declare a type named `$name`: `$name` is a built-in type (part of the language, always in scope") == true,
             "expected '$name' to be reserved; got: $e",
         )
     }

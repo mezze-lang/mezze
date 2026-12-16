@@ -21,9 +21,9 @@ import java.nio.file.Path
  * earlier check in the same process happened to load.
  *
  * Exports here are what a module DECLARES public (its own `pub let`/`pub type`,
- * its effects, abilities and handlers, which are always exported). What it only
- * re-exports through `pub use` is not listed: that needs the module's imports
- * resolved, and a suggestion it misses costs a hint, not a wrong program.
+ * its effects, abilities and handlers, which are always exported) and what it
+ * re-exports through `pub use`: a name a facade module re-exports is suggested
+ * from the facade too, the module its users are meant to import.
  */
 class ModuleCatalog(private val projectRoot: Path?) {
 
@@ -71,13 +71,17 @@ class ModuleCatalog(private val projectRoot: Path?) {
 
     // ── the project ──────────────────────────────────────────────────────────
 
-    private fun projectExports(file: Path): List<Export>? {
+    private fun projectExports(file: Path, visited: MutableSet<Path> = HashSet()): List<Export>? {
         val stamp = runCatching { Files.getLastModifiedTime(file).toMillis() to Files.size(file) }.getOrNull() ?: return null
         parsedExports[file]?.let { (s, e) -> if (s == stamp) return e }
         val parsed = runCatching {
             com.mezze.language.parser.MezzeParser().parseParsedModule(Files.readString(file), file.toString())
         }.getOrNull() ?: return null
-        val exports = declaredExports(parsed)
+        visited.add(file)
+        val exports = withReexports(declaredExports(parsed), parsed) { path ->
+            if (ModulePathConventions.isStdlib(path)) stdlibExports[path]
+            else projectModules[path]?.takeIf { visited.add(it) }?.let { projectExports(it, visited) }
+        }
         parsedExports[file] = stamp to exports
         return exports
     }
@@ -139,6 +143,29 @@ class ModuleCatalog(private val projectRoot: Path?) {
             return out
         }
 
+        /**
+         * [declared] and what [module] re-exports through `pub use` — a selective one's items under the names it gives
+         * them, a whole-module one's every export — each of the kind it is where it comes from, which [exportsOf] says.
+         */
+        internal fun withReexports(declared: List<Export>, module: ParsedModule, exportsOf: (String) -> List<Export>?): List<Export> {
+            val uses = module.decls.filterIsInstance<com.mezze.language.parsedast.ParsedPubUseDecl>()
+            if (uses.isEmpty()) return declared
+            val seen = declared.mapTo(HashSet()) { it.name }
+            val out = declared.toMutableList()
+            for (u in uses) when (val p = u.path) {
+                is com.mezze.language.parsedast.ParsedUsePath.Selective -> {
+                    val from = exportsOf(p.modulePath.toString()).orEmpty()
+                    for (item in p.items) from.firstOrNull { it.name == item.name }?.let { e ->
+                        val name = item.alias ?: item.name
+                        if (seen.add(name)) out += Export(name, e.kind)
+                    }
+                }
+                is com.mezze.language.parsedast.ParsedUsePath.Module ->
+                    for (e in exportsOf(p.path.toString()).orEmpty()) if (seen.add(e.name)) out += e
+            }
+            return out
+        }
+
         /** What [module] declares public, as the resolver exports it (ModuleResolver.extractExports). */
         fun declaredExports(module: ParsedModule): List<Export> = buildList {
             val seen = HashSet<String>()
@@ -161,20 +188,41 @@ class ModuleCatalog(private val projectRoot: Path?) {
             else manifest().map { it.first }.toSet()
         }
 
-        /** Each stdlib module's public exports. */
+        /** Each stdlib module's public exports: what it declares, and what it re-exports. */
         val stdlibExports: Map<String, List<Export>> by lazy {
+            val loader = ModuleCatalog::class.java.classLoader
+            fun source(resource: String) = loader.getResourceAsStream(resource)?.bufferedReader()?.use { it.readText() }
+            fun parse(text: String, resource: String) =
+                runCatching { com.mezze.language.parser.MezzeParser().parseParsedModule(text, resource) }.getOrNull()
+            val declared: Map<String, List<Export>>
+            // The modules that re-export, parsed: few do, and a re-export is read from its `pub use`.
+            val reexporting = HashMap<String, ParsedModule>()
             if (StdlibSnapshotData.present) {
-                StdlibSnapshotData.exportKinds.mapValues { (_, byName) -> byName.map { (n, k) -> Export(n, k) } }
+                declared = StdlibSnapshotData.exportKinds.mapValues { (_, byName) -> byName.map { (n, k) -> Export(n, k) } }
+                for ((path, resource) in manifest()) {
+                    val text = source(resource) ?: continue
+                    if (PUB_USE.containsMatchIn(text)) parse(text, resource)?.let { reexporting[path] = it }
+                }
             } else {
-                val loader = ModuleCatalog::class.java.classLoader
-                manifest().associate { (path, resource) ->
-                    val text = loader.getResourceAsStream(resource)?.bufferedReader()?.use { it.readText() }
-                    path to (text?.let {
-                        runCatching { declaredExports(com.mezze.language.parser.MezzeParser().parseParsedModule(it, resource)) }.getOrNull()
-                    } ?: emptyList())
+                declared = manifest().associate { (path, resource) ->
+                    val parsed = source(resource)?.let { parse(it, resource) }
+                    if (parsed != null && parsed.decls.any { it is com.mezze.language.parsedast.ParsedPubUseDecl }) reexporting[path] = parsed
+                    path to (parsed?.let(::declaredExports) ?: emptyList())
                 }
             }
+            val done = HashMap<String, List<Export>>()
+            fun of(path: String, visiting: MutableSet<String>): List<Export>? {
+                done[path]?.let { return it }
+                val own = declared[path] ?: return null
+                val parsed = reexporting[path] ?: return own
+                if (!visiting.add(path)) return own
+                return withReexports(own, parsed) { of(it, visiting) }.also { done[path] = it }
+            }
+            declared.keys.associateWith { of(it, HashSet()) ?: emptyList() }
         }
+
+        /** A line that re-exports: what marks a stdlib module worth parsing for its re-exports. */
+        private val PUB_USE = Regex("""(?m)^\s*pub\s+use\s""")
 
         /** The manifest's modules, as (module path, resource name); private `_` modules left out. */
         private fun manifest(): List<Pair<String, String>> {

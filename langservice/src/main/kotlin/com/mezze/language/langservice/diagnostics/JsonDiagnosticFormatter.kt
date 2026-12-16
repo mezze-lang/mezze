@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonPrimitive
  *   - `ModuleError` → `code`, `message`, `hints`, `fixHints`. `loc` only on
  *     subclasses that carry one (`ExportNotFound`, `PrivateExport`); others
  *     get `location = null`.
- *   - `TypeChecker.TypeCheckWarning` → `severity = WARNING`, `code = null`.
+ *   - `TypeChecker.TypeCheckWarning` → `severity = WARNING`, its code, hints, `fixHints` and `fixes`.
  *
  * Positions: see [POSITIONS], which every output carries as `positions`.
  * A `location` is 1-based and INCLUSIVE at both ends, as [Loc] is; a fix's
@@ -128,9 +128,10 @@ object JsonDiagnosticFormatter {
         code = w.code?.display(),
         message = w.message,
         location = w.loc?.toJson(),
-        hints = emptyList(),
-        fixHints = emptyList(),
+        hints = w.hints,
+        fixHints = w.fixHints.map { it.toJson() },
         metadata = null,
+        fixes = fixesOf(w.fixHints),
     )
 
     /**
@@ -141,6 +142,7 @@ object JsonDiagnosticFormatter {
     private fun extractModuleErrorLoc(e: ModuleError): Loc? = when (e) {
         is ModuleError.ExportNotFound -> e.loc
         is ModuleError.PrivateExport -> e.loc
+        is ModuleError.BuiltinImport -> e.loc
         // Set when the importer could tell which segment of the path is wrong.
         is ModuleError.ModuleNotFound -> e.loc
         else -> null

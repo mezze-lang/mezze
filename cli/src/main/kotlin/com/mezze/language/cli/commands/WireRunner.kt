@@ -1740,29 +1740,42 @@ internal class WireSession private constructor(
                 return null
             }
 
-            val toChild = BufferedOutputStream(socket.getOutputStream())
-            val fromChild = BufferedInputStream(socket.getInputStream())
-
-            val session = WireSession(process, toChild, fromChild, hook, timing)
-            session.captureStderr(stderrTail)
             if (timing) System.err.println("[${ms()}ms] RuntimeServer spawned")
+            return open(process, socket.getOutputStream(), socket.getInputStream(), hook, timing, stderrTail)
+                ?.also { if (timing) System.err.println("[${ms()}ms] handshake complete") }
+        }
 
-            // Perform handshake before returning. A handshake failure is the
-            // classic runtime-startup crash symptom (e.g. a Truffle/libgraal init
-            // mismatch): the child JVM dies before WELCOME. Surface a graceful
-            // message + the captured stderr (raw trace only under --verbose)
-            // instead of silently returning null and leaving the user with
-            // nothing to act on.
+        /**
+         * The session with [process], over the connection it dialled back on, once the handshake agrees — or null,
+         * having said why.
+         *
+         * A handshake failure is the classic runtime-startup crash symptom (e.g. a Truffle/libgraal init mismatch):
+         * the child JVM dies before WELCOME. That is said gracefully, with the captured stderr (the raw trace only
+         * under --verbose), instead of silently returning null and leaving the user with nothing to act on. A
+         * runtime REFUSED — another hash encoding, a rejected HELLO — did start: the refusal says what is wrong and
+         * what to do, and "the runtime failed to start" under it would only mislead.
+         */
+        internal fun open(
+            process: Process,
+            out: java.io.OutputStream,
+            input: java.io.InputStream,
+            hook: Thread,
+            timing: Boolean,
+            stderrTail: StderrTail?,
+        ): WireSession? {
+            val session = WireSession(process, BufferedOutputStream(out), BufferedInputStream(input), hook, timing)
+            stderrTail?.let(session::captureStderr)
             session.agreedCapabilities = session.handshake() ?: run {
-                // Give the child's exit + stderr drain a beat to settle so the
-                // captured message is complete before we report it.
-                try { process.onExit().get(500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
-                System.err.println("${Glyphs.CROSS} the runtime failed to start")
-                session.reportChildStderr()
+                if (!session.refused) {
+                    // Give the child's exit + stderr drain a beat to settle so the
+                    // captured message is complete before we report it.
+                    try { process.onExit().get(500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+                    System.err.println("${Glyphs.CROSS} the runtime failed to start")
+                    session.reportChildStderr()
+                }
                 session.close()
                 return null
             }
-            if (timing) System.err.println("[${ms()}ms] handshake complete")
             return session
         }
 
@@ -1785,6 +1798,9 @@ internal class WireSession private constructor(
     }
 
     /** Send HELLO, await WELCOME. Returns the agreed capability set, or null on failure. */
+    /** Whether the handshake ended in a refusal, said already: the runtime started, and is not the one to use. */
+    private var refused = false
+
     private fun handshake(): List<String>? {
         // Parent owns the real terminal. Capture isatty/term info now so
         // the child's `is_tty` / `term_size` natives can serve it without
@@ -1844,12 +1860,14 @@ internal class WireSession private constructor(
                 // A runtime older than its own refusal says WELCOME to anything: refuse it here.
                 RuntimeHandshake.refusal(welcome)?.let { why ->
                     System.err.println("${Glyphs.CROSS} ${RuntimeHandshake.withRuntimePath(why)}")
+                    refused = true
                     return null
                 }
                 welcome.agreedCapabilities
             }
             MessageType.REJECT -> {
                 System.err.println("${Glyphs.CROSS} ${RuntimeHandshake.rejected(reply.decode<Reject>())}")
+                refused = true
                 null
             }
             else -> {

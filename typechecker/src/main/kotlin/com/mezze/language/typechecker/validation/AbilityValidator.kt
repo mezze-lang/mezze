@@ -786,35 +786,44 @@ object AbilityValidator {
      * Where an ability declaration [d] comes from, as a reader of this module sees it: declared here, the standard
      * library's (and whether the prelude puts it in every scope), or another module's.
      */
-    private class Origin(val module: String?, val prelude: Boolean, val local: Boolean) {
+    private class Origin(val module: String?, val prelude: Boolean, val local: Boolean, val at: String? = null) {
+        /** ` (src/price.mz:3)`: where a project module's declaration is, after the module it is named by. */
+        val where: String get() = at?.let { " ($it)" }.orEmpty()
+
         /** `the standard library's `Eq` (std::abilities::compare, always in scope through the prelude)`, and so on. */
         fun describe(name: String): String = when {
             local -> "`$name`, declared in this module,"
             prelude -> "the standard library's `$name` ($module, always in scope through the prelude)"
             module != null && module.startsWith("std::") -> "the standard library's `$name` (imported from $module)"
-            module != null -> "`$name` (imported from $module)"
+            module != null -> "`$name` (imported from `$module`${at?.let { ", $it" }.orEmpty()})"
             else -> "`$name`"
         }
     }
 
     private fun originOf(d: ParsedAbilityDecl, locals: Collection<ParsedAbilityDecl>): Origin =
         if (locals.any { it === d }) Origin(null, prelude = false, local = true)
-        else originOf(d.name, com.mezze.language.typechecker.module.ExportedItemType.ABILITY, d.loc.file)
+        else originOf(d.name, com.mezze.language.typechecker.module.ExportedItemType.ABILITY, d.loc)
 
-    /** Where a declaration [name] of [kind], written in [file], comes from: the standard library module that exports it, or [file]. */
-    private fun originOf(name: String, kind: com.mezze.language.typechecker.module.ExportedItemType, file: String): Origin {
-        val f = file.replace('\\', '/')
+    /**
+     * Where a declaration [name] of [kind], written at [loc], comes from: the standard library module that exports it,
+     * or the project module read from its file — named by its module path, the file and line being where it is.
+     */
+    private fun originOf(name: String, kind: com.mezze.language.typechecker.module.ExportedItemType, loc: Loc): Origin {
+        val f = loc.file.replace('\\', '/')
         val std = com.mezze.language.typechecker.module.ImportHints.stdlibExporters(name, kind)
             .firstOrNull { m -> val rel = m.replace("::", "/") + ".mz"; f == rel || f.endsWith("/$rel") }
         if (std != null) return Origin(std, com.mezze.language.typechecker.ModuleResolver.isPreludeModule(std), local = false)
-        return Origin(f.takeIf { it.isNotEmpty() && !it.startsWith("<") }, prelude = false, local = false)
+        if (f.isEmpty() || f.startsWith("<")) return Origin(null, prelude = false, local = false)
+        val module = com.mezze.language.typechecker.ModuleResolver.modulePathOfFile(f)
+        return if (module == null) Origin(f, prelude = false, local = false)
+        else Origin(module, prelude = false, local = false, at = "$f:${loc.startLine}")
     }
 
     /** `the standard library's ability `Eq` (std::abilities::compare, always in scope through the prelude)`, for a [what] not declared here. */
     private fun elsewhere(what: String, name: String, o: Origin, builtIn: Boolean): String = when {
         o.prelude -> "the standard library's $what `$name` (${o.module}, always in scope through the prelude)"
         o.module?.startsWith("std::") == true -> "the standard library's $what `$name` (${o.module})"
-        o.module != null -> "the $what `$name` imported from ${o.module}"
+        o.module != null -> "the $what `$name` imported from `${o.module}`${o.where}"
         builtIn -> "the built-in $what `$name`, always in scope"
         else -> "the $what `$name` in scope"
     }
@@ -825,7 +834,7 @@ object AbilityValidator {
     }
 
     private fun typeElsewhere(name: String, d: ParsedTypeDecl): String =
-        elsewhere("type", name, originOf(name, com.mezze.language.typechecker.module.ExportedItemType.TYPE, d.loc.file), builtIn = d.loc.file.startsWith("<"))
+        elsewhere("type", name, originOf(name, com.mezze.language.typechecker.module.ExportedItemType.TYPE, d.loc), builtIn = d.loc.file.startsWith("<"))
 
     /** [op] as [d] declares it, its parameters named: `eq = { it, r } -> …`. */
     private fun opShape(d: ParsedAbilityDecl, op: String): String {

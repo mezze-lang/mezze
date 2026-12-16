@@ -50,7 +50,14 @@ data class DeadHandler(val performer: String, val effect: String, val loc: com.m
  * expression kept as a statement if it must run), and a pattern's name is written by
  * its slot in [patterns] — a field left out, a position as `_`, a list's tail as `...`.
  */
-class Unused(val name: String, val loc: Loc, val kind: Kind, val patterns: List<com.mezze.language.parsedast.ParsedPattern> = emptyList()) {
+class Unused(
+    val name: String,
+    val loc: Loc,
+    val kind: Kind,
+    val patterns: List<com.mezze.language.parsedast.ParsedPattern> = emptyList(),
+    /** A `let`'s `let name = `, when its value starts on the same line: what removing the binding deletes. */
+    val binding: Loc? = null,
+) {
     enum class Kind { PARAMETER, PATTERN, LET }
 }
 

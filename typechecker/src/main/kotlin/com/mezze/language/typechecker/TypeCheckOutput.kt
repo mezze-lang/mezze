@@ -65,7 +65,11 @@ data class TypeCheckWarning(
     val message: String,
     val loc: Loc? = null,
     // Structured warning code (null for warnings not yet migrated to a code).
-    val code: com.mezze.language.parsedast.diagnostics.WarningCode? = null
+    val code: com.mezze.language.parsedast.diagnostics.WarningCode? = null,
+    /** What to do next, as an error's hints say it. */
+    val hints: List<String> = emptyList(),
+    /** The edits that act on it — an editor's quick fixes, `mez check --json`'s `fixes`. */
+    @Transient val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
 )
 
 @Serializable
@@ -141,7 +145,7 @@ fun TypeChecker.TypeCheckResult.toHoverResult(): TypeCheckResult = when (this) {
         allEffects = allEffectsInReach(),
         performerEffects = performerEffects?.byName ?: emptyMap(),
         typedModule = typedModule,
-        warnings = warnings.map { TypeCheckWarning(it.message, it.loc, it.code) },
+        warnings = warnings.map { TypeCheckWarning(it.message, it.loc, it.code, it.hints, it.fixHints) },
         expectedTypeAt = expectedTypeAt,
         metadataByHash = metadataInReach(),
     )

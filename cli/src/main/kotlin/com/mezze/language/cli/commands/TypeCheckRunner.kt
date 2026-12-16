@@ -62,7 +62,7 @@ object TypeCheckRunner {
     fun wrapSuccess(success: TypeChecker.TypeCheckResult.Success): TypeCheckResult {
         return TypeCheckResult(
             resolvedImports = emptyList(),
-            warnings = success.warnings.map { TypeCheckWarning(it.message, it.loc, it.code) },
+            warnings = success.warnings.map { TypeCheckWarning(it.message, it.loc, it.code, it.hints, it.fixHints) },
             metadataByHash = success.metadataInReach(),
             importedAbilities = success.importContext?.importedAbilities ?: emptyMap(),
             importedEffects = success.importContext?.importedEffects ?: emptyMap(),

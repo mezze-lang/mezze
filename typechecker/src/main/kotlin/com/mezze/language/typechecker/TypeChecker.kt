@@ -220,7 +220,11 @@ class TypeChecker(
     data class TypeCheckWarning(
         val message: String,
         val loc: Loc? = null,
-        val code: com.mezze.language.parsedast.diagnostics.WarningCode? = null
+        val code: com.mezze.language.parsedast.diagnostics.WarningCode? = null,
+        /** What to do next, printed as an error's hints are (`= hint: …`). */
+        val hints: List<String> = emptyList(),
+        /** The edits that act on it: an editor's quick fixes, `mez check --json`'s `fixes`. Kept with the warning's row. */
+        @kotlinx.serialization.Transient val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
     )
 
         fun checkParsedModule(
@@ -504,6 +508,7 @@ class TypeChecker(
                                 message = e.message ?: "Module '${e.modulePath}' has syntax errors",
                                 loc = importResult.at.getOrNull(i),
                                 code = com.mezze.language.parsedast.diagnostics.WarningCode.W0601_IMPORTED_MODULE_INCOMPLETE,
+                                hints = incompleteHints(e),
                             ))
                             return@forEachIndexed
                         }
@@ -764,7 +769,7 @@ class TypeChecker(
                 TypeCheckResult.Failure(
                     errors = distinctDiagnostics(importFailureErrors + own), typedModule = core.rejection.partial?.typed,
                     expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
-                    warnings = importWarnings + withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules), importFailureErrors, parsedModule),
+                    warnings = importWarnings + withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)), importFailureErrors, parsedModule),
                     // Which of its declarations failed, when it failed only by its own.
                     failed = if (onlyIncompleteImports) com.mezze.language.typechecker.module.FailedDeclarations.of(parsedModule, own, unparsedImported) else null,
                 )
@@ -867,14 +872,16 @@ class TypeChecker(
         parsedModule: ParsedModule,
         importContext: ModuleImportContext?,
         loadedModules: Map<ModulePath, TypedModuleResult>,
+        /** Whether the module has the prelude: then importing one of its abilities is needless. */
+        prelude: Boolean,
     ): List<TypeCheckWarning> {
         val warnings = ArrayList<TypeCheckWarning>()
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
         val abilityOps: Map<String, Set<String>> =
             ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
                 .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
-        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules))
-            .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules), prelude)
+            .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code, fixHints = it.fixHints) }
         return warnings
     }
 
@@ -930,7 +937,7 @@ class TypeChecker(
         if (errors.isNotEmpty()) {
             return TypeCheckResult.Failure(
                 errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext,
-                warnings = textWarnings(parsedModule, importContext, loadedModules),
+                warnings = textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)),
             )
         }
 
@@ -940,6 +947,7 @@ class TypeChecker(
                 slot = if (u.kind != com.mezze.language.typechecker.core.Unused.Kind.PATTERN) null
                     else com.mezze.language.typechecker.validation.patternSlotOf(u.patterns, u.name)
                         ?: com.mezze.language.typechecker.validation.PatternSlot.POSITION,
+                binding = u.binding,
             )
         }
         out.patternWarnings.mapTo(warnings) { TypeCheckWarning(message = it, loc = null) }
@@ -949,7 +957,7 @@ class TypeChecker(
                 loc = d.loc, code = com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER,
             )
         }
-        warnings += textWarnings(parsedModule, importContext, loadedModules)
+        warnings += textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath))
         val deprecationWarnings = com.mezze.language.typechecker.validation.DeprecationLinter.lint(
             typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
             effectName = { h ->
@@ -1087,6 +1095,47 @@ class TypeChecker(
     internal fun unusedWarning(
         name: String, loc: Loc?, kind: com.mezze.language.typechecker.core.Unused.Kind,
         slot: com.mezze.language.typechecker.validation.PatternSlot?,
+        /** A `let`'s `let name = `, on the line its value starts: what removing the binding deletes. */
+        binding: Loc? = null,
+    ): TypeCheckWarning =
+        unusedWarningText(name, loc, kind, slot).copy(fixHints = unusedFixes(name, loc, kind, slot, binding))
+
+    /**
+     * The edit an unused binding's warning offers: a `let`'s `let name = ` removed (its expression stays, a statement
+     * that still runs), a positional pattern's name replaced by `_`, a list tail's name removed (`...rest` → `...`).
+     * A parameter has none — its name is the field its callers pass — nor has a record pattern's field.
+     */
+    private fun unusedFixes(
+        name: String, loc: Loc?, kind: com.mezze.language.typechecker.core.Unused.Kind,
+        slot: com.mezze.language.typechecker.validation.PatternSlot?, binding: Loc?,
+    ): List<com.mezze.language.parsedast.diagnostics.FixHint> {
+        val exact = loc?.takeIf { com.mezze.language.typechecker.module.ImportHints.spans(it, name) }
+        return when (kind) {
+            com.mezze.language.typechecker.core.Unused.Kind.LET -> listOfNotNull(binding?.let {
+                com.mezze.language.parsedast.diagnostics.FixHint.RemoveRange(it, "Remove the binding `$name`, keeping its expression as a statement")
+            })
+            com.mezze.language.typechecker.core.Unused.Kind.PATTERN -> when (slot) {
+                com.mezze.language.typechecker.validation.PatternSlot.FIELD -> emptyList()
+                com.mezze.language.typechecker.validation.PatternSlot.REST -> listOfNotNull(exact?.let {
+                    com.mezze.language.parsedast.diagnostics.FixHint.RemoveRange(it, "Write `...` without a name")
+                })
+                else -> listOfNotNull(exact?.let { com.mezze.language.parsedast.diagnostics.FixHint.Rename(it, listOf("_")) })
+            }
+            com.mezze.language.typechecker.core.Unused.Kind.PARAMETER -> emptyList()
+        }
+    }
+
+    /** What the W0601 at a `use` of [e] adds: where its errors are, to fix them. */
+    private fun incompleteHints(e: com.mezze.language.typechecker.module.ModuleError.ImportedModuleIncomplete): List<String> {
+        val first = e.diagnostics.firstOrNull { it.origin == null || it.origin.modulePath == e.modulePath } ?: e.diagnostics.firstOrNull()
+        val at = first?.loc?.let { " — the first at ${it.file}:${it.startLine}:${it.startCol}" }.orEmpty()
+        val n = e.diagnostics.size
+        return listOf("its ${if (n == 1) "error is" else "$n errors are"} reported in `${e.modulePath}`'s own file$at; fix ${if (n == 1) "it" else "them"} there and all of `${e.modulePath}` is imported")
+    }
+
+    private fun unusedWarningText(
+        name: String, loc: Loc?, kind: com.mezze.language.typechecker.core.Unused.Kind,
+        slot: com.mezze.language.typechecker.validation.PatternSlot?,
     ): TypeCheckWarning =
         when (kind) {
             com.mezze.language.typechecker.core.Unused.Kind.PARAMETER -> TypeCheckWarning(
@@ -1165,6 +1214,7 @@ class TypeChecker(
             is com.mezze.language.typechecker.module.ModuleError.ExportNotFound -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.UnparsedImport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.PrivateExport -> this.loc
+            is com.mezze.language.typechecker.module.ModuleError.BuiltinImport -> this.loc
             is com.mezze.language.typechecker.module.ModuleError.InternalModuleAccess -> this.loc
             // The segment of the path that is wrong, when the importer could tell which.
             is com.mezze.language.typechecker.module.ModuleError.ModuleNotFound -> this.loc
@@ -1271,7 +1321,7 @@ class TypeChecker(
             is TypeCheckResult.Success -> {
                 val resolvedImports = buildResolvedImports(result.importContext)
                 val structuredWarnings = result.warnings.map { warning ->
-                    OutputTypeCheckWarning(warning.message, warning.loc, warning.code)
+                    OutputTypeCheckWarning(warning.message, warning.loc, warning.code, warning.hints, warning.fixHints)
                 }
                 OutputTypeCheckResult(
                     resolvedImports = resolvedImports,

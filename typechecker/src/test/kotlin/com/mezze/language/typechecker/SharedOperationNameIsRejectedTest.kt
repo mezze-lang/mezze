@@ -173,7 +173,7 @@ class SharedOperationNameIsRejectedTest {
     fun `two imported abilities declaring one operation name are named with their modules, at this module's use`() {
         val e = rejected("use weigh::{ Weigh }\nuse price::{ Price }\nlet main = {} -> 1", twoRanks())
         assertEquals(
-            "`Price` (imported from src/price.mz) and `Weigh` (imported from src/weigh.mz) both declare operation `rank`. " +
+            "`Price` (imported from `price`, src/price.mz:1) and `Weigh` (imported from `weigh`, src/weigh.mz:1) both declare operation `rank`. " +
                 "An operation name must mean one ability in a scope.",
             e.message,
         )
@@ -186,7 +186,7 @@ class SharedOperationNameIsRejectedTest {
     fun `an ability of this module sharing an operation with an imported one names its module`() {
         val e = rejected("use weigh::{ Weigh }\nability Mine for 'a where { rank: { it: 'a } -> Int }\nlet main = {} -> 1", twoRanks())
         assertEquals(
-            "Ability `Mine` declares operation `rank`, which `Weigh` (imported from src/weigh.mz) already declares. An operation name must mean one ability in a scope.",
+            "Ability `Mine` declares operation `rank`, which `Weigh` (imported from `weigh`, src/weigh.mz:1) already declares. An operation name must mean one ability in a scope.",
             e.message,
         )
         assertEquals(listOf("rename the operation `rank` in `Mine`, or do not import `Weigh` into this module"), e.hints)

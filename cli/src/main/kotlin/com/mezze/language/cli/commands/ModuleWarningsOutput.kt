@@ -94,7 +94,8 @@ internal object ModuleWarningsOutput {
             if (c.startLine == 0) {
                 // No location: a headline alone, trimmed as the formatter trims it.
                 val code = c.code()?.let { n -> com.mezze.language.parsedast.diagnostics.WarningCode.entries.firstOrNull { it.name == n } }
-                out.add(ErrorFormatter.formatWarningIn(TypeChecker.TypeCheckWarning(c.message(), null, code), null as com.mezze.language.typechecker.SourceContext.Lines?).toByteArray())
+                val hints = com.mezze.language.typechecker.module.WarningExtras.decode(c.extra()).first
+                out.add(ErrorFormatter.formatWarningIn(TypeChecker.TypeCheckWarning(c.message(), null, code, hints), null as com.mezze.language.typechecker.SourceContext.Lines?).toByteArray())
                 out.add(NL); out.add(NL)
                 continue
             }
@@ -113,7 +114,11 @@ internal object ModuleWarningsOutput {
             }
             out.add(':'.code); out.int(c.startLine); out.add(':'.code); out.int(c.startCol); out.add(NL)
             if (source != null && lines != null) snippet(out, source, lines, c)
-            // The formatter's text ends at the snippet's last `|`, or the location's column.
+            // Its hints, as the formatter writes them after the snippet.
+            if (c.extraLength > 0) for (hint in com.mezze.language.typechecker.module.WarningExtras.decode(c.extra()).first) {
+                out.add(HINT); out.add(hint.toByteArray(Charsets.UTF_8)); out.add(NL)
+            }
+            // The formatter's text ends at the snippet's last `|` (or the location's column), or its last hint.
             out.n--
             out.add(NL); out.add(NL)
         }
@@ -227,6 +232,7 @@ internal object ModuleWarningsOutput {
     private val WARNING = "warning".toByteArray()
     private val COLON_SPACE = ": ".toByteArray()
     private val ARROW = "  --> ".toByteArray()
+    private val HINT = "  = hint: ".toByteArray()
     private val INPUT = "<input>".toByteArray()
     private val GUTTER = " | ".toByteArray()
 }

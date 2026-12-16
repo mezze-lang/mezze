@@ -134,6 +134,8 @@ object HoverInfo {
             // Any other keyword (`let`, `type`, `impl`, …) is not a value, and the declaration around it is not it.
             if (word in declarationKeywords) return null
         }
+        // A module: a segment of a `use` path, a `use … as` alias, or a qualifier before `::` (`l` in `l::println`).
+        if (!inStringText(line, char0)) NameHover.module(state, line0, char0)?.let { return it }
         // Where the token starts, 1-based like a Loc's columns.
         val tokenCol = run {
             var ws = char0.coerceIn(0, line.length)
@@ -336,7 +338,11 @@ object HoverInfo {
                     val typeStr = formatType(expr.type)
                     val hover: String? = when (expr) {
                         is com.mezze.language.typedast.TypedVar -> if (expr.name != word && !expr.name.endsWith("::$word")) null else {
-                            val abilityHover = result?.let { renderAbilityMethodHover(expr.name, it, state, expr.type) }
+                            // A parameter or local is itself, whatever ability op shares its name (`ok` is not `Okable.ok`).
+                            val local = expr.binding is com.mezze.language.typedast.BindingRef.Local ||
+                                expr.binding is com.mezze.language.typedast.BindingRef.Param ||
+                                expr.binding is com.mezze.language.typedast.BindingRef.Capture
+                            val abilityHover = if (local) null else result?.let { renderAbilityMethodHover(expr.name, it, state, expr.type) }
                             val varTypeStr = formatType(typeForReceiver(expr))
                             // An inherent method (`impl Int where { to_str = … }`) has no ability to
                             // name, so it is named by the type it is on: `Int.to_str`, as an ability's
@@ -420,6 +426,15 @@ object HoverInfo {
                 is TypedAstLookup.LookupResult.NotFound -> {} // Fall through to word-based lookup
             }
 
+            // A name that is not a value: one reached through a module (`l::Info`, `<l::Log>`), a type variable, a
+            // record field or built-in type named in an annotation. None has a typed expression of its own.
+            if (!inStringText(lines[line0], char0)) {
+                NameHover.qualifiedMember(state, line0, char0)?.let { return it }
+                NameHover.typeVariable(state.parsedModule, word, line)?.let { return it }
+                NameHover.annotationField(state.parsedModule, word, line, col)?.let { return it }
+                NameHover.builtinType(word)?.let { return it }
+            }
+
             // Local-binding hover (#124): when the cursor is on a NAME token —
             // either a let-binding's declared name (`let x = …` ← here), or
             // the param name in `{ x } -> …`, or a use of `x` further down —
@@ -474,7 +489,8 @@ object HoverInfo {
                 }
             }
 
-            // 2. Look up in resolved imports
+            // 2. Look up in resolved imports — a type as the one line `mez check` prints for its declaration.
+            NameHover.importedType(state, word)?.let { return appendDoc(it, resolveDoc(state, result, word).first) }
             val resolvedImport = result.resolvedImports.find { it.localName == word }
             if (resolvedImport != null) {
                 val typeStr = formatType(resolvedImport.type)
@@ -512,14 +528,25 @@ object HoverInfo {
             return codeBlock("$word$payload : $owner")
         }
 
+        if (!inStringText(line, char0)) {
+            NameHover.builtinType(word)?.let { return it }
+            NameHover.typeVariable(parsedModule, word, line0 + 1)?.let { return it }
+        }
+
         // 4-5. Look up ability declarations from parsed module or imports
+        // An ability in scope through the prelude (`with Eq 'a`) too, as it is declared.
         val abilityDecl = parsedModule?.decls?.filterIsInstance<ParsedAbilityDecl>()?.find { it.name == word }
             ?: result?.importedAbilities?.get(word)
+            ?: word.takeIf { it.firstOrNull()?.isUpperCase() == true }?.let { w ->
+                abilityDeclByName(state, result, w)
+                    ?: com.mezze.language.typechecker.abilities.BuiltInAbilities.getRawAbilityDeclarations()[w]
+            }
 
         if (abilityDecl != null) {
             val fromModule = result?.resolvedImports
                 ?.find { it.localName == word && it.kind == ImportKind.ABILITY }
                 ?.modulePath
+                ?: stdlibModuleOf(word, com.mezze.language.typechecker.module.ExportedItemType.ABILITY)
             return formatAbilityHover(abilityDecl, fromModule)
         }
 
@@ -822,6 +849,16 @@ object HoverInfo {
             else -> prettyPrintType(t)
         }
     }
+
+    /** The standard library module that declares [name] as a [kind], when exactly one does. */
+    private fun stdlibModuleOf(name: String, kind: com.mezze.language.typechecker.module.ExportedItemType): String? =
+        com.mezze.language.typechecker.module.ImportHints.stdlibExporters(name, kind).singleOrNull()
+
+    /** [decl]'s hover, `from` [fromModule]. */
+    internal fun effectHover(decl: ParsedEffectDecl, fromModule: String?): String = formatEffectHover(decl, fromModule)
+
+    /** [decl]'s hover, `from` [fromModule]. */
+    internal fun abilityHover(decl: ParsedAbilityDecl, fromModule: String?): String = formatAbilityHover(decl, fromModule)
 
     /**
      * Format hover info for an ability declaration, showing all operations.

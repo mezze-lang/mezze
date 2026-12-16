@@ -26,6 +26,11 @@ fun WarningCode.explain(): String = when (this) {
         "An imported name is never referenced in this module. Remove it from the " +
         "`use` clause to keep imports tidy."
 
+    WarningCode.W0105_UNNECESSARY_IMPORT ->
+        "An imported name is in scope without the import: the standard library's prelude brings it into " +
+        "every module (its abilities: `Eq`, `Ord`, `Inspect`, the numeric ones, …). Remove it from the " +
+        "`use` clause; the name means the same thing without it."
+
     WarningCode.W0301_DISCARDED_VALUE ->
         "A non-unit expression's result is computed and then thrown away (it's not " +
         "the last expression and isn't bound). This is usually a mistake — bind it " +

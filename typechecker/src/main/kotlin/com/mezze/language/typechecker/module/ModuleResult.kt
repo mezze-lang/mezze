@@ -356,6 +356,30 @@ sealed class ModuleError(override val message: String) : Exception(message) {
     }
 
     /**
+     * A `use` of a built-in type or constructor ([name]: `Option`, `Int`, `Some`, …): no module declares it, and it
+     * is in scope everywhere. [loc] is the name as the `use` writes it; [removal] what removing the import deletes.
+     */
+    data class BuiltinImport(
+        val modulePath: String,
+        val name: String,
+        val loc: Loc? = null,
+        val removal: Loc? = null,
+    ) : ModuleError(
+        "`$name` is built in and always in scope; no import is needed" +
+            (com.mezze.language.ast.BuiltinTypeDocs.constructors[name]?.let { " (a constructor of the built-in `$it`)" }
+                ?: " (a built-in type, part of the language: no module declares it)")
+    ) {
+        override val code = ErrorCode.M0803_NOT_EXPORTED
+        override val hints: List<String> = listOfNotNull(
+            "remove it from the `use`; write `$name` anywhere without importing it",
+            (com.mezze.language.ast.BuiltinTypeDocs.of(com.mezze.language.ast.BuiltinTypeDocs.constructors[name] ?: name)?.module)
+                ?.takeIf { it != modulePath }?.let { "its functions are in `$it`" },
+        )
+        override val fixHints: List<FixHint>
+            get() = listOfNotNull(removal?.let { FixHint.RemoveRange(it, "Remove the import of `$name`") })
+    }
+
+    /**
      * A `use m::{ name }` of a declaration [modulePath] has but does not make public.
      * [declaredAt] is where it is declared, and [kind] its keyword (`let`, `type`).
      */

@@ -170,12 +170,18 @@ object DuplicateDeclarationValidator {
     private fun validateReservedTypeNames(module: ParsedModule) {
         for (typeDecl in module.decls.filterIsInstance<ParsedTypeDecl>()) {
             if (!BuiltinTypes.isReservedTypeName(typeDecl.name)) continue
+            val name = typeDecl.name
+            // Where the other `Option` comes from, as a clash with a prelude declaration says it: no module declares
+            // it, so the reader is told it is the language's, in scope everywhere, and where its functions are.
+            val doc = com.mezze.language.ast.BuiltinTypeDocs.of(name)
+            val functions = doc?.module?.let { "; its functions are in $it" }.orEmpty()
             throw TypeCheckError(
-                "Cannot declare a type named '${typeDecl.name}': it is a built-in type. " +
-                    "The compiler keeps its own meaning for '${typeDecl.name}' whatever this " +
-                    "declaration says, so the two would disagree. Choose another name.",
+                "Cannot declare a type named `$name`: `$name` is a built-in type (part of the language, " +
+                    "always in scope$functions). The compiler keeps its own meaning for `$name` whatever this " +
+                    "declaration says, so the two would disagree.",
                 typeDecl.loc,
                 code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                hints = listOf("give the type another name, such as `My$name`"),
             )
         }
     }

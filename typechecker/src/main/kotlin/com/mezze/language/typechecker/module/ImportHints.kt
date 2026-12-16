@@ -43,6 +43,23 @@ object ImportHints {
         )
     }
 
+    /**
+     * What removing the item at [item] from a `use … { … }` of [items] (each item's span, as written) deletes: the
+     * item and the `, ` beside it — or the whole `use` at [useLoc] when it is the only item.
+     */
+    fun itemRemoval(useLoc: Loc, items: List<Loc>, item: Loc): Loc {
+        if (items.size <= 1) return useLoc
+        val sorted = items.sortedWith(compareBy({ it.startLine }, { it.startCol }))
+        val i = sorted.indexOf(item).takeIf { it >= 0 } ?: return item
+        return if (i < sorted.size - 1) {
+            val next = sorted[i + 1]
+            if (next.startCol > 1) Loc(item.file, item.startLine, item.startCol, next.startLine, next.startCol - 1) else item
+        } else {
+            val prev = sorted[i - 1]
+            Loc(item.file, prev.endLine, prev.endCol + 1, item.endLine, item.endCol)
+        }
+    }
+
     /** Whether [loc] covers exactly [name] on one line: a rename may replace it. */
     fun spans(loc: Loc, name: String): Boolean = loc.startLine == loc.endLine && loc.endCol - loc.startCol + 1 == name.length
 }

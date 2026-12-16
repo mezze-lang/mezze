@@ -44,6 +44,7 @@ object ErrorFormatter {
             appendLine("  --> ${loc.file.ifEmpty { "<input>" }}:${loc.startLine}:${loc.startCol}")
             if (lines != null) append(SourceContext.formatCodeSnippet(lines, loc))
         }
+        for (hint in warning.hints) appendLine("  = hint: $hint")
     }.trim()
 
         fun format(
@@ -204,6 +205,7 @@ object ErrorFormatter {
             is ModuleError.UnparsedImport -> renderModuleError(error, error.loc)
             is ModuleError.ExportNotFound -> formatModuleExportNotFoundError(error)
             is ModuleError.PrivateExport -> formatModulePrivateExportError(error)
+            is ModuleError.BuiltinImport -> renderModuleError(error, error.loc)
             is ModuleError.InternalModuleAccess -> formatModuleInternalModuleAccessError(error)
         }
     }

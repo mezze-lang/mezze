@@ -341,8 +341,15 @@ class Checker(internal val input: CoreInput) {
     private fun used(name: String) { lastUse[name] = ++useCount }
 
     /** [name], bound as [kind] since [since], is reported when nothing used it after. No name is exempt: `_` binds nothing, and `_x` is a name. */
-    private fun reportUnused(name: String, since: Int, loc: Loc, kind: Unused.Kind, patterns: List<ParsedPattern> = emptyList()) {
-        if ((lastUse[name] ?: 0) <= since) unused += Unused(name, loc, kind, patterns)
+    /** `let name = ` of [st], up to its value, when the value starts on the `let`'s line. */
+    private fun bindingSpan(st: ParsedStatement.Let): Loc? {
+        val v = st.value.loc
+        if (v.startLine != st.loc.startLine || v.startCol <= st.loc.startCol + 1) return null
+        return Loc(st.loc.file, st.loc.startLine, st.loc.startCol, v.startLine, v.startCol - 1)
+    }
+
+    private fun reportUnused(name: String, since: Int, loc: Loc, kind: Unused.Kind, patterns: List<ParsedPattern> = emptyList(), binding: Loc? = null) {
+        if ((lastUse[name] ?: 0) <= since) unused += Unused(name, loc, kind, patterns, binding)
     }
 
     /** The module's own expressions, in written order. */
@@ -3905,7 +3912,19 @@ class Checker(internal val input: CoreInput) {
             is ParsedConstructorPattern -> p.payload?.let { bindingLocs(it, out) }
             is ParsedNewtypePattern -> bindingLocs(p.inner, out)
             is ParsedRecordPattern -> for (en in p.entries) en.pattern?.let { bindingLocs(it, out) } ?: run { out[en.name] = en.loc }
-            is ParsedWildcardPattern, is ParsedLiteralPattern, is ParsedSeqPattern, is ParsedStringInterpPattern -> Unit
+            // A list's elements are where they are written; its tail's name, kept without a span, is written last
+            // before the `]` when nothing follows it (`[a, ...rest]`), else the list's span is where it is.
+            is ParsedSeqPattern -> {
+                for (el in p.elements) bindingLocs(el, out)
+                p.restPattern?.takeIf { it != ParsedSeqPattern.IGNORED_REST }?.let { rest ->
+                    val l = p.loc
+                    out.putIfAbsent(rest, if (p.suffixCount == 0 && l.endCol - rest.length >= l.startCol)
+                        Loc(l.file, l.endLine, l.endCol - rest.length, l.endLine, l.endCol - 1) else l)
+                }
+            }
+            // A capture in a string pattern has no span of its own: the pattern's is where it is.
+            is ParsedStringInterpPattern -> for (part in p.parts) if (part is ParsedStringPatternPart.Capture) out.putIfAbsent(part.variableName, p.loc)
+            is ParsedWildcardPattern, is ParsedLiteralPattern -> Unit
         }
     }
 
@@ -4040,7 +4059,7 @@ class Checker(internal val input: CoreInput) {
                             // The binding's type is written over variables of its own, named as the function wrote them.
                             val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), own.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                             statements += DLet(name, rowed ?: ann, value, isLambda, bound, st.loc)
-                            if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
+                            if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET, binding = bindingSpan(st))
                             continue
                         }
                     }
@@ -4058,7 +4077,7 @@ class Checker(internal val input: CoreInput) {
                         // The binding's type is written over variables of its own, named as the annotation wrote them.
                         val bound = com.mezze.language.typechecker.types.substituteTypeVars(s.resolve(ty), ownWritten.values.associateWith { VarType(TypeVar.freshWithName(it.name)) as MezzeType })
                         statements += DLet(name, rowed ?: ann, value, isLambda, bound, st.loc)
-                        if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
+                        if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET, binding = bindingSpan(st))
                         continue
                     }
                     // A value bound without being generalised is this level's: a function bound after it does not generalise what it holds.
@@ -4072,7 +4091,7 @@ class Checker(internal val input: CoreInput) {
                     }
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }
                     statements += DLet(name, rowed ?: ann, value, isLambda, shown, st.loc)
-                    if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET)
+                    if (!discarded) lets += Unused(name, st.pattern.loc, Unused.Kind.LET, binding = bindingSpan(st))
                 }
                 is ParsedStatement.Expr -> statements += DExprStmt(infer(st.expr, scope, null), st.loc)
             }
@@ -4081,7 +4100,7 @@ class Checker(internal val input: CoreInput) {
         inResult = wasInResult
         diag?.settle()
         val result = infer(e.result, scope, expected)
-        for (u in lets) reportUnused(u.name, since, u.loc, u.kind, u.patterns)
+        for (u in lets) reportUnused(u.name, since, u.loc, u.kind, u.patterns, u.binding)
         return DBlock(statements, result, e.loc, result.ty).also { it.open = result.open }
     }
 

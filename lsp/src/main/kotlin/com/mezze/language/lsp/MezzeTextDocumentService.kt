@@ -702,7 +702,8 @@ class MezzeTextDocumentService(
                         val isUnused = code == WarningCode.W0101_UNUSED_VARIABLE ||
                             code == WarningCode.W0102_UNUSED_IMPORT ||
                             code == WarningCode.W0103_UNUSED_PARAMETER ||
-                            code == WarningCode.W0104_UNUSED_PATTERN_BINDING
+                            code == WarningCode.W0104_UNUSED_PATTERN_BINDING ||
+                            code == WarningCode.W0105_UNNECESSARY_IMPORT
                         val diag = createDiagnostic(
                             message = warning.message,
                             severity = if (isUnused) DiagnosticSeverity.Hint else DiagnosticSeverity.Warning,
@@ -718,6 +719,8 @@ class MezzeTextDocumentService(
                         // A use of a deprecated declaration strikes through at the
                         // use, the same way the declaration itself is drawn.
                         if (code == WarningCode.W0501_DEPRECATED) diag.tags = listOf(DiagnosticTag.Deprecated)
+                        // Its fixes, as an error's travel: what codeAction offers when it has none of its own.
+                        attachCodeActionData(diag, emptyMap(), warning.fixHints)
                         diagnostics.add(diag)
                     }
 
@@ -736,7 +739,7 @@ class MezzeTextDocumentService(
                         typedModule = result.typedModule,
                         loweredFunctions = result.loweredFunctions ?: emptyList(),
                         warnings = result.warnings.map {
-                            com.mezze.language.typechecker.TypeCheckWarning(it.message, it.loc, it.code)
+                            com.mezze.language.typechecker.TypeCheckWarning(it.message, it.loc, it.code, it.hints, it.fixHints)
                         },
                         expectedTypeAt = result.expectedTypeAt,
                     )
@@ -810,7 +813,7 @@ class MezzeTextDocumentService(
                                 val publicResult = com.mezze.language.typechecker.TypeCheckResult(
                                     resolvedImports = buildResolvedImports(result.importContext),
                                     warnings = result.warnings.map {
-                                        com.mezze.language.typechecker.TypeCheckWarning(it.message, it.loc, it.code)
+                                        com.mezze.language.typechecker.TypeCheckWarning(it.message, it.loc, it.code, it.hints, it.fixHints)
                                     },
                                     importedAbilities = result.importContext?.importedAbilities ?: emptyMap(),
                                     importedEffects = result.importContext?.importedEffects ?: emptyMap(),
@@ -3433,7 +3436,11 @@ class MezzeTextDocumentService(
                 // WarningCode carried on the diagnostic. Runs first — these
                 // warnings carry no FixHint, so the `?: continue` below would
                 // otherwise skip them entirely.
-                actions.addAll(warningQuickFixes(uri, state, diagnostic))
+                val own = warningQuickFixes(uri, state, diagnostic)
+                actions.addAll(own)
+                // A warning's fixes come with it too; where this has its own for the warning, they say the same.
+                val code = diagnostic.code?.takeIf { it.isLeft }?.left
+                if (own.isNotEmpty() && code?.startsWith("W") == true) continue
 
                 // Structured FixHints come through the LSP via Diagnostic.data
                 // as a Map (lsp4j serializes it generically). We stored them

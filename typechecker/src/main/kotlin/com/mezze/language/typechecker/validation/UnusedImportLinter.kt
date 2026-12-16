@@ -18,7 +18,32 @@ import com.mezze.language.parsedast.diagnostics.WarningCode
  */
 object UnusedImportLinter {
 
-    data class Finding(val message: String, val loc: Loc, val code: WarningCode)
+    data class Finding(
+        val message: String,
+        val loc: Loc,
+        val code: WarningCode,
+        /** The edit that removes it: the item with its separator, or the whole `use` when it is the only one. */
+        val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
+    )
+
+    /**
+     * Whether [name], imported from [modulePath], is in scope without the import: an ability of a module the
+     * prelude brings into every module that has one.
+     */
+    fun inScopeThroughPrelude(modulePath: String, name: String): Boolean =
+        com.mezze.language.typechecker.ModuleResolver.isPreludeModule(modulePath) &&
+            modulePath in com.mezze.language.typechecker.module.ImportHints.stdlibExporters(
+                name, com.mezze.language.typechecker.module.ExportedItemType.ABILITY,
+            )
+
+    /** What removes [item] from [decl]: the item and the `, ` beside it, or the whole `use` when it is the only item. */
+    private fun removal(decl: ParsedUseDecl, path: ParsedUsePath.Selective, item: ParsedImportItem): com.mezze.language.parsedast.diagnostics.FixHint {
+        val local = item.alias ?: item.name
+        val span = com.mezze.language.typechecker.module.ImportHints.itemRemoval(decl.loc, path.items.map { it.loc }, item.loc)
+        return com.mezze.language.parsedast.diagnostics.FixHint.RemoveRange(
+            span, if (path.items.size == 1) "Remove the `use` of `$local`" else "Remove `$local` from the `use`",
+        )
+    }
 
     /**
      * @param abilityOperations local ability name → the method names it
@@ -34,6 +59,8 @@ object UnusedImportLinter {
         module: ParsedModule,
         abilityOperations: Map<String, Set<String>> = emptyMap(),
         implementedAbilities: (ParsedUseDecl) -> Set<String> = { emptySet() },
+        /** Whether the module has the prelude: then an import of one of its abilities is unnecessary. */
+        prelude: Boolean = false,
     ): List<Finding> {
         val referenced = HashSet<String>()
         for (decl in module.decls) collectReferenced(decl, referenced)
@@ -55,18 +82,30 @@ object UnusedImportLinter {
             // whole `use a::{ used, unused }` line (B-1).
             val path = decl.path
             if (path !is ParsedUsePath.Selective) continue
+            // An ability the prelude brings is in scope already: importing it adds nothing, used or not.
+            val modulePath = path.modulePath.toString()
+            val needless = if (!prelude) emptySet() else path.items.filter { it.alias == null && inScopeThroughPrelude(modulePath, it.name) }.toSet()
+            for (item in needless) out.add(Finding(
+                message = "Unnecessary import: `${item.name}` is the standard library's ability ($modulePath), " +
+                    "always in scope through the prelude. Remove it from the `use` clause.",
+                loc = item.loc,
+                code = WarningCode.W0105_UNNECESSARY_IMPORT,
+                fixHints = listOf(removal(decl, path, item)),
+            ))
             // BUG 49b: importing ANYTHING from a module brings its impls into
             // dispatch. When that module implements an ability this module USES
             // and no item is named, the `use` is load-bearing as a whole —
             // deleting it turned a working program into V0402.
             if (isLoadBearingForDispatch(decl, path, referenced, implementedAbilities)) continue
             for (item in unusedItemNodes(path, referenced)) {
+                if (item in needless) continue
                 val local = item.alias ?: item.name
                 out.add(Finding(
                     message = "Unused import: '$local' is never referenced in this module. " +
                         "Remove it from the `use` clause.",
                     loc = item.loc,
                     code = WarningCode.W0102_UNUSED_IMPORT,
+                    fixHints = listOf(removal(decl, path, item)),
                 ))
             }
         }
