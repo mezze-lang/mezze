@@ -1158,3 +1158,26 @@ sorted_map	empty	5232	3e6	1	surface:41	2026-12-15
 sorted_map	empty_record_abi	6128	3e6	1	surface:41	2026-12-15
 nat	from_int	9500	3e6	1	surface:42	2026-12-15
 nat	from_int_record_abi	11293	3e6	1	surface:42	2026-12-15
+# POLYGLOT, 2026-12-16. First JVM-host numbers in the project: polyglot/jvm.mz had
+# 18 ops and ZERO bench coverage. New case bench/cases/polyglot_jvm, which needs NO
+# .deps wiring (stdlib surface + EmbeddedExec's allowAllAccess(true)), unlike the
+# three JS cases. Min of 3 processes, matched regime. The JS rows beside them are
+# the Nov-12 build RE-RUN on the same machine today and it reproduces (control 16
+# vs 16, read 176 vs 165), so the two guests are comparable on this shape — though
+# the JS binary carries the Nov-12 runtime and the JVM one today's.
+polyglot	jvm_control_bare_loop	0	2e6	1	polyglot_jvm:1	2026-12-16
+polyglot	jvm_control_str_bound	16000	2e6	1	polyglot_jvm:2	2026-12-16
+polyglot	jvm_get_plus_int_read	174000	2e6	1	polyglot_jvm:4	2026-12-16
+polyglot	jvm_method_plus_int_invoke	410000	2e6	1	polyglot_jvm:5	2026-12-16
+polyglot	jvm_class_lookup_VARIABLE	493000	2e4	1	polyglot_jvm:6	2026-12-16
+polyglot	jvm_array_read_FINE	143000	2e6	1	polyglot_jvm:7	2026-12-16
+polyglot	jvm_array_read_BULK	26000	2e6	1	polyglot_jvm:8	2026-12-16
+polyglot	js_control_rerun	16000	4e6	1	polyglot_interop	2026-12-16
+polyglot	js_read_matched_rerun	176000	4e6	1	polyglot_interop	2026-12-16
+polyglot	js_invoke_rerun	286000	4e6	1	polyglot_interop	2026-12-16
+polyglot	js_index_rerun	189000	4e6	1	polyglot_interop	2026-12-16
+# READ: member read is at PARITY across guests (JVM 174 / JS 176). INVOKE is 1.43x
+# worse on the JVM (410 vs 286). Class lookup is 493-1159 ns, a 2.4x spread, the
+# only unstable row. And the FINE-vs-BULK trap GENERALISES: 5.5x on the JVM against
+# 6.4x on JS, so it is a property of the crossing protocol, not of GraalJS.
+# PYTHON IS STILL ZERO.

@@ -84,7 +84,7 @@
 | `product_float` | **UNMEASURED** | | | | |
 | `push` | — | | | | called in asyncsurface, buffersurface, bytesurface, datetimesurface, ds_matrix, dsmore, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, polyglot_seq_crossing, qsort_pure, seq_fold_compare, seqsurface, surface, no number |
 | `push_front` | **UNMEASURED** | | | | |
-| `range` | — | | | | called in allocsurface, capchain, capthresh, codec-decode, codec-encode-walker, codec-vs-handwritten, collfold, concurrent_map_compare, contloop, contsurface, count_positive, defunc, ds_matrix, filter_map_fold, fuseall, fusegaps, http-work-route, iter_perf_compare, iterremit, list_fusion, list_ops_compare, list_perf, listwalk, map_only, range_alloc_probe, seq_fold_compare, seq_fusion, seq_reconstruct, setprobe, steady_state_probe, sum_fold, sum_native, sum_only, no number |
+| `range` | — | | | | called in allocsurface, capchain, capthresh, codec-decode, codec-encode-walker, codec-vs-handwritten, collfold, concurrent_map_compare, contloop, contsurface, count_positive, defunc, ds_matrix, filter_map_fold, fuseall, fusegaps, http-work-route, iter_perf_compare, iterremit, list_fusion, list_ops_compare, list_perf, listwalk, map_only, polyglot_jvm, range_alloc_probe, seq_fold_compare, seq_fusion, seq_reconstruct, setprobe, steady_state_probe, sum_fold, sum_native, sum_only, no number |
 | `range_step` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
 | `remove` | **UNMEASURED** | | | | |

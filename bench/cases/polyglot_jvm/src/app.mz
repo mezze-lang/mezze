@@ -1,0 +1,203 @@
+# polyglot_jvm — what does ONE crossing into the JVM host cost?
+#
+# WHY THIS CASE EXISTS: `perf/areas/polyglot.md` had numbers for JS only. The JVM
+# surface (`std::polyglot::jvm`, 18 ops) had NO bench at all, and Python still has
+# none. Measured 2026-12-16.
+#
+# SHAPED TO MATCH `polyglot_interop` so the two guests are comparable: same
+# control, same best-of-N statistic, same per-iteration reporting. JS, for
+# reference (2026-11-12): control 16 ns, read 165, index 173, invoke 262.
+#
+# THE TRAPS THAT FILE RECORDS, OBEYED HERE:
+#  - do NOT divide a loop total by an assumed message count; report against the
+#    control and let the reader subtract;
+#  - do NOT compare two single runs — min over repeats, because every noise
+#    source here (late compilation, OSR, GC) makes a run slower and never faster.
+#
+# NO `.deps` WIRING: unlike the three JS cases, this one needs no provider
+# package — `std::polyglot::jvm` is stdlib and `EmbeddedExec` builds its Context
+# with `allowAllAccess(true)`, so host lookup works in a built app out of the box.
+
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use std::polyglot::jvm::{ Jvm, JvmHost, JvmForeign, from_int, jvm_ints }
+use std::collections::seq
+use std::int
+use std::str
+
+let iters = 2000000
+## Class lookup goes through `Env.lookupHostSymbol` at a boundary every call, so
+## it gets its own much smaller count.
+let class_iters = 20000
+## Array rows walk `elems` elements per iteration, so their n is the ELEMENT count.
+let elems = 1000
+let arr_reps = 2000
+
+## ---- controls ----
+## THREE of them, and the reason is a hypothesis of mine that was WRONG.
+##
+## The first draft of this case read 100 ns for the string control where
+## polyglot_interop reads 16 ns for identical code, and I concluded its control
+## was constant-folded because it is called with a STRING LITERAL
+## (`control_loop { s = "hello", ... }`) while mine passed a bound `s`. Measured
+## instead of assumed: literal 12-15 ns, bound 16-25 ns. **A ~5 ns difference,
+## not 84.** The 100 ns was a WARM-UP ARTIFACT of being the first timed row;
+## adding a row ahead of it moved it to 16-25.
+##
+## So polyglot_interop's control is sound and the two cases ARE comparable. Kept
+## all three rows because the episode is the useful part: the first timed row on
+## this harness can read 4-6x its steady state, so order matters, and a control
+## that disagrees with a sibling case is a warm-up question before it is a
+## folding question.
+## The loop and an add. This is what the interop rows should be measured against.
+let control_bare: { n: Int, acc: Int } -> Int =
+  { n, acc } ->
+    if n <= 0 then acc
+    else control_bare { n = n - 1, acc = acc + 1 }
+
+let control_loop: { s: Str, n: Int, acc: Int } -> Int =
+  { s, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match str::index_of { s = s, sub = "l" } is
+        Some { val = i } -> match str::char_at { s = s, i = i } is
+          Some { ... } -> 1
+          None -> 0
+        None -> 0
+      control_loop { s = s, n = n - 1, acc = acc + got }
+
+## ---- member read: `read_member` + `as_int`, two interop messages ----
+## The JS peer is "read (matched spelling)" at 165 ns.
+let read_loop: { cls: JvmForeign, n: Int, acc: Int } -> Int =
+  { cls, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match cls.get { name = "MAX_VALUE" }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      read_loop { cls = cls, n = n - 1, acc = acc + got / 1000000 }
+
+## ---- invoke: `invoke_member` + `as_int` ----
+## The JS peer is "invoke" at 262 ns. `Math.abs` is the cheapest real static
+## method — the point is the crossing, not the callee's work.
+let invoke_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
+  { cls, arg, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match cls.method { name = "abs", args = [arg] }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      invoke_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
+
+## ---- class lookup: the first crossing, priced on its own ----
+let class_loop: { n: Int, acc: Int } -> Int <Jvm> =
+  { n, acc } ->
+    if n <= 0 then acc
+    else do
+      let c = Jvm.class { name = "java.lang.Integer" }
+      let got = match c.ok {} is
+        Ok { ... } -> 1
+        Err { ... } -> 0
+      class_loop { n = n - 1, acc = acc + got }
+
+## ---- FINE vs BULK, the trap polyglot.md prices at 6.5x for JS ----
+## Per-element `at` against a single bulk `to_ints`. If the ratio holds for the
+## JVM too, the trap is a property of the crossing and not of GraalJS.
+let fine_loop: { arr: JvmForeign, i: Int, n: Int, acc: Int } -> Int =
+  { arr, i, n, acc } ->
+    if i >= n then acc
+    else do
+      let got = match arr.at { index = i }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      fine_loop { arr = arr, i = i + 1, n = n, acc = acc + got }
+
+let bulk_once: { arr: JvmForeign } -> Int =
+  { arr } -> match arr.to_ints {} is
+    Ok { val = xs } -> seq::fold { xs = xs, init = 0, f = { acc, x } -> acc + x }
+    Err { ... } -> 0
+
+let fine_reps: { arr: JvmForeign, reps: Int, acc: Int } -> Int =
+  { arr, reps, acc } ->
+    if reps <= 0 then acc
+    else fine_reps { arr = arr, reps = reps - 1,
+                     acc = acc + fine_loop { arr = arr, i = 0, n = elems, acc = 0 } }
+
+let bulk_reps: { arr: JvmForeign, reps: Int, acc: Int } -> Int =
+  { arr, reps, acc } ->
+    if reps <= 0 then acc
+    else bulk_reps { arr = arr, reps = reps - 1, acc = acc + bulk_once { arr = arr } }
+
+## ---- per-iteration cost ----
+## ONE timed run per row here; the MIN is taken across PROCESSES by the runner, as
+## ab.sh rule 2 prescribes. `polyglot_interop` repeats in-process instead; either
+## works, but the claim and the code have to agree — an earlier draft of this file
+## printed "best of 3" while timing each row once.
+let ns_per: { n: Int, t0: Duration, t1: Duration } -> Int =
+  { n, t0, t1 } ->
+    if n <= 0 then 0
+    else duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / n
+
+let say: { label: Str, per: Int, got: Int } -> {} <Log> =
+  { label, per, got } ->
+    println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
+
+pub let main = {} -> perform Console in perform SystemTime in perform JvmHost in do
+  let s = "hello polyglot"
+  let cls = Jvm.class { name = "java.lang.Integer" }
+  let math = Jvm.class { name = "java.lang.Math" }
+  let arg = from_int { val = 0 - 7 }
+  let arr = jvm_ints { vals = seq::range { start = 0, end = elems } }
+
+  # warm every shape before any of them is timed
+  control_bare { n = 200000, acc = 0 }
+  control_loop { s = s, n = 200000, acc = 0 }
+  control_loop { s = "hello", n = 200000, acc = 0 }
+  read_loop { cls = cls, n = 200000, acc = 0 }
+  invoke_loop { cls = math, arg = arg, n = 200000, acc = 0 }
+  class_loop { n = 2000, acc = 0 }
+  fine_reps { arr = arr, reps = 50, acc = 0 }
+  bulk_reps { arr = arr, reps = 50, acc = 0 }
+
+  println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
+
+  let z0 = monotonic {}
+  let zg = control_bare { n = iters, acc = 0 }
+  let z1 = monotonic {}
+  say { label = "control BARE loop     ", per = ns_per { n = iters, t0 = z0, t1 = z1 }, got = zg }
+
+  let c0 = monotonic {}
+  let cg = control_loop { s = s, n = iters, acc = 0 }
+  let c1 = monotonic {}
+  say { label = "control str, BOUND    ", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+
+  let l0 = monotonic {}
+  let lg = control_loop { s = "hello", n = iters, acc = 0 }
+  let l1 = monotonic {}
+  say { label = "control str, LITERAL  ", per = ns_per { n = iters, t0 = l0, t1 = l1 }, got = lg }
+
+  let r0 = monotonic {}
+  let rg = read_loop { cls = cls, n = iters, acc = 0 }
+  let r1 = monotonic {}
+  say { label = "get + int (read)      ", per = ns_per { n = iters, t0 = r0, t1 = r1 }, got = rg }
+
+  let i0 = monotonic {}
+  let ig = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
+  let i1 = monotonic {}
+  say { label = "method + int (invoke) ", per = ns_per { n = iters, t0 = i0, t1 = i1 }, got = ig }
+
+  let k0 = monotonic {}
+  let kg = class_loop { n = class_iters, acc = 0 }
+  let k1 = monotonic {}
+  say { label = "Jvm.class (lookup)    ", per = ns_per { n = class_iters, t0 = k0, t1 = k1 }, got = kg }
+
+  let f0 = monotonic {}
+  let fg = fine_reps { arr = arr, reps = arr_reps, acc = 0 }
+  let f1 = monotonic {}
+  say { label = "array FINE  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = f0, t1 = f1 }, got = fg }
+
+  let b0 = monotonic {}
+  let bg = bulk_reps { arr = arr, reps = arr_reps, acc = 0 }
+  let b1 = monotonic {}
+  say { label = "array BULK  (ns/elem) ", per = ns_per { n = arr_reps * elems, t0 = b0, t1 = b1 }, got = bg }

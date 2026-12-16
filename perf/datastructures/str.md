@@ -14,7 +14,7 @@
 | `contains` | 5 388 |  |  | 10.6x | surface:3 |
 | `ends_with` | **UNMEASURED** | | | | |
 | `glob_match` | **UNMEASURED** | | | | |
-| `index_of` | — | | | | called in polyglot_interop, no number |
+| `index_of` | — | | | | called in polyglot_interop, polyglot_jvm, no number |
 | `is_empty` | **UNMEASURED** | | | | |
 | `join` | — | | | | called in codec-decode, polyglot_seq_crossing, no number |
 | `last_index_of` | **UNMEASURED** | | | | |
