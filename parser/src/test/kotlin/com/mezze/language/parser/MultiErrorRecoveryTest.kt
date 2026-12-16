@@ -213,6 +213,19 @@ class MultiErrorRecoveryTest {
         assertEquals(emptyList<String>(), spans("let s = \"a \$(1 ) b\"\n"))
     }
 
+    /**
+     * `$( … )` follows the rules of `( … )` in code: `let x = (\n 1 + 2\n)` is refused, so `"$(\n 1 + 2\n)"` is too.
+     * `$` then a newline is no interpolation at all: the text `$`, a newline, `(1 + 2)`.
+     */
+    @Test
+    fun `an interpolation follows the rules of parentheses in code`() {
+        val inCode = spans("let x = (\n  1 + 2\n)\n")
+        val inString = spans("let s = \"\$(\n  1 + 2\n)\"\n")
+        assertEquals(1, inCode.size, "parentheses opening a line in code: $inCode")
+        assertEquals(1, inString.size, "the same inside `\$( … )`: $inString")
+        assertEquals(emptyList<String>(), spans("let s = \"\$\n(1 + 2)\n\"\n"))
+    }
+
     @Test
     fun `a stray character inside an interpolation is the error, not ignored`() {
         val src = "let s = \"a \$(f { x = 1 ; y = 2 }) b\"\n"
