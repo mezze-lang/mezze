@@ -92,6 +92,20 @@ let read_matched: { obj: JsForeign, n: Int, acc: Int } -> Int <Js> =
         Err { ... } -> 0
       read_matched { obj = obj, n = n - 1, acc = acc + got }
 
+## ---- THE PROVIDER WRAPPER, with NO interop message ----
+## `check` is `perform Runtime in Polyglot.check { on = it }`, and the native does a
+## field read, an isErrored() test and `ok(empty)` — no guest message at all. The JVM
+## case has the same row at 89 ns. If this one is far higher, the extra is the
+## PROVIDER being a package rather than stdlib, not the crossing.
+let wrapper_loop: { obj: JsForeign, n: Int, acc: Int } -> Int =
+  { obj, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match obj.check {} is
+        Ok { ... } -> 1
+        Err { ... } -> 0
+      wrapper_loop { obj = obj, n = n - 1, acc = acc + got }
+
 ## ---- method invoke ----
 ## `obj.get()` on the guest side: one invoke_member per iteration.
 let invoke_loop: { obj: JsForeign, n: Int, acc: Int } -> Int <Js> =
@@ -250,6 +264,11 @@ let main = {} -> perform Console in perform SystemTime in perform GraalJs in do
       println { msg = "  read  (matched)     $(int::to_str { n = matched_ns }) ns/iter" }
       println { msg = "  read  (chain)       $(int::to_str { n = chain_ns }) ns/iter" }
       println { msg = "  chain - matched     $(int::to_str { n = chain_ns - matched_ns }) ns/iter" }
+
+      let w0 = monotonic {}
+      let wgot = wrapper_loop { obj = obj, n = iters, acc = 0 }
+      let w1 = monotonic {}
+      report { label = "WRAPPER (check)", got = wgot, n = iters, t0 = w0, t1 = w1 }
 
       let i0 = monotonic {}
       let c  = invoke_loop { obj = obj, n = iters, acc = 0 }

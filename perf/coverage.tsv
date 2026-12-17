@@ -1295,3 +1295,11 @@ polyglot	js_index	329000	4e6	1	polyglot_interop	2026-12-17
 # AGAINST THE HOST: js read 309 vs PolyglotBaseline's js getMember 10.4 = ~30x, where
 # the JVM read is 8.3x. Chain-minus-matched is -2 ns, so the dot-chain spelling is
 # still free. Why JS sits 4x worse than the JVM in relative terms is UNDIAGNOSED.
+polyglot	js_WRAPPER_only_check	82000	4e6	1	polyglot_interop	2026-12-17
+# THE WRAPPER IS THE SAME FOR BOTH GUESTS — JS 82 vs JVM 89 — so 'the JS provider is
+# a package not stdlib' is REFUTED. The whole 4x is in the interop MESSAGES: JVM read
+# 119 - 89 = ~30 ns for two messages (~15 each, host parity), JS read 284 - 82 = ~200
+# (~100 each) where Java's own js getMember is 10.4. So the cached-library work took
+# effect for the JVM and NOT for JS. Cause unknown — the guards look satisfied
+# (eval_raw is main-context so innerContextId is null, receiver is monomorphic), so
+# the next step is proving whether doCached actually fires on a JS receiver.
