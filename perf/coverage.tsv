@@ -1313,3 +1313,18 @@ polyglot	js_WRAPPER_only_check	82000	4e6	1	polyglot_interop	2026-12-17
 # getMember is 10.4. Two structural hypotheses dead (package-vs-stdlib, replaces); the
 # next step must PROVE whether doCached fires on a JS receiver rather than reason about
 # it — structural reasoning has now failed repeatedly on this surface.
+# MUTATION — the perf ESCAPE HATCH, measured 2026-12-17. 123 ops, 2% covered; the
+# effects group as a whole is 605 ops with 13 numbers. bench/cases/mutvsimmut, min of
+# 3, isolated per kernel. Each pair reads against the row above it.
+mutation	counter_IMMUT	238	2e7	1	mutvsimmut:1	2026-12-17
+mutation	counter_MUT	691	2e7	1	mutvsimmut:2	2026-12-17
+mutation	seq_set_IMMUT_copies	18056	2e7	1	mutvsimmut:3	2026-12-17
+mutation	seq_set_MUT_in_place	5777	2e7	1	mutvsimmut:4	2026-12-17
+mutation	map_insert_IMMUT_persistent	7182	2e7	1	mutvsimmut:5	2026-12-17
+mutation	map_put_MUT	11144	2e7	1	mutvsimmut:6	2026-12-17
+# MUT LOSES 2 OF 3. counter 2.9x SLOWER (the bench's own comment recorded 2.3x; it is
+# worse now), map_put 1.55x SLOWER THAN A PERSISTENT TRIE INSERT, and it wins only on
+# seq element writes (3.1x) where the immutable path must copy the whole seq. So the
+# escape hatch delivers only where the immutable path is O(n); where the immutable
+# path is already cheap — a register update, a trie insert — reaching for `Mut` makes
+# the program SLOWER. That is a broken promise across 123 ops, not a slow op.
