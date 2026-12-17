@@ -580,3 +580,35 @@ lambda" and what plain `eval_in` must NOT do (a general eval may have side effec
 honest shape is a separate op whose contract is "evaluate this PURE definition once per
 context" — a new native plus a `std::polyglot::core` op plus a provider change, which is
 a stdlib-surface decision, not a silent optimisation.
+
+## When an inline op pays, and when it does not (2026-12-17)
+
+Two inline bytecode ops were written the same day against the same wrapper tax. One
+worked and one did nothing, and the difference is a rule worth keeping:
+
+| op | result |
+|---|---|
+| `InlineForeignCheck` | 146 → 84 ns, **1.74x**, kept |
+| `InlineForeignExecute` | 1 113 / 2 417 / 619 — unchanged, **reverted** |
+
+**An inline op only pays when its fast SPECIALIZATION fires.** `check` has no guest
+message, needs no context and takes no arguments, so its specialization fires for every
+foreign and the whole string-keyed HANDLERS lookup plus argument-record rebuild
+disappears. `execute` must message the guest, so its cached specialization is guarded on
+`getInnerContextId() == null` — structurally unreachable for js and python — and every
+call falls to `doGeneric`, which rebuilds the record and goes back through
+`inInnerContext` regardless. The only thing saved is the HashMap lookup, about 8 ns, and
+that is inside the noise.
+
+This also closes out the wrapper question for tagged foreigns. Three separate attacks on
+it have now been measured and none moved the number: the cached inner-context
+specializations (reverted), the enter/leave bracket (38 ns, ceiling-probed), and the
+inline `execute` op (reverted). What is left of the per-crossing cost for a js or python
+value is therefore STRUCTURAL — the effect perform, the `@TruffleBoundary`, and the
+`Result` allocation and match — not dispatch, not the record rebuild, and not the
+library. Anything further has to change one of those three, which is a design change
+rather than an optimisation.
+
+The one exception, and the reason `check` was worth doing, is an op that touches no
+guest at all. Those can skip both the bracket and the dispatch, and `check` is the only
+one of them on a hot path today.
