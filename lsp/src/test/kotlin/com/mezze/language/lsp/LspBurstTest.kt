@@ -61,8 +61,9 @@ class LspBurstTest {
         executor.shutdownNow()
     }
 
-    private val good = "pub let f = {n: Int} -> n\n"
-    private val bad = "pub let f = {m: Int} -> m\n"
+    // `f` returns `{}`: each importer's `main` is the app's declared entry (`{} -> {} <*>`) and returns what it does.
+    private val good = "pub let f = {n: Int} -> if n > 0 then {} else {}\n"
+    private val bad = "pub let f = {m: Int} -> if m > 0 then {} else {}\n"
 
     private fun project(): Path {
         val ws = tempDir.resolve("ws").also { it.toFile().mkdirs() }

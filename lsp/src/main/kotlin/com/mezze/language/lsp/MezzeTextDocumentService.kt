@@ -734,7 +734,7 @@ class MezzeTextDocumentService(
                     }
 
                     // The document an app of the project runs: its declared entry, held to the rule `mez check` holds it to.
-                    diagnostics.addAll(entryDiagnostics(filePath, result, parsedModule, parsedCleanly = parseResult.errors.isEmpty()))
+                    diagnostics.addAll(entryDiagnostics(filePath, result, parsedModule))
 
                     typeCheckResult = TypeCheckResult(
                         resolvedImports = buildResolvedImports(result.importContext),
@@ -952,14 +952,12 @@ class MezzeTextDocumentService(
      * The entry rule ([com.mezze.language.langservice.diagnostics.EntryPointRule]) for the document at [filePath],
      * when an app of the project names it as its `path`: that app's declared entry (`[[app]] entry = "…"`, any
      * name) must be `{} -> {} <*>`, handling every effect it performs. A document no app names has no entry, and
-     * nothing is said. An entry that is not there is said only of a document that parsed: mid-edit, a declaration
-     * the parser lost is not missing.
+     * nothing is said.
      */
     private fun entryDiagnostics(
         filePath: Path?,
         result: com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success,
         parsed: com.mezze.language.parsedast.ParsedModule,
-        parsedCleanly: Boolean,
     ): List<Diagnostic> {
         val root = projectRootDir ?: return emptyList()
         val path = filePath?.toAbsolutePath()?.normalize() ?: return emptyList()
@@ -969,21 +967,13 @@ class MezzeTextDocumentService(
         if (entries.isEmpty()) return emptyList()
         val decls = result.typedModule?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>() ?: return emptyList()
         val catalog = com.mezze.language.typechecker.module.ModuleCatalog(root.toPath())
+        // An entry not there (yet) is skipped by `diagnose`: `mez check` says that, naming the manifest line; in a
+        // file just begun, or mid-edit, it is not an error worth a squiggle.
         return entries.mapNotNull { entry ->
-            if (decls.none { it.name == entry }) {
-                if (!parsedCleanly) null
-                else createDiagnostic(
-                    message = "App must define a '$entry' function with type `{} -> {} <*>` (Mezze.toml `entry = \"$entry\"`) — " +
-                        "define `let $entry = {} -> …`, or point `entry` at an existing function",
-                    severity = DiagnosticSeverity.Error, line = 0, column = 0,
-                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0512_ENTRY_SIGNATURE.display(),
-                )
-            } else {
-                com.mezze.language.langservice.diagnostics.EntryPointRule.diagnose(
-                    decls, entry, parsed, result.metadataInReach(), result.allEffectsInReach(),
-                    result.performerEffects?.byName ?: emptyMap(), catalog,
-                )?.let(::createDiagnosticFromRecoveryError)
-            }
+            com.mezze.language.langservice.diagnostics.EntryPointRule.diagnose(
+                decls, entry, parsed, result.metadataInReach(), result.allEffectsInReach(),
+                result.performerEffects?.byName ?: emptyMap(), catalog,
+            )?.let(::createDiagnosticFromRecoveryError)
         }
     }
 
