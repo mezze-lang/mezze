@@ -104,20 +104,20 @@ impl PyForeign where {
   ## methods — `Python.eval { source = "'abc'" }.attr { name = "upper" }` works.
   attr     = { it, name } ->
     perform Runtime in Polyglot.execute {
-      on = Polyglot.eval_in { ctx = it, source = "lambda o, n: getattr(o, n)" },
+      on = Polyglot.eval_helper { ctx = it, source = "lambda o, n: getattr(o, n)" },
       args = [it, Polyglot.box_str { val = name, lang = "python" }],
     },
   ## Set an attribute — Python `setattr(obj, name, val)`; yields the receiver.
   set_attr = { it, name, val } ->
     perform Runtime in Polyglot.execute {
-      on = Polyglot.eval_in { ctx = it, source = "lambda o, n, v: (setattr(o, n, v), o)[1]" },
+      on = Polyglot.eval_helper { ctx = it, source = "lambda o, n, v: (setattr(o, n, v), o)[1]" },
       args = [it, Polyglot.box_str { val = name, lang = "python" }, val],
     },
   ## True iff the attribute exists — Python `hasattr(obj, name)`.
   has_attr = { it, name } ->
     perform Runtime in Polyglot.as_bool {
       on = Polyglot.execute {
-        on = Polyglot.eval_in { ctx = it, source = "lambda o, n: hasattr(o, n)" },
+        on = Polyglot.eval_helper { ctx = it, source = "lambda o, n: hasattr(o, n)" },
         args = [it, Polyglot.box_str { val = name, lang = "python" }],
       },
     },
@@ -134,7 +134,7 @@ impl PyForeign where {
   ##   Python.eval { source = "'abc'" }.method { name = "upper", args = [] }.str {}   # "ABC"
   method = { it, name, args } ->
     perform Runtime in Polyglot.execute {
-      on = Polyglot.eval_in { ctx = it, source = "lambda o, n, a: getattr(o, n)(*a)" },
+      on = Polyglot.eval_helper { ctx = it, source = "lambda o, n, a: getattr(o, n)(*a)" },
       args = [it, Polyglot.box_str { val = name, lang = "python" }, Polyglot.box_list { elems = args, lang = "python" }],
     },
   ## Instantiate a class — Python `Cls(*args)`.

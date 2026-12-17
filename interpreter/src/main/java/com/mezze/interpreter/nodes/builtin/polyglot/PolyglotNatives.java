@@ -333,11 +333,20 @@ public final class PolyglotNatives {
         final java.util.concurrent.ConcurrentLinkedQueue<Long> pendingClose =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
 
+        // eval_helper's cache: context id -> source text -> the live foreign the
+        // definition evaluated to. Dropped with the context at every site that removes
+        // it from `byId`; ids are never reused, so an entry can never outlive its
+        // context into another one.
+        final java.util.concurrent.ConcurrentHashMap<Long,
+                java.util.concurrent.ConcurrentHashMap<String, MezzeForeign>> helpers =
+                    new java.util.concurrent.ConcurrentHashMap<>();
+
         /** Close the contexts of threads that have finished since the last drain. */
         void drainPendingCloses() {
             Long id;
             while ((id = pendingClose.poll()) != null) {
                 com.oracle.truffle.api.TruffleContext ctx = byId.remove(id);
+                helpers.remove(id);
                 if (ctx == null) continue;
                 try {
                     ctx.close();
@@ -352,6 +361,7 @@ public final class PolyglotNatives {
         @Override
         public void close() {
             drainPendingCloses();
+            helpers.clear();
             for (java.util.Iterator<com.oracle.truffle.api.TruffleContext> it = byId.values().iterator();
                     it.hasNext();) {
                 com.oracle.truffle.api.TruffleContext ctx = it.next();
@@ -499,6 +509,58 @@ public final class PolyglotNatives {
     }
 
     /**
+     * eval_helper {val = ctx-handle-or-foreign, source} -> the live foreign a PURE
+     * guest definition evaluates to, evaluated ONCE PER CONTEXT and reused.
+     *
+     * <p>THE CONTRACT IS THE CALLER'S: `source` must be a definition with no side
+     * effects whose value may be shared — a lambda, a function, a constant. That is
+     * what separates this from {@link #evalIn}, which must run its source on every
+     * call because a general eval may print, mutate or allocate identity the caller
+     * depends on. A provider reaches for this when it needs a guest-side HELPER per
+     * operation: `mezze-python`'s `attr` executes `lambda o, n: getattr(o, n)`, and
+     * with plain eval_in that definition was re-executed — a fresh python function
+     * object — on every attribute read. Measured in bench/cases/polyglot_python: 441 ns
+     * of a 1 107 ns read, 40%, behind a comment that already called it "a cached
+     * helper lambda".
+     *
+     * <p>A failed evaluation is NOT cached: the errored foreign is returned and the
+     * next call tries again, so a transient failure cannot poison the context.
+     * Entries die with their context (see {@code InnerContexts.helpers}).
+     */
+    @TruffleBoundary
+    public static MezzeForeign evalHelper(MezzeRecord args, Node currentNode) {
+        MezzeForeign handle = asForeign(args);
+        if (handle.isErrored()) return handle;
+        Long cid = (handle.getDelegate() instanceof Long handleId)
+            ? handleId
+            : handle.getInnerContextId();
+        if (cid == null) return evalIn(args, currentNode);   // reports the invalid context
+        InnerContexts ic = innerContexts();
+        if (!ic.byId.containsKey(cid)) {
+            ic.helpers.remove(cid);
+            return evalIn(args, currentNode);                // reports the closed context
+        }
+        // Keyed by the SOURCE STRING ITSELF, not `lang + source`: a helper source is a
+        // literal in the provider, so the same String object arrives every call with its
+        // hash already cached, where a concatenated key allocated and re-hashed a fresh
+        // string per call (measured: the read stayed ~185 ns above its ceiling). The
+        // language is checked on the hit instead, so a context that somehow saw the same
+        // text under two languages still cannot be handed the wrong one.
+        String source = getString(args, "source");
+        java.util.concurrent.ConcurrentHashMap<String, MezzeForeign> forCtx = ic.helpers.get(cid);
+        if (forCtx == null) {
+            forCtx = ic.helpers.computeIfAbsent(cid, k -> new java.util.concurrent.ConcurrentHashMap<>());
+        }
+        MezzeForeign cached = forCtx.get(source);
+        if (cached != null && cached.getSourceLanguage().equals(handle.getSourceLanguage())) {
+            return cached;
+        }
+        MezzeForeign fresh = evalIn(args, currentNode);
+        if (!fresh.isErrored()) forCtx.put(source, fresh);
+        return fresh;
+    }
+
+    /**
      * eval_bytes_in {val = ctx-handle, bytes, name} -> a live FOREIGN in the inner
      * context (#8, binary counterpart of {@link #evalIn}). A sandboxed
      * `Wasm.load_module` compiles its module INSIDE the scope and keeps the handle.
@@ -578,6 +640,7 @@ public final class PolyglotNatives {
     public static MezzeVariant closeContext(MezzeRecord args) {
         MezzeForeign handle = asForeign(args);
         try {
+            innerContexts().helpers.remove((Long) handle.getDelegate());
             com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.remove((Long) handle.getDelegate());
             if (ctx != null) ctx.close();
             return MezzeVariant.ok(MezzeRecord.empty());

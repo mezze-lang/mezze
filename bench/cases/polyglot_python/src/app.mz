@@ -161,3 +161,21 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let f1 = monotonic {}
         say { label = "HALF-HOIST (lambda hoisted, name boxed per call)", per = ns_per { n = iters, t0 = f0, t1 = f1 }, got = fg }
       else {}
+
+      # 7 — eval_helper's CONTRACT, against real GraalPy: two eval_helper calls with the
+      # same source hand back the SAME python object (`is` -> 1), and two eval_in calls do
+      # NOT (`is` -> 0), which is the control proving eval_in still runs every time.
+      if want { sel = sel, row = 7 } then do
+        let same = Polyglot.eval_in { ctx = o, source = "lambda a, b: 1 if a is b else 0" }
+        let h1 = Polyglot.eval_helper { ctx = o, source = "lambda q: q" }
+        let h2 = Polyglot.eval_helper { ctx = o, source = "lambda q: q" }
+        let e1 = Polyglot.eval_in { ctx = o, source = "lambda q: q" }
+        let e2 = Polyglot.eval_in { ctx = o, source = "lambda q: q" }
+        let hs = match Polyglot.as_int { on = Polyglot.execute { on = same, args = [h1, h2] } } is
+          Ok { val = v } -> v
+          Err { ... } -> 0 - 1
+        let es = match Polyglot.as_int { on = Polyglot.execute { on = same, args = [e1, e2] } } is
+          Ok { val = v } -> v
+          Err { ... } -> 0 - 1
+        println { msg = "  eval_helper same object: $(int::to_str { n = hs }) (want 1)   eval_in same object: $(int::to_str { n = es }) (want 0)" }
+      else {}

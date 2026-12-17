@@ -4951,6 +4951,8 @@ public final class NativeDispatch extends MezzeNode {
             (r, c) -> PolyglotNatives.openContext(r, c));
         putPolyglotContextOp("__native_polyglot_eval_in",
             (r, c) -> PolyglotNatives.evalIn(r, c));
+        putPolyglotContextOp("__native_polyglot_eval_helper",
+            (r, c) -> PolyglotNatives.evalHelper(r, c));
         putPolyglotContextOp("__native_polyglot_eval_bytes_in",
             (r, c) -> PolyglotNatives.evalBytesIn(r, c));
         putPolyglotContextOp("__native_polyglot_close_context",

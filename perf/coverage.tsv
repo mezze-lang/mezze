@@ -1432,3 +1432,13 @@ polyglot	py_WRAPPER_check_pure_and_inlined	84000	1e6	1	polyglot_python:2	2026-12
 # WHY IT MATTERS BEYOND check: this same tax is 89 of the JVM's 119 ns member read — 75%
 # of it — and a python attribute read pays it TWICE (python's `attr` is execute + as_int;
 # js's `property` is one crossing). It is the largest systemic item in polyglot.
+# Polyglot.eval_helper, 2026-12-17 — "evaluate a PURE guest definition once per context".
+# mezze-python's attr/set_attr/has_attr/method helpers moved onto it (vendored copy).
+# Contract checked against real GraalPy (polyglot_python row 7): two eval_helper calls
+# return the SAME object (`is` -> 1), two eval_in calls do not (-> 0).
+polyglot	py_attr_read_eval_helper	811000	1e6	1	polyglot_python:3	2026-12-17
+polyglot	py_method_invoke_eval_helper	2102000	1e6	1	polyglot_python:4	2026-12-17
+# read 1 013 -> 811 (1.25x); invoke 2 327 -> ~2 100 (1.1x, 7 reps, box at load 7 — the
+# invoke row is the noisier one). Short of the 441 ns ceiling: eval_helper is itself a
+# VERB, so it pays the structural per-crossing cost (~145 ns left over the hoisted row).
+# Since the start of the day: read 1 221 -> 811, invoke 4 366 -> ~2 100. Host: 15 / 29.

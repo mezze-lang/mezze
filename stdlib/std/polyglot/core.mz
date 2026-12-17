@@ -102,6 +102,12 @@ effect Polyglot having 'f where {
   # a foreign from a closed context errors on its next op.
   open_context:  { lang: Str, config: { allow_io: Bool, allow_native: Bool, allow_create_thread: Bool, allow_create_process: Bool, allow_host_class_loading: Bool, allow_host_lookup: Bool, allow_polyglot_access: Bool } } -> 'f <Polyglot>,
   eval_in:       { ctx: 'f, source: Str }           -> 'f <Polyglot>,
+  ## Evaluate a PURE guest definition once per context and reuse the result. `source`
+  ## must have no side effects and a shareable value (a lambda, a function, a constant):
+  ## the SAME guest object is returned on every later call in that context. Use it for a
+  ## guest-side helper a provider needs per operation; use `eval_in` for anything that
+  ## must actually run each time. A failed evaluation is not remembered.
+  eval_helper:   { ctx: 'f, source: Str }           -> 'f <Polyglot>,
   ## Compile a binary guest module (e.g. wasm) in the inner context; yields a live foreign like `eval_in`.
   eval_bytes_in: { ctx: 'f, bytes: Bytes, name: Str } -> 'f <Polyglot>,
   close_context: { ctx: 'f }                         -> Result {} InteropError <Polyglot>,
@@ -165,6 +171,7 @@ impl Polyglot for Runtime having 'f = 'g where {
     allow_host_class_loading = config.allow_host_class_loading, allow_host_lookup = config.allow_host_lookup,
     allow_polyglot_access = config.allow_polyglot_access },
   eval_in       = { ctx, source } -> __native_polyglot_eval_in    { val = ctx, source = source },
+  eval_helper   = { ctx, source } -> __native_polyglot_eval_helper { val = ctx, source = source },
   eval_bytes_in = { ctx, bytes, name } -> __native_polyglot_eval_bytes_in { val = ctx, bytes = bytes, name = name },
   close_context = { ctx }         -> __native_polyglot_close_context { val = ctx },
 }

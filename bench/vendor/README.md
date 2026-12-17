@@ -52,3 +52,12 @@ Two further things GraalPy needs that this does not supply: a `graalpy` binary o
 PATH (only for pip packages — the provider's comment says a developer wires PATH to
 `interpreter/build/graalpy-venv/venv/bin`, a directory that does not exist here), and
 the three `org.graalvm.python` 25.0.3 jars, which are in no local cache.
+
+### `mezze-python`: helper lambdas now go through `Polyglot.eval_helper`
+
+`attr`, `set_attr`, `has_attr` and `method` each evaluated their helper lambda with
+`Polyglot.eval_in` on EVERY call — a fresh python function object per attribute read,
+441 ns of a 1 107 ns read — under a comment calling it "a cached helper lambda". The
+vendored copy uses `Polyglot.eval_helper` (evaluate a pure definition once per context)
+for those four. `Python.eval` itself stays on `eval_in`: a user's source must run every
+time. Upstream needs the same four-line change and a `min_toolchain` that has the op.

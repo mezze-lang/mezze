@@ -182,6 +182,49 @@ class PolyglotCoreTest {
         assertErr(result)
     }
 
+    // ==================== eval_helper (error paths; no guest language on this classpath) ====================
+    //
+    // The CACHING half needs a real guest and is checked against GraalPy by
+    // bench/cases/polyglot_python row 7 (python `is` on two eval_helper results, and on
+    // two eval_in results as the control). What can be pinned here is that eval_helper
+    // fails exactly as eval_in does, so switching a provider between them cannot change
+    // which programs error.
+
+    @Test
+    fun `eval_helper on a foreign with no inner context is an errored foreign, as eval_in is`() {
+        val helper = eval(
+            """
+            use std::polyglot::jvm::{ from_int }
+            use std::polyglot::core::{ Polyglot, Runtime }
+            perform Runtime in Polyglot.eval_helper { ctx = from_int { val = 5 }, source = "1" }
+            """.trimIndent()
+        )
+        val plain = eval(
+            """
+            use std::polyglot::jvm::{ from_int }
+            use std::polyglot::core::{ Polyglot, Runtime }
+            perform Runtime in Polyglot.eval_in { ctx = from_int { val = 5 }, source = "1" }
+            """.trimIndent()
+        )
+        assertErrored(helper)
+        assertErrored(plain)
+    }
+
+    @Test
+    fun `eval_helper passes an errored receiver through untouched`() {
+        val result = eval(
+            """
+            use std::polyglot::jvm::{ from_int }
+            use std::polyglot::core::{ Polyglot, Runtime }
+            perform Runtime in Polyglot.eval_helper {
+              ctx = from_int { val = 5 }.get { name = "does_not_exist" },
+              source = "1",
+            }
+            """.trimIndent()
+        )
+        assertErrored(result)
+    }
+
     // ==================== JVM host access ====================
 
     @Test
