@@ -1,0 +1,145 @@
+package com.mezze.interpreter
+
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+
+/**
+ * TAIL RECURSION MODULO AN ASSOCIATIVE OPERATOR — the semantics an accumulator
+ * transform must preserve.
+ *
+ * WHY IT EXISTS, AND WHY IT IS WRITTEN BEFORE THE TRANSFORM. A non-tail
+ * self-recursion of the shape `f(n) = if c then <identity> else g(n) op f(args)`
+ * can be run as a LOOP with an accumulator: measured 259 ps a frame against the
+ * recursion's 2 056 — 7.9x, and past Java's 429-453, which is a real call because
+ * C2 does not do this transform either. `BytecodeCompiler.associativeSelfRecursionOp`
+ * detects the shape; the emission is the next piece.
+ *
+ * A MISFIRING TRANSFORM HERE DOES NOT CRASH — IT RETURNS A DIFFERENT NUMBER, the
+ * same failure class `FusedTailLoop3PTest` was written for. Nothing in the suite
+ * currently exercises non-tail recursion at all, so there is no net. Every case
+ * below is chosen so that transforming when it MUST NOT, or reassociating wrongly
+ * when it may, produces an answer that differs from the one asserted.
+ *
+ * These pass today, with no transform in the compiler. They must still pass after
+ * it lands, which is the whole point of writing them first.
+ */
+class AssociativeRecursionLoopTest {
+
+    @BeforeEach
+    fun setUp() {
+        com.mezze.language.typechecker.ModuleResolver.clearCache()
+    }
+
+    /** ADD with identity 0 — the canonical shape, and `surface:37`'s `rsum`. */
+    @Test
+    fun `non-tail sum over ADD with a zero base`() {
+        // 10+9+…+1 = 55. An accumulator that started at anything but 0 shifts it;
+        // one that reassociated a non-associative op would not reach 55 either.
+        assertEquals(
+            55L,
+            MezzeTestHelper.run(
+                """
+                let rsum = { n } -> if n <= 0 then 0 else n + rsum { n = n - 1 }
+                rsum { n = 10 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /** MUL with identity 1 — the other associative Int operator. */
+    @Test
+    fun `non-tail product over MUL with a one base`() {
+        // 5! = 120. An accumulator seeded with 0 instead of 1 gives 0 — the single
+        // likeliest implementation error, and it is loudly visible here.
+        assertEquals(
+            120L,
+            MezzeTestHelper.run(
+                """
+                let rprod = { n } -> if n <= 0 then 1 else n * rprod { n = n - 1 }
+                rprod { n = 5 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /**
+     * A BASE THAT IS NOT THE IDENTITY MUST NOT TRANSFORM.
+     *
+     * `g(n) op (g(n-1) op base)` equals `(base op g(n)) op g(n-1)` only when base is
+     * a two-sided identity. With base 5 the recursive answer is 55+5 = 60; an
+     * accumulator seeded at 0 and returning `acc` would give 55, and one seeded at 5
+     * would give 60 only by accident of ADD's commutativity — so this pins that the
+     * detector refuses a non-identity base rather than relying on luck.
+     */
+    @Test
+    fun `a non-identity base keeps the recursive answer`() {
+        assertEquals(
+            60L,
+            MezzeTestHelper.run(
+                """
+                let rbase = { n } -> if n <= 0 then 5 else n + rbase { n = n - 1 }
+                rbase { n = 10 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /**
+     * SUBTRACTION IS NOT ASSOCIATIVE and must never be transformed.
+     *
+     * `3 - (2 - (1 - 0))` is 2. Left-associating as an accumulator gives
+     * `((0 - 3) - 2) - 1` = -6. The two differ in sign as well as magnitude, so a
+     * transform that ignored associativity cannot pass this by coincidence.
+     */
+    @Test
+    fun `subtraction is not associative and keeps the recursive answer`() {
+        assertEquals(
+            2L,
+            MezzeTestHelper.run(
+                """
+                let rsub = { n } -> if n <= 0 then 0 else n - rsub { n = n - 1 }
+                rsub { n = 3 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /**
+     * BRANCHING RECURSION HAS NO ACCUMULATOR FORM. fib's body has TWO self-calls, so
+     * the "exactly one operand may recurse" rule must refuse it. fib(10) = 55 —
+     * the same number as the sum above, deliberately NOT relied on: fib(11) = 89 is
+     * asserted instead so a mix-up between the two shapes is visible.
+     */
+    @Test
+    fun `branching recursion is untouched`() {
+        assertEquals(
+            89L,
+            MezzeTestHelper.run(
+                """
+                let fib = { n } -> if n < 2 then n else fib { n = n - 1 } + fib { n = n - 2 }
+                fib { n = 11 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /**
+     * THE OPERAND ORDER IS OBSERVABLE WHEN THE SELF-CALL IS ON THE LEFT.
+     * `f(n-1) op g(n)` right-associates the other way round from `g(n) op f(n-1)`.
+     * For ADD the answers coincide, so this case uses the shape only to pin that
+     * such a body still returns the recursive answer rather than being mangled.
+     */
+    @Test
+    fun `self-call on the left of the operator still sums correctly`() {
+        assertEquals(
+            55L,
+            MezzeTestHelper.run(
+                """
+                let rleft = { n } -> if n <= 0 then 0 else rleft { n = n - 1 } + n
+                rleft { n = 10 }
+                """.trimIndent(),
+            ),
+        )
+    }
+}
