@@ -14,6 +14,7 @@ use std::effects::time::{ monotonic, SystemTime }
 use std::effects::args::{ SystemArgs, argv }
 use std::datetime::{ Duration, sub_duration, duration_to_nanos }
 use mezze_python::python::{ Python, GraalPy, PyForeign }
+use std::polyglot::core::{ Polyglot, Runtime }
 use std::collections::seq
 use std::int
 
@@ -65,6 +66,22 @@ let invoke_loop: { o: PyForeign, n: Int, acc: Int } -> Int =
         Err { ... } -> 0
       invoke_loop { o = o, n = n - 1, acc = acc + got }
 
+## 5 — THE SAME ATTRIBUTE READ WITH THE HELPER LAMBDA HOISTED. `mezze-python`'s
+## `attr` evaluates `"lambda o, n: getattr(o, n)"` with `Polyglot.eval_in` INSIDE the
+## op, so a Python SOURCE STRING is evaluated on every attribute read, and boxes the
+## name string too. Its own comment calls it "a cached helper lambda" — nothing caches
+## it. This row does the identical work with the lambda and the boxed name evaluated
+## ONCE before the loop, so the difference against row 3 IS the per-call eval_in plus
+## box_str. Same two crossings, same getattr, same coercion.
+let hoisted_loop =
+  { fn, o, nm, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match Polyglot.as_int { on = Polyglot.execute { on = fn, args = [o, nm] } } is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      hoisted_loop { fn = fn, o = o, nm = nm, n = n - 1, acc = acc + got }
+
 let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
@@ -73,7 +90,7 @@ let ns_per: { n: Int, t0: Duration, t1: Duration } -> Int =
   { n, t0, t1 } -> if n <= 0 then 0
     else duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / n
 
-pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalPy in do
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalPy in perform Runtime in do
   let sel = arg_at { args = argv {}, i = 0, def = 0 }
   # A Python object with both an attribute and a method.
   let o = Python.eval { source = "type('O',(object,),{'v':7,'get':lambda s: 7})()" }
@@ -84,6 +101,9 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
       if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 100000, acc = 0 } else 0
       if want { sel = sel, row = 3 } then read_loop { o = o, n = 100000, acc = 0 } else 0
       if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 100000, acc = 0 } else 0
+      let fn = Polyglot.eval_in { ctx = o, source = "lambda o, n: getattr(o, n)" }
+      let nm = Polyglot.box_str { val = "v", lang = "python" }
+      if want { sel = sel, row = 5 } then hoisted_loop { fn = fn, o = o, nm = nm, n = 100000, acc = 0 } else 0
 
       if want { sel = sel, row = 1 } then do
         let a0 = monotonic {}
@@ -111,4 +131,11 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let dg = invoke_loop { o = o, n = iters, acc = 0 }
         let d1 = monotonic {}
         say { label = "method + int (invoke)", per = ns_per { n = iters, t0 = d0, t1 = d1 }, got = dg }
+      else {}
+
+      if want { sel = sel, row = 5 } then do
+        let e0 = monotonic {}
+        let eg = hoisted_loop { fn = fn, o = o, nm = nm, n = iters, acc = 0 }
+        let e1 = monotonic {}
+        say { label = "HOISTED attr (row 3 minus per-call eval_in)", per = ns_per { n = iters, t0 = e0, t1 = e1 }, got = eg }
       else {}

@@ -486,3 +486,97 @@ not the spelling. Undiagnosed.
 
 **PYTHON is still zero**, and now the route is clear: it needs a provider package,
 and the pattern for patching one is established here.
+
+## Why the cached interop ops never helped js or python (2026-12-17)
+
+The four cached ops added earlier guard on `getInnerContextId() == null`. That guard
+**can never hold for js or python**, and this is provable from the source rather than
+measured: `PolyglotNatives.evalRaw` returns
+
+    new MezzeForeign(result, lang, null, cid)
+
+with a non-null per-thread context id for EVERY language, and `inInnerContext` re-tags
+every foreign that comes back (`mf.withInnerContext(cid)`). So a js or python value
+carries a context id for its whole life, and only a main-context foreign — in practice
+the JVM provider's host lookups — can take the fast specialization. That is the whole
+explanation for the earlier result of **1.7x on jvm interop and nothing on js**, which
+two structural hypotheses had failed to account for.
+
+### Closing that gap buys nothing — measured, and reverted
+
+A second specialization was written for tagged foreigns: cache the `TruffleContext` at
+specialization time (sound: ids come from a monotonic counter and are never reused),
+enter it, message through a `@CachedLibrary`, re-tag, leave — `inInnerContext`'s exact
+semantics minus the per-call `@TruffleBoundary` map lookup, the uncached library
+dispatch and the record rebuild. It compiled and ran green.
+
+It is **not faster**. One build served both arms (`MEZZE_NO_INNER_FAST`, read into a
+static final), bench/cases/polyglot_js, 7 INTERLEAVED reps, min:
+
+| row | fast path ON | OFF |
+|---|---|---|
+| property + int (read) | 352 | 365 |
+| method + int (invoke) | 419 | 410 |
+
+3.6% one way, 2.2% the other. The noise floor was established by row 2 (`check`), a row
+the change cannot touch and which still moved 23% between arms. **Reverted**, for the
+same reason as the lazy-stub bypass and the `replaces` removal: the reasoning was sound
+and the code bought nothing. The finding above is the value; the code was not.
+
+So the inner-context bracket is NOT what makes js and python slow. That matters, because
+it was the obvious suspect and it is now eliminated.
+
+## What DOES cost: the provider re-evaluates a helper lambda per operation
+
+`mezze-python`'s `attr` is, per call:
+
+    Polyglot.eval_in { ctx = it, source = "lambda o, n: getattr(o, n)" }   # a SOURCE string
+    Polyglot.box_str { val = name, lang = "python" }                      # boxed per call
+    Polyglot.execute { on = <that lambda>, args = [it, name] }
+
+Its own comment calls it "a cached helper lambda". **Nothing caches it.** `method` does
+the same and boxes a LIST as well, which is why invoke is 4 366 against read's 1 221.
+
+Measured by hoisting the lambda and the boxed name out of the loop and doing the
+identical work (bench/cases/polyglot_python, row 3 against row 5, same process shape):
+
+| | ns/read |
+|---|---|
+| provider `attr` (per-call `eval_in` + `box_str`) | **1 156** |
+| same work, helper hoisted | **530** |
+
+**626 ns — 54% of a Python attribute read — is the per-call eval_in plus box_str**, and
+a 2.2x sits behind a cache that was documented but never written.
+
+### Half the cause is a runtime asymmetry, and it is only worth ~9%
+
+`MezzePolyglotSupport.eval` — the AMBIENT path — already caches its parsed `CallTarget`
+in `evalCache`. `evalRawIn`, the INNER-CONTEXT path, had **no cache at all** and built a
+fresh `Source` per call — and the inner-context path is the only one js and python ever
+take. Caching the Source (semantics-preserving: the snippet is still evaluated every
+call, exactly as `eval` re-calls its cached CallTarget) gives, interleaved, min of 5:
+
+| | cache ON | OFF | |
+|---|---|---|---|
+| python attr + int (read) | 1 094 | 1 200 | 1.10x |
+| python method + int (invoke) | **2 367** | **4 414** | **1.86x** |
+
+Answers identical in both arms (`got 7000000`), as they must be.
+
+The split between the two rows is the informative part. `attr` evaluates
+`"lambda o, n: getattr(o, n)"`; `method` evaluates the longer
+`"lambda o, n, a: getattr(o, n)(*a)"`, so there is more text to re-parse per call and
+the cache pays **1.86x** there against 1.10x on the read. The read's ~9% is suggestive
+rather than established against the run-to-run spread; the invoke's 1.86x is far outside
+it.
+
+What the cache does NOT remove is the rest: caching the Source stops the RE-PARSE, but
+`ctx.evalPublic` still RE-EXECUTES the definition, so a brand-new Python function object
+is allocated on every single operation. That is why the read keeps ~500 ns over the
+hoisted row and no Source cache can close it.
+
+Removing it needs the result cached, which is what the provider meant by "cached helper
+lambda" and what plain `eval_in` must NOT do (a general eval may have side effects). The
+honest shape is a separate op whose contract is "evaluate this PURE definition once per
+context" — a new native plus a `std::polyglot::core` op plus a provider change, which is
+a stdlib-surface decision, not a silent optimisation.

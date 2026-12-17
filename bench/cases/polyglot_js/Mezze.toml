@@ -1,0 +1,20 @@
+[package]
+name = "polyglot_js"
+version = "0.1.0"
+
+[[app]]
+name = "polyglot_js"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
+
+# The PATCHED provider in bench/vendor — the published mezze-js cannot compile against
+# the current compiler (`let _ =` and an orphan `impl Result`). polyglot_interop is
+# pinned to a mismatched pair and says it cannot be rebuilt; this case can.
+[path-dependencies]
+mezze-js = "../../vendor/mezze-js"
+
+[polyglot.js]

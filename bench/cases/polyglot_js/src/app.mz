@@ -1,0 +1,102 @@
+# polyglot_js — a REBUILDABLE js interop case, shaped exactly like polyglot_python and
+# polyglot_jvm so the three guests compare row for row.
+#
+# It exists to settle a specific question. The four cached interop ops guard on
+# `getInnerContextId() == null`, and `PolyglotNatives.evalRaw` tags EVERY result with a
+# per-thread context id, so for js and python that guard can never hold — which is why
+# those ops measured 1.7x on jvm and nothing here. A second specialization now handles
+# tagged foreigns. js routes `property` through `Polyglot.read_member`, so the op IS on
+# its path; python routes `attr` through a guest helper lambda, so it is NOT. If the
+# mechanism is what I claim, js moves and python does not.
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::effects::args::{ SystemArgs, argv }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use mezze_js::js::{ Js, GraalJs, JsForeign }
+use std::collections::seq
+use std::int
+
+let iters = 1000000
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let want = { sel, row } -> sel == 0 || sel == row
+
+let control_loop = { n, acc } -> if n <= 0 then acc else control_loop { n = n - 1, acc = acc + 1 }
+
+## 2 — the wrapper: `check` crosses no guest boundary at all.
+let wrapper_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match o.check {} is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    wrapper_loop { o = o, n = n - 1, acc = acc + got }
+
+## 3 — property read + coercion. `property` IS `Polyglot.read_member`.
+let read_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match o.property { name = "v" }.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    read_loop { o = o, n = n - 1, acc = acc + got }
+
+## 4 — method invoke + coercion.
+let invoke_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match o.method { name = "get", args = [] }.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    invoke_loop { o = o, n = n - 1, acc = acc + got }
+
+let say: { label: Str, per: Int, got: Int } -> {} <Log> =
+  { label, per, got } ->
+    println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
+
+let ns_per: { n: Int, t0: Duration, t1: Duration } -> Int =
+  { n, t0, t1 } -> if n <= 0 then 0
+    else duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / n
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalJs in do
+  let sel = arg_at { args = argv {}, i = 0, def = 0 }
+  match Js.eval { source = "({v: 7, get: function(){ return 7; }})" } is
+    Err { ... } -> println { msg = "js object eval FAILED" }
+    Ok { val = o } -> do
+      if want { sel = sel, row = 1 } then control_loop { n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 3 } then read_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 100000, acc = 0 } else 0
+
+      if want { sel = sel, row = 1 } then do
+        let a0 = monotonic {}
+        let ag = control_loop { n = iters, acc = 0 }
+        let a1 = monotonic {}
+        say { label = "control (no interop) ", per = ns_per { n = iters, t0 = a0, t1 = a1 }, got = ag }
+      else {}
+
+      if want { sel = sel, row = 2 } then do
+        let b0 = monotonic {}
+        let bg = wrapper_loop { o = o, n = iters, acc = 0 }
+        let b1 = monotonic {}
+        say { label = "WRAPPER (check)      ", per = ns_per { n = iters, t0 = b0, t1 = b1 }, got = bg }
+      else {}
+
+      if want { sel = sel, row = 3 } then do
+        let c0 = monotonic {}
+        let cg = read_loop { o = o, n = iters, acc = 0 }
+        let c1 = monotonic {}
+        say { label = "property + int (read)", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+      else {}
+
+      if want { sel = sel, row = 4 } then do
+        let d0 = monotonic {}
+        let dg = invoke_loop { o = o, n = iters, acc = 0 }
+        let d1 = monotonic {}
+        say { label = "method + int (invoke)", per = ns_per { n = iters, t0 = d0, t1 = d1 }, got = dg }
+      else {}

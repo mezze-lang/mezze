@@ -1345,3 +1345,30 @@ polyglot	py_method_plus_int_invoke	4366000	1e6	1	polyglot_python:4	2026-12-17
 # other two is the odd one: `check` does a field read, an isErrored() test and
 # ok(empty) with NO guest message, so it has no business varying by guest. That is the
 # first thing to chase, because it is shared cost and would move all three.
+# GUEST SOURCE CACHE in evalRawIn, 2026-12-17. `MezzePolyglotSupport.eval` (the AMBIENT
+# path) already cached its parsed CallTarget; `evalRawIn` (the INNER-CONTEXT path, the
+# only one js and python ever take) had NO cache and built a fresh Source per call. That
+# matters because mezze-python's `attr`/`method` eval a helper lambda PER OPERATION.
+# One build, both arms (MEZZE_NO_SOURCE_CACHE), interleaved, min of 5. Answers identical.
+polyglot	py_attr_read_sourcecache	1094000	1e6	1	polyglot_python:3	2026-12-17
+polyglot	py_attr_read_no_cache	1200000	1e6	1	polyglot_python:3	2026-12-17
+polyglot	py_method_invoke_sourcecache	2367000	1e6	1	polyglot_python:4	2026-12-17
+polyglot	py_method_invoke_no_cache	4414000	1e6	1	polyglot_python:4	2026-12-17
+# INVOKE 1.86x (4 414 -> 2 367); read 1.10x. The longer helper source parses longer, so
+# the cache pays more on method than on attr.
+polyglot	py_attr_read_helper_HOISTED	530000	1e6	1	polyglot_python:5	2026-12-17
+# CEILING: hoisting the helper lambda and the boxed name out of the loop does the same
+# work in 530 ns against the provider's 1 156 — the per-call eval_in + box_str is 626 ns,
+# 54% of a Python attribute read. The Source cache takes the PARSE out of that; the
+# residue is ctx.evalPublic RE-EXECUTING the definition, allocating a fresh Python
+# function object per operation, which only a RESULT cache removes (a stdlib-surface
+# decision: plain eval_in must not cache, a general eval may have side effects).
+# JS INNER-CONTEXT FAST PATH: written, green, and NOT FASTER -> reverted. 7 interleaved
+# reps on bench/cases/polyglot_js: read 352 ON / 365 OFF, invoke 419 / 410, against a 23%
+# noise floor set by the `check` row the change cannot touch. The cached interop ops
+# could never fire for js or python at all: evalRaw tags EVERY result with a context id,
+# so the `getInnerContextId() == null` guard is structurally unreachable for them. That
+# explains 1.7x on jvm and nothing on js, which two earlier hypotheses had missed.
+polyglot	js_property_read_matched_case	339000	1e6	1	polyglot_js:3	2026-12-17
+polyglot	js_method_invoke_matched_case	419000	1e6	1	polyglot_js:4	2026-12-17
+polyglot	js_WRAPPER_only_check	116000	1e6	1	polyglot_js:2	2026-12-17
