@@ -3089,20 +3089,33 @@ class MezzeTextDocumentService(
             seen += fileKey(docUri)
             (st.typeCheckResult ?: lastSuccessfulResult[st.uri])?.typedModule?.let { out += ProjectModule(docUri, it, st, null) }
         }
-        val root = projectRootDir ?: return out
-        root.walkTopDown()
+        val files = projectSourceFiles()
+        if (files.none { fileKey(it.toPath().toUri().toString()) !in seen }) return out
+        val cached = try { com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules() } catch (_: Exception) { emptyMap() }
+        for (f in files) {
+            val u = f.toPath().toUri().toString()
+            if (!seen.add(fileKey(u))) continue
+            val mp = projectModulePath(u) ?: continue
+            val typed = cached[mp]?.typedModule ?: continue
+            out += ProjectModule(u, typed, null, f)
+        }
+        return out
+    }
+
+    @Volatile private var sourceFilesAt = 0L
+    @Volatile private var sourceFiles: List<java.io.File> = emptyList()
+
+    /** The `.mz` files of the project — listed again at most every two seconds: a lens per decl asks often. */
+    private fun projectSourceFiles(): List<java.io.File> {
+        val root = projectRootDir ?: return emptyList()
+        val now = System.currentTimeMillis()
+        if (now - sourceFilesAt < 2_000) return sourceFiles
+        sourceFiles = root.walkTopDown()
             .onEnter { d -> d == root || !(d.name.startsWith(".") || d.name == "build" || d.name == "node_modules") }
             .filter { it.isFile && it.extension == "mz" }
-            .forEach { f ->
-                val u = f.toPath().toUri().toString()
-                if (!seen.add(fileKey(u))) return@forEach
-                val mp = projectModulePath(u) ?: return@forEach
-                val typed = try {
-                    com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[mp]?.typedModule
-                } catch (_: Exception) { null } ?: return@forEach
-                out += ProjectModule(u, typed, null, f)
-            }
-        return out
+            .toList()
+        sourceFilesAt = now
+        return sourceFiles
     }
 
     /** Each constructor tag the project's types declare, with the types declaring it. */
