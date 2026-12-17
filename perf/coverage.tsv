@@ -1303,3 +1303,13 @@ polyglot	js_WRAPPER_only_check	82000	4e6	1	polyglot_interop	2026-12-17
 # effect for the JVM and NOT for JS. Cause unknown — the guards look satisfied
 # (eval_raw is main-context so innerContextId is null, receiver is monomorphic), so
 # the next step is proving whether doCached actually fires on a JS receiver.
+# JS CAUSE HUNT, 2026-12-17 — hypothesis 2 also REFUTED. `@Specialization(replaces =
+# "doCached")` permanently removes the cached path the first time the generic one
+# activates, so one errored/inner-context receiver at guest start-up would disable it
+# forever — which would explain JVM benefiting and JS not. Removed `replaces` from the
+# four polyglot ops, rebuilt: read 283-302 (was 284-297), invoke 399-417 (was
+# 388-415), wrapper 81-86. NO CHANGE. Reverted.
+# So a cached JS message genuinely costs ~100 ns in our context while Java's own js
+# getMember is 10.4. Two structural hypotheses dead (package-vs-stdlib, replaces); the
+# next step must PROVE whether doCached fires on a JS receiver rather than reason about
+# it — structural reasoning has now failed repeatedly on this surface.
