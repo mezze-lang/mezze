@@ -1416,3 +1416,19 @@ polyglot	HOST_py_getattr_lambda	25000	1e6	1	PolyglotBaseline:10	2026-12-17
 #   ~569 ns  OUR OWN per-crossing wrapper, two crossings             (the real prize)
 # So OVER HALF of python's cost is mezze's wrapper, not GraalPy and not the provider. The
 # wrapper is GUEST-INDEPENDENT, so it is also the only item that would move jvm and js.
+# THE PER-VERB WRAPPER, 2026-12-17 — the guest-INDEPENDENT tax, and the one item that
+# moves all three guests. bench/cases/polyglot_python row 2 is the instrument: `check`
+# sends the guest NO message (it reads our own errored flag and returns ok(empty)), so
+# whatever it costs is pure wrapper.
+polyglot	py_WRAPPER_check_before	146000	1e6	1	polyglot_python:2	2026-12-17
+polyglot	py_WRAPPER_check_no_bracket	108000	1e6	1	polyglot_python:2	2026-12-17
+polyglot	py_WRAPPER_check_pure_and_inlined	84000	1e6	1	polyglot_python:2	2026-12-17
+# 146 -> 84 ns, 1.74x, in two independently-justified halves:
+#   38 ns  the inner-context bracket. `check` never talks to the guest, so entering its
+#          context is work for nothing — now registered as a PURE op (a third category
+#          beside value/context ops, because it is true for the OPPOSITE reason).
+#   24 ns  the string-keyed HANDLERS lookup + argument-record rebuild, removed by an
+#          inline bytecode op (InlineForeignCheck).
+# WHY IT MATTERS BEYOND check: this same tax is 89 of the JVM's 119 ns member read — 75%
+# of it — and a python attribute read pays it TWICE (python's `attr` is execute + as_int;
+# js's `property` is one crossing). It is the largest systemic item in polyglot.

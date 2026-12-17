@@ -724,6 +724,41 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /**
+     * polyglot::check, inlined. `check` sends the guest NO message — it reads our own
+     * MezzeForeign's errored flag and returns ok(empty) — yet it measured ~146 ns a
+     * call, which is the WRAPPER and not the work. That matters out of proportion to
+     * `check` itself: the same per-verb tax is 89 of the JVM's 119 ns member read (75%),
+     * and two crossings of it are ~220 ns of a python attribute read. So `check` is the
+     * cheapest instrument for deciding whether inlining removes that tax, before the same
+     * is done to `execute`, which IS on python's hot path.
+     *
+     * <p>No library and no caching, because there is no message to send: this exists only
+     * to skip the string-keyed HANDLERS lookup and the argument-record rebuild. `check` is
+     * also registered as a PURE op now (NativeDispatch), so it no longer enters the guest
+     * context it never talks to — a measured ~38 ns.
+     */
+    @Operation
+    public static final class InlineForeignCheck {
+        @Specialization(guards = "!f.isErrored()")
+        public static Object doOk(com.mezze.interpreter.values.MezzeForeign f) {
+            return com.mezze.interpreter.values.MezzeVariant.ok(
+                    com.mezze.interpreter.values.MezzeRecord.empty());
+        }
+
+        @Specialization(guards = "f.isErrored()")
+        public static Object doErrored(com.mezze.interpreter.values.MezzeForeign f) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.carriedErr(f);
+        }
+
+        /** A non-foreign receiver, which `asForeign` auto-wraps. */
+        @Specialization(replaces = {"doOk", "doErrored"})
+        public static Object doGeneric(Object f) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.checkGeneric(f);
+        }
+    }
+
+
     @Operation
     /**
      * `polyglot::read_member` with a CACHED {@code InteropLibrary}.

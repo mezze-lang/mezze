@@ -3773,6 +3773,18 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::check → InlineForeignCheck. One field, `val`, matched by
+                    // NAME like the others (core.mz forwards `{ on }` as `{ val = … }`,
+                    // so position is not the contract).
+                    if (mr.getFields().size() == 1
+                            && "__native_polyglot_check".equals(recName)
+                            && "val".equals(mr.getFields().get(0).getName())) {
+                        recordFusedEmit("inline-foreign-check:" + recName);
+                        b.beginInlineForeignCheck();
+                        emitNode(mr.getFields().get(0).getValue(), b, argCount, localMap);
+                        b.endInlineForeignCheck();
+                        return;
+                    }
                     // polyglot::invoke_member → InlineForeignInvokeMember. Same
                     // reasoning as the read below, and the bigger prize: invoke is
                     // 516 ns against Java's 20.1 because an UNCACHED library also

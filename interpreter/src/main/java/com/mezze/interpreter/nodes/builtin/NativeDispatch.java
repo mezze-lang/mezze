@@ -88,6 +88,18 @@ public final class NativeDispatch extends MezzeNode {
     }
 
     /**
+     * Register a polyglot PURE op — one performed on a foreign that sends the guest no
+     * message at all, so it needs neither the inner-context bracket of
+     * [putPolyglotValueOp] nor the self-entering of [putPolyglotContextOp]. `check` is
+     * the case: it reads our own errored flag. Declared as its own category rather than
+     * reusing the context one, because the two are true for opposite reasons and a later
+     * reader must not conclude that `check` enters a context itself.
+     */
+    private static void putPolyglotPureOp(String name, NativeHandler handler) {
+        reg(name, handler);
+    }
+
+    /**
      * Replace a native handler after static init. Used by non-JVM builds (the
      * browser/WASM build) to swap host-touching natives — filesystem, stdin,
      * process, HTTP — for browser equivalents or for a clear "unsupported"
@@ -4868,7 +4880,11 @@ public final class NativeDispatch extends MezzeNode {
         // Meta
         putPolyglotValueOp("__native_polyglot_type_name",
             (r, c) -> PolyglotNatives.typeName(r));
-        putPolyglotValueOp("__native_polyglot_check",
+        // check reads our OWN MezzeForeign's errored flag and returns ok(empty). It sends
+        // the guest NO message, so pre-entering the guest context buys nothing and costs
+        // a measured ~38 ns (ceiling probe, bench/cases/polyglot_python row 2: 146 ns
+        // with the bracket, 108 without). A PURE op, hence neither of the two above.
+        putPolyglotPureOp("__native_polyglot_check",
             (r, c) -> PolyglotNatives.checkOk(r));
 
         // Generic guest entry — the ONE eval native, language chosen at runtime

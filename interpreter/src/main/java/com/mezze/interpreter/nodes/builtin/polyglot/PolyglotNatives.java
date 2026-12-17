@@ -680,7 +680,7 @@ public final class PolyglotNatives {
 
     /** The carried error of an errored foreign, as an `Err` Result — the coercion
      *  boundary where an error-carrying foreign finally becomes a Mezze `Result`. */
-    static MezzeVariant carriedErr(MezzeForeign f) {
+    public static MezzeVariant carriedErr(MezzeForeign f) {
         return MezzeVariant.err((MezzeVariant) f.getCarriedError());
     }
 
@@ -691,6 +691,14 @@ public final class PolyglotNatives {
      * tell a missing field / absent payload from a real one.
      */
     @TruffleBoundary
+    /**
+     * The generic half of {@code check}, for the inline op in MezzeBytecodeRootNode.
+     * Rebuilds the record so a non-foreign receiver keeps `asForeign`'s auto-wrap.
+     */
+    public static Object checkGeneric(Object fObj) {
+        return checkOk(MezzeRecord.fromFields(new String[]{"val"}, new Object[]{fObj}));
+    }
+
     public static MezzeVariant checkOk(MezzeRecord args) {
         MezzeForeign f = asForeign(args);
         if (f.isErrored()) return carriedErr(f);
