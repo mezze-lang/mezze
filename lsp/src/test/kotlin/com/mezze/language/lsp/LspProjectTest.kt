@@ -150,7 +150,8 @@ class LspProjectTest {
     private fun uri(name: String): String = ws.resolve("src/$name").toUri().toString()
 
     /** Write the project under [dir], open it, open every module, and wait for each module's diagnostics. */
-    private fun openShop(dir: String = "shop") {
+    private fun openShop(dir: String = "shop", extra: Map<String, String> = emptyMap()) {
+        extras = extra
         ws = tempDir.resolve(dir).also { it.toFile().mkdirs() }
         ws.resolve("Mezze.toml").toFile().writeText("""
             [package]
@@ -166,7 +167,7 @@ class LspProjectTest {
 
             [dev-dependencies]
         """.trimIndent())
-        val files = listOf("model.mz" to model, "shapes.mz" to shapes, "store.mz" to store, "util/text.mz" to text, "app.mz" to app)
+        val files = listOf("model.mz" to model, "shapes.mz" to shapes, "store.mz" to store, "util/text.mz" to text, "app.mz" to app) + extra.toList()
         for ((name, content) in files) ws.resolve("src/$name").toFile().apply { parentFile.mkdirs() }.writeText(content + "\n")
         initResult = server.initialize(InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(ws.toUri().toString(), "shop"))
@@ -178,9 +179,11 @@ class LspProjectTest {
         for ((name, _) in files) assertNotNull(client.awaitDiagnostics(uri(name), 20_000), "diagnostics for $name")
     }
 
+    private var extras: Map<String, String> = emptyMap()
+
     private fun source(name: String): String = when (name) {
         "model.mz" -> model; "shapes.mz" -> shapes; "store.mz" -> store; "util/text.mz" -> text; "app.mz" -> app
-        else -> error(name)
+        else -> extras[name] ?: error(name)
     }
 
     /** The position of the [nth] occurrence of [needle] in [file], moved [offset] characters into it. */
@@ -290,10 +293,10 @@ class LspProjectTest {
     fun `a rename that would change the program is refused, saying why`() {
         openShop()
         val td = server.textDocumentService
-        // A parameter's name is the field its callers pass.
-        val param = at("app.mz", "{ u: User }", 2)
-        assertTrue(refusal { td.prepareRename(PrepareRenameParams(TextDocumentIdentifier(uri("app.mz")), param)).get(10, TimeUnit.SECONDS) }.contains("parameter"))
-        assertTrue(refusal { rename("app.mz", param, "who") }.contains("parameter"))
+        // A parameter of a function no `let` names: whoever calls it (here the standard library's fold) passes the field.
+        val param = at("app.mz", "{ acc, x }", 2)
+        assertTrue(refusal { td.prepareRename(PrepareRenameParams(TextDocumentIdentifier(uri("app.mz")), param)).get(10, TimeUnit.SECONDS) }.contains("no `let` names"))
+        assertTrue(refusal { rename("app.mz", param, "total") }.contains("no `let` names"))
         // A name the standard library declares.
         assertTrue(refusal { rename("app.mz", at("app.mz", "println { msg = describe", 2), "say") }.contains("outside this project"))
         // A name that is no name, or of the other kind.
@@ -304,6 +307,153 @@ class LspProjectTest {
         // A field read off a variable is the field of the variable's type — renamed as one, never the variable.
         val field = applied(rename("app.mz", at("app.mz", "u.email", 3), "mail"))
         assertEquals(app.replace("u.email", "u.mail"), field["app.mz"])
+    }
+
+    // ===== Parameters: the field every call passes =========================
+
+    private val people = """
+        use std::collections::list
+
+        pub let welcome = { name, polite: Bool } -> do
+          let line = if polite then name else "hey"
+          { name, line }
+
+        pub let again = { name } -> welcome { name, polite = False }
+
+        pub let count = { name: Str, n: Int } -> if n == 0 then name else count { name, n = n - 1 }
+
+        pub let typed : { name: Str } -> Str = { name } -> name
+
+        let echo = { x: Str } -> x
+
+        pub let all = { names: List Str } -> list::map { xs = names, f = echo }
+
+        pub let spread_me = { name: Str, n: Int } -> name
+
+        pub let part = { name: Str, n: Int } -> name
+
+        pub let local_fn = {} -> do
+          let inner = { name: Str } -> name
+          inner { name = "x" }
+    """.trimIndent()
+
+    private val caller = """
+        use people::{ welcome, typed, spread_me, part }
+        use people as p
+
+        let a = { name: Str } -> welcome { name, polite = True }
+
+        let b = {} -> p::welcome { name = "Sam", polite = False }
+
+        let c = {} -> "Sam" |> welcome { name = @, polite = True }
+
+        let d = {} -> typed { name = "x" }
+
+        let e = {} -> do
+          let r = { name = "x", n = 1 }
+          spread_me { ...r }
+
+        let f = {} -> do
+          let pp = part { n = 1 }
+          pp { name = "x" }
+    """.trimIndent()
+
+    private fun openPeople() = openShop(extra = mapOf("people.mz" to people, "caller.mz" to caller))
+
+    @Test
+    fun `renaming a parameter renames it in the body and as the field every call passes, in every module`() {
+        openPeople()
+        // From the binder and from a use in the body: the same rename.
+        for (pos in listOf(at("people.mz", "welcome = { name", 12), at("people.mz", "then name", 5))) {
+            val edited = applied(rename("people.mz", pos, "who"))
+            assertEquals(setOf("people.mz", "caller.mz"), edited.keys)
+            assertEquals(people
+                .replace("welcome = { name, polite", "welcome = { who, polite")
+                .replace("if polite then name else", "if polite then who else")
+                // A use written once for the field and the variable keeps the field.
+                .replace("  { name, line }", "  { name = who, line }")
+                // A call written once for the field and the caller's variable keeps the variable.
+                .replace("welcome { name, polite = False }", "welcome { who = name, polite = False }"), edited["people.mz"])
+            assertEquals(caller
+                .replace("welcome { name, polite = True }", "welcome { who = name, polite = True }")
+                .replace("p::welcome { name = \"Sam\"", "p::welcome { who = \"Sam\"")
+                .replace("welcome { name = @", "welcome { who = @"), edited["caller.mz"])
+        }
+        // Another function's parameter of the same name: its own calls only — and a call of `welcome` in its body
+        // passing it keeps `welcome`'s field.
+        val again = applied(rename("people.mz", at("people.mz", "again = { name", 10), "who"))
+        assertEquals(setOf("people.mz"), again.keys)
+        assertEquals(people.replace("again = { name } -> welcome { name, polite", "again = { who } -> welcome { name = who, polite"), again["people.mz"])
+        // A call in the function's own body passing the parameter itself: field and variable are both renamed.
+        val count = applied(rename("people.mz", at("people.mz", "count = { name", 10), "who"))
+        assertEquals(people.replace("count = { name: Str, n: Int } -> if n == 0 then name else count { name, n",
+            "count = { who: Str, n: Int } -> if n == 0 then who else count { who, n"), count["people.mz"])
+        // A function's type written out names the field too.
+        val typed = applied(rename("people.mz", at("people.mz", "= { name } -> name", 4), "who"))
+        assertEquals(people.replace("typed : { name: Str } -> Str = { name } -> name", "typed : { who: Str } -> Str = { who } -> who"), typed["people.mz"])
+        assertEquals(caller.replace("typed { name = \"x\" }", "typed { who = \"x\" }"), typed["caller.mz"])
+        // A function a block binds: its calls in that block.
+        val local = applied(rename("people.mz", at("people.mz", "inner = { name", 10), "who"))
+        assertEquals(people.replace("inner = { name: Str } -> name", "inner = { who: Str } -> who").replace("inner { name = \"x\" }", "inner { who = \"x\" }"), local["people.mz"])
+        // The shop's `describe_user { u }`: the caller's `u` stays, passed as the renamed field.
+        val shop = applied(rename("app.mz", at("app.mz", "{ u: User }", 2), "who"))
+        assertEquals(app.replace("{ u: User }", "{ who: User }").replace("u.name", "who.name").replace("u.email", "who.email")
+            .replace("describe_user { u }", "describe_user { who = u }"), shop["app.mz"])
+    }
+
+    @Test
+    fun `renaming a parameter is refused where not every call can be found, or the new name is taken`() {
+        openPeople()
+        val td = server.textDocumentService
+        fun prepare(file: String, pos: Position) = refusal { td.prepareRename(PrepareRenameParams(TextDocumentIdentifier(uri(file)), pos)).get(10, TimeUnit.SECONDS) }
+        // Passed as a value: whoever calls it is not this project's code.
+        val echo = at("people.mz", "echo = { x", 9)
+        for (msg in listOf(prepare("people.mz", echo), refusal { rename("people.mz", echo, "who") })) {
+            assertTrue(msg.contains("used as a value") && msg.contains("people.mz:${at("people.mz", "f = echo").line + 1}"), msg)
+        }
+        // A call spreading a record into its fields.
+        val spread = refusal { rename("people.mz", at("people.mz", "spread_me = { name", 14), "who") }
+        assertTrue(spread.contains("spreads") && spread.contains("caller.mz:${at("caller.mz", "spread_me {").line + 1}"), spread)
+        // A call giving some of the fields: the rest is passed to what it returns.
+        val part = refusal { rename("people.mz", at("people.mz", "part = { name", 9), "who") }
+        assertTrue(part.contains("only some of its fields") && part.contains("caller.mz:${at("caller.mz", "part { n").line + 1}"), part)
+        // The new name is another parameter's.
+        val taken = refusal { rename("people.mz", at("people.mz", "welcome = { name", 12), "polite") }
+        assertTrue(taken.contains("already a parameter of `welcome`"), taken)
+    }
+
+    @Test
+    fun `renaming a parameter of an effect operation's handler renames the declared field, every handler and every call`() {
+        openShop()
+        val edited = applied(rename("store.mz", at("store.mz", "find = { id", 9), "key"))
+        assertEquals(setOf("store.mz", "app.mz"), edited.keys)
+        assertEquals(store.replace("find : { id: Int }", "find : { key: Int }")
+            .replace("find = { id } -> Some { val = mk_user { id = id,", "find = { key } -> Some { val = mk_user { id = key,"), edited["store.mz"])
+        assertEquals(app.replace("Repo.find { id = id }", "Repo.find { key = id }"), edited["app.mz"])
+    }
+
+    @Test
+    fun `renaming a parameter of an effect operation is refused while the operation is used as a value`() {
+        openShop(extra = mapOf("opvalue.mz" to "use store::{ Repo }\n\npub let finder = {} -> Repo.find"))
+        val msg = refusal { rename("store.mz", at("store.mz", "find = { id", 9), "key") }
+        assertTrue(msg.contains("used as a value") && msg.contains("opvalue.mz:3"), msg)
+    }
+
+    @Test
+    fun `a parameter of a function the standard library declares is not renamed`() {
+        openShop()
+        // Open the library's module the way go to definition leads there, and rename `println`'s parameter in it.
+        val def = definition("app.mz", at("app.mz", "println { msg = describe", 2)).single()
+        val libText = Path.of(java.net.URI(def.uri)).toFile().readText()
+        server.textDocumentService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(def.uri, "mezze", 1, libText)))
+        assertNotNull(client.awaitDiagnostics(def.uri, 20_000))
+        val line = libText.lines()[def.range.start.line]
+        val col = Regex("""\{\s*msg\s*}\s*->""").find(line)?.let { line.indexOf("msg", it.range.first) }
+        assertNotNull(col, line)
+        val msg = refusal {
+            server.textDocumentService.rename(RenameParams(TextDocumentIdentifier(def.uri), Position(def.range.start.line, col!!), "text")).get(10, TimeUnit.SECONDS)
+        }
+        assertTrue(msg.contains("outside this project"), msg)
     }
 
     // ===== Types, constructors, fields and operations =====================

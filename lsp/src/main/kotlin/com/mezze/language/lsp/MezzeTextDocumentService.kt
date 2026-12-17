@@ -31,6 +31,9 @@ import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.ErrorType
 import com.mezze.language.parsedast.diagnostics.WarningCode
+import com.mezze.language.typedast.TypedLambda
+import com.mezze.language.typedast.TypedRecord
+import com.mezze.language.typedast.TypedRecordEntry
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.Either3
@@ -3296,8 +3299,8 @@ class MezzeTextDocumentService(
     private fun renameBlocker(occ: Occurrence, sites: List<SymbolSite>): String? {
         val def = sites.firstOrNull { it.isDef }
         if (def?.binderKind == BinderKind.PARAM || (occ.isDef && occ.binderKind == BinderKind.PARAM)) {
-            return "`${occ.name}` is a parameter: its name is the field callers pass (`{ ${occ.name} = … }`), " +
-                "so renaming it changes the function's type — rename the field at every call instead."
+            val (plan, why) = paramPlan(occ, sites)
+            return why ?: if (plan == null) "`${occ.name}` is a parameter whose function could not be found." else null
         }
         if (occ.key.isNamed) {
             val what = namedWhat(occ.key, occ.name)
@@ -3339,6 +3342,217 @@ class MezzeTextDocumentService(
             if (!inProject) return "`${occ.name}` is declared outside this project (${def.uri.substringAfterLast('/')}); it can only be renamed where it is declared."
         }
         return null
+    }
+
+    /**
+     * Renaming a function's parameter worked out: [local] is the parameter's binder and its uses in the body,
+     * [fields] the field naming it at each call and in the function's written type, [calls] each call with the
+     * fields it passes.
+     */
+    private class ParamPlan(
+        val name: String,
+        val function: String,
+        val local: List<SymbolSite>,
+        val fields: List<SymbolSite>,
+        val siblings: Set<String>,
+        val calls: List<Pair<SymbolSite, Set<String>>>,
+        /** Each binder of the parameter with its own sites — one for a function, one per handler for an operation. */
+        val binders: List<Pair<Occurrence, List<SymbolSite>>>,
+    )
+
+    private fun where(uri: String, r: Range) = "${uri.substringAfterLast('/')}:${r.start.line + 1}"
+
+    /**
+     * A parameter's name is the field its callers pass (`greet { name = … }`): renaming it renames that field at
+     * every call too — which needs every call found, each passing the field written out. The plan, or why not
+     * (whatever the new name).
+     */
+    private fun paramPlan(occ: Occurrence, sites: List<SymbolSite>): Pair<ParamPlan?, String?> {
+        val name = occ.name
+        val def = sites.firstOrNull { it.isDef } ?: return null to null
+        fun no(why: String): Pair<ParamPlan?, String?> = null to why
+        val root = projectRootDir?.toPath()?.toAbsolutePath()?.normalize()
+        val defPath = uriToPath(def.uri)?.toAbsolutePath()?.normalize()
+        if (root == null || defPath == null || !defPath.startsWith(root) || root.relativize(defPath).any { it.toString().startsWith(".") }) {
+            return no("`$name` is a parameter of a function declared outside this project (${def.uri.substringAfterLast('/')}): its callers' field is not this project's to rename.")
+        }
+        val st = openDocFor(def.uri) ?: return no("`$name` is a parameter of a function in a file that is not open.")
+        val typed = (st.typeCheckResult ?: lastSuccessfulResult[st.uri])?.typedModule ?: return no("`$name` is a parameter of a function that has not been checked yet.")
+        val lines = st.content.split('\n')
+        val owner = ParamFunctions.ownerOf(typed, lines, def.range) ?: return no("`$name` is a parameter whose function could not be found.")
+        val (fnKey, fnName, annotation) = when (owner) {
+            is ParamFunctions.Owner.Top -> Triple<SymbolKey, String, ParsedTypeAnnotation?>(SymbolKey.Top(owner.decl.hash), owner.decl.name,
+                st.parsedModule?.decls?.filterIsInstance<ParsedLetDecl>()?.firstOrNull { (it.pattern as? ParsedVariablePattern)?.name == owner.decl.name }?.typeAnnotation)
+            is ParamFunctions.Owner.Local -> Triple<SymbolKey, String, ParsedTypeAnnotation?>(SymbolKey.Local(owner.binder.start.line, owner.binder.start.character), owner.name,
+                st.parsedModule?.let { ParamFunctions.localLet(it, lines, owner.name, owner.binder) }?.typeAnnotation)
+            is ParamFunctions.Owner.Unbound -> return no("`$name` is a parameter of a function no `let` names — it is passed, stored or returned as it is written, " +
+                "so whoever calls it, and with which fields, cannot be found.")
+            is ParamFunctions.Owner.Impl -> return no("`$name` is a parameter of the ability operation `${owner.op}`: every impl of it and every method call " +
+                "(which passes its receiver unwritten) would change with it, and that is not done by a rename here.")
+            is ParamFunctions.Owner.Performer -> return effectOpParamPlan(name, owner)
+        }
+        val fields = mutableListOf<SymbolSite>()
+        val (annotated, whyNot) = ParamFunctions.annotationField(lines, annotation, name)
+        whyNot?.let { return no("`$name` is a parameter of `$fnName`, and $it.") }
+        annotated?.let { fields += SymbolSite(def.uri, it, false, name, false, null) }
+
+        // Every place the function is named must be a call of it, passing a record written there.
+        val uses = if (fnKey is SymbolKey.Local) occurrencesOf(st).filter { it.key == fnKey && !it.isDef }.map { SymbolSite(def.uri, it.range, false, it.name, it.punned, null) }
+            else sitesOf(fnKey, fnName, def.uri).filter { !it.isDef && !it.isImport }
+        val modules by lazy { projectModules().associateBy { fileKey(it.uri) } }
+        val callsOf = HashMap<String, Map<Range, ParamFunctions.Call>?>()
+        val calls = mutableListOf<Pair<SymbolSite, Set<String>>>()
+        for (use in uses) {
+            val k = fileKey(use.uri)
+            val text = textOf(use.uri)
+            val byCallee = callsOf.getOrPut(k) {
+                val m = if (k == fileKey(def.uri)) typed else modules[k]?.typed
+                if (m == null || text == null) null else ParamFunctions.calls(m, text.split('\n')).first
+            }
+            if (byCallee == null || text == null) return no("`$fnName` is used in ${use.uri.substringAfterLast('/')}, which has not been checked: its calls there cannot be told apart.")
+            val at = where(use.uri, use.range)
+            val call = byCallee[use.range] ?: return no("`$fnName` is used as a value at $at (passed, stored or returned), so not every call of it can be found " +
+                "— and each call names `$name` as the field it passes.")
+            val arg = call.arg as? TypedRecord ?: return no("The call of `$fnName` at $at passes a record made elsewhere, not written at the call: its `$name` cannot be renamed there.")
+            if (arg.entries.any { it is TypedRecordEntry.Spread }) {
+                return no("The call of `$fnName` at $at spreads a record into its fields (`{ ...r }`): `$name` may come from that record, which is made elsewhere.")
+            }
+            val entry = arg.entries.filterIsInstance<TypedRecordEntry.Field>().firstOrNull { it.name == name }
+                ?: return no("The call of `$fnName` at $at gives only some of its fields: `$name` is passed later, to the function it returns, and that call cannot be followed.")
+            val useLines = text.split('\n')
+            val r = Occurrences.nameIn(useLines, entry.loc, name, last = false)
+                ?: return no("The `$name` the call of `$fnName` at $at passes could not be found in its source.")
+            val site = SymbolSite(use.uri, r, false, name, Occurrences.punnedAt(useLines, r), null)
+            fields += site
+            calls += site to arg.entries.filterIsInstance<TypedRecordEntry.Field>().map { it.name }.toSet()
+        }
+        val siblings = owner.lambda.params.map { it.name }.filter { it != name }.toSet()
+        return ParamPlan(name, "`$fnName`", sites, fields, siblings, calls, listOf(occ to sites)) to null
+    }
+
+    /**
+     * A parameter of an effect operation's handler is a field of the operation's parameter record: the effect
+     * declares it (`find : { id: Int } -> …`), every handler of the operation binds it, every `Repo.find { id = … }`
+     * passes it. The plan renames all of them, or says why not.
+     */
+    private fun effectOpParamPlan(name: String, owner: ParamFunctions.Owner.Performer): Pair<ParamPlan?, String?> {
+        fun no(why: String): Pair<ParamPlan?, String?> = null to why
+        val effect = owner.perf.effectHash
+        val op = owner.op
+        val modules = projectModules()
+        val declModule = modules.firstOrNull { m -> m.typed.effectDecls.any { it.hash == effect } }
+        val effectName = declModule?.typed?.effectDecls?.first { it.hash == effect }?.name
+        val label = "the operation `$op`" + (effectName?.let { " of `$it`" } ?: "")
+        if (declModule == null || effectName == null) {
+            return no("`$name` is a parameter of $label, which an effect outside this project declares: its field is not this project's to rename.")
+        }
+        val declText = textOf(declModule.uri) ?: return no("The declaration of `$effectName` could not be read.")
+        val declLines = declText.split('\n')
+        val declParsed = openDocFor(declModule.uri)?.parsedModule
+            ?: try { MezzeParser().parseWithRecovery(declText, file = uriToPath(declModule.uri)?.fileName?.toString()).module } catch (_: Exception) { null }
+        val declOp = declParsed?.decls?.filterIsInstance<ParsedEffectDecl>()?.firstOrNull { it.name == effectName }?.operations?.firstOrNull { it.name == op }
+            ?: return no("The declaration of $label could not be found.")
+        val declRecord = declOp.paramType as? ParsedRecordType
+        val declEntry = declRecord?.entries?.firstOrNull { it.name == name }
+            ?: return no("`$name` is a parameter of $label, whose declared parameter does not list `$name` as a field to rename with it.")
+        val declRange = Occurrences.nameIn(declLines, declEntry.loc, name, last = false)
+            ?: return no("The `$name` of $label's declaration could not be found in its source.")
+        val fields = mutableListOf(SymbolSite(declModule.uri, declRange, false, name, false, null))
+        val local = mutableListOf<SymbolSite>()
+        val binders = mutableListOf<Pair<Occurrence, List<SymbolSite>>>()
+        val calls = mutableListOf<Pair<SymbolSite, Set<String>>>()
+        val occsByFile = projectOccurrences().associate { (u, e) -> fileKey(u) to e.occs }
+        for (m in modules) {
+            val text = textOf(m.uri) ?: continue
+            val lines = text.split('\n')
+            // Each handler of the operation binds the field: its binder and its uses are renamed.
+            for (perf in m.typed.performerDecls) {
+                if (perf.effectHash != effect) continue
+                val body = perf.operations[op] ?: continue
+                val where0 = where(m.uri, Range(Position(perf.loc.startLine - 1, 0), Position(perf.loc.startLine - 1, 0)))
+                val lambda = body as? TypedLambda ?: return no("The handler of `$op` in `${perf.name}` ($where0) is not written as a function of its fields, so its `$name` cannot be found.")
+                val p = lambda.params.firstOrNull { it.name == name }
+                    ?: return no("The handler of `$op` in `${perf.name}` ($where0) does not name `$name`.")
+                val def = ParamFunctions.paramRange(lines, lambda, p) ?: return no("The `$name` of `$op` in `${perf.name}` ($where0) could not be found in its source.")
+                val key = SymbolKey.Local(def.start.line, def.start.character)
+                val own = occsByFile[fileKey(m.uri)].orEmpty().filter { it.key == key }
+                val defOcc = own.firstOrNull { it.isDef } ?: return no("The `$name` of `$op` in `${perf.name}` ($where0) could not be found in its source.")
+                val sites = own.map { SymbolSite(m.uri, it.range, it.isDef, it.name, it.punned, it.binderKind) }
+                local += sites
+                binders += defOcc to sites
+            }
+            // Each performance of the operation passes the field.
+            val performs = ParamFunctions.calls(m.typed, lines).second.filter { it.effect == effect && it.op == op }
+            // `Repo.find` written anywhere but as a performance passing a record is the operation as a value: who calls
+            // it, with which fields, cannot be followed.
+            val performedAt = performs.mapNotNull { c -> Occurrences.nameIn(lines, c.loc, op, last = false)?.start }.toSet()
+            val written = Regex("""\b${Regex.escape(effectName)}\s*\.\s*${Regex.escape(op)}\b""")
+            for ((ln, lineText) in lines.withIndex()) {
+                val comment = lineText.indexOf('#').let { if (it < 0) lineText.length else it }
+                for (hit in written.findAll(lineText)) {
+                    if (hit.range.first >= comment) continue
+                    val opAt = Position(ln, hit.range.last + 1 - op.length)
+                    // Performed: its record follows (`Repo.find { … }`); written alone, the checker makes the
+                    // function that performs it — a value.
+                    val next = lineText.substring(hit.range.last + 1).trimStart().firstOrNull()
+                        ?: lines.drop(ln + 1).firstOrNull { it.isNotBlank() }?.trimStart()?.firstOrNull()
+                    if (opAt !in performedAt || next != '{') {
+                        return no("`$effectName.$op` is used as a value at ${m.uri.substringAfterLast('/')}:${ln + 1}, so not every performance of it can be found " +
+                            "— and each names `$name` as the field it passes.")
+                    }
+                }
+            }
+            for (c in performs) {
+                val at = "${m.uri.substringAfterLast('/')}:${c.loc.startLine}"
+                val arg = c.arg as? TypedRecord ?: return no("`$effectName.$op` at $at is passed a record made elsewhere, not written at the call: its `$name` cannot be renamed there.")
+                if (arg.entries.any { it is TypedRecordEntry.Spread }) {
+                    return no("`$effectName.$op` at $at spreads a record into its fields (`{ ...r }`): `$name` may come from that record, which is made elsewhere.")
+                }
+                val entry = arg.entries.filterIsInstance<TypedRecordEntry.Field>().firstOrNull { it.name == name }
+                    ?: return no("`$effectName.$op` at $at does not pass `$name` written out.")
+                val r = Occurrences.nameIn(lines, entry.loc, name, last = false)
+                    ?: return no("The `$name` `$effectName.$op` at $at passes could not be found in its source.")
+                val site = SymbolSite(m.uri, r, false, name, Occurrences.punnedAt(lines, r), null)
+                fields += site
+                calls += site to arg.entries.filterIsInstance<TypedRecordEntry.Field>().map { it.name }.toSet()
+            }
+        }
+        val siblings = declRecord.entries.map { it.name }.filter { it != name }.toSet()
+        return ParamPlan(name, "`$effectName.$op`", local, fields, siblings, calls, binders) to null
+    }
+
+    /** Why parameter [plan] cannot be called [newName]: another parameter is, or a call already passes it. */
+    private fun paramClash(plan: ParamPlan, newName: String): String? {
+        if (newName in plan.siblings) return "`$newName` is already a parameter of ${plan.function}."
+        plan.calls.firstOrNull { newName in it.second }?.let { (s, _) ->
+            return "The call of ${plan.function} at ${where(s.uri, s.range)} already passes a field `$newName`."
+        }
+        return null
+    }
+
+    /**
+     * The edits renaming parameter [plan] to [newName]. The binder is written anew (`{ name }` → `{ who }`); a use in
+     * the body written once for a field and the variable keeps the field (`{ name = who }`); a call's field written
+     * once for itself and the caller's variable keeps the variable (`greet { who = name }`) — unless that variable
+     * is the parameter itself (a call in the function's own body), when both change.
+     */
+    private fun paramEdits(plan: ParamPlan, newName: String): Map<String, List<TextEdit>> {
+        val out = LinkedHashMap<String, MutableList<TextEdit>>()
+        val fieldAt = plan.fields.map { fileKey(it.uri) to it.range }.toSet()
+        val bodyAt = plan.local.map { fileKey(it.uri) to it.range }.toSet()
+        for (s in plan.local) {
+            val text = when {
+                s.isDef || !s.punned -> newName
+                (fileKey(s.uri) to s.range) in fieldAt -> newName
+                else -> "${plan.name} = $newName"
+            }
+            out.getOrPut(s.uri) { mutableListOf() } += TextEdit(s.range, text)
+        }
+        for (s in plan.fields) {
+            if ((fileKey(s.uri) to s.range) in bodyAt) continue
+            out.getOrPut(s.uri) { mutableListOf() } += TextEdit(s.range, if (s.punned) "$newName = ${plan.name}" else newName)
+        }
+        return out.mapValues { (_, es) -> es.distinctBy { it.range }.sortedWith(compareBy({ it.range.start.line }, { it.range.start.character })) }
     }
 
     /** Why renaming to [newName] would change what the program means — or null when it would not. */
@@ -6568,6 +6782,12 @@ class MezzeTextDocumentService(
             val sites = sitesOf(occ.key, occ.name, uri)
             renameBlocker(occ, sites)?.let { renameRefused(it) }
             if (newName == occ.name) return@supplyAsync WorkspaceEdit(emptyMap())
+            val param = if (sites.firstOrNull { it.isDef }?.binderKind == BinderKind.PARAM) paramPlan(occ, sites).first else null
+            if (param != null) {
+                paramClash(param, newName)?.let { renameRefused(it) }
+                for ((binder, own) in param.binders) renameClash(binder, own, newName)?.let { renameRefused(it) }
+                return@supplyAsync WorkspaceEdit(paramEdits(param, newName))
+            }
             renameClash(occ, sites, newName)?.let { renameRefused(it) }
 
             val editsByFile = LinkedHashMap<String, MutableList<TextEdit>>()
