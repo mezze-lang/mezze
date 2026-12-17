@@ -233,7 +233,16 @@ internal fun ParseSession.parseLetBindingWithVisibility(stream: TokenStream, vis
                                     is ParseResult.Failure -> expr
                                 }
                             }
-                            is ParseResult.Failure -> assign
+                            // `let f  {} -> 1`, `let f: { x: Int } Int = …`: what the `=` follows.
+                            is ParseResult.Failure -> if (typeAnnotation == null) stream4.gotFailure(
+                                "Expected `=` (or `: Type`) after the name the `let` binds, but got ",
+                                hints = listOf("a binding is written `let name = value`"),
+                            ) else stream4.gotFailure(
+                                "Expected `=` after the type annotation, but got ",
+                                hints = if (typeAnnotation is ParsedRecordType && stream4.current()?.line == stream4.peek(-1)?.line)
+                                    listOf("if `{ … }` are a function's parameters, its `->` and return type are missing: `{ x: Int } -> Int`")
+                                else listOf("a binding with a type is written `let name: Type = value`"),
+                            )
                         }
                     }
                     is ParseResult.Failure -> patternResult

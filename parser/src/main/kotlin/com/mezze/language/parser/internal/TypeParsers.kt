@@ -429,11 +429,29 @@ internal val ParseSession.seqTypeAnnotation: Parser<ParsedTypeAnnotation>
         }
     }
 
+/**
+ * The kinds of type, tried in turn. When none starts at the token, that is said as such: the
+ * alternation's own failure names the first kind it tried ("Expected '['"), which is one way a
+ * type can start, not what was expected.
+ */
+private fun typeAlternatives(vararg kinds: Parser<ParsedTypeAnnotation>): Parser<ParsedTypeAnnotation> {
+    val alternatives = Parsers.oneOf(*kinds)
+    return { stream ->
+        when (val r = alternatives(stream)) {
+            is ParseResult.Failure ->
+                if (!r.isFatal && r.code == com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED &&
+                    r.position == stream.getSourcePosition()
+                ) stream.gotFailure("Expected a type, but got ") else r
+            else -> r
+        }
+    }
+}
+
 // Primary type annotation parser
 internal val ParseSession.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(0) {
-            Parsers.oneOf(
+            typeAlternatives(
                 seqTypeAnnotation,
                 parenTypeAnnotation,
                 recordTypeAnnotationParser,
@@ -447,7 +465,7 @@ internal val ParseSession.primaryTypeAnnotation: Parser<ParsedTypeAnnotation>
 internal val ParseSession.atomicTypeAnnotation: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(1) {
-            Parsers.oneOf(
+            typeAlternatives(
                 seqTypeAnnotation,
                 parenTypeAnnotation,
                 recordTypeAnnotationParser,
@@ -688,7 +706,7 @@ internal val ParseSession.variantTypeAnnotationParser: Parser<ParsedTypeAnnotati
 internal val ParseSession.simpleTypeArgument: Parser<ParsedTypeAnnotation>
     get() = { stream ->
         memo(2) {
-            Parsers.oneOf(
+            typeAlternatives(
                 variantTypeAnnotationParser,
                 seqTypeAnnotation,
                 parenTypeAnnotation,

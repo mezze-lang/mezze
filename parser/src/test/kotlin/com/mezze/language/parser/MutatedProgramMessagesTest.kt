@@ -169,7 +169,30 @@ class MutatedProgramMessagesTest {
         assertError("use then std::nat\n", "Expected a module path after `use`, but got 'then'", 1, 5)
     }
 
+    @Test
+    fun `no type where a type goes says a type, not the first kind tried`() {
+        // Was "Expected '[' but got '}'": the seq type is only the first kind the parser tries.
+        assertError(
+            "ability Ord for 'a where {\n  lt: { it: 'a, r:  } -> Bool\n}\n",
+            "Expected a type, but got '}'", 2, 21,
+        )
+    }
+
     // ── Declarations ──
+
+    @Test
+    fun `a let without its equals says what it follows`() {
+        // Were "Expected '=' but got '{'" and "Expected '=' but got 'Int'".
+        assertError(
+            "let main  {} -> 2\n",
+            "Expected `=` (or `: Type`) after the name the `let` binds, but got '{'", 1, 11,
+        )
+        assertError(
+            "let f: { x: Int }  Int = { x } -> x\n",
+            "Expected `=` after the type annotation, but got 'Int'", 1, 20,
+            "its `->` and return type are missing",
+        )
+    }
 
     @Test
     fun `a declaration word without its name says whose name`() {

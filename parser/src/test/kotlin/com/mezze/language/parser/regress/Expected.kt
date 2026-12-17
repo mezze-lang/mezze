@@ -65,7 +65,7 @@ object Expected {
         Case("B", "parse", "type") to
             "ERR Expected the type's name after `type`, but got end of file @4 1:5 UNCATEGORIZED [a type is written `type Name = \u2026`]",
         Case("B", "parse", "let x: = 1") to
-            "ERR Expected '[' but got '=' @7 1:8 UNCATEGORIZED []",
+            "ERR Expected a type, but got '=' @7 1:8 UNCATEGORIZED []",
         Case("B", "parse", "let x: { a: Int = 1") to
             "ERR Expected `,` or `}` after the record type field `a`, but got '=' @16 1:17 UNCATEGORIZED [fields are separated by commas: `{ a: Type, other: Type }`, the record type's `{` is at line 1, column 8]",
         Case("B", "parse", "let f = { a: Int, } ->") to
