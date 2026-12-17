@@ -139,10 +139,20 @@ object CompletionEngine {
         // user is naming a type. Keep only type-shaped items.
         val inTypeAnnotation = isInTypeAnnotationPosition(ctx, line, character)
         val filtered = if (inTypeAnnotation) {
-            items.filter { it.kind.let { k ->
+            val typeItems = items.filter { it.kind.let { k ->
                 k == CompletionKind.Struct || k == CompletionKind.Enum ||
                 k == CompletionKind.Class || k == CompletionKind.TypeParameter
             } }
+            // The built-in types are always in scope: `Int`, `Str`, `List`, `Option`, … — the types written most.
+            val have = typeItems.map { it.label }.toSet()
+            typeItems + com.mezze.language.ast.BuiltinTypeDocs.names.filter { it !in have }.sorted().map { name ->
+                val doc = com.mezze.language.ast.BuiltinTypeDocs.of(name)
+                candidate(name) {
+                    kind = CompletionKind.Struct
+                    detail = doc?.shape ?: name
+                    documentation = doc?.what
+                }
+            }
         } else items
 
         // Type-directed GENERATION: when the cursor sits at a position with a
@@ -183,7 +193,11 @@ object CompletionEngine {
                 CompletionKind.Keyword -> "4"
                 else -> "2"
             }
-            item.apply { sortText = "${tier}_${label}" }
+            // A member of a module imported whole (`list::fold_left`) after the names this module has in scope by
+            // themselves: a `use std::collections::list` brings 105 of them, and alphabetically they came between
+            // `label` and `mk_user`.
+            val sub = if ("::" in item.label) "z" else ""
+            item.apply { sortText = "${tier}${sub}_${label}" }
         }
     }
 
@@ -1790,24 +1804,30 @@ object CompletionEngine {
         val lineText = lines.getOrNull(line) ?: return null
         val before = lineText.substring(0, character.coerceIn(0, lineText.length))
         val prefix = Regex("[A-Za-z_][A-Za-z0-9_]*$").find(before)?.value ?: ""
-        val head = before.dropLast(prefix.length)
-        val inConstraint = Regex("\\bwith\\b[^<>]*$").containsMatchIn(head)
-        val inEffectRow = head.lastIndexOf('<') > head.lastIndexOf('>')
+        // The code before the name: a string's text is not code (`"<$(u.` has no effect row in it).
+        val head = codeOnly(before.dropLast(prefix.length))
+        val inConstraint = Regex("\\bwith\\b[^<>=]*$").containsMatchIn(head)
+        // A row opens after a type (`-> Str <`, `-> {} <`, `-> 'a <`), not after a value (`n < li` compares).
+        val open = head.lastIndexOf('<')
+        val inEffectRow = open > head.lastIndexOf('>') &&
+            Regex("[A-Z][A-Za-z0-9_]*\\s*$|[})]\\s*$|'[a-z][A-Za-z0-9_]*\\s*$").containsMatchIn(head.substring(0, open)) &&
+            Regex("^[A-Za-z0-9_,\\s:.]*$").matches(head.substring(open + 1))
         if (!inConstraint && !inEffectRow) return null
 
+        // A constraint names abilities; a row names effects.
         val pm = ctx.parsedModule
         val names = LinkedHashSet<String>()
         pm?.decls?.forEach {
             when (it) {
-                is ParsedAbilityDecl -> names.add(it.name)
-                is ParsedEffectDecl -> names.add(it.name)
+                is ParsedAbilityDecl -> if (inConstraint) names.add(it.name)
+                is ParsedEffectDecl -> if (!inConstraint) names.add(it.name)
                 else -> {}
             }
         }
         ctx.typeCheckResult?.resolvedImports?.forEach {
-            if (it.kind == ImportKind.ABILITY || it.kind == ImportKind.EFFECT) names.add(it.localName)
+            if ((inConstraint && it.kind == ImportKind.ABILITY) || (!inConstraint && it.kind == ImportKind.EFFECT)) names.add(it.localName)
         }
-        ctx.typeCheckResult?.importedAbilities?.keys?.forEach { names.add(it) }
+        if (inConstraint) ctx.typeCheckResult?.importedAbilities?.keys?.forEach { names.add(it) }
 
         return names
             .filter { prefix.isEmpty() || it.startsWith(prefix) }
@@ -1817,6 +1837,29 @@ object CompletionEngine {
                     detail = if (inConstraint) "ability" else "effect"
                 }
             }
+    }
+
+    /** [text] with the text of its string literals blanked — what is left is code, `$( … )` holes included. */
+    private fun codeOnly(text: String): String {
+        val out = StringBuilder(text.length)
+        var inString = false
+        var hole = 0
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                inString && hole == 0 && c == '\\' -> { out.append("  "); i += 2; continue }
+                inString && hole == 0 && c == '"' -> { inString = false; out.append(c) }
+                inString && hole == 0 && c == '$' && text.getOrNull(i + 1) == '(' -> { hole = 1; out.append("$("); i += 2; continue }
+                inString && hole == 0 -> out.append(' ')
+                inString && c == '(' -> { hole++; out.append(c) }
+                inString && c == ')' -> { hole--; out.append(c) }
+                !inString && c == '"' -> { inString = true; out.append(c) }
+                else -> out.append(c)
+            }
+            i++
+        }
+        return out.toString().let { if (out.length > text.length) it.substring(0, text.length) else it }
     }
 
     private fun getKeywordCompletions(atTopLevel: Boolean): List<CompletionCandidate> {

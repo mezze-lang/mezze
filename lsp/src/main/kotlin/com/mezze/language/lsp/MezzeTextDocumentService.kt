@@ -569,6 +569,7 @@ class MezzeTextDocumentService(
 
         // Remove document state
         documents.remove(uri)
+        occCache.remove(uri)
 
         // Drop the cached TypeCheckResult too — it pins a whole
         // TypedModule (multi-MB once stdlib imports are resolved) and was
@@ -1291,6 +1292,7 @@ class MezzeTextDocumentService(
         resolveFileUri = ::resolveExistingFileUri,
         docFromStore = ::findDocFromStore,
         storeAbilityDecls = ::storeAbilityDecls,
+        parsedModuleOf = { mp -> parsedModuleAt(mp)?.second },
     )
 
     /**
@@ -1489,7 +1491,13 @@ class MezzeTextDocumentService(
             }
         }
 
+        // 0d. What the typed tree does not point at, or points at the wrong place for: a module path or a name
+        // in a `use`, a module qualifier (`list` of `list::fold_left`), a local (resolved by scope), a type or a
+        // constructor name, a record field, a qualified call into a module imported whole.
+        definitionBySource(state, position, word)?.let { return it }
+
         // 1. Try TypedAST position lookup — finds the exact expression at cursor
+
         val typedModule = result?.typedModule
         if (typedModule != null) {
             val lookupLine = position.line + 1
@@ -1640,6 +1648,223 @@ class MezzeTextDocumentService(
 
         return emptyList()
     }
+
+    // ========== Definitions by source ==========
+
+    /** Where [name] is written in the declaration at [loc] of the file [uri] — or the declaration's start. */
+    private fun nameLocation(uri: String, loc: Loc, name: String): Location {
+        val lines = textOf(uri)?.split('\n')
+        val r = lines?.let { Occurrences.nameIn(it, loc, name, last = false) }
+            ?: Range(Position(loc.startLine - 1, loc.startCol - 1), Position(loc.startLine - 1, loc.startCol - 1))
+        return Location(uri, r)
+    }
+
+    private fun moduleStart(uri: String) = Location(uri, Range(Position(0, 0), Position(0, 0)))
+
+    /** The parsed source of module [modulePath] and its URI: an open document, the checker's cache, else the file. */
+    private fun parsedModuleAt(modulePath: String): Pair<String, ParsedModule>? {
+        val uri = resolveModulePathToUri(modulePath) ?: return null
+        openDocFor(uri)?.parsedModule?.let { return uri to it }
+        com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[modulePath]?.parsedModule?.let { return uri to it }
+        val text = textOf(uri) ?: return null
+        return try { uri to MezzeParser().parseWithRecovery(text, file = uriToPath(uri)?.fileName?.toString()).module } catch (_: Exception) { null }
+    }
+
+    /** This document, then every module it imports, as (uri, parsed module). */
+    private fun visibleModules(state: DocumentState): Sequence<Pair<String, ParsedModule>> = sequence {
+        state.parsedModule?.let { yield(state.uri to it) }
+        val seen = mutableSetOf<String>()
+        for (decl in state.parsedModule?.decls.orEmpty()) {
+            val path = when (decl) {
+                is ParsedUseDecl -> decl.path
+                is ParsedPubUseDecl -> decl.path
+                else -> null
+            } ?: continue
+            val modulePath = when (path) {
+                is ParsedUsePath.Module -> path.path.toString()
+                is ParsedUsePath.Selective -> path.modulePath.toString()
+            }
+            if (!seen.add(modulePath)) continue
+            parsedModuleAt(modulePath)?.let { yield(it) }
+        }
+    }
+
+    /** The module path a qualifier (`list`, or `t` of `use util::text as t`) stands for in this document. */
+    private fun moduleOfQualifier(state: DocumentState, qualifier: String): String? {
+        for (decl in state.parsedModule?.decls.orEmpty()) {
+            val (path, alias) = when (decl) {
+                is ParsedUseDecl -> decl.path to decl.alias
+                is ParsedPubUseDecl -> decl.path to decl.alias
+                else -> continue
+            }
+            if (path is ParsedUsePath.Module && (alias ?: path.path.shortName) == qualifier) return path.path.toString()
+        }
+        return null
+    }
+
+    /** The declaration of a top-level name, type, effect or ability [name] in [pm] (in [uri]). */
+    private fun declIn(uri: String, pm: ParsedModule, name: String): Location? {
+        for (decl in pm.decls) {
+            val hit = when (decl) {
+                is ParsedLetDecl -> (decl.pattern as? ParsedVariablePattern)?.name == name
+                is ParsedTypeDecl -> decl.name == name
+                is ParsedAbilityDecl -> decl.name == name
+                is ParsedEffectDecl -> decl.name == name
+                else -> false
+            }
+            if (hit) return nameLocation(uri, decl.loc, name)
+        }
+        return null
+    }
+
+    /** The type declaring [name], or the variant constructor [name], among the modules this document sees. */
+    private fun typeOrConstructorDecl(state: DocumentState, name: String): Location? {
+        for ((uri, pm) in visibleModules(state)) {
+            for (decl in pm.decls.filterIsInstance<ParsedTypeDecl>()) {
+                if (decl.name == name) return nameLocation(uri, decl.loc, name)
+                val def = decl.definition as? com.mezze.language.parsedast.ParsedVariantDef ?: continue
+                def.constructors.firstOrNull { it.name == name }?.let { return nameLocation(uri, it.loc, name) }
+            }
+        }
+        return null
+    }
+
+    /**
+     * The declaration of field [field] of a record with exactly the fields [fields]: a record type, or a variant
+     * constructor's payload, among the modules this document sees. Record types are structural, so the field set
+     * is what names the declaration.
+     */
+    private fun fieldDecl(state: DocumentState, fields: Set<String>, field: String): Location? {
+        val candidates = mutableListOf<Location>()
+        for ((uri, pm) in visibleModules(state)) {
+            for (decl in pm.decls.filterIsInstance<ParsedTypeDecl>()) {
+                when (val def = decl.definition) {
+                    is com.mezze.language.parsedast.ParsedRecordDef ->
+                        if (def.fields.map { it.name }.toSet() == fields) {
+                            def.fields.firstOrNull { it.name == field }?.let { candidates += nameLocation(uri, it.loc, field) }
+                        }
+                    is com.mezze.language.parsedast.ParsedVariantDef -> for (c in def.constructors) {
+                        val rec = c.dataType as? com.mezze.language.parsedast.ParsedRecordType ?: continue
+                        if (rec.entries.map { it.name }.toSet() == fields) {
+                            rec.entries.firstOrNull { it.name == field }?.let { candidates += nameLocation(uri, it.loc, field) }
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+        // Two declarations with the same fields: the field is either — say nothing rather than guess.
+        return candidates.singleOrNull()
+    }
+
+    private fun recordFieldNames(t: MezzeType): Set<String>? = when (t) {
+        is MezzeType.RecordType -> t.fields.keys
+        else -> null
+    }
+
+    private fun definitionBySource(state: DocumentState, position: Position, word: String): List<Location>? {
+        val lines = state.content.split('\n')
+        val line = lines.getOrNull(position.line) ?: return null
+        val pm = state.parsedModule
+        val lspLine = position.line + 1
+        val col1 = position.character + 1
+
+        // In a `use`: a module path segment → that module; an imported name → its declaration; the alias → the module.
+        for (decl in pm?.decls.orEmpty()) {
+            val (path, alias) = when (decl) {
+                is ParsedUseDecl -> decl.path to decl.alias
+                is ParsedPubUseDecl -> decl.path to decl.alias
+                else -> continue
+            }
+            if (!locContains(decl.loc, lspLine, col1)) {
+                // `as t` may sit past the path's span.
+                if (alias != null && word == alias && decl.loc.startLine == lspLine && path is ParsedUsePath.Module) {
+                    resolveModulePathToUri(path.path.toString())?.let { return listOf(moduleStart(it)) }
+                }
+                continue
+            }
+            val segments = when (path) {
+                is ParsedUsePath.Module -> path.path.segments
+                is ParsedUsePath.Selective -> path.modulePath.segments
+            }
+            val modulePath = segments.joinToString("::")
+            path.segmentLocs.forEachIndexed { i, segLoc ->
+                if (locContains(segLoc, lspLine, col1)) {
+                    val prefix = segments.take(i + 1).joinToString("::")
+                    resolveModulePathToUri(prefix)?.let { return listOf(moduleStart(it)) }
+                    return emptyList()
+                }
+            }
+            if (path is ParsedUsePath.Selective) {
+                val item = path.items.firstOrNull { locContains(it.loc, lspLine, col1) }
+                if (item != null) {
+                    val (uri, target) = parsedModuleAt(modulePath) ?: return null
+                    return listOfNotNull(declIn(uri, target, item.name))
+                }
+            }
+            if (alias != null && word == alias) resolveModulePathToUri(modulePath)?.let { return listOf(moduleStart(it)) }
+            return null
+        }
+
+        // A module qualifier: `list` of `list::fold_left`, `t` of `t::greet`.
+        val cur = position.character.coerceIn(0, line.length)
+        var we = cur; while (we < line.length && Occurrences.isIdent(line[we])) we++
+        var ws = cur; while (ws > 0 && Occurrences.isIdent(line[ws - 1])) ws--
+        if (line.startsWith("::", we)) {
+            moduleOfQualifier(state, word)?.let { mp -> resolveModulePathToUri(mp)?.let { return listOf(moduleStart(it)) } }
+        }
+        // A name qualified by a module imported whole: `list::fold_left`.
+        val qual = Regex("([A-Za-z_][A-Za-z0-9_]*)::$").find(line.substring(0, ws))?.groupValues?.get(1)
+        if (qual != null) {
+            val mp = moduleOfQualifier(state, qual)
+            if (mp != null) parsedModuleAt(mp)?.let { (uri, target) -> declIn(uri, target, word)?.let { return listOf(it) } }
+        }
+
+        // A local: its binder, resolved by scope.
+        symbolAt(state, position)?.let { occ ->
+            if (occ.key is SymbolKey.Local) {
+                val def = occurrencesOf(state).firstOrNull { it.key == occ.key && it.isDef } ?: return null
+                return listOf(Location(state.uri, def.range))
+            }
+        }
+
+        // A record field: of a field access (`u.name`), or a label in a record literal / constructor payload.
+        val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule
+        if (typed != null && word.first().isLowerCase()) {
+            val lookup = TypedAstLookup.findAtPosition(typed, lspLine, col1)
+            val expr = (lookup as? TypedAstLookup.LookupResult.Expr)?.expr
+            val fields: Set<String>? = when (expr) {
+                is com.mezze.language.typedast.TypedFieldAccess ->
+                    if (expr.field == word && ws > 0 && line[ws - 1] == '.') recordFieldNames(expr.record.type) else null
+                is com.mezze.language.typedast.TypedRecord ->
+                    if (expr.entries.any { it is com.mezze.language.typedast.TypedRecordEntry.Field && it.name == word && locContains(it.loc, lspLine, col1) })
+                        recordFieldNames(expr.type) else null
+                is com.mezze.language.typedast.TypedVariantConstruct -> {
+                    val rec = expr.payload as? com.mezze.language.typedast.TypedRecord
+                    if (rec != null && rec.entries.any { it is com.mezze.language.typedast.TypedRecordEntry.Field && it.name == word && locContains(it.loc, lspLine, col1) })
+                        recordFieldNames(rec.type) else null
+                }
+                else -> null
+            }
+            if (fields != null && word in fields) fieldDecl(state, fields, word)?.let { return listOf(it) }
+        }
+
+        // A type or constructor name (not an effect/ability qualifier `Repo.find`, handled above).
+        if (word.first().isUpperCase() && !line.startsWith(".", we)) {
+            typeOrConstructorDecl(state, word)?.let { return listOf(it) }
+        }
+
+        // A method called on a value (`x.describe {}`) that is no record field: the ability operation of that
+        // name, when exactly one ability this document sees declares it.
+        if (ws > 0 && line[ws - 1] == '.' && word.first().isLowerCase() && (line.startsWith(" {", we) || line.startsWith("{", we))) {
+            val ops = visibleModules(state).flatMap { (uri, m) ->
+                m.decls.filterIsInstance<ParsedAbilityDecl>().flatMap { a -> a.operations.filter { it.name == word }.map { nameLocation(uri, it.loc, word) } }
+            }.toList()
+            ops.singleOrNull()?.let { return listOf(it) }
+        }
+        return null
+    }
+
 
     /**
      * Translate an imported decl's content hash into a Location that
@@ -1816,7 +2041,7 @@ class MezzeTextDocumentService(
         }
 
         for (f in candidates) {
-            if (f.isFile) return f.toURI().toString()
+            if (f.isFile) return f.toPath().toUri().toString()
         }
 
         // 4. Last resort: extract from the JAR. Each call writes a fresh
@@ -2228,7 +2453,7 @@ class MezzeTextDocumentService(
         // same-file effect/ability decl would be dropped to plain text.
         // A project-relative name (SourcePaths) stands for the file under the project it was built in.
         val onDisk = if (file.startsWith("file:")) null else com.mezze.language.parsedast.SourcePaths.resolve(file, null).toFile()
-        val asUri = if (onDisk == null) file else onDisk.toURI().toString()
+        val asUri = if (onDisk == null) file else onDisk.toPath().toUri().toString()
         if (documents.containsKey(asUri)) return asUri
         // Already a file: URI — keep only if the target exists.
         if (file.startsWith("file:")) {
@@ -2237,7 +2462,12 @@ class MezzeTextDocumentService(
             } catch (_: Exception) { null }
         }
         // A plain path — keep only if it exists on disk.
-        onDisk?.takeIf { it.isFile }?.let { return it.toURI().toString() }
+        onDisk?.takeIf { it.isFile }?.let { return it.toPath().toUri().toString() }
+        // An open document is analysed under its bare file name (`store.mz`): the open document that IS that file,
+        // when exactly one is.
+        if (!file.contains('/') && !file.contains('\\')) {
+            documents.keys.filter { it.endsWith("/$file") }.singleOrNull()?.let { return it }
+        }
         // Recover a stable stdlib path: pull the `std/…/foo.mz` tail and map it
         // back to a `std::…` module path the resolver understands.
         val normalized = file.replace('\\', '/')
@@ -2457,107 +2687,79 @@ class MezzeTextDocumentService(
         return CompletableFuture.supplyAsync {
             val uri = params.textDocument.uri
             val state = documents[uri] ?: return@supplyAsync emptyList()
+            // The outline is the PARSED module — it holds every declaration that parses, whether or not the module
+            // type-checks; the types shown come from the typed module when there is one.
+            val parsed = state.parsedModule ?: return@supplyAsync emptyList()
+            val typed = (state.typeCheckResult ?: lastSuccessfulResult[uri])?.typedModule
+            val typedLets = typed?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()?.associateBy { it.name }.orEmpty()
+            val lines = state.content.split('\n')
+            fun sym(name: String, kind: SymbolKind, loc: Loc, detail: String? = null, children: List<DocumentSymbol> = emptyList()) =
+                createDocumentSymbol(lines, name, kind, loc, detail, children)
 
-            val result = state.typeCheckResult ?: return@supplyAsync emptyList()
-
-            val symbols = mutableListOf<Either<SymbolInformation, DocumentSymbol>>()
-
-            // Add let binding symbols from TypedModule
-            result.typedModule?.decls
-                ?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
-                ?.forEach { decl ->
-                    val symbol = createDocumentSymbol(
-                        name = decl.name,
-                        kind = SymbolKind.Function,
-                        location = decl.loc,
-                        detail = shownType(decl.scheme.type)
-                    )
-                    if (symbol != null) {
-                        symbols.add(Either.forRight(symbol))
-                    }
-                }
-
-            // Add type symbols from the parsed module, with record fields /
-            // variant constructors as CHILD symbols so the outline / breadcrumb
-            // shows the type's shape (#100).
-            state.parsedModule?.decls?.filterIsInstance<ParsedTypeDecl>()?.forEach { decl ->
-                val (kind, children) = when (val def = decl.definition) {
-                    is com.mezze.language.parsedast.ParsedRecordDef -> SymbolKind.Struct to
-                        def.fields.mapNotNull { f ->
-                            createDocumentSymbol(f.name, SymbolKind.Field, f.loc)
-                        }
-                    is com.mezze.language.parsedast.ParsedVariantDef -> SymbolKind.Enum to
-                        def.constructors.mapNotNull { c ->
-                            createDocumentSymbol(c.name, SymbolKind.EnumMember, c.loc)
-                        }
-                    is com.mezze.language.parsedast.ParsedNewtypeDef -> SymbolKind.Struct to emptyList()
-                    is com.mezze.language.parsedast.ParsedTypeAliasDef -> SymbolKind.TypeParameter to emptyList()
-                }
-                val symbol = createDocumentSymbol(decl.name, kind, decl.loc, children = children)
-                if (symbol != null) symbols.add(Either.forRight(symbol))
-            }
-
-            // Add effect symbols with their operations as CHILD symbols, so the
-            // outline/breadcrumb shows the effect's shape (`State > get, set`).
-            state.parsedModule?.decls?.filterIsInstance<ParsedEffectDecl>()?.forEach { decl ->
-                val children = decl.operations.mapNotNull { op ->
-                    createDocumentSymbol(op.name, SymbolKind.Method, op.loc)
-                }
-                val symbol = createDocumentSymbol(decl.name, SymbolKind.Interface, decl.loc, children = children)
-                if (symbol != null) symbols.add(Either.forRight(symbol))
-            }
-
-            // Add ability symbols with their operations as CHILD symbols.
-            state.parsedModule?.decls?.filterIsInstance<ParsedAbilityDecl>()?.forEach { decl ->
-                val children = decl.operations.mapNotNull { op ->
-                    createDocumentSymbol(op.name, SymbolKind.Method, op.loc)
-                }
-                val symbol = createDocumentSymbol(decl.name, SymbolKind.Interface, decl.loc, children = children)
-                if (symbol != null) symbols.add(Either.forRight(symbol))
-            }
-
-            // Add impls to the outline (`impl Show for Int`, `impl State for
-            // Counter`) with their implemented ops as children — Class symbols
-            // so they read as a distinct group under the breadcrumb.
-            state.parsedModule?.decls?.forEach { decl ->
+            val symbols = mutableListOf<DocumentSymbol>()
+            for (decl in parsed.decls) {
                 when (decl) {
+                    is ParsedLetDecl -> {
+                        val name = (decl.pattern as? ParsedVariablePattern)?.name ?: continue
+                        val t = typedLets[name]?.scheme?.type
+                        val isFn = decl.value is ParsedLambda || t is MezzeType.FunctionType
+                        symbols += sym(name, if (isFn) SymbolKind.Function else SymbolKind.Constant, decl.loc, t?.let { shownType(it) })
+                    }
+                    // Record fields / variant constructors are CHILD symbols, so the outline / breadcrumb shows the
+                    // type's shape (#100).
+                    is ParsedTypeDecl -> {
+                        val (kind, children) = when (val def = decl.definition) {
+                            is com.mezze.language.parsedast.ParsedRecordDef -> SymbolKind.Struct to
+                                def.fields.map { f -> sym(f.name, SymbolKind.Field, f.loc, HoverInfo.formatTypeAnnotation(f.type)) }
+                            is com.mezze.language.parsedast.ParsedVariantDef -> SymbolKind.Enum to
+                                def.constructors.map { c -> sym(c.name, SymbolKind.EnumMember, c.loc, c.dataType?.let { HoverInfo.formatTypeAnnotation(it) }) }
+                            is com.mezze.language.parsedast.ParsedNewtypeDef -> SymbolKind.Struct to emptyList()
+                            is com.mezze.language.parsedast.ParsedTypeAliasDef -> SymbolKind.TypeParameter to emptyList()
+                        }
+                        symbols += sym(decl.name, kind, decl.loc, children = children)
+                    }
+                    is ParsedEffectDecl -> symbols += sym(decl.name, SymbolKind.Interface, decl.loc, "effect",
+                        decl.operations.map { op -> sym(op.name, SymbolKind.Method, op.loc) })
+                    is ParsedAbilityDecl -> symbols += sym(decl.name, SymbolKind.Interface, decl.loc, "ability",
+                        decl.operations.map { op -> sym(op.name, SymbolKind.Method, op.loc) })
                     is com.mezze.language.parsedast.ParsedImplAbilityDecl -> {
                         val target = decl.targetTypes.joinToString(", ") { HoverInfo.formatTypeAnnotation(it) }
                         val name = "impl ${decl.abilityName ?: "?"}" + if (target.isNotEmpty()) " for $target" else ""
-                        val children = decl.operations.mapNotNull { createDocumentSymbol(it.name, SymbolKind.Method, it.loc) }
-                        createDocumentSymbol(name, SymbolKind.Class, decl.loc, children = children)
-                            ?.let { symbols.add(Either.forRight(it)) }
+                        symbols += sym(name, SymbolKind.Class, decl.loc, children = decl.operations.map { sym(it.name, SymbolKind.Method, it.loc) })
                     }
                     is ParsedPerformerDecl -> {
                         val name = "impl ${decl.effect.localName} for ${decl.performerName}"
-                        val children = decl.operations.mapNotNull { createDocumentSymbol(it.name, SymbolKind.Method, it.loc) }
-                        createDocumentSymbol(name, SymbolKind.Class, decl.loc, children = children)
-                            ?.let { symbols.add(Either.forRight(it)) }
+                        symbols += sym(name, SymbolKind.Class, decl.loc, children = decl.operations.map { sym(it.name, SymbolKind.Method, it.loc) })
                     }
                     else -> {}
                 }
             }
-
-            symbols
+            symbols.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }
         }
     }
 
+    /**
+     * A symbol whose range is its whole declaration [loc] and whose selection range is where its [name] is
+     * written in it (`mk_user` of `pub let mk_user = …`, not the `pub`); an impl, named for its header, selects
+     * the header's first line.
+     */
     private fun createDocumentSymbol(
+        lines: List<String>,
         name: String,
         kind: SymbolKind,
-        location: Loc?,
+        loc: Loc,
         detail: String? = null,
         children: List<DocumentSymbol> = emptyList()
-    ): DocumentSymbol? {
-        if (location == null) return null
-
-        val range = Range(
-            Position(location.startLine - 1, location.startCol - 1),
-            Position(location.startLine - 1, location.startCol + name.length - 1)
-        )
-
-        return DocumentSymbol(name, kind, range, range, detail, children)
+    ): DocumentSymbol {
+        val start = Position(loc.startLine - 1, loc.startCol - 1)
+        val endLine = (loc.endLine - 1).coerceAtLeast(start.line)
+        val endCol = if (endLine == start.line) loc.endCol.coerceAtLeast(start.character) else loc.endCol.coerceAtLeast(0)
+        val range = Range(start, Position(endLine, endCol))
+        val selection = Occurrences.nameIn(lines, loc, name, last = false)
+            ?: Range(start, Position(start.line, minOf(lines.getOrNull(start.line)?.length ?: start.character, if (endLine == start.line) endCol else Int.MAX_VALUE)))
+        return DocumentSymbol(name, kind, range, selection, detail, children)
     }
+
 
     // ========== Code Lens ==========
 
@@ -2631,17 +2833,8 @@ class MezzeTextDocumentService(
             // store-only, so single-file mode showed a misleading "0
             // references" on functions that clicking would happily peek.
             for (decl in typedModule.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()) {
-                val storeCount = store?.getUsages(decl.hash)?.size ?: 0
-                val count = if (storeCount > 0) storeCount else {
-                    val locs = mutableListOf<Location>()
-                    // Count references to THIS top-level binder (by hash), not
-                    // every same-named occurrence — a local `x` shadowing a
-                    // top-level `x` must not inflate the top-level's count. (L1)
-                    collectBindingOccurrences(
-                        typedModule, BinderKey.TopLevel(decl.hash), decl.name, uri, locs
-                    )
-                    locs.size
-                }
+                // The uses `references` lists for it — not its own declaration, not the `use` lines naming it.
+                val count = sitesOf(SymbolKey.Top(decl.hash), decl.name, uri, withImports = false).count { !it.isDef }
                 lensAt(decl.loc, decl.name, count, "reference", "references", "mezze.showReferences")
             }
 
@@ -2705,16 +2898,12 @@ class MezzeTextDocumentService(
             if (position.line >= lines.size) return@supplyAsync emptyList()
             val word = HoverInfo.extractWordAt(lines[position.line], position.character) ?: return@supplyAsync emptyList()
 
-            val locations = mutableListOf<Location>()
-
             // Ability / effect NAME references. These names live in decl
             // headers, impl headers, `with X` constraints, and `<X>` effect
-            // rows — none of which the typed AST carries as references, so the
-            // hash-based path below returns nothing. Handle them here across
-            // every open document. (Declaration is always included; abilities/
-            // effects don't have a "use site vs. def site" distinction worth
-            // stripping.)
+            // rows — none of which the typed AST carries as references.
+            // Handle them here across every open document.
             if (isAbilityOrEffectName(state.parsedModule, word)) {
+                val locations = mutableListOf<Location>()
                 for ((docUri, docState) in documents) {
                     for (range in findAbilityEffectNameRanges(docState.content, docState.parsedModule, word)) {
                         locations.add(Location(docUri, range))
@@ -2723,90 +2912,22 @@ class MezzeTextDocumentService(
                 return@supplyAsync locations
             }
 
-            // Resolve the hash of the decl under cursor. Two paths:
-            // (a) on a TypedVar.ByHash use site → use that hash.
-            // (b) on a TypedLetDecl definition → use TypedLetDecl.hash.
-            val typedModule = (state.typeCheckResult ?: lastSuccessfulResult[uri])?.typedModule
-            val targetHash: com.mezze.language.typedast.Hash? = run {
-                if (typedModule == null) return@run null
-                val lookupLine = position.line + 1
-                val lookupCol = position.character + 1
-                when (val r = TypedAstLookup.findAtPosition(typedModule, lookupLine, lookupCol)) {
-                    is TypedAstLookup.LookupResult.Expr -> {
-                        val e = r.expr
-                        if (e is com.mezze.language.typedast.TypedVar) {
-                            (e.binding as? com.mezze.language.typedast.BindingRef.ByHash)?.hash
-                        } else null
-                    }
-                    else -> null
-                }
-            } ?: typedModule
-                ?.takeIf { cursorOnSymbolOccurrence(it, position, word) }
-                ?.decls
-                ?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
-                ?.firstOrNull { it.name == word }
-                ?.hash
-
-            // Cross-file find-references via the v7 usages index. One
-            // SELECT WHERE target_hash=? returns every use site across
-            // the project (slice E populates this on every compile).
-            val store = projectStore
-            if (targetHash != null && store != null) {
-                if (params.context?.isIncludeDeclaration != false) {
-                    // Add the definition's own loc as the first hit.
-                    val defDecl = typedModule?.decls
-                        ?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
-                        ?.firstOrNull { it.hash == targetHash }
-                    if (defDecl != null) locations.add(locToLocation(uri, defDecl.loc))
-                }
-                for (row in store.getUsages(targetHash)) {
-                    val rowUri = store.fileOf(row.filePath).toURI().toString()
-                    locations.add(Location(rowUri, Range(
-                        Position(row.startLine - 1, row.startCol - 1),
-                        Position(row.endLine - 1, row.endCol)
-                    )))
-                }
-            }
-
-            // Fallback: in-file TypedVar walk (for locals with no hash, or
-            // when the usages table hasn't been populated yet — e.g., the
-            // file hasn't been saved since the project was opened).
-            //
-            // We deliberately do NOT regex-scan the source bytes as a
-            // last resort; that produced false positives by matching
-            // inside strings and comments, and trampling unrelated
-            // bindings that happen to share the name.
-            //
-            // Guard: only run the by-name walk when the cursor ACTUALLY sits on
-            // an occurrence of that symbol in the typed AST. Without this,
-            // `extractWordAt` happily grabs any word — including plain prose in a
-            // half-typed / invalid file — and if it coincidentally matches a
-            // binding name elsewhere in the (last-good) module we'd report those
-            // as "references" for text that isn't a reference at all.
-            if (locations.isEmpty() && typedModule != null &&
-                cursorOnSymbolOccurrence(typedModule, position, word)) {
-                val target = resolveBinderKeyAtPosition(typedModule, position)
-                if (target != null) {
-                    collectBindingOccurrences(typedModule, target, word, uri, locations)
-                } else {
-                    collectReferencesInModule(typedModule, word, uri, locations)
-                }
-            }
-
-            locations
+            // A binding: every place its name is written, resolved by scope — never another binding of the
+            // same name, never text that merely spells it.
+            val occ = symbolAt(state, position) ?: return@supplyAsync emptyList()
+            val includeDecl = params.context?.isIncludeDeclaration != false
+            sitesOf(occ.key, occ.name, uri)
+                .filter { includeDecl || !it.isDef }
+                .sortedWith(compareBy({ !it.isDef }, { it.uri }, { it.range.start.line }, { it.range.start.character }))
+                .map { Location(it.uri, it.range) }
         }
     }
 
     // ========== Document Highlight ==========
 
     /**
-     * Same-file occurrence highlight. The editor sends this as the
-     * cursor moves; response should be cheap and exclude cross-file
-     * matches (those go through `references`).
-     *
-     * Strategy: reuse the in-file TypedAST walker. We don't bother with
-     * the usages index here — same-file is the only contract, and the
-     * walker handles it precisely.
+     * Same-file occurrence highlight: the binding under the cursor, where it is written and every use of it in
+     * this file — a shadowed local never lights up the outer binding, nor a binding of the same name elsewhere.
      */
     override fun documentHighlight(
         params: DocumentHighlightParams
@@ -2814,37 +2935,18 @@ class MezzeTextDocumentService(
         return CompletableFuture.supplyAsync {
             val uri = params.textDocument.uri
             val state = documents[uri] ?: return@supplyAsync emptyList()
-            val lines = state.content.lines()
-            if (params.position.line >= lines.size) return@supplyAsync emptyList()
-            val word = HoverInfo.extractWordAt(lines[params.position.line], params.position.character)
-                ?: return@supplyAsync emptyList()
-            val typedModule = (state.typeCheckResult ?: lastSuccessfulResult[uri])?.typedModule
-                ?: return@supplyAsync emptyList()
-
-            val locs = mutableListOf<Location>()
-            // Resolve the binder under the cursor and highlight only occurrences
-            // that co-refer with it — a shadowed local must not light up the
-            // outer binding (and vice-versa). Falls back to the name walk when
-            // the cursor isn't on a resolvable var (e.g. a decl name). (L1)
-            val target = resolveBinderKeyAtPosition(typedModule, params.position)
-            if (target != null) {
-                collectBindingOccurrences(typedModule, target, word, uri, locs)
-            } else {
-                collectReferencesInModule(typedModule, word, uri, locs)
-            }
-
-            locs.map { loc ->
-                DocumentHighlight(loc.range, DocumentHighlightKind.Read)
+            val occs = occurrencesOf(state)
+            val occ = Occurrences.at(occs, params.position) ?: return@supplyAsync emptyList()
+            occs.filter { it.key == occ.key }.map {
+                DocumentHighlight(it.range, if (it.isDef) DocumentHighlightKind.Write else DocumentHighlightKind.Read)
             }
         }
     }
 
     /**
-     * Linked editing: the same-file, same-symbol occurrence ranges of the
-     * identifier under the cursor, so the editor edits them all together as
-     * the user types (rename-as-you-type). Reuses the same scope-aware
-     * TypedVar walk documentHighlight uses. Returns null on a keyword or when
-     * there's nothing to link.
+     * Linked editing: the same-file, same-binding name ranges, so the editor edits them all together as the user
+     * types. Null when nothing links, or when one of them is written once for a field AND the variable
+     * (`{ msg }`) — editing that in place would rename the field too.
      */
     override fun linkedEditingRange(
         params: LinkedEditingRangeParams
@@ -2852,27 +2954,209 @@ class MezzeTextDocumentService(
         return CompletableFuture.supplyAsync {
             val uri = params.textDocument.uri
             val state = documents[uri] ?: return@supplyAsync null
-            val lines = state.content.lines()
-            if (params.position.line >= lines.size) return@supplyAsync null
-            val word = HoverInfo.extractWordAt(lines[params.position.line], params.position.character)
-                ?: return@supplyAsync null
-            if (word in mezzeKeywordsForRenameGate) return@supplyAsync null
-            val typedModule = (state.typeCheckResult ?: lastSuccessfulResult[uri])?.typedModule
-                ?: return@supplyAsync null
-
-            val locs = mutableListOf<Location>()
-            // Link only the occurrences that co-refer with the binder under the
-            // cursor (structural, shadow-safe). (L1)
-            val target = resolveBinderKeyAtPosition(typedModule, params.position)
-            if (target != null) {
-                collectBindingOccurrences(typedModule, target, word, uri, locs)
-            } else {
-                collectReferencesInModule(typedModule, word, uri, locs)
-            }
-            // Need at least the def + one use (or two occurrences) to be useful.
-            if (locs.size < 2) return@supplyAsync null
-            LinkedEditingRanges(locs.map { it.range })
+            val occs = occurrencesOf(state)
+            val occ = Occurrences.at(occs, params.position) ?: return@supplyAsync null
+            val same = occs.filter { it.key == occ.key }
+            if (same.size < 2 || same.any { it.punned } || same.none { it.isDef }) return@supplyAsync null
+            // Linked editing is one file; a top-level name used in other modules must go through rename.
+            if (occ.key is SymbolKey.Top && sitesOf(occ.key, occ.name, uri).any { it.uri != uri }) return@supplyAsync null
+            LinkedEditingRanges(same.map { it.range })
         }
+    }
+
+    // ========== Symbols ==========
+
+    /** A place a binding's name is written, in some file of the project. */
+    private data class SymbolSite(
+        val uri: String,
+        val range: Range,
+        val isDef: Boolean,
+        val name: String,
+        val punned: Boolean,
+        val binderKind: BinderKind?,
+        val isImport: Boolean = false,
+    )
+
+    private class OccCache(val content: String, val typed: com.mezze.language.typedast.TypedModule, val occs: List<Occurrence>)
+    private val occCache = ConcurrentHashMap<String, OccCache>()
+
+    /** Every binding occurrence of the document, computed once per (text, typed module) — a lens per decl asks often. */
+    private fun occurrencesOf(state: DocumentState): List<Occurrence> {
+        val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule ?: return emptyList()
+        occCache[state.uri]?.let { c -> if (c.content === state.content && c.typed === typed) return c.occs }
+        val occs = try { Occurrences.of(typed, state.parsedModule, state.content) } catch (_: Exception) { emptyList() }
+        occCache[state.uri] = OccCache(state.content, typed, occs)
+        return occs
+    }
+
+    private fun symbolAt(state: DocumentState, pos: Position): Occurrence? = Occurrences.at(occurrencesOf(state), pos)
+
+    /** One spelling per file, so `file:/p`, `file:///p` and a percent-escaped URI name the same file. */
+    private fun fileKey(uri: String): String = uriToPath(uri)?.toAbsolutePath()?.normalize()?.toString() ?: uri
+
+    private fun openDocFor(uri: String): DocumentState? =
+        documents[uri] ?: fileKey(uri).let { k -> documents.values.firstOrNull { fileKey(it.uri) == k } }
+
+    private fun textOf(uri: String): String? =
+        openDocFor(uri)?.content ?: uriToPath(uri)?.toFile()?.takeIf { it.isFile }?.let { try { it.readText() } catch (_: Exception) { null } }
+
+    /**
+     * Every site of [key]: for a local, its binder and uses in [originUri]; for a top-level declaration, the
+     * declaration, every use in an open document (from its typed module), every use in a file that is not open
+     * (from the usages index), and every selective import that names it (`use model::{ mk_user }`).
+     */
+    private fun sitesOf(key: SymbolKey, name: String, originUri: String, withImports: Boolean = true): List<SymbolSite> {
+        val sites = mutableListOf<SymbolSite>()
+        if (key is SymbolKey.Local) {
+            val state = documents[originUri] ?: return emptyList()
+            for (o in occurrencesOf(state)) if (o.key == key) sites += SymbolSite(originUri, o.range, o.isDef, o.name, o.punned, o.binderKind)
+            return sites
+        }
+        key as SymbolKey.Top
+        val open = mutableSetOf<String>()
+        for ((docUri, st) in documents) {
+            open += fileKey(docUri)
+            for (o in occurrencesOf(st)) if (o.key == key) sites += SymbolSite(docUri, o.range, o.isDef, o.name, o.punned, o.binderKind)
+        }
+        projectStore?.let { store ->
+            for (row in store.getUsages(key.hash)) {
+                val rowUri = store.fileOf(row.filePath).toPath().toUri().toString()
+                if (fileKey(rowUri) in open) continue
+                val lines = (textOf(rowUri) ?: continue).split('\n')
+                val loc = Loc(row.filePath, row.startLine, row.startCol, row.endLine, row.endCol)
+                val r = Occurrences.nameIn(lines, loc, name, last = true) ?: continue
+                sites += SymbolSite(rowUri, r, false, name, Occurrences.punnedAt(lines, r), null)
+            }
+            if (sites.none { it.isDef }) {
+                val defLoc = findCrossModuleDefLocation(key.hash)
+                val lines = defLoc?.let { textOf(it.uri) }?.split('\n')
+                if (defLoc != null && lines != null && fileKey(defLoc.uri) !in open) {
+                    val r = defLoc.range
+                    val loc = Loc("", r.start.line + 1, r.start.character + 1, r.end.line + 1, r.end.character)
+                    Occurrences.nameIn(lines, loc, name, last = false)?.let {
+                        sites += SymbolSite(defLoc.uri, it, true, name, false, BinderKind.TOP_LET)
+                    }
+                }
+            }
+        }
+        if (withImports) sites.firstOrNull { it.isDef }?.let { def -> sites += importSites(name, def.uri) }
+        return sites.distinctBy { fileKey(it.uri) to it.range }
+    }
+
+    /** The `name` of every `use path::{ …, name, … }` in the project whose path is the module declared in [defUri]. */
+    /**
+     * Every module of the project that mentions [name] — open documents as they are in the editor, the others as
+     * on disk — with its URI, text and parsed module.
+     */
+    private fun projectModulesMentioning(name: String): Sequence<Triple<String, String, ParsedModule>> = sequence {
+        val candidates = LinkedHashMap<String, String>()  // fileKey -> uri
+        for (docUri in documents.keys) candidates.putIfAbsent(fileKey(docUri), docUri)
+        projectRootDir?.let { root ->
+            root.walkTopDown()
+                .onEnter { d -> d == root || !(d.name.startsWith(".") || d.name == "build" || d.name == "node_modules") }
+                .filter { it.isFile && it.extension == "mz" }
+                .forEach { f -> val u = f.toPath().toUri().toString(); candidates.putIfAbsent(fileKey(u), u) }
+        }
+        val scanParser = MezzeParser()
+        for ((_, fileUri) in candidates) {
+            val text = textOf(fileUri) ?: continue
+            if (!text.contains(name)) continue
+            val parsed = openDocFor(fileUri)?.parsedModule
+                ?: try { scanParser.parseWithRecovery(text, file = uriToPath(fileUri)?.fileName?.toString()).module } catch (_: Exception) { null }
+                ?: continue
+            yield(Triple(fileUri, text, parsed))
+        }
+    }
+
+    private fun importSites(name: String, defUri: String): List<SymbolSite> {
+        val defKey = fileKey(defUri)
+        val out = mutableListOf<SymbolSite>()
+        for ((fileUri, text, parsed) in projectModulesMentioning(name)) {
+            val lines = text.split('\n')
+            for (decl in parsed.decls) {
+                val path = when (decl) {
+                    is ParsedUseDecl -> decl.path
+                    is ParsedPubUseDecl -> decl.path
+                    else -> null
+                } as? ParsedUsePath.Selective ?: continue
+                val items = path.items.filter { it.name == name }
+                if (items.isEmpty()) continue
+                val target = resolveModulePathToUri(path.modulePath.toString()) ?: continue
+                if (fileKey(target) != defKey) continue
+                for (item in items) {
+                    val r = Occurrences.nameIn(lines, item.loc, name, last = false) ?: continue
+                    out += SymbolSite(fileUri, r, false, name, false, null, isImport = true)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun renameRefused(message: String): Nothing =
+        throw org.eclipse.lsp4j.jsonrpc.ResponseErrorException(
+            org.eclipse.lsp4j.jsonrpc.messages.ResponseError(
+                org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode.RequestFailed, message, null))
+
+    /** Why the binding [occ] cannot be renamed at all, whatever the new name — or null when it can. */
+    private fun renameBlocker(occ: Occurrence, sites: List<SymbolSite>): String? {
+        val def = sites.firstOrNull { it.isDef }
+        if (def?.binderKind == BinderKind.PARAM || (occ.isDef && occ.binderKind == BinderKind.PARAM)) {
+            return "`${occ.name}` is a parameter: its name is the field callers pass (`{ ${occ.name} = … }`), " +
+                "so renaming it changes the function's type — rename the field at every call instead."
+        }
+        if (occ.key is SymbolKey.Top) {
+            if (def == null) return "`${occ.name}` is declared outside this project, where its source is not this project's to edit."
+            val root = projectRootDir?.toPath()?.toAbsolutePath()?.normalize()
+            val path = uriToPath(def.uri)?.toAbsolutePath()?.normalize()
+            val inProject = root != null && path != null && path.startsWith(root) &&
+                root.relativize(path).none { it.toString().startsWith(".") }
+            if (!inProject) return "`${occ.name}` is declared outside this project (${def.uri.substringAfterLast('/')}); it can only be renamed where it is declared."
+        }
+        return null
+    }
+
+    /** Why renaming to [newName] would change what the program means — or null when it would not. */
+    private fun renameClash(occ: Occurrence, sites: List<SymbolSite>, newName: String): String? {
+        val ident = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+        if (!ident.matches(newName) || newName in mezzeKeywordsForRenameGate) return "`$newName` is not a name a binding can have."
+        if (newName.first().isUpperCase() != occ.name.first().isUpperCase()) {
+            return "`$newName` does not start like `${occ.name}`: a capital starts a type or constructor, a lowercase letter a value."
+        }
+        for ((fileUri, fileSites) in sites.groupBy { it.uri }) {
+            val st = openDocFor(fileUri)
+            val typed = st?.let { (it.typeCheckResult ?: lastSuccessfulResult[it.uri])?.typedModule }
+            // A top-level name of that module — declared or imported — would be taken by, or take, the renamed one.
+            val parsed = st?.parsedModule
+            val topNames = mutableSetOf<String>()
+            parsed?.decls?.forEach { d ->
+                when (d) {
+                    is ParsedLetDecl -> (d.pattern as? ParsedVariablePattern)?.let { topNames += it.name }
+                    is ParsedUseDecl -> when (val p = d.path) {
+                        is ParsedUsePath.Selective -> p.items.forEach { topNames += (it.alias ?: it.name) }
+                        is ParsedUsePath.Module -> topNames += (d.alias ?: p.path.shortName)
+                    }
+                    else -> {}
+                }
+            }
+            if (occ.key is SymbolKey.Top && newName in topNames) return "`$newName` is already a name in ${fileUri.substringAfterLast('/')}."
+            if (typed != null) {
+                for (s in fileSites) {
+                    val visible = TypedAstScopeWalker.bindingsAtPosition(typed, s.range.start.line + 1, s.range.start.character + 1)
+                    if (visible.any { it.name == newName }) return "`$newName` is already bound where `${occ.name}` is used (${fileUri.substringAfterLast('/')}:${s.range.start.line + 1})."
+                }
+            }
+            if (occ.key is SymbolKey.Local && st != null) {
+                // A use of another `newName` inside the renamed local's scope would be captured by it.
+                val enclosing = typed?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()?.firstOrNull { d ->
+                    locContains(d.loc, occ.range.start.line + 1, occ.range.start.character + 1)
+                }
+                val inDecl = occurrencesOf(st).filter { o ->
+                    o.name == newName && (enclosing == null || locContains(enclosing.loc, o.range.start.line + 1, o.range.start.character + 1))
+                }
+                if (inDecl.isNotEmpty()) return "`$newName` is already used in this function: the renamed `${occ.name}` would capture it."
+            }
+        }
+        return null
     }
 
     // ========== Selection Range ==========
@@ -2999,39 +3283,34 @@ class MezzeTextDocumentService(
         }
     }
 
+    /**
+     * The hash an item carries in `data`. It went out as a string and comes back from the client as JSON — a
+     * `JsonPrimitive` once lsp4j has read it — so `data as? String` was always null and every incoming / outgoing
+     * call and every super/subtype query answered nothing.
+     */
+    private fun itemHash(data: Any?): com.mezze.language.typedast.Hash? {
+        val hex = when (data) {
+            is String -> data
+            is com.google.gson.JsonPrimitive -> if (data.isString) data.asString else null
+            else -> null
+        } ?: return null
+        return try { com.mezze.language.typedast.Hash(hex) } catch (_: Exception) { null }
+    }
+
+    private fun usageRange(u: com.mezze.language.store.UsageRow): Range =
+        Range(Position(u.startLine - 1, u.startCol - 1), Position(u.endLine - 1, u.endCol))
+
     override fun callHierarchyIncomingCalls(
         params: CallHierarchyIncomingCallsParams
     ): CompletableFuture<List<CallHierarchyIncomingCall>> {
         return CompletableFuture.supplyAsync {
-            val targetHex = params.item.data as? String ?: return@supplyAsync emptyList()
+            val targetHash = itemHash(params.item.data) ?: return@supplyAsync emptyList()
             val store = projectStore ?: return@supplyAsync emptyList()
-            val targetHash = com.mezze.language.typedast.Hash(targetHex)
-
-            val out = mutableListOf<CallHierarchyIncomingCall>()
-            for (edge in store.getEdgesTo(targetHash)) {
-                if (edge.kind != com.mezze.language.store.EdgeKind.CALLS) continue
-                val callerItem = makeCallHierarchyItem(edge.fromHash) ?: continue
-                // `fromRanges` is the list of call-site ranges inside the
-                // caller's body. We resolve them via the usages table —
-                // each row whose target_hash == this target and whose
-                // file_path matches the caller's file is a call site.
-                val callerFile = callerItem.uri
-                val callerFilePath = java.net.URI(callerFile).path
-                val ranges = store.getUsages(targetHash)
-                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
-                    .map { Range(
-                        Position(it.startLine - 1, it.startCol - 1),
-                        Position(it.endLine - 1, it.endCol)
-                    ) }
-                if (ranges.isEmpty()) {
-                    // Fallback to the caller's own range; LSP requires at
-                    // least one range so the editor has something to jump to.
-                    out.add(CallHierarchyIncomingCall(callerItem, listOf(callerItem.range)))
-                } else {
-                    out.add(CallHierarchyIncomingCall(callerItem, ranges))
-                }
+            // Each call of the target, grouped by the declaration it is written in: the caller, and where.
+            store.getUsages(targetHash).filter { it.isCall }.groupBy { it.fromHash }.mapNotNull { (from, calls) ->
+                val callerItem = makeCallHierarchyItem(from) ?: return@mapNotNull null
+                CallHierarchyIncomingCall(callerItem, calls.map { usageRange(it) }.distinct())
             }
-            out
         }
     }
 
@@ -3039,29 +3318,16 @@ class MezzeTextDocumentService(
         params: CallHierarchyOutgoingCallsParams
     ): CompletableFuture<List<CallHierarchyOutgoingCall>> {
         return CompletableFuture.supplyAsync {
-            val callerHex = params.item.data as? String ?: return@supplyAsync emptyList()
+            val callerHash = itemHash(params.item.data) ?: return@supplyAsync emptyList()
             val store = projectStore ?: return@supplyAsync emptyList()
-            val callerHash = com.mezze.language.typedast.Hash(callerHex)
-            val callerFilePath = java.net.URI(params.item.uri).path
-
-            val out = mutableListOf<CallHierarchyOutgoingCall>()
-            for (edge in store.getEdgesFrom(callerHash)) {
-                if (edge.kind != com.mezze.language.store.EdgeKind.CALLS) continue
-                val calleeItem = makeCallHierarchyItem(edge.toHash) ?: continue
-                val ranges = store.getUsages(edge.toHash)
-                    .filter { isThisFile(it.filePath, java.nio.file.Paths.get(callerFilePath)) }
-                    .map { Range(
-                        Position(it.startLine - 1, it.startCol - 1),
-                        Position(it.endLine - 1, it.endCol)
-                    ) }
-                out.add(CallHierarchyOutgoingCall(
-                    calleeItem,
-                    if (ranges.isEmpty()) listOf(calleeItem.range) else ranges
-                ))
+            // Each call written in the caller, grouped by what it calls.
+            store.getUsagesFrom(callerHash).filter { it.isCall }.groupBy { it.targetHash }.mapNotNull { (to, calls) ->
+                val calleeItem = makeCallHierarchyItem(to) ?: return@mapNotNull null
+                CallHierarchyOutgoingCall(calleeItem, calls.map { usageRange(it) }.distinct())
             }
-            out
         }
     }
+
 
     /**
      * Materialize a CallHierarchyItem for [hash] by joining decls + modules.
@@ -3074,7 +3340,7 @@ class MezzeTextDocumentService(
         val module = store.getModule(decl.modulePath) ?: return null
         // The row names the file (SourcePaths): the file is where this project is now.
         val filePath = module.filePath?.let { store.fileOf(it).path } ?: return null
-        val itemUri = File(filePath).toURI().toString()
+        val itemUri = File(filePath).toPath().toUri().toString()
         val range = Range(
             Position(decl.startLine - 1, decl.startCol - 1),
             Position(decl.endLine - 1, decl.endCol)
@@ -3181,9 +3447,8 @@ class MezzeTextDocumentService(
         params: TypeHierarchySupertypesParams
     ): CompletableFuture<List<TypeHierarchyItem>> {
         return CompletableFuture.supplyAsync {
-            val hex = params.item.data as? String ?: return@supplyAsync emptyList()
+            val hash = itemHash(params.item.data) ?: return@supplyAsync emptyList()
             val store = projectStore ?: return@supplyAsync emptyList()
-            val hash = com.mezze.language.typedast.Hash(hex)
 
             // If `hash` is an impl, its supertype is the ability it implements.
             // We discover that by looking up the impl's blob and reading its
@@ -3205,9 +3470,8 @@ class MezzeTextDocumentService(
         params: TypeHierarchySubtypesParams
     ): CompletableFuture<List<TypeHierarchyItem>> {
         return CompletableFuture.supplyAsync {
-            val hex = params.item.data as? String ?: return@supplyAsync emptyList()
+            val hash = itemHash(params.item.data) ?: return@supplyAsync emptyList()
             val store = projectStore ?: return@supplyAsync emptyList()
-            val hash = com.mezze.language.typedast.Hash(hex)
 
             val out = mutableListOf<TypeHierarchyItem>()
 
@@ -3232,7 +3496,7 @@ class MezzeTextDocumentService(
         val module = store.getModule(decl.modulePath) ?: return null
         // The row names the file (SourcePaths): the file is where this project is now.
         val filePath = module.filePath?.let { store.fileOf(it).path } ?: return null
-        val itemUri = File(filePath).toURI().toString()
+        val itemUri = File(filePath).toPath().toUri().toString()
         val range = Range(
             Position(decl.startLine - 1, decl.startCol - 1),
             Position(decl.endLine - 1, decl.endCol)
@@ -3250,45 +3514,6 @@ class MezzeTextDocumentService(
         return item
     }
 
-    /** Collect all references to a name in the TypedModule. */
-    /**
-     * True when the cursor genuinely sits on an occurrence of the symbol `word`
-     * in the typed AST — either a `TypedVar` use site or a `TypedLetDecl`
-     * definition name at that position. Guards the by-name references fallback
-     * so it never fires for arbitrary text (e.g. prose in an invalid/half-typed
-     * file) that just happens to share a name with some binding.
-     */
-    private fun cursorOnSymbolOccurrence(
-        module: com.mezze.language.typedast.TypedModule,
-        position: Position,
-        word: String,
-    ): Boolean {
-        val line = position.line + 1
-        val col = position.character + 1
-        when (val r = TypedAstLookup.findAtPosition(module, line, col)) {
-            is TypedAstLookup.LookupResult.Expr ->
-                if ((r.expr as? com.mezze.language.typedast.TypedVar)?.name == word) return true
-            else -> {}
-        }
-        // Definition-site: cursor within a top-level decl's own name span.
-        return module.decls.any { d ->
-            d is com.mezze.language.typedast.TypedLetDecl && d.name == word &&
-                line == d.loc.startLine && col >= d.loc.startCol && col <= d.loc.endCol + 1
-        }
-    }
-
-    private fun collectReferencesInModule(module: com.mezze.language.typedast.TypedModule, name: String, uri: String, locations: MutableList<Location>) {
-        for (decl in module.decls) {
-            if (decl is com.mezze.language.typedast.TypedLetDecl) {
-                // Include the definition itself
-                if (decl.name == name) {
-                    locations.add(locToLocation(uri, decl.loc))
-                }
-                // Search expression tree for references
-                collectReferencesInExpr(decl.value, name, uri, locations)
-            }
-        }
-    }
 
     /** Recursively find all TypedVar references to a name. */
     private fun collectReferencesInExpr(expr: com.mezze.language.typedast.TypedExpr, name: String, uri: String, locations: MutableList<Location>) {
@@ -3365,11 +3590,14 @@ class MezzeTextDocumentService(
                 }
             } + expr.result
             is com.mezze.language.typedast.TypedMatch ->
-                listOf(expr.scrutinee) + expr.cases.map { it.body }
+                listOf(expr.scrutinee) + expr.cases.flatMap { c -> c.ifLetBindings.map { it.expr } + listOfNotNull(c.guard) + c.body }
             is com.mezze.language.typedast.TypedIf ->
                 listOf(expr.condition, expr.thenBranch, expr.elseBranch)
             is com.mezze.language.typedast.TypedPipe -> listOf(expr.left, expr.right)
-            is com.mezze.language.typedast.TypedPerform -> listOf(expr.body)
+            is com.mezze.language.typedast.TypedPerform -> expr.handlers.mapNotNull { it.params } + expr.body
+            is com.mezze.language.typedast.TypedPerformOp -> listOf(expr.arg)
+            is com.mezze.language.typedast.TypedBuildTime -> listOf(expr.expr)
+            is com.mezze.language.typedast.TypedRecordUpdate -> listOf(expr.record) + expr.updates.map { u -> when (u) { is com.mezze.language.typedast.TypedRecordEntry.Field -> u.value; is com.mezze.language.typedast.TypedRecordEntry.Spread -> u.expr } }
             is com.mezze.language.typedast.TypedVariantConstruct -> listOfNotNull(expr.payload)
             is com.mezze.language.typedast.TypedSeq -> expr.elements.map { elem ->
                 when (elem) {
@@ -3394,34 +3622,75 @@ class MezzeTextDocumentService(
         return CompletableFuture.supplyAsync {
             val uri = params.textDocument.uri
             val state = documents[uri] ?: return@supplyAsync emptyList()
-
-            val ranges = mutableListOf<FoldingRange>()
-
-            // Simple brace-based folding
-            val lines = state.content.lines()
-            val braceStack = mutableListOf<Int>()
-
-            lines.forEachIndexed { lineIndex, line ->
-                for (char in line) {
-                    when (char) {
-                        '{' -> braceStack.add(lineIndex)
-                        '}' -> {
-                            if (braceStack.isNotEmpty()) {
-                                val start = braceStack.removeLast()
-                                if (lineIndex > start) {
-                                    ranges.add(FoldingRange(start, lineIndex).apply {
-                                        kind = FoldingRangeKind.Region
-                                    })
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            ranges
+            foldingRangesOf(state.content)
         }
     }
+
+    /**
+     * Mezze is laid out by indentation — a `do` block, a `match`'s arms, a function body on the next line — so a
+     * line folds over the lines indented deeper than it that follow. Brackets spanning lines fold too (`{` … `}`
+     * of an effect or a record), counting none inside a string or a comment; runs of `use` lines fold as imports
+     * and runs of comment lines as a comment. One fold per start line, the longest.
+     */
+    internal fun foldingRangesOf(content: String): List<FoldingRange> {
+        val lines = content.split('\n')
+        val byStart = sortedMapOf<Int, Pair<Int, String?>>()
+        fun add(start: Int, end: Int, kind: String?) {
+            if (end <= start) return
+            val prev = byStart[start]
+            if (prev == null || prev.first < end) byStart[start] = end to kind
+        }
+        fun indent(s: String) = s.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) -1 else it }
+        fun isComment(s: String) = s.trimStart().startsWith("#")
+
+        // Indentation.
+        for (i in lines.indices) {
+            val ind = indent(lines[i])
+            if (ind < 0 || isComment(lines[i])) continue
+            var last = i
+            var j = i + 1
+            while (j < lines.size) {
+                val d = indent(lines[j])
+                if (d >= 0 && d <= ind) break
+                if (d >= 0) last = j
+                j++
+            }
+            add(i, last, null)
+        }
+        // Brackets.
+        val open = ArrayDeque<Int>()
+        for ((i, line) in lines.withIndex()) {
+            var inString = false
+            var k = 0
+            while (k < line.length) {
+                val c = line[k]
+                if (inString) {
+                    if (c == '\\') k++ else if (c == '"') inString = false
+                } else when (c) {
+                    '"' -> inString = true
+                    '#' -> break
+                    '{', '[' -> open.addLast(i)
+                    '}', ']' -> if (open.isNotEmpty()) add(open.removeLast(), i, FoldingRangeKind.Region)
+                }
+                k++
+            }
+        }
+        // Runs of `use` lines and of comment lines.
+        fun runs(pred: (String) -> Boolean, kind: String) {
+            var i = 0
+            while (i < lines.size) {
+                if (!pred(lines[i])) { i++; continue }
+                var j = i
+                while (j + 1 < lines.size && pred(lines[j + 1])) j++
+                if (j > i) add(i, j, kind)
+                i = j + 1
+            }
+        }
+        runs({ it.startsWith("use ") || it.startsWith("pub use ") }, FoldingRangeKind.Imports)
+        runs({ isComment(it) }, FoldingRangeKind.Comment)
+        return byStart.map { (start, v) -> FoldingRange(start, v.first).apply { v.second?.let { kind = it } } }
+    }
+
 
     // ========== Code Actions ==========
 
@@ -4475,16 +4744,22 @@ class MezzeTextDocumentService(
         // Reference sites come from the TYPED AST (scope-aware TypedVar walk),
         // not a text `\bname\b` regex that would also hit comments/strings and
         // shadowed bindings.
-        val typedModule = state.typeCheckResult?.typedModule ?: return null
-        val refs = mutableListOf<Location>()
-        for (d in typedModule.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()) {
-            collectReferencesInExpr(d.value, name, uri, refs)
-        }
-        // Only the uses (exclude the binding's own def-site range, and any hit
-        // that overlaps the let line itself).
-        val useEdits = refs
-            .filter { it.range.start.line != (letLoc.startLine - 1) }
-            .map { TextEdit(it.range, value) }
+        if (state.typeCheckResult?.typedModule == null) return null
+        // The uses of THIS binding — resolved by scope, so a parameter or local of the same name in another
+        // function is not replaced.
+        val occs = occurrencesOf(state)
+        val binder = occs.firstOrNull { o ->
+            o.isDef && o.binderKind == BinderKind.LET && o.name == name && o.range.start.line == letLoc.startLine - 1
+        } ?: return null
+        // A value that is not one piece is parenthesised, so `x * 2` with `x = a + 1` stays `(a + 1) * 2`.
+        val atomic = valueExpr is ParsedIdentifier || valueExpr is ParsedIntLit || valueExpr is ParsedNatLit ||
+            valueExpr is ParsedFloatLit || valueExpr is ParsedFracLit || valueExpr is ParsedStringLit ||
+            valueExpr is ParsedCharLit || valueExpr is ParsedParens || valueExpr is ParsedSeqLit ||
+            valueExpr is ParsedMemberAccess
+        val inlined = if (atomic) value else "($value)"
+        val useEdits = occs
+            .filter { it.key == binder.key && !it.isDef }
+            .map { TextEdit(it.range, if (it.punned) "$name = $inlined" else inlined) }
         if (useEdits.isEmpty()) return null // never used → that's remove-dead-code, not inline
 
         val edits = mutableListOf<TextEdit>()
@@ -4968,48 +5243,139 @@ class MezzeTextDocumentService(
             val uri = params.textDocument.uri
             val position = params.position
             val state = documents[uri] ?: return@supplyAsync null
-            val result = state.typeCheckResult ?: lastSuccessfulResult[uri] ?: return@supplyAsync null
-
-            // Find the function being called by looking at the text before the cursor
-            val lines = state.content.lines()
+            val result = state.typeCheckResult ?: lastSuccessfulResult[uri]
+            val lines = state.content.split('\n')
             if (position.line >= lines.size) return@supplyAsync null
-            val line = lines[position.line]
-            val beforeCursor = line.substring(0, minOf(position.character, line.length))
+            val offset = lines.take(position.line).sumOf { it.length + 1 } + minOf(position.character, lines[position.line].length)
+            val text = state.content
 
-            // Look for "functionName {" pattern
-            val funcMatch = Regex("""(\w+)\s*\{[^}]*$""").find(beforeCursor) ?: return@supplyAsync null
-            val funcName = funcMatch.groupValues[1]
-
-            // Find the function's type
-            val funcType = findFunctionType(funcName, result, state) ?: return@supplyAsync null
-
-            if (funcType !is MezzeType.FunctionType) return@supplyAsync null
-
-            val paramStr = shownTypeWithAliases(funcType.paramType, state.typeAliases)
-            val returnStr = shownTypeWithAliases(funcType.returnType, state.typeAliases)
-
-            val sigInfo = SignatureInformation("$funcName $paramStr -> $returnStr")
-
-            // Add parameter info if param is a record
-            var paramCount = 0
-            if (funcType.paramType is MezzeType.RecordType) {
-                val recordType = funcType.paramType as MezzeType.RecordType
-                sigInfo.parameters = recordType.fields.map { (name, type) ->
-                    ParameterInformation("$name: ${shownTypeWithAliases(type, state.typeAliases)}")
-                }
-                paramCount = recordType.fields.size
+            // The `{` of each record the cursor is inside, innermost first; the call is the innermost one written
+            // right after something callable (`t::greet {`, `Repo.find {`, `Circle {`) — a bare record value
+            // (`x = { … }`) is skipped for the call around it.
+            for (open in openBracesBefore(text, offset)) {
+                var e = open
+                while (e > 0 && text[e - 1] == ' ') e--
+                var s = e
+                while (s > 0 && (Occurrences.isIdent(text[s - 1]) || text[s - 1] == ':' || text[s - 1] == '.')) s--
+                val callee = text.substring(s, e).trimStart(':', '.')
+                if (callee.isEmpty() || !Occurrences.isIdent(callee.last())) continue
+                val sig = calleeSignature(state, result, callee, e) ?: continue
+                val (label, paramLabels) = sig
+                val info = SignatureInformation(label)
+                info.parameters = paramLabels.map { ParameterInformation(it) }
+                // The field the cursor is writing names the parameter (`polite = |`); else count the commas.
+                val entryStart = maxOf(text.lastIndexOf(',', offset - 1).takeIf { it > open } ?: open, open) + 1
+                val writing = Regex("^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*=").find(text.substring(entryStart, offset))?.groupValues?.get(1)
+                val byName = writing?.let { w -> paramLabels.indexOfFirst { it.substringBefore(':').trim() == w } }?.takeIf { it >= 0 }
+                val active = byName ?: activeArgumentIndex(text.substring(0, offset), open)
+                return@supplyAsync SignatureHelp(listOf(info), 0, active.coerceIn(0, maxOf(0, paramLabels.size - 1)))
             }
-
-            // Which argument is the cursor in? Count top-level commas inside the
-            // `{ … }` call block before the cursor. `f { a = 1, b = |` → index 1.
-            // Commas nested in braces/brackets/parens don't advance the arg. The
-            // regex guaranteed no `}` between the call's `{` and the cursor, so
-            // the relevant opening brace is the last `{` before the cursor.
-            val activeParam = activeArgumentIndex(beforeCursor, beforeCursor.lastIndexOf('{'))
-                .coerceIn(0, maxOf(0, paramCount - 1))
-
-            SignatureHelp(listOf(sigInfo), 0, activeParam)
+            null
         }
+    }
+
+    /** Offsets of the `{` still open at [offset], innermost first — none inside a string or a `#` comment. */
+    private fun openBracesBefore(text: String, offset: Int): List<Int> {
+        val stack = ArrayDeque<Int>()
+        var inString = false
+        var i = 0
+        while (i < offset && i < text.length) {
+            val c = text[i]
+            if (inString) {
+                if (c == '\\') i++ else if (c == '"') inString = false
+            } else when (c) {
+                '"' -> inString = true
+                '#' -> { while (i < offset && text[i] != '\n') i++ }
+                '{', '[', '(' -> stack.addLast(if (c == '{') i else -1 - i)
+                '}', ']', ')' -> if (stack.isNotEmpty()) stack.removeLast()
+            }
+            i++
+        }
+        // Only the record braces count; a `[` or `(` in between still nests (`f { xs = [g { |`).
+        return stack.reversed().filter { it >= 0 }
+    }
+
+    /**
+     * The signature of what [callee] (written at [start, end) of the text) names: a function (top-level, imported,
+     * module-qualified or local), an effect or ability operation (`Repo.find`), or a constructor with a payload.
+     * Returns the label and each parameter's label (each a substring of the label).
+     */
+    private fun calleeSignature(
+        state: DocumentState,
+        result: TypeCheckResult?,
+        callee: String,
+        end: Int,
+    ): Pair<String, List<String>>? {
+        val aliases = state.typeAliases
+        fun ofType(t: MezzeType?): Pair<String, List<String>>? {
+            val ft = t as? MezzeType.FunctionType ?: return null
+            val paramStr = shownTypeWithAliases(ft.paramType, aliases)
+            val returnStr = shownTypeWithAliases(ft.returnType, aliases)
+            val ps = (ft.paramType as? MezzeType.RecordType)?.fields?.map { (n, ty) -> "$n: ${shownTypeWithAliases(ty, aliases)}" }.orEmpty()
+            return "$callee $paramStr -> $returnStr" to ps
+        }
+        fun ofAnnotations(p: com.mezze.language.parsedast.ParsedTypeAnnotation, r: com.mezze.language.parsedast.ParsedTypeAnnotation): Pair<String, List<String>> {
+            val ps = (p as? com.mezze.language.parsedast.ParsedRecordType)?.entries?.map { "${it.name}: ${HoverInfo.formatTypeAnnotation(it.type)}" }.orEmpty()
+            val paramStr = if (p is com.mezze.language.parsedast.ParsedRecordType) "{ ${ps.joinToString(", ")} }" else HoverInfo.formatTypeAnnotation(p)
+            return "$callee $paramStr -> ${HoverInfo.formatTypeAnnotation(r)}" to ps
+        }
+        // Where the callee's last character is: the typed tree knows what is there, as used at this call.
+        val before = state.content.substring(0, end)
+        val line = before.count { it == '\n' }
+        val col = end - (before.lastIndexOf('\n') + 1)
+        val typed = result?.typedModule
+        if (typed != null && col > 0) {
+            when (val r = TypedAstLookup.findAtPosition(typed, line + 1, col)) {
+                is TypedAstLookup.LookupResult.Expr -> when (val e = r.expr) {
+                    is com.mezze.language.typedast.TypedVar ->
+                        if (e.name.substringAfterLast("::") == callee.substringAfterLast("::").substringAfterLast('.')) ofType(e.type)?.let { return it }
+                    is com.mezze.language.typedast.TypedFieldAccess ->
+                        if (e.field == callee.substringAfterLast('.')) ofType(e.type)?.let { return it }
+                    else -> {}
+                }
+                else -> {}
+            }
+        }
+        // `Effect.op` / `Ability.op`: the operation as declared.
+        if ('.' in callee) {
+            val qual = callee.substringBeforeLast('.').substringAfterLast("::")
+            val op = callee.substringAfterLast('.')
+            if (qual.firstOrNull()?.isUpperCase() == true) {
+                HoverInfo.effectDeclByName(state.toHoverContext(), result, qual)?.operations?.find { it.name == op }
+                    ?.let { return ofAnnotations(it.paramType, it.returnType) }
+                HoverInfo.abilityDeclByName(state.toHoverContext(), result, qual)?.operations?.find { it.name == op }
+                    ?.let { return ofAnnotations(it.paramType, it.returnType) }
+            }
+            return null
+        }
+        // `module::name`: the declaration in that module.
+        if ("::" in callee) {
+            val mp = moduleOfQualifier(state, callee.substringBeforeLast("::"))
+            val name = callee.substringAfterLast("::")
+            if (mp != null) {
+                val cached = com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[mp]?.typedModule
+                cached?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()?.find { it.name == name }
+                    ?.let { return ofType(it.scheme.type) }
+            }
+            return null
+        }
+        // A constructor with a payload: `Suspended { reason: Str } -> Status`.
+        if (callee.first().isUpperCase()) {
+            for ((_, pm) in visibleModules(state)) for (decl in pm.decls.filterIsInstance<ParsedTypeDecl>()) {
+                val def = decl.definition as? com.mezze.language.parsedast.ParsedVariantDef ?: continue
+                val c = def.constructors.find { it.name == callee } ?: continue
+                val payload = c.dataType ?: return null
+                val result0 = (listOf(decl.name) + decl.typeParams).joinToString(" ")
+                return ofAnnotations(payload, com.mezze.language.parsedast.ParsedNamedType(result0, decl.loc))
+            }
+            return null
+        }
+        // A plain name: a local in scope, a top-level declaration, an import.
+        if (typed != null) {
+            TypedAstScopeWalker.bindingsAtPosition(typed, line + 1, col).lastOrNull { it.name == callee }
+                ?.let { b -> ofType(b.type)?.let { return it } }
+        }
+        return result?.let { findFunctionType(callee, it, state) }?.let { ofType(it) }
     }
 
     /**
@@ -5175,8 +5541,6 @@ class MezzeTextDocumentService(
             val line = state.content.split('\n').getOrNull(position.line) ?: return@supplyAsync null
             val col = position.character
             if (col < 0 || col > line.length) return@supplyAsync null
-            // Find the identifier token (word characters, including ':' for
-            // qualified names) that brackets the cursor.
             var start = col
             while (start > 0 && line[start - 1].let { it.isLetterOrDigit() || it == '_' }) start--
             var end = col
@@ -5185,9 +5549,16 @@ class MezzeTextDocumentService(
             val word = line.substring(start, end)
             // Reject keywords — renaming `let` makes no sense.
             if (word in mezzeKeywordsForRenameGate) return@supplyAsync null
-            Either3.forFirst(Range(Position(position.line, start), Position(position.line, end)))
+            val wordRange = Range(Position(position.line, start), Position(position.line, end))
+            if (isAbilityOrEffectName(state.parsedModule, word)) return@supplyAsync Either3.forFirst(wordRange)
+            // Say WHY a name cannot be renamed, rather than accept it and then return nothing.
+            val occ = symbolAt(state, position)
+                ?: renameRefused("Only a `let`, a local or a pattern binding can be renamed here — not `$word`.")
+            renameBlocker(occ, sitesOf(occ.key, occ.name, uri))?.let { renameRefused(it) }
+            Either3.forFirst(occ.range)
         }
     }
+
 
     // ========== Document Links ==========
     //
@@ -5235,9 +5606,9 @@ class MezzeTextDocumentService(
         val state = documents[uri]
             ?: return CompletableFuture.completedFuture(Either.forLeft(emptyList()))
         return CompletableFuture.supplyAsync {
-            val typeName = resolveTypeNameAt(state, params.position)
+            val typeName = resolveTypeNameAt(state, params.position) ?: typeNameOfValueAt(state, params.position)
                 ?: return@supplyAsync Either.forLeft<List<Location>, List<LocationLink>>(emptyList())
-            val loc = findTypeDeclLocation(state, typeName)
+            val loc = findTypeDeclLocation(state, typeName) ?: typeOrConstructorDecl(state, typeName)
                 ?: return@supplyAsync Either.forLeft<List<Location>, List<LocationLink>>(emptyList())
             Either.forLeft(listOf(loc))
         }
@@ -5258,7 +5629,19 @@ class MezzeTextDocumentService(
         return CompletableFuture.supplyAsync {
             val name = resolveIdentifierAt(state, params.position)
                 ?: return@supplyAsync Either.forLeft<List<Location>, List<LocationLink>>(emptyList())
-            val locs = findImplementationsForMethod(state, name)
+            var locs = findImplementationsForMethod(state, name)
+            // On an effect or ability NAME: every `impl <it> for …` in the project.
+            if (locs.isEmpty() && name.first().isUpperCase()) {
+                locs = projectModulesMentioning(name).flatMap { (fileUri, _, pm) ->
+                    pm.decls.mapNotNull { d ->
+                        when {
+                            d is ParsedPerformerDecl && d.effect.localName == name -> nameLocation(fileUri, d.loc, d.performerName)
+                            d is com.mezze.language.parsedast.ParsedImplAbilityDecl && d.abilityName == name -> nameLocation(fileUri, d.loc, name)
+                            else -> null
+                        }
+                    }
+                }.toList()
+            }
             Either.forLeft(locs)
         }
     }
@@ -5280,7 +5663,7 @@ class MezzeTextDocumentService(
         val root = server.getWorkspaceRoot() ?: return null
         val rel = modulePath.replace("::", java.io.File.separator) + ".mz"
         val candidate = java.io.File(root, "src" + java.io.File.separator + rel)
-        return if (candidate.exists()) candidate.toURI().toString() else null
+        return if (candidate.exists()) candidate.toPath().toUri().toString() else null
     }
 
     private fun locToRange(loc: com.mezze.language.parsedast.Loc): Range = Range(
@@ -5317,6 +5700,22 @@ class MezzeTextDocumentService(
             if (decl.name == name) return typeConstructorName(decl.scheme.type)
         }
         return null
+    }
+
+    /**
+     * The name of the type of the value at [pos] — a local (`let u = mk_user …`), a parameter, any expression —
+     * as this module writes it: a record type has no name of its own, the alias it was declared under is it.
+     */
+    private fun typeNameOfValueAt(state: DocumentState, pos: Position): String? {
+        val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule ?: return null
+        val type = when (val r = TypedAstLookup.findAtPosition(typed, pos.line + 1, pos.character + 1)) {
+            is TypedAstLookup.LookupResult.Binding -> r.type
+            is TypedAstLookup.LookupResult.Expr -> r.expr.type
+            else -> null
+        } ?: return null
+        typeConstructorName(type)?.let { return it }
+        val shown = prettyPrintTypeWithAliases(type, state.typeAliases)
+        return Regex("^([A-Z][A-Za-z0-9_]*)").find(shown)?.groupValues?.get(1)
     }
 
     /** The head type NAME of a written annotation (`Color`, `Option`, qualified `codec::Entry`), or null. */
@@ -5822,8 +6221,7 @@ class MezzeTextDocumentService(
 
             // Ability / effect NAME rename. Same positions references() covers
             // (decl header, impl headers, `with X`, `<X>` rows), across every
-            // open document. Done before the hash path — these names carry no
-            // hash, so that path would return an empty edit.
+            // open document. These names carry no hash.
             if (isAbilityOrEffectName(state.parsedModule, oldName)) {
                 val editsByName = LinkedHashMap<String, MutableList<TextEdit>>()
                 for ((docUri, docState) in documents) {
@@ -5835,99 +6233,28 @@ class MezzeTextDocumentService(
                 return@supplyAsync WorkspaceEdit(editsByName.mapValues { it.value.toList() })
             }
 
-            val typedModule = (state.typeCheckResult ?: lastSuccessfulResult[uri])?.typedModule
+            // The binding under the cursor, resolved by scope; every place its name is written, in every file:
+            // the declaration, each use (just the name of `t::greet`), and each `use m::{ name }` importing it.
+            val occ = symbolAt(state, position)
+                ?: renameRefused("Only a `let`, a local or a pattern binding can be renamed here — not `$oldName`.")
+            val sites = sitesOf(occ.key, occ.name, uri)
+            renameBlocker(occ, sites)?.let { renameRefused(it) }
+            if (newName == occ.name) return@supplyAsync WorkspaceEdit(emptyMap())
+            renameClash(occ, sites, newName)?.let { renameRefused(it) }
 
-            // Step 1: resolve the hash under the cursor — same logic as
-            // references(). If we get a hash we can do a workspace-wide
-            // rename via the usages table.
-            val targetHash: com.mezze.language.typedast.Hash? = run {
-                if (typedModule == null) return@run null
-                val lookupLine = position.line + 1
-                val lookupCol = position.character + 1
-                when (val r = TypedAstLookup.findAtPosition(typedModule, lookupLine, lookupCol)) {
-                    is TypedAstLookup.LookupResult.Expr -> {
-                        val e = r.expr
-                        if (e is com.mezze.language.typedast.TypedVar) {
-                            (e.binding as? com.mezze.language.typedast.BindingRef.ByHash)?.hash
-                        } else null
-                    }
-                    else -> null
-                }
-            } ?: typedModule?.decls
-                ?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
-                ?.firstOrNull { it.name == oldName }
-                ?.hash
-
-            // Step 2: collect every edit location. Top-level names with a
-            // resolved hash use the usages index for cross-file rename;
-            // local names (no hash) stay in-file.
-            //
-            // We group edits by file URI in a single map so the returned
-            // WorkspaceEdit covers every file at once — that's what
-            // distinguishes this from the old single-file rename.
             val editsByFile = LinkedHashMap<String, MutableList<TextEdit>>()
-            val store = projectStore
-            if (targetHash != null && store != null) {
-                // Definition site lives in the typed module of the file
-                // that owns the decl; for now we add the def site of the
-                // current file if the hash matches a local decl.
-                val defDecl = typedModule?.decls
-                    ?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()
-                    ?.firstOrNull { it.hash == targetHash }
-                if (defDecl != null) {
-                    val nameLen = oldName.length
-                    val edit = TextEdit(
-                        Range(
-                            Position(defDecl.loc.startLine - 1, defDecl.loc.startCol - 1),
-                            Position(defDecl.loc.startLine - 1, defDecl.loc.startCol - 1 + nameLen)
-                        ),
-                        newName
-                    )
-                    editsByFile.getOrPut(uri) { mutableListOf() }.add(edit)
-                }
-
-                for (row in store.getUsages(targetHash)) {
-                    val rowUri = store.fileOf(row.filePath).toURI().toString()
-                    val edit = TextEdit(
-                        Range(
-                            Position(row.startLine - 1, row.startCol - 1),
-                            Position(row.endLine - 1, row.endCol)
-                        ),
-                        newName
-                    )
-                    editsByFile.getOrPut(rowUri) { mutableListOf() }.add(edit)
-                }
+            // A use through an alias (`mk_user as mk`, then `mk`) is written as the alias: it stays.
+            for (s in sites.filter { it.name == occ.name }) {
+                // `{ msg }` stands for `{ msg = msg }`: keep the field, rename the variable.
+                val text = if (s.punned) "${occ.name} = $newName" else newName
+                editsByFile.getOrPut(s.uri) { mutableListOf() }.add(TextEdit(s.range, text))
             }
-
-            // Step 3: in-file TypedAST walk for use sites the usages index
-            // can't supply. Two scenarios converge here:
-            //   • Local bindings have no hash, so `targetHash` is null and
-            //     no usages-index lookup happened.
-            //   • Top-level decls have a hash, but the project hasn't
-            //     persisted the usages table for this revision yet (e.g.
-            //     the file was opened but never saved). In that case the
-            //     def edit was added above but call sites were missed.
-            //
-            // Mirroring the references() fallback: walk the in-memory
-            // TypedModule and add any TypedVar uses of `oldName` (or the
-            // resolved hash) that aren't already in editsByFile.
-            if (typedModule != null) {
-                val existing = editsByFile[uri].orEmpty().map { it.range }.toSet()
-                val locs = mutableListOf<Location>()
-                collectReferencesInModule(typedModule, oldName, uri, locs)
-                for (loc in locs) {
-                    if (loc.range !in existing) {
-                        editsByFile.getOrPut(uri) { mutableListOf() }
-                            .add(TextEdit(loc.range, newName))
-                    }
-                }
-            }
-
-            if (editsByFile.isEmpty()) return@supplyAsync null
-
-            WorkspaceEdit(editsByFile.mapValues { it.value.toList() })
+            WorkspaceEdit(editsByFile.mapValues { (_, es) ->
+                es.distinctBy { it.range }.sortedWith(compareBy({ it.range.start.line }, { it.range.start.character }))
+            })
         }
     }
+
 
     // ========== Semantic Tokens ==========
 
@@ -6006,14 +6333,20 @@ class MezzeTextDocumentService(
 
         val typedModule = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule
         if (typedModule != null) {
+            // A use of a parameter is a PARAMETER wherever the typed tree resolves it (it says `Local` inside the
+            // body): the binder, found by scope, says which.
+            val occs = occurrencesOf(state)
+            val paramKeys = occs.filter { it.isDef && it.binderKind == BinderKind.PARAM }.map { it.key }.toSet()
+            val paramUses = occs.filter { !it.isDef && it.key in paramKeys }.map { it.range.start }.toSet()
             fun walk(e: com.mezze.language.typedast.TypedExpr) {
                 when (e) {
                     is com.mezze.language.typedast.TypedVar -> {
+                        val nameStart = lastSegmentLoc(e.loc).let { Position(it.startLine - 1, it.startCol - 1) }
                         val type = when (e.binding) {
                             is com.mezze.language.typedast.BindingRef.Param -> PARAMETER
                             is com.mezze.language.typedast.BindingRef.ByHash,
                             is com.mezze.language.typedast.BindingRef.Native -> FUNCTION
-                            else -> VARIABLE
+                            else -> if (nameStart in paramUses) PARAMETER else VARIABLE
                         }
                         // For a qualified ref, color the module segments as
                         // Namespace and only the FINAL name segment as its kind,
@@ -6021,7 +6354,11 @@ class MezzeTextDocumentService(
                         emitQualifierNamespaces(e.loc)
                         emit(lastSegmentLoc(e.loc), type)
                     }
-                    is com.mezze.language.typedast.TypedVariantConstruct -> emit(e.loc, ENUM_MEMBER)
+                    // The constructor's NAME — its loc spans the payload too (`Suspended { reason = "spam" }`).
+                    is com.mezze.language.typedast.TypedVariantConstruct ->
+                        Occurrences.nameIn(srcLines, e.loc, e.tag.substringAfterLast("::"), last = false)?.let { r ->
+                            toks.add(SemToken(r.start.line, r.start.character, r.end.character - r.start.character, ENUM_MEMBER, 0))
+                        }
                     else -> {}
                 }
                 for (child in typedChildren(e)) walk(child)
@@ -6029,6 +6366,9 @@ class MezzeTextDocumentService(
             for (d in typedModule.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>()) {
                 walk(d.value)
             }
+            // An impl's operations are code too.
+            for (impl in typedModule.abilityImpls) impl.operations.values.forEach { walk(it) }
+            for (perf in typedModule.performerDecls) perf.operations.values.forEach { walk(it) }
         }
 
         // Record-shaped field names → `property`, UNIFORMLY across every `{ … }`

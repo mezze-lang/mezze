@@ -526,9 +526,10 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
             while (type(q) == COMMA && paramEntry(q + 1, names, types)) q = entryEnd
             if (type(q) == COMMA) q++
             if (types.any { it != null }) {
+                // Each parameter is where its NAME is written — what hover, highlight and rename point at.
                 val fields = names.indices.map { k ->
-                    val ty = types[k] ?: ParsedNamedType("'${names[k].text}", locAt(q))
-                    ParsedRecordTypeEntry(names[k].text, ty, locAt(q))
+                    val ty = types[k] ?: ParsedNamedType("'${names[k].text}", loc1(names[k]))
+                    ParsedRecordTypeEntry(names[k].text, ty, loc1(names[k]))
                 }
                 pos = q
                 return ParsedLambdaParams.Typed(fields)

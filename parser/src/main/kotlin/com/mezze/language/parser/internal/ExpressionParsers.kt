@@ -381,7 +381,7 @@ internal val ParseSession.lambdaParameters: Parser<ParsedLambdaParams>
         }
     }
 
-internal val ParseSession.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAnnotation?>>
+internal val ParseSession.lambdaParameterEntry: Parser<Pair<Token, ParsedTypeAnnotation?>>
     get() = { stream ->
         val ident = identifierParser(stream)
         when (ident) {
@@ -409,7 +409,7 @@ internal val ParseSession.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAn
                                 when (typeAnnotation) {
                                     is ParseResult.Success -> {
                                         ParseResult.Success(
-                                            Pair(paramName, typeAnnotation.value),
+                                            Pair(ident.value, typeAnnotation.value),
                                             typeAnnotation.remaining
                                         )
                                     }
@@ -419,7 +419,7 @@ internal val ParseSession.lambdaParameterEntry: Parser<Pair<String, ParsedTypeAn
                             is ParseResult.Failure -> colon
                         }
                     } else {
-                        ParseResult.Success(Pair(paramName, null), stream1)
+                        ParseResult.Success(Pair(ident.value, null), stream1)
                     }
                 }
             }
@@ -441,13 +441,11 @@ internal val ParseSession.typedLambdaParams: Parser<ParsedLambdaParams>
                     val hasTypedParam = entryList.any { it.second != null }
                     if (hasTypedParam) {
                         val file = currentFile ?: "<unknown>"
-                        val recordEntries = entryList.map { (name, typeAnnotation) ->
-                            val finalType: ParsedTypeAnnotation = typeAnnotation ?: run {
-                                val loc = streamLoc(entries.remaining, file)
-                                ParsedNamedType("'${name}", loc)
-                            }
-                            val loc = streamLoc(entries.remaining, file)
-                            ParsedRecordTypeEntry(name, finalType, loc)
+                        val recordEntries = entryList.map { (nameTok, typeAnnotation) ->
+                            // Each parameter is where its NAME is written — what hover, highlight and rename point at.
+                            val loc = tokenLoc(nameTok, file)
+                            val finalType: ParsedTypeAnnotation = typeAnnotation ?: ParsedNamedType("'${nameTok.text}", loc)
+                            ParsedRecordTypeEntry(nameTok.text, finalType, loc)
                         }
                         ParseResult.Success(ParsedLambdaParams.Typed(recordEntries), entries.remaining)
                     } else {

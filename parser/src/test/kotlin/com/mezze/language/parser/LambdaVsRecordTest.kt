@@ -28,6 +28,21 @@ class LambdaVsRecordTest {
     }
 
     @Test
+    fun `each typed parameter is where its name is written`() {
+        // Every entry's span was the `}` after the list: hover, highlight, rename and semantic tokens of a
+        // typed parameter pointed past it (`} -> l` coloured as the parameter `shapes`).
+        val source = "let f = { shapes: List Int, n, label: Str } -> n"
+        val decl = parser.parseParsedModule(source).decls[0] as ParsedLetDecl
+        val params = (decl.value as ParsedLambda).params as ParsedLambdaParams.Typed
+        for (entry in params.fields) {
+            val start = source.indexOf(entry.name + (if (entry.name == "n") "," else ":"))
+            assertEquals(1, entry.loc.startLine, entry.name)
+            assertEquals(start + 1, entry.loc.startCol, entry.name)
+            assertEquals(start + entry.name.length, entry.loc.endCol, entry.name)
+        }
+    }
+
+    @Test
     fun `test untyped lambda with single parameter`() {
         val source = "{x} -> x"
         val module = parser.parseParsedModule(source)

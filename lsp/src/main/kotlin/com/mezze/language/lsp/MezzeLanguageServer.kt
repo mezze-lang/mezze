@@ -56,8 +56,8 @@ class MezzeLanguageServer(
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
         // Store workspace root (prefer workspaceFolders, fallback to deprecated rootUri/rootPath)
         @Suppress("DEPRECATION")
-        workspaceRoot = params.workspaceFolders?.firstOrNull()?.uri?.removePrefix("file://")
-            ?: params.rootUri?.removePrefix("file://")
+        workspaceRoot = params.workspaceFolders?.firstOrNull()?.uri?.let(::fileUriToPath)
+            ?: params.rootUri?.let(::fileUriToPath)
             ?: params.rootPath
 
         // Mirror the CLI: set `mezze.project.root` so the typechecker's
@@ -329,3 +329,11 @@ class MezzeLanguageServer(
         }
     }
 }
+
+/**
+ * The file-system path a `file:` URI names. A URI is percent-encoded (`My%20Project`, `%C3%A9`) and may be
+ * spelled `file:/p` or `file:///p`: stripping the `file://` prefix kept the escapes and, for `file:/p`, the scheme,
+ * so a workspace folder with a space or a non-ASCII letter in its path was not found and nothing resolved.
+ */
+internal fun fileUriToPath(uri: String): String =
+    try { java.nio.file.Paths.get(java.net.URI(uri)).toString() } catch (_: Exception) { uri.removePrefix("file://") }

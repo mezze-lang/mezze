@@ -66,7 +66,7 @@ class MezzeWorkspaceService(
                 if (results.size >= limit) break
                 if (row.modulePath.startsWith(STDLIB_NAMESPACE_PREFIX)) continue
                 val filePath = moduleFilePaths[row.modulePath] ?: continue
-                val uri = File(filePath).toURI().toString()
+                val uri = File(filePath).toPath().toUri().toString()
                 val location = Location(uri, Range(
                     Position(row.startLine - 1, row.startCol - 1),
                     Position(row.endLine - 1, row.endCol)

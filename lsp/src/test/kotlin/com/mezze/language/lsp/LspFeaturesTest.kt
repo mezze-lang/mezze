@@ -1862,9 +1862,11 @@ class LspFeaturesTest {
 
     @Test
     fun `code lens shows a references lens over each top-level function`() {
+        // A function used somewhere: `helper`, by `other`. One used nowhere gets no references lens (see below) —
+        // this passed on an unused `helper` only while the count took the declaration for a use of it.
         val (uri, _) = openSingleFile("""
             let helper = {x: Int} -> x + 1
-            let other = {} -> 2
+            let other = {} -> helper { x = 2 }
         """.trimIndent())
 
         val lenses = server.textDocumentService.codeLens(CodeLensParams().apply {

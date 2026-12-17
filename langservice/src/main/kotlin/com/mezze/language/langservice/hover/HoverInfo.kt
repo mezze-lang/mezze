@@ -69,6 +69,11 @@ object HoverInfo {
          * not in this file. Empty when the caller has no store.
          */
         val storeAbilityDecls: (() -> List<com.mezze.language.typedast.TypedAbilityDecl>)? = null,
+        /**
+         * The parsed source of a module of the project by its path (`model`, `util::text`), or null. The checker's
+         * loaded modules are the standard library's; an editor can read the project's own.
+         */
+        val parsedModuleOf: ((String) -> ParsedModule?)? = null,
     )
 
     /**
@@ -419,7 +424,14 @@ object HoverInfo {
                             return appendDoc(codeBlock(header), doc, meta)
                         }
                     }
-                    return appendDoc(codeBlock("${lookup.name} : $typeStr"), doc, meta)
+                    // A lambda's parameter, found where its name is written, says it is one — as it does from a use.
+                    val isParam = TypedAstScopeWalker.bindingsAtPosition(typedModule, line, col).any {
+                        it.kind == TypedAstScopeWalker.ScopeBinding.Kind.LAMBDA_PARAM && it.name == lookup.name && it.loc == lookup.loc
+                    } || typedModule.decls.any { d ->
+                        d is com.mezze.language.typedast.TypedLetDecl &&
+                            (d.value as? com.mezze.language.typedast.TypedLambda)?.params?.any { it.loc == lookup.loc && it.name == lookup.name } == true
+                    }
+                    return appendDoc(codeBlock("${if (isParam) "param " else ""}${lookup.name} : $typeStr"), doc, meta)
                 }
                 // A declaration around a token that is not its name (a type named in its definition, a
                 // constructor it declares): the token's own name says what it is, below.
@@ -1052,7 +1064,10 @@ object HoverInfo {
             // links to the current document directly — its loc.file may not
             // resolve on disk (unsaved buffer), and resolveExistingFileUri would
             // then drop the link to plain text.
-            val defUri = if (localDecl != null) state.selfUri else state.resolveFileUri?.invoke(loc.file)
+            // "Found" is not "here": an effect another module declares comes back from the checker's effects too,
+            // and linking it to this document sent the reader to the wrong file.
+            val declaredHere = state.parsedModule?.decls?.any { it is ParsedEffectDecl && it.name == effectName } == true
+            val defUri = if (declaredHere) state.selfUri else state.resolveFileUri?.invoke(loc.file)
             if (defUri != null) {
                 return "[`$effectName`]($defUri#L${loc.startLine},${loc.startCol})"
             }

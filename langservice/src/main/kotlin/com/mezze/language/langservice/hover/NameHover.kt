@@ -48,9 +48,15 @@ internal object NameHover {
     // ── modules ─────────────────────────────────────────────────────────────
 
     /** Every module this check knows of: the standard library's and those it loaded. */
+    // The project's own modules are known too: those the checker parsed for this module's imports. Only the
+    // standard library's were, so hovering `t` of `use util::text as t`, or `model` of `use model::{ … }`, showed nothing.
     private fun knownModules(result: TypeCheckResult?): Set<String> =
         runCatching { com.mezze.language.typechecker.module.ModuleCatalog.stdlibModules }.getOrDefault(emptySet()) +
-            result?.loadedModules?.keys?.map { it.fullPath }.orEmpty()
+            result?.loadedModules?.keys?.map { it.fullPath }.orEmpty() +
+            parsedModules().keys
+
+    private fun parsedModules(): Map<String, ParsedModule> =
+        runCatching { com.mezze.language.typechecker.ModuleResolver.getAllParsedModules() }.getOrDefault(emptyMap())
 
     /** The module [segments] names here: an alias or a module's last segment that a `use` brought, else the path as written. */
     fun moduleOf(pm: ParsedModule?, segments: List<String>): String {
@@ -81,6 +87,18 @@ internal object NameHover {
         return null
     }
 
+    /** The names a module declares `pub`, in order of name. */
+    private fun publicNames(pm: ParsedModule): List<String> = pm.decls.mapNotNull { d ->
+        if (d.visibility != com.mezze.language.parsedast.Visibility.PUBLIC) return@mapNotNull null
+        when (d) {
+            is com.mezze.language.parsedast.ParsedLetDecl -> (d.pattern as? com.mezze.language.parsedast.ParsedVariablePattern)?.name
+            is com.mezze.language.parsedast.ParsedTypeDecl -> d.name
+            is ParsedEffectDecl -> d.name
+            is ParsedAbilityDecl -> d.name
+            else -> null
+        }
+    }.sorted()
+
     /** A module or a folder of modules, as hover shows it, with [alias] when the reader wrote one. */
     private fun moduleText(path: String, result: TypeCheckResult?, alias: String?): String? {
         val known = knownModules(result)
@@ -88,6 +106,7 @@ internal object NameHover {
         if (path in known) {
             val exports = result?.loadedModules?.get(ModulePath.parse(path))?.exports?.keys?.sorted()
                 ?: runCatching { com.mezze.language.typechecker.module.ModuleCatalog.stdlibExports[path]?.map { it.name }?.sorted() }.getOrNull()
+                ?: parsedModules()[path]?.let { pm -> publicNames(pm) }
                 ?: emptyList()
             val listed = if (exports.isEmpty()) "" else "\n\nexports " + exports.take(12).joinToString(", ") { "`$it`" } +
                 (if (exports.size > 12) ", … (${exports.size} in all)" else "")
@@ -203,9 +222,25 @@ internal object NameHover {
         val result = ctx.typeCheckResult ?: ctx.lastSuccessful ?: return null
         val imported = result.resolvedImports.firstOrNull { it.localName == word && it.kind == com.mezze.language.typechecker.ImportKind.TYPE }
         val modules = result.loadedModules
-        val (path, td) = imported?.let { i -> modules[ModulePath.parse(i.modulePath)]?.let { m -> declaredType(m, i.originalName)?.let { i.modulePath to it } } }
-            ?: return null
-        val shown = if (td.name == word) TypeDeclText.of(td) else "$word = ${TypeDeclText.of(td)}"
+        imported ?: return null
+        val typed = modules[ModulePath.parse(imported.modulePath)]?.let { m -> declaredType(m, imported.originalName) }
+        if (typed != null) {
+            val shown = if (typed.name == word) TypeDeclText.of(typed) else "$word = ${TypeDeclText.of(typed)}"
+            return code(shown) + "\n\n*from* `${imported.modulePath}`"
+        }
+        // A type of one of the project's own modules: as that module declares it (the checker's loaded modules are
+        // the standard library's, so this read `type User : User` — the name, twice).
+        // The import of a project module carries no module path: the `use` naming the type says which module it is.
+        val path = imported.modulePath.ifEmpty {
+            ctx.parsedModule?.decls?.firstNotNullOfOrNull { d ->
+                val p = (d as? ParsedUseDecl)?.path as? ParsedUsePath.Selective ?: return@firstNotNullOfOrNull null
+                if (p.items.any { (it.alias ?: it.name) == word }) p.modulePath.toString() else null
+            } ?: return null
+        }
+        val decl = (ctx.parsedModuleOf?.invoke(path) ?: parsedModules()[path])?.decls?.filterIsInstance<ParsedTypeDecl>()
+            ?.firstOrNull { it.name == imported.originalName } ?: return null
+        val header = HoverInfo.typeDeclHeader(decl.name, decl.typeParams, decl.definition)
+        val shown = if (decl.name == word) header else "$word = $header"
         return code(shown) + "\n\n*from* `$path`"
     }
 
