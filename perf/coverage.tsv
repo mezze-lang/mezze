@@ -1495,3 +1495,9 @@ polyglot	py_attr_both_hoisted_final	290000	1e7	1	polyglot_python:5	2026-12-17
 # python read 520 -> 455, invoke 565 -> 490, hoisted 350 -> 290: the cached
 # inner-context specializations for the NO-ARGUMENT ops (as_int here), re-tested WARM
 # after their earlier cold-regime "no gain" verdict (which is hereby reversed: 12-15%).
+# PYTHON IN THE AMBIENT CONTEXT (probe, deleted; not shipped), compilation working:
+polyglot	py_AMBIENT_probe_hoisted	65000	1e7	1	polyglot_python:5	2026-12-17
+polyglot	py_AMBIENT_probe_attr_read	183000	1e7	1	polyglot_python:3	2026-12-17
+polyglot	py_AMBIENT_probe_method_invoke	215000	1e7	1	polyglot_python:4	2026-12-17
+# vs shipped inner-context 290 / 455 / 490, host 25 / 16 / 28. The per-thread inner
+# context costs python 4.5x on the call. Shipping it is a semantics decision (isolation).

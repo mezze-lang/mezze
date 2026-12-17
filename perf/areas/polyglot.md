@@ -703,6 +703,25 @@ GraalPy is not single-threaded: it has a GIL and supports multi-threaded access 
 context. Evaluating python in the AMBIENT context would remove the proxy, the second
 enter and the PE barrier in one move. That changes isolation semantics (python state
 shared across Mezze threads instead of one interpreter per thread), so it is a decision,
-not an optimisation. An ambient-context probe read 250 ns for the hoisted row, but that
-probe ran BEFORE bailout 1 was fixed, i.e. interpreted; its compiled value is unmeasured
-and is the number that would settle whether the design change is worth making.
+not an optimisation.
+
+**Measured with compilation working** (probe `MEZZE_PROBE_AMBIENT`, since deleted;
+same binary, same rows, results checked):
+
+| | inner context (shipped) | **ambient context** | host |
+|---|---|---|---|
+| execute + as_int, helpers hoisted | 290 | **65** | 25 |
+| attribute read | 455 | **183** | 16 |
+| method invoke | 490 | **215** | 28 |
+| `check` (no guest work) | 57 | 58 | — |
+
+4.5x on the call itself, 2.3–2.5x on the provider verbs, and within 2.6x of the host.
+(An earlier ambient probe read 250 ns; it ran before bailout 1 was fixed, i.e.
+interpreted.) What the read still carries over the hoisted row is the `eval_helper`
+and `box_str` verbs, each a boundary crossing of its own.
+
+OPEN DECISION for the user: let a provider declare that its language may share the
+ambient context (python: yes, GIL; js: no, single-threaded per context). Cost: python
+globals/modules become shared across Mezze threads instead of one interpreter per
+thread, and a sandboxed `open_context` scope would still be an inner context at today's
+speed.
