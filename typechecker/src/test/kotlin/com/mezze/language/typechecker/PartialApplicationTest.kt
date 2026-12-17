@@ -212,4 +212,30 @@ class PartialApplicationTest {
             assertNotNull(result)
         }
     }
+
+    /** An extra field passed with only some arguments: was a crash, "Key extra is missing in the map". */
+    @Test
+    fun `open record partial application with an extra field is accepted as the full call is`() {
+        assertNotNull(parseAndTypeCheck("""
+            let process: { x: Int, y: Int, ... } -> Int = { x, y } -> x + y
+            let r = process { x = 5, y = 1, extra = 1 }
+        """.trimIndent()))
+        val result = parseAndTypeCheck("""
+            let process: { x: Int, y: Int, ... } -> Int = { x, y } -> x + y
+            let process_x = process { x = 5, extra = 1 }
+            let result = process_x { y = 10, z = "ignored" }
+        """.trimIndent())
+        // What is still to give is `y`, and more fields go with it; the result is the function's.
+        assertEquals("{ y: Int, ... } -> Int", com.mezze.language.ast.prettyPrintType(result.getVariableType("process_x")!!))
+        assertEquals("Int", com.mezze.language.ast.prettyPrintType(result.getVariableType("result")!!))
+    }
+
+    @Test
+    fun `closed record partial application with an extra field is refused as the full call is`() {
+        val full = assertThrows(TypeCheckError::class.java) { parseAndTypeCheck("let add = { x, y } -> x + y\nlet r = add { x = 5, y = 1, z = 15 }") }
+        val partial = assertThrows(TypeCheckError::class.java) { parseAndTypeCheck("let add = { x, y } -> x + y\nlet r = add { x = 5, z = 15 }") }
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0203_RECORD_EXTRA_FIELDS, full.code, full.message)
+        assertEquals(full.code, partial.code, partial.message)
+        assertTrue("`z`" in partial.message.orEmpty(), partial.message)
+    }
 }
