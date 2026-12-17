@@ -97,7 +97,9 @@ class ArgumentMismatchTest {
     fun `a nested record without the field`(where: String) {
         val (e, text, line) = error("get_b { r = { a = { c = 1 } } }", where)
         assertEquals("`r.a` has no field `b`", e.message)
-        assertEquals(listOf("the record given for `r.a` has only `c`", "`get_b` needs `r.a` to have `b`"), e.hints)
+        // A function of the same module says where it reads the field: that read may be the misspelling, not the record.
+        val reads = if (where == "same") " (it reads `r.a.b` at line 2)" else ""
+        assertEquals(listOf("the record given for `r.a` has only `c`", "`get_b` needs `r.a` to have `b`$reads"), e.hints)
         assertAt(e, line, text, "{ c = 1 }")
     }
 

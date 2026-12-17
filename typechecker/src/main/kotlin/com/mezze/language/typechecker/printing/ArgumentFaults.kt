@@ -83,6 +83,46 @@ internal object ArgumentFaults {
         return e to path.size
     }
 
+    /**
+     * Where the value at [path] in the argument [arg] was made: as [writtenAt], but read on through a name an unannotated
+     * `let` bound ([bound], by where the name is read) and through a spread that brings the field — the literal a call
+     * passes by name, or as `{ ...r, other = … }`, is written where `r` was bound. The expression, the depth reached,
+     * and whether the way there left the call and then took a field written in a literal there — a value made elsewhere
+     * as a whole (`let d = pick { … }`, passed as `items = d`) is the call's to have passed, not its maker's.
+     */
+    fun madeAt(arg: ParsedExpr, path: List<String>, bound: (Loc) -> ParsedExpr?): Triple<ParsedExpr, Int, Boolean> {
+        var e = arg
+        var i = 0
+        var left = false
+        var inside = false
+        // A name bound to a value written in terms of itself is not followed round: each step reads a `let` written before.
+        repeat(256) {
+            while (true) {
+                e = when (val x = e) {
+                    is com.mezze.language.parsedast.ParsedParens -> x.expr
+                    is com.mezze.language.parsedast.ParsedIdentifier -> if (x.qualifier == null) bound(x.loc)?.also { left = true } ?: break else break
+                    else -> break
+                }
+            }
+            if (i == path.size) return Triple(e, i, inside)
+            val lit = e as? ParsedRecordLit ?: return Triple(e, i, inside)
+            val k = path[i]
+            val f = lit.entries.firstOrNull { it is ParsedRecordEntry.Field && it.name == k } as? ParsedRecordEntry.Field
+            if (f != null) {
+                // `{ order }` reads the name `order` where the field is written.
+                if (left) inside = true
+                e = f.value ?: bound(f.loc)?.also { left = true } ?: return Triple(lit, i, inside)
+                i++
+            } else {
+                // A field the literal does not write comes from the last spread before it.
+                val spread = lit.entries.lastOrNull { it is ParsedRecordEntry.Spread } as? ParsedRecordEntry.Spread ?: return Triple(lit, i, inside)
+                e = spread.expr
+                left = true
+            }
+        }
+        return Triple(e, i, inside)
+    }
+
     /** The field entry [name] written in [e], where [e] is a literal that writes it. */
     private fun entry(e: ParsedExpr, name: String): Loc? =
         ((e as? ParsedRecordLit)?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name == name } as? ParsedRecordEntry.Field)?.loc
@@ -96,7 +136,10 @@ internal object ArgumentFaults {
      * argument record is [call]: [d] is how the two differ below the argument; [shared] the argument places that fixed
      * the type asked at [d]'s place through one type variable, as they were before the call.
      */
-    fun fault(function: String?, name: String, d: Difference, call: ParsedExpr, fallback: Loc?, shared: List<List<String>>): TypeChecker.TypeCheckError {
+    fun fault(
+        function: String?, name: String, d: Difference, call: ParsedExpr, fallback: Loc?, shared: List<List<String>>,
+        bound: (Loc) -> ParsedExpr? = { null }, reads: Loc? = null,
+    ): TypeChecker.TypeCheckError {
         val path = listOf(name) + d.path
         val (at, depth) = writtenAt(call, path)
         val reached = depth == path.size
@@ -108,11 +151,17 @@ internal object ArgumentFaults {
                 // Short names are near anything (`age`, `name`): one letter off up to four letters, two beyond; none under three.
                 val near = d.has.filter { it != d.field && it.length >= 3 && d.field.length >= 3 }.sorted()
                     .firstOrNull { com.mezze.language.typechecker.util.StringDistance.levenshteinDistance(d.field, it) <= (if (minOf(it.length, d.field.length) <= 4) 1 else 2) }
+                // The record is written elsewhere, or the function reads a field none of it has: both are named, either may be the mistake.
+                val (made, madeDepth, _) = madeAt(call, path, bound)
+                val written = made.loc?.takeIf { made !== at && madeDepth == path.size && made is ParsedRecordLit }
                 err(
                     "`${dotted(path)}` has no field `${d.field}`" + (near?.let { ", but it has `$it`, spelled nearly so" } ?: ""),
                     at.loc.takeIf { reached } ?: at.loc ?: fallback,
-                    listOf("the record given for `${dotted(path)}` has ${fields(d.has)}", "$who needs `${dotted(path)}` to have `${d.field}`") +
-                        listOfNotNull(near?.let { "one spelling is a typo: write `${d.field}` in the record, or `$it` where $who reads the field" }),
+                    listOfNotNull(
+                        "the record given for `${dotted(path)}` has ${fields(d.has)}" + (written?.let { " (it is written at line ${it.startLine})" } ?: ""),
+                        "$who needs `${dotted(path)}` to have `${d.field}`" + (reads?.let { " (it reads `${dotted(path)}.${d.field}` at line ${it.startLine})" } ?: ""),
+                        near?.let { "one spelling is a typo: write `${d.field}` in the record, or `$it` where $who reads the field" },
+                    ),
                 )
             }
             is Difference.Extra -> {
@@ -126,6 +175,13 @@ internal object ArgumentFaults {
             is Difference.Leaf -> {
                 val (asked, given) = prettyPrintTypePair(d.asked, d.given)
                 val other = shared.firstOrNull { it != path }
+                // A value the call passes by a name, made by a `let` before it: the fault is where that value is written.
+                val (made, madeDepth, left) = madeAt(call, path, bound)
+                if (other == null && left && madeDepth == path.size && made.loc != null) return err(
+                    "`${dotted(path)}` must be $asked, but this is $given",
+                    made.loc,
+                    listOf("$who takes `${dotted(path)}` as $asked"),
+                )
                 if (other != null) err(
                     "`${dotted(path)}` must have the same type as `${dotted(other)}` ($asked), but this is $given",
                     at.loc ?: fallback,

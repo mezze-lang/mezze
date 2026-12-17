@@ -67,6 +67,8 @@ class Top(val decl: ParsedLetDecl, val name: String = decl.variableName) {
 /** A binding as its own value sees it while that value is typed: what a recursive use gets. */
 class Self(val type: MezzeType, val row: RowVar?) {
     var used = false
+    /** Where the function names itself in its own body, in the order met. */
+    val uses = ArrayList<com.mezze.language.parsedast.Loc>(1)
 }
 
 /**
@@ -83,6 +85,21 @@ class Checker(internal val input: CoreInput) {
 
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
+
+    /**
+     * While a rejected module is diagnosed: a type an annotation writes for what a value gives, by identity, with how a branch
+     * set against it names it (`` `f` is declared as ``) — so that the arm reported is the one that differs from the
+     * annotation. [writtenReturns]: an annotated function type, with how what its lambda's body gives is named.
+     */
+    private val writtenFor = java.util.IdentityHashMap<MezzeType, String>()
+    private val writtenReturns = java.util.IdentityHashMap<MezzeType, String>()
+
+    /** While diagnosing: [t], the annotation the binding [name] writes, is what its value is set against. */
+    private fun written(t: MezzeType?, name: String) {
+        if (diag == null || t == null) return
+        writtenFor[t] = "`$name` is declared as"
+        if (t is FunctionType) writtenReturns[t] = "`$name` is declared to return"
+    }
 
     /** What each call the checker made or resolved stands for as written: what its diagnostics word it as. */
     internal val origins = Origins()
@@ -101,7 +118,12 @@ class Checker(internal val input: CoreInput) {
         var rows: Set<RowVar> = emptySet()
         /** The record rows its own signature has its callers supply (`{ r: { x: Int, ... } }`): each use has its own, as at the top level. */
         var recordRows: Set<RowVar> = emptySet()
+        /** While diagnosing: the expression an unannotated `let` bound it to — where a fault in a value it is passed as was made. */
+        var value: ParsedExpr? = null
     }
+
+    /** While diagnosing: where each name is read that an unannotated local `let` bound, with the expression it was bound to. */
+    internal val boundTo = HashMap<Loc, ParsedExpr>()
 
     internal class Env(private val names: Map<String, Local>, private val parent: Env?) {
         fun lookup(name: String): Local? = names[name] ?: parent?.lookup(name)
@@ -581,6 +603,7 @@ class Checker(internal val input: CoreInput) {
             unused = t.unused
             taken = t.taken
             if (t.annotated) s.suppliedByCaller(t.type)
+            if (t.annotated) written(t.type, t.name)
             val draft = infer(t.decl.value, empty, if (t.annotated) t.type else null)
             taken = null
             ambient = null
@@ -600,7 +623,7 @@ class Checker(internal val input: CoreInput) {
             else {
                 // A bound value's group is fixed where it is bound, at the top level as in a block.
                 if (t.decl.value !is ParsedLambda) s.closeBuilt(draft.ty, built)
-                t.type = settle(t.self!!, draft.ty)
+                t.type = settle(t.self!!, draft.ty, t.name, t.decl.value)
             }
             if (!t.decl.isSimpleBinding) {
                 // The record taken apart: each name its pattern binds is that field of it.
@@ -749,12 +772,85 @@ class Checker(internal val input: CoreInput) {
      * The binding's type once its value is typed: the value's own. A function
      * that calls itself and performs nothing carries the empty row.
      */
-    private fun settle(self: Self, own: MezzeType): MezzeType {
-        s.unify(self.type, own)
+    private fun settle(self: Self, own: MezzeType, name: String, value: ParsedExpr): MezzeType {
+        if (diag == null) s.unify(self.type, own) else {
+            val mark = s.mark()
+            val woken = s.wokenCount
+            try { s.unify(self.type, own) } catch (x: TypeError) {
+                if (x.kind != "infinite" || x.code != null) throw x
+                s.rollback(mark, woken)
+                throw recursiveInfinite(self, own, name, value) ?: x
+            }
+        }
         val fn = s.prune(own) as? FunctionType ?: return own
         if (!self.used) return own
         val row = fn.effects?.let(s::effects)
         return if (row == null || (row.effects.isEmpty() && row.rowVar == null)) fn.copy(effects = EffectRow(emptySet())) else own
+    }
+
+    /**
+     * A function [name], unannotated, whose type as it calls itself would have to contain its type as it is defined: it
+     * passes itself a part of what it was given (`insert { tree = left, … }`, `left` taken out of `tree`), and a type
+     * written out in place, with no name, cannot hold itself. Reported where it calls itself, with the declared type
+     * that can. Null where that is not what happened: no one parameter is the one, or its type is one a `type` declares.
+     */
+    private fun recursiveInfinite(self: Self, own: MezzeType, name: String, value: ParsedExpr): com.mezze.language.typechecker.TypeCheckError? {
+        fun params(t: MezzeType) = ((s.prune(t) as? FunctionType)?.paramType?.let(s::prune) as? RecordType)?.let(s::record)
+        val mine = params(own)
+        val called = params(self.type)
+        // The parameter that would contain itself: the one whose two types alone do not meet for that reason.
+        val param = (if (mine == null || called == null) null else mine.fields.entries.firstOrNull { (k, t) ->
+            val u = called.fields[k] ?: return@firstOrNull false
+            val mark = s.mark()
+            val woken = s.wokenCount
+            try { s.unify(u, t); false } catch (x: TypeError) { x.kind == "infinite" } finally { s.rollback(mark, woken) }
+        }?.key) ?: return null
+        if ((s.resolve(mine!!.fields.getValue(param)) as? VariantType)?.identity is com.mezze.language.ast.TypeIdentity.Declared) return null
+        // The call that passes it: the first where the function names itself.
+        val call = self.uses.firstOrNull()?.let { at -> callOf(value, at) }
+        val arg = (call?.arguments as? ParsedRecordLit)?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name == param } as? ParsedRecordEntry.Field
+        val given = arg?.let { a -> (a.value ?: ParsedIdentifier(a.name, null, a.loc)) as? ParsedIdentifier }?.takeIf { it.qualifier == null }?.localName
+        val message = when {
+            given != null ->
+                "Infinite type: `$name` calls itself with `$param = $given`, and the type of `$given` is part of the type of `$param`, " +
+                    "so `$param`'s type would have to contain itself"
+            else -> "Infinite type: `$name` calls itself with a `$param` whose type is part of the type of its own `$param`, so `$param`'s type would have to contain itself"
+        }
+        val variant = param?.let { mine?.fields?.get(it) }?.let(s::resolve) as? VariantType
+        val recursive = param?.let { called?.fields?.get(it) }?.let(s::prune) as? VarType
+        val declared = variant?.takeIf { it.identity !is com.mezze.language.ast.TypeIdentity.Declared }?.let { v ->
+            v.constructors.entries.joinToString(", ", "| ", " |") { (ctor, payload) ->
+                val record = payload?.let(s::prune) as? RecordType
+                when {
+                    payload == null -> ctor
+                    record != null -> {
+                        val field = s.record(record).fields.entries.firstOrNull { (k, f) ->
+                            // The field the call takes its argument from: of the variable passed, or, where the type has moved on, of its name (`Node { left, … }` binds `left`).
+                            (recursive != null && (s.prune(f) as? VarType)?.variable?.id == recursive.variable.id) || k == given
+                        }?.key
+                        if (field != null) "$ctor { $field: Tree 'a, … }" else "$ctor { … }"
+                    }
+                    else -> "$ctor …"
+                }
+            }
+        } ?: "| Leaf, Node { left: Tree 'a, … } |"
+        return com.mezze.language.typechecker.TypeCheckError(
+            message,
+            arg?.loc ?: call?.loc ?: self.uses.firstOrNull() ?: value.loc,
+            code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE,
+            hints = listOf(
+                "a type written out in place cannot contain itself, but a declared one can: `type Tree 'a = $declared`, " +
+                    "then write it on the parameter: `{ ${param ?: "tree"}: Tree 'a, … } -> …`",
+            ),
+        )
+    }
+
+    /** The call in [e] whose function is the name read at [at]. */
+    private fun callOf(e: ParsedExpr, at: com.mezze.language.parsedast.Loc): ParsedFunctionCall? {
+        if (e is ParsedFunctionCall && e.function.loc == at) return e
+        var found: ParsedFunctionCall? = null
+        e.forEachChild { c -> if (found == null) found = callOf(c, at) }
+        return found
     }
 
     /** An annotation whose closed row names an effect the body never performs, all it does perform named: refused. */
@@ -1603,6 +1699,9 @@ class Checker(internal val input: CoreInput) {
             val f = infer(e.elseBranch, env, expected)
             val out = handedOut(expected)
             val ty = if (out != null) { meetInto(out, t.ty) { branch(e.thenBranch, "then", true) }; meetInto(out, f.ty) { branch(e.elseBranch, "else", true) }; out }
+                else if (diag != null) joinedBranches(listOf(e.thenBranch to t.ty, e.elseBranch to f.ty), expected) { body, i, others, _ ->
+                    branch(body, if (i == 0) "then" else "else", false, others)
+                }!!
                 else join(t.ty, f.ty) { branch(e.elseBranch, "else", false) }
             s.drain()
             DIf(c, t, f, e.loc, ty).also { it.open = t.open }
@@ -1718,6 +1817,57 @@ class Checker(internal val input: CoreInput) {
         if (s.ofTwoCallerRows(a, b) != null) { meetBesideRows(a, b, site()); return keptOpen(a, b) }
         meet(a, b, site)
         return keptOpen(a, b)
+    }
+
+    /**
+     * While a rejected module is diagnosed: the branches of an `if` or the arms of a `match`, each its body and its type, made one
+     * type so that the one reported is the one that differs — from what an annotation says the whole gives, where one says it and
+     * an arm agrees with it; else, where most of the arms agree, from those — never a right arm for following a wrong first one.
+     * [site] is a branch's: its body, its index, what it is set against (null: the branches before it) and how it is named (null: as usual).
+     * Only a rejected module is diagnosed, so what is accepted does not change.
+     */
+    private fun joinedBranches(items: List<Pair<ParsedExpr, MezzeType>>, expected: MezzeType?, site: (ParsedExpr, Int, String?, String?) -> Site): MezzeType? {
+        val d = diag!!
+        if (items.isEmpty()) return null
+        fun plain(t: MezzeType) = s.resolve(t).let { r -> r.isGround && !holdsFunction(r) }
+        val said = expected?.let { writtenFor[it] }
+        if (said != null && expected != null && plain(expected) && items.any { (_, t) -> plain(t) && d.fits(expected, t) }) {
+            for ((i, x) in items.withIndex()) meetInto(expected, x.second) { site(x.first, i, said, null) }
+            return expected
+        }
+        var order: List<Int> = items.indices.toList()
+        var most: List<Int> = emptyList()
+        // Where every arm's type is said in full, the arms most of them agree on are what the rest are set against.
+        if (items.size >= 3 && items.all { (_, t) -> plain(t) }) {
+            val types = items.map { it.second }
+            val first = d.agreeing(types, 0, items.indices.toList())
+            val rest = items.indices.filter { it !in first }
+            if (rest.isNotEmpty()) {
+                val other = d.agreeing(types, rest.first(), rest)
+                if (other.size > first.size) { most = other; order = other + items.indices.filter { it !in other } }
+            }
+        }
+        val against = if (most.isEmpty()) null else "arms ${numbered(most.map { it + 1 })} are"
+        var joined: MezzeType? = null
+        for (i in order) {
+            val (body, t) = items[i]
+            val minority = against != null && i !in most
+            joined = joined?.let { j -> join(j, t) { site(body, i, if (minority) against else null, if (minority) "arm ${i + 1}" else null) } } ?: t
+        }
+        return joined
+    }
+
+    /** `1`, `1 and 2`, `1, 2 and 3`. */
+    private fun numbered(xs: List<Int>): String = if (xs.size == 1) "${xs[0]}" else xs.dropLast(1).joinToString(", ") + " and " + xs.last()
+
+    /** Whether [t] is or holds a function: two of those meet by more than unifying them. */
+    private fun holdsFunction(t: MezzeType): Boolean = when (val x = s.prune(t)) {
+        is FunctionType -> true
+        is RecordType -> x.fields.values.any(::holdsFunction)
+        is VariantType -> x.constructors.values.any { it != null && holdsFunction(it) } || x.typeArgs.any(::holdsFunction)
+        is TypeApplication -> x.args.any(::holdsFunction)
+        is NewtypeType -> holdsFunction(x.wrappedType)
+        else -> false
     }
 
     /**
@@ -1913,7 +2063,8 @@ class Checker(internal val input: CoreInput) {
         used(if (q == null) name else "${q.segments.joinToString("::")}::$name")
         if (q == null) {
             env.lookup(name)?.let { l ->
-                l.self?.used = true
+                l.self?.let { it.used = true; it.uses += e.loc }
+                l.value?.let { v -> e.loc?.let { boundTo[it] = v } }
                 var ty = if (l.poly) use(l.type, all = false) else l.type
                 for (r in l.rows) ty = withRow(ty, r, s.writtenRowCopy(r))
                 if (l.recordRows.isNotEmpty()) ty = s.copyingRows(ty, l.recordRows)
@@ -1926,7 +2077,7 @@ class Checker(internal val input: CoreInput) {
                     var v = t.decl.value
                     while (v is ParsedParens) v = v.expr
                     if (v !is ParsedLambda) throw TypeError("unknown-name", "'$name' is used in its own definition")
-                    t.self?.used = true
+                    t.self?.let { it.used = true; it.uses += e.loc }
                 }
                 if (t.done) {
                     t.uses++
@@ -2099,6 +2250,10 @@ class Checker(internal val input: CoreInput) {
         lambdaParams = scope.keys
         val outerGivens = abilities.givens
         if (writtenConstraints.isNotEmpty()) abilities.givens = outerGivens + writtenConstraints
+        if (diag != null) {
+            if (exp != null) writtenReturns[exp]?.let { writtenFor[exp.returnType] = it }
+            else if (writtenRet != null) writtenFor[writtenRet] = "the function's result is written as"
+        }
         val body = try {
             infer(e.body, env.with(scope), exp?.returnType ?: writtenRet).also { b ->
                 if (writtenRet != null) trying(b.ty, writtenRet, { Site(e.body.loc, "Lambda return type annotation") }) { s.unify(b.ty, writtenRet); s.returned(writtenRet, b.ty) }
@@ -3714,6 +3869,8 @@ class Checker(internal val input: CoreInput) {
     private fun cases(e: ParsedMatch, env: Env, expected: MezzeType?, scrutinee: D, wasTail: Boolean): D {
         val result = s.fresh()
         var joinedArms: MezzeType? = null
+        // While diagnosing, the arms are made one type once all are typed: the one reported is the one that differs.
+        val deferred = if (diag != null && handedOut(expected) == null) ArrayList<Pair<ParsedExpr, MezzeType>>() else null
         val arms = java.util.IdentityHashMap<ParsedTypeDecl, Instance>()
         // A case for anything else, over a value nothing has said the type of: a record pattern beside it views part of the value.
         val partial = s.isUnbound(s.prune(scrutinee.ty)) &&
@@ -3758,7 +3915,8 @@ class Checker(internal val input: CoreInput) {
             tail = wasTail
             val body = infer(c.body, scope, expected)
             val out = handedOut(expected)
-            joinedArms = if (out != null) { meetInto(out, body.ty) { arm(c.body, true) }; out } else joinedArms?.let { join(it, body.ty) { arm(c.body, false) } } ?: body.ty
+            if (deferred != null) deferred += c.body to body.ty
+            else joinedArms = if (out != null) { meetInto(out, body.ty) { arm(c.body, true) }; out } else joinedArms?.let { join(it, body.ty) { arm(c.body, false) } } ?: body.ty
             s.drain()
             if (bound.isNotEmpty()) {
                 val where = HashMap<String, Loc>()
@@ -3768,6 +3926,10 @@ class Checker(internal val input: CoreInput) {
             DCase(c, bindings, guard, ifLets, body, altGuards, types)
         }
         tail = wasTail
+        if (deferred != null) {
+            joinedArms = joinedBranches(deferred, expected) { body, _, others, which -> arm(body, false, others, which ?: "this arm") }
+            s.drain()
+        }
         joinedArms?.let { meet(result, it) { arms(e) } }
         val bool = e.cases.size == 2 &&
             e.cases.any { c -> c.patterns.any { it is ParsedConstructorPattern && it.constructor == BuiltinTypes.TRUE } } &&
@@ -4025,6 +4187,7 @@ class Checker(internal val input: CoreInput) {
                     val signaturesBefore = s.signatureCount
                     try {
                         ann?.let(s::suppliedByCaller)
+                        if (!discarded) written(ann, name)
                         value = try { infer(st.value, inner, ann) } finally { s.level--; enclosingFn = outerFn; enclosingValue = outerValue }
                         ambient?.let { a ->
                             if (a.log.size > mark) a.bindings += value.ty to a.log.subList(mark, a.log.size).toHashSet()
@@ -4039,7 +4202,7 @@ class Checker(internal val input: CoreInput) {
                         if (abilities.givens !== outerGivens) s.drain()
                     } finally { abilities.givens = outerGivens; abilities.annotated = outerAnnotated; abilities.writtenHere = outerWrittenHere }
                     // Once bound, a local annotation's rows name their effects without the hashes its value's type carries.
-                    var ty = (rowed ?: ann)?.let(::unhashed) ?: if (self != null) settle(self, value.ty) else value.ty
+                    var ty = (rowed ?: ann)?.let(::unhashed) ?: if (self != null) settle(self, value.ty, name, st.value) else value.ty
                     self?.row?.let { selfRows.remove(it) }
                     s.drain()
                     // A bound value's group is fixed where it is bound: a case that names another constructor is one too many.
@@ -4108,6 +4271,7 @@ class Checker(internal val input: CoreInput) {
                     if (!discarded) frame[name] = Local(ty, poly).also {
                         it.rows = ownRows(ann, ty, isLambda, st.value)
                         if (isLambda) it.recordRows = s.ownCallerRows(ty, signaturesBefore)
+                        if (diag != null && ann == null && !isLambda) it.value = st.value
                     }
                     val shown = if (asked.isEmpty()) ty else (s.prune(ty) as FunctionType).let { it.copy(abilityConstraints = it.abilityConstraints + asked) }
                     statements += DLet(name, rowed ?: ann, value, isLambda, shown, st.loc)

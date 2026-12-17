@@ -95,5 +95,18 @@ class CommonMistakeMessagesTest {
     fun `a double-slash comment`() {
         val e = error("let a = 1 // comment\n")
         assertTrue("A comment starts with `#`" in e.errorMessage, e.errorMessage)
+        assertTrue("not a valid operator" !in e.errorMessage, e.errorMessage)
+    }
+
+    @Test
+    fun `double slash outside a fraction literal says where it goes, not that it is invalid`() {
+        // Was "'//' is not a valid operator in Mezze" — but `1//2` is a fraction literal.
+        val base = "`//` goes only inside a fraction literal, between two integer literals: `1//2`"
+        assertEquals("$base. To divide, use `/`", error("let a = \"1\"//2\n").errorMessage)
+        assertEquals("$base. To divide, use `/`", error("let a = x // 2\n").errorMessage)
+        assertEquals("$base. A comment starts with `#`: `# like this`", error("let a = (x) // half\n").errorMessage)
+        assertEquals("A fraction literal is written with no spaces around `//`: `1//2`", error("let a = 1 // 2\n").errorMessage)
+        // The literal itself still parses.
+        assertEquals(0, MezzeParser().parseWithRecovery("let a = 1//2\n", "t.mz").errors.size)
     }
 }

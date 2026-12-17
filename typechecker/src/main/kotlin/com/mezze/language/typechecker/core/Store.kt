@@ -234,6 +234,9 @@ class Store(private val registry: DeclarationRegistry) {
         /** Inside a function's ability constraints: what [zonk] reaches there and nowhere else no caller can say. */
         var inConstraint = false
 
+        /** The row being bound, while [adjust] walks what it is bound to: met again there, it would contain itself. */
+        var row: RowVar? = null
+
         fun keep(x: MezzeType, result: Any) {
             if (visits > LONG) (done ?: java.util.IdentityHashMap<MezzeType, Any>().also { done = it })[x] = result
         }
@@ -251,7 +254,7 @@ class Store(private val registry: DeclarationRegistry) {
     private inline fun <T> walking(body: (Walk) -> T): T {
         val w = spare ?: Walk()
         spare = null
-        try { return body(w) } finally { steps += w.visits; w.visits = 0; w.done = null; spare = w }
+        try { return body(w) } finally { steps += w.visits; w.visits = 0; w.done = null; w.row = null; spare = w }
     }
 
     /** Every variable in [t] brought up to the current level: a binding of this level holds it, and no deeper one generalises it. */
@@ -298,6 +301,9 @@ class Store(private val registry: DeclarationRegistry) {
 
     private fun adjustRow(r: RowVar?, v: VarType?, lvl: Int, w: Walk) {
         if (r == null || !isMeta(r)) return
+        // A row bound to a type that holds that row, in a field or a constructor's payload: a type made of itself, which every
+        // later walk over it would follow without end (`insert` building `Node { left = insert { … } }` with no type declared).
+        if (r == w.row) throw TypeError("infinite", "A record, variant or effect row would have to contain itself.")
         val k = index(r)
         val b = rowBound[k]
         if (b != null) adjust(b, v, lvl, w) else if (rowLevels[k] > lvl && rowLevels[k] != GENERIC) rowLevels[k] = lvl
@@ -404,7 +410,8 @@ class Store(private val registry: DeclarationRegistry) {
             )
             tail = when (val b = rowBound[index(tail)]) { is RecordType -> b.rowVar; is VariantType -> b.rowVar; is EffectRow -> b.rowVar; else -> null }
         }
-        adjust(ext, null, rowLevels[k])
+        // The occurs check for the row: it is in no field of what it is bound to, at any depth.
+        walking { w -> w.row = r; adjust(ext, null, rowLevels[k], w) }
         trail?.let { it.add(r); it.add(null) }
         rowBound[k] = ext
         // A written open tail stays one through what it is bound to.

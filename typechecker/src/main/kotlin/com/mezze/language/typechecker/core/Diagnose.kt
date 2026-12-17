@@ -78,7 +78,14 @@ internal object Diagnosed : RuntimeException(null, null, false, false) {
 internal class Diagnosis(private val c: Checker) {
     private val s get() = c.s
 
-    private class Entry(val group: Int, val rank: Int, val seq: Int, val error: TypeChecker.TypeCheckError)
+    /**
+     * A fault found. [function] and [use]: for a call's argument, the function called and where the call is; [same]
+     * what makes it one fault with another call's — reported once ([merged]).
+     */
+    private class Entry(
+        val group: Int, val rank: Int, val seq: Int, val error: TypeChecker.TypeCheckError,
+        val function: String? = null, val use: Loc? = null, val same: Any? = null,
+    )
 
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
@@ -212,13 +219,69 @@ internal class Diagnosis(private val c: Checker) {
 
     fun rejection(): Rejection = Rejection(
         typing.map { it.error },
-        solving.sortedWith(compareBy<Entry> { it.group }.thenBy { it.rank }.thenBy { it.seq }).map { it.error },
+        merged(solving.sortedWith(compareBy<Entry> { it.group }.thenBy { it.rank }.thenBy { it.seq })),
         undefined, c.tops.keys.filterNot { it.startsWith("_") },
         after,
         partial, expectedAt.mapValues { shown(it.value) }, families,
     )
 
     private val families = LinkedHashSet<String>()
+
+    /**
+     * [entries]' faults, one for each that several calls of one function share — a value made once and passed by each, or
+     * a field the function reads that none of them has: reported once, where the first is, saying the other calls. A fault
+     * placed where the value passed was made, not at the call, says every call it was passed by.
+     */
+    private fun merged(entries: List<Entry>): List<TypeChecker.TypeCheckError> {
+        val byKey = LinkedHashMap<Any, MutableList<Entry>>()
+        for ((i, x) in entries.withIndex()) {
+            val e = x.error
+            val key: Any = x.same ?: i
+            byKey.getOrPut(key) { ArrayList() } += x
+        }
+        return byKey.values.map { same ->
+            val first = same[0]
+            val e = first.error
+            val fn = first.function ?: return@map e
+            val uses = same.mapNotNull { it.use }.distinct()
+            val elsewhere = e.loc != null && uses.none { u -> e.loc!!.startLine >= u.startLine && e.loc!!.endLine <= u.endLine }
+            val note = when {
+                elsewhere -> "passed to `$fn` at ${lines(uses)}"
+                uses.size > 1 -> "the same at ${uses.size - 1} other call${if (uses.size > 2) "s" else ""} of `$fn`: ${lines(uses.drop(1))}"
+                else -> return@map e
+            }
+            e.copy(hints = e.hints + note)
+        }
+    }
+
+    private fun lines(locs: List<Loc>): String {
+        val ns = locs.map { it.startLine }.distinct()
+        return if (ns.size == 1) "line ${ns[0]}" else "lines " + ns.dropLast(1).joinToString(", ") + " and " + ns.last()
+    }
+
+    /**
+     * Where top-level function [function], unannotated, reads `[path].[field]` of its parameter: the first such read in
+     * its body, written as a chain of field reads from the parameter's name.
+     */
+    private fun readOf(function: String?, path: List<String>, field: String): Loc? {
+        val t = c.tops[function ?: return null] ?: return null
+        if (t.annotated) return null
+        val lambda = t.decl.value as? ParsedLambda ?: return null
+        val chain = path + field
+        var found: Loc? = null
+        fun walk(e: ParsedExpr) {
+            if (found != null) return
+            if (e is ParsedMemberAccess) {
+                val names = ArrayList<String>()
+                var x: ParsedExpr = e
+                while (x is ParsedMemberAccess) { names.add(0, x.member); x = x.receiver }
+                if (x is ParsedIdentifier && x.qualifier == null) { names.add(0, x.localName); if (names == chain) { found = e.loc; return } }
+            }
+            e.forEachChild(::walk)
+        }
+        walk(lambda.body)
+        return found
+    }
 
     /** The kinds of place faults were found at. */
     private fun family(name: String) { families += name }
@@ -287,6 +350,32 @@ internal class Diagnosis(private val c: Checker) {
         try { s.unify(a, b) } catch (x: TypeError) { val then = then(a, b, site); s.rollback(mark, woken); mismatch(a, b, site, x, then) }
     }
 
+    /** Whether [value] would go where [demand] is asked; nothing of the attempt is kept, and nothing is noted. */
+    fun fits(demand: MezzeType, value: MezzeType): Boolean {
+        val mark = s.mark()
+        val woken = s.wokenCount
+        return try { s.into(demand, value); true } catch (x: TypeError) { false } finally { s.rollback(mark, woken) }
+    }
+
+    /**
+     * Of [types], the indices in [among] that are one type with [types] at [start] and with each other, taken in order;
+     * nothing of the attempt is kept, and nothing is noted.
+     */
+    fun agreeing(types: List<MezzeType>, start: Int, among: List<Int>): List<Int> {
+        val mark = s.mark()
+        val woken = s.wokenCount
+        try {
+            val members = arrayListOf(start)
+            for (j in among) {
+                if (j == start) continue
+                val m = s.mark()
+                val w = s.wokenCount
+                try { s.unify(types[start], types[j]); members += j } catch (x: TypeError) { s.rollback(m, w) }
+            }
+            return members.sorted()
+        } finally { s.rollback(mark, woken) }
+    }
+
     fun into(demand: MezzeType, value: MezzeType, site: Site) {
         val mark = s.mark()
         val woken = s.wokenCount
@@ -316,11 +405,15 @@ internal class Diagnosis(private val c: Checker) {
                 }
             }
             val function = c.origins.name(call)
-            val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared)
+            val reads = (d as? com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Missing)?.let { readOf(function, listOf(name) + d.path, it.field) }
+            val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared, { c.boundTo[it] }, reads)
                 .let { f -> if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf && d.given is FunctionType) curried(f.loc)?.let { f.copy(hints = f.hints + it) } ?: f else f }
             inOperation(fault, fault.loc)?.let { throw it }
             family("FunctionArgument")
-            solving += Entry(group, 0, seq++, fault)
+            // A field the function reads itself, missing at each call, is one fault; so is a value made once and passed by each.
+            val same = if (function == null) null else if (reads != null) listOf(function, reads, (d as com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Missing).field)
+                else listOf(function, fault.code, fault.message, fault.loc)
+            solving += Entry(group, 0, seq++, fault, function, call.loc, same)
             return false
         }
     }
@@ -1010,18 +1103,21 @@ internal fun resultOf(e: ParsedExpr): ParsedExpr = when (e) {
     else -> e
 }
 
-/** A `match` arm whose body is [body], against the arms before it — or, [outside], against what the place the `match` is written in asks. */
-internal fun arm(body: ParsedExpr, outside: Boolean): Site = Site(
+/**
+ * A `match` arm whose body is [body], against the arms before it — or, [outside], against what the place the `match` is written in asks;
+ * or against [others], where what it is set against is named otherwise (an annotation, the arms most of the others agree on), the arm then named [which].
+ */
+internal fun arm(body: ParsedExpr, outside: Boolean, others: String? = null, which: String = "this arm"): Site = Site(
     resultOf(body).loc, "Match case must have same type as other cases",
-    ErrorContext.Branch("this arm", if (outside) "this `match` must give" else "the arms before it are",
+    ErrorContext.Branch(which, others ?: if (outside) "this `match` must give" else "the arms before it are",
         "every arm of a `match` gives the value of the whole `match`, so all its arms must be one type"),
     flip = true,
 )
 
-/** A branch [which] (`then`, `else`) of an `if` whose value is [body], against the other — or, [outside], against what the place the `if` is written in asks. */
-internal fun branch(body: ParsedExpr, which: String, outside: Boolean): Site = Site(
+/** A branch [which] (`then`, `else`) of an `if` whose value is [body], against the other — or, [outside], against what the place the `if` is written in asks; or against [others], where that is named otherwise (an annotation). */
+internal fun branch(body: ParsedExpr, which: String, outside: Boolean, others: String? = null): Site = Site(
     resultOf(body).loc, "Match case must have same type as other cases",
-    ErrorContext.Branch("the `$which` branch", if (outside) "this `if` must give" else "the `then` branch is",
+    ErrorContext.Branch("the `$which` branch", others ?: if (outside) "this `if` must give" else "the `then` branch is",
         "both branches of an `if` give the value of the whole `if`, so they must be one type"),
     flip = true,
 )

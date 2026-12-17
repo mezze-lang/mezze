@@ -386,4 +386,79 @@ class CallAndBranchMessageTest {
         assertEquals("`Log.log { … }` is missing `n`, so it is still a function (curried); pass `n` to get the Int", e.hints.first())
         assertAt(e, src, 4, "Log.log { msg = \"a\" }")
     }
+
+    // ---- a wrong FIRST arm is the one blamed --------------------------------------------------------------
+
+    @Test
+    fun `an arm that differs from the function's annotated result is blamed, not the arms after it`() {
+        // Was "this arm is Str, but the arms before it are Int" at `"one"` and at `"many"`, then T0210 on the annotation.
+        val src = "let f: { n: Int } -> Str = { n } -> match n is\n  0 -> 1\n  1 -> \"one\"\n  _ -> \"many\""
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0201_TYPE_MISMATCH, e.code)
+        assertEquals("this arm is Int, but `f` is declared to return Str", e.message)
+        assertAt(e, src, 2, "1")
+    }
+
+    @Test
+    fun `a then branch that differs from the let's annotation is blamed, not the else branch`() {
+        // Was "the `else` branch is Str, but the `then` branch is Int", then a second error for the annotation.
+        val src = "let f = { n: Int } -> do\n  let s: Str = if n > 0 then 1 else \"neg\"\n  s"
+        val e = rejected(src)
+        assertEquals("the `then` branch is Int, but `s` is declared as Str", e.message)
+        assertAt(e, src, 2, "1")
+        val g = "let g: { n: Int } -> Str = { n } -> if n > 0 then 1 else \"neg\""
+        assertEquals("the `then` branch is Int, but `g` is declared to return Str", rejected(g).message)
+    }
+
+    @Test
+    fun `an annotation no arm agrees with is still the annotation against the body`() {
+        val src = "let f: { n: Int } -> Str = { n } -> match n is\n  0 -> 1\n  _ -> 2"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, e.code)
+    }
+
+    @Test
+    fun `an unannotated first arm against most of the others is the one blamed`() {
+        // Was "this arm is Str, but the arms before it are Int" at both `"one"` and `"many"`.
+        val src = "let f = { n: Int } -> match n is\n  0 -> 1\n  1 -> \"one\"\n  _ -> \"many\""
+        val e = rejected(src)
+        assertEquals("arm 1 is Int, but arms 2 and 3 are Str", e.message)
+        assertAt(e, src, 2, "1")
+    }
+
+    // ---- one fault, many calls ----------------------------------------------------------------------------
+
+    @Test
+    fun `a wrong value in a record bound before the calls is reported once, where it is written`() {
+        // Was "`order.id` must be Str, but this is Int" three times, once at each call.
+        val src = "let describe = { order } -> \"\$(order.id) waiting\"\n" +
+            "let main = {} -> do\n" +
+            "  let order = { id = 1, status = 0 }\n" +
+            "  let a = describe { order }\n" +
+            "  let b = describe { order = { ...order, status = 1 } }\n" +
+            "  describe { order = { ...order, status = 2 } }"
+        val e = rejected(src)
+        assertEquals("`order.id` must be Str, but this is Int", e.message)
+        assertAt(e, src, 3, "1")
+        assertEquals(listOf("`describe` takes `order.id` as Str", "passed to `describe` at lines 4, 5 and 6"), e.hints)
+    }
+
+    @Test
+    fun `a field a function misreads is reported once, at the first call, naming the read and the record`() {
+        // Was "`order` has no field `statsu`" three times, once at each call.
+        val src = "let describe = { order } -> order.statsu + 1\n" +
+            "let main = {} -> do\n" +
+            "  let order = { id = 1, status = 0 }\n" +
+            "  let a = describe { order }\n" +
+            "  let b = describe { order = { ...order, status = 1 } }\n" +
+            "  describe { order = { ...order, status = 2 } }"
+        val e = rejected(src)
+        assertEquals("`order` has no field `statsu`", e.message)
+        assertAt(e, src, 4, "{ order }")
+        assertEquals(listOf(
+            "the record given for `order` has only `id`, `status` (it is written at line 3)",
+            "`describe` needs `order` to have `statsu` (it reads `order.statsu` at line 1)",
+            "the same at 2 other calls of `describe`: lines 5 and 6",
+        ), e.hints)
+    }
 }

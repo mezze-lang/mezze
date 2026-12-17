@@ -2586,6 +2586,23 @@ internal val ParseSession.additiveExpression: Parser<ParsedExpr>
         result
     }
 
+/**
+ * `//` where no fraction literal could be read. `//` is valid Mezze — it writes a
+ * fraction between two integer literals (`1//2`, one token) — so the message says
+ * where it goes rather than that it is invalid. [before] is the token before the
+ * first slash, [after] the one after the second, [second] the second slash.
+ */
+internal fun fractionSlashesMessage(before: Token?, after: Token?, second: Token): String {
+    fun isInt(t: Token?) = t != null && (t.type == TokenType.INTEGER || t.type == TokenType.NAT)
+    val afterOnLine = after?.takeIf { it.line == second.line }
+    if (isInt(before) && isInt(afterOnLine)) {
+        return "A fraction literal is written with no spaces around `//`: `1//2`"
+    }
+    val base = "`//` goes only inside a fraction literal, between two integer literals: `1//2`"
+    return if (!isInt(afterOnLine)) "$base. A comment starts with `#`: `# like this`"
+    else "$base. To divide, use `/`"
+}
+
     // Multiplicative operators: *, /, %
 internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
     get() = { stream ->
@@ -2599,14 +2616,15 @@ internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
                 val opStream = currentStream.advance()
                 val nextToken = opStream.current()
 
-                // Note: // is valid for fractions (e.g., 1//2), but that's handled by the lexer
+                // `//` IS valid — inside a fraction literal (`1//2`), which the lexer
+                // reads as one token. Reaching here means it is not between two
+                // integer literals written together; never call it invalid.
                 if (nextToken?.type == op.type) {
                     val doubleOp = op.text + nextToken.text
                     result = ParseResult.Failure(
-                        "'$doubleOp' is not a valid operator in Mezze" +
-                        if (doubleOp == "**") ". For exponentiation, use a function like math::pow"
-                        else if (doubleOp == "//") ". A comment starts with `#`: `# like this`"
-                        else "",
+                        if (doubleOp == "//") fractionSlashesMessage(currentStream.peek(-1), opStream.peek(1), nextToken)
+                        else "'$doubleOp' is not a valid operator in Mezze" +
+                            if (doubleOp == "**") ". For exponentiation, use a function like math::pow" else "",
                         nextToken.position,
                         nextToken.line,
                         nextToken.column

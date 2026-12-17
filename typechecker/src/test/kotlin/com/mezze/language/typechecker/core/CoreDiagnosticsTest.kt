@@ -853,6 +853,44 @@ class CoreDiagnosticsTest {
         assertTrue(first.message.startsWith("Infinite type: 'a would have to be { x: 'a } -> ") && first.message.contains("which contains 'a itself"), shown(first))
     }
 
+    /**
+     * A recursive structure built from constructors no `type` declares: the function passes itself a part of what it was given,
+     * so its parameter's type would contain itself. Was "Type mismatch: expected | Leaf, Node { left: 'a, val: 'b } |, but got 'a"
+     * over the whole declaration (two fields), and T0214 "too complex" with no place at all (three fields, two recursive calls).
+     */
+    @Test
+    fun `a recursive structural variant with no declared type is an infinite type where the function calls itself`() {
+        val two = check(
+            """
+            let insert = { tree, v } -> match tree is
+              Leaf -> Node { left = Leaf, val = v }
+              Node { left, val } -> Node { left = insert { tree = left, v }, val }
+            """,
+        )
+        val three = check(
+            """
+            let insert = { tree, v } -> match tree is
+              Leaf -> Node { left = Leaf, val = v, right = Leaf }
+              Node { left, val, right } ->
+                if v < val then Node { left = insert { tree = left, v }, val, right }
+                else Node { left, val, right = insert { tree = right, v } }
+            """,
+        )
+        for ((told, line) in listOf(two to 3, three to 4)) {
+            assertNull(told.outcome.internalFailure, "inference checks the module")
+            assertEquals(1, told.errors.size, told.errors.joinToString { shown(it) })
+            val e = told.errors.single()
+            assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0207_INFINITE_TYPE, e.code, shown(e))
+            assertEquals(
+                "Infinite type: `insert` calls itself with `tree = left`, and the type of `left` is part of the type of `tree`, " +
+                    "so `tree`'s type would have to contain itself",
+                e.message, shown(e),
+            )
+            assertEquals(line, e.loc?.startLine, shown(e))
+            assertTrue(e.hints.single().contains("`type Tree 'a = | Leaf, Node { left: Tree 'a, … } |`"), shown(e))
+        }
+    }
+
     /** Was SubstitutionClobberGateTest's invariant: two answers for one variable that disagree are a type error, never one of them kept. */
     @Test
     fun `two answers for one variable that disagree are refused, not one kept`() {
