@@ -105,6 +105,28 @@ let k_mut_map = { n, m0 } -> perform LocalMut in do
   go { i = n }
   map_size { map = m }
 
+## ── 7 / 8. THE SAME PAIR OVER 4 096 DISTINCT KEYS. Rows 5/6 overwrite ONE key in a
+##      one-entry map, which is the best case a persistent map has (no path to copy)
+##      and nothing like what a mutable map is reached for. Here the key cycles
+##      through 4 096 values, so the persistent insert copies a real trie path and the
+##      mutable put hits a populated table. This is the pair that says whether `mut`
+##      pays on maps; rows 5/6 only say that a tiny persistent map is cheap.
+let k_imm_map_many = { n, m0 } -> do
+  let go = { i, m } ->
+    if i <= 0 then m
+    else go { i = i - 1, m = map::insert { m = m, k = i % 4096, v = i } }
+  map::size { m = go { i = n, m = m0 } }
+
+let k_mut_map_many = { n, m0 } -> perform LocalMut in do
+  let m = map_to_mut { map = m0 }
+  let go = { i } ->
+    if i <= 0 then 0
+    else do
+      map_put { map = m, key = i % 4096, value = i }
+      go { i = i - 1 }
+  go { i = n }
+  map_size { map = m }
+
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
@@ -139,7 +161,15 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     k_imm_map { n = n, m0 = m0 }
     report { name = "5 map put  IMMUT", n = n, r = time_it { f = {} -> k_imm_map { n = n, m0 = m0 } } }
     report { name = "5 map put  IMMUT", n = n, r = time_it { f = {} -> k_imm_map { n = n, m0 = m0 } } }
-  else do
+  else if k == 6 then do
     k_mut_map { n = n, m0 = m0 }
     report { name = "6 map put  MUT  ", n = n, r = time_it { f = {} -> k_mut_map { n = n, m0 = m0 } } }
     report { name = "6 map put  MUT  ", n = n, r = time_it { f = {} -> k_mut_map { n = n, m0 = m0 } } }
+  else if k == 7 then do
+    k_imm_map_many { n = n, m0 = m0 }
+    report { name = "7 map 4096 IMMUT", n = n, r = time_it { f = {} -> k_imm_map_many { n = n, m0 = m0 } } }
+    report { name = "7 map 4096 IMMUT", n = n, r = time_it { f = {} -> k_imm_map_many { n = n, m0 = m0 } } }
+  else do
+    k_mut_map_many { n = n, m0 = m0 }
+    report { name = "8 map 4096 MUT  ", n = n, r = time_it { f = {} -> k_mut_map_many { n = n, m0 = m0 } } }
+    report { name = "8 map 4096 MUT  ", n = n, r = time_it { f = {} -> k_mut_map_many { n = n, m0 = m0 } } }

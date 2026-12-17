@@ -1,0 +1,80 @@
+# polyglot_numpy — numpy called from Mezze, end to end, against GraalPy's own cost.
+#
+# Three shapes, because "numpy from Mezze" means three different things:
+#   1  ONE crossing, big work:   np.arange(1e6).sum()        — numpy dominates
+#   2  CHATTY, tiny work:        np.sqrt(x) per iteration     — the crossing dominates
+#   3  BULK transfer:            1000 Mezze ints -> np.array -> .sum() -> Int
+# One kernel per process (`./polyglot_numpy <row>`), long warm-up, and every row prints
+# the value it computed so a failing call cannot pass as a fast one.
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::effects::args::{ SystemArgs, argv }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use std::polyglot::core::{ Polyglot, Runtime }
+use mezze_python::python::{ Python, GraalPy, PyForeign }
+use std::collections::seq
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let as_n = { r } -> match r is
+  Ok { val = v } -> v
+  Err { ... } -> 0 - 1
+
+## 1 — one crossing per iteration, a million-element reduction inside numpy.
+let big_loop = { np, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let s = as_n { r = np.method { name = "arange", args = [Polyglot.box_int { val = 1000000, lang = "python" }] }.method { name = "sum", args = [] }.int {} }
+    big_loop { np = np, n = n - 1, acc = acc + s / 1000000 }
+
+## 2 — a numpy scalar ufunc per iteration: the crossing is the cost.
+let chatty_loop = { np, x, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let r = as_n { r = np.method { name = "sqrt", args = [x] }.int {} }
+    chatty_loop { np = np, x = x, n = n - 1, acc = acc + r }
+
+## 3 — 1000 Mezze ints into a numpy array in ONE crossing, reduced, one Int back.
+let bulk_loop = { np, xs, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let arr = np.method { name = "array", args = [Polyglot.box_int_seq { vals = xs, lang = "python" }] }
+    bulk_loop { np = np, xs = xs, n = n - 1, acc = acc + as_n { r = arr.method { name = "sum", args = [] }.int {} } }
+
+let report = { label, iters, t0, t1, got } ->
+  println { msg = "  $(label)  $(int::to_str { n = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / iters }) ns/iter   (got $(int::to_str { n = got }))" }
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalPy in perform Runtime in do
+  let sel = arg_at { args = argv {}, i = 0, def = 0 }
+  let np = Python.import { module = "numpy" }
+  match np.check {} is
+    Err { ... } -> println { msg = "numpy import FAILED" }
+    Ok { ... } -> do
+      if sel == 0 || sel == 1 then do
+        big_loop { np = np, n = 300, acc = 0 }
+        let t0 = monotonic {}
+        let g = big_loop { np = np, n = 1000, acc = 0 }
+        let t1 = monotonic {}
+        report { label = "1 arange(1e6).sum()        ", iters = 1000, t0 = t0, t1 = t1, got = g }
+      else {}
+      if sel == 0 || sel == 2 then do
+        let x = Polyglot.box_float { val = 16.0, lang = "python" }
+        chatty_loop { np = np, x = x, n = 2000000, acc = 0 }
+        let t0 = monotonic {}
+        let g = chatty_loop { np = np, x = x, n = 5000000, acc = 0 }
+        let t1 = monotonic {}
+        report { label = "2 np.sqrt(16.0) per iter   ", iters = 5000000, t0 = t0, t1 = t1, got = g }
+      else {}
+      if sel == 0 || sel == 3 then do
+        let xs = seq::range { start = 0, end = 1000 }
+        bulk_loop { np = np, xs = xs, n = 20000, acc = 0 }
+        let t0 = monotonic {}
+        let g = bulk_loop { np = np, xs = xs, n = 100000, acc = 0 }
+        let t1 = monotonic {}
+        report { label = "3 1000 ints -> array -> sum", iters = 100000, t0 = t0, t1 = t1, got = g }
+      else {}

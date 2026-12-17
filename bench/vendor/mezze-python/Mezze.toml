@@ -58,12 +58,14 @@ shared_context = true
 # `std::polyglot::core` (handled by `Runtime`, the sole native caller), so the
 # old `dev.mezze:polyglot-python-natives` plugin jar is gone and with it the
 # dependency on the mezze-lang maven repo.
-# The launcher that `{launcher.graalpy}` names; 0.6.1 declares none, which is why
-# the token had nothing to resolve against. `self` is left unset — it is optional,
-# and a package-installing setup may also need `--python.Executable={self}` so pip
-# knows its interpreter, which is unverified here since this probe installs none.
+# The launcher that `{launcher.graalpy}` names; 0.6.1 declares none, which is why the
+# token had nothing to resolve against. `self` is REQUIRED for any package with a build
+# step: without `--python.Executable` python does not know its own path, the console
+# scripts pip installs for the build (cython, meson) get an unusable interpreter line,
+# and numpy's source build dies with "Unknown compiler(s): [['cython'], ['cython3']]".
 [polyglot.provider.launchers.graalpy]
 main = "com.oracle.graal.python.shell.GraalPythonMain"
+self = "--python.Executable={self}"
 
 [maven]
 "org.graalvm.python:python-language"          = "25.0.3"

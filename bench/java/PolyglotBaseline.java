@@ -40,9 +40,18 @@ public final class PolyglotBaseline {
     private static Context ctx;
     private static Value hostInteger, hostMath, jsObj, jsFn, jsArr;
     private static Value pyObj, pyGetattr, pyName;
+    private static Value np, npX;
 
     private static void setup() {
-        ctx = Context.newBuilder().allowAllAccess(true).build();
+        // NUMPY_PATH: the directory `mez sync` installed pip packages into
+        // (<case>/.deps/python). Set for the numpy rows only, so the other rows run in
+        // exactly the context they always did.
+        String numpyPath = System.getenv("NUMPY_PATH");
+        Context.Builder cb = Context.newBuilder().allowAllAccess(true);
+        if (numpyPath != null && !numpyPath.isEmpty()) {
+            cb.allowExperimentalOptions(true).option("python.PythonPath", numpyPath);
+        }
+        ctx = cb.build();
         // `asValue(Class)` exposes the INSTANCE members plus a `static` view; the
         // statics live under that view. Mezze's `Jvm.class` calls
         // `env.lookupHostSymbol`, which returns exactly this static symbol, so
@@ -78,6 +87,12 @@ public final class PolyglotBaseline {
             // after eval_in (441) and box_str (72) are hoisted out.
             pyGetattr = ctx.eval("python", "lambda o, n: getattr(o, n)");
             pyName = ctx.eval("python", "'v'");
+            if (numpyPath != null && !numpyPath.isEmpty()) {
+                // The host side of bench/cases/polyglot_numpy: the same numpy, driven
+                // from Java through the polyglot API.
+                np = ctx.eval("python", "__import__('numpy')");
+                npX = ctx.eval("python", "16.0");
+            }
         } catch (Throwable t) {
             pyObj = null;                            // no GraalPy on the classpath
         }
@@ -140,6 +155,33 @@ public final class PolyglotBaseline {
         return acc;
     }
 
+    /** numpy row 1: one call, a million-element reduction inside numpy. */
+    static long npBig(long n) {
+        if (np == null) return -1;
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += np.invokeMember("arange", 1000000).invokeMember("sum").asLong() / 1000000;
+        return acc;
+    }
+
+    /** numpy row 2: a scalar ufunc per iteration — the crossing is the cost. */
+    static long npSqrt(long n) {
+        if (np == null) return -1;
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += np.invokeMember("sqrt", npX).asLong();
+        return acc;
+    }
+
+    /** numpy row 3: 1000 ints into an array in one crossing, reduced, one long back. */
+    static long npBulk(long n) {
+        if (np == null) return -1;
+        long[] xs = new long[1000];
+        for (int i = 0; i < 1000; i++) xs[i] = i;
+        Value hostArr = ctx.asValue(xs);
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += np.invokeMember("array", hostArr).invokeMember("sum").asLong();
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 2_000_000L;
@@ -157,6 +199,9 @@ public final class PolyglotBaseline {
             case 8 -> { label = "8 PROTO  py getMember "; f = PolyglotBaseline::pyMember; }
             case 9 -> { label = "9 PROTO  py invokeMemb"; f = PolyglotBaseline::pyInvoke; }
             case 10 -> { label = "10 PROTO py getattr λ "; f = PolyglotBaseline::pyGetattrLambda; }
+            case 11 -> { label = "11 numpy arange.sum   "; f = PolyglotBaseline::npBig; }
+            case 12 -> { label = "12 numpy sqrt scalar  "; f = PolyglotBaseline::npSqrt; }
+            case 13 -> { label = "13 numpy 1000->array  "; f = PolyglotBaseline::npBulk; }
             default -> { System.out.println("usage: PolyglotBaseline <1-7> <n>"); return; }
         }
         if (k >= 5 && jsObj == null) {
