@@ -177,7 +177,7 @@ private fun hookRowOpen(d: ParsedPerformerDecl, op: ParsedPerformerOp): com.mezz
 )
 
 /** The metadata key an unknown performer's error names it under. */
-internal const val UNKNOWN_PERFORMER = "unknownPerformer"
+const val UNKNOWN_PERFORMER = "unknownPerformer"
 
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
 internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: MezzeType?): D {

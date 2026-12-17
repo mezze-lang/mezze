@@ -16,7 +16,17 @@ import com.mezze.language.typechecker.TypeChecker
 object ParseCascades {
 
     fun errors(parsed: MezzeParser.ParseResultWithRecovery, errors: List<TypeChecker.TypeCheckError>): List<TypeChecker.TypeCheckError> =
-        if (parsed.isSuccess) errors else errors.filter { !parsed.isCascade(it.loc) }
+        if (parsed.isSuccess) errors else errors.filter { e -> !parsed.isCascade(e.loc) && !missingBroken(e, parsed) }
+
+    /**
+     * What a broken declaration would have declared, missing where it is used: no impl of an ability it names
+     * (`impl Area for Shape` did not parse), or a performer it names unknown. That declaration's absence, said again.
+     */
+    private fun missingBroken(e: TypeChecker.TypeCheckError, parsed: MezzeParser.ParseResultWithRecovery): Boolean {
+        (e.metadata[com.mezze.language.typechecker.core.UNKNOWN_PERFORMER] as? String)?.let { return it in parsed.brokenNames }
+        val m = e.metadata[com.mezze.language.typechecker.module.FailedDeclarations.MISSING_IMPL] as? com.mezze.language.typechecker.module.MissingImpl ?: return false
+        return (m.ability ?: m.method)?.let { it in parsed.brokenNames } == true
+    }
 
     fun warnings(
         parsed: MezzeParser.ParseResultWithRecovery,

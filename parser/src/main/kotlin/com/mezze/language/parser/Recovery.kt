@@ -125,7 +125,7 @@ private fun ParseSession.recoverFrom(
         .map { lexError(tokens[it], source, file, runaway) }
 
     fun withDependencies(module: ParsedModule, errors: List<ParseException>): MezzeParser.ParseResultWithRecovery {
-        if (brokenRanges.isEmpty() || parsedRanges.size != decls.size || module.decls.size != decls.size) {
+        if ((brokenRanges.isEmpty() && errors.isEmpty()) || parsedRanges.size != decls.size || module.decls.size != decls.size) {
             return MezzeParser.ParseResultWithRecovery(module, errors)
         }
         val broken = HashSet<String>()
@@ -143,9 +143,36 @@ private fun ParseSession.recoverFrom(
             for (n in names) unavailable.putIfAbsent(n, MezzeParser.ParseResultWithRecovery.Unavailable(error))
         }
         val uses = parsedRanges.map { (a, b) ->
-            (a until b).filter { tokens[it].type == TokenType.IDENTIFIER }.mapTo(HashSet()) { tokens[it].text }
+            val names = (a until b).filter { tokens[it].type == TokenType.IDENTIFIER }.mapTo(HashSet()) { tokens[it].text }
+            // A string is one token: the names its interpolations (`"$(total { items })"`) use are in its text.
+            for (i in a until b) if (tokens[i].type == TokenType.STRING && "$(" in tokens[i].text) interpolatedNames(tokens[i].text, names)
+            names
         }
         val dependent = BooleanArray(decls.size)
+        // A declaration kept with a syntax error inside it (recovery went on past the error, within it) is broken too: what
+        // the checker says of what was kept of it, and of what names it, is that error again.
+        // Each errored declaration's span, to where the next declaration starts: what recovery cut off its end is its too.
+        val spans = HashMap<Int, Loc>()
+        // Only one in the first column starts a declaration: a broken range starting mid-line (` { w, h -> …` after an arm
+        // cut short at `Rect`) is the rest of the declaration before it.
+        val starts = (parsedRanges + brokenRanges).map { it.first }.filter { it in tokens.indices && tokens[it].column == 1 }.sorted()
+        for ((k, range) in parsedRanges.withIndex()) {
+            val (a, b) = range
+            if (a >= b) continue
+            var last = (starts.firstOrNull { it >= b } ?: tokens.size) - 1
+            while (last > b - 1 && (tokens[last].type == TokenType.NEWLINE || tokens[last].type == TokenType.EOF)) last--
+            val from = tokens[a].position
+            val to = tokens[last].position + tokens[last].text.length
+            if (errors.none { it.position in from until to }) continue
+            val d = decls[k].loc
+            spans[k] = Loc(d.file, d.startLine, d.startCol, tokens[last].line, tokens[last].column + maxOf(tokens[last].text.length, 1) - 1)
+            dependent[k] = true
+            val names = declaredNames(tokens, a, b)
+            broken.addAll(names)
+            for (i in a until b) if (tokens[i].type == TokenType.IDENTIFIER) written.add(tokens[i].text)
+            val error = errors.first { it.position in from until to }
+            for (n in names) unavailable.putIfAbsent(n, MezzeParser.ParseResultWithRecovery.Unavailable(error))
+        }
         var changed = true
         while (changed) {
             changed = false
@@ -163,7 +190,7 @@ private fun ParseSession.recoverFrom(
         }
         return MezzeParser.ParseResultWithRecovery(
             module, errors,
-            dependsOnBroken = decls.indices.filter { dependent[it] }.map { decls[it].loc },
+            dependsOnBroken = decls.indices.filter { dependent[it] }.map { spans[it] ?: decls[it].loc },
             brokenNames = written,
             unavailable = unavailable,
         )
@@ -716,3 +743,20 @@ private fun blockOpener(tokens: Array<Token>, head: Int, start: Int): TokenType?
         first = prevHead
     }
 }
+
+/** The names written inside the interpolations (`$( … )`) of a string token's [text], into [into]. */
+private fun interpolatedNames(text: String, into: MutableSet<String>) {
+    var i = text.indexOf("$(")
+    while (i >= 0) {
+        var depth = 0
+        var j = i + 1
+        while (j < text.length) {
+            if (text[j] == '(') depth++ else if (text[j] == ')') { depth--; if (depth == 0) break }
+            j++
+        }
+        IDENTIFIER_IN_TEXT.findAll(text.substring(i + 2, j.coerceAtMost(text.length))).forEach { into += it.value }
+        i = text.indexOf("$(", j)
+    }
+}
+
+private val IDENTIFIER_IN_TEXT = Regex("[A-Za-z_][A-Za-z0-9_]*")
