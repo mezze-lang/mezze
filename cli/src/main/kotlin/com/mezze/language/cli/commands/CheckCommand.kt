@@ -7,6 +7,8 @@ import com.mezze.language.codebase.StorePopulator
 import com.mezze.language.parsedast.diagnostics.display
 import com.mezze.language.parser.MezzeParser
 import com.mezze.language.typechecker.TypeChecker
+import com.mezze.language.typechecker.allEffectsInReach
+import com.mezze.language.typechecker.metadataInReach
 import com.mezze.language.langservice.diagnostics.*
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.langservice.printing.ErrorFormatter
@@ -26,6 +28,25 @@ import java.security.MessageDigest
  *   mez check src/file.mz  — typecheck a single file
  */
 class CheckCommand {
+
+    /**
+     * How one app's check ends when [checkPackage] checks every app of a project in turn: its exit code, carried
+     * out of the app's check instead of ending the process, so the next app is checked too.
+     */
+    private class AppDone(val code: Int) : RuntimeException(null, null, false, false)
+
+    /** Checking every app of a project in turn: each one's end is an [AppDone], not the process's. */
+    private var everyApp = false
+
+    /** The end of a check: the process's, or, checking every app in turn, this app's. */
+    private fun exit(code: Int): Nothing = if (everyApp) throw AppDone(code) else kotlin.system.exitProcess(code)
+
+    /** The project store, opened once for every app a run checks; and whether its closing hook is in place. */
+    private var sharedStore: Lazy<SQLiteMezzeStore>? = null
+    private var storeHook = false
+
+    /** The apps this run checked, whose records a contradicted source makes forget. */
+    private val checkedApps = ArrayList<String>()
 
     fun execute(args: List<String>, currentDir: File = File(System.getProperty("user.dir"))) {
         val quietMode = args.contains("-q") || args.contains("--quiet")
@@ -143,7 +164,7 @@ class CheckCommand {
             append('\n').append(CheckReport.summary(modules, counts)).append('\n')
         }
         printAll(CheckReport.body(parts), closing)
-        kotlin.system.exitProcess(exitCode)
+        exit(exitCode)
     }
 
     /** Every warning of the project's modules and [appWarnings], as `--json` lists them: none left out. */
@@ -161,7 +182,7 @@ class CheckCommand {
                     exitCode = 1)
             }
             println("Error: File not found: ${file.path}")
-            kotlin.system.exitProcess(1)
+            exit(1)
         }
 
         val source = file.readText()
@@ -202,6 +223,23 @@ class CheckCommand {
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success -> {
                     val typedModule = result.typedModule
                         ?: throw TypeCheckError("the typecheck pipeline did not emit a TypedModule")
+                    // A file some app of its project names as its `path` is that app's program: its entry is held to
+                    // the entry rule here as `mez check` of the project holds it. Any other file has no entry.
+                    val entryErrors = entryDiagnosticsOf(file, typedModule, result, parsedModule, source)
+                    if (entryErrors.isNotEmpty()) {
+                        if (jsonMode) {
+                            jsonExitWith(absPath, null,
+                                parseResult.errors.map { JsonDiagnosticFormatter.fromParseException(it) } +
+                                    entryErrors.map { it.json() } + result.warnings.map { JsonDiagnosticFormatter.fromWarning(it) },
+                                exitCode = 4)
+                        }
+                        if (parseResult.errors.isNotEmpty()) println()
+                        for ((i, d) in entryErrors.withIndex()) { if (i > 0) println(); println(d.render(source)) }
+                        printExplainHint(entryErrors.map { it.code })
+                        if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
+                        println(CheckReport.summary(modulesRead(file), CheckReport.Counts(parseResult.errors.size + entryErrors.size, result.warnings.size, result.warnings.size)))
+                        exit(if (parseResult.errors.isNotEmpty()) 3 else 4)
+                    }
                     if (jsonMode) {
                         if (parseResult.errors.isNotEmpty()) {
                             jsonExitWith(absPath, null,
@@ -222,7 +260,7 @@ class CheckCommand {
                         println()
                         printWarnings(result.warnings, source)
                         println(CheckReport.summary(modulesRead(file), CheckReport.Counts(parseResult.errors.size, result.warnings.size, result.warnings.size)))
-                        kotlin.system.exitProcess(3)
+                        exit(3)
                     }
                     printWarnings(result.warnings, source)
                     if (quiet) {
@@ -261,7 +299,7 @@ class CheckCommand {
                     if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
                     val errors = parseResult.errors.size + result.errors.size
                     println(CheckReport.summary(modulesRead(file), CheckReport.Counts(errors, result.warnings.size, result.warnings.size)))
-                    kotlin.system.exitProcess(if (parseResult.errors.isNotEmpty()) 3 else 4)
+                    exit(if (parseResult.errors.isNotEmpty()) 3 else 4)
                 }
             }
         } catch (e: TypeCheckError) {
@@ -270,7 +308,7 @@ class CheckCommand {
             }
             println(ErrorFormatter.format(e, source))
             printExplainHint(listOf(e.code))
-            kotlin.system.exitProcess(4)
+            exit(4)
         } catch (e: com.mezze.language.typechecker.module.ModuleError) {
             if (jsonMode) {
                 jsonExitWith(absPath, null, JsonDiagnosticFormatter.fromModuleError(e), exitCode = 4)
@@ -279,7 +317,7 @@ class CheckCommand {
             // through the canonical formatter so users see `error[M0801]:`.
             println(ErrorFormatter.formatModuleError(e))
             printExplainHint(listOf(e.code))
-            kotlin.system.exitProcess(4)
+            exit(4)
         } catch (e: com.mezze.language.typechecker.ModuleError) {
             // A resolver-side module error that escaped the loader's conversion
             // (e.g. an ambiguous module path thrown straight from resolution) —
@@ -290,7 +328,7 @@ class CheckCommand {
             }
             println(ErrorFormatter.formatModuleError(converted))
             printExplainHint(listOf(converted.code))
-            kotlin.system.exitProcess(4)
+            exit(4)
         } catch (e: com.mezze.language.parser.ParseException) {
             if (jsonMode) {
                 jsonExitWith(absPath, null, JsonDiagnosticFormatter.fromParseException(e), exitCode = 3)
@@ -298,7 +336,35 @@ class CheckCommand {
             // Should be rare now (parseWithRecovery doesn't throw), but
             // keep as a safety net for unrecoverable lex errors.
             println(ParseErrorFormatter.format(e))
-            kotlin.system.exitProcess(3)
+            exit(3)
+        }
+    }
+
+    /**
+     * The entry rule for [file] checked on its own: for each app of its project (the nearest Mezze.toml above it)
+     * whose `path` is this file, that app's declared entry judged. Empty when no app names the file — a module that
+     * is no app's program has no entry — or when there is no project.
+     */
+    private fun entryDiagnosticsOf(
+        file: File,
+        typedModule: com.mezze.language.typedast.TypedModule,
+        result: com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success,
+        parsed: com.mezze.language.parsedast.ParsedModule,
+        source: String,
+    ): List<EntryPointCheck.Diagnostic> {
+        val abs = file.absoluteFile.normalize()
+        val root = abs.parentFile?.let { ProjectRoot.discover(it) } ?: return emptyList()
+        val apps = try {
+            Toml.decodeFromString(MezzeToml.serializer(), File(root, "Mezze.toml").readText()).app.orEmpty()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val entries = apps.filter { File(root, it.path).absoluteFile.normalize() == abs }.map { it.entry }.distinct()
+        if (entries.isEmpty()) return emptyList()
+        val decls = typedModule.decls.filterIsInstance<TypedLetDecl>()
+        return entries.mapNotNull { entry ->
+            EntryPointCheck.entryDiagnostic(decls, entry, result.metadataInReach(), result.allEffectsInReach(),
+                result.performerEffects?.byName ?: emptyMap(), parsed = parsed, source = source, projectRoot = root)
         }
     }
 
@@ -318,7 +384,7 @@ class CheckCommand {
         exitCode: Int,
     ): Nothing {
         emitJson(JsonDiagnosticFormatter.errors(file, app, listOf(diagnostic)))
-        kotlin.system.exitProcess(exitCode)
+        exit(exitCode)
     }
 
     /** Bulk variant — for combined parse + type error envelopes. */
@@ -329,7 +395,7 @@ class CheckCommand {
         exitCode: Int,
     ): Nothing {
         emitJson(JsonDiagnosticFormatter.errors(file, app, diagnostics))
-        kotlin.system.exitProcess(exitCode)
+        exit(exitCode)
     }
 
     private fun printWarnings(warnings: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning>, source: String) {
@@ -350,7 +416,7 @@ class CheckCommand {
                     exitCode = exitCode)
             }
             println("Error: $message")
-            kotlin.system.exitProcess(exitCode)
+            exit(exitCode)
         }
 
         // Resolve the project root by walking up to the nearest Mezze.toml, so
@@ -362,9 +428,9 @@ class CheckCommand {
         // expansions, checked modules — the first time it reads or keeps one.
         // Opening it (SQLite, the native library, schema checks) costs more than
         // checking a small module, so a check that keeps nothing never does.
-        val cacheStore = lazy {
+        val cacheStore = sharedStore ?: lazy {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "store-open") { ProjectStore.open(root, parseCache = false).also { it.deferCheckpoints() } }
-        }
+        }.also { sharedStore = it }
         // A project that was checked before has a store, and this check will read it: open it beside
         // reading the manifest, not after. (Whoever needs it first waits for the one opening.)
         var storeOpening = false
@@ -409,12 +475,29 @@ class CheckCommand {
             bail("No [[app]] entries in Mezze.toml", 1)
         }
 
+        // A project of several apps, none named: each is checked — every one's entry must hold — one after another,
+        // and the run fails if any does.
+        if (appName == null && manifest.app.size > 1 && !everyApp) {
+            everyApp = true
+            var worst = 0
+            try {
+                for (app in manifest.app) {
+                    try { checkPackage(currentDir, app.name, quiet, jsonMode) } catch (e: AppDone) { worst = maxOf(worst, e.code) }
+                }
+            } finally {
+                everyApp = false
+            }
+            if (worst != 0) kotlin.system.exitProcess(worst)
+            return
+        }
+
         val appConfig = if (appName != null) {
             manifest.app.find { it.name == appName }
                 ?: bail("App '$appName' not found. Available: ${manifest.app.map { it.name }}", 1)
         } else {
             manifest.app.first()
         }
+        checkedApps += appConfig.name
 
         // The last passing check's record, read once: where it names modules' warnings, a replay reads them
         // from the store, so the store is opened now, beside everything else a replay does.
@@ -438,18 +521,20 @@ class CheckCommand {
         com.mezze.language.typechecker.module.CheckedModuleCache.releaseBodies = true
         com.mezze.language.typechecker.ModuleResolver.compilerTag = ProjectStore.binaryIdentity
         // `check` ends in exitProcess on most paths; the hook runs on all of them.
-        Runtime.getRuntime().addShutdownHook(Thread {
+        // Once a run, however many apps it checks: they share the store it closes.
+        if (!storeHook) Runtime.getRuntime().addShutdownHook(Thread {
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-flush") {
                 com.mezze.language.typechecker.module.CheckedModuleCache.flush()
                 // A source that was not what its record said, whatever the check made of it: the next check reads every file.
                 if (com.mezze.language.typechecker.KnownSource.contradicted.isNotEmpty())
-                    CheckReplay.forget(records, appConfig.name, quiet)
+                    for (name in checkedApps) CheckReplay.forget(records, name, quiet)
                 if (cacheStore.isInitialized()) com.mezze.language.typechecker.PhaseTiming.phase("app", "store-close") { cacheStore.value.close() }
             }
             if (com.mezze.language.typechecker.PhaseTiming.on) com.mezze.language.typechecker.module.CheckedModuleCache.let {
                 System.err.println("[timing] bodies released: ${it.bodiesReleased.get()}, read back: ${it.bodiesReloaded.get()}; cutoffs read back: ${it.cutoffsReloaded.get()}")
             }
         })
+        storeHook = true
 
         // Nothing changed since the last check that passed: say so again. Only
         // where a check has kept something before — a one-file program has no
@@ -635,13 +720,16 @@ class CheckCommand {
             val entryName = appConfig.entry
             val decls = typeCheckResult.typedModule?.decls
                 ?.filterIsInstance<TypedLetDecl>().orEmpty()
-            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-entry-check") { EntryPointCheck.entryDiagnostic(decls, entryName, typeCheckResult.metadataByHash, typeCheckResult.allEffects, typeCheckResult.performerEffects) }?.let { d ->
+            com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-entry-check") {
+                EntryPointCheck.entryDiagnostic(decls, entryName, typeCheckResult.metadataByHash, typeCheckResult.allEffects,
+                    typeCheckResult.performerEffects, parsed = ast, projectRoot = root)
+            }?.let { d ->
                 if (jsonMode) {
                     jsonExitWith(null, appConfig.name,
-                        listOf(DiagnosticJson(Severity.ERROR, code = d.code.display(), message = d.message)) + allWarningsJson(appFile, ownWarnings),
+                        listOf(d.json()) + allWarningsJson(appFile, ownWarnings),
                         exitCode = 4)
                 }
-                reportErrors(listOf(CheckReport.Part(appKey, listOf(d.render().trimEnd()))) + ownPart() + otherWarningParts(appFile, root),
+                reportErrors(listOf(CheckReport.Part(appKey, listOf(d.render(source).trimEnd()))) + ownPart() + otherWarningParts(appFile, root),
                     modulesRead(appFile), listOf(d.code), exitCode = 4)
             }
 
@@ -688,7 +776,7 @@ class CheckCommand {
                 jsonExitWith(null, appConfig.name, JsonDiagnosticFormatter.fromParseException(e), exitCode = 3)
             }
             println(ParseErrorFormatter.format(e))
-            kotlin.system.exitProcess(3)
+            exit(3)
         }
     }
 
@@ -788,7 +876,7 @@ class CheckCommand {
         val warnings = statuses.sumOf { it.warningCount }
         println(CheckReport.summary(files.size, CheckReport.Counts(statuses.sumOf { it.errorCount }, warnings,
             if (failed == 0) warnings else statuses.filter { it.errors.isNotEmpty() }.sumOf { it.warningCount })))
-        kotlin.system.exitProcess(if (failed > 0) 4 else 0)
+        exit(if (failed > 0) 4 else 0)
     }
 
     private fun printExplainHint(codes: List<com.mezze.language.parsedast.diagnostics.ErrorCode>) {

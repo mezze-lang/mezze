@@ -10,7 +10,7 @@ import org.junit.jupiter.api.BeforeEach
  *
  * An effect performed with no handler must never reach the host as a value
  * (a suspended computation is runtime plumbing). Such a program is refused by
- * the type checker (V0501 for `main`); if one runs anyway, it fails loudly with
+ * the entry rule (V0514 for the declared entry); if one runs anyway, it fails loudly with
  * an internal error naming the operation — never a `MezzeSuspend` result.
  */
 class RuntimeEffectValidationTest {

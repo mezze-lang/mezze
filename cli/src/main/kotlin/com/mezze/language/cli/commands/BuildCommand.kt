@@ -426,8 +426,9 @@ class BuildCommand {
             val entryName = appConfig.entry
             if (typedModuleForValidation != null) {
                 val decls = typedModuleForValidation.decls.filterIsInstance<TypedLetDecl>()
-                EntryPointCheck.entryDiagnostic(decls, entryName, metadataForValidation, effectsForValidation, performerEffectsForValidation)?.let { d ->
-                    println(d.render())
+                EntryPointCheck.entryDiagnostic(decls, entryName, metadataForValidation, effectsForValidation, performerEffectsForValidation,
+                    source = source, projectRoot = currentDir)?.let { d ->
+                    println(d.render(source))
                     kotlin.system.exitProcess(4)
                 }
             }

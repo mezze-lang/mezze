@@ -892,8 +892,9 @@ object WireRunner {
         if (timing) System.err.println("[${ms()}ms] typechecked + lowered (${result.loweredFunctions.size} fns)")
 
         val decls = result.typedModule?.decls?.filterIsInstance<TypedLetDecl>().orEmpty()
-        EntryPointCheck.entryDiagnostic(decls, entryName, result.metadataByHash, result.allEffects, result.performerEffects)?.let { d ->
-            diag(d.render())
+        EntryPointCheck.entryDiagnostic(decls, entryName, result.metadataByHash, result.allEffects, result.performerEffects,
+            parsed = ast, projectRoot = currentDir)?.let { d ->
+            diag(d.render(source))
             return null
         }
         val entry = decls.first { it.name == entryName }

@@ -2,6 +2,7 @@ package com.mezze.language.cli
 
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.cli.commands.EntryPointCheck
+import com.mezze.language.langservice.diagnostics.EntryPointRule
 import com.mezze.language.parser.MezzeParser
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typedast.TypedLetDecl
@@ -34,7 +35,7 @@ class EntryPointCheckTest {
         return (success.typedModule ?: error("typedModule is null")).decls.filterIsInstance<TypedLetDecl>()
     }
 
-    private fun checkMain(source: String): EntryPointCheck.Result {
+    private fun checkMain(source: String): EntryPointRule.Result {
         val parser = MezzeParser()
         val parsedModule = parser.parseParsedModule(source, "test.mz")
         val typeChecker = TypeChecker()
@@ -47,7 +48,7 @@ class EntryPointCheckTest {
             .filterIsInstance<TypedLetDecl>()
             .find { it.name == "main" }
             ?: error("no `main` decl found")
-        return EntryPointCheck.check(main)
+        return EntryPointRule.check(main)
     }
 
     @Test
@@ -60,8 +61,8 @@ class EntryPointCheckTest {
         """.trimIndent()
 
         val result = checkMain(source)
-        assertEquals(EntryPointCheck.Result.Ok, result,
-            "expected Ok, got: ${EntryPointCheck.errorMessage(result, "main", emptyMap())}")
+        assertEquals(EntryPointRule.Result.Ok, result,
+            "expected Ok, got: ${EntryPointRule.errorMessage(result, "main")}")
     }
 
     @Test
@@ -77,8 +78,8 @@ class EntryPointCheckTest {
         """.trimIndent()
 
         val result = checkMain(source)
-        val msg = EntryPointCheck.errorMessage(result, "main", emptyMap())
-        assertEquals(EntryPointCheck.Result.Ok, result,
+        val msg = EntryPointRule.errorMessage(result, "main")
+        assertEquals(EntryPointRule.Result.Ok, result,
             "expected Ok, got error: $msg")
         assertNull(msg)
     }
@@ -111,9 +112,9 @@ class EntryPointCheckTest {
             .first { it.name == "main" }
         println("== mainDecl.scheme.type:    ${mainDecl.scheme.type}")
 
-        val result = EntryPointCheck.check(mainDecl)
-        assertEquals(EntryPointCheck.Result.Ok, result,
-            "expected Ok, got: ${EntryPointCheck.errorMessage(result, "main", emptyMap())}")
+        val result = EntryPointRule.check(mainDecl)
+        assertEquals(EntryPointRule.Result.Ok, result,
+            "expected Ok, got: ${EntryPointRule.errorMessage(result, "main")}")
     }
 
     @Test
@@ -127,9 +128,9 @@ class EntryPointCheckTest {
         """.trimIndent()
 
         val result = checkMain(source)
-        assertTrue(result is EntryPointCheck.Result.UnhandledEffects,
+        assertTrue(result is EntryPointRule.Result.UnhandledEffects,
             "expected UnhandledEffects (Log leaks at the entry), got: $result")
-        val msg = EntryPointCheck.errorMessage(result, "main", emptyMap())
+        val msg = EntryPointRule.errorMessage(result, "main")
         assertNotNull(msg)
         assertTrue(msg!!.contains("perform"),
             "message must tell the user to add a handler, got: $msg")
@@ -223,7 +224,7 @@ class EntryPointCheckTest {
 
         val msg = EntryPointCheck.entryError(decls, "main", wrapped.metadataByHash, wrapped.allEffects, wrapped.performerEffects)!!
 
-        assertTrue(msg.contains("performs Time"), "the leaking effect: $msg")
+        assertTrue(msg.contains("leaves Time unhandled"), "the leaking effect: $msg")
         assertTrue(msg.contains("Time: brought by `CoopAsync`"), "who brought it: $msg")
         // Not yet: the `Time` decl's own advice is two hops away (a module only the
         // performer's module imports) and is not in `allEffects` — tracked as a follow-up.
@@ -252,7 +253,7 @@ class EntryPointCheckTest {
 
         val msg = entryError("perform MemoryFileSystem in $write")
         assertNotNull(msg, "a MemoryFileSystem with no MemoryDisk must be refused")
-        assertTrue(msg!!.contains("performs MemoryDisk"), "names the missing effect: $msg")
+        assertTrue(msg!!.contains("leaves MemoryDisk unhandled"), "names the missing effect: $msg")
         val brought = msg.substringAfter("MemoryDisk: brought by ", "")
         assertTrue(brought.contains("`MemoryFileSystem`"), "names who brought it: $msg")
 
@@ -272,7 +273,7 @@ class EntryPointCheckTest {
         assertEquals(ErrorCode.V0512_ENTRY_SIGNATURE, code("let main = {} -> 5"), "returns Int")
         assertEquals(ErrorCode.V0512_ENTRY_SIGNATURE, code("let main = { n } -> {}"), "takes a parameter")
         assertEquals(
-            ErrorCode.V0501_EFFECT_NOT_HANDLED,
+            ErrorCode.V0514_ENTRY_EFFECT_UNHANDLED,
             code("use std::effects::log::{println, Console}\n\nlet main = {} -> println { msg = \"hi\" }"),
             "unhandled effect",
         )
@@ -287,7 +288,7 @@ class EntryPointCheckTest {
 
     @Test
     fun `a pure main is accepted`() {
-        assertEquals(EntryPointCheck.Result.Ok, checkMain("let main = {} -> {}"))
+        assertEquals(EntryPointRule.Result.Ok, checkMain("let main = {} -> {}"))
     }
 
     @Test
@@ -303,9 +304,9 @@ class EntryPointCheckTest {
         """.trimIndent()
 
         val result = checkMain(source)
-        assertTrue(result is EntryPointCheck.Result.UnhandledEffects,
+        assertTrue(result is EntryPointRule.Result.UnhandledEffects,
             "expected UnhandledEffects (Oracle leaks at the entry), got: $result")
-        assertTrue((result as EntryPointCheck.Result.UnhandledEffects).effects.any { it.first == "Oracle" },
+        assertTrue((result as EntryPointRule.Result.UnhandledEffects).effects.any { it.first == "Oracle" },
             "message should name Oracle, got: ${result.effects}")
     }
 }

@@ -69,6 +69,38 @@ class ModuleCatalog(private val projectRoot: Path?) {
     fun isModuleOrFolder(path: List<String>): Boolean =
         path.joinToString("::") in modules || childrenOf(path).isNotEmpty()
 
+    /** A performer some module declares for an effect: its name, and the module a `use` imports it from. */
+    data class Performer(val name: String, val module: String)
+
+    /**
+     * The performers declared for the effect named [effect] — `impl <effect> for <Performer>` — in the stdlib
+     * when [inStdlib], in the project's own modules otherwise: what an "effect not handled" diagnostic offers.
+     * Matched by the effect's name as each `impl` writes it. Read only on the error path; a module that does not
+     * mention the name is not parsed. The stdlib's are found from its sources, so a build that ships none (the
+     * native binary) finds none there.
+     */
+    fun performersOf(effect: String, inStdlib: Boolean): List<Performer> {
+        val mentions = Regex("""\bimpl\s+(?:\w+::)*${Regex.escape(effect)}\s+for\b""")
+        val out = ArrayList<Performer>()
+        fun scan(module: String, text: String?, file: String) {
+            if (text == null || !mentions.containsMatchIn(text)) return
+            val parsed = runCatching { com.mezze.language.parser.MezzeParser().parseParsedModule(text, file) }.getOrNull() ?: return
+            for (d in parsed.decls) if (d is ParsedPerformerDecl && d.effect.localName == effect) out += Performer(d.performerName, module)
+        }
+        if (inStdlib) {
+            // The stdlib this build carries does not change: its answer is kept for the process (the editor asks on every edit).
+            stdlibPerformers[effect]?.let { return it }
+            val loader = ModuleCatalog::class.java.classLoader
+            for ((path, resource) in manifest()) {
+                scan(path, loader.getResourceAsStream(resource)?.bufferedReader()?.use { it.readText() }, resource)
+            }
+            return out.distinct().also { stdlibPerformers[effect] = it }
+        } else {
+            for ((path, file) in projectModules) scan(path, runCatching { Files.readString(file) }.getOrNull(), file.toString())
+        }
+        return out.distinct()
+    }
+
     // ── the project ──────────────────────────────────────────────────────────
 
     private fun projectExports(file: Path, visited: MutableSet<Path> = HashSet()): List<Export>? {
@@ -87,6 +119,9 @@ class ModuleCatalog(private val projectRoot: Path?) {
     }
 
     companion object {
+        /** [performersOf] the stdlib, by effect name. */
+        private val stdlibPerformers = java.util.concurrent.ConcurrentHashMap<String, List<Performer>>()
+
         /** A module whose file has not changed is not parsed again. */
         private val parsedExports = java.util.concurrent.ConcurrentHashMap<Path, Pair<Pair<Long, Long>, List<Export>>>()
 

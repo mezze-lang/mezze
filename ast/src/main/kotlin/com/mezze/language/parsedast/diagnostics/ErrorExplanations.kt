@@ -893,7 +893,14 @@ fun ErrorCode.explain(): String = when (this) {
     ErrorCode.V0512_ENTRY_SIGNATURE ->
         "The entry named by Mezze.toml's `entry = \"…\"` must exist and be a function of " +
         "type `{} -> {} <*>`: no parameters, returns `{}`, and handles every effect it performs " +
-        "(that last part is V0501). A program's result is what it does, not what it returns."
+        "(that last part is V0514). A program's result is what it does, not what it returns."
+
+    ErrorCode.V0514_ENTRY_EFFECT_UNHANDLED ->
+        "The entry named by Mezze.toml's `entry = \"…\"` performs an effect it does not handle, " +
+        "or has an open effect row that could carry one. The entry is the top of the program: " +
+        "there is no caller to handle what it leaves, so it would leak at run time as a suspended " +
+        "value instead of a result. Wrap the body in `perform <Performer> in …` with a performer " +
+        "for each effect, and give the entry a closed row: `{} -> {} <*>`."
 
     ErrorCode.V0513_PARK_THROUGH_NATIVE -> """
         A callback that performs an effect a cont-capable performer (one that mentions

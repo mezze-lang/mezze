@@ -30,6 +30,8 @@ import com.mezze.language.parser.ParseException
 import com.mezze.language.typechecker.TypeChecker
 import com.mezze.language.typechecker.TypeCheckError
 import com.mezze.language.typechecker.ErrorType
+import com.mezze.language.typechecker.allEffectsInReach
+import com.mezze.language.typechecker.metadataInReach
 import com.mezze.language.parsedast.diagnostics.WarningCode
 import com.mezze.language.typedast.TypedLambda
 import com.mezze.language.typedast.TypedRecord
@@ -731,6 +733,9 @@ class MezzeTextDocumentService(
                         diagnostics.add(diag)
                     }
 
+                    // The document an app of the project runs: its declared entry, held to the rule `mez check` holds it to.
+                    diagnostics.addAll(entryDiagnostics(filePath, result, parsedModule, parsedCleanly = parseResult.errors.isEmpty()))
+
                     typeCheckResult = TypeCheckResult(
                         resolvedImports = buildResolvedImports(result.importContext),
                         importedAbilities = result.importContext?.importedAbilities ?: emptyMap(),
@@ -941,6 +946,55 @@ class MezzeTextDocumentService(
         }
 
         return DocumentState(uri, content, version, typeCheckResult, typeAliases, diagnostics, parsedModule)
+    }
+
+    /**
+     * The entry rule ([com.mezze.language.langservice.diagnostics.EntryPointRule]) for the document at [filePath],
+     * when an app of the project names it as its `path`: that app's declared entry (`[[app]] entry = "…"`, any
+     * name) must be `{} -> {} <*>`, handling every effect it performs. A document no app names has no entry, and
+     * nothing is said. An entry that is not there is said only of a document that parsed: mid-edit, a declaration
+     * the parser lost is not missing.
+     */
+    private fun entryDiagnostics(
+        filePath: Path?,
+        result: com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Success,
+        parsed: com.mezze.language.parsedast.ParsedModule,
+        parsedCleanly: Boolean,
+    ): List<Diagnostic> {
+        val root = projectRootDir ?: return emptyList()
+        val path = filePath?.toAbsolutePath()?.normalize() ?: return emptyList()
+        val entries = readMezzeTomlApps(root)
+            .filter { (appPath, _) -> File(root, appPath).toPath().toAbsolutePath().normalize() == path }
+            .map { it.second }.distinct()
+        if (entries.isEmpty()) return emptyList()
+        val decls = result.typedModule?.decls?.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>() ?: return emptyList()
+        val catalog = com.mezze.language.typechecker.module.ModuleCatalog(root.toPath())
+        return entries.mapNotNull { entry ->
+            if (decls.none { it.name == entry }) {
+                if (!parsedCleanly) null
+                else createDiagnostic(
+                    message = "App must define a '$entry' function with type `{} -> {} <*>` (Mezze.toml `entry = \"$entry\"`) — " +
+                        "define `let $entry = {} -> …`, or point `entry` at an existing function",
+                    severity = DiagnosticSeverity.Error, line = 0, column = 0,
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0512_ENTRY_SIGNATURE.display(),
+                )
+            } else {
+                com.mezze.language.langservice.diagnostics.EntryPointRule.diagnose(
+                    decls, entry, parsed, result.metadataInReach(), result.allEffectsInReach(),
+                    result.performerEffects?.byName ?: emptyMap(), catalog,
+                )?.let(::createDiagnosticFromRecoveryError)
+            }
+        }
+    }
+
+    /** Every `[[app]]` of the project's Mezze.toml, as (`path`, `entry`): read each time, so an edit to it counts at once. */
+    private fun readMezzeTomlApps(projectRoot: File): List<Pair<String, String>> {
+        val text = try { File(projectRoot, "Mezze.toml").takeIf { it.exists() }?.readText() } catch (_: Exception) { null } ?: return emptyList()
+        return Regex("""\[\[app\]\][^\[]*""").findAll(text).mapNotNull { block ->
+            val path = Regex("""(?m)^\s*path\s*=\s*"([^"]+)"""").find(block.value)?.groupValues?.get(1)
+            val entry = Regex("""(?m)^\s*entry\s*=\s*"([^"]+)"""").find(block.value)?.groupValues?.get(1)
+            if (path != null && entry != null) path to entry else null
+        }.toList()
     }
 
     /**

@@ -462,7 +462,7 @@ object ExplainDocs {
 
             The entry Mezze.toml names (`entry = "main"`) must exist and have type
             `{} -> {} <*>`: no parameters, returns `{}`. The `<*>` means it may
-            perform effects as long as it handles them itself (otherwise: V0501).
+            perform effects as long as it handles them itself (otherwise: V0514).
 
             ## Example
 
@@ -481,6 +481,48 @@ object ExplainDocs {
 
             pub let main = {} -> perform Console in println { msg = "5" }
             ```
+        """.trimIndent(),
+
+        "V0514" to """
+            # V0514: Entry point leaves an effect unhandled
+
+            The entry Mezze.toml names (`entry = "…"`, any name, not only `main`)
+            is the top of the program: nothing calls it, so nothing above it can
+            handle an effect. Every effect it performs must be handled inside it,
+            and its row must be closed: `{} -> {} <*>`. `mez check`, `mez build`,
+            `mez dev` and the editor all refuse an entry that leaves one, rather
+            than let it fail at run time with a suspended value.
+
+            ## Example
+
+            ```mezze
+            use std::effects::log::{ println }
+
+            effect Audit where {
+              record: { msg: Str } -> {} <Audit>
+            }
+
+            pub let start = {} -> println { msg = "hi" }             ## Log left unhandled
+            pub let start: {} -> {} <Audit, *> = {} -> …             ## Audit left unhandled
+            ```
+
+            A row that is open (`<...>`, or a row variable inferred on it) is
+            refused too: it says the entry leaves "whatever flows through" to a
+            caller, and there is none.
+
+            ## How to fix
+
+            Wrap the body in `perform <Performer> in …`, one performer per effect.
+            The error lists the performers it knows for each effect:
+
+            ```mezze
+            use std::effects::log::{ Console, println }
+
+            pub let start = {} -> perform Console in println { msg = "hi" }
+            ```
+
+            A function that is not the entry may let its effects flow to its
+            caller; only the entry has to handle them all.
         """.trimIndent(),
 
         "V0603" to """
