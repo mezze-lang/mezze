@@ -74,4 +74,46 @@ class BlankLineTest {
         val output = formatter.format(input)
         assertEquals("let a = 1\n\nlet b = 2\n", output)
     }
+
+    /**
+     * An impl (or performer) of ONE operation whose body ends in a block — a match, a do — closed with a blank line
+     * before its `}` and two before the next declaration: the body's own last newline was kept and another added.
+     */
+    @Test
+    fun `an impl or performer of one operation ending in a match closes on the next line, one blank line before the next decl`() {
+        val formatted = """
+            use std::int
+
+            ability Describe for 'a where {
+              describe: { it: 'a } -> Str
+            }
+
+            pub type Shape = | Circle { r: Int }, Rect { w: Int, h: Int } |
+
+            impl Describe for Shape where {
+              describe = { it } -> match it is
+                Circle { r } -> "circle"
+                Rect { w, h } -> "rect"
+            }
+
+            pub let area = { s: Shape } -> match s is
+              Circle { r } -> 3 * r * r
+              Rect { w, h } -> w * h
+
+            effect Ask where {
+              ask: { q: Str } -> Str
+            }
+
+            impl Ask for Canned where {
+              ask = { q } -> match q is
+                "a" -> "yes"
+                _ -> "no"
+            }
+
+            pub let label: { x: 'a } with Describe 'a -> Str = { x } -> x.describe {}
+        """.trimIndent() + "\n"
+        val once = formatter.format(formatted)
+        assertEquals(formatted, once)
+        assertEquals(once, formatter.format(once))
+    }
 }

@@ -15,7 +15,19 @@ import org.eclipse.lsp4j.Range
 internal sealed interface SymbolKey {
     data class Top(val hash: Hash) : SymbolKey
     data class Local(val line: Int, val col: Int) : SymbolKey
+    /** A declared type, by its declaration's identity. */
+    data class TypeName(val type: Hash) : SymbolKey
+    /** A constructor [tag] of the declared variant [type]. */
+    data class Ctor(val type: Hash, val tag: String) : SymbolKey
+    /** Field [name] of the declared record [owner] — or of its constructor [ctor]'s payload. */
+    data class Field(val owner: Hash, val ctor: String?, val name: String) : SymbolKey
+    /** Operation [name] of the effect or ability [owner]. */
+    data class Op(val owner: Hash, val name: String) : SymbolKey
 }
+
+/** A key naming a declared type, constructor, field or operation — what [NamedSymbols] finds. */
+internal val SymbolKey.isNamed: Boolean
+    get() = this is SymbolKey.TypeName || this is SymbolKey.Ctor || this is SymbolKey.Field || this is SymbolKey.Op
 
 /** How the binder of a local was introduced — what a rename of it has to respect. */
 internal enum class BinderKind { TOP_LET, LET, PARAM, PATTERN }
@@ -32,6 +44,8 @@ internal data class Occurrence(
     val isDef: Boolean,
     val binderKind: BinderKind?,
     val punned: Boolean,
+    /** Why this place cannot be renamed with the rest (a `use` item that imports other things of the name too). */
+    val note: String? = null,
 )
 
 /**

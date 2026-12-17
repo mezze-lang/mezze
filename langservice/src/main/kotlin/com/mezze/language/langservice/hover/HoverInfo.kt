@@ -375,7 +375,9 @@ object HoverInfo {
                         is com.mezze.language.typedast.TypedStringLit -> codeBlock(typeStr)
                         // A constructor applied: the value it makes.
                         is com.mezze.language.typedast.TypedVariantConstruct ->
-                            if (expr.tag == word && startsAtToken(expr.loc)) codeBlock(typeStr) else null
+                            if (expr.tag == word && startsAtToken(expr.loc))
+                                codeBlock(constructorSignature(expr.tag, expr.type, expr.payload?.type?.let { " " + formatType(it) } ?: "", typedModule) { formatType(it) })
+                            else null
                         is com.mezze.language.typedast.TypedPerformOp ->
                             if (expr.operationName == word) codeBlock("$word : $typeStr") else null
                         // Anything else encloses the token: a pattern's binder or constructor, a record's field name,
@@ -736,7 +738,7 @@ object HoverInfo {
             if (e !is com.mezze.language.typedast.TypedMatch) continue
             for (c in e.cases) {
                 val p = (c.patterns + c.ifLetBindings.map { it.pattern }).firstNotNullOfOrNull { find(it) } ?: continue
-                val payload = when (val pl = p.payload) {
+                val written = when (val pl = p.payload) {
                     null -> ""
                     is com.mezze.language.typedast.TypedRecordPattern -> {
                         val fields = (pl.type as? MezzeType.RecordType)?.fields
@@ -746,10 +748,60 @@ object HoverInfo {
                     }
                     else -> " " + prettyPrintType(pl.type)
                 }
-                return "```mezze\n${p.tag}$payload : ${prettyPrintType(p.type)}\n```"
+                return "```mezze\n${constructorSignature(p.tag, p.type, written, module) { prettyPrintType(it) }}\n```"
             }
         }
         return null
+    }
+
+    /**
+     * A constructor as its type declares it — `Suspended { reason: Str } : Status` — the same wherever it is written:
+     * applied, matched or declared. [written] is the payload as written, for a type that does not list the constructor.
+     */
+    internal fun constructorSignature(
+        tag: String,
+        type: MezzeType,
+        written: String,
+        module: com.mezze.language.typedast.TypedModule? = null,
+        print: (MezzeType) -> String,
+    ): String {
+        fun payloadOf(pl: MezzeType?): String = when (pl) {
+            null -> ""
+            is MezzeType.RecordType -> " { " + pl.fields.entries.joinToString(", ") { (n, t) -> "$n: ${print(t)}" } +
+                (if (pl.rowVar != null) ", ..." else "") + " }"
+            else -> " " + print(pl)
+        }
+        val variant = type as? MezzeType.VariantType
+        // A constructor is a tag: applied on its own (`Suspended { … }` before anything asks for a `Status`) the
+        // checker types it by its own shape. The one declared type with that constructor is what it is a case of.
+        if (variant == null || variant.identity is TypeIdentity.Anonymous) {
+            declaredConstructor(tag, module)?.let { (decl, payload) ->
+                val owner = if (decl.typeParams.isEmpty()) decl.name else "${decl.name} ${decl.typeParams.joinToString(" ") { "'" + it.name.trimStart('\'') }}"
+                return "$tag${payloadOf(payload)} : $owner"
+            }
+        }
+        val payload = if (variant != null && variant.constructors.containsKey(tag)) payloadOf(variant.constructors[tag]) else written
+        return "$tag$payload : ${print(type)}"
+    }
+
+    /**
+     * The one declared type with constructor [tag] among [module] and the modules the checker holds, with the
+     * constructor's declared payload — or null when none or several declare it.
+     */
+    private fun declaredConstructor(
+        tag: String,
+        module: com.mezze.language.typedast.TypedModule?,
+    ): Pair<com.mezze.language.typedast.TypedTypeDecl, MezzeType?>? {
+        val modules = listOfNotNull(module) + try {
+            com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules().values.mapNotNull { it.typedModule }
+        } catch (_: Exception) { emptyList() }
+        val found = LinkedHashMap<com.mezze.language.typedast.Hash, Pair<com.mezze.language.typedast.TypedTypeDecl, MezzeType?>>()
+        for (m in modules) for (d in m.decls) {
+            if (d !is com.mezze.language.typedast.TypedTypeDecl) continue
+            val def = d.definition as? com.mezze.language.typedast.TypedVariantDef ?: continue
+            if (def.constructors.containsKey(tag)) found.putIfAbsent(d.hash, d to def.constructors[tag])
+        }
+        return found.values.singleOrNull()
     }
 
     /**

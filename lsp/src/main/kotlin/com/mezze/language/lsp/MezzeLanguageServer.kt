@@ -79,8 +79,8 @@ class MezzeLanguageServer(
 
         // Define server capabilities
         val capabilities = ServerCapabilities().apply {
-            // Text document sync - full sync for now, incremental later
-            textDocumentSync = Either.forLeft(TextDocumentSyncKind.Full)
+            // Text document sync: incremental — each change is a range and its new text (applyContentChanges)
+            textDocumentSync = Either.forLeft(TextDocumentSyncKind.Incremental)
 
             // Hover support
             hoverProvider = Either.forLeft(true)

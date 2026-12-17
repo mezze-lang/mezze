@@ -543,8 +543,12 @@ class MezzeTextDocumentService(
         val uri = params.textDocument.uri
         val version = params.textDocument.version
 
-        // For full sync, we get the entire content
-        val content = params.contentChanges.firstOrNull()?.text ?: return
+        // Incremental sync: each change replaces a range of the text as the changes before it left it; one with
+        // no range is the whole text.
+        val previous = documents[uri]
+        if (params.contentChanges.isEmpty()) return
+        if (previous == null && params.contentChanges.any { it.range != null }) return
+        val content = applyContentChanges(previous?.content ?: "", params.contentChanges)
 
         // Update the in-memory bytes immediately so hover/completion
         // see current content. Analysis runs with the next batch.
@@ -552,7 +556,6 @@ class MezzeTextDocumentService(
         // hover prefer it over lastSuccessfulResult, and a slightly
         // stale type is better UX than a sudden "no info" until the
         // batch runs.
-        val previous = documents[uri]
         if (previous != null) {
             documents[uri] = previous.copy(content = content, version = version)
         }
@@ -1827,6 +1830,11 @@ class MezzeTextDocumentService(
                 return listOf(Location(state.uri, def.range))
             }
         }
+        // A type, constructor, field or operation the checker resolved to its declaration — through whatever the
+        // value was bound by (`Some { val } -> val.name`: the `name` of the type `val` has).
+        occurrencesOf(state).filter { it.key.isNamed && Occurrences.at(listOf(it), position) != null }.firstOrNull()?.let { occ ->
+            namedSitesOf(occ.key).firstOrNull { it.isDef }?.let { return listOf(Location(it.uri, it.range)) }
+        }
 
         // A record field: of a field access (`u.name`), or a label in a record literal / constructor payload.
         val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule
@@ -1957,30 +1965,11 @@ class MezzeTextDocumentService(
     }
 
     /**
-     * Resolve a `::` module path to a `file://` URI the client can open.
-     *
-     * Search order:
-     *   1. `~/.mezze/stdlib/std/.../foo.mz` — installed by gradle
-     *      `installStdlibSources`. Stable across sessions.
-     *   2. `<workspace>/stdlib/std/.../foo.mz` — checked-in stdlib (we
-     *      ourselves are in this repo while developing the language).
-     *   3. `<workspace>/src/.../foo.mz` and `<workspace>/.../foo.mz` for
-     *      user-defined modules.
-     *   4. JAR-extracted temp file via ModuleResolver.readStdlibFile —
-     *      last resort. Each extraction is a fresh temp; the editor
-     *      will still open it but the path won't survive a restart.
-     *
-     * Returns null when none of those resolve. Prefer the stable disk
-     * paths so cmd-click stays consistent across sessions and so
-     * find-references can show meaningful URIs.
-     */
-    /**
      * The running toolchain's own `stdlib/` dir, if this `mez lsp` is a versioned
      * install (`~/.mezze/toolchains/<v>/bin/mez` → `…/<v>/stdlib`). `mez lsp` runs
      * in-process in the CLI binary, so the running executable is the active
      * (pinned) toolchain — we self-locate its stdlib the same way MezzeHome finds
-     * its lib. Null for a dev/JVM launch or a flat install, where the shared
-     * `~/.mezze/stdlib` fallback applies.
+     * its lib. Null for a dev/JVM launch or a flat install.
      */
     private val toolchainStdlibDir: java.io.File? by lazy {
         val exe = runCatching {
@@ -1999,20 +1988,7 @@ class MezzeTextDocumentService(
 
         val ws = server.getWorkspaceRoot()
         if (segments[0] == "std") {
-            val rest = segments.drop(1).joinToString("/") + ".mz"
-            // 1. The ACTIVE toolchain's own stdlib (toolchains/<v>/stdlib), so a
-            //    project pinned to an older toolchain cmd-clicks into THAT
-            //    version's stdlib source, not whichever the flat copy last saw.
-            toolchainStdlibDir?.let { candidates += java.io.File(it, "std/$rest") }
-            // 2. ~/.mezze/stdlib/std/<rest> — flat, shared fallback.
-            val home = System.getProperty("user.home")
-            if (home != null) {
-                candidates += java.io.File("$home/.mezze/stdlib/std/$rest")
-            }
-            // 3. <workspace>/stdlib/std/<rest>
-            if (ws != null) {
-                candidates += java.io.File(ws, "stdlib/std/$rest")
-            }
+            return stdlibSourceFile(segments.drop(1).joinToString("/") + ".mz")?.toPath()?.toUri()?.toString()
         } else {
             val rel = segments.joinToString("/") + ".mz"
             if (ws != null) {
@@ -2044,19 +2020,56 @@ class MezzeTextDocumentService(
             if (f.isFile) return f.toPath().toUri().toString()
         }
 
-        // 4. Last resort: extract from the JAR. Each call writes a fresh
-        // temp file — only useful when the install step didn't run.
-        if (segments[0] == "std") {
-            val resourcePath = "stdlib/std/" + segments.drop(1).joinToString("/") + ".mz"
-            val txt = com.mezze.language.typechecker.ModuleResolver.readStdlibFile(resourcePath)
-            if (txt != null) {
-                val temp = java.nio.file.Files.createTempFile("mezze-stdlib-", ".mz")
-                java.nio.file.Files.writeString(temp, txt)
-                temp.toFile().deleteOnExit()
-                return temp.toUri().toString()
-            }
-        }
         return null
+    }
+
+    /**
+     * The source of the standard library module at [rest] (`collections/list.mz`) — the one copy that belongs to the
+     * RUNNING toolchain, the same for every item, so one definition never lands in one copy and the next in another
+     * (whose lines need not even match what was checked):
+     *   1. a versioned toolchain's own `stdlib/` ([toolchainStdlibDir]);
+     *   2. else the library the compiler itself reads — its classpath copy, unpacked where the compiler unpacks it
+     *      ([com.mezze.language.parsedast.SourcePaths.stdlibDir], a stable path): the locations it gave are in it;
+     *   3. else (no library on the classpath: a run from a source tree) the source tree's `stdlib/`, where the
+     *      compiler then finds it — the workspace, the project root it was given, the working directory;
+     *   4. else the shared `~/.mezze/stdlib`.
+     */
+    private fun stdlibSourceFile(rest: String): java.io.File? {
+        toolchainStdlibDir?.let { d -> java.io.File(d, "std/$rest").takeIf { it.isFile }?.let { return it } }
+        com.mezze.language.typechecker.ModuleResolver.readStdlibFile("stdlib/std/$rest")?.let { text ->
+            val target = com.mezze.language.parsedast.SourcePaths.stdlibDir().resolve("std/$rest").normalize()
+            try {
+                val bytes = text.toByteArray(Charsets.UTF_8)
+                if (!java.nio.file.Files.isRegularFile(target) || !java.nio.file.Files.readAllBytes(target).contentEquals(bytes)) {
+                    java.nio.file.Files.createDirectories(target.parent)
+                    java.nio.file.Files.write(target, bytes)
+                }
+                return target.toFile()
+            } catch (_: Exception) { /* an unwritable temp dir: the fallbacks below */ }
+        }
+        val roots = listOfNotNull(
+            server.getWorkspaceRoot()?.let { java.io.File(it) },
+            System.getProperty("mezze.project.root")?.let { java.io.File(it) },
+            java.io.File("."), java.io.File(".."),
+        )
+        for (r in roots) java.io.File(r, "stdlib/std/$rest").takeIf { it.isFile }?.let { return it.absoluteFile.normalize() }
+        System.getProperty("user.home")?.let { h -> java.io.File("$h/.mezze/stdlib/std/$rest").takeIf { it.isFile }?.let { return it } }
+        return null
+    }
+
+    /**
+     * The `std::…` module a file of the standard library is — named as the compiler names it (`std/int.mz`), or a
+     * path to any copy of it (`…/stdlib/std/int.mz`) — or null for any other file.
+     */
+    private fun stdlibModuleOfFile(file: String): String? {
+        val n = (if (file.startsWith("file:")) uriToPath(file)?.toString() ?: file else file).replace('\\', '/')
+        val tail = when {
+            n.startsWith("std/") -> n
+            n.contains("/stdlib/std/") -> n.substring(n.lastIndexOf("/stdlib/std/") + "/stdlib/".length)
+            else -> return null
+        }
+        if (!tail.endsWith(".mz")) return null
+        return tail.removeSuffix(".mz").split('/').joinToString("::")
     }
 
     /** Find the Loc of a local binding by name in the TypedModule. */
@@ -2455,6 +2468,9 @@ class MezzeTextDocumentService(
         val onDisk = if (file.startsWith("file:")) null else com.mezze.language.parsedast.SourcePaths.resolve(file, null).toFile()
         val asUri = if (onDisk == null) file else onDisk.toPath().toUri().toString()
         if (documents.containsKey(asUri)) return asUri
+        // A file of the standard library: the running toolchain's copy, by the one rule every std item follows —
+        // never whichever copy this declaration happened to be read from.
+        stdlibModuleOfFile(file)?.let { mp -> resolveModulePathToUri(mp)?.let { return it } }
         // Already a file: URI — keep only if the target exists.
         if (file.startsWith("file:")) {
             return try {
@@ -2959,7 +2975,9 @@ class MezzeTextDocumentService(
             val same = occs.filter { it.key == occ.key }
             if (same.size < 2 || same.any { it.punned } || same.none { it.isDef }) return@supplyAsync null
             // Linked editing is one file; a top-level name used in other modules must go through rename.
-            if (occ.key is SymbolKey.Top && sitesOf(occ.key, occ.name, uri).any { it.uri != uri }) return@supplyAsync null
+            // A type, field, constructor or operation goes through rename too: only it checks what else the name means.
+            if (occ.key.isNamed) return@supplyAsync null
+            if (occ.key is SymbolKey.Top && sitesOf(occ.key, occ.name, uri).any { fileKey(it.uri) != fileKey(uri) }) return@supplyAsync null
             LinkedEditingRanges(same.map { it.range })
         }
     }
@@ -2975,19 +2993,182 @@ class MezzeTextDocumentService(
         val punned: Boolean,
         val binderKind: BinderKind?,
         val isImport: Boolean = false,
+        val note: String? = null,
     )
 
-    private class OccCache(val content: String, val typed: com.mezze.language.typedast.TypedModule, val occs: List<Occurrence>)
+    private class OccCache(
+        val content: String,
+        val typed: com.mezze.language.typedast.TypedModule,
+        /** The project's constructors as they were when this was computed: which type a lone tag is of. */
+        val ctors: Map<String, Set<com.mezze.language.typedast.Hash>>,
+        val occs: List<Occurrence>,
+        val structural: List<StructuralField>,
+        val structuralCtors: List<StructuralCtor>,
+    )
     private val occCache = ConcurrentHashMap<String, OccCache>()
 
-    /** Every binding occurrence of the document, computed once per (text, typed module) — a lens per decl asks often. */
-    private fun occurrencesOf(state: DocumentState): List<Occurrence> {
-        val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule ?: return emptyList()
-        occCache[state.uri]?.let { c -> if (c.content === state.content && c.typed === typed) return c.occs }
-        val occs = try { Occurrences.of(typed, state.parsedModule, state.content) } catch (_: Exception) { emptyList() }
-        occCache[state.uri] = OccCache(state.content, typed, occs)
-        return occs
+    /**
+     * Every occurrence of the document — its bindings (top-level and local), then the types, constructors, fields
+     * and operations it names — computed once per (text, typed module, the project's constructors): a lens per decl
+     * asks often. Bindings come first, so a name written once for a field and a variable (`{ msg }`) is the variable
+     * where one is asked for.
+     */
+    private fun occurrencesOf(state: DocumentState): List<Occurrence> = occEntry(state)?.occs.orEmpty()
+
+    private fun occEntry(state: DocumentState, ctors: Map<String, Set<com.mezze.language.typedast.Hash>> = projectCtors()): OccCache? {
+        val typed = (state.typeCheckResult ?: lastSuccessfulResult[state.uri])?.typedModule ?: return null
+        occCache[state.uri]?.let { c -> if (c.content === state.content && c.typed === typed && c.ctors == ctors) return c }
+        val entry = occEntryOf(typed, state.parsedModule, state.content, state, ctors)
+        occCache[state.uri] = entry
+        return entry
     }
+
+    private fun occEntryOf(
+        typed: com.mezze.language.typedast.TypedModule,
+        parsed: ParsedModule?,
+        content: String,
+        state: DocumentState?,
+        ctors: Map<String, Set<com.mezze.language.typedast.Hash>>,
+    ): OccCache {
+        val binds = try { Occurrences.of(typed, parsed, content) } catch (_: Exception) { emptyList() }
+        val named = try {
+            NamedSymbols.of(typed, parsed, content,
+                moduleOf = { segments, qualifier ->
+                    val q = segments.joinToString("::")
+                    val mp = if (!qualifier) q else state?.let { moduleOfQualifier(it, q) } ?: parsed?.let { qualifierModule(it, q) } ?: q
+                    cachedTypedModule(mp)
+                },
+                ctorOwner = { tag -> ctors[tag]?.singleOrNull() },
+            )
+        } catch (_: Exception) { null }
+        return OccCache(content, typed, ctors, binds + named?.occurrences.orEmpty(), named?.structural.orEmpty(), named?.structuralCtors.orEmpty())
+    }
+
+    /** The module path a qualifier stands for in [pm]: `use m as q` or the last segment of `use a::m`. */
+    private fun qualifierModule(pm: ParsedModule, qualifier: String): String? {
+        for (decl in pm.decls) {
+            val (path, alias) = when (decl) {
+                is ParsedUseDecl -> decl.path to decl.alias
+                is ParsedPubUseDecl -> decl.path to decl.alias
+                else -> continue
+            }
+            if (path is ParsedUsePath.Module && (alias ?: path.path.shortName) == qualifier) return path.path.toString()
+        }
+        return null
+    }
+
+    /** The checked module [modulePath]: an open document's, else the checker's cache. */
+    private fun cachedTypedModule(modulePath: String): com.mezze.language.typedast.TypedModule? {
+        resolveModulePathToUri(modulePath)?.let { u -> openDocFor(u)?.let { st -> (st.typeCheckResult ?: lastSuccessfulResult[st.uri])?.typedModule?.let { return it } } }
+        return try {
+            com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[modulePath]?.typedModule
+        } catch (_: Exception) { null }
+    }
+
+    /** The module path of a project file (`src/util/text.mz` → `util::text`), or null outside the project. */
+    private fun projectModulePath(uri: String): String? {
+        val root = projectRootDir?.toPath()?.toAbsolutePath()?.normalize() ?: return null
+        val p = uriToPath(uri)?.toAbsolutePath()?.normalize() ?: return null
+        if (!p.startsWith(root) || !p.toString().endsWith(".mz")) return null
+        val rel = root.relativize(p).map { it.toString() }.let { if (it.firstOrNull() == "src") it.drop(1) else it }
+        if (rel.isEmpty() || rel.any { it.startsWith(".") }) return null
+        return rel.joinToString("::").removeSuffix(".mz")
+    }
+
+    /** A module of the project as last checked: an open document, or a file the checker has (with its text). */
+    private class ProjectModule(val uri: String, val typed: com.mezze.language.typedast.TypedModule, val state: DocumentState?, val file: java.io.File?)
+
+    /**
+     * Every module of the project: the open documents as they are in the editor, the other `.mz` files of the
+     * project as the checker last saw them (a file it never checked has nothing to offer).
+     */
+    private fun projectModules(): List<ProjectModule> {
+        val out = mutableListOf<ProjectModule>()
+        val seen = mutableSetOf<String>()
+        for ((docUri, st) in documents) {
+            seen += fileKey(docUri)
+            (st.typeCheckResult ?: lastSuccessfulResult[st.uri])?.typedModule?.let { out += ProjectModule(docUri, it, st, null) }
+        }
+        val root = projectRootDir ?: return out
+        root.walkTopDown()
+            .onEnter { d -> d == root || !(d.name.startsWith(".") || d.name == "build" || d.name == "node_modules") }
+            .filter { it.isFile && it.extension == "mz" }
+            .forEach { f ->
+                val u = f.toPath().toUri().toString()
+                if (!seen.add(fileKey(u))) return@forEach
+                val mp = projectModulePath(u) ?: return@forEach
+                val typed = try {
+                    com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[mp]?.typedModule
+                } catch (_: Exception) { null } ?: return@forEach
+                out += ProjectModule(u, typed, null, f)
+            }
+        return out
+    }
+
+    /** Each constructor tag the project's types declare, with the types declaring it. */
+    private fun projectCtors(modules: List<ProjectModule> = projectModules()): Map<String, Set<com.mezze.language.typedast.Hash>> {
+        val out = HashMap<String, MutableSet<com.mezze.language.typedast.Hash>>()
+        for (m in modules) for (d in m.typed.decls) {
+            if (d !is com.mezze.language.typedast.TypedTypeDecl) continue
+            (d.definition as? com.mezze.language.typedast.TypedVariantDef)?.constructors?.keys?.forEach { out.getOrPut(it) { mutableSetOf() } += d.hash }
+        }
+        return out
+    }
+
+    /** Every module of the project with its occurrences (see [projectModules]). */
+    private fun projectOccurrences(): List<Pair<String, OccCache>> {
+        val modules = projectModules()
+        val ctors = projectCtors(modules)
+        return modules.mapNotNull { m ->
+            if (m.state != null) return@mapNotNull occEntry(m.state, ctors)?.let { m.uri to it }
+            val text = textOf(m.uri) ?: return@mapNotNull null
+            val mp = projectModulePath(m.uri)
+            val parsed = mp?.let { try { com.mezze.language.typechecker.module.ModuleTypeChecker.getAllCachedModules()[it]?.parsedModule } catch (_: Exception) { null } }
+                ?: try { MezzeParser().parseWithRecovery(text, file = m.file?.name).module } catch (_: Exception) { null }
+            m.uri to occEntryOf(m.typed, parsed, text, null, ctors)
+        }
+    }
+
+    /** Every place in the project a declared type, constructor, field or operation [key] is written. */
+    private fun namedSitesOf(key: SymbolKey): List<SymbolSite> {
+        val sites = mutableListOf<SymbolSite>()
+        for ((u, entry) in projectOccurrences()) {
+            for (o in entry.occs) if (o.key == key) {
+                sites += SymbolSite(u, o.range, o.isDef, o.name, o.punned, null, isImport = false, note = o.note)
+            }
+        }
+        // A declaration outside the project (the standard library) has no occurrence here: its own module says it.
+        if (sites.none { it.isDef }) namedDefOutside(key)?.let { sites += it }
+        return sites.distinctBy { fileKey(it.uri) to it.range }
+    }
+
+    /** Where a named [key] declared outside the open project is declared — so a rename can say it is not ours. */
+    private fun namedDefOutside(key: SymbolKey): SymbolSite? {
+        val owner = when (key) {
+            is SymbolKey.TypeName -> key.type
+            is SymbolKey.Ctor -> key.type
+            is SymbolKey.Field -> key.owner
+            is SymbolKey.Op -> key.owner
+            else -> return null
+        }
+        val row = projectStore?.findDeclByHash(owner) ?: return null
+        val uri = resolveModulePathToUri(row.modulePath) ?: return null
+        val loc = Loc("", row.startLine, row.startCol, row.endLine, row.endCol)
+        val name = when (key) {
+            is SymbolKey.TypeName -> row.declName
+            is SymbolKey.Ctor -> key.tag
+            is SymbolKey.Field -> key.name
+            is SymbolKey.Op -> key.name
+            else -> return null
+        }
+        val lines = textOf(uri)?.split('\n') ?: return null
+        val r = Occurrences.nameIn(lines, loc, name, last = false) ?: return null
+        return SymbolSite(uri, r, true, name, false, null)
+    }
+
+    /** The places no declaration claims where field [name] is written, across the project (see [StructuralField]). */
+    private fun structuralFieldsNamed(name: String): List<Pair<String, StructuralField>> =
+        projectOccurrences().flatMap { (u, e) -> e.structural.filter { it.name == name }.map { u to it } }
 
     private fun symbolAt(state: DocumentState, pos: Position): Occurrence? = Occurrences.at(occurrencesOf(state), pos)
 
@@ -3012,6 +3193,7 @@ class MezzeTextDocumentService(
             for (o in occurrencesOf(state)) if (o.key == key) sites += SymbolSite(originUri, o.range, o.isDef, o.name, o.punned, o.binderKind)
             return sites
         }
+        if (key.isNamed) return namedSitesOf(key)
         key as SymbolKey.Top
         val open = mutableSetOf<String>()
         for ((docUri, st) in documents) {
@@ -3104,6 +3286,37 @@ class MezzeTextDocumentService(
             return "`${occ.name}` is a parameter: its name is the field callers pass (`{ ${occ.name} = … }`), " +
                 "so renaming it changes the function's type — rename the field at every call instead."
         }
+        if (occ.key.isNamed) {
+            val what = namedWhat(occ.key, occ.name)
+            if (def == null) return "$what is declared outside this project, where its source is not this project's to edit."
+            val root = projectRootDir?.toPath()?.toAbsolutePath()?.normalize()
+            val path = uriToPath(def.uri)?.toAbsolutePath()?.normalize()
+            val inProject = root != null && path != null && path.startsWith(root) &&
+                root.relativize(path).none { it.toString().startsWith(".") }
+            if (!inProject) return "$what is declared outside this project (${def.uri.substringAfterLast('/')}); it can only be renamed where it is declared."
+            sites.firstOrNull { it.note != null }?.let { return it.note }
+            val key = occ.key
+            if (key is SymbolKey.Field) {
+                // A record no type names is any record with its fields: one written with exactly this type's fields,
+                // or an open one that only needs this field, may be this type's — renaming the field here and not
+                // there (or there and not here) would break the program either way.
+                val declared = declaredFieldsOf(key)
+                structuralFieldsNamed(key.name).firstOrNull { (_, s) -> s.fields == null || s.fields == declared }?.let { (u, s) ->
+                    return "`${key.name}` is also written at ${u.substringAfterLast('/')}:${s.range.start.line + 1} in a record no type names, " +
+                        "which may be a ${ownerLabel(key)} record — records are structural, so that use cannot be told apart. " +
+                        "Give it the type (an annotation) or rename both by hand."
+                }
+            }
+            if (key is SymbolKey.Ctor) {
+                // A constructor is a tag: where no one declared type claims it (two types declare it, or a variant
+                // written inline names it), a use of it cannot be told to be this type's.
+                projectOccurrences().firstNotNullOfOrNull { (u, e) -> e.structuralCtors.firstOrNull { it.tag == key.tag }?.let { u to it } }?.let { (u, c) ->
+                    return "`${key.tag}` is also written at ${u.substringAfterLast('/')}:${c.range.start.line + 1} where no one declared type claims it " +
+                        "(another type declares it, or a variant written in place names it) — that use cannot be told apart. Rename them by hand."
+                }
+            }
+            return null
+        }
         if (occ.key is SymbolKey.Top) {
             if (def == null) return "`${occ.name}` is declared outside this project, where its source is not this project's to edit."
             val root = projectRootDir?.toPath()?.toAbsolutePath()?.normalize()
@@ -3122,6 +3335,7 @@ class MezzeTextDocumentService(
         if (newName.first().isUpperCase() != occ.name.first().isUpperCase()) {
             return "`$newName` does not start like `${occ.name}`: a capital starts a type or constructor, a lowercase letter a value."
         }
+        if (occ.key.isNamed) return namedClash(occ.key, sites, newName)
         for ((fileUri, fileSites) in sites.groupBy { it.uri }) {
             val st = openDocFor(fileUri)
             val typed = st?.let { (it.typeCheckResult ?: lastSuccessfulResult[it.uri])?.typedModule }
@@ -3157,6 +3371,107 @@ class MezzeTextDocumentService(
             }
         }
         return null
+    }
+
+    /** How a refusal names what a named [key] is: "the type `User`", "the field `name` of `User`", … */
+    private fun namedWhat(key: SymbolKey, name: String): String {
+        val owner = when (key) {
+            is SymbolKey.Ctor -> key.type
+            is SymbolKey.Field -> key.owner
+            is SymbolKey.Op -> key.owner
+            else -> null
+        }
+        val ownerName = owner?.let { h -> projectTyped().firstNotNullOfOrNull { m -> declNameOf(m, h) } }
+        return when (key) {
+            is SymbolKey.TypeName -> "the type `$name`"
+            is SymbolKey.Ctor -> "the constructor `${key.tag}`" + (ownerName?.let { " of `$it`" } ?: "")
+            is SymbolKey.Field -> "the field `${key.name}`" + ((key.ctor ?: ownerName)?.let { " of `$it`" } ?: "")
+            is SymbolKey.Op -> "the operation `${key.name}`" + (ownerName?.let { " of `$it`" } ?: "")
+            else -> "`$name`"
+        }
+    }
+
+    /** `User` (or `Suspended`, for a constructor's field): whose field or operation a [key] is. */
+    private fun ownerLabel(key: SymbolKey): String {
+        val name = when (key) {
+            is SymbolKey.Field -> key.ctor ?: projectTyped().firstNotNullOfOrNull { declNameOf(it, key.owner) }
+            is SymbolKey.Op -> projectTyped().firstNotNullOfOrNull { declNameOf(it, key.owner) }
+            else -> null
+        }
+        return name?.let { "`$it`" } ?: "Its declaration"
+    }
+
+    /** The checked modules of the project (see [projectOccurrences]). */
+    private fun projectTyped(): List<com.mezze.language.typedast.TypedModule> = projectModules().map { it.typed }
+
+    private fun declNameOf(m: com.mezze.language.typedast.TypedModule, h: com.mezze.language.typedast.Hash): String? =
+        m.decls.filterIsInstance<com.mezze.language.typedast.TypedTypeDecl>().firstOrNull { it.hash == h }?.name
+            ?: m.effectDecls.firstOrNull { it.hash == h }?.name
+            ?: m.abilityDecls.firstOrNull { it.hash == h }?.name
+
+    /** The fields the declaration of [key] gives its record: the record type's, or its constructor's payload's. */
+    private fun declaredFieldsOf(key: SymbolKey.Field): Set<String>? {
+        for (m in projectTyped()) {
+            val d = m.decls.filterIsInstance<com.mezze.language.typedast.TypedTypeDecl>().firstOrNull { it.hash == key.owner } ?: continue
+            return when (val def = d.definition) {
+                is com.mezze.language.typedast.TypedRecordDef -> if (key.ctor == null) def.fields.keys else null
+                is com.mezze.language.typedast.TypedVariantDef -> (def.constructors[key.ctor] as? MezzeType.RecordType)?.fields?.keys
+                else -> null
+            }
+        }
+        return null
+    }
+
+    /**
+     * Why renaming the declared type, constructor, field or operation [key] to [newName] would change what the
+     * program means: a name its owner already has, or one that would mean something else where it is written.
+     */
+    private fun namedClash(key: SymbolKey, sites: List<SymbolSite>, newName: String): String? {
+        val modules = projectOccurrences()
+        val siteFiles = sites.map { fileKey(it.uri) }.toSet()
+        /** Every capitalised name a module of the sites declares or imports — types, constructors, effects, … */
+        fun capitalNames(): Map<String, String> {
+            val out = LinkedHashMap<String, String>()
+            for ((u, e) in modules) {
+                if (fileKey(u) !in siteFiles) continue
+                val m = e.typed
+                val file = u.substringAfterLast('/')
+                for (d in m.decls) if (d is com.mezze.language.typedast.TypedTypeDecl) {
+                    out.putIfAbsent(d.name, file)
+                    (d.definition as? com.mezze.language.typedast.TypedVariantDef)?.constructors?.keys?.forEach { out.putIfAbsent(it, file) }
+                }
+                m.effectDecls.forEach { out.putIfAbsent(it.name, file) }
+                m.abilityDecls.forEach { out.putIfAbsent(it.name, file) }
+                m.performerDecls.forEach { out.putIfAbsent(it.name, file) }
+                m.imports.forEach { out.putIfAbsent(it.localName, file) }
+                // The types it imports (`use model::{ User }`) and the constructors it writes.
+                e.occs.filter { it.key is SymbolKey.TypeName || it.key is SymbolKey.Ctor }.forEach { out.putIfAbsent(it.name, file) }
+                (openDocFor(u)?.parsedModule)?.decls?.forEach { d ->
+                    val p = (d as? ParsedUseDecl)?.path as? ParsedUsePath.Selective ?: return@forEach
+                    p.items.forEach { out.putIfAbsent(it.alias ?: it.name, file) }
+                }
+            }
+            return out
+        }
+        return when (key) {
+            is SymbolKey.TypeName, is SymbolKey.Ctor -> {
+                if (key is SymbolKey.TypeName && com.mezze.language.ast.BuiltinTypes.isBuiltinTypeName(newName)) {
+                    return "`$newName` is a built-in type."
+                }
+                capitalNames()[newName]?.let { "`$newName` is already a name in $it." }
+            }
+            is SymbolKey.Field -> {
+                if (declaredFieldsOf(key)?.contains(newName) == true) "${ownerLabel(key)} already has a field `$newName`." else null
+            }
+            is SymbolKey.Op -> {
+                val ops = modules.firstNotNullOfOrNull { (_, e) ->
+                    e.typed.effectDecls.firstOrNull { it.hash == key.owner }?.operations?.map { it.name }
+                        ?: e.typed.abilityDecls.firstOrNull { it.hash == key.owner }?.operations?.map { it.name }
+                }.orEmpty()
+                if (newName in ops) "${ownerLabel(key)} already has an operation `$newName`." else null
+            }
+            else -> null
+        }
     }
 
     // ========== Selection Range ==========
@@ -5553,7 +5868,7 @@ class MezzeTextDocumentService(
             if (isAbilityOrEffectName(state.parsedModule, word)) return@supplyAsync Either3.forFirst(wordRange)
             // Say WHY a name cannot be renamed, rather than accept it and then return nothing.
             val occ = symbolAt(state, position)
-                ?: renameRefused("Only a `let`, a local or a pattern binding can be renamed here — not `$word`.")
+                ?: renameRefused("Only a `let`, a local, a pattern binding, a declared type, constructor or field, or an operation can be renamed here — not `$word`.")
             renameBlocker(occ, sitesOf(occ.key, occ.name, uri))?.let { renameRefused(it) }
             Either3.forFirst(occ.range)
         }
@@ -6236,7 +6551,7 @@ class MezzeTextDocumentService(
             // The binding under the cursor, resolved by scope; every place its name is written, in every file:
             // the declaration, each use (just the name of `t::greet`), and each `use m::{ name }` importing it.
             val occ = symbolAt(state, position)
-                ?: renameRefused("Only a `let`, a local or a pattern binding can be renamed here — not `$oldName`.")
+                ?: renameRefused("Only a `let`, a local, a pattern binding, a declared type, constructor or field, or an operation can be renamed here — not `$oldName`.")
             val sites = sitesOf(occ.key, occ.name, uri)
             renameBlocker(occ, sites)?.let { renameRefused(it) }
             if (newName == occ.name) return@supplyAsync WorkspaceEdit(emptyMap())
@@ -6245,8 +6560,14 @@ class MezzeTextDocumentService(
             val editsByFile = LinkedHashMap<String, MutableList<TextEdit>>()
             // A use through an alias (`mk_user as mk`, then `mk`) is written as the alias: it stays.
             for (s in sites.filter { it.name == occ.name }) {
-                // `{ msg }` stands for `{ msg = msg }`: keep the field, rename the variable.
-                val text = if (s.punned) "${occ.name} = $newName" else newName
+                // `{ msg }` stands for `{ msg = msg }`: renaming the variable keeps the field (`msg = new`); renaming
+                // the field keeps the variable (`new = msg`). A type, constructor or operation is never written so.
+                val text = when {
+                    !s.punned -> newName
+                    occ.key is SymbolKey.Field -> "$newName = ${occ.name}"
+                    occ.key.isNamed -> newName
+                    else -> "${occ.name} = $newName"
+                }
                 editsByFile.getOrPut(s.uri) { mutableListOf() }.add(TextEdit(s.range, text))
             }
             WorkspaceEdit(editsByFile.mapValues { (_, es) ->

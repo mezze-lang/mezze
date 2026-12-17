@@ -58,6 +58,10 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
             printDocComment(decl)
             printMetadata(decl)
             printDecl(decl)
+            // A declaration ends on its own line, once: a body ending in a block (a match, a do) already broke the
+            // line, and a second break here was a blank line the separator above then doubled.
+            trimTrailingNewlines()
+            newLine()
             printTrailingComment(decl)
         }
 
@@ -432,10 +436,9 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
                 }
                 append(" = ")
                 printExpr(op.implementation)
-                if (decl.operations.size > 1 || i < decl.operations.size - 1) {
-                    trimTrailingNewlines()
-                    append(",")
-                }
+                // A body ending in a block (a match, a do) ends with its own newline: one line break, not two.
+                trimTrailingNewlines()
+                if (decl.operations.size > 1 || i < decl.operations.size - 1) append(",")
                 newLine()
             }
         }
@@ -490,10 +493,9 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
                 }
                 append(" = ")
                 printExpr(op.implementation)
-                if (decl.operations.size > 1 || i < decl.operations.size - 1) {
-                    trimTrailingNewlines()
-                    append(",")
-                }
+                // A body ending in a block (a match, a do) ends with its own newline: one line break, not two.
+                trimTrailingNewlines()
+                if (decl.operations.size > 1 || i < decl.operations.size - 1) append(",")
                 newLine()
             }
         }

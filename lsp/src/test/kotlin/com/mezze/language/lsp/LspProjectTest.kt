@@ -113,6 +113,8 @@ class LspProjectTest {
         pub let shout = { s: Str } -> s
 
         pub let greet = { name: Str, polite: Bool } -> if polite then name else "hey"
+
+        pub let name_of = { r } -> r.name
     """.trimIndent()
 
     private val app = """
@@ -143,6 +145,7 @@ class LspProjectTest {
     """.trimIndent()
 
     private lateinit var ws: Path
+    private lateinit var initResult: InitializeResult
 
     private fun uri(name: String): String = ws.resolve("src/$name").toUri().toString()
 
@@ -165,7 +168,7 @@ class LspProjectTest {
         """.trimIndent())
         val files = listOf("model.mz" to model, "shapes.mz" to shapes, "store.mz" to store, "util/text.mz" to text, "app.mz" to app)
         for ((name, content) in files) ws.resolve("src/$name").toFile().apply { parentFile.mkdirs() }.writeText(content + "\n")
-        server.initialize(InitializeParams().apply {
+        initResult = server.initialize(InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(ws.toUri().toString(), "shop"))
         }).get(30, TimeUnit.SECONDS)
         server.initialized(InitializedParams())
@@ -298,8 +301,210 @@ class LspProjectTest {
         assertTrue(refusal { rename("app.mz", at("app.mz", "let u =", 4), "two words") }.contains("not a name"))
         // A name already used where the binding is: the renamed binding would capture it.
         assertTrue(refusal { rename("app.mz", at("app.mz", "let u =", 4), "mk_user") }.contains("capture"))
-        // A record field is not renamed by renaming a variable — and not silently "renamed" to nothing either.
-        assertTrue(refusal { rename("app.mz", at("app.mz", "u.email", 3), "mail") }.isNotEmpty())
+        // A field read off a variable is the field of the variable's type — renamed as one, never the variable.
+        val field = applied(rename("app.mz", at("app.mz", "u.email", 3), "mail"))
+        assertEquals(app.replace("u.email", "u.mail"), field["app.mz"])
+    }
+
+    // ===== Types, constructors, fields and operations =====================
+
+    private fun references(file: String, pos: Position): List<Pair<String, String>> =
+        server.textDocumentService.references(ReferenceParams(TextDocumentIdentifier(uri(file)), pos, ReferenceContext(true)))
+            .get(10, TimeUnit.SECONDS).map { fileOf(it.uri) to textAt(fileOf(it.uri), it.range) + "@" + it.range.start.line }
+
+    @Test
+    fun `renaming a type renames its declaration, every annotation naming it and every import of it, in every module`() {
+        openShop()
+        for (pos in listOf(at("shapes.mz", "type Shape", 5), at("app.mz", "List Shape", 5), at("app.mz", "{ Shape", 2))) {
+            val edited = applied(rename(if (pos == at("shapes.mz", "type Shape", 5)) "shapes.mz" else "app.mz", pos, "Figure"))
+            assertEquals(setOf("shapes.mz", "app.mz"), edited.keys)
+            assertEquals(shapes.replace("Shape", "Figure"), edited["shapes.mz"])
+            assertEquals(app.replace("Shape", "Figure"), edited["app.mz"])
+        }
+        // `User` is named by the decl, two imports, `Option User`, `{ u: User }` twice.
+        val refs = references("app.mz", at("app.mz", "{ u: User }", 5))
+        assertTrue(refs.all { it.second.startsWith("User@") }, "$refs")
+        assertEquals(mapOf("model.mz" to 1, "store.mz" to 3, "app.mz" to 2), refs.groupingBy { it.first }.eachCount(), "$refs")
+    }
+
+    @Test
+    fun `renaming a type is refused where the new name is taken, or where its import also imports something else of the name`() {
+        openShop()
+        assertTrue(refusal { rename("shapes.mz", at("shapes.mz", "type Shape", 5), "User") }.contains("already a name"))
+        assertTrue(refusal { rename("shapes.mz", at("shapes.mz", "type Shape", 5), "Int") }.contains("built-in"))
+        // `use store::{ Repo, MemRepo }` brings in the type MemRepo AND the performer MemRepo: renaming the type
+        // there would take the performer's import with it.
+        val msg = refusal { rename("store.mz", at("store.mz", "type MemRepo", 5), "Memory") }
+        assertTrue(msg.contains("performer") && msg.contains("MemRepo"), msg)
+    }
+
+    @Test
+    fun `renaming a constructor renames its declaration, each construction and each pattern`() {
+        openShop()
+        for ((file, pos) in listOf("app.mz" to at("app.mz", "Suspended {", 0), "model.mz" to at("model.mz", "Suspended { reason }", 1), "model.mz" to at("model.mz", "Suspended { reason: Str }", 3))) {
+            val edited = applied(rename(file, pos, "Banned"))
+            assertEquals(setOf("model.mz", "app.mz"), edited.keys)
+            assertEquals(model.replace("Suspended", "Banned"), edited["model.mz"])
+            assertEquals(app.replace("Suspended", "Banned"), edited["app.mz"])
+        }
+        assertTrue(refusal { rename("app.mz", at("app.mz", "Suspended {", 0), "Deleted") }.contains("already a name"))
+    }
+
+    @Test
+    fun `renaming a constructor's field renames it where declared, given and matched — a field written once keeps its variable`() {
+        openShop()
+        val edited = applied(rename("app.mz", at("app.mz", "Circle { r", 9), "radius"))
+        assertEquals(setOf("shapes.mz", "app.mz"), edited.keys)
+        assertEquals(shapes.replace("Circle { r: Int }", "Circle { radius: Int }").replace("Circle { r } ->", "Circle { radius = r } ->"), edited["shapes.mz"])
+        assertEquals(app.replace("Circle { r = 2 }", "Circle { radius = 2 }"), edited["app.mz"])
+        // From the declaration, and from the pattern that binds it.
+        val fromDecl = applied(rename("model.mz", at("model.mz", "reason: Str", 0), "cause"))
+        assertEquals(model.replace("reason: Str", "cause: Str").replace("Suspended { reason } ->", "Suspended { cause = reason } ->"), fromDecl["model.mz"])
+        assertEquals(app.replace("reason = \"spam\"", "cause = \"spam\""), fromDecl["app.mz"])
+        assertTrue(refusal { rename("shapes.mz", at("shapes.mz", "w: Int", 0), "h") }.contains("`Rect` already has a field `h`"))
+    }
+
+    @Test
+    fun `renaming a record type's field is refused while a record no type names has the same fields`() {
+        openShop()
+        // `name_of` reads `r.name` off any record with a `name` — a User or not: no type names it.
+        val msg = refusal { rename("app.mz", at("app.mz", "u.name", 2), "full_name") }
+        assertTrue(msg.contains("text.mz:5") && msg.contains("structural"), msg)
+        // The field of the type, wherever the checker gave it that type: through a pattern too, and in the record
+        // `mk_user` builds, which the checker typed as a User.
+        val refs = references("app.mz", at("app.mz", "val.name", 4))
+        assertEquals(listOf("model.mz" to "name@${at("model.mz", "name: Str").line}", "app.mz" to "name@${at("app.mz", "u.name").line}",
+            "app.mz" to "name@${at("app.mz", "val.name").line}", "model.mz" to "name@${at("model.mz", "name = name").line}"), refs, "$refs")
+    }
+
+    @Test
+    fun `renaming a record type's field renames it in the declaration, in each record of that type and in each read`() {
+        openShop()
+        val edited = applied(rename("model.mz", at("model.mz", "email: Str", 0), "mail"))
+        assertEquals(setOf("model.mz", "app.mz"), edited.keys)
+        assertEquals(model.replace("email", "mail"), edited["model.mz"])
+        assertEquals(app.replace("u.email", "u.mail"), edited["app.mz"])
+        assertTrue(refusal { rename("model.mz", at("model.mz", "email: Str", 0), "id") }.contains("`User` already has a field `id`"))
+    }
+
+    @Test
+    fun `renaming an effect operation renames its declaration, each handler of it and each call`() {
+        openShop()
+        for ((file, pos) in listOf("app.mz" to at("app.mz", "Repo.find", 5), "store.mz" to at("store.mz", "find :", 0), "store.mz" to at("store.mz", "find =", 0))) {
+            val edited = applied(rename(file, pos, "fetch"))
+            assertEquals(setOf("store.mz", "app.mz"), edited.keys)
+            assertEquals(store.replace("find", "fetch"), edited["store.mz"])
+            assertEquals(app.replace("Repo.find", "Repo.fetch"), edited["app.mz"])
+        }
+        assertTrue(refusal { rename("app.mz", at("app.mz", "Repo.find", 5), "save") }.contains("already has an operation"))
+    }
+
+    @Test
+    fun `renaming an ability operation renames its declaration, each impl of it and each method call`() {
+        openShop()
+        val edited = applied(rename("shapes.mz", at("shapes.mz", "x.describe", 2), "explain"))
+        assertEquals(setOf("shapes.mz"), edited.keys)
+        assertEquals(shapes.replace("describe", "explain"), edited["shapes.mz"])
+        val refs = references("shapes.mz", at("shapes.mz", "describe :", 0))
+        assertEquals(3, refs.size, "$refs")
+    }
+
+    @Test
+    fun `a name declared in the standard library is not renamed — a type, a constructor, an operation`() {
+        openShop()
+        assertTrue(refusal { rename("app.mz", at("app.mz", "List Shape", 0), "Seq2") }.isNotEmpty())
+        assertTrue(refusal { rename("app.mz", at("app.mz", "Some { val }", 0), "Just") }.isNotEmpty())
+    }
+
+    @Test
+    fun `go to definition of a field read through a pattern's binding reaches the field in its declared type`() {
+        openShop()
+        val l = definition("app.mz", at("app.mz", "val.name", 4)).single()
+        assertEquals("model.mz", fileOf(l.uri))
+        assertEquals("name", textAt("model.mz", l.range))
+        assertEquals(at("model.mz", "pub type User").line, l.range.start.line)
+    }
+
+    @Test
+    fun `hover on a constructor says its payload and type wherever it is written`() {
+        openShop()
+        fun hover(file: String, pos: Position): String = server.textDocumentService.hover(HoverParams(TextDocumentIdentifier(uri(file)), pos))
+            .get(10, TimeUnit.SECONDS)!!.contents.right.value
+        val sig = "Suspended { reason: Str } : Status"
+        for ((file, pos) in listOf("app.mz" to at("app.mz", "Suspended {", 1), "model.mz" to at("model.mz", "Suspended { reason }", 1),
+                "model.mz" to at("model.mz", "Suspended { reason: Str }", 1))) {
+            val h = hover(file, pos)
+            assertTrue(h.contains(sig), "$file $pos: $h")
+        }
+        assertTrue(hover("app.mz", at("app.mz", "Circle { r = 2", 1)).contains("Circle { r: Int } : Shape"))
+    }
+
+    @Test
+    fun `completion names a performer as the handler of its effect, not as a value of any type`() {
+        openShop()
+        val items = completions("app.mz", at("app.mz", "perform Console", 8))
+        val console = items.filter { it.label == "Console" }
+        assertTrue(console.isNotEmpty(), items.map { it.label }.toString())
+        for (c in console) {
+            assertEquals(CompletionItemKind.Class, c.kind, "$c")
+            assertEquals("performer of effect Log", c.detail, "$c")
+        }
+        val memRepo = items.filter { it.label == "MemRepo" }
+        assertTrue(memRepo.any { it.kind == CompletionItemKind.Class && it.detail == "performer of effect Repo" }, "$memRepo")
+        assertTrue(memRepo.none { it.detail == "'a" || it.kind == CompletionItemKind.Function }, "$memRepo")
+        // A type is a type, an effect an effect: not their own names again.
+        assertEquals("type", items.single { it.label == "User" }.detail)
+        assertEquals("effect", items.single { it.label == "Repo" }.detail)
+    }
+
+    @Test
+    fun `go to definition of standard library items lands in one copy of the library — the running toolchain's`() {
+        openShop()
+        val defs = listOf(at("app.mz", "list::fold_left", 8), at("app.mz", "println { msg = describe", 2), at("app.mz", "Console in", 2))
+            .map { definition("app.mz", it).single() }
+        val roots = defs.map { it.uri.substringBefore("std/") }.toSet()
+        assertEquals(1, roots.size, defs.map { it.uri }.toString())
+        // The copy whose lines are the ones the checker read: each lands on its name.
+        val texts = defs.map { d -> Path.of(java.net.URI(d.uri)).toFile().readLines()[d.range.start.line] }
+        assertTrue(texts[0].contains("fold_left") && texts[1].contains("println") && texts[2].contains("Console"), "$texts")
+    }
+
+    // ===== Text sync ======================================================
+
+    @Test
+    fun `the server takes incremental changes — several in one notification, each on the text the one before left`() {
+        openShop()
+        assertEquals(TextDocumentSyncKind.Incremental, initResult.capabilities.textDocumentSync.left)
+        fun change(sl: Int, sc: Int, el: Int, ec: Int, t: String) = TextDocumentContentChangeEvent(Range(Position(sl, sc), Position(el, ec)), t)
+        val shoutLine = "pub let shout = { s: Str } -> s"
+        server.textDocumentService.didChange(DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(uri("util/text.mz"), 2), listOf(
+            // A doc comment above `shout`, holding a character of two UTF-16 units.
+            change(0, 0, 0, 0, "## 😀 says it loud\n"),
+            // `loud` is at UTF-16 column 14 of that new line (13 in code points).
+            change(0, 14, 0, 18, "LOUD"),
+            // The body of `shout`, now on line 1.
+            change(1, shoutLine.length - 1, 1, shoutLine.length, "\"${'$'}(s)!\""),
+            // Join the blank line after it: from the end of line 1 to the start of line 3.
+            change(1, shoutLine.length - 1 + "\"${'$'}(s)!\"".length, 3, 0, "\n"),
+        )))
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline && client.diagnostics.none { it.uri == uri("util/text.mz") && it.version == 2 }) Thread.sleep(50)
+        val diags = client.diagnostics.last { it.uri == uri("util/text.mz") && it.version == 2 }.diagnostics
+        assertEquals(emptyList<String>(), diags.filter { it.severity == DiagnosticSeverity.Error }.map { it.message })
+        // The comment reads as written, and documents `shout`; `greet` is on line 2.
+        val hover = server.textDocumentService.hover(HoverParams(TextDocumentIdentifier(uri("util/text.mz")), Position(1, 10))).get(10, TimeUnit.SECONDS)!!.contents.right.value
+        assertTrue(hover.contains("says it LOUD") && !hover.contains("loud"), hover)
+        val greet = definition("app.mz", at("app.mz", "t::greet", 4)).single()
+        assertEquals(2, greet.range.start.line)
+    }
+
+    @Test
+    fun `an incremental change counts lines by any line break and clamps a position past its line`() {
+        fun change(sl: Int, sc: Int, el: Int, ec: Int, t: String) = TextDocumentContentChangeEvent(Range(Position(sl, sc), Position(el, ec)), t)
+        assertEquals("a\r\nXc\rd", applyContentChanges("a\r\nbc\rd", listOf(change(1, 0, 1, 1, "X"))))
+        assertEquals("a\r\nbc\rdZ", applyContentChanges("a\r\nbc\rd", listOf(change(2, 0, 2, 0, ""), change(2, 9, 2, 9, "Z"))))
+        assertEquals("a\nb!", applyContentChanges("a\nb", listOf(change(7, 0, 7, 0, "!"))))
+        assertEquals("whole", applyContentChanges("a\nb", listOf(change(0, 0, 0, 1, "x"), TextDocumentContentChangeEvent("whole"))))
     }
 
     // ===== References and highlights =====================================

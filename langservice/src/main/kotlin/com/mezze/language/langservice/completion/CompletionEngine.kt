@@ -1923,6 +1923,12 @@ object CompletionEngine {
         return items
     }
 
+    /** What a performer is, as completion lists it: `performer of effect Repo`. */
+    private fun performerDetail(perf: ParsedPerformerDecl): String {
+        val effect = (perf.effect.qualifier?.segments?.joinToString("::")?.let { "$it::" } ?: "") + perf.effect.localName
+        return "performer of effect $effect"
+    }
+
     private fun getBindingCompletions(ctx: CompletionContext): List<CompletionCandidate> {
         val typedModule = ctx.typeCheckResult?.typedModule
         val parsedModule = ctx.parsedModule
@@ -1969,18 +1975,36 @@ object CompletionEngine {
             })
         }
 
+        // Performers declared here: what `perform … in` takes, named by the effect each handles.
+        parsedModule?.decls?.filterIsInstance<ParsedPerformerDecl>()?.forEach { perf ->
+            items.add(candidate(perf.performerName) {
+                kind = CompletionKind.Class
+                detail = performerDetail(perf)
+            })
+        }
+
         // Add imports (if type check succeeded)
+        val importedPerformers = ctx.typeCheckResult?.importedImpls.orEmpty()
         ctx.typeCheckResult?.resolvedImports?.forEach { import ->
+            // A performer comes in as a value of no type of its own (`'a`): it is the handler of its effect.
+            val performer = importedPerformers[import.localName]
+                ?.takeIf { import.kind == ImportKind.PERFORMER || import.kind == ImportKind.FUNCTION && import.type is MezzeType.VarType }
             items.add(candidate(import.localName) {
-                kind = when (import.kind) {
-                    ImportKind.FUNCTION -> CompletionKind.Function
+                kind = if (performer != null) CompletionKind.Class else when (import.kind) {
+                    ImportKind.FUNCTION -> if (import.type is MezzeType.FunctionType) CompletionKind.Function else CompletionKind.Variable
                     ImportKind.TYPE -> CompletionKind.Struct
                     ImportKind.EFFECT -> CompletionKind.Interface
                     ImportKind.ABILITY -> CompletionKind.Interface
                     ImportKind.PERFORMER -> CompletionKind.Class
                 }
-                detail = prettyPrintTypeWithAliases(import.type, ctx.typeAliases)
-                if (import.kind == ImportKind.FUNCTION) {
+                detail = when {
+                    performer != null -> performerDetail(performer)
+                    import.kind == ImportKind.TYPE -> "type"
+                    import.kind == ImportKind.EFFECT -> "effect"
+                    import.kind == ImportKind.ABILITY -> "ability"
+                    else -> prettyPrintTypeWithAliases(import.type, ctx.typeAliases)
+                }
+                if (import.kind == ImportKind.FUNCTION && performer == null) {
                     val snippet = callInsertSnippet(import.localName, import.type)
                     if (snippet != null) {
                         insertText = snippet
