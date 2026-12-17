@@ -1097,7 +1097,15 @@ internal val ParseSession.performExpression: Parser<ParsedExpr>
                                     ),
                                     argsResult.remaining
                                 )
-                                is ParseResult.Failure -> argsResult
+                                // `perform Handler  expr`: neither the `in` of a performer nor an operation's `{ … }`.
+                                is ParseResult.Failure -> if (argsResult.position != stream2.getSourcePosition()) argsResult
+                                    else if (firstQualifiedRef.localName.firstOrNull()?.isUpperCase() == true) stream2.gotFailure(
+                                        "Expected `in` after the performer `${firstQualifiedRef.localName}`, but got ",
+                                        hints = listOf("write `perform ${firstQualifiedRef.localName} in …`; several performers are separated by commas"),
+                                    ) else stream2.gotFailure(
+                                        "Expected the arguments `{ … }` of the operation `${firstQualifiedRef.localName}`, but got ",
+                                        hints = listOf("an operation is performed as `perform ${firstQualifiedRef.localName} { … }`; a performer is installed with `perform Name in …`"),
+                                    )
                             }
                         }
                     }
@@ -1476,6 +1484,22 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
     }
 
 
+/** Whether the braces opening at [at] hold an `->` of their own (not one nested in inner brackets). */
+private fun bracesHoldArrow(at: TokenStream): Boolean {
+    val tokens = at.buffer.array
+    val close = at.buffer.closingBrace(at.position).let { if (it < 0) tokens.size else it }
+    var depth = 0
+    for (i in at.position + 1 until close) {
+        when (tokens[i].type) {
+            TokenType.LBRACE, TokenType.LPAREN, TokenType.LBRACKET -> depth++
+            TokenType.RBRACE, TokenType.RPAREN, TokenType.RBRACKET -> depth--
+            TokenType.ARROW -> if (depth == 0) return true
+            else -> {}
+        }
+    }
+    return false
+}
+
 internal val ParseSession.matchExpression: Parser<ParsedExpr>
     get() = { stream ->
         val file = currentFile ?: "<unknown>"
@@ -1614,7 +1638,13 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                 // Mezze syntax is `match x is\n  Foo -> ...` (no `case`
                                 // keyword, no braces, indented arms after `is`).
                                 val tok = stream2.current()
-                                if (tok != null && (tok.type == TokenType.IDENTIFIER && tok.text == "case" ||
+                                // `match f { a  1 } is`: braces with no arm (`->`) in them are the
+                                // call's arguments, and what is wrong is in them.
+                                val argsFailure = if (tok?.type != TokenType.LBRACE || bracesHoldArrow(stream2)) null
+                                    else (recordLiteral(stream2) as? ParseResult.Failure)?.takeIf { it.position > tok.position }
+                                if (argsFailure != null) {
+                                    argsFailure.copy(isFatal = true)
+                                } else if (tok != null && (tok.type == TokenType.IDENTIFIER && tok.text == "case" ||
                                                     tok.type == TokenType.LBRACE)) {
                                     ParseResult.Failure(
                                         if (tok.text == "case")
@@ -2907,6 +2937,17 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                             ?.let { throw it }
                         val funcName = funcExpr.localName
                         val argName = token.text
+                        // `{ l = l r = r }`: `r =` starts the next field; the `,` before it is missing.
+                        if (currentStream.peek(1)?.let { it.type == TokenType.ASSIGN && it.line == token.line } == true) {
+                            throw createParseException(
+                                "Missing `,` before `$argName = …`",
+                                currentStream,
+                                currentSource,
+                                currentFile,
+                                code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
+                                hints = listOf("fields are separated by commas: `{ a = $funcName, $argName = … }`"),
+                            )
+                        }
                         // Throw exception directly to ensure the error message is shown
                         throw createParseException(
                             "Function calls must use {} syntax. Instead of '$funcName $argName', " +

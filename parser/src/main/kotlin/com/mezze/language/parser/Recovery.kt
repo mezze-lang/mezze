@@ -197,7 +197,17 @@ private fun ParseSession.recoverFrom(
         while (stream.current()?.type != TokenType.EOF) {
             if (errors.size >= MAX_PARSE_ERRORS) { stoppedAt = stream.current(); break }
             val start = stream.position
-            val result = parsedTopLevelItem(stream)
+            // A targeted error thrown from deep in a declaration (`f x` written for `f { x }`) is
+            // that declaration's error, not the file's: the ones after it are still read. Only
+            // the parser giving up (P0131, P0132) ends the file.
+            val result = try {
+                parsedTopLevelItem(stream)
+            } catch (e: ParseException) {
+                if (e.code == ErrorCode.P0131_NESTING_TOO_DEEP || e.code == ErrorCode.P0132_PARSER_LIMIT_EXCEEDED) throw e
+                nestDepth = 0
+                inMatchGuard = false
+                ParseResult.Failure(e.errorMessage, e.position, e.line, e.column, isFatal = true, code = e.code, hints = e.hints)
+            }
             // A declaration that parsed only because the parser passed over a character it has no
             // use for (`let x = 2 $ 4`) is broken all the same: that character is its one error.
             val strayAt = if (result !is ParseResult.Success) -1 else {
@@ -645,7 +655,14 @@ private fun ParseSession.laterStatementErrors(
         slice.add(Token(TokenType.EOF, "", eofAt.position, eofAt.line, eofAt.column))
         val sliceTokens = slice.toTypedArray()
         val firstCode = if (opener == TokenType.DO) 1 else 0
-        val r = if (opener == TokenType.DO) doExpression(TokenStream(slice)) else expression(TokenStream(slice))
+        val r = try {
+            if (opener == TokenType.DO) doExpression(TokenStream(slice)) else expression(TokenStream(slice))
+        } catch (e: ParseException) {
+            if (e.code == ErrorCode.P0131_NESTING_TOO_DEEP || e.code == ErrorCode.P0132_PARSER_LIMIT_EXCEEDED) throw e
+            nestDepth = 0
+            inMatchGuard = false
+            ParseResult.Failure(e.errorMessage, e.position, e.line, e.column, isFatal = true, code = e.code, hints = e.hints)
+        }
         val failure = (r as? ParseResult.Failure)?.takeIf { f ->
             f.code !in BLOCK_SHAPE &&
                 !(f.line > 0 && tokenAt(sliceTokens, f.line, f.column).let { it < firstCode || it >= sliceTokens.size - 1 })
