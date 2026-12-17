@@ -237,7 +237,31 @@ internal val ParseSession.lambdaExpression: Parser<ParsedExpr>
                     is ParseResult.Success -> {
                         val stream2 = skipNewlines(paramsResult.remaining)
                         when (val rbrace = tok(TokenType.RBRACE)(stream2)) {
-                            is ParseResult.Failure -> return@parser rbrace
+                            is ParseResult.Failure -> {
+                                // `{ a b } -> …`, `{ a, b  -> …`: what may follow the parameters so far.
+                                val tokens = stream2.buffer.array
+                                var k = stream2.position - 1
+                                while (k > 0 && (tokens[k].type == TokenType.NEWLINE || tokens[k].type == TokenType.COMMENT)) k--
+                                val prev = tokens.getOrNull(k)
+                                return@parser if (prev == null || prev.type == TokenType.LBRACE) stream2.gotFailure(
+                                    "Expected a parameter name or `}` in the lambda's parameters, but got ",
+                                    hints = listOf("a lambda is written `{ a, b } -> …`, or `{} -> …` with none"),
+                                ) else {
+                                    // `{ a = 1 } -> …`: a record, read as parameters for the `->` after it.
+                                    val close = stream.buffer.closingBrace(stream.position)
+                                    var arrowAt = close + 1
+                                    while (close >= 0 && arrowAt < tokens.size && tokens[arrowAt].type == TokenType.NEWLINE) arrowAt++
+                                    val arrow = tokens.getOrNull(arrowAt)?.takeIf { close >= 0 && it.type == TokenType.ARROW }
+                                    val hints = if (stream2.current()?.type == TokenType.ASSIGN && arrow != null) listOf(
+                                        "these braces are read as a lambda's parameters because of the `->` at line ${arrow.line}, column ${arrow.column}",
+                                        "if they are a record, that `->` (or a `}` before it) does not belong",
+                                    ) else listOf("parameters are separated by commas, and end with `}` before the `->`: `{ a, b } -> …`")
+                                    stream2.gotFailure(
+                                        "Expected `,` or `}` after `${prev.text}` in the lambda's parameters, but got ",
+                                        hints = hints,
+                                    )
+                                }
+                            }
                             is ParseResult.Success -> {
                                 val stream3 = skipNewlines(rbrace.remaining)
                                 when (val arrow = tok(TokenType.ARROW)(stream3)) {
@@ -562,7 +586,26 @@ internal val ParseSession.recordLiteral: Parser<ParsedExpr>
                                         "to group an expression, use parentheses: `(${single.name} ${op.text} …)`; a lambda's body needs neither: `{ x: Int } -> x + 1`",
                                     ),
                                 )
-                            } else rbrace
+                            } else when (val last = collectedEntries.lastOrNull()) {
+                                null -> rbrace
+                                // `{ a  it }`, `{ a = 1  b = 2 }`: a field's `=` or the `,` after it is missing.
+                                else -> {
+                                    val after = when (last) {
+                                        is ParsedRecordEntry.Field -> "the field `${last.name}`"
+                                        is ParsedRecordEntry.Spread -> "the spread `...`"
+                                    }
+                                    val lastLoc = when (last) {
+                                        is ParsedRecordEntry.Field -> last.loc
+                                        is ParsedRecordEntry.Spread -> last.loc
+                                    }
+                                    val sameLine = op != null && op.type != TokenType.EOF && op.line == lastLoc.endLine
+                                    val hints = if (last is ParsedRecordEntry.Field && last.value == null && sameLine)
+                                        listOf("to give `${last.name}` a value write `${last.name} = …`; a field on its own takes the value of the name `${last.name}`",
+                                            "fields are separated by commas: `{ a = 1, b }`")
+                                    else listOf("fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`")
+                                    stream2.gotFailure("Expected `,` or `}` after $after, but got ", hints = hints)
+                                }
+                            }
                         }
                     }
                 }
@@ -643,7 +686,12 @@ internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
                     }
                     }
                 }
-                is ParseResult.Failure -> ident
+                // `{ -> x }`, `{ else a = 1 }`: no field starts here.
+                is ParseResult.Failure -> stream.gotFailure(
+                    "Expected a field name or `}` in the record, but got ",
+                    hints = if (current?.type == TokenType.ARROW) listOf("a lambda with no parameters is written `{} -> …`")
+                        else listOf("a record is written `{ name = value, other }`"),
+                )
             }
         }
     }
@@ -1062,7 +1110,7 @@ internal val ParseSession.performExpression: Parser<ParsedExpr>
 
 
 internal val ParseSession.doExpression: Parser<ParsedExpr>
-    get() = { stream ->
+    get() = parser@{ stream ->
         val file = currentFile ?: "<unknown>"
         val doToken = tok(TokenType.DO)(stream)
         when (doToken) {
@@ -1350,6 +1398,29 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                     // at it. When the block ended at EOF there is no such line; keep the
                     // plain "add a result expression" advice (the user really did forget it).
                     val dedentTok = currentStream.current()?.takeIf { it.type != TokenType.EOF }
+                    // The block stopped in the middle of a line: at that token, not at a dedent.
+                    val blockTokens = currentStream.buffer.array
+                    var before = currentStream.position - 1
+                    while (before > 0 && (blockTokens[before].type == TokenType.NEWLINE || blockTokens[before].type == TokenType.COMMENT)) before--
+                    val stoppedMidLine = dedentTok != null && before >= 0 && blockTokens[before].line == dedentTok.line &&
+                        dedentTok.type != TokenType.NEWLINE
+                    if (stoppedMidLine && dedentTok!!.type == TokenType.DOT) {
+                        // `xs. { f = g }`: a `.` with no name after it.
+                        return@parser currentStream.advance().gotFailure("Expected a field or method name after `.`, but got ")
+                    }
+                    if (stoppedMidLine && lastStatementWasLet &&
+                        (dedentTok!!.type == TokenType.RBRACE || dedentTok.type == TokenType.RPAREN || dedentTok.type == TokenType.RBRACKET)
+                    ) {
+                        // `let x = f { a = 1 } }`: a closer right after the `let` ends the block there.
+                        return@parser currentStream.failure(
+                            "Unexpected `${dedentTok.text}` after the `let ${lastLetName ?: "…"} = …` statement: it ends the `do` block, which then has no result",
+                            code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0112_DO_BLOCK_LAST_STATEMENT_IS_LET,
+                            hints = listOf(
+                                "if the `${dedentTok.text}` is extra, remove it",
+                                "otherwise the block needs its result after the `let`, on a line of its own",
+                            ),
+                        )
+                    }
                     val letHints = listOfNotNull(
                         "add a final expression after the let; e.g. `return-value`",
                         dedentTok?.let {
@@ -2661,7 +2732,12 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                                     }
                                 }
                             }
-                            is ParseResult.Failure -> break  // Not a function call
+                            is ParseResult.Failure -> {
+                                // Not a function call. If nothing reads the `{` some other way
+                                // either, the arguments are where the mistake is.
+                                passedOver(args)
+                                break
+                            }
                         }
                     } else {
                         break  // It's a lambda, not a function call

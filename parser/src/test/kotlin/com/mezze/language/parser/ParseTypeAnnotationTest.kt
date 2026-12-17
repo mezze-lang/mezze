@@ -147,7 +147,7 @@ class ParseTypeAnnotationTest {
         // The override applies only when nothing was consumed. Here the record
         // parser got somewhere and its message is the good one.
         val e = assertFailsWith<ParseException> { parse("{ x: Int ->") }
-        assertTrue(e.message!!.contains("close record type"), "got: ${e.message}")
+        assertTrue(e.message!!.contains("Expected `,` or `}` after the record type field `x`"), "got: ${e.message}")
     }
 
     @Test

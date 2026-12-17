@@ -28,10 +28,35 @@ internal fun ParseSession.declNameOnNewLineFailure(
     )
 }
 
+/**
+ * An operation's type that is not a function type: [type], read from [at] up to [after]. Braces
+ * with nothing after them are the parameters with the `->` and the return type missing, so that
+ * is said where the `->` goes; any other type is said where it starts. [shape] is how the
+ * operation is written, e.g. `name: { params } -> ReturnType`.
+ */
+internal fun operationNotAFunction(
+    what: String,
+    type: ParsedTypeAnnotation,
+    at: TokenStream,
+    after: TokenStream,
+    shape: String,
+): ParseResult.Failure =
+    if (type is ParsedRecordType) after.gotFailure(
+        "Expected `->` and the return type after the parameters of $what, but got ",
+        hints = listOf("write `$shape`"),
+    ) else at.failure(
+        "${what.replaceFirstChar { it.uppercase() }} must have a function type: `$shape`",
+        hints = listOf("its parameters go in braces, even when there are none: `{} -> ReturnType`"),
+    )
+
 internal fun <T> ParseSession.parseCommaSeparatedOps(
     stream: TokenStream,
     opParser: Parser<T>,
     missingCommaMessage: String,
+    // What one op is called, and how one is written: for "Expected `,` or `}` after the
+    // operation" and "Expected an operation (`name: …`) or `}`".
+    what: String,
+    opShape: String,
     // Attach a leading `## doc` block (collected just above the operation) to
     // the parsed op. Without this, member doc comments in ability/effect/impl/
     // performer blocks were silently discarded by the comment-skipping
@@ -70,14 +95,25 @@ internal fun <T> ParseSession.parseCommaSeparatedOps(
                                 currentStream = skipNewlines(op.remaining)
                             }
                             is ParseResult.Failure -> {
-                                return op as ParseResult.Failure
+                                // Nothing of an op at all: say what one is, not the name parser's "identifier".
+                                if (!op.isFatal && op.position == currentStream.getSourcePosition() &&
+                                    op.code == com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED
+                                ) return currentStream.gotFailure("Expected $opShape or `}`, but got ")
+                                return op
                             }
                         }
                     }
                     is ParseResult.Failure -> {
+                        // The caller expects the `}` next: anything else is said here, after the op.
                         val next = currentStream.current()
                         if (next?.type == TokenType.IDENTIFIER) {
-                            return currentStream.failure(missingCommaMessage)
+                            return currentStream.failure(missingCommaMessage, hints = arrowAfterBracesHint(currentStream))
+                        }
+                        if (next != null && next.type != TokenType.RBRACE && next.type != TokenType.EOF) {
+                            return currentStream.gotFailure(
+                                "Expected `,` or `}` after the $what, but got ",
+                                hints = arrowAfterBracesHint(currentStream) + "${what}s are separated by commas, and the block ends with `}`",
+                            )
                         }
                         break
                     }
@@ -87,9 +123,33 @@ internal fun <T> ParseSession.parseCommaSeparatedOps(
         // No first op: an empty block (the caller then expects `}`). But a FATAL failure is a
         // committed, targeted error in that op (e.g. `val = _` in a pattern) — discarding it
         // surfaced as a baffling "Expected '}' but got 'op'" instead.
-        is ParseResult.Failure -> if (firstOp.isFatal) return firstOp
+        // A failure inside the first op, past its first token, is where the mistake is when the
+        // block does not parse as empty either.
+        is ParseResult.Failure -> {
+            if (firstOp.isFatal) return firstOp
+            if (firstOp.position > currentStream.getSourcePosition()) passedOver(firstOp)
+            val at = skipNewlines(currentStream)
+            val next = at.current()
+            if (next != null && next.type != TokenType.RBRACE && next.type != TokenType.EOF) {
+                return at.gotFailure("Expected $opShape or `}`, but got ")
+            }
+        }
     }
     return ParseResult.Success(Pair(operations, currentStream), currentStream)
+}
+
+/**
+ * When the code before [at] is `{ … }` on [at]'s line: those braces may be a lambda's parameters
+ * whose `->` is missing (`f = { x }  x + 1`), which reads as a record and then something after it.
+ */
+private fun arrowAfterBracesHint(at: TokenStream): List<String> {
+    val next = at.current() ?: return emptyList()
+    var k = at.position - 1
+    val tokens = at.buffer.array
+    while (k >= 0 && (tokens[k].type == TokenType.NEWLINE || tokens[k].type == TokenType.COMMENT)) k--
+    return if (k >= 0 && tokens[k].type == TokenType.RBRACE && tokens[k].line == next.line)
+        listOf("if the `{ … }` before it are a lambda's parameters, the `->` is missing: `{ x } -> …`")
+    else emptyList()
 }
 
 internal fun ParseSession.parseLetBinding(stream: TokenStream): ParseResult<ParsedDecl> {
@@ -331,6 +391,7 @@ internal fun ParseSession.parseEffectDeclaration(stream: TokenStream): ParseResu
                                         val opsResult = parseCommaSeparatedOps(
                                             stream4, effectOperationParser,
                                             "Missing ',' between effect operations. Effect operations must be comma-separated.",
+                                            "operation", "an operation (`name: { params } -> ReturnType <Effect>`)",
                                             attachDoc = { op, doc -> if (doc != null) op.copy(doc = doc) else op }
                                         )
                                         when (opsResult) {
@@ -375,7 +436,7 @@ internal fun ParseSession.parseEffectDeclaration(stream: TokenStream): ParseResu
                             )
                         }
                     }
-                    is ParseResult.Failure -> name
+                    is ParseResult.Failure -> stream1.gotFailure("Expected the effect's name after `effect`, but got ", hints = listOf("an effect is written `effect Name where { … }`"))
                 }
             }
             is ParseResult.Failure -> effectToken
@@ -414,9 +475,9 @@ internal val ParseSession.effectOperationParser: Parser<ParsedEffectOp> get() = 
                                         functionType.remaining
                                     )
                                 } else {
-                                    stream2.failure(
-                                        "Expected function type for effect operation '${name.value.text}'. " +
-                                        "Effect operations must have the format: operationName: { params } -> ReturnType <EffectName>"
+                                    operationNotAFunction(
+                                        "effect operation '${name.value.text}'", functionType.value, stream2, functionType.remaining,
+                                        "${name.value.text}: { params } -> ReturnType <EffectName>",
                                     )
                                 }
                             }
@@ -495,7 +556,7 @@ internal fun ParseSession.parseTypeDeclaration(stream: TokenStream, visibility: 
                             is ParseResult.Failure -> assign
                         }
                     }
-                    is ParseResult.Failure -> name
+                    is ParseResult.Failure -> stream1.gotFailure("Expected the type's name after `type`, but got ", hints = listOf("a type is written `type Name = …`"))
                 }
             }
             is ParseResult.Failure -> typeToken
@@ -592,7 +653,7 @@ internal fun ParseSession.parseNewtypeDeclaration(stream: TokenStream, visibilit
                             is ParseResult.Failure -> assign
                         }
                     }
-                    is ParseResult.Failure -> typeName
+                    is ParseResult.Failure -> stream1.gotFailure("Expected the type's name after `newtype`, but got ", hints = listOf("a newtype is written `newtype Name = Type`"))
                 }
             }
             is ParseResult.Failure -> newtypeToken
@@ -841,6 +902,7 @@ internal fun ParseSession.parseImplDeclaration(stream: TokenStream): ParseResult
                                                         val perfOpsResult = parseCommaSeparatedOps(
                                                             stream7, performerOperationParser,
                                                             "Missing ',' between effect impl operations. Operations must be comma-separated.",
+                                                            "operation", "an operation (`name = { params } -> …`)",
                                                             attachDoc = { op, doc -> if (doc != null) op.copy(doc = doc) else op }
                                                         )
                                                         when (perfOpsResult) {
@@ -1250,6 +1312,7 @@ internal fun ParseSession.parseAbilityDeclaration(stream: TokenStream): ParseRes
                                         val abilityOpsResult = parseCommaSeparatedOps(
                                             stream5, abilityOperationParser,
                                             "Missing ',' between ability methods. Ability methods must be comma-separated.",
+                                            "method", "a method (`name: { param: Type } -> ReturnType`)",
                                             attachDoc = { op, doc -> if (doc != null) op.copy(doc = doc) else op }
                                         )
                                         when (abilityOpsResult) {
@@ -1297,7 +1360,7 @@ internal fun ParseSession.parseAbilityDeclaration(stream: TokenStream): ParseRes
                             is ParseResult.Failure -> whereToken
                         }
                     }
-                    is ParseResult.Failure -> name
+                    is ParseResult.Failure -> stream1.gotFailure("Expected the ability's name after `ability`, but got ", hints = listOf("an ability is written `ability Name for 'a where { … }`"))
                 }
             }
             is ParseResult.Failure -> abilityToken
@@ -1336,7 +1399,10 @@ internal val ParseSession.abilityOperationParser: Parser<ParsedAbilityOp> get() 
                                         functionType.remaining
                                     )
                                 } else {
-                                    stream2.failure("Ability operation '${name.value.text}' must have a function type like {param: Type} -> ReturnType")
+                                    operationNotAFunction(
+                                        "ability operation '${name.value.text}'", functionType.value, stream2, functionType.remaining,
+                                        "${name.value.text}: { param: Type } -> ReturnType",
+                                    )
                                 }
                             }
                             is ParseResult.Failure -> functionType
@@ -1566,6 +1632,7 @@ internal fun ParseSession.parseImplAbilityDeclaration(stream: TokenStream): Pars
                 val implOpsResult = parseCommaSeparatedOps(
                     stream5, implAbilityOperationParser,
                     "Missing ',' between ability impl methods. Methods must be comma-separated.",
+                    "method", "a method (`name = { param } -> …`)",
                     attachDoc = { op, doc -> if (doc != null) op.copy(doc = doc) else op }
                 )
                 when (implOpsResult) {
@@ -1809,7 +1876,10 @@ internal val ParseSession.implAbilityOperationParser: Parser<ParsedImplOp> get()
                                         is ParseResult.Failure -> assign
                                     }
                                 } else {
-                                    stream2.failure("Ability impl operation '${name.value.text}' must have a function type like {param: Type} -> ReturnType")
+                                    operationNotAFunction(
+                                        "impl operation '${name.value.text}'", functionType.value, stream2, functionType.remaining,
+                                        "${name.value.text}: { param: Type } -> ReturnType = { param } -> …",
+                                    )
                                 }
                             }
                             is ParseResult.Failure -> functionType
@@ -1907,7 +1977,18 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                                                             rbrace.remaining
                                                         )
                                                     }
-                                                    is ParseResult.Failure -> rbrace
+                                                    is ParseResult.Failure -> {
+                                                        val last = items.value.lastOrNull()
+                                                        // `use m::{ a b }`, `use m::{ {`, `use m::{ a,`: an item list's own words.
+                                                        if (stream3.current()?.type == TokenType.EOF) rbrace
+                                                        else if (last == null) stream3.gotFailure(
+                                                            "Expected a name to import or `}`, but got ",
+                                                            hints = listOf("a list of imports is written `use std::str::{ size, trim }`"),
+                                                        ) else stream3.gotFailure(
+                                                            "Expected `,` or `}` after `${last.alias ?: last.name}` in the list of imports, but got ",
+                                                            hints = listOf("names are separated by commas: `use std::str::{ size, trim }`"),
+                                                        )
+                                                    }
                                                 }
                                             }
                                             is ParseResult.Failure -> items
@@ -1938,7 +2019,10 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                                                     "   • Check the module documentation for the correct path"
                                                 )
                                             }
-                                            return nextSegment
+                                            return nextStream.gotFailure(
+                                                "Expected a module name or `{ … }` after `::`, but got ",
+                                                hints = listOf("a path is written `use std::str` or `use std::str::{ size, trim }`"),
+                                            )
                                         }
                                     }
                                 }
@@ -1979,7 +2063,10 @@ internal fun ParseSession.parseUseDeclaration(stream: TokenStream, visibility: V
                         @Suppress("UNREACHABLE_CODE")
                         stream.failure("Unexpected error in use declaration")
                     }
-                    is ParseResult.Failure -> firstSegment
+                    is ParseResult.Failure -> currentStream.gotFailure(
+                        "Expected a module path after `use`, but got ",
+                        hints = listOf("a path is written `use std::str` or `use std::str::{ size, trim }`"),
+                    )
                 }
             }
             is ParseResult.Failure -> useToken

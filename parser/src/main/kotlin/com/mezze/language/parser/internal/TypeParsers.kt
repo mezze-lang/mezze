@@ -577,8 +577,8 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
                                                 com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
                                                 listOf("separate the fields with commas: `{ a: Int, ${field.text}: Int }`"),
                                             )
-                                        } ?: stream3.failure("Expected '}' to close record type, but got ${tokenGotDescription(currentToken)}. Record type format: { field: Type }")
-                                        else -> stream3.failure("Expected '}' to close record type, but got ${tokenGotDescription(currentToken)}. Record type format: { field: Type }")
+                                        } ?: recordTypeNotClosed(stream3, lbrace.value, entries.value)
+                                        else -> recordTypeNotClosed(stream3, lbrace.value, entries.value)
                                     }
                                 }
                             }
@@ -590,6 +590,25 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
             is ParseResult.Failure -> lbrace
         }
     }
+
+/**
+ * A record type, opened at [open], that does not go on or end at [at] after its [entries]: what
+ * could come next, after which field, and where the record started (a `}` left out further back
+ * makes the record run on until something cannot be a field's type).
+ */
+private fun recordTypeNotClosed(at: TokenStream, open: Token, entries: List<ParsedRecordTypeEntry>): ParseResult.Failure {
+    val last = entries.lastOrNull()
+    return if (last == null) at.gotFailure(
+        "Expected a field (`name: Type`) or `}` in the record type, but got ",
+        hints = listOf("a record type is written `{ name: Type, other: Type }`"),
+    ) else at.gotFailure(
+        "Expected `,` or `}` after the record type field `${last.name}`, but got ",
+        hints = listOf(
+            "fields are separated by commas: `{ ${last.name}: Type, other: Type }`",
+            "the record type's `{` is at line ${open.line}, column ${open.column}",
+        ),
+    )
+}
 
 // Variant type annotation parser
 internal val ParseSession.variantTypeAnnotationParser: Parser<ParsedTypeAnnotation>

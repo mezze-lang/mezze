@@ -41,7 +41,7 @@ object Expected {
         Case("A", "parse", "let x = let") to
             "ERR Cannot use 'let' here. To sequence multiple statements, wrap them in a 'do' block @8 1:9 UNCATEGORIZED []",
         Case("A", "parse", "let x = 3.") to
-            "ERR Expected 'effect' but got '.' @9 1:10 UNCATEGORIZED []",
+            "ERR Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got '.' @9 1:10 UNCATEGORIZED []",
         Case("B", "parse", "let = 1") to
             "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let 5 = 1") to
@@ -63,11 +63,11 @@ object Expected {
         Case("B", "parse", "type T = | A,") to
             "ERR Expected '{' but got '|' @9 1:10 UNCATEGORIZED []",
         Case("B", "parse", "type") to
-            "ERR Expected identifier but got end of file @4 1:5 UNCATEGORIZED []",
+            "ERR Expected the type's name after `type`, but got end of file @4 1:5 UNCATEGORIZED [a type is written `type Name = \u2026`]",
         Case("B", "parse", "let x: = 1") to
             "ERR Expected '[' but got '=' @7 1:8 UNCATEGORIZED []",
         Case("B", "parse", "let x: { a: Int = 1") to
-            "ERR Expected '}' to close record type, but got '='. Record type format: { field: Type } @16 1:17 UNCATEGORIZED []",
+            "ERR Expected `,` or `}` after the record type field `a`, but got '=' @16 1:17 UNCATEGORIZED [fields are separated by commas: `{ a: Type, other: Type }`, the record type's `{` is at line 1, column 8]",
         Case("B", "parse", "let f = { a: Int, } ->") to
             "ERR Expected an expression, but got end of file @22 1:23 UNCATEGORIZED []",
         Case("B", "parse", "let x = match 1 is\n  5 -> 1\n  foo bar") to
@@ -89,15 +89,15 @@ object Expected {
         Case("C", "parse", "let r = {a = {b = 1}}") to
             "OK ParsedRecordLit@t.mz:1:9-1:21",
         Case("C", "parse", "let f = {a = {b}} -> a") to
-            "ERR Expected '}' but got '=' @11 1:12 UNCATEGORIZED []",
+            "ERR Expected `,` or `}` after `a` in the lambda's parameters, but got '=' @11 1:12 UNCATEGORIZED [these braces are read as a lambda's parameters because of the `->` at line 1, column 19, if they are a record, that `->` (or a `}` before it) does not belong]",
         Case("C", "parse", "let r = {a = 1") to
-            "ERR Expected '}' but got end of file @14 1:15 UNCATEGORIZED []",
+            "ERR Expected `,` or `}` after the field `a`, but got end of file @14 1:15 UNCATEGORIZED [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
         Case("C", "parse", "let f = {x") to
-            "ERR Expected '}' but got end of file @10 1:11 UNCATEGORIZED []",
+            "ERR Expected `,` or `}` after the field `x`, but got end of file @10 1:11 UNCATEGORIZED [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
         Case("C", "parse", "let f = {x} ->") to
             "ERR Expected an expression, but got end of file @14 1:15 UNCATEGORIZED []",
         Case("C", "parse", "let g = h {x = {y}} -> 1") to
-            "ERR Expected '}' but got '=' @13 1:14 UNCATEGORIZED []",
+            "ERR Expected `,` or `}` after `x` in the lambda's parameters, but got '=' @13 1:14 UNCATEGORIZED [these braces are read as a lambda's parameters because of the `->` at line 1, column 21, if they are a record, that `->` (or a `}` before it) does not belong]",
         Case("C", "rec", "let a = }\nlet f = {x} -> x") to
             "decls=ParsedLambda@t.mz:2:9-2:16 errors=Expected an expression, but got '}' @8 1:9 UNCATEGORIZED []",
         Case("C", "rec", "let s = \"}\"\nlet f = {x} -> x\nlet r = {x = 1}") to

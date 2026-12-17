@@ -51,10 +51,10 @@ class ParserErrorQualityTest {
     private val corpus = listOf(
         // ── bindings ────────────────────────────────────────────────────
         Bad("let x = ", mustMention = "expression"),
-        Bad("let x = {", mustMention = "identifier"),
+        Bad("let x = {", mustMention = "field name"),
         Bad("let 3 = x", expectCode = ErrorCode.P0128_INVALID_LET_BINDING_TARGET, mustMention = "binds a name"),
         // ── lambdas ─────────────────────────────────────────────────────
-        Bad("let f = { -> a", mustMention = "identifier"),
+        Bad("let f = { -> a", mustMention = "field name"),
         // ── patterns ────────────────────────────────────────────────────
         // `|` separates the alternatives of an ARM, so it goes between whole
         // patterns. The verdict was always right; before P0138 the message was
@@ -66,7 +66,7 @@ class ParserErrorQualityTest {
         ),
         // ── types / records ─────────────────────────────────────────────
         Bad("type Foo =", mustMention = "{"),
-        Bad("type = Int", mustMention = "identifier"),
+        Bad("type = Int", mustMention = "the type's name"),
         Bad("let x = { a = }", mustMention = "expression"),
         Bad("let x = { a: }", expectCode = ErrorCode.P0129_RECORD_FIELD_USES_EQUALS, mustMention = "="),
         // ── match / control ─────────────────────────────────────────────
@@ -77,8 +77,8 @@ class ParserErrorQualityTest {
         Bad("let f = {} -> do\nx\n  y", expectCode = ErrorCode.P0135_DO_BLOCK_INCONSISTENT_INDENT, mustMention = "column"),
         Bad("let x = if true", mustMention = "then"),
         // ── imports ─────────────────────────────────────────────────────
-        Bad("use ", mustMention = "identifier"),
-        Bad("use std::", mustMention = "identifier"),
+        Bad("use ", mustMention = "module path"),
+        Bad("use std::", mustMention = "module name"),
         // ── impl / ability / effect ─────────────────────────────────────
         Bad("impl Show for", mustMention = "identifier"),
         Bad("ability A", mustMention = "for"),

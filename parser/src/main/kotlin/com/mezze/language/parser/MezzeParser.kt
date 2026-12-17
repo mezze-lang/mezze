@@ -43,6 +43,21 @@ internal class ParseSession {
     private var parseSteps: Long = 0
     private var parseStepCeiling: Long = Long.MAX_VALUE
 
+    /**
+     * The deepest failure the current top-level item's parse passed over to read the tokens
+     * some other way (call arguments that do not parse, so the expression ends before the `{`;
+     * a list element that does not parse, so the list ends before it). When the item fails
+     * anyway, and short of this, this is where the mistake is: what failed later only failed
+     * because of how the parser read on. It never changes what parses, only which error is said.
+     */
+    internal var deepestPassedOver: ParseResult.Failure? = null
+
+    /** Note [failure] as passed over: see [deepestPassedOver]. */
+    internal fun passedOver(failure: ParseResult.Failure) {
+        val d = deepestPassedOver
+        if (!failure.isFatal && (d == null || failure.position > d.position)) deepestPassedOver = failure
+    }
+
     companion object {
         // Deep enough for generated and hand-written code alike (lambdas nested a
         // thousand deep parse). Every frontend parses and checks on a thread with a
@@ -571,6 +586,7 @@ internal class ParseSession {
     private lateinit var parsedLetDeclaration: Parser<ParsedDecl>
     private lateinit var parsedTopLevelExpression: Parser<ParsedDecl>
     internal lateinit var parsedTopLevelItem: Parser<ParsedDecl>
+    private lateinit var topLevelItem: Parser<ParsedDecl>
 
 
     init {
@@ -593,7 +609,18 @@ internal class ParseSession {
             }
         }
 
-        parsedTopLevelItem = parsedTopLevelItem@{ stream ->
+        parsedTopLevelItem = { stream ->
+            deepestPassedOver = null
+            when (val r = topLevelItem(stream)) {
+                is ParseResult.Success -> r
+                is ParseResult.Failure -> {
+                    val deeper = deepestPassedOver
+                    if (!r.isFatal && deeper != null && deeper.position > r.position) deeper else r
+                }
+            }
+        }
+
+        topLevelItem = parsedTopLevelItem@{ stream ->
             val pubToken = tok(TokenType.PUB)(stream)
             val (visibility, streamAfterPub, pubLocation) = when (pubToken) {
                 is ParseResult.Success -> Triple(Visibility.PUBLIC, pubToken.remaining, pubToken.value)
@@ -675,7 +702,17 @@ internal class ParseSession {
                 parsedTopLevelExpression
             )(streamAfterPubSkipNl)
 
-            declResult
+            // Nothing starts here: every kind of declaration failed at this very token, and the
+            // alternation's error names whichever it tried first ("Expected 'effect'").
+            if (declParser == null && declResult is ParseResult.Failure && !declResult.isFatal &&
+                declResult.code == com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED &&
+                declResult.position == streamAfterPubSkipNl.getSourcePosition()
+            ) {
+                streamAfterPubSkipNl.gotFailure(
+                    if (pubLocation != null) "Expected `let`, `type`, `newtype` or `use` after `pub`, but got "
+                    else "Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got ",
+                )
+            } else declResult
         }
     }
 
@@ -920,6 +957,7 @@ internal class ParseSession {
                                     // (e.g. `field:` should be `field =`) — surface it
                                     // rather than treating it as a trailing separator.
                                     if (next.isFatal) fatal = next
+                                    else if (next.position > afterSep.getSourcePosition()) passedOver(next)
                                     // Trailing separator is allowed - update position past separator
                                     currentStream = afterSep
                                     break
@@ -934,7 +972,10 @@ internal class ParseSession {
             }
             // A fatal first-entry failure is a committed, targeted error; propagate
             // it rather than masking it as "zero entries".
-            is ParseResult.Failure -> if (first.isFatal) first else ParseResult.Success(emptyList(), stream)
+            is ParseResult.Failure -> if (first.isFatal) first else {
+                if (first.position > stream.getSourcePosition()) passedOver(first)
+                ParseResult.Success(emptyList(), stream)
+            }
         }
     }
 

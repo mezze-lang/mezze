@@ -18,7 +18,7 @@ class ParseErrorMessageTest {
         System.err.println(msg)
         System.err.println("=== End error ===\n")
         // Should say "Expected '}'" not "Expected RBRACE"
-        assertTrue(msg.contains("'}'") || msg.contains("closing"),
+        assertTrue(msg.contains("'}'") || msg.contains("`}`") || msg.contains("closing"),
             "Error should mention '}' not RBRACE: $msg")
         assertFalse(msg.contains("RBRACE"), "Should not contain raw token type RBRACE: $msg")
     }

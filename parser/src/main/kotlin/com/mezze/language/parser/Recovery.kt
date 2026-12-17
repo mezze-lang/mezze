@@ -484,12 +484,29 @@ private fun locate(
     if (at > last) {
         // The declaration ran out before it was complete. A bracket still open is why.
         val open = ArrayList<Int>()
+        // A closer that starts its line closes a bracket opened on a line indented as far as it
+        // is. One indented deeper than that, with such a bracket below it, is the one left open:
+        // `f { a = 1,` in a block whose own `}` then reads as f's.
+        var skipped = -1
+        var skippedBy = -1
+        fun indent(i: Int) = tokens[lineStart(tokens, i)].column
         for (i in start..last) {
             val ty = tokens[i].type
             if (closerOf(ty) != null) open.add(i)
-            else if (open.isNotEmpty() && (ty == TokenType.RPAREN || ty == TokenType.RBRACKET || ty == TokenType.RBRACE) &&
-                closerOf(tokens[open.last()].type) == ty) open.removeAt(open.size - 1)
+            else if (open.isNotEmpty() && isCloser(ty)) {
+                if (skipped < 0 && lineStart(tokens, i) == i) {
+                    val c = tokens[i].column
+                    val k = open.indexOfLast { closerOf(tokens[it].type) == ty && indent(it) <= c }
+                    if (k in 0 until open.size - 1 && indent(open.last()) > c) {
+                        skipped = open[k + 1]
+                        skippedBy = i
+                        while (open.size > k + 1) open.removeAt(open.size - 1)
+                    }
+                }
+                if (closerOf(tokens[open.last()].type) == ty) open.removeAt(open.size - 1)
+            }
         }
+        if (skipped >= 0) open.add(skipped)
         val endTok = tokens[boundary]
         val where = if (endTok.type == TokenType.EOF) "at the end of the file"
             else "at line ${endTok.line}, where the next declaration starts"
@@ -500,7 +517,11 @@ private fun locate(
                 "This `${o.text}` is never closed",
                 o.position, o.line, o.column, source, file, length = 1,
                 code = ErrorCode.P0140_UNCLOSED_DELIMITER,
-                hints = listOf("it is still open when the declaration ends, $where: add the `$closer` that closes it"),
+                hints = listOf(
+                    if (open.last() == skipped) tokens[skippedBy].let { c ->
+                        "the `${c.text}` at line ${c.line}, column ${c.column} lines up with an outer bracket, not with this one: add the `$closer` that closes it"
+                    } else "it is still open when the declaration ends, $where: add the `$closer` that closes it"
+                ),
             )
         }
         // Something is missing at the end of the declaration: say so just past its last token.
