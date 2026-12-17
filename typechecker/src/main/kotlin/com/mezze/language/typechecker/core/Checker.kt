@@ -1920,6 +1920,7 @@ class Checker(internal val input: CoreInput) {
                 return variable(name, null, e.loc, ty)
             }
             tops[name]?.let { t ->
+                diag?.referenced(e)
                 if (!t.done) {
                     // Only a function may be used while it is being defined.
                     var v = t.decl.value
@@ -2275,7 +2276,8 @@ class Checker(internal val input: CoreInput) {
             if (a.rowVar == null && p.fields.keys.any { it !in a.fields }) {
                 // A partial application: the fields given are met now; the result asks for the rest, and performs
                 // what the function does when it is called with them — nothing is performed here.
-                if (argumentsMet(e, p, a)) for ((k, t) in a.fields) meetInto(p.fields.getValue(k), t) { called(e, fn.ty, arg.ty) }
+                // A field beyond those named goes to the function's open rest (`{ x: Int, ... }`): it asks nothing of it.
+                if (argumentsMet(e, p, a)) for ((k, t) in a.fields) p.fields[k]?.let { meetInto(it, t) { called(e, fn.ty, arg.ty) } }
                 diag?.partial(e, p.fields.keys.filter { it !in a.fields }, ft.returnType)
                 // A function that takes extra fields still takes them: the rest is open, for whoever uses the result too.
                 val rest = RecordType(p.fields.filterKeys { it !in a.fields }, rowVar = if (p.rowVar != null) s.freshRow() else null)
@@ -2992,7 +2994,19 @@ class Checker(internal val input: CoreInput) {
                 val known = s.resolve(s.prune(receiver))
                 val picked = pickByReceiverHash(known, candidates, { it.targetType }) { it.targetTypeHash }
                     ?: receiverTypeNames(known).firstNotNullOfOrNull { n -> candidates.filter { it.targetTypeName == n && !ownedElsewhere(known, it.targetTypeHash) }.singleOrNull() }
-                    ?: throw TypeError("no-method", "no '${ma.member}' for the receiver's type")
+                    // Worded as the eager call's: the receiver's type, and the types the method is for, at the call.
+                    ?: throw TypeError("no-method", "no '${ma.member}' for the receiver's type").at(e).worded {
+                        val fault = Faults.noInherentMethod(ma.member,
+                            com.mezze.language.typechecker.util.receiverTypeName(known) ?: prettyPrintType(diag?.shown(known) ?: known),
+                            candidates.map { it.targetTypeName }, e.loc)
+                        // A record only its uses made (`items.append { … }` read as a field before): the value's type was never said.
+                        val name = (ma.receiver as? ParsedIdentifier)?.localName
+                        if (known is RecordType && known.rowVar != null && name != null) com.mezze.language.typechecker.TypeCheckError(
+                            fault.message, fault.loc, code = fault.code,
+                            hints = listOf("nothing says what `$name` is, so its uses made it a record with ${known.fields.keys.joinToString(", ") { "`$it`" }}: " +
+                                "give `$name` a type where it is bound (e.g. `$name: [Int]`) to call the methods of that type"),
+                        ) else fault
+                    }
                 // What the chosen method asks of its impl's variables (`with Ord 'v`), this use is asked for, at its types.
                 abilities.site = e.loc
                 val fn = methodType(picked, ma.member, e.loc)
@@ -3219,6 +3233,9 @@ class Checker(internal val input: CoreInput) {
                 if (s.isUnbound(r)) d.info.fnType?.let(s::lower)
                 continue
             }
+            // A fault this declaration already has (`x + "1"` with no impl, whose result the method is called on) is why nothing
+            // determined the receiver: that fault is reported, not this consequence, which would take its place.
+            if (diag?.faulted() == true) { it.remove(); continue }
             it.remove()
             throw TypeError("no-method", "a receiver nothing determines").worded { Faults.undeterminedReceiver(d.member, u.loc) }
         }

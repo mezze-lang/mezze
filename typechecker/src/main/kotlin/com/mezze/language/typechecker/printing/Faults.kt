@@ -168,9 +168,14 @@ internal object Faults {
     }
 
     /** A closed record pattern over a record with more fields than it names. */
-    fun nonExhaustiveRecordPatternMessage(uncovered: Collection<String>, named: Collection<String>): String =
-        "Non-exhaustive record pattern: missing field${if (uncovered.size > 1) "s" else ""} ${uncovered.sorted().joinToString(", ")}. " +
-            "Use { ${named.joinToString(", ")}, ... } to ignore extra fields."
+    fun nonExhaustiveRecordPatternMessage(uncovered: Collection<String>, named: Collection<String>): String {
+        val left = uncovered.sorted()
+        // The pattern as it would be written to ignore them: what it names, then `...`.
+        val open = (named + "...").joinToString(", ")
+        val all = (named + left).joinToString(", ")
+        return "Non-exhaustive record pattern: missing field${if (left.size > 1) "s" else ""} ${left.joinToString(", ") { "`$it`" }}. " +
+            "Name ${if (left.size > 1) "them" else "it"} (`{ $all }`), or write `{ $open }` to ignore the fields left out."
+    }
 
     /** Constructor [constructor] built with [given] fields where its payload has exactly [expected]. */
     fun variantConstructorArity(constructor: String, expected: Set<String>, given: Set<String>, loc: Loc?): TypeCheckError? {

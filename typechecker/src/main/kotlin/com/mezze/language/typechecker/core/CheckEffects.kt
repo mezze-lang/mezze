@@ -176,6 +176,9 @@ private fun hookRowOpen(d: ParsedPerformerDecl, op: ParsedPerformerOp): com.mezz
     hints = listOf("give the function the hook calls a closed row that performs nothing — `{} -> T`"),
 )
 
+/** The metadata key an unknown performer's error names it under. */
+internal const val UNKNOWN_PERFORMER = "unknownPerformer"
+
 /** `perform H { params }, … in body`: the body's effects less those the handlers take, plus what the handlers themselves perform. */
 internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: MezzeType?): D {
     val toEffect = input.build.performerToEffect
@@ -183,11 +186,16 @@ internal fun Checker.perform(e: ParsedPerform, env: Checker.Env, expected: Mezze
     for (h in e.handlers) {
         val name = h.performer.localName
         val effect = toEffect[name] ?: run {
+            // At the name, not the whole block; a performer in scope spelled nearly so is the one meant as like as not.
+            val meant = com.mezze.language.typechecker.util.StringDistance.findSimilar(name, toEffect.keys.filter { it != name }.sorted(), 2, maxResults = 1).firstOrNull()
             throw com.mezze.language.typechecker.TypeCheckError(
-                message = "Unknown performer '$name'. Performer has not been defined with 'impl Effect for $name'.",
-                loc = e.loc, errorType = com.mezze.language.typechecker.ErrorType.UNDEFINED_VARIABLE,
+                message = "Unknown performer '$name'" + (meant?.let { " — did you mean '$it'?" } ?: ": nothing in scope declares it with `impl SomeEffect for $name where { … }`"),
+                loc = h.performer.loc, errorType = com.mezze.language.typechecker.ErrorType.UNDEFINED_VARIABLE,
                 code = com.mezze.language.parsedast.diagnostics.ErrorCode.V0702_UNDEFINED_VARIABLE,
-                hints = listOf("declare a performer: `impl SomeEffect for $name { ... }`", "or import it from the module that defines it"),
+                // Named, so that a performer a failed `use` would have brought is left to that `use`'s error.
+                metadata = mapOf(UNKNOWN_PERFORMER to name),
+                hints = if (meant != null) listOf("`$meant` handles `${toEffect[meant]}`; write `perform $meant in …`")
+                    else listOf("declare a performer: `impl SomeEffect for $name where { … }`", "or import it from the module that defines it"),
             )
         }
         if (!handled.add(effect)) throw TypeError("handler", "two handlers for effect '$effect'").worded {

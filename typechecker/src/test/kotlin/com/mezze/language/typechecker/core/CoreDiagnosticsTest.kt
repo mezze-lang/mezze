@@ -791,7 +791,7 @@ class CoreDiagnosticsTest {
         let record = { x = 1, y = 2, z = 3 }
         let { x, y } = record
         """,
-        "V0602: Non-exhaustive record pattern: missing field z.",
+        "V0602: Non-exhaustive record pattern: missing field `z`.",
     )
 
     @Test

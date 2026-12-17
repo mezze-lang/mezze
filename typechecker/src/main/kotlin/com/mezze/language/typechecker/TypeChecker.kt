@@ -398,6 +398,8 @@ class TypeChecker(
         // What a `use` in an import cycle, or of a module that failed as a whole, names: missing, and the cycle or the
         // `use` says why (by local name, and by qualifier).
         val cycleNames = HashSet<String>()
+        // What every `use` that failed names: its failure is reported at the `use`, and a performer it names is not "unknown" too.
+        val failedUseNames = HashSet<String>()
         val cycleQualifiers = HashSet<String>()
         // The impls that failed to check in the modules it imports, each with the module it is in.
         val failedImpls = ArrayList<Pair<String, com.mezze.language.typechecker.module.FailedImpl>>()
@@ -562,6 +564,7 @@ class TypeChecker(
                             cycles.firstOrNull { e.modulePath in it }?.let { e.copy(inCycle = it) } ?: e
                         } else e
                         importFailureErrors.add(said.toImportTypeCheckError(importResult.at.getOrNull(i)))
+                        importResult.at.getOrNull(i)?.let { at -> namesOfUseAt(module, at, failedUseNames, HashSet(), within = true) }
                     }
                     applyResolvedImports(importResult.partialContext, complete = false)
                 }
@@ -790,9 +793,10 @@ class TypeChecker(
         // What inference found, as the module's diagnostics, in the order they are listed.
         val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
             val found = (
-                r.typing + r.solving + unparsedUses(r.undefined, unparsedQualified) + checkUndefinedVariables(
+                // A performer the failed `use` names is not "unknown" too: that `use`'s error says why.
+                r.typing.filterNot { (it.metadata[com.mezze.language.typechecker.core.UNKNOWN_PERFORMER] as? String)?.let(failedUseNames::contains) == true } + r.solving + unparsedUses(r.undefined, unparsedQualified) + checkUndefinedVariables(
                     undefinedVars = r.undefined.filter { u ->
-                        !(u.qualifier == null && (u.name in unparsedImported.keys || u.name in cycleNames)) && unparsedAt(u, unparsedQualified) == null &&
+                        !(u.qualifier == null && (u.name in unparsedImported.keys || u.name in cycleNames || u.name in failedUseNames)) && unparsedAt(u, unparsedQualified) == null &&
                             u.qualifier?.fullPath?.let { it in cycleQualifiers } != true
                     },
                     peerBindingNames = r.peers, context = context, registry = registry,
@@ -1349,20 +1353,26 @@ class TypeChecker(
     }
 
     /** What the `use` at [at] in [module] names, as this module uses them: each item by name, a whole module by its qualifier. */
-    private fun namesOfUseAt(module: ParsedModule, at: Loc, names: MutableSet<String>, qualifiers: MutableSet<String>) {
+    private fun namesOfUseAt(module: ParsedModule, at: Loc, names: MutableSet<String>, qualifiers: MutableSet<String>, within: Boolean = false) {
         for (d in module.decls) {
             val (path, alias) = when (d) {
                 is com.mezze.language.parsedast.ParsedUseDecl -> d.path to d.alias
                 is com.mezze.language.parsedast.ParsedPubUseDecl -> d.path to d.alias
                 else -> continue
             }
-            if (d.loc != at && path.loc != at) continue
+            // [within]: [at] may be any part of the `use` (the segment found wrong), not the `use` itself.
+            if (d.loc != at && path.loc != at && !(within && contains(d.loc, at))) continue
             when (path) {
                 is com.mezze.language.parsedast.ParsedUsePath.Selective -> path.items.forEach { names += it.alias ?: it.name }
                 is com.mezze.language.parsedast.ParsedUsePath.Module -> { qualifiers += alias ?: path.path.shortName; qualifiers += path.path.toString() }
             }
         }
     }
+
+    private fun contains(outer: Loc, inner: Loc): Boolean =
+        outer.file == inner.file &&
+            (outer.startLine < inner.startLine || (outer.startLine == inner.startLine && outer.startCol <= inner.startCol)) &&
+            (outer.endLine > inner.endLine || (outer.endLine == inner.endLine && outer.endCol >= inner.endCol))
 
     private var cachedCodecImplContext: ModuleImportContext? = null
 

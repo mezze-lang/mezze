@@ -102,11 +102,19 @@ internal object ArgumentFaults {
         val reached = depth == path.size
         val who = function?.let { "`$it`" } ?: "the function"
         return when (d) {
-            is Difference.Missing -> err(
-                "`${dotted(path)}` has no field `${d.field}`",
-                at.loc.takeIf { reached } ?: at.loc ?: fallback,
-                listOf("the record given for `${dotted(path)}` has ${fields(d.has)}", "$who needs `${dotted(path)}` to have `${d.field}`"),
-            )
+            is Difference.Missing -> {
+                // A field the record has under a spelling one or two letters off: the function's read of it is misspelled as like as
+                // not (`user.namme`), or the record's field is.
+                // Short names are near anything (`age`, `name`): one letter off up to four letters, two beyond; none under three.
+                val near = d.has.filter { it != d.field && it.length >= 3 && d.field.length >= 3 }.sorted()
+                    .firstOrNull { com.mezze.language.typechecker.util.StringDistance.levenshteinDistance(d.field, it) <= (if (minOf(it.length, d.field.length) <= 4) 1 else 2) }
+                err(
+                    "`${dotted(path)}` has no field `${d.field}`" + (near?.let { ", but it has `$it`, spelled nearly so" } ?: ""),
+                    at.loc.takeIf { reached } ?: at.loc ?: fallback,
+                    listOf("the record given for `${dotted(path)}` has ${fields(d.has)}", "$who needs `${dotted(path)}` to have `${d.field}`") +
+                        listOfNotNull(near?.let { "one spelling is a typo: write `${d.field}` in the record, or `$it` where $who reads the field" }),
+                )
+            }
             is Difference.Extra -> {
                 val loc = if (reached) d.fields.firstNotNullOfOrNull { entry(at, it) } ?: at.loc else at.loc
                 err(
@@ -125,7 +133,7 @@ internal object ArgumentFaults {
                 ) else err(
                     "`${dotted(path)}` must be $asked, but this is $given",
                     at.loc ?: fallback,
-                    listOf("$who takes `${dotted(path)}` as $asked"),
+                    listOf("$who takes `${dotted(path)}` as $asked") + listOfNotNull(seqOrList(d.asked, d.given)),
                 )
             }
         }
@@ -155,6 +163,18 @@ internal object ArgumentFaults {
             message, nameOf(call, extra[0]) ?: call?.loc ?: fallback,
             errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0203_RECORD_EXTRA_FIELDS, hints = listOf(takes),
         )
+    }
+
+    /** `[…]` (a Seq) where a List is asked, or the other way: two collections, with no conversion between them made for you. */
+    private fun seqOrList(asked: MezzeType, given: MezzeType): String? {
+        fun ctor(t: MezzeType) = (t as? MezzeType.TypeApplication)?.constructor
+        val seq = com.mezze.language.ast.BuiltinTypes.SEQ
+        val list = com.mezze.language.ast.BuiltinTypes.LIST
+        return when {
+            ctor(asked) == list && ctor(given) == seq -> "`[...]` builds a Seq (`['a]`), not a List: convert with `list::from_seq { xs = … }`, or take `['a]` in place of `List 'a`"
+            ctor(asked) == seq && ctor(given) == list -> "this is a List, not a Seq (`['a]`): convert with `list::to_seq { xs = … }`, or take `List 'a` in place of `['a]`"
+            else -> null
+        }
     }
 
     private fun err(message: String, loc: Loc?, hints: List<String>) = TypeChecker.TypeCheckError(

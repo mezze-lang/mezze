@@ -196,8 +196,8 @@ internal class Diagnosis(private val c: Checker) {
         family("record-pattern")
         throw com.mezze.language.typechecker.TypeCheckError(
             com.mezze.language.typechecker.printing.Faults.nonExhaustiveRecordPatternMessage(uncovered, named),
-            // A top-level `let` taking a record apart is reported at the value it takes apart.
-            current?.loc ?: top?.decl?.value?.loc ?: p.loc, code = ErrorCode.V0602_NON_EXHAUSTIVE_RECORD_PATTERN,
+            // A top-level `let` taking a record apart is reported at the value it takes apart; a match arm's pattern, at the pattern.
+            (if (current is ParsedMatch) p.loc else null) ?: current?.loc ?: top?.decl?.value?.loc ?: p.loc, code = ErrorCode.V0602_NON_EXHAUSTIVE_RECORD_PATTERN,
         )
     }
 
@@ -536,26 +536,73 @@ internal class Diagnosis(private val c: Checker) {
      */
     private fun operatorThroughCall(o: Obligation, args: List<MezzeType>): Boolean {
         if (!com.mezze.language.typechecker.WellKnownHashConstants.isOperatorAbility(o.ability.hash)) return false
-        val call = calls[o.site] ?: return false
-        val name = (call.function as ParsedIdentifier).localName
+        val call = calls[o.site]
+        val name = (call?.function as? ParsedIdentifier)?.localName ?: references[o.site] ?: return false
         val classParams = args.size - 1
-        val op = operators.entries.filter { (at, op) -> operatorIn[at] == name && op.op.resolved?.ability?.name == o.ability.name }
-            .map { it.value }.minWithOrNull(compareBy({ it.loc.startLine }, { it.loc.startCol })) ?: return false
-        val worded = operatorFaults().fault(op, o.ability.name, classParams, args.last(), if (classParams > 0) args.first() else null,
+        val (owner, op) = operatorOf(name, o.ability.name) ?: return false
+        // A function where the operator takes a value: the side it is on, and the argument that side is, when one is.
+        val fnSide = when {
+            args.last() is FunctionType -> op.left
+            classParams > 0 && args.first() is FunctionType -> op.right
+            else -> null
+        }
+        if (fnSide != null) {
+            val p = (fnSide as? ParsedIdentifier)?.localName
+            val g = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == p }
+            val fn = prettyPrint(if (fnSide === op.left) args.last() else args.first())
+            val via = if (owner == name) "`$name` uses" else "`$name` is `$owner` given some of its arguments, and `$owner` uses"
+            val side = if (fnSide === op.left) "left" else "right"
+            val what = if (g != null) "`$p`" else "its $side side"
+            family("Ability")
+            solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
+                phase = "Constraint Solving",
+                message = "Cannot use '${op.op.symbol}' on a function: $via `${op.op.symbol}`${if (g != null) " on `$p`" else ""} " +
+                    "(line ${op.loc.startLine}, col ${op.loc.startCol}), and here $what is a function, $fn.",
+                loc = g?.value?.loc ?: call?.loc ?: o.site, code = ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                hints = listOf("`${op.op.symbol}` takes values, not functions: call the function to get its result (`f { … }`), or pass a value"),
+            ))
+            return true
+        }
+        val worded =operatorFaults().fault(op, o.ability.name, classParams, args.last(), if (classParams > 0) args.first() else null,
             leftLacks = if (classParams == 0) true else null) ?: return false
         val param = (op.left as? ParsedIdentifier)?.localName
-        val given = (call.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == param }
+        val given = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == param }
         val (head, reason) = worded.message.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        val what = if (given != null) "`$param`" else "what it is given"
-        val message = "$head: `$name` uses `${op.op.symbol}` on $what (line ${op.loc.startLine}, col ${op.loc.startCol}), " +
-            "and here $what is ${prettyPrint(args.last())}. " +
+        // A function that is another one given some of its arguments (`let add_five = add { x = 5 }`) uses that one's operator.
+        val via = if (owner == name) "`$name` uses" else "`$name` is `$owner` given some of its arguments, and `$owner` uses"
+        val uses = if (given != null) "$via `${op.op.symbol}` on `$param` (line ${op.loc.startLine}, col ${op.loc.startCol}), and here `$param` is"
+            else if (call == null || owner != name) "$via `${op.op.symbol}` (line ${op.loc.startLine}, col ${op.loc.startCol}), and here its left side is"
+            else "$via `${op.op.symbol}` on what it is given (line ${op.loc.startLine}, col ${op.loc.startCol}), and here what it is given is"
+        val message = "$head: $uses ${prettyPrint(args.last())}. " +
             // What the left side is was just said.
             reason.replace(Regex(", and the left side is .*\\.$"), ".").replaceFirstChar { it.uppercase() }
         family("Ability")
         solving += Entry(group, 3, seq++, TypeChecker.TypeCheckError(
-            phase = "Constraint Solving", message = message, loc = given?.value?.loc ?: call.loc, code = worded.code, hints = worded.hints,
+            phase = "Constraint Solving", message = message, loc = given?.value?.loc ?: call?.loc ?: o.site, code = worded.code, hints = worded.hints,
         ))
         return true
+    }
+
+    /** Top-level functions named where they are written as values, not called (`g = add`): by where each is written. */
+    private val references = HashMap<Loc, String>()
+
+    /** [e] names the top-level binding [e]'s name: a use its constraint asks there is that binding's. */
+    fun referenced(e: ParsedIdentifier) { if (e.qualifier == null) references[e.loc] = e.localName }
+
+    /**
+     * The first operator of ability [ability] written in the top-level binding [name], and the binding it is written in:
+     * [name]'s own, else — where [name] is another top-level function given some of its arguments — that function's.
+     */
+    private fun operatorOf(name: String, ability: String): Pair<String, ParsedBinaryOp>? {
+        var n = name
+        repeat(8) {
+            operators.entries.filter { (at, op) -> operatorIn[at] == n && op.op.resolved?.ability?.name == ability }
+                .map { it.value }.minWithOrNull(compareBy({ it.loc.startLine }, { it.loc.startCol }))?.let { return n to it }
+            var v = c.tops[n]?.decl?.value ?: return null
+            while (v is ParsedParens) v = v.expr
+            n = ((v as? ParsedFunctionCall)?.function as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName ?: return null
+        }
+        return null
     }
 
     private fun prettyPrint(t: MezzeType) = com.mezze.language.ast.prettyPrintType(t)
