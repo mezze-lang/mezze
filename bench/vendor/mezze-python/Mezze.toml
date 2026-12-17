@@ -1,0 +1,65 @@
+[package]
+name    = "mezze-python"
+version = "0.6.1"
+
+# Two library entry points, both re-exported to consumers via the
+# package's snake_case module name `mezze_python`:
+#   use mezze_python::python::{ Python, GraalPy, PyForeign, ... }
+#   use mezze_python::codec::{ ToPy, FromPy, PythonC }
+#
+# ModuleResolver.resolveModuleFile walks `.deps/mezze/mezze_python-*/src/`
+# so `mezze_python::python` resolves to `src/python.mz` etc. without any
+# explicit [lib] entry — the search paths already cover the layout.
+
+# ─── polyglot provider ────────────────────────────────────────────
+#
+# Declares this package as the `python` polyglot provider.
+# `mez sync` picks the install template up when a user project has
+# `[polyglot.python]` with pip specifiers. `graalpy` is expected on
+# PATH — Phase 6 ships a bundled toolchain graalpy; today the
+# developer wires PATH to `interpreter/build/graalpy-venv/venv/bin`
+# (see the mezze-polyglot Justfile). `{dest}` expands to
+# `runtime_dir` under the user project's root; `{prefix}` (the
+# provider package's on-disk location) is unused by this template
+# but still substituted by `mez sync`.
+#
+# `-j1` + `-Dblas=none -Dlapack=none` are documented graalpy-venv
+# bootstrap knobs — parallel builds of NumPy's AVX2 dispatch OOM
+# under graalpy, and BLAS/LAPACK stubs keep the install
+# self-contained. `--no-cache-dir` avoids sharing wheels with a
+# host CPython.
+[polyglot.provider]
+language    = "python"
+# install — FIXED HERE. 0.6.1 wrote `{graalpy}`, a token the toolchain does not
+# implement (PolyglotValidator knows only {packages}, {dest}, {prefix} and
+# {launcher.<name>}), so `mez sync` refused the package outright even for a project
+# with no pip packages that never runs the template. Deleting the line is not an
+# option either: `install` is REQUIRED. The fix is the correct token plus the
+# launchers section 0.6.1 omits. Main class READ FROM THE JAR, not guessed.
+install     = "{launcher.graalpy} -m pip install --disable-pip-version-check --no-cache-dir --config-settings=setup-args=-Dblas=none --config-settings=setup-args=-Dlapack=none --config-settings=compile-args=-j1 --target {dest} {packages}"
+runtime_env = "PYTHONPATH"
+runtime_dir = ".deps/python"
+
+# ─── Maven coordinates ─────────────────────────────────────────────
+#
+# Every entry lands on the wire-child JVM classpath via Aether's
+# resolution into `~/.mezze/cache/maven/`. Transitive deps come
+# along for free (this is why `[maven]` supersedes `[jars]` — no
+# manual sha bookkeeping, real dependency management).
+#
+# Only the GraalPy language jars — this package ships NO natives of its own.
+# As of 0.6.0 all interop goes through the first-party `Polyglot` effect in
+# `std::polyglot::core` (handled by `Runtime`, the sole native caller), so the
+# old `dev.mezze:polyglot-python-natives` plugin jar is gone and with it the
+# dependency on the mezze-lang maven repo.
+# The launcher that `{launcher.graalpy}` names; 0.6.1 declares none, which is why
+# the token had nothing to resolve against. `self` is left unset — it is optional,
+# and a package-installing setup may also need `--python.Executable={self}` so pip
+# knows its interpreter, which is unverified here since this probe installs none.
+[polyglot.provider.launchers.graalpy]
+main = "com.oracle.graal.python.shell.GraalPythonMain"
+
+[maven]
+"org.graalvm.python:python-language"          = "25.0.3"
+"org.graalvm.python:python-resources"         = "25.0.3"
+"org.graalvm.python:python-launcher"          = "25.0.3"

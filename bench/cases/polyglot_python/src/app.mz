@@ -1,0 +1,114 @@
+# polyglot_python — the FIRST Python interop numbers in this project.
+#
+# Python had zero coverage: no bench, and the provider could not even sync. What was
+# broken was two lines of `mezze-python` 0.6.1's manifest, not the runtime — see
+# bench/vendor/README.md. GraalPy itself works.
+#
+# SHAPED TO MATCH polyglot_jvm and polyglot_interop so the three guests compare:
+# same control, same WRAPPER row (a verb with no interop message), same read and
+# invoke. One kernel per process (ab.sh rule 1) via `./polyglot_python <sel>`, and
+# only the selected row is warmed — both lessons from polyglot_jvm, where six rows in
+# one JVM inflated the earlier rows and leaked warm-up into the allocation figures.
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::effects::args::{ SystemArgs, argv }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use mezze_python::python::{ Python, GraalPy, PyForeign }
+use std::collections::seq
+use std::int
+
+let iters = 1000000
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let want: { sel: Int, row: Int } -> Bool = { sel, row } -> sel == 0 || sel == row
+
+## 1 — the loop machinery with no interop at all.
+let control_loop: { n: Int, acc: Int } -> Int =
+  { n, acc } -> if n <= 0 then acc else control_loop { n = n - 1, acc = acc + 1 }
+
+## 2 — THE WRAPPER: `check` is `perform Runtime in Polyglot.check`, whose native does
+## a field read, an isErrored() test and ok(empty) — no guest message whatever. The
+## JVM reads 89 ns here and JS 82, so this row says whether Python's wrapper is the
+## same shared cost or something else.
+let wrapper_loop: { o: PyForeign, n: Int, acc: Int } -> Int =
+  { o, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match o.check {} is
+        Ok { ... } -> 1
+        Err { ... } -> 0
+      wrapper_loop { o = o, n = n - 1, acc = acc + got }
+
+## 3 — attribute read + coercion: two crossings, the peer of the JVM's `get + int`
+## (119 ns) and JS's `property + int` (~290).
+let read_loop: { o: PyForeign, n: Int, acc: Int } -> Int =
+  { o, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match o.attr { name = "v" }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      read_loop { o = o, n = n - 1, acc = acc + got }
+
+## 4 — method invoke + coercion, the peer of the JVM's 322 and JS's ~400.
+let invoke_loop: { o: PyForeign, n: Int, acc: Int } -> Int =
+  { o, n, acc } ->
+    if n <= 0 then acc
+    else do
+      let got = match o.method { name = "get", args = [] }.int {} is
+        Ok { val = v } -> v
+        Err { ... } -> 0
+      invoke_loop { o = o, n = n - 1, acc = acc + got }
+
+let say: { label: Str, per: Int, got: Int } -> {} <Log> =
+  { label, per, got } ->
+    println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
+
+let ns_per: { n: Int, t0: Duration, t1: Duration } -> Int =
+  { n, t0, t1 } -> if n <= 0 then 0
+    else duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / n
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalPy in do
+  let sel = arg_at { args = argv {}, i = 0, def = 0 }
+  # A Python object with both an attribute and a method.
+  let o = Python.eval { source = "type('O',(object,),{'v':7,'get':lambda s: 7})()" }
+  match o.check {} is
+    Err { ... } -> println { msg = "python object eval FAILED" }
+    Ok { ... } -> do
+      if want { sel = sel, row = 1 } then control_loop { n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 3 } then read_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 100000, acc = 0 } else 0
+
+      if want { sel = sel, row = 1 } then do
+        let a0 = monotonic {}
+        let ag = control_loop { n = iters, acc = 0 }
+        let a1 = monotonic {}
+        say { label = "control (no interop) ", per = ns_per { n = iters, t0 = a0, t1 = a1 }, got = ag }
+      else {}
+
+      if want { sel = sel, row = 2 } then do
+        let b0 = monotonic {}
+        let bg = wrapper_loop { o = o, n = iters, acc = 0 }
+        let b1 = monotonic {}
+        say { label = "WRAPPER (check)      ", per = ns_per { n = iters, t0 = b0, t1 = b1 }, got = bg }
+      else {}
+
+      if want { sel = sel, row = 3 } then do
+        let c0 = monotonic {}
+        let cg = read_loop { o = o, n = iters, acc = 0 }
+        let c1 = monotonic {}
+        say { label = "attr + int (read)    ", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+      else {}
+
+      if want { sel = sel, row = 4 } then do
+        let d0 = monotonic {}
+        let dg = invoke_loop { o = o, n = iters, acc = 0 }
+        let d1 = monotonic {}
+        say { label = "method + int (invoke)", per = ns_per { n = iters, t0 = d0, t1 = d1 }, got = dg }
+      else {}

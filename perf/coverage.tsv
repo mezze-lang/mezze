@@ -1328,3 +1328,20 @@ mutation	map_put_MUT	11144	2e7	1	mutvsimmut:6	2026-12-17
 # escape hatch delivers only where the immutable path is O(n); where the immutable
 # path is already cheap — a register update, a trie insert — reaching for `Mut` makes
 # the program SLOWER. That is a broken promise across 123 ops, not a slow op.
+# PYTHON INTEROP WORKS AND IS MEASURED, 2026-12-17 — first numbers ever. GraalPy was
+# never broken; TWO LINES of mezze-python 0.6.1's MANIFEST were. bench/cases/
+# polyglot_python, one kernel per process, only the selected row warmed, min of 3.
+polyglot	py_control_no_interop	8000	1e6	1	polyglot_python:1	2026-12-17
+polyglot	py_WRAPPER_only_check	216000	1e6	1	polyglot_python:2	2026-12-17
+polyglot	py_attr_plus_int_read	1221000	1e6	1	polyglot_python:3	2026-12-17
+polyglot	py_method_plus_int_invoke	4366000	1e6	1	polyglot_python:4	2026-12-17
+# ACROSS THE THREE GUESTS, same rows, same shapes:
+#                 JVM      JS   Python
+#   control          0      11        8
+#   WRAPPER         89      82      216   <- should be guest-INDEPENDENT. It is not.
+#   read           119    ~290    1 221
+#   invoke         322    ~400    4 366
+# Python is 10x the JVM on a read and 13.5x on an invoke. The WRAPPER being 2.5x the
+# other two is the odd one: `check` does a field read, an isErrored() test and
+# ok(empty) with NO guest message, so it has no business varying by guest. That is the
+# first thing to chase, because it is shared cost and would move all three.

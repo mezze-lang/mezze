@@ -1,0 +1,246 @@
+# Conformance harness for the mezze-python provider.
+#
+# Two layers, one program (see the mezze-js conformance harness for the full
+# rationale — this is the Python instantiation of the same two-layer contract):
+#
+#   1. TYPE-LEVEL (mez check, no guest runtime). `verb_coverage` references
+#      every PyForeign verb and both constructor families; `main` calls each
+#      crossing verb on a Result-typed receiver. The whole surface AND the
+#      shape. There is NO `Result` mirror any more: the verbs live on
+#      PyForeign alone, an entry point yields a bare error-carrying
+#      foreign, and the error surfaces once at a crossing verb.
+#      verb that forgets `lift` cannot launder a bare foreign into a Result
+#      (the toolchain's #22 gate). So `mez check` alone is a conformance gate.
+#
+#   2. BEHAVIOURAL (mez dev --no-watch, needs GraalPy). `main` drives real
+#      Python and checks the answers, under both GraalPy and GraalPyWith. Any
+#      failed check increments a counter and the process exits non-zero.
+use std::effects::log::{ println, Console, Log }
+use std::effects::process::{ exit, SystemProcess }
+use std::polyglot::core::{ InteropError }
+use std::codec::core::{ DecodeError }
+use mezze_python::codec::{ ToPy, FromPy }
+use mezze_python::python::{
+  Python, GraalPy, GraalPyWith, PyForeign, py_defaults,
+  from_int, from_float, from_str, from_bool, null_val,
+  py_list, py_ints, py_floats, py_strs, py_bools, py_dict,
+  py_fn, py_fn1, py_fn2
+}
+use std::int
+use std::result
+use std::collections::seq
+
+## ── Layer 1: type-level verb coverage ───────────────────────────────────────
+let verb_coverage: { x: PyForeign } -> {} <*>
+  = { x } -> do
+    # producer verbs — bare PyForeign -> PyForeign (chainable)
+    x.attr { name = "p" }
+    x.set_attr { name = "p", val = x }
+    x.call { args = [x] }
+    # callbacks — a Mezze function crossing to Python by reference; its row is EMPTY
+    x.call { args = [ py_fn  { f = { args } -> seq::size { xs = args } } ] }
+    x.call { args = [ py_fn1 { f = { x } -> x } ] }
+    x.call { args = [ py_fn2 { f = { a, b } -> a } ] }
+    x.method { name = "m", args = [x] }
+    x.new { args = [x] }
+    x.item { key = x }
+    x.set_item { key = x, val = x }
+    x.items {}
+    # crossing verbs — PyForeign -> Result ... InteropError
+    x.has_attr { name = "p" }
+    x.len {}
+    x.to_seq {}
+    x.to_ints {}
+    x.to_floats {}
+    x.to_strs {}
+    x.to_bools {}
+    x.int {}
+    x.float {}
+    x.str {}
+    x.bool {}
+    x.is_none {}
+    x.type_name {}
+    x.check {}
+    {}
+
+## Constructor coverage — every lift-a-primitive and bulk-box entry point.
+let ctor_coverage: {} -> [PyForeign] <*>
+  = {} -> [
+    from_int { val = 1 }, from_float { val = 1.0 }, from_str { val = "a" },
+    from_bool { val = True }, null_val {},
+    py_list { elems = [from_int { val = 1 }] },
+    py_ints { vals = [1] }, py_floats { vals = [1.0] },
+    py_strs { vals = ["a"] }, py_bools { vals = [True] },
+    py_dict { keys = [from_str { val = "k" }], vals = [from_int { val = 1 }] }
+  ]
+
+## ── Layer 2: behavioural checks ─────────────────────────────────────────────
+let pass: { label: Str } -> Int <Log>
+  = { label } -> do
+    println { msg = "  ok    $(label)" }
+    0
+
+let fail: { label: Str, detail: Str } -> Int <Log>
+  = { label, detail } -> do
+    println { msg = "  FAIL  $(label): $(detail)" }
+    1
+
+let want_int: { label: Str, got: Result Int InteropError, want: Int } -> Int <Log>
+  = { label, got, want } -> match got is
+    Ok { val = n } ->
+      if n == want then pass { label = label }
+      else fail { label = label, detail = "got $(int::to_str { n = n }), want $(int::to_str { n = want })" }
+    Err { ... } -> fail { label = label, detail = "guest error" }
+
+let want_str: { label: Str, got: Result Str InteropError, want: Str } -> Int <Log>
+  = { label, got, want } -> match got is
+    Ok { val = s } ->
+      if s == want then pass { label = label }
+      else fail { label = label, detail = "got '$(s)', want '$(want)'" }
+    Err { ... } -> fail { label = label, detail = "guest error" }
+
+let want_true: { label: Str, got: Result Bool InteropError } -> Int <Log>
+  = { label, got } -> match got is
+    Ok { val = b } ->
+      if b then pass { label = label } else fail { label = label, detail = "got False, want True" }
+    Err { ... } -> fail { label = label, detail = "guest error" }
+
+let want_ints: { label: Str, got: Result [Int] InteropError, want: [Int] } -> Int <Log>
+  = { label, got, want } -> match got is
+    Ok { val = xs } ->
+      if xs == want then pass { label = label }
+      else fail { label = label, detail = "sequence mismatch" }
+    Err { ... } -> fail { label = label, detail = "guest error" }
+
+let want_err: { label: Str, got: Result Int InteropError } -> Int <Log>
+  = { label, got } -> match got is
+    Ok { ... } -> fail { label = label, detail = "expected Err, got Ok" }
+    Err { ... } -> pass { label = label }
+
+## Scalar + bulk + object + error-model checks, parameterised over the active
+## `Python` handler so the SAME battery runs under `GraalPy` and `GraalPyWith`.
+let behavioural: {} -> Int <Python, Log, *>
+  = {} -> do
+    let a = want_int { label = "eval 6 * 7", got = Python.eval { source = "6 * 7" }.int {}, want = 42 }
+    let b = want_int {
+      label = "dict subscript",
+      got = Python.eval { source = "{'x': 35}" }.item { key = from_str { val = "x" } }.int {},
+      want = 35,
+    }
+    let c = want_str { label = "string coercion", got = Python.eval { source = "'he' + 'llo'" }.str {}, want = "hello" }
+    let e = want_int {
+      label = "list subscript",
+      got = Python.eval { source = "[10, 20, 30]" }.item { key = from_int { val = 1 } }.int {},
+      want = 20,
+    }
+    let f = want_int { label = "len", got = Python.eval { source = "[10, 20, 30]" }.len {}, want = 3 }
+    let g = want_int {
+      label = "callable call",
+      got = Python.eval { source = "max" }.call { args = [from_int { val = 3 }, from_int { val = 9 }] }.int {},
+      want = 9,
+    }
+    # bulk scalar-seq fast paths, both directions.
+    let i = want_ints { label = "bulk py_ints -> to_ints", got = py_ints { vals = [1, 2, 3] }.to_ints {}, want = [1, 2, 3] }
+    let j = want_ints { label = "bulk eval list -> to_ints", got = Python.eval { source = "[4, 5, 6]" }.to_ints {}, want = [4, 5, 6] }
+    # error-carrying producer: a key read on a bare int yields an errored
+    # foreign; coercing it must surface as Err, never crash the match.
+    let k = want_err { label = "errored producer -> Err", got = Python.eval { source = "42" }.item { key = from_int { val = 0 } }.int {} }
+    # None handling: python eval now returns None (not the module), so the common
+    # "python call returned None" shape reports is_none correctly. Guards the fix.
+    let d = want_true { label = "None is_none", got = Python.eval { source = "None" }.is_none {} }
+    let l = want_true { label = "dict.get miss is_none", got = Python.eval { source = "{}.get('x')" }.is_none {} }
+    # Method dispatch on a real python OBJECT.
+    let m = want_int {
+      label = "object method dispatch",
+      got = Python.eval { source = "type('C', (), {'g': lambda self, x: x + 1})()" }
+        .method { name = "g", args = [from_int { val = 41 }] }.int {},
+      want = 42,
+    }
+    # Method dispatch on a python PRIMITIVE — getattr-based verbs resolve str/int
+    # methods even though the value crosses as an interop primitive. Guards the fix.
+    let n = want_str {
+      label = "str method dispatch",
+      got = Python.eval { source = "'abc'" }.method { name = "upper", args = [] }.str {},
+      want = "ABC",
+    }
+    let o = want_int {
+      label = "int method dispatch",
+      got = Python.eval { source = "10" }.method { name = "bit_length", args = [] }.int {},
+      want = 4,
+    }
+    # codec: a Mezze value crosses into Python and back through the codec
+    # abilities. Nothing here imported the codec, so a stdlib signature change
+    # (Decode gaining its input type) broke it unnoticed.
+    let cd1 = want_int { label = "codec to_py", got = 42.to_py {}.int {}, want = 42 }
+    let back: Result Int DecodeError = from_int { val = 7 }.from_py {}
+    let cd2 = match back is
+      Ok { val = n } -> if n == 7 then pass { label = "codec from_py" }
+        else fail { label = "codec from_py", detail = "got $(int::to_str { n = n }), want 7" }
+      Err { ... } -> fail { label = "codec from_py", detail = "decode error" }
+    let s1 = int::add { l = a, r = b }
+    let s2 = int::add { l = s1, r = c }
+    let s3 = int::add { l = s2, r = e }
+    let s4 = int::add { l = s3, r = f }
+    let s5 = int::add { l = s4, r = g }
+    let s6 = int::add { l = s5, r = i }
+    let s7 = int::add { l = s6, r = j }
+    let s8 = int::add { l = s7, r = k }
+    let s9 = int::add { l = s8, r = d }
+    let s10 = int::add { l = s9, r = l }
+    let s11 = int::add { l = s10, r = m }
+    let s12 = int::add { l = s11, r = n }
+    # callbacks: Python calls a Mezze function, positionally.
+    let cb1 = want_ints {
+      label = "py_fn1 under map",
+      got = Python.eval { source = "lambda f: list(map(f, [1, 2, 3]))" }
+        .call { args = [ py_fn1 { f = { x } -> result::get_or { result = x.int {}, def = 0 } * 10 } ] }.to_ints {},
+      want = [10, 20, 30],
+    }
+    let cb2 = want_int {
+      label = "py_fn2 under reduce",
+      got = Python.eval { source = "lambda f: __import__('functools').reduce(f, [1, 2, 3, 4], 0)" }
+        .call { args = [ py_fn2 { f = { a, b } -> result::get_or { result = a.int {}, def = 0 } + result::get_or { result = b.int {}, def = 0 } } ] }.int {},
+      want = 10,
+    }
+    let cb3 = want_int {
+      label = "py_fn is variadic",
+      got = Python.eval { source = "lambda f: f(1, 2, 3)" }
+        .call { args = [ py_fn { f = { args } -> seq::size { xs = args } } ] }.int {},
+      want = 3,
+    }
+    # a fixed-arity callable called with the wrong count is PYTHON's TypeError: the
+    # guest raise is caught INTO the errored foreign the call yields, never into Mezze
+    let cb4 = want_err {
+      label = "wrong arity is Python's error (errored foreign)",
+      got = Python.eval { source = "lambda f: f(1, 2)" }
+        .call { args = [ py_fn1 { f = { x } -> 0 } ] }.int {},
+    }
+    let s13 = int::add { l = s12, r = o }
+    let s14 = int::add { l = s13, r = cb1 }
+    let s15 = int::add { l = s14, r = cb2 }
+    let s16 = int::add { l = s15, r = cb3 }
+    let s17 = int::add { l = s16, r = cb4 }
+    let s18 = int::add { l = s17, r = cd1 }
+    int::add { l = s18, r = cd2 }
+
+let main = {} -> perform Console in perform SystemProcess in do
+  println { msg = "== mezze-python conformance ==" }
+  println { msg = "" }
+
+  println { msg = "GraalPy (ambient):" }
+  let ambient =
+    perform GraalPy in do
+      behavioural {}
+
+  println { msg = "" }
+  println { msg = "GraalPyWith (sandbox boot, permissive defaults):" }
+  let sandboxed =
+    perform GraalPyWith { config = py_defaults } in do
+      behavioural {}
+
+  let total = int::add { l = ambient, r = sandboxed }
+  println { msg = "" }
+  if total == 0 then println { msg = "== all conformance checks passed ==" }
+  else do
+    println { msg = "== CONFORMANCE FAILED: $(int::to_str { n = total }) check(s) ==" }
+    exit { code = 1 }

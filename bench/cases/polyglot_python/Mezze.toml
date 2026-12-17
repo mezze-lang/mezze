@@ -1,0 +1,20 @@
+[package]
+name = "polyglot_python"
+version = "0.1.0"
+
+[[app]]
+name = "polyglot_python"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
+
+# GraalPy. The published 0.6.1 provider CANNOT SYNC — its install template uses a
+# `{graalpy}` token the toolchain does not implement and it declares no launchers
+# section — so this points at the patched copy in bench/vendor. See that README.
+[path-dependencies]
+mezze-python = "../../vendor/mezze-python"
+
+[polyglot.python]
