@@ -1501,3 +1501,17 @@ polyglot	py_AMBIENT_probe_attr_read	183000	1e7	1	polyglot_python:3	2026-12-17
 polyglot	py_AMBIENT_probe_method_invoke	215000	1e7	1	polyglot_python:4	2026-12-17
 # vs shipped inner-context 290 / 455 / 490, host 25 / 16 / 28. The per-thread inner
 # context costs python 4.5x on the call. Shipping it is a semantics decision (isolation).
+# FINAL for 2026-12-17, every guest loop COMPILED (JFR: zero "Too deep inlining" on js,
+# python and jvm rows), warm, got= checked. Only as_int keeps an inner-context cached
+# specialization: ANY message with >=1 argument through a cross-context proxy (even
+# read_member's member name) permanently bails PE of the enclosing root.
+polyglot	js_WARM_check_wrapper	46000	1e7	1	polyglot_js:2	2026-12-17
+polyglot	js_WARM_property_read	218000	1e7	1	polyglot_js:3	2026-12-17
+polyglot	js_WARM_method_invoke	258000	1e7	1	polyglot_js:4	2026-12-17
+polyglot	HOST_js_getMember_2e7	9300	2e7	1	PolyglotBaseline:5	2026-12-17
+polyglot	HOST_js_execute_2e7	23000	2e7	1	PolyglotBaseline:6	2026-12-17
+polyglot	py_COMPILED_attr_read	455000	1e7	1	polyglot_python:3	2026-12-17
+polyglot	py_COMPILED_method_invoke	500000	1e7	1	polyglot_python:4	2026-12-17
+polyglot	py_COMPILED_hoisted	280000	1e7	1	polyglot_python:5	2026-12-17
+# js read with the (removed) cached-inner read_member was 205 — but INTERPRETED. 218 is
+# the compiled loop. js is 23x its host on a read; same inner-context cost as python.

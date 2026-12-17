@@ -16,7 +16,7 @@ use mezze_js::js::{ Js, GraalJs, JsForeign }
 use std::collections::seq
 use std::int
 
-let iters = 1000000
+let iters = 10000000
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
   Some { val } -> match int::from_str { s = val } is
@@ -68,10 +68,10 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   match Js.eval { source = "({v: 7, get: function(){ return 7; }})" } is
     Err { ... } -> println { msg = "js object eval FAILED" }
     Ok { val = o } -> do
-      if want { sel = sel, row = 1 } then control_loop { n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 3 } then read_loop { o = o, n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 1 } then control_loop { n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 3 } then read_loop { o = o, n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 3000000, acc = 0 } else 0
 
       if want { sel = sel, row = 1 } then do
         let a0 = monotonic {}

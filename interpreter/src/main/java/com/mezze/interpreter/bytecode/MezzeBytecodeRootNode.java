@@ -629,43 +629,15 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
-        /**
-         * The same op on an INNER-CONTEXT foreign — what js and python always hand over
-         * ({@code evalRaw} tags every result). {@code inInnerContext}'s semantics exactly
-         * (enter, message, re-tag a foreign result, leave in a finally) with the context
-         * resolved once at specialization time and the message sent through a CACHED
-         * library, so the guest call site gets an inline cache instead of an uncached
-         * dispatch per call.
-         */
-        @Specialization(guards = {"innerFast()", "!f.isErrored()", "f.getInnerContextId() != null",
-                                  "f.getInnerContextId().longValue() == cachedCid",
-                                  "ctx != null"}, limit = "3")
-        public static Object doCachedInner(
-                com.mezze.interpreter.values.MezzeForeign f,
-                long index,
-                @Cached("f.getInnerContextId().longValue()") long cachedCid,
-                @Cached("contextFor(f.getInnerContextId())")
-                        com.oracle.truffle.api.TruffleContext ctx,
-                @CachedLibrary("f.getDelegate()") InteropLibrary lib,
-                @Bind Node node) {
-            Object prev = ctx.enter(node);
-            try {
-                try {
-                    Object r = new com.mezze.interpreter.values.MezzeForeign(
-                            lib.readArrayElement(f.getDelegate(), index), f.getSourceLanguage());
-                    return r instanceof com.mezze.interpreter.values.MezzeForeign rf
-                            ? rf.withInnerContext(cachedCid) : r;
-                } catch (Throwable t) {
-                    Object bad = com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.readArrayFailure(f, t);
-                    return bad instanceof com.mezze.interpreter.values.MezzeForeign rf
-                            ? rf.withInnerContext(cachedCid) : bad;
-                }
-            } finally {
-                ctx.leave(node, prev);
-            }
-        }
+        // NO inner-context specialization: this message carries an argument (the member
+        // name / the index), and ANY argument sent through a cross-context proxy with a
+        // cached library permanently bails out partial evaluation of the whole enclosing
+        // root (see InlineForeignExecute). Verified in JFR on bench/cases/polyglot_js: the
+        // cached path read 205 ns against the generic path's 266 in an interop-only loop,
+        // but only by leaving that loop INTERPRETED, which would do the same to any Mezze
+        // work sharing it. `as_int` sends no argument and keeps its specialization.
 
-        @Specialization(replaces = {"doCached", "doCachedInner"})
+        @Specialization(replaces = "doCached")
         public static Object doGeneric(Object f, Object index) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .readArrayGeneric(f, index);
@@ -797,8 +769,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         // process. Profiling the argument count and exact classes (`castExact`) does not
         // help, nor does making the array opaque; both were built and measured. So a
         // tagged receiver takes doGeneric, whose message sits behind a boundary and leaves
-        // the root compilable. The no-argument ops (read_member, as_int, read_array) have
-        // no array to migrate and DO get the specialization.
+        // the root compilable. Only `as_int`, which sends NO argument at all, gets the
+        // specialization; read_member and read_array carry one and bail the same way.
 
         /** Errored receiver, inner-context receiver, or a non-String member name. */
         @Specialization(replaces = "doCached")
@@ -843,8 +815,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         // process. Profiling the argument count and exact classes (`castExact`) does not
         // help, nor does making the array opaque; both were built and measured. So a
         // tagged receiver takes doGeneric, whose message sits behind a boundary and leaves
-        // the root compilable. The no-argument ops (read_member, as_int, read_array) have
-        // no array to migrate and DO get the specialization.
+        // the root compilable. Only `as_int`, which sends NO argument at all, gets the
+        // specialization; read_member and read_array carry one and bail the same way.
 
 
         @Specialization(replaces = "doCached")
@@ -933,45 +905,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
-        /**
-         * The same op on an INNER-CONTEXT foreign — what js and python always hand over
-         * ({@code evalRaw} tags every result). {@code inInnerContext}'s semantics exactly
-         * (enter, message, re-tag a foreign result, leave in a finally) with the context
-         * resolved once at specialization time and the message sent through a CACHED
-         * library, so the guest call site gets an inline cache instead of an uncached
-         * dispatch per call.
-         */
-        @Specialization(guards = {"innerFast()", "!f.isErrored()", "f.getInnerContextId() != null",
-                                  "f.getInnerContextId().longValue() == cachedCid",
-                                  "ctx != null"}, limit = "3")
-        public static Object doCachedInner(
-                com.mezze.interpreter.values.MezzeForeign f,
-                String name,
-                @Cached("f.getInnerContextId().longValue()") long cachedCid,
-                @Cached("contextFor(f.getInnerContextId())")
-                        com.oracle.truffle.api.TruffleContext ctx,
-                @CachedLibrary("f.getDelegate()") InteropLibrary lib,
-                @Bind Node node) {
-            Object prev = ctx.enter(node);
-            try {
-                Object recv = f.getDelegate();
-                try {
-                    Object r = new com.mezze.interpreter.values.MezzeForeign(
-                            lib.readMember(recv, name), f.getSourceLanguage());
-                    return r instanceof com.mezze.interpreter.values.MezzeForeign rf
-                            ? rf.withInnerContext(cachedCid) : r;
-                } catch (Throwable t) {
-                    Object bad = com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.readMemberFailure(f, recv, name, t);
-                    return bad instanceof com.mezze.interpreter.values.MezzeForeign rf
-                            ? rf.withInnerContext(cachedCid) : bad;
-                }
-            } finally {
-                ctx.leave(node, prev);
-            }
-        }
+        // NO inner-context specialization: this message carries an argument (the member
+        // name / the index), and ANY argument sent through a cross-context proxy with a
+        // cached library permanently bails out partial evaluation of the whole enclosing
+        // root (see InlineForeignExecute). Verified in JFR on bench/cases/polyglot_js: the
+        // cached path read 205 ns against the generic path's 266 in an interop-only loop,
+        // but only by leaving that loop INTERPRETED, which would do the same to any Mezze
+        // work sharing it. `as_int` sends no argument and keeps its specialization.
 
         /** Errored receiver, inner-context receiver, or a non-String member name. */
-        @Specialization(replaces = {"doCached", "doCachedInner"})
+        @Specialization(replaces = "doCached")
         public static Object doGeneric(Object f, Object name) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .readMemberGeneric(f, name);

@@ -725,3 +725,27 @@ ambient context (python: yes, GIL; js: no, single-threaded per context). Cost: p
 globals/modules become shared across Mezze threads instead of one interpreter per
 thread, and a sandboxed `open_context` scope would still be an inner context at today's
 speed.
+
+## Correction: only ZERO-argument messages survive the proxy (2026-12-17)
+
+The section above says the "no-argument ops (read_member, as_int, read_array)" keep
+their inner-context specialization. That was assumed, not checked, and JFR on
+`polyglot_js` row 3 refuted it: `read_member` carries its member name and `read_array`
+its index, and one argument is enough for the proxy's `migrateArgs` recursion to bail.
+Only `as_int` — no argument at all — is kept. With that, JFR shows zero "Too deep
+inlining" failures on every js, python and jvm row.
+
+The removed `read_member` path measured 205 ns against the compiled generic path's 218,
+i.e. it was faster ONLY by leaving the loop interpreted. Kept numbers, all compiled:
+
+| | mezze | host |
+|---|---|---|
+| js property read | 218 | 9.3 |
+| js method invoke | 258 | — (host row is `execute`, 23) |
+| python attribute read | ~455 | 16 |
+| python method invoke | ~500 | 28 |
+| jvm member read | ~100 | 14.4 |
+| jvm method invoke | ~210 | 20.1 |
+
+js is in the same position as python: the per-thread inner context is the cost, and for
+js it cannot simply move to the ambient context, because a js context is single-threaded.
