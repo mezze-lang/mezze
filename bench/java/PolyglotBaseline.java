@@ -39,6 +39,7 @@ public final class PolyglotBaseline {
 
     private static Context ctx;
     private static Value hostInteger, hostMath, jsObj, jsFn, jsArr;
+    private static Value pyObj;
 
     private static void setup() {
         ctx = Context.newBuilder().allowAllAccess(true).build();
@@ -55,6 +56,21 @@ public final class PolyglotBaseline {
             jsArr = ctx.eval("js", "(function(){ const a = []; for (let i=0;i<1000;i++) a.push(i); return a; })()");
         } catch (Exception e) {
             jsObj = null; jsFn = null; jsArr = null;   // no JS language on the classpath
+        }
+        try {
+            // THE HOST COMPARAND FOR PYTHON. Mezze's python interop had no baseline at
+            // all: it was only ever compared against mezze's OWN jvm interop, which says
+            // nothing about how fast GraalPy can go. This is Java driving GraalPy through
+            // the same polyglot API.
+            //
+            // CAVEAT, recorded because it flatters us: `getMember` here is interop
+            // readMember, while mezze-python's `attr` deliberately routes through
+            // `getattr` so it also resolves on primitives (a python str has no interop
+            // members but does have methods). So this is the FLOOR for an attribute read,
+            // not a like-for-like of the same semantics.
+            pyObj = ctx.eval("python", "type('O',(object,),{'v':7,'get':lambda s: 7})()");
+        } catch (Throwable t) {
+            pyObj = null;                            // no GraalPy on the classpath
         }
     }
 
@@ -94,6 +110,20 @@ public final class PolyglotBaseline {
         return acc;
     }
 
+    static long pyMember(long n) {
+        if (pyObj == null) return -1;
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += pyObj.getMember("v").asInt();
+        return acc;
+    }
+
+    static long pyInvoke(long n) {
+        if (pyObj == null) return -1;
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += pyObj.invokeMember("get").asInt();
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 2_000_000L;
@@ -108,6 +138,8 @@ public final class PolyglotBaseline {
             case 5 -> { label = "5 PROTO  js getMember "; f = PolyglotBaseline::jsMember; }
             case 6 -> { label = "6 PROTO  js execute   "; f = PolyglotBaseline::jsInvoke; }
             case 7 -> { label = "7 PROTO  js array FINE"; f = PolyglotBaseline::jsArrayFine; }
+            case 8 -> { label = "8 PROTO  py getMember "; f = PolyglotBaseline::pyMember; }
+            case 9 -> { label = "9 PROTO  py invokeMemb"; f = PolyglotBaseline::pyInvoke; }
             default -> { System.out.println("usage: PolyglotBaseline <1-7> <n>"); return; }
         }
         if (k >= 5 && jsObj == null) {

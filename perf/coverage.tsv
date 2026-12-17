@@ -1372,3 +1372,21 @@ polyglot	py_attr_read_helper_HOISTED	530000	1e6	1	polyglot_python:5	2026-12-17
 polyglot	js_property_read_matched_case	339000	1e6	1	polyglot_js:3	2026-12-17
 polyglot	js_method_invoke_matched_case	419000	1e6	1	polyglot_js:4	2026-12-17
 polyglot	js_WRAPPER_only_check	116000	1e6	1	polyglot_js:2	2026-12-17
+# PYTHON HOST BASELINE, 2026-12-17 — Java driving GraalPy through the polyglot API, the
+# comparand python interop never had (it was only ever compared against mezze's OWN jvm
+# interop, which says nothing about how fast GraalPy can go). bench/java/PolyglotBaseline
+# rows 8/9, min of 5, SAME GraalPy build as the guest side (the python case's own
+# deps.jar: the maven jars alone do not bring the language up).
+polyglot	HOST_py_getMember	15000	1e6	1	PolyglotBaseline:8	2026-12-17
+polyglot	HOST_py_invokeMember	29000	1e6	1	PolyglotBaseline:9	2026-12-17
+# WHERE THE THREE GUESTS STAND AGAINST THEIR OWN HOST PROTOCOL:
+#                  mezze    host   ratio
+#   jvm  read        119    14.4    8.3x
+#   js   read        339    10.4      33x
+#   py   read      1 094      15      73x
+#   py   invoke    2 367      29      82x
+# PYTHON IS THE WORST BY A WIDE MARGIN. Even the hoisted ceiling (530) is 35x the host,
+# so the helper-lambda eval is the largest single item but NOT the whole gap.
+# CAVEAT recorded because it flatters us: the host row uses interop getMember, while
+# mezze-python's `attr` deliberately routes through `getattr` so it resolves on
+# primitives too. The host row is the FLOOR for an attribute read, not like-for-like.
