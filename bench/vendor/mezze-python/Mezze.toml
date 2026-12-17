@@ -58,6 +58,13 @@ shared_context = true
 # `std::polyglot::core` (handled by `Runtime`, the sole native caller), so the
 # old `dev.mezze:polyglot-python-natives` plugin jar is gone and with it the
 # dependency on the mezze-lang maven repo.
+# Where installed pip packages are found. An EMBEDDED GraalPy does not read the
+# PYTHONPATH environment variable (`runtime_env` above reaches only the pip subprocess),
+# so without this `import numpy` raises ModuleNotFoundError although numpy is sitting in
+# `runtime_dir`. Applied only when that directory exists.
+[polyglot.provider.options_if_installed]
+"python.PythonPath" = "{runtime_dir}"
+
 # The launcher that `{launcher.graalpy}` names; 0.6.1 declares none, which is why the
 # token had nothing to resolve against. `self` is REQUIRED for any package with a build
 # step: without `--python.Executable` python does not know its own path, the console

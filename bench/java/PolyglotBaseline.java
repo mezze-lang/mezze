@@ -159,7 +159,7 @@ public final class PolyglotBaseline {
     static long npBig(long n) {
         if (np == null) return -1;
         long acc = 0;
-        for (long i = n; i > 0; i--) acc += np.invokeMember("arange", 1000000).invokeMember("sum").asLong() / 1000000;
+        for (long i = n; i > 0; i--) acc += (long) np.invokeMember("arange", 1000000).invokeMember("sum").invokeMember("item").asDouble() / 1000000;
         return acc;
     }
 
@@ -167,7 +167,7 @@ public final class PolyglotBaseline {
     static long npSqrt(long n) {
         if (np == null) return -1;
         long acc = 0;
-        for (long i = n; i > 0; i--) acc += np.invokeMember("sqrt", npX).asLong();
+        for (long i = n; i > 0; i--) acc += (long) np.invokeMember("sqrt", npX).invokeMember("item").asDouble();
         return acc;
     }
 
@@ -178,7 +178,7 @@ public final class PolyglotBaseline {
         for (int i = 0; i < 1000; i++) xs[i] = i;
         Value hostArr = ctx.asValue(xs);
         long acc = 0;
-        for (long i = n; i > 0; i--) acc += np.invokeMember("array", hostArr).invokeMember("sum").asLong();
+        for (long i = n; i > 0; i--) acc += (long) np.invokeMember("array", hostArr).invokeMember("sum").invokeMember("item").asDouble();
         return acc;
     }
 

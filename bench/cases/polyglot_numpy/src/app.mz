@@ -10,7 +10,7 @@ use std::effects::log::{ println, Console, Log }
 use std::effects::time::{ monotonic, SystemTime }
 use std::effects::args::{ SystemArgs, argv }
 use std::datetime::{ Duration, sub_duration, duration_to_nanos }
-use std::polyglot::core::{ Polyglot, Runtime }
+use std::polyglot::core::{ Polyglot, Runtime, InteropError }
 use mezze_python::python::{ Python, GraalPy, PyForeign }
 use std::collections::seq
 use std::int
@@ -53,7 +53,10 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   let sel = arg_at { args = argv {}, i = 0, def = 0 }
   let np = Python.import { module = "numpy" }
   match np.check {} is
-    Err { ... } -> println { msg = "numpy import FAILED" }
+    Err { error = InteropGuestError { message, guest_stack } } -> println { msg = "numpy import FAILED (guest): $(message)\n$(guest_stack)" }
+    Err { error = InteropTypeError { message } } -> println { msg = "numpy import FAILED (type): $(message)" }
+    Err { error = InteropNotFound { name } } -> println { msg = "numpy import FAILED (not found): $(name)" }
+    Err { ... } -> println { msg = "numpy import FAILED (other)" }
     Ok { ... } -> do
       if sel == 0 || sel == 1 then do
         big_loop { np = np, n = 300, acc = 0 }

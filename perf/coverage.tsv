@@ -1521,3 +1521,14 @@ polyglot	py_SHARED_hoisted	65000	1e7	1	polyglot_python:5	2026-12-17
 polyglot	py_SHARED_attr_read	190000	1e7	1	polyglot_python:3	2026-12-17
 polyglot	py_SHARED_method_invoke	220000	1e7	1	polyglot_python:4	2026-12-17
 # vs inner-context 280 / 455 / 500; host 25 / 16 / 28. js unchanged at 217.
+# NUMPY FROM MEZZE, END TO END, 2026-12-17. numpy 2.2.6 built from sdist by GraalPy's pip
+# through `mez sync` ([polyglot.python] packages = ["numpy"]). Needed three provider
+# manifest fixes in total: {launcher.graalpy}; self = "--python.Executable={self}" (else
+# meson: "Unknown compiler(s): cython"); and options_if_installed python.PythonPath =
+# {runtime_dir} (else ModuleNotFoundError — embedded GraalPy ignores PYTHONPATH).
+polyglot	numpy_sqrt_scalar_per_call	30346000	5e6	1	polyglot_numpy:2	2026-12-17
+polyglot	HOST_numpy_sqrt_scalar_per_call	30550000	3e5	1	PolyglotBaseline:12	2026-12-17
+# MEZZE IS AT HOST PARITY on a scalar numpy call: 30.3 us vs 30.5 us. The 30 us is
+# GraalPy calling into numpy's C extension (its C-API emulation), not our layer. Value
+# checked: got=20000000 = 4 x 5e6. Rows 1 (arange(1e6).sum()) and 3 (1000 ints -> array)
+# NOT yet measured: box at load 110 from another session's gate.

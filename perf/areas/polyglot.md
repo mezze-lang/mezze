@@ -771,3 +771,33 @@ still opens an isolated context that does not see the global.
 
 What the read still carries over the bare call (~125 ns) is the provider making
 `eval_helper` and `box_str` crossings per attribute read; both are boundary calls.
+
+## numpy from Mezze (2026-12-17)
+
+numpy 2.2.6 installs through `mez sync` and runs. `[polyglot.python] packages =
+["numpy"]` has GraalPy's pip fetch the sdist, apply GraalPy's own numpy patches and
+build it (roughly 25 minutes here, single-threaded by the provider's `-j1`). Getting
+there took three fixes to the provider MANIFEST, none to numpy or GraalPy:
+
+| symptom | cause | fix |
+|---|---|---|
+| sync refuses the package: `unknown token {graalpy}` | template token the toolchain never had | `{launcher.graalpy}` + a `launchers.graalpy` section |
+| meson: `Unknown compiler(s): [['cython'], ['cython3']]` | python did not know its own path, so build-time console scripts were unusable | `self = "--python.Executable={self}"` |
+| `import numpy` → `ModuleNotFoundError` | embedded GraalPy ignores the PYTHONPATH env var | `options_if_installed`: `"python.PythonPath" = "{runtime_dir}"` |
+
+All three live in `bench/vendor/mezze-python`; the test fixtures already model a 0.8.0
+manifest with the same shape, so upstream may have them.
+
+**A scalar numpy call costs the same from Mezze as from Java: 30.3 µs against 30.5.**
+(`np.sqrt(16.0)`, value checked on all 5e6 calls.) Our layer contributes nothing
+measurable; the 30 µs is GraalPy crossing into numpy's C extension. The practical
+consequence is about how to use numpy, not about Mezze: per-element calls are slow from
+ANY GraalPy host, and the fast shape is one call that does a lot.
+
+numpy scalars (`np.float64`, `np.int64`) do not implement the interop number messages —
+Java's `Value.asDouble` refuses them outright. Mezze's coercions catch that and retry
+through `.item()`, so `.int{}` / `.float{}` work on them, exception-driven on every call.
+Against 30 µs it is invisible; whether it shows on a bulk row is unmeasured.
+
+Not yet measured (box saturated by another session): one call reducing 1e6 elements,
+and 1000 Mezze ints moved into an array in a single crossing.
