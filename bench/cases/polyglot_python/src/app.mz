@@ -82,6 +82,20 @@ let hoisted_loop =
         Err { ... } -> 0
       hoisted_loop { fn = fn, o = o, nm = nm, n = n - 1, acc = acc + got }
 
+## 6 — LAMBDA HOISTED, NAME STILL BOXED PER CALL. Row 5 hoists both the helper and the
+## boxed name, so it prices eval_in and box_str TOGETHER (626 ns against row 3). This row
+## hoists only the lambda, so row 6 minus row 5 IS box_str alone and row 3 minus row 6 is
+## eval_in alone. Needed before touching either: a boxed-string cache would be a change to
+## guest object IDENTITY (python `is`), which is not worth risking for an unmeasured share.
+let halfhoist_loop = { fn, o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let nm2 = Polyglot.box_str { val = "v", lang = "python" }
+    let got = match Polyglot.as_int { on = Polyglot.execute { on = fn, args = [o, nm2] } } is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    halfhoist_loop { fn = fn, o = o, n = n - 1, acc = acc + got }
+
 let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
@@ -104,6 +118,7 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
       let fn = Polyglot.eval_in { ctx = o, source = "lambda o, n: getattr(o, n)" }
       let nm = Polyglot.box_str { val = "v", lang = "python" }
       if want { sel = sel, row = 5 } then hoisted_loop { fn = fn, o = o, nm = nm, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 6 } then halfhoist_loop { fn = fn, o = o, n = 100000, acc = 0 } else 0
 
       if want { sel = sel, row = 1 } then do
         let a0 = monotonic {}
@@ -138,4 +153,11 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let eg = hoisted_loop { fn = fn, o = o, nm = nm, n = iters, acc = 0 }
         let e1 = monotonic {}
         say { label = "HOISTED attr (row 3 minus per-call eval_in)", per = ns_per { n = iters, t0 = e0, t1 = e1 }, got = eg }
+      else {}
+
+      if want { sel = sel, row = 6 } then do
+        let f0 = monotonic {}
+        let fg = halfhoist_loop { fn = fn, o = o, n = iters, acc = 0 }
+        let f1 = monotonic {}
+        say { label = "HALF-HOIST (lambda hoisted, name boxed per call)", per = ns_per { n = iters, t0 = f0, t1 = f1 }, got = fg }
       else {}

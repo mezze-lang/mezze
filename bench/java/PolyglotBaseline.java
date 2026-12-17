@@ -39,7 +39,7 @@ public final class PolyglotBaseline {
 
     private static Context ctx;
     private static Value hostInteger, hostMath, jsObj, jsFn, jsArr;
-    private static Value pyObj;
+    private static Value pyObj, pyGetattr, pyName;
 
     private static void setup() {
         ctx = Context.newBuilder().allowAllAccess(true).build();
@@ -69,6 +69,15 @@ public final class PolyglotBaseline {
             // members but does have methods). So this is the FLOOR for an attribute read,
             // not a like-for-like of the same semantics.
             pyObj = ctx.eval("python", "type('O',(object,),{'v':7,'get':lambda s: 7})()");
+            // THE PROVIDER'S OWN ROUTE, host-side. mezze-python's `attr` does not use
+            // interop readMember at all: it executes `lambda o, n: getattr(o, n)` so the
+            // read also resolves on primitives. Row 8 (getMember) is therefore NOT
+            // like-for-like. This row runs the IDENTICAL lambda from Java, so row 10
+            // against mezze's hoisted row says whether the cost is the provider's design
+            // or our wrapper — the only comparison that can apportion the 594 ns left
+            // after eval_in (441) and box_str (72) are hoisted out.
+            pyGetattr = ctx.eval("python", "lambda o, n: getattr(o, n)");
+            pyName = ctx.eval("python", "'v'");
         } catch (Throwable t) {
             pyObj = null;                            // no GraalPy on the classpath
         }
@@ -124,6 +133,13 @@ public final class PolyglotBaseline {
         return acc;
     }
 
+    static long pyGetattrLambda(long n) {
+        if (pyGetattr == null) return -1;
+        long acc = 0;
+        for (long i = n; i > 0; i--) acc += pyGetattr.execute(pyObj, pyName).asInt();
+        return acc;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 2_000_000L;
@@ -140,6 +156,7 @@ public final class PolyglotBaseline {
             case 7 -> { label = "7 PROTO  js array FINE"; f = PolyglotBaseline::jsArrayFine; }
             case 8 -> { label = "8 PROTO  py getMember "; f = PolyglotBaseline::pyMember; }
             case 9 -> { label = "9 PROTO  py invokeMemb"; f = PolyglotBaseline::pyInvoke; }
+            case 10 -> { label = "10 PROTO py getattr λ "; f = PolyglotBaseline::pyGetattrLambda; }
             default -> { System.out.println("usage: PolyglotBaseline <1-7> <n>"); return; }
         }
         if (k >= 5 && jsObj == null) {
