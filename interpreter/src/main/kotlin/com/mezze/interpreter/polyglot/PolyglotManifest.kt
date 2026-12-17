@@ -83,6 +83,8 @@ data class ResolvedProvider(
     val evalResult: String? = null,
     /** OSes (`linux` / `macos` / `windows`) where a `mez dev` reload keeps the guest's context. */
     val keepContextOn: List<String> = emptyList(),
+    /** `shared_context = true`: evaluate in the ambient context, not a per-thread inner one. */
+    val sharedContext: Boolean = false,
 )
 
 /** How a provider evaluates a bare expression ([ResolvedProvider.evalWrap]). */
@@ -101,6 +103,8 @@ data class GuestSetup(
     val keepContext: Set<String>,
     /** Declared but not installed on this engine. */
     val missing: List<String>,
+    /** Languages whose provider declares `shared_context = true`. */
+    val sharedContext: Set<String> = emptySet(),
 )
 
 object PolyglotManifest {
@@ -218,6 +222,7 @@ object PolyglotManifest {
         val options = LinkedHashMap<String, Map<String, String>>()
         val wrappers = LinkedHashMap<String, EvalWrapper>()
         val keep = LinkedHashSet<String>()
+        val shared = LinkedHashSet<String>()
         for (id in enabled) {
             val opts = LinkedHashMap<String, String>()
             val prov = polyglot.providers[id]
@@ -227,11 +232,12 @@ object PolyglotManifest {
                 if (File(dir).isDirectory) for ((k, v) in prov.optionsIfInstalled) opts[k] = expand(v, dir, projectRoot)
                 prov.evalWrap?.let { wrappers[id] = EvalWrapper(it, prov.evalResult) }
                 if (osName in prov.keepContextOn) keep += id
+                if (prov.sharedContext) shared += id
             }
             for ((k, v) in polyglot.languages.getValue(id).options) opts["$id.$k"] = v
             if (opts.isNotEmpty()) options[id] = opts
         }
-        return GuestSetup(enabled, options, wrappers, keep, requested - enabled.toSet())
+        return GuestSetup(enabled, options, wrappers, keep, requested - enabled.toSet(), shared)
     }
 
     /** The absolute runtime dir of [prov] for the project at [projectRoot]. */
@@ -296,6 +302,7 @@ object PolyglotManifest {
             evalWrap = raw.evalWrap,
             evalResult = raw.evalResult,
             keepContextOn = raw.keepContextOn,
+            sharedContext = raw.sharedContext,
         )
     }
 
@@ -336,6 +343,7 @@ data class RawProviderSection(
     var evalWrap: String? = null,
     var evalResult: String? = null,
     var keepContextOn: List<String> = emptyList(),
+    var sharedContext: Boolean = false,
 )
 
 /**
@@ -445,6 +453,7 @@ private class MiniTomlParser(private val text: String) {
             }
             Section.Provider -> when (key) {
                 "keep_context_on" -> provider.keepContextOn = parseStringArray(rhs)
+                "shared_context" -> provider.sharedContext = rhs.substringBefore('#').trim() == "true"
                 else -> {
                     val v = parseString(rhs) ?: return
                     when (key) {

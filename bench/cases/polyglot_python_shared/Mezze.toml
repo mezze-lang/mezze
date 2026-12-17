@@ -1,0 +1,17 @@
+[package]
+name = "polyglot_python_shared"
+version = "0.1.0"
+
+[[app]]
+name = "polyglot_python_shared"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
+
+[path-dependencies]
+mezze-python = "../../vendor/mezze-python"
+
+[polyglot.python]

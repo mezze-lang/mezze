@@ -12,7 +12,7 @@
 | `flatten` | **UNMEASURED** | | | | |
 | `fold` | **UNMEASURED** | | | | |
 | `from_option` | **UNMEASURED** | | | | |
-| `get_or` | — | | | | called in asyncsurface, contloop, contsurface, no number |
+| `get_or` | — | | | | called in asyncsurface, contloop, contsurface, polyglot_python_shared, no number |
 | `if_err` | **UNMEASURED** | | | | |
 | `if_ok` | **UNMEASURED** | | | | |
 | `is_err` | **UNMEASURED** | | | | |

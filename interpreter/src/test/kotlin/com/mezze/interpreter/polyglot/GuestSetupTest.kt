@@ -158,4 +158,22 @@ class GuestSetupTest {
         assertTrue(linux.keepContext.isEmpty(), "on linux every reload gets a fresh context")
         assertEquals(setOf("python"), setup(root, os = "macos").keepContext)
     }
+
+    @Test
+    fun `shared_context is the provider's to declare, and off unless it does`() {
+        // Whether a guest may run in the ambient context is a fact about the LANGUAGE
+        // (GraalPy admits several threads into one context, GraalJS does not), so only
+        // its provider can say so. Undeclared means the per-thread inner context.
+        val plain = project("[polyglot.js]\n[polyglot.python]", js, python)
+        assertTrue(setup(plain).sharedContext.isEmpty(), "no provider declared it")
+
+        val sharing = python.first to python.second.replace(
+            "keep_context_on = [\"macos\"]", "keep_context_on = [\"macos\"]\n        shared_context = true")
+        val root = project("[polyglot.js]\n[polyglot.python]", js, sharing)
+        assertEquals(setOf("python"), setup(root).sharedContext)
+
+        val off = python.first to python.second.replace(
+            "keep_context_on = [\"macos\"]", "keep_context_on = [\"macos\"]\n        shared_context = false")
+        assertTrue(setup(project("[polyglot.python]", off)).sharedContext.isEmpty())
+    }
 }

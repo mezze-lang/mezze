@@ -621,6 +621,7 @@ object EmbeddedExec {
         }
         com.mezze.interpreter.runtime.MezzePolyglotSupport.setEvalWrappers(
             setup.evalWrappers.mapValues { (_, w) -> arrayOf(w.wrap, w.result) })
+        com.mezze.interpreter.runtime.MezzePolyglotSupport.setSharedContextLanguages(setup.sharedContext)
         val context = contextBuilder.build()
         mark("Context built")
 

@@ -87,7 +87,7 @@ object ManifestScan {
     /** `[polyglot.provider]` — the provider contract (see `MezzeToml.ProviderSection`). */
     val PROVIDER_KEYS = listOf(
         "language", "install", "runtime_env", "runtime_dir", "min_toolchain",
-        "keep_context_on", "native_runtime_compilation",
+        "keep_context_on", "native_runtime_compilation", "shared_context",
         "options", "options_if_installed", "launchers", "eval", "install_hints",
     )
     private val polyglotProvider = Schema.Table(

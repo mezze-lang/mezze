@@ -384,6 +384,7 @@ object RuntimeServer {
         com.mezze.interpreter.runtime.MezzePolyglotSupport.setGuestLanguageOptions(guestOptions)
         com.mezze.interpreter.runtime.MezzePolyglotSupport.setEvalWrappers(
             setup.evalWrappers.mapValues { (_, w) -> arrayOf(w.wrap, w.result) })
+        com.mezze.interpreter.runtime.MezzePolyglotSupport.setSharedContextLanguages(setup.sharedContext)
         // Build the FIRST context, but keep the fully-configured builder as a
         // factory so each subsequent run (`mez dev` reload) gets a FRESH context.
         // A long-lived server that reused one context accumulated guest state

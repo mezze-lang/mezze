@@ -749,3 +749,25 @@ i.e. it was faster ONLY by leaving the loop interpreted. Kept numbers, all compi
 
 js is in the same position as python: the per-thread inner context is the cost, and for
 js it cannot simply move to the ambient context, because a js context is single-threaded.
+
+## `shared_context = true` — shipped (2026-12-17, user decision)
+
+`[polyglot.provider] shared_context = true` evaluates the provider's language in the
+ambient context instead of a per-thread inner one. Default off. `eval_raw`, `eval_in`,
+`eval_bytes_in` and `eval_helper` honour it; results carry no context tag, so they take
+the main-context cached specializations and compile into their callers. The vendored
+python provider opts in; js must not (a js context is single-threaded).
+
+| | inner context | shared | host |
+|---|---|---|---|
+| call, helpers hoisted | ~280 | **~65** | 25 |
+| attribute read | ~455 | **~190** | 16 |
+| method invoke | ~500 | **~220** | 28 |
+
+Behaviour pinned against real GraalPy by `bench/cases/polyglot_python_shared` (three
+consecutive runs): a global set on the main thread is read from a spawned task; 8 tasks
+× 20 000 calls into one shared object total exactly 1 120 000; `GraalPyWith { config }`
+still opens an isolated context that does not see the global.
+
+What the read still carries over the bare call (~125 ns) is the provider making
+`eval_helper` and `box_str` crossings per attribute read; both are boundary calls.

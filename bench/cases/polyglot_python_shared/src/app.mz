@@ -1,0 +1,47 @@
+# polyglot_python_shared — what `shared_context = true` MEANS, checked against GraalPy.
+#
+# The python provider opts in to running in the ambient context. That is faster (see
+# polyglot_python) and it changes behaviour, so each consequence is pinned here by a
+# line that prints what it got beside what it should be:
+#   1  state is SHARED across Mezze threads: a global set on the main thread is read
+#      from a spawned task;
+#   2  CONCURRENT use is sound: 8 tasks each make 20 000 calls into one shared python
+#      object, and the total is exact;
+#   3  the SANDBOX is still isolated: `GraalPyWith` opens an inner context that does
+#      not see the global.
+use std::effects::log::{ println, Console, Log }
+use std::effects::async::{ Async, LoomAsync, await }
+use mezze_python::python::{ Python, GraalPy, GraalPyWith, PyForeign, py_defaults }
+use std::result
+use std::int
+
+let as_n = { r } -> match r is
+  Ok { val = v } -> v
+  Err { ... } -> 0 - 1
+
+let call_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else call_loop { o = o, n = n - 1, acc = acc + as_n { r = o.method { name = "get", args = [] }.int {} } }
+
+let spawn_all = { o, k, ps } ->
+  if k <= 0 then ps
+  else spawn_all { o = o, k = k - 1, ps = [...ps, Async.spawn { f = {} -> call_loop { o = o, n = 20000, acc = 0 } }] }
+
+let sum_all = { ps, acc } -> match ps is
+  [] -> acc
+  [p, ...rest] -> sum_all { ps = rest, acc = acc + result::get_or { result = await { p = p }, def = 0 - 1000000 } }
+
+pub let main = {} -> perform Console in perform GraalPy in perform LoomAsync in do
+  let set = Python.eval { source = "__import__('builtins').__dict__.__setitem__('mz_shared', 41)" }
+  let here = as_n { r = Python.eval { source = "mz_shared + 1" }.int {} }
+  let p = Async.spawn { f = {} -> perform GraalPy in as_n { r = Python.eval { source = "mz_shared + 1" }.int {} } }
+  let there = result::get_or { result = await { p = p }, def = 0 - 2 }
+  println { msg = "1 shared state     : main=$(int::to_str { n = here }) spawned task=$(int::to_str { n = there })   (want 42 and 42)" }
+
+  let o = Python.eval { source = "type('O',(object,),{'get':lambda s: 7})()" }
+  let total = sum_all { ps = spawn_all { o = o, k = 8, ps = [] }, acc = 0 }
+  println { msg = "2 concurrent calls : total=$(int::to_str { n = total })   (want 1120000)" }
+
+  let seen = perform GraalPyWith { config = py_defaults } in
+    as_n { r = Python.eval { source = "1 if hasattr(__import__('builtins'), 'mz_shared') else 0" }.int {} }
+  println { msg = "3 sandbox isolated : sees the global=$(int::to_str { n = seen })   (want 0)" }

@@ -171,10 +171,21 @@ public final class PolyglotNatives {
             // one), so mezze's async virtual threads each run guest code without
             // tripping the single-threaded-access guard. The result is tagged with
             // that context's id, so every follow-on value op re-enters it.
-            long cid = threadContextId(lang, currentNode);
-            com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
             MezzePolyglotSupport support =
                 MezzeContext.get(currentNode).getPolyglotSupport();
+            // A provider that declares `shared_context = true` (python: GraalPy takes
+            // several threads in one context behind its GIL) is evaluated in the AMBIENT
+            // context — the one Mezze runs in — and its results carry NO context tag.
+            // That removes the cross-context proxy on every later message, the second
+            // context entry and the GIL round-trip with it, and lets a call with
+            // arguments be compiled into its caller, which the proxy forbids. Measured
+            // on bench/cases/polyglot_python: 65 ns a call against 290. The price is
+            // isolation: the guest's state is shared by every Mezze thread.
+            if (MezzePolyglotSupport.isSharedContext(lang)) {
+                return new MezzeForeign(support.eval(lang, source), lang);
+            }
+            long cid = threadContextId(lang, currentNode);
+            com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
             Object result = support.evalRawIn(ctx, lang, source, currentNode);
             return new MezzeForeign(result, lang, null, cid);
         } catch (Throwable t) {
@@ -341,6 +352,11 @@ public final class PolyglotNatives {
                 java.util.concurrent.ConcurrentHashMap<String, MezzeForeign>> helpers =
                     new java.util.concurrent.ConcurrentHashMap<>();
 
+        // The same, for shared-context languages: their helpers live in the ambient
+        // context, which lasts as long as this state does.
+        final java.util.concurrent.ConcurrentHashMap<String, MezzeForeign> ambientHelpers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
         /** Close the contexts of threads that have finished since the last drain. */
         void drainPendingCloses() {
             Long id;
@@ -362,6 +378,7 @@ public final class PolyglotNatives {
         public void close() {
             drainPendingCloses();
             helpers.clear();
+            ambientHelpers.clear();
             for (java.util.Iterator<com.oracle.truffle.api.TruffleContext> it = byId.values().iterator();
                     it.hasNext();) {
                 com.oracle.truffle.api.TruffleContext ctx = it.next();
@@ -514,6 +531,20 @@ public final class PolyglotNatives {
         Long cid = (handle.getDelegate() instanceof Long handleId)
             ? handleId
             : handle.getInnerContextId();
+        if (cid == null) {
+            // An untagged foreign: a value of a SHARED-CONTEXT language lives in the
+            // ambient context, so "the context of this value" is the ambient one. Any
+            // other untagged foreign (a host object, say) names no guest context at all.
+            if (!MezzePolyglotSupport.isSharedContext(lang)) {
+                return MezzeForeign.errored(errorTypeError("eval_in: context is closed or invalid"), lang);
+            }
+            try {
+                return new MezzeForeign(
+                    MezzeContext.get(currentNode).getPolyglotSupport().eval(lang, source), lang);
+            } catch (Throwable t) {
+                return MezzeForeign.errored(translateException(t), lang);
+            }
+        }
         com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
         if (ctx == null) return MezzeForeign.errored(errorTypeError("eval_in: context is closed or invalid"), lang);
         try {
@@ -553,8 +584,20 @@ public final class PolyglotNatives {
         Long cid = (handle.getDelegate() instanceof Long handleId)
             ? handleId
             : handle.getInnerContextId();
-        if (cid == null) return evalIn(args, currentNode);   // reports the invalid context
         InnerContexts ic = innerContexts();
+        if (cid == null) {
+            // Shared-context language: one helper table for the ambient context. Anything
+            // else untagged has no guest context, and evalIn reports that.
+            if (!MezzePolyglotSupport.isSharedContext(handle.getSourceLanguage())) {
+                return evalIn(args, currentNode);
+            }
+            String src = getString(args, "source");
+            MezzeForeign hit = ic.ambientHelpers.get(src);
+            if (hit != null && hit.getSourceLanguage().equals(handle.getSourceLanguage())) return hit;
+            MezzeForeign made = evalIn(args, currentNode);
+            if (!made.isErrored()) ic.ambientHelpers.put(src, made);
+            return made;
+        }
         if (!ic.byId.containsKey(cid)) {
             ic.helpers.remove(cid);
             return evalIn(args, currentNode);                // reports the closed context
@@ -606,6 +649,17 @@ public final class PolyglotNatives {
         Long cid = (handle.getDelegate() instanceof Long handleId)
             ? handleId
             : handle.getInnerContextId();
+        if (cid == null) {
+            if (!MezzePolyglotSupport.isSharedContext(lang)) {
+                return MezzeForeign.errored(errorTypeError("eval_bytes_in: context is closed or invalid"), lang);
+            }
+            try {
+                return new MezzeForeign(
+                    MezzeContext.get(currentNode).getPolyglotSupport().evalBytes(lang, data, name), lang);
+            } catch (Throwable t) {
+                return MezzeForeign.errored(translateException(t), lang);
+            }
+        }
         com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
         if (ctx == null) return MezzeForeign.errored(errorTypeError("eval_bytes_in: context is closed or invalid"), lang);
         try {

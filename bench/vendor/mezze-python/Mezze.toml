@@ -39,6 +39,12 @@ language    = "python"
 install     = "{launcher.graalpy} -m pip install --disable-pip-version-check --no-cache-dir --config-settings=setup-args=-Dblas=none --config-settings=setup-args=-Dlapack=none --config-settings=compile-args=-j1 --target {dest} {packages}"
 runtime_env = "PYTHONPATH"
 runtime_dir = ".deps/python"
+# GraalPy admits several threads into ONE context (it has a GIL), so python is
+# evaluated in the ambient context Mezze itself runs in rather than a per-thread inner
+# one: ~4x cheaper per call and compilable into the caller. Python globals and imported
+# modules are therefore shared by every Mezze thread. `GraalPyWith { config }` still
+# opens an isolated, sandboxed context.
+shared_context = true
 
 # ─── Maven coordinates ─────────────────────────────────────────────
 #

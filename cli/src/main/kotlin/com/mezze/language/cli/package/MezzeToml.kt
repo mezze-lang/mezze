@@ -202,6 +202,15 @@ data class PolyglotTable(
     @SerialName("min_toolchain") val minToolchain: String? = null,
     @SerialName("keep_context_on") val keepContextOn: List<String> = emptyList(),
     @SerialName("native_runtime_compilation") val nativeRuntimeCompilation: Boolean? = null,
+    /**
+     * The language may be evaluated in the AMBIENT context — the one Mezze itself runs
+     * in — instead of a per-thread inner context. Only sound for a guest that tolerates
+     * several threads in one context (GraalPy: a GIL; NOT GraalJS). Its state is then
+     * shared across Mezze threads rather than one interpreter per thread, and a call
+     * costs ~4x less (no cross-context proxy). Sandboxed `open_context` scopes are
+     * unaffected. Default false.
+     */
+    @SerialName("shared_context") val sharedContext: Boolean = false,
     @SerialName("options_if_installed") val optionsIfInstalled: Map<String, String> = emptyMap(),
     val launchers: Map<String, LauncherSpec> = emptyMap(),
     val eval: EvalSpec? = null,
