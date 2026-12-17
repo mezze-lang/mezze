@@ -3773,6 +3773,23 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::execute → InlineForeignExecute (`val`, `args`, by NAME).
+                    if (mr.getFields().size() == 2
+                            && "__native_polyglot_execute".equals(recName)) {
+                        NodeIR exOn = null, exArgs = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) exOn = fld.getValue();
+                            else if ("args".equals(fld.getName())) exArgs = fld.getValue();
+                        }
+                        if (exOn != null && exArgs != null) {
+                            recordFusedEmit("inline-foreign-execute:" + recName);
+                            b.beginInlineForeignExecute();
+                            emitNode(exOn, b, argCount, localMap);
+                            emitNode(exArgs, b, argCount, localMap);
+                            b.endInlineForeignExecute();
+                            return;
+                        }
+                    }
                     // polyglot::check → InlineForeignCheck. One field, `val`, matched by
                     // NAME like the others (core.mz forwards `{ on }` as `{ val = … }`,
                     // so position is not the contract).

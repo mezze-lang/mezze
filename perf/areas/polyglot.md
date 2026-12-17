@@ -656,3 +656,53 @@ Vendored provider changed accordingly; verified with real arguments on primitive
 receivers (`'a-b-c'.split('-')` → 3 parts, `'abc'.replace('b','xyz')` → length 5).
 `new`/`call` still pass a Mezze list to `instantiate`/`execute`, which marshal to a host
 array and never reach python as a foreign list, so they do not have this problem.
+
+## The loop was not compiled: two permanent bailouts, one ours and one Truffle's (2026-12-17)
+
+A sampling profile of the hoisted python read showed `InlinedIntValueProfile.profile`
+and `Unsafe.putInt` as hot frames — interpreter-only profile writes — and JFR frame
+types confirmed only ~16% of steady-state samples were inside a Truffle-compiled root.
+`jdk.graal.compiler.truffle.CompilationFailure` named the causes. Truffle logs neither
+unless asked, and a permanently-failed root simply stays interpreted.
+
+**1. Ours — fixed.** `marshalArgsOrErrored` built its error message with
+`getClass().getSimpleName()` in PE-visible code. Graal inlined `Class.getSimpleName`
+496 times and gave up permanently on the calling root. This sat on the MAIN-context
+path too, so every JVM `invoke_member` loop was affected: with the message behind a
+boundary, JVM invoke goes 322 → ~210 ns and chain×2 ~350 → ~225.
+
+**2. Truffle's — not fixable from here.** A js/python receiver is a cross-context proxy
+(`OtherContextGuestObject`). Sending it a message WITH ARGUMENTS through a cached
+library makes PE inline `migrateArg`/`migrateArgs`, which recurse on "is this argument
+an Object[]?" through a loop PE does not unroll: 495 levels, "Too deep inlining",
+permanent. Tried and measured: argument array opaque behind a boundary (no effect — the
+recursion is in the proxy); argument count and exact classes profiled with `castExact`
+(no effect). `evalInternal` does not return raw objects either — it migrates exactly
+like `evalPublic`. So cached specializations for inner-context `execute` /
+`invoke_member` were removed: they left the WHOLE enclosing loop interpreted. The
+no-argument ops (`read_member`, `as_int`, `read_array`) have nothing to migrate, compile
+fine, and keep theirs — worth 12–15% warm, reversing the earlier cold-regime verdict.
+
+### Where python stands, warm, results checked
+
+| | start of day (warm-equivalent) | now | host |
+|---|---|---|---|
+| attribute read | 520 | **~455** | 16 (25 via the same lambda) |
+| method invoke | 1 810 | **~490** | 28 |
+| execute + as_int, helpers hoisted | 350 | **~290** | 25 |
+
+### What the remaining ~265 ns is, and why it is a design question
+
+The profile puts 43–51% of samples under the cross-context proxy and a third under GIL
+acquire/release. Both exist because Python runs in a per-thread INNER context (design
+A4, chosen because a js context is single-threaded). Every message therefore enters the
+python context, takes the GIL, migrates each argument and the result, and — with
+arguments — cannot be compiled into the caller. Java's 25 ns is one context, no proxy.
+
+GraalPy is not single-threaded: it has a GIL and supports multi-threaded access to one
+context. Evaluating python in the AMBIENT context would remove the proxy, the second
+enter and the PE barrier in one move. That changes isolation semantics (python state
+shared across Mezze threads instead of one interpreter per thread), so it is a decision,
+not an optimisation. An ambient-context probe read 250 ns for the hoisted row, but that
+probe ran BEFORE bailout 1 was fixed, i.e. interpreted; its compiled value is unmeasured
+and is the number that would settle whether the design change is worth making.

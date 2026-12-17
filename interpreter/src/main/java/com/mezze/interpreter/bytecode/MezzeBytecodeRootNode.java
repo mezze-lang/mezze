@@ -48,6 +48,7 @@ import com.oracle.truffle.api.bytecode.Variadic;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
+import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.ReportPolymorphism;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.interop.InteropLibrary;
@@ -612,6 +613,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * <p>The index arrives as a `long`; the guards are the same semantics as the
      * other three (main-context, non-errored receiver only).
      */
+    @ImportStatic(com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.class)
     public static final class InlineForeignReadArray {
         @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
         public static Object doCached(
@@ -627,7 +629,43 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
-        @Specialization(replaces = "doCached")
+        /**
+         * The same op on an INNER-CONTEXT foreign — what js and python always hand over
+         * ({@code evalRaw} tags every result). {@code inInnerContext}'s semantics exactly
+         * (enter, message, re-tag a foreign result, leave in a finally) with the context
+         * resolved once at specialization time and the message sent through a CACHED
+         * library, so the guest call site gets an inline cache instead of an uncached
+         * dispatch per call.
+         */
+        @Specialization(guards = {"innerFast()", "!f.isErrored()", "f.getInnerContextId() != null",
+                                  "f.getInnerContextId().longValue() == cachedCid",
+                                  "ctx != null"}, limit = "3")
+        public static Object doCachedInner(
+                com.mezze.interpreter.values.MezzeForeign f,
+                long index,
+                @Cached("f.getInnerContextId().longValue()") long cachedCid,
+                @Cached("contextFor(f.getInnerContextId())")
+                        com.oracle.truffle.api.TruffleContext ctx,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib,
+                @Bind Node node) {
+            Object prev = ctx.enter(node);
+            try {
+                try {
+                    Object r = new com.mezze.interpreter.values.MezzeForeign(
+                            lib.readArrayElement(f.getDelegate(), index), f.getSourceLanguage());
+                    return r instanceof com.mezze.interpreter.values.MezzeForeign rf
+                            ? rf.withInnerContext(cachedCid) : r;
+                } catch (Throwable t) {
+                    Object bad = com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.readArrayFailure(f, t);
+                    return bad instanceof com.mezze.interpreter.values.MezzeForeign rf
+                            ? rf.withInnerContext(cachedCid) : bad;
+                }
+            } finally {
+                ctx.leave(node, prev);
+            }
+        }
+
+        @Specialization(replaces = {"doCached", "doCachedInner"})
         public static Object doGeneric(Object f, Object index) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .readArrayGeneric(f, index);
@@ -650,6 +688,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * {@code coerceScalar} has a catch at all — stays on the failure path in
      * {@code asLongFailure}, so a successful coercion never pays for it.
      */
+    @ImportStatic(com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.class)
     public static final class InlineForeignAsLong {
         @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
         public static Object doCached(
@@ -664,7 +703,38 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
-        @Specialization(replaces = "doCached")
+        /**
+         * The same op on an INNER-CONTEXT foreign — what js and python always hand over
+         * ({@code evalRaw} tags every result). {@code inInnerContext}'s semantics exactly
+         * (enter, message, re-tag a foreign result, leave in a finally) with the context
+         * resolved once at specialization time and the message sent through a CACHED
+         * library, so the guest call site gets an inline cache instead of an uncached
+         * dispatch per call.
+         */
+        @Specialization(guards = {"innerFast()", "!f.isErrored()", "f.getInnerContextId() != null",
+                                  "f.getInnerContextId().longValue() == cachedCid",
+                                  "ctx != null"}, limit = "3")
+        public static Object doCachedInner(
+                com.mezze.interpreter.values.MezzeForeign f,
+                @Cached("f.getInnerContextId().longValue()") long cachedCid,
+                @Cached("contextFor(f.getInnerContextId())")
+                        com.oracle.truffle.api.TruffleContext ctx,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib,
+                @Bind Node node) {
+            Object prev = ctx.enter(node);
+            try {
+                Object d = f.getDelegate();
+                try {
+                    return com.mezze.interpreter.values.MezzeVariant.ok(lib.asLong(d));
+                } catch (Throwable t) {
+                    return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.asLongFailure(d, t);
+                }
+            } finally {
+                ctx.leave(node, prev);
+            }
+        }
+
+        @Specialization(replaces = {"doCached", "doCachedInner"})
         public static Object doGeneric(Object f) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .asLongGeneric(f);
@@ -690,6 +760,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * guest a dead delegate), so `firstErroredOf` runs before the invoke, exactly as
      * {@code invokeMember} does with `firstErroredArg`.
      */
+    @ImportStatic(com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.class)
     public static final class InlineForeignInvokeMember {
         @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
         public static Object doCached(
@@ -716,11 +787,69 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
+        // NO inner-context specialization here, deliberately. A js or python receiver is a
+        // Truffle cross-context proxy (`OtherContextGuestObject`), and sending it a message
+        // WITH ARGUMENTS cannot be partially evaluated in Truffle 25: the proxy's
+        // `migrateArg`/`migrateArgs` recurse on "is this argument an Object[]?" through a
+        // loop PE does not unroll, so Graal inlines them 495 times, reports "Too deep
+        // inlining", and marks the WHOLE calling root permanently uncompilable — every
+        // other instruction in that loop then runs in the interpreter for the life of the
+        // process. Profiling the argument count and exact classes (`castExact`) does not
+        // help, nor does making the array opaque; both were built and measured. So a
+        // tagged receiver takes doGeneric, whose message sits behind a boundary and leaves
+        // the root compilable. The no-argument ops (read_member, as_int, read_array) have
+        // no array to migrate and DO get the specialization.
+
         /** Errored receiver, inner-context receiver, or a non-String member name. */
         @Specialization(replaces = "doCached")
         public static Object doGeneric(Object f, Object name, Object argsVal) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .invokeMemberGeneric(f, name, argsVal);
+        }
+    }
+
+    /**
+     * polyglot::execute, inlined — the verb on both of python's hot paths (`attr` and
+     * `method` each run a guest helper through it). One-pass argument marshalling and a
+     * CACHED library on both the main-context and the inner-context path.
+     */
+    @Operation
+    @ImportStatic(com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.class)
+    public static final class InlineForeignExecute {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                Object argsVal,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            Object marshalled = com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.marshalArgsOrErrored(argsVal, "args");
+            if (marshalled instanceof com.mezze.interpreter.values.MezzeForeign bad) {
+                return bad;
+            }
+            try {
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        lib.execute(f.getDelegate(), (Object[]) marshalled), f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeFailure(f, t);
+            }
+        }
+
+        // NO inner-context specialization here, deliberately. A js or python receiver is a
+        // Truffle cross-context proxy (`OtherContextGuestObject`), and sending it a message
+        // WITH ARGUMENTS cannot be partially evaluated in Truffle 25: the proxy's
+        // `migrateArg`/`migrateArgs` recurse on "is this argument an Object[]?" through a
+        // loop PE does not unroll, so Graal inlines them 495 times, reports "Too deep
+        // inlining", and marks the WHOLE calling root permanently uncompilable — every
+        // other instruction in that loop then runs in the interpreter for the life of the
+        // process. Profiling the argument count and exact classes (`castExact`) does not
+        // help, nor does making the array opaque; both were built and measured. So a
+        // tagged receiver takes doGeneric, whose message sits behind a boundary and leaves
+        // the root compilable. The no-argument ops (read_member, as_int, read_array) have
+        // no array to migrate and DO get the specialization.
+
+
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, Object argsVal) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeGeneric(f, argsVal);
         }
     }
 
@@ -787,6 +916,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * takes the zero-overhead path, which is what this specialization is; everything
      * else falls through to {@code readMemberOn}, which keeps the old behaviour.
      */
+    @ImportStatic(com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.class)
     public static final class InlineForeignReadMember {
         @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
         public static Object doCached(
@@ -803,8 +933,45 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             }
         }
 
+        /**
+         * The same op on an INNER-CONTEXT foreign — what js and python always hand over
+         * ({@code evalRaw} tags every result). {@code inInnerContext}'s semantics exactly
+         * (enter, message, re-tag a foreign result, leave in a finally) with the context
+         * resolved once at specialization time and the message sent through a CACHED
+         * library, so the guest call site gets an inline cache instead of an uncached
+         * dispatch per call.
+         */
+        @Specialization(guards = {"innerFast()", "!f.isErrored()", "f.getInnerContextId() != null",
+                                  "f.getInnerContextId().longValue() == cachedCid",
+                                  "ctx != null"}, limit = "3")
+        public static Object doCachedInner(
+                com.mezze.interpreter.values.MezzeForeign f,
+                String name,
+                @Cached("f.getInnerContextId().longValue()") long cachedCid,
+                @Cached("contextFor(f.getInnerContextId())")
+                        com.oracle.truffle.api.TruffleContext ctx,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib,
+                @Bind Node node) {
+            Object prev = ctx.enter(node);
+            try {
+                Object recv = f.getDelegate();
+                try {
+                    Object r = new com.mezze.interpreter.values.MezzeForeign(
+                            lib.readMember(recv, name), f.getSourceLanguage());
+                    return r instanceof com.mezze.interpreter.values.MezzeForeign rf
+                            ? rf.withInnerContext(cachedCid) : r;
+                } catch (Throwable t) {
+                    Object bad = com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.readMemberFailure(f, recv, name, t);
+                    return bad instanceof com.mezze.interpreter.values.MezzeForeign rf
+                            ? rf.withInnerContext(cachedCid) : bad;
+                }
+            } finally {
+                ctx.leave(node, prev);
+            }
+        }
+
         /** Errored receiver, inner-context receiver, or a non-String member name. */
-        @Specialization(replaces = "doCached")
+        @Specialization(replaces = {"doCached", "doCachedInner"})
         public static Object doGeneric(Object f, Object name) {
             return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives
                     .readMemberGeneric(f, name);

@@ -1473,3 +1473,25 @@ polyglot	py_method_helper_listargs_hoisted	1670000	1e7	1	polyglot_python:11	2026
 polyglot	py_method_helper_varargs_hoisted	388000	1e7	1	polyglot_python:12	2026-12-17
 polyglot	py_WARM_method_invoke_varargs	565000	1e7	1	polyglot_python:4	2026-12-17
 # provider method 1 810 -> 565 ns, 3.2x. Checked with real args on primitives (row 13).
+# 2026-12-17, late: A SILENT PERMANENT COMPILATION BAILOUT on every polyglot call with
+# arguments. `marshalArgsOrErrored` built its type-mismatch message with
+# getClass().getSimpleName() in PE-visible code; Graal inlined Class.getSimpleName 496
+# times, reported "Too deep inlining" and marked the calling root PERMANENTLY
+# uncompilable, so the loop ran in the Truffle interpreter for the life of the process.
+# Found via JFR jdk.graal.compiler.truffle.CompilationFailure after a sampling profile
+# showed interpreter-only profile writes in a "compiled" loop. Fixed (message behind a
+# boundary). WARM, results checked (got=) on every run:
+polyglot	jvm_read_after_bailout_fix	100000	2e6	1	polyglot_jvm:4	2026-12-17
+polyglot	jvm_invoke_after_bailout_fix	210000	2e6	1	polyglot_jvm:5	2026-12-17
+polyglot	jvm_chain2_after_bailout_fix	225000	2e6	1	polyglot_jvm:10	2026-12-17
+# jvm invoke 322 -> ~210, chain x2 ~350 -> ~225.
+# !! polyglot_jvm row 11 (chain x3) returns got=0: Integer.valueOf(..) crosses back as a
+# PRIMITIVE, which has no `intValue` member, so every iteration is an Err. That row has
+# only ever been read for its timing, so `jvm_chain_marginal_link 288` (2026-12-16) is an
+# ERROR-PATH number and is withdrawn. Not verified whether HEAD~ printed 0 as well.
+polyglot	py_attr_read_final	455000	1e7	1	polyglot_python:3	2026-12-17
+polyglot	py_method_invoke_final	490000	1e7	1	polyglot_python:4	2026-12-17
+polyglot	py_attr_both_hoisted_final	290000	1e7	1	polyglot_python:5	2026-12-17
+# python read 520 -> 455, invoke 565 -> 490, hoisted 350 -> 290: the cached
+# inner-context specializations for the NO-ARGUMENT ops (as_int here), re-tested WARM
+# after their earlier cold-regime "no gain" verdict (which is hereby reversed: 12-15%).

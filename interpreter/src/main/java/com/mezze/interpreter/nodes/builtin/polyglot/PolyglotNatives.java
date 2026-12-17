@@ -377,6 +377,25 @@ public final class PolyglotNatives {
         }
     }
 
+    /**
+     * The live TruffleContext for an inner-context id, or null if closed/unknown. For the
+     * CACHED inner-context specializations in MezzeBytecodeRootNode, which resolve it
+     * once at specialization time; {@link #inInnerContext} pays this boundary + map read
+     * on every value op. Sound to cache: ids come from a monotonic counter, never reused.
+     */
+    @TruffleBoundary
+    public static com.oracle.truffle.api.TruffleContext contextFor(Long cid) {
+        if (cid == null) return null;
+        return innerContexts().byId.get(cid);
+    }
+
+    /** A/B switch for the inner-context fast path (JVM launcher measurement only). */
+    private static final boolean INNER_FAST = !"1".equals(System.getenv("MEZZE_NO_INNER_FAST"));
+
+    public static boolean innerFast() {
+        return INNER_FAST;
+    }
+
     @TruffleBoundary
     private static InnerContexts innerContexts() {
         return MezzeContext.get(null).nativeState(InnerContexts.class, InnerContexts::new);
@@ -1207,7 +1226,23 @@ public final class PolyglotNatives {
             }
             return bad != null ? bad : out;
         }
-        throw new NativeTypeMismatchException(
+        throw notASeq(v, name);
+    }
+
+    /**
+     * The type-mismatch failure of {@link #marshalArgsOrErrored}, BEHIND A BOUNDARY — and
+     * that is not tidiness. Built inline, the message's `getClass().getSimpleName()` was
+     * visible to partial evaluation, which inlined `Class.getSimpleName` into itself 496
+     * times and gave up with "Too deep inlining, probably caused by recursive inlining":
+     * a PERMANENT bailout, so every root that marshals polyglot arguments — any
+     * invoke_member or execute in a loop — was never compiled and ran in the interpreter
+     * for the life of the process. Nothing reported it; it was found in the JFR
+     * `truffle.CompilationFailure` events after a sampling profile showed the "compiled"
+     * loop executing interpreter-only profile writes.
+     */
+    @TruffleBoundary
+    private static NativeTypeMismatchException notASeq(Object v, String name) {
+        return new NativeTypeMismatchException(
             "Expected Seq for field '" + name + "', got: " +
             (v == null ? "null" : v.getClass().getSimpleName()));
     }
@@ -1611,6 +1646,19 @@ public final class PolyglotNatives {
     public static boolean isExecutable(MezzeRecord args) {
         MezzeForeign f = asForeign(args);
         return InteropLibrary.getUncached().isExecutable(f.getDelegate());
+    }
+
+    /** The generic half of {@code execute} for InlineForeignExecute; old behaviour exactly. */
+    public static Object executeGeneric(Object fObj, Object argsVal) {
+        MezzeRecord args = MezzeRecord.fromFields(
+                new String[]{"val", "args"}, new Object[]{fObj, argsVal});
+        return inInnerContext(args, null, () -> execute(args));
+    }
+
+    /** The failure half of an execute whose caller already used a cached library. */
+    @TruffleBoundary
+    public static MezzeForeign executeFailure(MezzeForeign f, Throwable t) {
+        return MezzeForeign.errored(translateException(t), f.getSourceLanguage());
     }
 
     @TruffleBoundary
