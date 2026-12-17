@@ -1,0 +1,70 @@
+# polyglot_tax — does merely USING a guest language slow Mezze's own code?
+#
+# Found while decomposing python interop: a trivial user-defined effect op, performed
+# under a handler installed once, cost ~95 ns in a program that had evaluated python,
+# where effect performs elsewhere in the ledger cost a few ns. This case is ONE binary
+# running ONE pure-Mezze kernel (no interop inside the loop at all):
+#   ./polyglot_tax 0   -> the kernel, no guest ever touched
+#   ./polyglot_tax 1   -> one `Python.eval` first, then the identical kernel
+# so the only difference between the two runs is that a guest context exists.
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::effects::args::{ SystemArgs, argv }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use mezze_python::python::{ Python, GraalPy }
+use std::collections::seq
+use std::int
+
+let iters = 50000000
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+effect Ping where {
+  ping: { n: Int } -> Result Int Int <Ping>,
+}
+impl Ping for Pinger where {
+  ping = { n } -> if n < 0 then Err { error = n } else Ok { val = n },
+}
+
+let ping_loop = { n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match Ping.ping { n = n } is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    ping_loop { n = n - 1, acc = acc + got }
+
+let plain_ok = { n } -> if n < 0 then Err { error = n } else Ok { val = n }
+let plain_loop = { n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match plain_ok { n = n } is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    plain_loop { n = n - 1, acc = acc + got }
+
+let ps_per = { n, t0, t1 } -> duration_to_nanos { d = sub_duration { a = t1, b = t0 } } * 1000 / n
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in perform GraalPy in do
+  let args = argv {}
+  let touch = arg_at { args = args, i = 0, def = 0 }
+  let kern = arg_at { args = args, i = 1, def = 1 }
+  let warm = if touch == 1 then (match Python.eval { source = "1 + 1" }.int {} is
+    Ok { val = v } -> v
+    Err { ... } -> 0 - 1) else 0
+  if kern == 1 then do
+    perform Pinger in ping_loop { n = 20000000, acc = 0 }
+    let t0 = monotonic {}
+    let g = perform Pinger in ping_loop { n = iters, acc = 0 }
+    let t1 = monotonic {}
+    println { msg = "guest_touched=$(int::to_str { n = touch }) (py=$(int::to_str { n = warm }))  effect perform  $(int::to_str { n = ps_per { n = iters, t0 = t0, t1 = t1 } }) ps/iter  got=$(int::to_str { n = g })" }
+  else do
+    plain_loop { n = 20000000, acc = 0 }
+    let t0 = monotonic {}
+    let g = plain_loop { n = iters, acc = 0 }
+    let t1 = monotonic {}
+    println { msg = "guest_touched=$(int::to_str { n = touch }) (py=$(int::to_str { n = warm }))  plain call      $(int::to_str { n = ps_per { n = iters, t0 = t0, t1 = t1 } }) ps/iter  got=$(int::to_str { n = g })" }

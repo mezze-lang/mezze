@@ -612,3 +612,47 @@ rather than an optimisation.
 The one exception, and the reason `check` was worth doing, is an op that touches no
 guest at all. Those can skip both the bracket and the dispatch, and `check` is the only
 one of them on a hot path today.
+
+## RETRACTION — the python and js cases were under-warmed (2026-12-17)
+
+Every `polyglot_python` / `polyglot_js` number recorded above this section was taken
+with 1e6 iterations after a 1e5 warm-up. With GraalPy loaded that window closes before
+the JIT has finished. It was caught by a control, not by suspicion: a trivial
+user-defined effect op read 95 ns in the python case and 12 ns in a dedicated
+long-window case. The case now runs 1e7 after 3e6. Warm, three tight runs each:
+
+| | cold figure | **warm** | host |
+|---|---|---|---|
+| one verb, handler installed once | — | **25** | — |
+| `check` via the provider method | 81 | **56** | — |
+| attribute read | 811 | **520** | 16 (25 via the same lambda) |
+| method invoke | ~2 100 | **1 810 → 565** (below) | 28 |
+
+Consequences for earlier claims. The "per-verb wrapper is ~80–146 ns" figures are cold;
+warm it is ~25 ns per perform plus ~30 ns when the provider method installs the Runtime
+handler per call. The Source-cache "1.86x" was measured cold and before `eval_helper`;
+with the helpers on `eval_helper` it no longer shows on these rows (506 vs 520) and its
+warm value on a plain `eval_in`-per-call program is unmeasured. The eval_helper contract
+check (row 7) is correctness and unaffected. `polyglot_js` has NOT been re-run warm yet.
+
+The hypothesis that a guest context de-optimises Mezze's own code was tested directly
+(`bench/cases/polyglot_tax`, one binary, with and without a `Python.eval` first) and is
+refuted: effect perform 12.3 → 14.6 ns, plain call unchanged.
+
+## Method arguments: a foreign list star-unpacked in python cost ~1 280 ns
+
+Warm, invoke was 3.5x the read with only `box_list` of an EMPTY list as extra work.
+`box_list` is cheap (a view); the cost is python unpacking a foreign list through
+interop in `lambda o, n, a: getattr(o, n)(*a)`. Passing the arguments positionally to
+`lambda o, n, *a: …` gives python a native tuple:
+
+| | ns |
+|---|---|
+| helper, args as one foreign list (hoisted) | 1 670 |
+| helper, args positional (hoisted) | **388** |
+| provider `method`, before → after | 1 810 → **565** (3.2x) |
+
+Vendored provider changed accordingly; verified with real arguments on primitive
+receivers (`'a-b-c'.split('-')` → 3 parts, `'abc'.replace('b','xyz')` → length 5).
+`new`/`call` still pass a Mezze list to `instantiate`/`execute`, which marshal to a host
+array and never reach python as a foreign list, so they do not have this problem.

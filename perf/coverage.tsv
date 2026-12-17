@@ -1442,3 +1442,34 @@ polyglot	py_method_invoke_eval_helper	2102000	1e6	1	polyglot_python:4	2026-12-17
 # invoke row is the noisier one). Short of the 441 ns ceiling: eval_helper is itself a
 # VERB, so it pays the structural per-crossing cost (~145 ns left over the hoisted row).
 # Since the start of the day: read 1 221 -> 811, invoke 4 366 -> ~2 100. Host: 15 / 29.
+# !! RETRACTION, 2026-12-17: EVERY polyglot_python / polyglot_js ROW ABOVE WAS UNDER-WARMED.
+# The cases ran 1e6 iterations after a 1e5 warm-up; with GraalPy loaded the JIT had not
+# finished inside that window. Caught when a TRIVIAL USER EFFECT read 95 ns there and
+# 12 ns in bench/cases/polyglot_tax (5e7 iterations, 2e7 warm-up). polyglot_python now
+# runs 1e7 after a 3e6 warm-up. The earlier rows stay for the record; their RATIOS between
+# arms measured in one run are still indicative, their absolute values are not.
+# WARM BASELINE (3 runs each, tight):
+polyglot	py_WARM_user_effect_1op	15000	1e7	1	polyglot_python:10	2026-12-17
+polyglot	py_WARM_check_handler_once	25000	1e7	1	polyglot_python:8	2026-12-17
+polyglot	py_WARM_check_via_method	56000	1e7	1	polyglot_python:2	2026-12-17
+polyglot	py_WARM_attr_read	520000	1e7	1	polyglot_python:3	2026-12-17
+polyglot	py_WARM_attr_lambda_hoisted	365000	1e7	1	polyglot_python:6	2026-12-17
+polyglot	py_WARM_attr_both_hoisted	350000	1e7	1	polyglot_python:5	2026-12-17
+polyglot	py_WARM_method_invoke_listargs	1810000	1e7	1	polyglot_python:4	2026-12-17
+polyglot	HOST_py_getMember_2e7	16000	2e7	1	PolyglotBaseline:8	2026-12-17
+polyglot	HOST_py_invokeMember_2e7	28000	2e7	1	PolyglotBaseline:9	2026-12-17
+polyglot	HOST_py_getattr_lambda_2e7	25000	2e7	1	PolyglotBaseline:10	2026-12-17
+# DOES A GUEST CONTEXT TAX MEZZE'S OWN CODE? bench/cases/polyglot_tax, one binary, one
+# pure-Mezze kernel, with and without a Python.eval first: plain call ~2.5 ns either way;
+# effect perform 12.3 ns untouched, 14.6 after. A ~2 ns tax. The "guest context
+# de-optimises the engine" hypothesis is REFUTED.
+polyglot	tax_effect_perform_no_guest	12300	5e7	1	polyglot_tax:0,1	2026-12-17
+polyglot	tax_effect_perform_guest_touched	14600	5e7	1	polyglot_tax:1,1	2026-12-17
+# METHOD ARGS POSITIONAL, 2026-12-17. The provider's method helper took its arguments as
+# ONE foreign list and star-unpacked it in python: `lambda o, n, a: getattr(o, n)(*a)`.
+# Unpacking a FOREIGN list through interop costs ~1 280 ns. Passing them positionally to
+# `lambda o, n, *a: …` hands python a native tuple.
+polyglot	py_method_helper_listargs_hoisted	1670000	1e7	1	polyglot_python:11	2026-12-17
+polyglot	py_method_helper_varargs_hoisted	388000	1e7	1	polyglot_python:12	2026-12-17
+polyglot	py_WARM_method_invoke_varargs	565000	1e7	1	polyglot_python:4	2026-12-17
+# provider method 1 810 -> 565 ns, 3.2x. Checked with real args on primitives (row 13).

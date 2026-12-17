@@ -18,7 +18,7 @@ use std::polyglot::core::{ Polyglot, Runtime }
 use std::collections::seq
 use std::int
 
-let iters = 1000000
+let iters = 10000000
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
   Some { val } -> match int::from_str { s = val } is
@@ -96,6 +96,71 @@ let halfhoist_loop = { fn, o, n, acc } ->
       Err { ... } -> 0
     halfhoist_loop { fn = fn, o = o, n = n - 1, acc = acc + got }
 
+## 8 / 9 — WHAT A VERB'S ~80 ns IS MADE OF. Row 2 is `o.check {}`: a method on the
+## provider's newtype whose body is `perform Runtime in Polyglot.check { on = it }`, so
+## it installs the Runtime handler PER CALL, performs the op, and allocates + matches a
+## Result. Row 8 performs `Polyglot.check` directly under a handler installed ONCE
+## outside the loop (row 2 minus row 8 = the per-call handler install + method hop).
+## Row 9 calls a plain Mezze function returning the same Result shape, matched the same
+## way (the floor: Result allocation + match + loop, no effect at all).
+let direct_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match Polyglot.check { on = o } is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    direct_loop { o = o, n = n - 1, acc = acc + got }
+
+let plain_ok = { o, n } -> if n < 0 then Err { error = n } else Ok { val = o }
+
+let floor_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match plain_ok { o = o, n = n } is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    floor_loop { o = o, n = n - 1, acc = acc + got }
+
+## 10 — THE CONTROL FOR ROW 8: a user effect with ONE op whose body is as trivial as
+## `check`'s, performed in the same loop shape under a handler installed once. If this
+## is a few ns, effects are cheap and the Polyglot effect specifically is slow; if it is
+## ~80 ns too, the cost is `perform` itself in this shape.
+effect Ping where {
+  ping: { o: PyForeign, n: Int } -> Result PyForeign Int <Ping>,
+}
+impl Ping for Pinger where {
+  ping = { o, n } -> if n < 0 then Err { error = n } else Ok { val = o },
+}
+
+let ping_loop = { o, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match Ping.ping { o = o, n = n } is
+      Ok { ... } -> 1
+      Err { ... } -> 0
+    ping_loop { o = o, n = n - 1, acc = acc + got }
+
+## 11 / 12 — WHY INVOKE IS 3.5x THE READ. The provider's method helper is
+## `lambda o, n, a: getattr(o, n)(*a)` with the arguments boxed into ONE foreign list,
+## which python must star-unpack through interop. Row 11 is that shape with everything
+## else hoisted; row 12 passes the arguments POSITIONALLY to `lambda o, n, *a: …`, so
+## python receives a native tuple and there is no foreign list at all.
+let listargs_loop = { fn, o, nm, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match Polyglot.as_int { on = Polyglot.execute { on = fn, args = [o, nm, Polyglot.box_list { elems = [], lang = "python" }] } } is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    listargs_loop { fn = fn, o = o, nm = nm, n = n - 1, acc = acc + got }
+
+let varargs_loop = { fn, o, nm, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match Polyglot.as_int { on = Polyglot.execute { on = fn, args = [o, nm] } } is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    varargs_loop { fn = fn, o = o, nm = nm, n = n - 1, acc = acc + got }
+
 let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
@@ -111,14 +176,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   match o.check {} is
     Err { ... } -> println { msg = "python object eval FAILED" }
     Ok { ... } -> do
-      if want { sel = sel, row = 1 } then control_loop { n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 3 } then read_loop { o = o, n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 1 } then control_loop { n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 2 } then wrapper_loop { o = o, n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 3 } then read_loop { o = o, n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 4 } then invoke_loop { o = o, n = 3000000, acc = 0 } else 0
       let fn = Polyglot.eval_in { ctx = o, source = "lambda o, n: getattr(o, n)" }
       let nm = Polyglot.box_str { val = "v", lang = "python" }
-      if want { sel = sel, row = 5 } then hoisted_loop { fn = fn, o = o, nm = nm, n = 100000, acc = 0 } else 0
-      if want { sel = sel, row = 6 } then halfhoist_loop { fn = fn, o = o, n = 100000, acc = 0 } else 0
+      if want { sel = sel, row = 5 } then hoisted_loop { fn = fn, o = o, nm = nm, n = 3000000, acc = 0 } else 0
+      if want { sel = sel, row = 6 } then halfhoist_loop { fn = fn, o = o, n = 3000000, acc = 0 } else 0
 
       if want { sel = sel, row = 1 } then do
         let a0 = monotonic {}
@@ -178,4 +243,60 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
           Ok { val = v } -> v
           Err { ... } -> 0 - 1
         println { msg = "  eval_helper same object: $(int::to_str { n = hs }) (want 1)   eval_in same object: $(int::to_str { n = es }) (want 0)" }
+      else {}
+
+      if want { sel = sel, row = 8 } then do
+        direct_loop { o = o, n = 3000000, acc = 0 }
+        let g0 = monotonic {}
+        let gg = direct_loop { o = o, n = iters, acc = 0 }
+        let g1 = monotonic {}
+        say { label = "check, handler installed ONCE", per = ns_per { n = iters, t0 = g0, t1 = g1 }, got = gg }
+      else {}
+
+      if want { sel = sel, row = 9 } then do
+        floor_loop { o = o, n = 3000000, acc = 0 }
+        let h0 = monotonic {}
+        let hg = floor_loop { o = o, n = iters, acc = 0 }
+        let h1 = monotonic {}
+        say { label = "plain fn returning a Result  ", per = ns_per { n = iters, t0 = h0, t1 = h1 }, got = hg }
+      else {}
+
+      if want { sel = sel, row = 10 } then do
+        let pg0 = perform Pinger in ping_loop { o = o, n = 3000000, acc = 0 }
+        let i0 = monotonic {}
+        let ig = perform Pinger in ping_loop { o = o, n = iters, acc = 0 }
+        let i1 = monotonic {}
+        say { label = "user effect, 1 op, same shape", per = ns_per { n = iters, t0 = i0, t1 = i1 }, got = ig }
+      else {}
+
+      if want { sel = sel, row = 11 } then do
+        let mfn = Polyglot.eval_helper { ctx = o, source = "lambda o, n, a: getattr(o, n)(*a)" }
+        let mnm = Polyglot.box_str { val = "get", lang = "python" }
+        listargs_loop { fn = mfn, o = o, nm = mnm, n = 3000000, acc = 0 }
+        let j0 = monotonic {}
+        let jg = listargs_loop { fn = mfn, o = o, nm = mnm, n = iters, acc = 0 }
+        let j1 = monotonic {}
+        say { label = "method, args as ONE foreign list", per = ns_per { n = iters, t0 = j0, t1 = j1 }, got = jg }
+      else {}
+
+      if want { sel = sel, row = 12 } then do
+        let vfn = Polyglot.eval_helper { ctx = o, source = "lambda o, n, *a: getattr(o, n)(*a)" }
+        let vnm = Polyglot.box_str { val = "get", lang = "python" }
+        varargs_loop { fn = vfn, o = o, nm = vnm, n = 3000000, acc = 0 }
+        let k0 = monotonic {}
+        let kg = varargs_loop { fn = vfn, o = o, nm = vnm, n = iters, acc = 0 }
+        let k1 = monotonic {}
+        say { label = "method, args POSITIONAL (*a)    ", per = ns_per { n = iters, t0 = k0, t1 = k1 }, got = kg }
+      else {}
+
+      # 13 — `method` with REAL arguments, on a primitive receiver (the case the getattr
+      # helper exists for): 'a-b-c'.split('-') has 3 parts; 'abc'.replace('b','xyz') is 5 long.
+      if want { sel = sel, row = 13 } then do
+        let parts = match Python.eval { source = "'a-b-c'" }.method { name = "split", args = [Python.eval { source = "'-'" }] }.method { name = "__len__", args = [] }.int {} is
+          Ok { val = v } -> v
+          Err { ... } -> 0 - 1
+        let repl = match Python.eval { source = "'abc'" }.method { name = "replace", args = [Python.eval { source = "'b'" }, Python.eval { source = "'xyz'" }] }.method { name = "__len__", args = [] }.int {} is
+          Ok { val = v } -> v
+          Err { ... } -> 0 - 1
+        println { msg = "  method with args: split parts=$(int::to_str { n = parts }) (want 3)   replace len=$(int::to_str { n = repl }) (want 5)" }
       else {}

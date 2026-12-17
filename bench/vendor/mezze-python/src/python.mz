@@ -21,6 +21,7 @@
 # — drains any iterable), `call`/`method`/`new`, and `int`/`float`/`str`/`bool`/
 # `is_none`/`type_name`. Mirrors std::polyglot::jvm's shape with Python vocabulary.
 use std::polyglot::core::{ InteropError, Polyglot, Runtime, Foreign }
+use std::collections::seq
 
 ## Opaque handle to a Python object. Wraps the public `Foreign` handle (never the
 ## internal native primitive); the newtype gives Mezze-level type safety against
@@ -133,9 +134,14 @@ impl PyForeign where {
   ##
   ##   Python.eval { source = "'abc'" }.method { name = "upper", args = [] }.str {}   # "ABC"
   method = { it, name, args } ->
+  ##
+  ## The arguments go POSITIONALLY to a `*a` helper, not boxed into one foreign list:
+  ## python star-unpacking a FOREIGN list through interop measured ~1 280 ns per call
+  ## (bench/cases/polyglot_python rows 11/12: 1 670 ns against 388), where `*a` arrives
+  ## as a native tuple.
     perform Runtime in Polyglot.execute {
-      on = Polyglot.eval_helper { ctx = it, source = "lambda o, n, a: getattr(o, n)(*a)" },
-      args = [it, Polyglot.box_str { val = name, lang = "python" }, Polyglot.box_list { elems = args, lang = "python" }],
+      on = Polyglot.eval_helper { ctx = it, source = "lambda o, n, *a: getattr(o, n)(*a)" },
+      args = seq::concat { xs = [it, Polyglot.box_str { val = name, lang = "python" }], ys = args },
     },
   ## Instantiate a class — Python `Cls(*args)`.
   new    = { it, args } ->
