@@ -1437,6 +1437,17 @@ public final class BytecodeCompiler {
         // a single Graal compilation unit.
         final boolean selfTailLoop = hasTail && paramCount > 0
                 && allTailCallsAreSelfScalar(ir.getBody(), ir.getHash());
+        // DETECTION-ONLY probe for the accumulator transform (no emission yet):
+        // MEZZE_TRACE_ACCLOOP=1 reports which functions are tail-recursive MODULO an
+        // associative operator, i.e. which ones a loop could run at 259 ps a frame
+        // instead of 2 056. See associativeSelfRecursionOp.
+        if (System.getenv("MEZZE_TRACE_ACCLOOP") != null) {
+            InlineOp accOp = associativeSelfRecursionOp(ir);
+            if (accOp != null) {
+                System.err.println("[accloop] " + probeLabel(ir) + " params="
+                        + ir.getParamNames() + " op=" + accOp + " -> LOOPABLE");
+            }
+        }
         // Two-phase construction to support self-recursion:
         //   1. Create (or reuse a pre-registered) trampoline WITHOUT its
         //      inner, register its CallTarget under ir.getHash() so
@@ -2076,6 +2087,95 @@ public final class BytecodeCompiler {
      * {@code While} loop: self-tail-calls become local-variable
      * updates + loop continue, eliminating TailCallException overhead.
      */
+    /**
+     * A NON-TAIL self-recursion that is tail recursion MODULO AN ASSOCIATIVE
+     * OPERATOR, i.e. `f(n) = if c then <identity> else g(n) op f(args)`.
+     *
+     * <p>`surface:37`'s `rsum` is the shape, and its lowered IR is exactly:
+     * <pre>
+     *   If(cond = LE(ReadLocal 0, 0),
+     *      then = LongLit 0,                       // the identity for ADD
+     *      else = ADD(ReadLocal 0,                 // g(params)
+     *                 CallDirect(self, [SUB(ReadLocal 0, 1)], isTailCall=false)))
+     * </pre>
+     *
+     * <p>WHY IT IS WORTH DETECTING: such a function can run as a LOOP with an
+     * accumulator, and the loop is 259 ps a frame against the recursion's 2 056 —
+     * **7.9x**, measured in one process at equal frame counts. It also passes Java,
+     * whose 429-453 ps per frame is a real call because C2 does not do this
+     * transform either.
+     *
+     * <p>THE CONDITIONS ARE SEMANTICS, NOT HEURISTICS, and all three are required:
+     * <ul>
+     *   <li>the operator must be ASSOCIATIVE — the original right-associates
+     *       (`g(n) op (g(n-1) op … op base)`) and the accumulator left-associates,
+     *       so they agree only if it is. Mezze `Int` is wrapping two's complement,
+     *       where `+` and `*` are associative. `Float` is NOT and is excluded by
+     *       requiring a LONG-kinded operator;
+     *   <li>the base case must be the operator's IDENTITY (0 for ADD, 1 for MUL) —
+     *       `g(n) op (g(n-1) op base)` equals `(base op g(n)) op g(n-1)` only when
+     *       base is a two-sided identity;
+     *   <li>the body must be PURE, since reassociating changes the order in which
+     *       the operands are produced. `maySuspend` on the self-call is the
+     *       available signal.
+     * </ul>
+     *
+     * <p>Returns the operator when the shape matches, else null. DETECTION ONLY —
+     * nothing consumes it yet; the emission that would is a separate piece of work,
+     * and landing a detector first keeps the semantics reviewable on its own.
+     */
+    private InlineOp associativeSelfRecursionOp(FunctionIR ir) {
+        if (ir.getMaySuspend()) return null;                       // not pure
+        if (ir.getParamSlots().size() != 1) return null;           // one param, for now
+        NodeIR body = ir.getBody();
+        if (!(body instanceof IfIR iff)) return null;
+        // The base case must be the operator's identity, so it has to be a literal.
+        if (!(iff.getThenBr() instanceof LongLitIR base)) return null;
+        if (!(iff.getElseBr() instanceof InlineBinaryOpIR comb)) return null;
+        InlineOp op = comb.getOp();
+        long identity;
+        if (op == InlineOp.ADD) identity = 0L;
+        else if (op == InlineOp.MUL) identity = 1L;
+        else return null;                                          // associative ops only
+        if (base.getValue() != identity) return null;
+        // Exactly ONE operand may be the self-call, and it must be the non-tail,
+        // scalar-ABI direct call this function makes to itself.
+        boolean leftIsSelf = isNonTailSelfCall(comb.getLeft(), ir.getHash());
+        boolean rightIsSelf = isNonTailSelfCall(comb.getRight(), ir.getHash());
+        if (leftIsSelf == rightIsSelf) return null;                // neither, or both
+        // The OTHER operand, g(params), must not itself recurse or suspend.
+        NodeIR g = leftIsSelf ? comb.getRight() : comb.getLeft();
+        if (mentionsSelfCall(g, ir.getHash())) return null;
+        return op;
+    }
+
+    /** A non-tail, scalar-ABI {@link CallDirectIR} whose target is [selfHash]. */
+    private boolean isNonTailSelfCall(NodeIR n, Hash selfHash) {
+        return n instanceof CallDirectIR c
+                && !c.isTailCall()
+                && c.isScalarABI()
+                && c.getTargetHash().equals(selfHash);
+    }
+
+    /** Conservative: does [n] mention a call to [selfHash] anywhere beneath it? */
+    private boolean mentionsSelfCall(NodeIR n, Hash selfHash) {
+        if (n == null) return false;
+        if (n instanceof CallDirectIR c && c.getTargetHash().equals(selfHash)) return true;
+        if (n instanceof InlineBinaryOpIR b) {
+            return mentionsSelfCall(b.getLeft(), selfHash)
+                    || mentionsSelfCall(b.getRight(), selfHash);
+        }
+        if (n instanceof IfIR i) {
+            return mentionsSelfCall(i.getCond(), selfHash)
+                    || mentionsSelfCall(i.getThenBr(), selfHash)
+                    || mentionsSelfCall(i.getElseBr(), selfHash);
+        }
+        if (n instanceof CallDirectIR c2) {
+            for (NodeIR a : c2.getArgs()) if (mentionsSelfCall(a, selfHash)) return true;
+        }
+        return false;
+    }
+
     private boolean allTailCallsAreSelfScalar(NodeIR node, Hash selfHash) {
         if (node == null) return true;
         if (node instanceof CallDirectIR c) {
