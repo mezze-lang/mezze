@@ -447,3 +447,42 @@ left as it was found, with the manifest carrying a warning.
 
 **PYTHON remains at zero** and is now known to be gated behind the same wall: a
 provider package has to compile, and the one published polyglot provider does not.
+
+## JS INTEROP BUILDS AGAIN (2026-12-17)
+
+Fixed rather than reported. `mezze-js` 0.5.1 is patched in `bench/vendor/mezze-js`
+(`bash bench/vendor/link.sh` installs it into the three cases' gitignored `.deps`):
+
+1. `let _ = …` -> the expression on its own line (P0128).
+2. `impl Result JsForeign InteropError` REMOVED (V0406). Callers lose the
+   Result-chaining ergonomic, so the case's three `.check {}`-on-a-Result sites are
+   rewritten as the matches they desugar to; chaining on a bare `JsForeign` is
+   untouched, which is what the kernels use.
+
+**THE FOUR CACHED OPS ARE EMITTED FOR JS** — verified in the bytecode dump
+(`InlineForeignReadMember`, `InvokeMember`, `AsLong`, `ReadArray`). They live in
+language-agnostic `PolyglotNatives`/`core.mz`, so every guest inherits them.
+
+| row | ns/iter | host protocol | off by |
+|---|---|---|---|
+| control (no guest) | 11 | — | — |
+| read (matched) | 309 | 10.4 | **~30x** |
+| read (dot-chain) | 307 | — | chain - matched = **-2 ns** |
+| invoke | 415 | 27.1 | ~15x |
+| index | 329 | — | — |
+| guest init (first eval) | 233 ms | — | — |
+| eval, same source | 13 us/iter | — | — |
+
+**NOT COMPARABLE TO THE NOV-12 ROWS, and the reason matters.** `c06447124`
+(2026-12-13) migrated this case to mezze-js **0.6.0** after that binary was built, and
+this build adapts that source back to **0.5.1** — three different programs. The
+earlier 176 -> 309 reading is not a regression; it is a different source. These rows
+are the new baseline and the Nov-12 ones are retired.
+
+**WHAT IS NEW AND OPEN: JS is ~30x the host protocol where the JVM is 8.3x.** Same
+four cached ops, same wrapper, so the 4x relative difference is in the provider or
+the guest, not in the shared layer. The dot-chain spelling is free (-2 ns), so it is
+not the spelling. Undiagnosed.
+
+**PYTHON is still zero**, and now the route is clear: it needs a provider package,
+and the pattern for patching one is established here.

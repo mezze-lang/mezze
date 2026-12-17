@@ -1278,3 +1278,20 @@ polyglot	jvm_chain_marginal_link	288000	2e6	1	polyglot_jvm:10-11	2026-12-16
 # kept on the 'might help elsewhere' argument: it skips normalizeArgs' parameterCount
 # ==1 raw-record probe, a real correctness surface, and an unmeasured benefit does not
 # pay for that. DO NOT RE-ATTEMPT without a case that shows a win.
+# JS INTEROP BUILDS AGAIN, 2026-12-17. mezze-js 0.5.1 patched locally (P0128 fixed,
+# the orphan `impl Result JsForeign InteropError` removed) + the case's three
+# Result-chaining call sites rewritten as matches. First JS numbers on a runtime that
+# has the four cached polyglot ops — and all four ARE emitted for JS (verified in the
+# bytecode), so the ops are language-agnostic as designed.
+polyglot	js_control_no_guest	11000	4e6	1	polyglot_interop	2026-12-17
+polyglot	js_read_matched	309000	4e6	1	polyglot_interop	2026-12-17
+polyglot	js_read_chain	307000	4e6	1	polyglot_interop	2026-12-17
+polyglot	js_invoke	415000	4e6	1	polyglot_interop	2026-12-17
+polyglot	js_index	329000	4e6	1	polyglot_interop	2026-12-17
+# ⚠ NOT COMPARABLE TO THE NOV-12 JS ROWS. c06447124 (2026-12-13) migrated the case
+# source to mezze-js 0.6.0 AFTER that binary was built, and this build adapts that
+# source back to 0.5.1 — three different programs. read 176 -> 309 is NOT a
+# regression, it is a different source. These rows are the new baseline.
+# AGAINST THE HOST: js read 309 vs PolyglotBaseline's js getMember 10.4 = ~30x, where
+# the JVM read is 8.3x. Chain-minus-matched is -2 ns, so the dot-chain spelling is
+# still free. Why JS sits 4x worse than the JVM in relative terms is UNDIAGNOSED.
