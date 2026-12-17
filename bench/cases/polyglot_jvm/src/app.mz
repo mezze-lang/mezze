@@ -102,7 +102,7 @@ let invoke_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
 ## difference is the marginal cost of chaining — which is the number that decides
 ## whether a chain is seamless, not the cost of any single crossing.
 ##   chain2 = valueOf -> int          (2 crossings)
-##   chain3 = valueOf -> intValue -> int  (3 crossings)
+##   chain3 = Optional.of -> get -> int   (3 crossings; see the note in chain3_loop)
 let chain2_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
   { cls, arg, n, acc } ->
     if n <= 0 then acc
@@ -116,8 +116,14 @@ let chain3_loop: { cls: JvmForeign, arg: JvmForeign, n: Int, acc: Int } -> Int =
   { cls, arg, n, acc } ->
     if n <= 0 then acc
     else do
-      let got = match cls.method { name = "valueOf", args = [arg] }
-                   .method { name = "intValue", args = [] }.int {} is
+      # `cls` is java.util.Optional here, NOT Integer. The original chain was
+      # Integer.valueOf(x).intValue(), and it returned Err on EVERY iteration: a boxed
+      # Integer crosses back from host interop as a primitive, which has no `intValue`
+      # member. The row printed got=0 and was only ever read for its timing, so the
+      # "marginal chain link" figure derived from it was an error-path number.
+      # Optional.of(x) returns a real object, so the second link has something to call.
+      let got = match cls.method { name = "of", args = [arg] }
+                   .method { name = "get", args = [] }.int {} is
         Ok { val = v } -> v
         Err { ... } -> 0
       chain3_loop { cls = cls, arg = arg, n = n - 1, acc = acc + got }
@@ -224,7 +230,8 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
   if want { sel = sel, row = 8 } then bulk_reps { arr = arr, reps = 50, acc = 0 } else 0
   if want { sel = sel, row = 9 } then ok_loop { cls = cls, n = 200000, acc = 0 } else 0
   if want { sel = sel, row = 10 } then chain2_loop { cls = cls, arg = arg, n = 100000, acc = 0 } else 0
-  if want { sel = sel, row = 11 } then chain3_loop { cls = cls, arg = arg, n = 100000, acc = 0 } else 0
+  let opt = Jvm.class { name = "java.util.Optional" }
+  if want { sel = sel, row = 11 } then chain3_loop { cls = opt, arg = arg, n = 100000, acc = 0 } else 0
 
   println { msg = "polyglot_jvm — JVM host crossings, one timed run per row (min across processes), iters=$(int::to_str { n = iters })" }
 
@@ -286,7 +293,7 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
 
   if want { sel = sel, row = 11 } then do
     let q0 = monotonic {}
-    let qg = chain3_loop { cls = cls, arg = arg, n = iters, acc = 0 }
+    let qg = chain3_loop { cls = opt, arg = arg, n = iters, acc = 0 }
     let q1 = monotonic {}
     say { label = "chain x3 (+intValue)  ", per = ns_per { n = iters, t0 = q0, t1 = q1 }, got = qg }
   else {}
