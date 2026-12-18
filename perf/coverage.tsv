@@ -1532,3 +1532,19 @@ polyglot	HOST_numpy_sqrt_scalar_per_call	30550000	3e5	1	PolyglotBaseline:12	2026
 # GraalPy calling into numpy's C extension (its C-API emulation), not our layer. Value
 # checked: got=20000000 = 4 x 5e6. Rows 1 (arange(1e6).sum()) and 3 (1000 ints -> array)
 # NOT yet measured: box at load 110 from another session's gate.
+# NUMPY, BOUNDED REGIME (-Xmx4g, 4 processors, via bench/capped.sh), 2026-12-18. Values
+# checked on every row. Earlier numpy rows (30 346 / 30 550) were the unbounded regime.
+polyglot	numpy_arange1e6_sum_per_call	12556000	300	1	polyglot_numpy:1	2026-12-18
+polyglot	numpy_sqrt_scalar_per_call_bounded	27685	3e5	1	polyglot_numpy:2	2026-12-18
+polyglot	numpy_1000ints_to_array_sum	2912514	3000	1000	polyglot_numpy:3	2026-12-18
+polyglot	HOST_numpy_sqrt_scalar_bounded	23865	3e5	1	PolyglotBaseline:12	2026-12-18
+polyglot	HOST_numpy_1000ints_to_array_sum	2280519	3000	1000	PolyglotBaseline:13	2026-12-18
+# scalar call: mezze 27.7 us, host 23.9 (1.16x). Bulk 1000 ints: mezze 2.91 ms, host 2.28
+# (1.28x) — ~2.3 us PER ELEMENT even from a Java long[]: numpy builds an array from a
+# foreign sequence element by element through GraalPy's C-API emulation. HOST row 11
+# (arange(1e6).sum()) SEGFAULTS inside GraalPy's native numpy when driven from plain Java
+# (the mezze side runs it), so that row has no host figure.
+# PROBE (scratch BufProbe.java, host): GraalPy rejects a foreign buffer as bytes-like
+# (frombuffer / memoryview / bytes all TypeError). A PACKED STRING does cross in bulk:
+#   1000 int64 as a latin-1 string -> s.encode('latin-1') -> np.frombuffer -> sum
+#   511 us/call against 2 280 element-wise (4.5x); the encode alone is 29 us.
