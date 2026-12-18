@@ -1548,3 +1548,8 @@ polyglot	HOST_numpy_1000ints_to_array_sum	2280519	3000	1000	PolyglotBaseline:13	
 # (frombuffer / memoryview / bytes all TypeError). A PACKED STRING does cross in bulk:
 #   1000 int64 as a latin-1 string -> s.encode('latin-1') -> np.frombuffer -> sum
 #   511 us/call against 2 280 element-wise (4.5x); the encode alone is 29 us.
+# box_packed_ints / box_packed_floats + mezze-python ints_array/floats_array, 2026-12-18.
+polyglot	numpy_1000ints_PACKED_to_array_sum	507565	3000	1000	polyglot_numpy:4	2026-12-18
+polyglot	numpy_1000ints_listview_to_array_sum	3131400	3000	1000	polyglot_numpy:3	2026-12-18
+# 3.13 ms -> 0.51 ms, 6.2x, same sum (1498500000). Equals the host probe's 511 us, so the
+# packing pass costs nothing visible; what is left is numpy's own frombuffer + sum.

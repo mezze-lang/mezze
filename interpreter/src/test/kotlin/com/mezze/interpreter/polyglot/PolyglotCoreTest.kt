@@ -225,6 +225,48 @@ class PolyglotCoreTest {
         assertErrored(result)
     }
 
+    // ==================== packed scalar seqs ====================
+
+    @Test
+    fun `box_packed_ints is 8 little-endian bytes per element, one char each`() {
+        // 1, 256, -1 -> 01 00.. | 00 01 00.. | ff x8. A guest reads this with
+        // frombuffer(dtype='<i8'); the layout is the whole contract, so it is pinned.
+        val f = assertLive(eval(
+            """
+            use std::polyglot::core::{ Polyglot, Runtime }
+            perform Runtime in Polyglot.box_packed_ints { vals = [1, 256, 0 - 1], lang = "python" }
+            """.trimIndent()
+        ))
+        val s = f.delegate as String
+        val want = intArrayOf(1,0,0,0,0,0,0,0,  0,1,0,0,0,0,0,0,  255,255,255,255,255,255,255,255)
+        assertEquals(want.toList(), s.map { it.code })
+    }
+
+    @Test
+    fun `box_packed_floats carries the IEEE-754 bits, little-endian`() {
+        val f = assertLive(eval(
+            """
+            use std::polyglot::core::{ Polyglot, Runtime }
+            perform Runtime in Polyglot.box_packed_floats { vals = [1.0, 0.0 - 2.5], lang = "python" }
+            """.trimIndent()
+        ))
+        val s = f.delegate as String
+        fun bytes(d: Double) = (0 until 8).map { ((java.lang.Double.doubleToRawLongBits(d) ushr (8 * it)) and 0xff).toInt() }
+        assertEquals(bytes(1.0) + bytes(-2.5), s.map { it.code })
+    }
+
+    @Test
+    fun `an empty seq packs to an empty string`() {
+        val f = assertLive(eval(
+            """
+            use std::polyglot::core::{ Polyglot, Runtime }
+            let none: [Int] = []
+            perform Runtime in Polyglot.box_packed_ints { vals = none, lang = "python" }
+            """.trimIndent()
+        ))
+        assertEquals("", f.delegate as String)
+    }
+
     // ==================== JVM host access ====================
 
     @Test

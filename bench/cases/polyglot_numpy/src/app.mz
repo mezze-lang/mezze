@@ -48,6 +48,14 @@ let bulk_loop = { np, xs, n, acc } ->
     let arr = np.method { name = "array", args = [Polyglot.box_int_seq { vals = xs, lang = "python" }] }
     bulk_loop { np = np, xs = xs, n = n - 1, acc = acc + as_n { r = arr.method { name = "sum", args = [] }.int {} } }
 
+## 4 — the same 1000 ints as row 3, sent as ONE packed string (`ints_array`) and read
+## by numpy with frombuffer, instead of a list numpy pulls element by element.
+let packed_loop = { np, xs, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let arr = np.ints_array { xs = xs }
+    packed_loop { np = np, xs = xs, n = n - 1, acc = acc + as_n { r = arr.method { name = "sum", args = [] }.int {} } }
+
 let report = { label, iters, t0, t1, got } ->
   println { msg = "  $(label)  $(int::to_str { n = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } / iters }) ns/iter   (got $(int::to_str { n = got }))" }
 
@@ -82,4 +90,12 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let g = bulk_loop { np = np, xs = xs, n = 3000, acc = 0 }
         let t1 = monotonic {}
         report { label = "3 1000 ints -> array -> sum", iters = 3000, t0 = t0, t1 = t1, got = g }
+      else {}
+      if sel == 0 || sel == 4 then do
+        let xs = seq::range { start = 0, end = 1000 }
+        packed_loop { np = np, xs = xs, n = 1000, acc = 0 }
+        let t0 = monotonic {}
+        let g = packed_loop { np = np, xs = xs, n = 3000, acc = 0 }
+        let t1 = monotonic {}
+        report { label = "4 1000 ints PACKED -> sum  ", iters = 3000, t0 = t0, t1 = t1, got = g }
       else {}

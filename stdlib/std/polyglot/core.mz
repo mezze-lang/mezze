@@ -94,6 +94,12 @@ effect Polyglot having 'f where {
   ## Write a whole `[Int]` to a guest array in one crossing (counterpart of `to_int_seq`).
   box_int_seq:   { vals: [Int], lang: Str }         -> 'f <Polyglot>,
   box_float_seq: { vals: [Float], lang: Str }       -> 'f <Polyglot>,
+  ## The values' RAW BYTES as one guest string: 8 bytes per element, little-endian, one
+  ## char per byte (Latin-1). One crossing for the whole seq, where `box_int_seq` gives
+  ## the guest a list it then reads element by element. What the bytes mean is up to the
+  ## receiver, e.g. python: `numpy.frombuffer(s.encode('latin-1'), dtype='<i8')`.
+  box_packed_ints:   { vals: [Int], lang: Str }     -> 'f <Polyglot>,
+  box_packed_floats: { vals: [Float], lang: Str }   -> 'f <Polyglot>,
   box_str_seq:   { vals: [Str], lang: Str }         -> 'f <Polyglot>,
   box_bool_seq:  { vals: [Bool], lang: Str }        -> 'f <Polyglot>,
 
@@ -162,6 +168,8 @@ impl Polyglot for Runtime having 'f = 'g where {
   box_fn_under  = { f, lang }        -> __native_polyglot_box_fn        { f = f, lang = lang, arity = 0 - 1, under = True },
   box_int_seq   = { vals, lang }     -> __native_polyglot_box_int_seq   { vals = vals, lang = lang },
   box_float_seq = { vals, lang }     -> __native_polyglot_box_float_seq { vals = vals, lang = lang },
+  box_packed_ints   = { vals, lang } -> __native_polyglot_box_packed_ints   { vals = vals, lang = lang },
+  box_packed_floats = { vals, lang } -> __native_polyglot_box_packed_floats { vals = vals, lang = lang },
   box_str_seq   = { vals, lang }     -> __native_polyglot_box_str_seq   { vals = vals, lang = lang },
   box_bool_seq  = { vals, lang }     -> __native_polyglot_box_bool_seq  { vals = vals, lang = lang },
 

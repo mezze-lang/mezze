@@ -4922,6 +4922,11 @@ public final class NativeDispatch extends MezzeNode {
             (r, c) -> PolyglotNatives.boxFn(r, PolyglotNatives.getString(r, "lang")));
         // Bulk numeric WRITE: a whole [Int]/[Float] → guest array in ONE crossing
         // (counterpart of to_int_seq/to_float_seq). Raw scalars, no per-element box.
+        // Pure: they build a string from Mezze values and never speak to a guest.
+        putPolyglotPureOp("__native_polyglot_box_packed_ints",
+            (r, c) -> PolyglotNatives.boxPackedInts(r, PolyglotNatives.getString(r, "lang")));
+        putPolyglotPureOp("__native_polyglot_box_packed_floats",
+            (r, c) -> PolyglotNatives.boxPackedFloats(r, PolyglotNatives.getString(r, "lang")));
         putPolyglotValueOp("__native_polyglot_box_int_seq",
             (r, c) -> PolyglotNatives.boxScalarSeq(r, PolyglotNatives.getString(r, "lang")));
         putPolyglotValueOp("__native_polyglot_box_float_seq",

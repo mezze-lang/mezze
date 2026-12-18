@@ -1050,6 +1050,46 @@ public final class PolyglotNatives {
      * is a seq of primitives (not pre-wrapped foreigns), so `getArgArray` passes them
      * through untouched.
      */
+    /**
+     * box_packed_ints / box_packed_floats: a whole `[Int]` / `[Float]` as ONE guest
+     * string holding the values' raw bytes — 8 per element, little-endian, one char per
+     * byte (0..255, i.e. Latin-1).
+     *
+     * <p>WHY A STRING: it is the one bulk value every guest accepts in a single
+     * crossing. {@link #boxScalarSeq} hands the guest a list VIEW, which is O(1) to
+     * make but costs the guest one interop read per element when it copies the data
+     * out, and for numpy under GraalPy that is ~2.3 us PER ELEMENT (2.28 ms for 1000
+     * int64 even from a Java long[]). GraalPy also refuses a foreign BUFFER as
+     * bytes-like (`np.frombuffer(foreign)` is a TypeError). A string crosses whole:
+     * `np.frombuffer(s.encode('latin-1'), dtype='<i8')` read 511 us for the same 1000
+     * values, and the encode itself is 29 us.
+     *
+     * <p>Language-agnostic: this only produces bytes. What they mean (dtype, shape) is
+     * the provider's business on the other side.
+     */
+    @TruffleBoundary
+    public static MezzeForeign boxPackedInts(MezzeRecord args, String sourceLanguage) {
+        Object[] vals = getArgArray(args, "vals");
+        char[] out = new char[vals.length * 8];
+        for (int i = 0; i < vals.length; i++) {
+            long v = ((Number) vals[i]).longValue();
+            for (int b = 0; b < 8; b++) out[i * 8 + b] = (char) ((v >>> (8 * b)) & 0xff);
+        }
+        return new MezzeForeign(new String(out), sourceLanguage);
+    }
+
+    /** @see #boxPackedInts */
+    @TruffleBoundary
+    public static MezzeForeign boxPackedFloats(MezzeRecord args, String sourceLanguage) {
+        Object[] vals = getArgArray(args, "vals");
+        char[] out = new char[vals.length * 8];
+        for (int i = 0; i < vals.length; i++) {
+            long v = Double.doubleToRawLongBits(((Number) vals[i]).doubleValue());
+            for (int b = 0; b < 8; b++) out[i * 8 + b] = (char) ((v >>> (8 * b)) & 0xff);
+        }
+        return new MezzeForeign(new String(out), sourceLanguage);
+    }
+
     @TruffleBoundary
     public static MezzeForeign boxScalarSeq(MezzeRecord args, String sourceLanguage) {
         return new MezzeForeign(

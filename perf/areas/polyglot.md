@@ -801,3 +801,32 @@ Against 30 µs it is invisible; whether it shows on a bulk row is unmeasured.
 
 Not yet measured (box saturated by another session): one call reducing 1e6 elements,
 and 1000 Mezze ints moved into an array in a single crossing.
+
+## Moving data into numpy: one packed string, 6.2x (2026-12-18)
+
+Bounded regime, capped runs, values checked. numpy from Mezze against Java driving the
+same GraalPy and numpy:
+
+| shape | mezze | host |
+|---|---|---|
+| `np.sqrt(16.0)` per call | 27.7 µs | 23.9 µs |
+| 1000 ints → `np.array(list)` → sum | 3.13 ms | 2.28 ms |
+| 1000 ints **packed** → `frombuffer` → sum | **0.51 ms** | 0.51 ms |
+| `np.arange(1e6).sum()` | 12.6 ms | segfault in GraalPy's native numpy |
+
+The per-element cost of `np.array(list)` (~2.3 µs each) is GraalPy pulling a foreign
+sequence through its C-API emulation one item at a time; it is there from a Java
+`long[]` as well. GraalPy also rejects a foreign BUFFER as bytes-like (`frombuffer`,
+`memoryview` and `bytes` all raise TypeError). A string is the one bulk value that
+crosses whole, so:
+
+- `Polyglot.box_packed_ints` / `box_packed_floats` — the seq's raw bytes, 8 per element,
+  little-endian, one Latin-1 char per byte, built in one native pass. Pure ops: they
+  never contact a guest. Language-agnostic; the meaning of the bytes is the receiver's.
+- `mezze-python`: `np.ints_array { xs }` / `np.floats_array { xs }` hand that to
+  `np.frombuffer(s.encode('latin-1'), dtype=…)`. Result is int64/float64, 1-D and
+  READ-ONLY (a view of the bytes): `copy` for a writable one, `reshape` for dimensions.
+
+Practical guidance that falls out: a numpy call costs ~25–30 µs under GraalPy whoever
+makes it, so per-element numpy calls are slow from any host. Move data in one packed
+crossing and do the work in one call.
