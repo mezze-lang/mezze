@@ -683,6 +683,16 @@ fun ErrorCode.explain(): String = when (this) {
             "something, and refused when it is builtins all the way down."
 
 
+    ErrorCode.V0425_EQ_WITHOUT_HASH ->
+        "A type writes its own `Eq` but not a `Hash`. A hash container buckets by `hash` and " +
+        "compares by `eq`, so a custom equality left with the derived structural hash lets two " +
+        "equal values hash apart and both be kept. Write an `impl Hash` that agrees with the `Eq`."
+
+    ErrorCode.V0515_HANDLER_TYPE_MISMATCH ->
+        "A performer binds its effect's associated type (`having 'error = Small`) to a type that " +
+        "does not cover what the handled body throws. Widen the binding, or use a performer whose " +
+        "binding covers every value thrown."
+
     ErrorCode.V0715_IMPL_TARGET_NOT_A_TYPE ->
         "An ability impl is for something that is not a declared type: a misspelt type name, a bare " +
         "tag, or an inline shape. `impl Ability for Name` attaches the methods to the type called " +

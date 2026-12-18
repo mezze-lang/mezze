@@ -55,9 +55,9 @@ class ExplainDocsTest {
 
     /**
      * Docs whose example needs more than its one source: a module beside it (an import cycle, a module that failed,
-     * a local module named like a stdlib one, a macro module), or `mez build` (V0802 is found when lowering).
+     * a local module named like a stdlib one, a macro module). (V0802 is checked like any other: `mez check` finds it now.)
      */
-    private val NOT_ONE_FILE = setOf("M0802", "M0804", "M0805", "V0802", "V1001", "V1002", "V1003", "V1004")
+    private val NOT_ONE_FILE = setOf("M0802", "M0804", "M0805", "V1001", "V1002", "V1003", "V1004")
 
     /** The text from [heading] up to the next `## `. */
     private fun section(doc: String, heading: String): String? {

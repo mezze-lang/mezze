@@ -132,6 +132,7 @@ enum class ErrorCode {
     // both branches minted V0422 independently, for different rules. The one above
     // was already in origin/main, so it kept the number and this one moved.
     V0423_IMPL_OP_UNKNOWN_PARAM, // impl op binds a parameter name the ability op does not declare
+    V0425_EQ_WITHOUT_HASH, // a hand-written `Eq` with no hand-written `Hash` beside it: equal values would hash apart
     V0424_RECEIVERLESS_OP_METHOD_CALL, // `x.op {…}` where the ability op declares no `it`: the receiver would only pick the impl and then be discarded
 
     // ─── Validator: effects (V05xx) ──────────────────────────────────────
@@ -159,6 +160,7 @@ enum class ErrorCode {
     /** The manifest's entry leaves an effect unhandled — a concrete one on its row, or an open row that could
      *  carry any. The entry is the top of the program: there is no caller to handle what it leaves. */
     V0514_ENTRY_EFFECT_UNHANDLED,
+    V0515_HANDLER_TYPE_MISMATCH, // a performer's `having` type does not cover what the handled body throws (`| A, B |` for a body that also throws `C`)
 
     // ─── Validator: patterns (V06xx) ─────────────────────────────────────
     V0601_NON_EXHAUSTIVE_MATCH,

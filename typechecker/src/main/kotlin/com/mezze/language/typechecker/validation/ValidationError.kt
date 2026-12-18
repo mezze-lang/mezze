@@ -157,8 +157,10 @@ sealed interface ValidationError {
         val coveredConstructors: List<String>,
         val missingConstructors: List<String>,
         val loc: Loc? = null,
-        /** Each missing constructor's arm pattern as it is written, binding its payload's fields: `Shipped { days }`. */
+        /** Each missing constructor's arm pattern as it is written: `Blue`, `Shipped { ... }`. */
         val armPatterns: Map<String, String> = emptyMap(),
+        /** The match's last arm: the missing arms go after it, at its indentation. */
+        val lastArm: Loc? = null,
     ) : ValidationError {
         override val code: ErrorCode = ErrorCode.V0601_NON_EXHAUSTIVE_MATCH
         override val hints: List<String>
@@ -179,8 +181,15 @@ sealed interface ValidationError {
         override val fixHints: List<FixHint>
             get() {
                 val real = missingConstructors.filter { !it.startsWith("_") && !it.contains("(") }
-                return if (loc != null && real.isNotEmpty())
-                    listOf(FixHint.FillMatchArms(loc, real)) else emptyList()
+                if (loc == null || real.isEmpty()) return emptyList()
+                // The arms as code, after the last one: each crashes with a `todo` until it is written.
+                if (lastArm != null && real.none { it.contains(" ") }) {
+                    val pad = " ".repeat(maxOf(0, lastArm.startCol - 1))
+                    val text = real.joinToString("") { c -> "\n$pad${armPatterns[c] ?: c} -> crash { msg = \"todo: $c\" }" }
+                    return listOf(FixHint.Suggestion(lastArm, text,
+                        if (real.size == 1) "add missing match arm for `${real[0]}`" else "add missing match arms", FixHint.Placement.AFTER))
+                }
+                return listOf(FixHint.FillMatchArms(loc, real))
             }
 
         override fun message(): String = buildString {
@@ -639,7 +648,7 @@ sealed interface ValidationError {
         val actualType: MezzeType,
         val loc: Loc? = null
     ) : ValidationError {
-        override val code: ErrorCode = ErrorCode.V0501_EFFECT_NOT_HANDLED
+        override val code: ErrorCode = ErrorCode.V0515_HANDLER_TYPE_MISMATCH
 
         override fun message(): String = buildString {
             append("Handler type mismatch for effect '$effectName':\n")

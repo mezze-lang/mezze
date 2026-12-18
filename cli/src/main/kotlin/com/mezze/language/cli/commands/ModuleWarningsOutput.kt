@@ -115,8 +115,25 @@ internal object ModuleWarningsOutput {
             out.add(':'.code); out.int(c.startLine); out.add(':'.code); out.int(c.startCol); out.add(NL)
             if (source != null && lines != null) snippet(out, source, lines, c)
             // Its hints, as the formatter writes them after the snippet.
-            if (c.extraLength > 0) for (hint in com.mezze.language.typechecker.module.WarningExtras.decode(c.extra()).first) {
-                out.add(HINT); out.add(hint.toByteArray(Charsets.UTF_8)); out.add(NL)
+            if (c.extraLength > 0) {
+                val (hints, fixes) = com.mezze.language.typechecker.module.WarningExtras.decode(c.extra())
+                for (hint in hints) {
+                    out.add(HINT); out.add(hint.toByteArray(Charsets.UTF_8)); out.add(NL)
+                }
+                // Its fixes as code, as the formatter draws them: `help:` and the lines as the fix makes them.
+                for (fix in fixes.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Suggestion>()) {
+                    val shown = source?.let { s ->
+                        com.mezze.language.typechecker.SourceContext.formatSuggestion(
+                            com.mezze.language.typechecker.SourceContext.Lines.of(s), fix.edits,
+                        )
+                    }.orEmpty()
+                    if (shown.isEmpty()) {
+                        out.add("help: ${fix.message}: `${fix.edits.first().newText}`".toByteArray(Charsets.UTF_8)); out.add(NL)
+                    } else {
+                        out.add("help: ${fix.message}".toByteArray(Charsets.UTF_8)); out.add(NL)
+                        out.add(shown.toByteArray(Charsets.UTF_8))
+                    }
+                }
             }
             // The formatter's text ends at the snippet's last `|` (or the location's column), or its last hint.
             out.n--

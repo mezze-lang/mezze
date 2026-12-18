@@ -321,7 +321,119 @@ class DidYouMeanAndHabitsTest {
         val e = only(ErrorCode.V0601_NON_EXHAUSTIVE_MATCH, errorsOf(
             "type S = | Shipped { days: Int }, Queued, Blue |\nlet f = { s: S } -> match s is\n  Queued -> 0",
         ))
-        assertEquals(listOf("add the missing arms: `Shipped { days } -> …`, `Blue -> …`"), e.hints)
+        assertEquals(listOf("add the missing arms: `Shipped { ... } -> …`, `Blue -> …`"), e.hints)
+    }
+
+    /** [src] with [fix]'s edits made: each span inclusive, its text put in place of it, before it or after it. */
+    private fun applied(src: String, fix: FixHint.Suggestion): String {
+        val lines = src.trimIndent().plus("\n").split("\n")
+        fun offset(line: Int, col: Int) = lines.take(line - 1).sumOf { it.length + 1 } + col - 1
+        var text = lines.joinToString("\n")
+        for (e in fix.edits.sortedByDescending { offset(it.loc.startLine, it.loc.startCol) }) {
+            val start = offset(e.loc.startLine, e.loc.startCol)
+            val end = offset(e.loc.endLine, e.loc.endCol) + 1
+            text = when (e.at) {
+                FixHint.Placement.REPLACE -> text.substring(0, start) + e.newText + text.substring(end)
+                FixHint.Placement.BEFORE -> text.substring(0, start) + e.newText + text.substring(start)
+                FixHint.Placement.AFTER -> text.substring(0, end) + e.newText + text.substring(end)
+            }
+        }
+        return text
+    }
+
+    @Test
+    fun `the missing arms are inserted as code that checks`() {
+        val src = "type S = | Shipped { days: Int }, Queued, Blue |\nlet f = { s: S } -> match s is\n  Queued -> 0\n\nlet g = 1"
+        val e = only(ErrorCode.V0601_NON_EXHAUSTIVE_MATCH, errorsOf(src))
+        val fixed = applied(src, e.fixHints.single() as FixHint.Suggestion)
+        assertEquals(
+            "type S = | Shipped { days: Int }, Queued, Blue |\nlet f = { s: S } -> match s is\n  Queued -> 0\n" +
+                "  Shipped { ... } -> crash { msg = \"todo: Shipped\" }\n  Blue -> crash { msg = \"todo: Blue\" }\n\nlet g = 1\n",
+            fixed,
+        )
+        assertEquals(emptyList<String>(), errorsOf(fixed).map { "${it.code}: ${it.message}" })
+    }
+
+    @Test
+    fun `the missing impl operation is inserted as code that checks`() {
+        val src = """
+            effect Audit where {
+              record: { msg: Str, level: Int } -> {},
+              flush: {} -> {}
+            }
+            impl Audit for Quiet where {
+              flush = {} -> {}
+            }
+            """
+        val e = only(ErrorCode.V0404_IMPL_MISSING_METHOD, errorsOf(src))
+        val fixed = applied(src, e.fixHints.single() as FixHint.Suggestion)
+        assertTrue(fixed.contains("  flush = {} -> {},\n  record = { msg, level } -> crash { msg = \"todo: record\" }\n}"), fixed)
+        assertEquals(emptyList<String>(), errorsOf(fixed).map { "${it.code}: ${it.message}" })
+    }
+
+    // ── codes of their own ─────────────────────────────────────────────────
+
+    @Test
+    fun `a comptime thunk that captures a parameter is found by check`() {
+        val e = only(ErrorCode.V0802_COMPTIME_NOT_CLOSED, errorsOf(
+            """
+            use std::comptime::{ Comptime, ComptimeEval }
+            use std::effects::noop::{ noop }
+
+            let scale = { n: Int } -> perform ComptimeEval in Comptime.comptime { eval = {} -> do
+              noop {}
+              n * 2
+            }
+            """,
+        ))
+        assertTrue(e.message.startsWith("`comptime` cannot capture `n`"), e.message)
+    }
+
+    @Test
+    fun `an Eq written without a Hash has its own code`() {
+        val errors = errorsOf(
+            """
+            use std::abilities::compare::{ Eq }
+            newtype P = Int
+            impl Eq for P where {
+              eq = { it, r } -> match it is
+                P.(a) -> match r is
+                  P.(b) -> a % 10 == b % 10,
+              neq = { it, r } -> match it is
+                P.(a) -> match r is
+                  P.(b) -> a % 10 != b % 10
+            }
+            """,
+        )
+        assertTrue(errors.any { it.code == ErrorCode.V0425_EQ_WITHOUT_HASH }, errors.map { "${it.code}: ${it.message}" }.toString())
+        assertTrue(errors.none { it.code == ErrorCode.V0401_ABILITY_NOT_DEFINED }, errors.map { it.code }.toString())
+    }
+
+    @Test
+    fun `a handler whose type does not cover what is thrown has its own code`() {
+        val errors = errorsOf(
+            """
+            use std::effects::exception::{ Exception }
+
+            type Small = | NotFound, Denied |
+            impl Exception for OnlyTwo having 'error = Small where {
+              throw = { error } -> cont.abort { val = 0 }
+            }
+            let lookup = { id: Int } -> if id == 0 then Exception.throw { error = NotFound } else Exception.throw { error = Broken }
+            let run = {} -> perform OnlyTwo in lookup { id = 1 }
+            """,
+        )
+        assertTrue(errors.any { it.code == ErrorCode.V0515_HANDLER_TYPE_MISMATCH }, errors.map { "${it.code}: ${it.message}" }.toString())
+        assertTrue(errors.none { it.code == ErrorCode.V0501_EFFECT_NOT_HANDLED }, errors.map { it.code }.toString())
+    }
+
+    @Test
+    fun `an ability import a receiverless call needs is not called unnecessary`() {
+        // Without the import, `Default.default {}` finds no impl today; with it, it does — so it is not needless.
+        assertTrue(warningsOf("use std::abilities::default::{ Default }\nlet n: Int = Default.default {}")
+            .none { it.code == WarningCode.W0105_UNNECESSARY_IMPORT })
+        assertTrue(warningsOf("use std::abilities::default::{ Default }\nlet n = 1")
+            .any { it.code == WarningCode.W0105_UNNECESSARY_IMPORT })
     }
 
     // ── a line cut off from the one before ─────────────────────────────────

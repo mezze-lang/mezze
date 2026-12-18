@@ -47,6 +47,16 @@ object ErrorFormatter {
             if (lines != null) append(SourceContext.formatCodeSnippet(lines, loc))
         }
         for (hint in warning.hints) appendLine("  = hint: $hint")
+        // A warning's fix as code, drawn as an error's is: `help:` and the lines as the fix makes them.
+        for (fix in warning.fixHints.filterIsInstance<FixHint.Suggestion>()) {
+            val here = fix.edits.filter { it.loc.file == fix.loc.file || it.loc.file.isEmpty() }
+            val shown = lines?.let { SourceContext.formatSuggestion(it, here) }.orEmpty()
+            if (shown.isEmpty()) appendLine("help: ${fix.message}: `${fix.edits.first().newText}`")
+            else {
+                appendLine("help: ${fix.message}")
+                append(shown)
+            }
+        }
     }.trim()
 
     /**

@@ -77,6 +77,17 @@ object UnusedImportLinter {
             if (ops.any { it in referenced }) referenced.add(abilityName)
         }
 
+        val namedReceivers = HashSet<String>().also { into ->
+            fun walk(e: ParsedExpr) {
+                if (e is ParsedMemberAccess) when (val r = e.receiver) {
+                    is ParsedIdentifier -> if (!r.isQualified) into += r.localName
+                    is ParsedVariantConstruct -> if (r.value == null) into += r.constructor
+                    else -> {}
+                }
+                e.forEachChild(::walk)
+            }
+            for (d in module.decls) d.forEachExpr(::walk)
+        }
         val out = mutableListOf<Finding>()
         for (decl in module.decls) {
             if (decl !is ParsedUseDecl) continue // ParsedPubUseDecl is a deliberate re-export
@@ -88,7 +99,11 @@ object UnusedImportLinter {
             if (path !is ParsedUsePath.Selective) continue
             // An ability the prelude brings is in scope already: importing it adds nothing, used or not.
             val modulePath = path.modulePath.toString()
-            val needless = if (!prelude) emptySet() else path.items.filter { it.alias == null && inScopeThroughPrelude(modulePath, it.name) }.toSet()
+            // Not an ability named as a receiver (`Default.default {}`): such a call resolves its impl only with the
+            // ability imported by name today, so removing the import breaks the program.
+            val needless = if (!prelude) emptySet() else path.items.filter {
+                it.alias == null && inScopeThroughPrelude(modulePath, it.name) && it.name !in namedReceivers
+            }.toSet()
             for (item in needless) out.add(Finding(
                 message = "Unnecessary import: `${item.name}` is the standard library's ability ($modulePath), " +
                     "always in scope through the prelude. Remove it from the `use` clause.",

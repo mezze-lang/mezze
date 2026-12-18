@@ -42,5 +42,23 @@ internal class ImplOpSpelling(declared: Collection<String>, implemented: Collect
             }
             return "$name = $record -> …"
         }
+
+        /**
+         * The missing operations as code, after [lastOp] (the impl's last operation) at its indentation, each
+         * crashing with a `todo` until it is written: `record = { msg } -> crash { msg = "todo: record" }`. Null with
+         * no operation to place them after.
+         */
+        fun suggestion(missing: List<Pair<String, ParsedTypeAnnotation?>>, lastOp: com.mezze.language.parsedast.Loc?): com.mezze.language.parsedast.diagnostics.FixHint.Suggestion? {
+            if (lastOp == null || missing.isEmpty()) return null
+            val pad = " ".repeat(maxOf(0, lastOp.startCol - 1))
+            val text = missing.joinToString("") { (name, param) ->
+                ",\n$pad" + template(name, param).removeSuffix("…") + "crash { msg = \"todo: $name\" }"
+            }
+            return com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
+                lastOp, text,
+                if (missing.size == 1) "add the missing `${missing[0].first}`" else "add the missing operations",
+                com.mezze.language.parsedast.diagnostics.FixHint.Placement.AFTER,
+            )
+        }
     }
 }

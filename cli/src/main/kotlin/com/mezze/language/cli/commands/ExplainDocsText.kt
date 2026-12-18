@@ -2422,6 +2422,49 @@ impl Make for Color where {
 let c: Color = Make.make {}
 ```
 """,
+    "V0425" to """# V0425: `Eq` written without a `Hash`
+
+Every type gets a structural `Eq` and `Hash` derived for it, and the two agree. Writing your own `Eq` changes what
+"equal" means, but the derived `Hash` still hashes the structure — so two values your `Eq` calls equal can hash
+apart, and a `Map` or `Set` keeps both. `Eq` and `Hash` are one decision: write both, or neither.
+
+## Example
+
+```mezze
+use std::abilities::compare::{ Eq }
+newtype P = Int
+impl Eq for P where {
+# ^^^ a custom `Eq`, and no `Hash` beside it
+  eq = { it, r } -> match it is
+    P.(a) -> match r is
+      P.(b) -> a % 10 == b % 10,
+  neq = { it, r } -> match it is
+    P.(a) -> match r is
+      P.(b) -> a % 10 != b % 10
+}
+```
+
+## How to fix
+
+Write a `Hash` whose `hash` agrees with the `Eq`: values that are equal must hash the same.
+
+```mezze
+use std::abilities::compare::{ Eq, Hash }
+newtype P = Int
+impl Eq for P where {
+  eq = { it, r } -> match it is
+    P.(a) -> match r is
+      P.(b) -> a % 10 == b % 10,
+  neq = { it, r } -> match it is
+    P.(a) -> match r is
+      P.(b) -> a % 10 != b % 10
+}
+impl Hash for P where {
+  hash = { it } -> match it is
+    P.(a) -> a % 10
+}
+```
+""",
     "V0501" to """# V0501: Effect not handled in a scheduler hook
 
 A performer's scheduler hook (`drive`, `stall_after`) performs an effect. These hooks are called by the task scheduler, outside the code that installed the performer with `perform … in`, so nothing is there to handle the effect.
@@ -2868,6 +2911,41 @@ Wrap the body in `perform <Performer> in …`, one performer per effect. The mes
 use std::effects::log::{ Console, println }
 
 pub let main = {} -> perform Console in println { msg = "hi" }
+```
+""",
+    "V0515" to """# V0515: A handler's type does not cover what its body throws
+
+A performer of an effect with an associated type fixes that type for everything it handles:
+`impl Exception for OnlyTwo having 'error = Small` takes only `Small` errors. When the code run under
+`perform OnlyTwo in …` throws a value `Small` does not include, nothing could handle it.
+
+## Example
+
+```mezze
+use std::effects::exception::{ Exception }
+
+type Small = | NotFound, Denied |
+impl Exception for OnlyTwo having 'error = Small where {
+  throw = { error } -> cont.abort { val = 0 }
+}
+let lookup = { id: Int } -> if id == 0 then Exception.throw { error = NotFound } else Exception.throw { error = Broken }
+let run = {} -> perform OnlyTwo in lookup { id = 1 }
+# ^^^ `lookup` also throws `Broken`, which `Small` does not include
+```
+
+## How to fix
+
+Make the handler's type cover every value thrown — or throw only what it covers.
+
+```mezze
+use std::effects::exception::{ Exception }
+
+type Small = | NotFound, Denied, Broken |
+impl Exception for OnlyTwo having 'error = Small where {
+  throw = { error } -> cont.abort { val = 0 }
+}
+let lookup = { id: Int } -> if id == 0 then Exception.throw { error = NotFound } else Exception.throw { error = Broken }
+let run = {} -> perform OnlyTwo in lookup { id = 1 }
 ```
 """,
     "V0601" to """# V0601: Match is not exhaustive
@@ -3484,7 +3562,7 @@ The `eval` thunk of `comptime` runs while the program is being compiled. Anythin
 function — its parameters, or locals computed in its body — does not exist yet at that point, so the thunk must be
 CLOSED: it may call top-level functions and read top-level values, but capture nothing else.
 
-This is reported when the program is built (`mez build`, `mez dev`), where `comptime` is evaluated.
+`mez check` reports it as `mez build` and `mez dev` do, before anything is evaluated.
 
 ## Example
 

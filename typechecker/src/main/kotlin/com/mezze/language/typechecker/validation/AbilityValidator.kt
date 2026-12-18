@@ -454,6 +454,10 @@ object AbilityValidator {
                 "Add: ${ImplOpSpelling.template(example, abilityDeclaration.operations.first { it.name == example }.paramType)}",
                 sourceLocation,
                 code = ErrorCode.V0404_IMPL_MISSING_METHOD,
+                fixHints = listOfNotNull(ImplOpSpelling.suggestion(
+                    missingOps.map { m -> m to abilityDeclaration.operations.first { it.name == m }.paramType },
+                    impl.operations.lastOrNull()?.loc,
+                )),
             ))
         }
 

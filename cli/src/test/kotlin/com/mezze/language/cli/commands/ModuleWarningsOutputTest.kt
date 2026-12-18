@@ -52,6 +52,20 @@ class ModuleWarningsOutputTest {
     }
 
     @Test
+    fun `a warning's fix as code is drawn as the formatter draws it`() {
+        val f = File(dir, "w.mz").apply { writeText("type C = | Red, Green |\nlet c = Gren\n") }.path
+        val at = Loc(f, 2, 9, 2, 12)
+        val ws = listOf(TypeChecker.TypeCheckWarning(
+            "`Gren` is not a declared constructor", at, WarningCode.W0701_LIKELY_MISSPELLED_TAG,
+            hints = listOf("a hint"),
+            fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(at, "Green", "did you mean `Green`?")),
+        ))
+        val out = rendered(ModuleWarnings("app::w", f, "k", ws))
+        assertEquals(expected(f, ws), out)
+        org.junit.jupiter.api.Assertions.assertTrue("help: did you mean `Green`?" in out && "let c = Green" in out, out)
+    }
+
+    @Test
     fun `a module without a readable source prints its warnings without lines, and modules print by path`() {
         val b = listOf(TypeChecker.TypeCheckWarning("gone", Loc(File(dir, "gone.mz").path, 3, 1, 3, 2), code))
         val a = File(dir, "a.mz").apply { writeText("x\ny\n") }.path.let { f ->

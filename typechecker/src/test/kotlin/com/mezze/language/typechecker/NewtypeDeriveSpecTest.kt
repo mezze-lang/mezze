@@ -183,7 +183,7 @@ class NewtypeDeriveSpecTest : VariantSpecBase() {
             }
             $MAIN
             """,
-            "V0401",
+            "V0425",
             "The second round trip, pinned — so the test above is guarding against a " +
                 "real sequence and not a hypothetical one.",
         )

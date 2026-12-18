@@ -114,6 +114,10 @@ class EffectValidator(
                             "Add: ${ImplOpSpelling.template(example, effectDecl.operations.first { it.name == example }.paramType)}",
                     loc = implDecl.loc,
                     code = ErrorCode.V0404_IMPL_MISSING_METHOD,
+                    fixHints = listOfNotNull(ImplOpSpelling.suggestion(
+                        missingOps.map { m -> m to effectDecl.operations.first { it.name == m }.paramType },
+                        implDecl.operations.lastOrNull()?.loc,
+                    )),
                 )
             )
         }

@@ -898,7 +898,7 @@ internal object Faults {
         "`$shown` writes its own `Eq` but not a `Hash`. They are one decision: a hash container buckets by `hash` and compares by `eq`, " +
             "so a custom equality left with the derived structural hash means two values that ARE equal hash apart, never meet, " +
             "and are both kept. Add an `impl Hash for $shown` whose `hash` agrees with this `Eq`.",
-        loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+        loc, code = ErrorCode.V0425_EQ_WITHOUT_HASH,
     )
 
     /**

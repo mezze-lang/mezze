@@ -265,10 +265,13 @@ class MatchValidator(
                     armPatterns = uncoveredConstructors.associateWith { c ->
                         when (val payload = expandedType.constructors[c]) {
                             null -> c
-                            is MezzeType.RecordType ->
-                                if (payload.fields.isEmpty()) "$c {}" else "$c { ${payload.fields.keys.joinToString(", ")} }"
+                            is MezzeType.RecordType -> if (payload.fields.isEmpty()) "$c {}" else "$c { ... }"
                             else -> "$c { ... }"
                         }
+                    },
+                    // The whole last arm, pattern to the end of its body: the new arms go after it.
+                    lastArm = matchExpr.cases.lastOrNull()?.let { c ->
+                        Loc(c.loc.file, c.loc.startLine, c.loc.startCol, c.body.loc.endLine, c.body.loc.endCol)
                     },
                 ))
             } else if (uncoveredConstructors.isEmpty() && !hasWildcard) {

@@ -88,6 +88,9 @@ class TypeValidator(
         // it from the constraint-time side-table.
         val decidedScrutineeTypes: Map<Loc, MezzeType> =
             typedModule?.let { buildDecidedScrutineeTypes(it) } ?: emptyMap()
+        // A `comptime` thunk that captures a run-time value (V0802): decided on the typed tree, so `mez check`
+        // says it where `mez build` would, not only when the program is built.
+        typedModule?.let { errors.addAll(openComptimeThunks(it)) }
 
 
         // Where each binding was written, so an error about one can be squiggled
@@ -218,6 +221,31 @@ class TypeValidator(
      * constructor-pattern exhaustiveness path is handled separately from the
      * source AST.
      */
+    /** Each `Comptime.comptime { eval = … }` whose thunk closes over a run-time value, as the compiler refuses it. */
+    private fun openComptimeThunks(typedModule: TypedModule): List<ValidationError> {
+        val out = mutableListOf<ValidationError>()
+        fun walk(expr: TypedExpr) {
+            if (expr is com.mezze.language.typedast.TypedPerformOp &&
+                com.mezze.language.typechecker.WellKnownHashConstants.isComptime(expr.effectHash, expr.operationName)) {
+                val thunk = (expr.arg as? com.mezze.language.typedast.TypedRecord)?.entries
+                    ?.filterIsInstance<com.mezze.language.typedast.TypedRecordEntry.Field>()
+                    ?.firstOrNull { it.name == "eval" }?.value as? com.mezze.language.typedast.TypedLambda
+                if (thunk != null && thunk.captures.isNotEmpty()) {
+                    try {
+                        com.mezze.language.typechecker.comptime.ComptimeRules.checkThunkIsClosed(thunk.captures.map { it.name }, thunk.loc)
+                    } catch (e: com.mezze.language.typechecker.TypeCheckError) {
+                        out.add(ValidationError.StructuralError(e.message ?: "", e.loc, e.code, e.hints, e.fixHints))
+                    }
+                }
+            }
+            expr.forEachChild(::walk)
+        }
+        for (decl in typedModule.decls) if (decl is com.mezze.language.typedast.TypedLetDecl) walk(decl.value)
+        for (impl in typedModule.abilityImpls) impl.operations.values.forEach(::walk)
+        for (performer in typedModule.performerDecls) performer.operations.values.forEach(::walk)
+        return out
+    }
+
     private fun buildDecidedScrutineeTypes(typedModule: TypedModule): Map<Loc, MezzeType> {
         val out = mutableMapOf<Loc, MezzeType>()
         fun walk(expr: TypedExpr) {
