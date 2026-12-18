@@ -31,7 +31,13 @@ JAVA="${JAVA:-$(command -v java)}"
 # launcher adds them to the Mezze side anyway. -Xss64m is here because the
 # recursion kernels (14-16) run past the ~450-frame depth at which the Mezze peer
 # overflows a default stack; it changes nothing for the shallow kernels.
-OPTS="-XX:MaxRAMPercentage=80 -XX:+UseSerialGC -XX:NewRatio=1 -Xss64m"
+# BOUNDED ON PURPOSE (2026-12-18). This was -XX:MaxRAMPercentage=80 with no limit on
+# processors: every bench JVM could take 80% of the machine's RAM and, with a guest
+# language loaded, every core for its compiler threads. Two such runs took the box away
+# from the user. A fixed 4 GB heap and four processors is the regime now, for BOTH sides
+# of every comparison (the Mezze side gets these through `--opts`). Numbers recorded
+# before this date were taken in the old regime; re-measure rather than compare across.
+OPTS="-Xmx4g -XX:ActiveProcessorCount=4 -XX:+UseSerialGC -XX:NewRatio=1 -Xss64m"
 # `--opts` prints the regime and exits, for the MEZZE_JAVA_OPTS line above.
 if [ "${1:-}" = "--opts" ]; then printf '%s\n' "$OPTS"; exit 0; fi
 [ -f "$HERE/Baseline.class" ] || (cd "$HERE" && "${JAVAC:-javac}" Baseline.java)
