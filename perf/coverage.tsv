@@ -1660,3 +1660,12 @@ strings	interpolation_two_short	7521	2e8	1	allocsurface:4	2026-12-18
 # INTERPOLATION at concat, 2026-12-18: the literal is a compilation constant now.
 strings	interpolation_two_short	4317	2e8	1	allocsurface:4	2026-12-18
 strings	concat_two_short	4362	2e8	1	allocsurface:3	2026-12-18
+# INTEROP re-measured 2026-12-18 after the trampoline argument fixes (63546971e). ns -> ps.
+# Bounded, capped, 1e7 after 3e6 warm-up (jvm: 2e6), got= checked on every row.
+polyglot	py_SHARED_attr_read	169000	1e7	1	polyglot_python:3	2026-12-18
+polyglot	py_SHARED_method_invoke	213000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_SHARED_hoisted	47000	1e7	1	polyglot_python:5	2026-12-18
+polyglot	js_WARM_property_read	204000	1e7	1	polyglot_js:3	2026-12-18
+polyglot	js_WARM_method_invoke	238000	1e7	1	polyglot_js:4	2026-12-18
+polyglot	jvm_read	105000	2e6	1	polyglot_jvm:4	2026-12-18
+polyglot	jvm_invoke	166000	2e6	1	polyglot_jvm:5	2026-12-18

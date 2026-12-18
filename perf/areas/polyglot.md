@@ -830,3 +830,34 @@ crosses whole, so:
 Practical guidance that falls out: a numpy call costs ~25–30 µs under GraalPy whoever
 makes it, so per-element numpy calls are slow from any host. Move data in one packed
 crossing and do the work in one call.
+
+## Re-measured 2026-12-18, and where a Python attribute read's time is
+
+After the trampoline argument fixes (effect operations with arguments became free):
+
+| row | 2026-12-17 | 2026-12-18 | host Java |
+|---|---|---|---|
+| python attr read (shared context) | 190 ns | 169–187 | 16 |
+| python method invoke | 220 | 213 | 28 |
+| python hoisted call | 65 | 47 | 25 |
+| JS property read (inner context) | 218 | 204 | 9.3 |
+| JS method invoke | 258 | 238 | 23 |
+| JVM read | 100 | 105 | — |
+| JVM invoke | 210 | 166 | — |
+
+A JFR profile of the python attr read (timed passes): the loop is one compiled unit, and
+the time is NOT in GraalPy. It is a HANDLER INSTALL PER CALL. Every `PyForeign` method is
+written `perform Runtime in Polyglot.<op> …` — by design, so a user needs no enclosing
+perform — and `o.attr { … }.int {}` is two of them per iteration. In the samples:
+`PushHandlerChainSimple.doPush` and `HandlerChainRegistry.invalidateAssumptions` (the
+install), `PerformD.resolveHandler` (the cached handler lookup is invalidated by each
+install, so every operation takes the generic path), `ThreadLocal.get` 17% and
+`ConcurrentHashMap.get` 19% (part of it `evalHelper`'s lookup of the helper lambda by
+SOURCE STRING on every call), plus `CallNativeRecord` with a by-name field lookup — the
+polyglot natives are on the record ABI.
+
+The hoisted row (one outer perform, the helper evaluated once) is 47 ns against the
+host's 25, so ~120 ns of a 170 ns read is the wrapper: two buried performs, the helper
+lookup, and the argument record/sequence. Leads, none done yet: the cost of an install
+that re-installs the SAME stateless handler; a per-call-site cache for `eval_helper`;
+the scalar ABI for the polyglot natives.
