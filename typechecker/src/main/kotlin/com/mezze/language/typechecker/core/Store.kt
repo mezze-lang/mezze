@@ -196,6 +196,12 @@ class Store(private val registry: DeclarationRegistry) {
     /** While a diagnosis runs: [t0], a variable already bound, so that one bound to what it stands for is bound to it — and where a type came from can be read back. */
     private fun via(t0: MezzeType): MezzeType? = if (trail != null && t0 is VarType && t0.variable.id < 0 && bound[-t0.variable.id - 1] != null) t0 else null
 
+    /** Set by a diagnosis: told of each meta variable bound, by its index, so it can note where in the program that was ([Diagnosis.origin]). */
+    var onBind: ((Int) -> Unit)? = null
+
+    /** The index [onBind] is told for the meta variable [v]; -1 for a variable the program wrote. */
+    fun indexOf(v: VarType): Int = if (v.variable.id < 0) -v.variable.id - 1 else -1
+
     /** What the meta variable [v] is bound to, itself perhaps a bound variable; null when it is unbound. */
     fun link(v: VarType): MezzeType? = if (v.variable.id < 0) bound[-v.variable.id - 1] else null
 
@@ -213,6 +219,7 @@ class Store(private val registry: DeclarationRegistry) {
         }
         trail?.let { it.add(k); it.add(watchers[k]) }
         bound[k] = through ?: t
+        onBind?.invoke(k)
         if (recording && t is VarType && t.variable.id >= 0) met += t.variable
         val ws = watchers[k] ?: return
         watchers[k] = null

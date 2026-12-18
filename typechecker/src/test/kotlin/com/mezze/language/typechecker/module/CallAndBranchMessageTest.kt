@@ -444,7 +444,7 @@ class CallAndBranchMessageTest {
     }
 
     @Test
-    fun `a field a function misreads is reported once, at the first call, naming the read and the record`() {
+    fun `a field a function misreads is reported once, at the read, naming the record`() {
         // Was "`order` has no field `statsu`" three times, once at each call.
         val src = "let describe = { order } -> order.statsu + 1\n" +
             "let main = {} -> do\n" +
@@ -454,12 +454,13 @@ class CallAndBranchMessageTest {
             "  describe { order = { ...order, status = 2 } }"
         val e = rejected(src)
         assertEquals("`order` has no field `statsu`, but it has `status`, spelled nearly so", e.message)
-        assertAt(e, src, 4, "{ order }")
+        // The record has the field under the near spelling: the read is what to change (was at the first call's `{ order }`).
+        assertAt(e, src, 1, "order.statsu")
         assertEquals(listOf(
             "the record given for `order` has only `id`, `status`",
             "`describe` needs `order` to have `statsu`",
             "one spelling is a typo: write `statsu` in the record, or `status` where `describe` reads the field",
-            "the same at 2 other calls of `describe`: lines 5 and 6",
+            "passed to `describe` at lines 4, 5 and 6",
         ), e.hints)
         // Where each side came from, as labels: the record where it is written, the read where it is made.
         assertEquals(listOf(

@@ -49,6 +49,18 @@ fun WarningCode.explain(): String = when (this) {
         "value into a string with `$( … )`: `\"hello $(name)\"`. Written `\${name}`, it is plain text, " +
         "printed as it stands."
 
+    WarningCode.W0305_UNSATISFIABLE_OPERATOR ->
+        "An arithmetic operator has a Str literal on the right, and no type's impl of the operator takes a Str " +
+        "there: `{ x } -> x * \"x\"` checks (its type asks a caller for `NumMul Str 'a`), but no caller can ever " +
+        "satisfy it. Write a number, the name you meant without quotes (`x * x`), or parse the text first " +
+        "(`int::from_str { s = text }`)."
+
+    WarningCode.W0306_UNKNOWN_METHOD ->
+        "A method is called on a function's parameter under a name no type has, and a method with a name one or two " +
+        "letters away exists (`x.too_dbg {}` beside `to_dbg`). Written so, the call is read as a requirement that the " +
+        "parameter is a record with a `too_dbg` field holding a function, and every caller passing a number or a " +
+        "string is rejected far from the typo. Fix the spelling: `x.to_dbg {}`."
+
     WarningCode.W0401_UNUSED_HANDLER ->
         "A `perform Handler in body` handles an effect that the body doesn't " +
         "perform. The handler is dead — remove it from the `perform` clause, " +

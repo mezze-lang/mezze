@@ -37,6 +37,9 @@ class CoreOutput(
     /** What the module's patterns warn of. */
     var patternWarnings: List<String> = emptyList()
 
+    /** Misspellings and unsatisfiable uses in code that checks ([Blame.lints]). */
+    var lints: List<com.mezze.language.typechecker.TypeChecker.TypeCheckWarning> = emptyList()
+
     /** Each handler of a `perform` whose effect nothing in its body performs, beside handlers that do fire. */
     var deadHandlers: List<DeadHandler> = emptyList()
 }
@@ -119,7 +122,9 @@ object CoreRun {
             ))
             else -> throw first
         }
-        return CoreResult.Rejected(Rejection(found.map { e ->
+        // A use at a type nothing determines, over an expression that holds a misspelling: the misspelling is the fault.
+        val blame by lazy { Blame(input) }
+        return CoreResult.Rejected(Rejection(found.map { if (it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE) blame.within(it.loc) ?: it else it }.map { e ->
             com.mezze.language.typechecker.TypeChecker.TypeCheckError(
                 phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints, labels = e.labels,
             )

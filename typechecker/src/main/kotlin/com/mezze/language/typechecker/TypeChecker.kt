@@ -1126,6 +1126,7 @@ class TypeChecker(
             )
         }
         out.patternWarnings.mapTo(warnings) { TypeCheckWarning(message = it, loc = null) }
+        warnings += out.lints
         out.deadHandlers.mapTo(warnings) { d ->
             TypeCheckWarning(
                 message = com.mezze.language.typechecker.printing.Faults.unusedHandler(d.performer, d.effect),

@@ -82,6 +82,11 @@ class Checker(internal val input: CoreInput) {
     internal val s = Store(registry)
     internal val config = constraintConversionConfigFor(registry)
     internal val abilities = Abilities(s, context, registry, config, input.imports?.abilityDeclHashByImpl.orEmpty(), input.imports?.let { it.moduleAbilitiesByHash + it.abilitiesByHash }.orEmpty())
+        .also { a ->
+            // A use at a type nothing determines is worded only when it is reported: the misspelling behind it, if one is.
+            a.realCause = { t, ability -> Blame(this).cause(s.resolve(t), ability) }
+            a.realWithin = { at -> Blame(this).within(at) }
+        }
 
     /** Set for the walk that reports a rejected module: it notes each fault and carries on. Null for the walk that checks. */
     internal var diag: Diagnosis? = null
@@ -346,6 +351,9 @@ class Checker(internal val input: CoreInput) {
     /** What the module's patterns warn of. */
     private val patternWarnings = ArrayList<String>()
 
+    /** Operators of a two-type ability written with a Str literal on the right ([Blame.lints]). */
+    private val strRight = ArrayList<Pair<ParsedBinaryOp, String>>()
+
     /** The innermost `perform` around the expression being typed. */
     internal var performing: ParsedPerform? = null
 
@@ -486,13 +494,20 @@ class Checker(internal val input: CoreInput) {
         val resolve = com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build-init") {
             Resolve(input, s, tops, tops.values.flatMap { it.unused } + expressionUnused, top, opDrafts, opKinds, inherentTypes, usedRequirements, allImpls, earlyUsesOf, boundToAssociated, abilities, shapeImpls)
         }
-        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") { resolve.module() }.also { out ->
+        return com.mezze.language.typechecker.PhaseTiming.phase(input.path, "core/build") {
+            try { resolve.module() } catch (x: com.mezze.language.typechecker.TypeCheckError) {
+                // A use at a type nothing determines, over an expression that holds a misspelling: the misspelling is the fault.
+                if (x.code == com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE) Blame(this).within(x.loc)?.let { throw it }
+                throw x
+            }
+        }.also { out ->
             CoreSteps.counted(s.steps)
             val loads = HashMap<String, Loads>()
             for (t in tops.values) t.loads?.let { loads[t.name] = it }
             out.loads = loads
             out.deadHandlers = deadHandlers.distinct()
             out.patternWarnings = patternWarnings
+            out.lints = Blame(this).lints(strRight)
         }
     }
 
@@ -1699,8 +1714,9 @@ class Checker(internal val input: CoreInput) {
             val f = infer(e.elseBranch, env, expected)
             val out = handedOut(expected)
             val ty = if (out != null) { meetInto(out, t.ty) { branch(e.thenBranch, "then", true) }; meetInto(out, f.ty) { branch(e.elseBranch, "else", true) }; out }
-                else if (diag != null) joinedBranches(listOf(e.thenBranch to t.ty, e.elseBranch to f.ty), expected) { body, i, others, _ ->
+                else if (diag != null) joinedBranches(listOf(e.thenBranch to t.ty, e.elseBranch to f.ty), expected) { body, i, others, _, first ->
                     branch(body, if (i == 0) "then" else "else", false, others)
+                        .against(first?.takeIf { others == null }?.let { resultOf(it).loc }, if (i == 0) "the `else` branch is" else "the `then` branch is")
                 }!!
                 else join(t.ty, f.ty) { branch(e.elseBranch, "else", false) }
             s.drain()
@@ -1716,12 +1732,22 @@ class Checker(internal val input: CoreInput) {
             val outerJoined = joinedElement
             joinedElement = null
             val out = handedOut((expected?.let { s.prune(it) } as? TypeApplication)?.takeIf { it.constructor == BuiltinTypes.SEQ && it.args.size == 1 }?.args?.single())
-            val elements = e.elements.map { el ->
+            // While diagnosing, three or more plain elements meet as a `match`'s arms do: the ones most of them agree on are what the rest are set against.
+            val majority = diag != null && out == null && e.elements.size >= 3 && e.elements.all { it is ParsedSeqElement.Regular }
+            val elements = if (majority) {
+                val typed = e.elements.map { el -> (el as ParsedSeqElement.Regular).expr to infer(el.expr, env, null) }
+                joinedElement = joinedBranches(typed.map { it.first to it.second.ty }, null) { _, i, _, _, first ->
+                    element(e, e.elements[i]).flipped().against(first?.loc, "this element is")
+                }
+                typed.map { false to it.second }
+            } else e.elements.map { el ->
                 when (el) {
                     // Elements meet as a branch's results do: functions that perform different effects make one that performs either's.
                     // Each element of a list a signature hands out as records it does not show (`[{ name: Str, ... }]`) goes into that type on its own.
                     is ParsedSeqElement.Regular -> if (out != null) (false to infer(el.expr, env, out)).also { d -> meetInto(out, d.second.ty) { element(e, el) }; joinedElement = out }
-                    else (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) { element(e, el) }.let { j -> if (j === d.second.ty) keptOpen(had, j) else j } }
+                    else (false to infer(el.expr, env, null)).also { d -> val had = joinedElement; joinedElement = if (had == null) d.second.ty else join(d.second.ty, had) {
+                        element(e, el).against((e.elements.firstOrNull() as? ParsedSeqElement.Regular)?.expr?.loc, "the first element is")
+                    }.let { j -> if (j === d.second.ty) keptOpen(had, j) else j } }
                     is ParsedSeqElement.Spread -> (true to infer(el.expr, env, null)).also { meet(it.second.ty, seq) { element(e, el) } }
                 }
             }
@@ -1826,13 +1852,13 @@ class Checker(internal val input: CoreInput) {
      * [site] is a branch's: its body, its index, what it is set against (null: the branches before it) and how it is named (null: as usual).
      * Only a rejected module is diagnosed, so what is accepted does not change.
      */
-    private fun joinedBranches(items: List<Pair<ParsedExpr, MezzeType>>, expected: MezzeType?, site: (ParsedExpr, Int, String?, String?) -> Site): MezzeType? {
+    private fun joinedBranches(items: List<Pair<ParsedExpr, MezzeType>>, expected: MezzeType?, site: (ParsedExpr, Int, String?, String?, ParsedExpr?) -> Site): MezzeType? {
         val d = diag!!
         if (items.isEmpty()) return null
         fun plain(t: MezzeType) = s.resolve(t).let { r -> r.isGround && !holdsFunction(r) }
         val said = expected?.let { writtenFor[it] }
         if (said != null && expected != null && plain(expected) && items.any { (_, t) -> plain(t) && d.fits(expected, t) }) {
-            for ((i, x) in items.withIndex()) meetInto(expected, x.second) { site(x.first, i, said, null) }
+            for ((i, x) in items.withIndex()) meetInto(expected, x.second) { site(x.first, i, said, null, null) }
             return expected
         }
         var order: List<Int> = items.indices.toList()
@@ -1852,7 +1878,7 @@ class Checker(internal val input: CoreInput) {
         for (i in order) {
             val (body, t) = items[i]
             val minority = against != null && i !in most
-            joined = joined?.let { j -> join(j, t) { site(body, i, if (minority) against else null, if (minority) "arm ${i + 1}" else null) } } ?: t
+            joined = joined?.let { j -> join(j, t) { site(body, i, if (minority) against else null, if (minority) "arm ${i + 1}" else null, items[order[0]].first) } } ?: t
         }
         return joined
     }
@@ -2227,6 +2253,8 @@ class Checker(internal val input: CoreInput) {
         for (p in params) {
             if (scope.put(p.name, Local(p.solved, false)) != null) throw TypeError("duplicate", "a parameter named twice").worded { Faults.duplicateParam(e, p.name) }
             fields[p.name] = p.solved
+            // A diagnosis names each parameter's variable, and keeps a top-level function's: where the body made it a type is the why of a call's fault.
+            diag?.let { d -> d.param(p.name, p.solved, if (e === d.top?.decl?.value) d.top?.name else null) }
         }
         // The rows its typed parameters write are its caller's, as a signature's are.
         if (e.params is ParsedLambdaParams.Typed) s.suppliedByCaller(FunctionType(RecordType(LinkedHashMap(fields)), RecordType(emptyMap())))
@@ -2473,7 +2501,21 @@ class Checker(internal val input: CoreInput) {
             else -> callee
         }
         throw TypeError("not-a-function", "a call of a value that is not a function").worded {
-            Faults.notAFunction(e, origins.name(e), (e.function as? ParsedFunctionCall)?.let(origins::name), prettyPrintType(diag?.shown(known) ?: s.resolve(known)))
+            val shown = prettyPrintType(diag?.shown(known) ?: s.resolve(known))
+            val fault = Faults.notAFunction(e, origins.name(e), (e.function as? ParsedFunctionCall)?.let(origins::name), shown)
+            // A name a `let` bound: where it was given the value — and, where that `let` hides a function of the same name, that it does.
+            val f = e.function as? ParsedIdentifier
+            val value = f?.takeIf { it.qualifier == null }?.let { boundTo[it.loc] }
+            val at = value?.loc
+            if (f == null || at == null) fault
+            else {
+                val hidden = tops[f.localName]?.let { "the function `${f.localName}` declared at line ${it.decl.loc.startLine}" }
+                    ?: (context.lookup(BindingKey.unqualified(f.localName)) as? TypingContext.LookupResult.Found)?.let { "the imported function `${f.localName}`" }
+                val label = com.mezze.language.parsedast.diagnostics.Label.secondary(at,
+                    "`${f.localName}` is $shown here" + (hidden?.let { ": this `let` hides $it" } ?: ""))
+                com.mezze.language.typechecker.TypeCheckError(fault.message, fault.loc, errorType = fault.errorType, code = fault.code,
+                    hints = fault.hints + listOfNotNull(hidden?.let { "give the `let` another name to call $it" }), fixHints = fault.fixHints, labels = fault.labels + label)
+            }
         }
     }
 
@@ -2773,6 +2815,7 @@ class Checker(internal val input: CoreInput) {
             // `a op b` is `a.method { r = b }`: the right side is passed as the one parameter the operation declares beside its receiver.
             val declared = (a.ops[op.method]?.paramType as? RecordType ?: unreadableOperation(a, op.method, e.loc)).fields.keys
             val right = declared.singleOrNull { it != Keywords.IT } ?: error("the standard operation '${a.name}.${op.method}' takes its receiver and one operand")
+            if (e.right is ParsedStringLit && a.params.size > 1) strRight += e to a.name
             val (call, access) = origins.operator(e, op.method, right)
             val recv = infer(e.left, env, null)
             consume(recv.ty)
@@ -3393,6 +3436,8 @@ class Checker(internal val input: CoreInput) {
             // A fault this declaration already has (`x + "1"` with no impl, whose result the method is called on) is why nothing
             // determined the receiver: that fault is reported, not this consequence, which would take its place.
             if (diag?.faulted() == true) { it.remove(); continue }
+            // So is a fault an earlier declaration has: what it was left as is unknown, and so is what it gives here.
+            if (diag?.mentionsFaulted(d.recv.loc) == true) { it.remove(); continue }
             it.remove()
             throw TypeError("no-method", "a receiver nothing determines").worded { Faults.undeterminedReceiver(d.member, u.loc) }
         }
@@ -3659,7 +3704,7 @@ class Checker(internal val input: CoreInput) {
         val value = e.value
         val wasTail = tail
         tail = false
-        if (value is ParsedRecordLit) diag?.constructed(e, value, payload)
+        if (value is ParsedRecordLit) { diag?.constructed(e, value, payload); diag?.payload(value, e.constructor) }
         val d = value?.let { infer(it, env, payload) }
         tail = wasTail
         if ((d == null) == has) throw TypeError("payload", "constructor '${e.constructor}' payload mismatch").worded {
@@ -3667,11 +3712,9 @@ class Checker(internal val input: CoreInput) {
             val owner = ((shown as? VariantType)?.identity ?: (shown as? TypeApplication)?.identity)?.displayNameOrNull()
             Faults.constructorPayload(e.constructor, owner, has, (payload?.let { s.prune(it) } as? RecordType)?.fields?.keys?.toList(), false, e.loc)
         }
+        // While diagnosing, a payload that does not fit is noted where it is written, and typing goes on.
         if (d != null) {
-            // The record written after the constructor against its payload: a field of the wrong type is that field's fault.
-            val at = diag
-            if (at != null) at.unify(d.ty, payload!!, Site(e.loc, "Constructor payload", com.mezze.language.typechecker.types.ErrorContext.Payload(e.constructor), expr = e))
-            else s.unify(d.ty, payload!!)
+            meet(d.ty, payload!!) { Site(value?.loc ?: e.loc, "Constructor payload", com.mezze.language.typechecker.types.ErrorContext.Payload(e.constructor), expr = value ?: e) }
             s.drain()
         }
         return DVariant(e.constructor, d, e.loc, type)
@@ -3935,7 +3978,9 @@ class Checker(internal val input: CoreInput) {
         }
         tail = wasTail
         if (deferred != null) {
-            joinedArms = joinedBranches(deferred, expected) { body, _, others, which -> arm(body, false, others, which ?: "this arm") }
+            joinedArms = joinedBranches(deferred, expected) { body, _, others, which, first ->
+                arm(body, false, others, which ?: "this arm").against(first?.let { resultOf(it).loc }, "${armName(e, first)} is")
+            }
             s.drain()
         }
         joinedArms?.let { meet(result, it) { arms(e) } }

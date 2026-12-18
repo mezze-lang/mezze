@@ -44,7 +44,29 @@ internal class Site(
     val operator: Pair<ParsedBinaryOp, MezzeType>? = null,
     /** The expression written at [loc], where a fault inside its type can be placed at the part of it that writes that place. */
     val expr: ParsedExpr? = null,
-)
+    /**
+     * Where the side the value is set against was written, and how it is named there (`the \`then\` branch`): labelled
+     * "<name> is <its type>" in the diagnostic, the why of the conflict ([Diagnosis.provenance]).
+     */
+    val against: Pair<Loc, String>? = null,
+) {
+    /** This site with the two types read the other way round. */
+    fun flipped(): Site = Site(loc, context, errorContext, !flip, left, right, prefix, operator, expr, against)
+
+    /** This site, the side it is set against written at [loc] and named [who] there; as it is where [loc] is not known. */
+    fun against(loc: Loc?, who: String): Site =
+        if (loc == null || loc == this.loc) this else Site(this.loc, context, errorContext, flip, left, right, prefix, operator, expr, loc to who)
+}
+
+/** How a `match` arm whose body is [body] is named where it is set against another: by its constructor, else by its place. */
+internal fun armName(m: ParsedMatch, body: ParsedExpr?): String {
+    val i = m.cases.indexOfFirst { it.body === body }
+    val ctor = (m.cases.getOrNull(i)?.patterns?.firstOrNull() as? ParsedConstructorPattern)?.constructor
+    return if (ctor != null) "the `$ctor` arm" else "arm ${i + 1}"
+}
+
+/** Where a meta variable was bound while a module was diagnosed: the place in the program, and the meeting that bound it. */
+internal class Made(val loc: Loc, val site: Site?)
 
 /** What a rejected module is reported with, in the order its diagnostics are listed. */
 class Rejection(
@@ -91,6 +113,9 @@ internal class Diagnosis(private val c: Checker) {
 
     private val typing = ArrayList<Entry>()
     private val solving = ArrayList<Entry>()
+
+    /** The misspellings a fault far from them may come from ([Blame]). */
+    val blame = Blame(c)
 
     /** A field read off a value that is no record: reported, and typing goes on past it. */
     fun fieldOff(message: String, loc: Loc?, hints: List<String> = emptyList(), fixes: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
@@ -246,6 +271,7 @@ internal class Diagnosis(private val c: Checker) {
             val first = same[0]
             val e = first.error
             val fn = first.function ?: return@map e
+            everyCall(same, fn)?.let { return@map it }
             val uses = same.mapNotNull { it.use }.distinct()
             val elsewhere = e.loc != null && uses.none { u -> e.loc!!.startLine >= u.startLine && e.loc!!.endLine <= u.endLine }
             val note = when {
@@ -255,6 +281,31 @@ internal class Diagnosis(private val c: Checker) {
             }
             e.copy(hints = e.hints + note)
         }
+    }
+
+    /**
+     * [same], one fault at each of several calls of [fn], each what [fn]'s body made of a parameter (`x > "x"` made `x` a
+     * Str) against what the call passes: where EVERY call of [fn] passes the same other type, the body is what to change —
+     * reported there, each call labelled with what it passes. Null where some call fits, or there is one call.
+     */
+    private fun everyCall(same: List<Entry>, fn: String): TypeChecker.TypeCheckError? {
+        if (same.size < 2 || (same[0].same as? List<*>)?.lastOrNull() != "body") return null
+        val total = calls.values.count { (it.function as? ParsedIdentifier)?.let { f -> f.qualifier == null && f.localName == fn } == true }
+        if (total != same.size) return null
+        val e = same[0].error
+        val uses = same.mapNotNull { it.use }
+        val body = e.labels.firstOrNull { l -> !l.primary && uses.none { overlaps(l.loc, it) } } ?: return null
+        // `x` must be Str, but this is Int: the parameter, the type the body makes it, and the one every call passes.
+        val m = Regex("^`([^`]+)` must be (.+), but this is (.+)$").find(e.message) ?: return null
+        val (param, asked, given) = m.destructured
+        val atCalls = same.mapNotNull { it.error.loc }.distinct()
+        return e.copy(
+            message = "Every call of `$fn` passes `$param` as $given, but its body uses `$param` as $asked",
+            loc = body.loc,
+            labels = listOf(com.mezze.language.parsedast.diagnostics.Label.primary(body.loc, "here `$param` is used as $asked")) +
+                atCalls.take(2).map { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "$given here") },
+            hints = listOf("change the body to use `$param` as $given, or change every call to pass $asked"),
+        )
     }
 
     private fun lines(locs: List<Loc>): String {
@@ -350,7 +401,208 @@ internal class Diagnosis(private val c: Checker) {
     fun unify(a: MezzeType, b: MezzeType, site: Site) {
         val mark = s.mark()
         val woken = s.wokenCount
+        val was = making
+        making = site
         try { s.unify(a, b) } catch (x: TypeError) { val then = then(a, b, site); s.rollback(mark, woken); mismatch(a, b, site, x, then) }
+        finally { making = was }
+    }
+
+    // ---- where each type came from ------------------------------------------------
+
+    /** The meeting being made, while one is: a variable it binds was made what it is there. */
+    private var making: Site? = null
+
+    /** Where each meta variable was last bound, by its index ([Store.onBind]). */
+    private val boundAt = HashMap<Int, Made>()
+
+    /** The parameters of each lambda by their variable's index, and of each top-level function by its name: what a variable is named. */
+    private val paramNames = HashMap<Int, String>()
+    private val topParams = HashMap<String, HashMap<String, MezzeType>>()
+
+    /** A lambda's parameter [name] is typed as [v]; [function] is the top-level binding whose value the lambda is, if it is one. */
+    fun param(name: String, v: MezzeType, function: String?) {
+        (v as? VarType)?.let { s.indexOf(it) }?.takeIf { it >= 0 }?.let { paramNames[it] = name }
+        if (function != null) topParams.getOrPut(function) { HashMap() }.putIfAbsent(name, v)
+    }
+
+    private fun noteBind(k: Int) {
+        val site = making
+        val at = site?.operator?.first?.loc ?: site?.loc ?: current?.loc ?: return
+        boundAt[k] = Made(at, site)
+    }
+
+    /**
+     * Where [t] was made what it is: the place the last variable on the way to it was bound, and the parameter that way
+     * passes through, if one does.
+     */
+    private fun madeAt(t: MezzeType): Pair<Made, String?>? {
+        var x: MezzeType? = t
+        var last: Made? = null
+        var name: String? = null
+        var steps = 0
+        while (x is VarType && x.variable.id < 0 && steps++ < 64) {
+            val k = s.indexOf(x)
+            if (name == null) name = paramNames[k]
+            val next = s.link(x) ?: break
+            boundAt[k]?.let { last = it }
+            x = next
+        }
+        // Still a variable at the end of the way: nothing made it a type.
+        if (x == null || x is VarType) return null
+        return last?.let { it to name }
+    }
+
+    /** Whether [inner] lies within [outer]. */
+    private fun within(inner: Loc, outer: Loc): Boolean =
+        (inner.startLine > outer.startLine || (inner.startLine == outer.startLine && inner.startCol >= outer.startCol)) &&
+            (inner.endLine < outer.endLine || (inner.endLine == outer.endLine && inner.endCol <= outer.endCol))
+
+    private fun overlaps(a: Loc, b: Loc): Boolean = within(a, b) || within(b, a)
+
+    /** A label at where [t] was made what it is — [what] is named there, or the parameter the way passes — unless that is at or around [primary]. */
+    private fun madeLabel(t: MezzeType, what: String?, primary: Loc?): com.mezze.language.parsedast.diagnostics.Label? {
+        val (m, param) = madeAt(t) ?: return null
+        if (m.loc.endLine - m.loc.startLine > 1) return null
+        if (primary != null && overlaps(m.loc, primary)) return null
+        val shownType = prettyPrint(shown(t))
+        if (shownType.contains('\'')) return null
+        val who = what ?: param?.let { "`$it`" } ?: return com.mezze.language.parsedast.diagnostics.Label.secondary(m.loc, "this makes it $shownType")
+        return com.mezze.language.parsedast.diagnostics.Label.secondary(m.loc, "$who is $shownType here")
+    }
+
+    /** A label at the value a `let` gave the name written at [at], when it is one, saying it is [type] there. */
+    private fun letLabel(at: Loc?, type: MezzeType, primary: Loc?, named: String? = null): com.mezze.language.parsedast.diagnostics.Label? {
+        val value = valueOf(at ?: return null) ?: return null
+        val loc = value.loc ?: return null
+        if (primary != null && overlaps(loc, primary)) return null
+        if (loc.endLine - loc.startLine > 1) return null
+        val name = named ?: nameAt(at) ?: return null
+        val shownType = prettyPrint(type)
+        if (shownType.contains('\'')) return null
+        return com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "`$name` is $shownType here")
+    }
+
+    /** Record literals typed, by where each is written, with the type each was given: a conflict in one is placed at its field. */
+    private val records = HashMap<Loc, Pair<ParsedRecordLit, MezzeType>>()
+
+    /** Record literals written as a constructor's payload, by where each is written: the constructor. */
+    private val payloads = HashMap<Loc, String>()
+
+    /** [value] is the record literal [e] builds for constructor [constructor]. */
+    fun payload(value: ParsedRecordLit, constructor: String) { value.loc?.let { payloads[it] = constructor } }
+
+    /**
+     * A conflict at [site] whose two types differ only in a field ([path] all field steps) of a record literal written at
+     * [Site.loc]: placed at that field's value, named by the field, with a label where the field's type was declared —
+     * one bad field of a record, of a constructor's payload, of a list's element, is one error at the field.
+     */
+    private fun narrowed(site: Site, path: List<MismatchStep>, x: TypeError, value: MezzeType, demand: MezzeType): TypeChecker.TypeCheckError? {
+        val (lit, litTy) = records[site.loc ?: return null] ?: return null
+        if (path.isEmpty() || path.any { it.kind != MismatchStep.Kind.FIELD || it.name == null }) return null
+        val fields = path.map { it.name!! }
+        var e = lit
+        var entry: ParsedRecordEntry.Field? = null
+        for ((i, f) in fields.withIndex()) {
+            entry = e.entries.filterIsInstance<ParsedRecordEntry.Field>().firstOrNull { it.name == f } ?: return null
+            if (i < fields.size - 1) e = entry.value as? ParsedRecordLit ?: return null
+        }
+        val written = entry ?: return null
+        val at = written.value?.loc ?: written.loc ?: return null
+        val given = shown(fieldOf(litTy, fields) ?: return null)
+        val l = shown(x.left ?: return null)
+        val r = shown(x.right ?: return null)
+        val asked = when (given) { l -> r; r -> l; else -> return null }
+        if (asked is VarType || given is VarType) return null
+        val (a, g) = com.mezze.language.ast.prettyPrintTypePair(asked, given)
+        val name = fields.joinToString(".")
+        val labels = ArrayList<com.mezze.language.parsedast.diagnostics.Label>()
+        declaredField(lit, value, demand, fields)?.let { (loc, owner) -> labels += com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "$owner declares `$name` as $a here") }
+        if (labels.isEmpty()) site.against?.let { (loc, who) ->
+            // Set against another record literal (an earlier element): the same field there.
+            val other = records[loc]?.first?.let { o -> fieldEntry(o, fields) }
+            val otherAt = other?.let { it.value?.loc ?: it.loc }
+            if (otherAt != null) { if (!overlaps(otherAt, at)) labels += com.mezze.language.parsedast.diagnostics.Label.secondary(otherAt, "`$name` is $a here") }
+            else if (!overlaps(loc, at)) labels += com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "$who ${prettyPrint(shown(demand))}")
+        }
+        letLabel(written.value?.let { (it as? ParsedIdentifier)?.loc } ?: written.loc.takeIf { written.value == null }, given, at,
+            (written.value as? ParsedIdentifier)?.localName ?: written.name.takeIf { written.value == null })?.let { labels += it }
+        val hints = ArrayList<String>()
+        if (given == StringType && asked in listOf(IntType, FloatType)) hints += "to use the text as a number, parse the text: `${if (asked == IntType) "int" else "float"}::from_str { s = … }`"
+        if (site.errorContext is ErrorContext.TypeAnnotation) hints += "give `$name` a value of the annotated type, or change the annotation"
+        return TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", loc = at, hints = hints, labels = labels.take(3),
+            // Against an annotation, the annotation's mismatch, named so.
+            message = (site.errorContext as? ErrorContext.TypeAnnotation)?.let { "`$name` must be $a, as the annotation of `${it.bindingName}` says, but this is $g" }
+                ?: "`$name` must be $a, but this is $g",
+            code = if (site.errorContext is ErrorContext.TypeAnnotation) ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH else ErrorCode.T0201_TYPE_MISMATCH,
+            fixHints = if ((written.value as? ParsedStringLit)?.parts?.singleOrNull() is ParsedStringPart.Literal && asked in listOf(IntType, FloatType)) {
+                // A number written in quotes: the number itself.
+                val text = ((written.value as ParsedStringLit).parts.single() as ParsedStringPart.Literal).value
+                val ok = if (asked == IntType) text.toLongOrNull() != null else text.toDoubleOrNull() != null
+                if (ok) listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(at, text, "write the number without quotes")) else emptyList()
+            } else emptyList(),
+        )
+    }
+
+    /** The entry of record literal [lit] that writes the field [fields] down, through record literals. */
+    private fun fieldEntry(lit: ParsedRecordLit, fields: List<String>): ParsedRecordEntry.Field? {
+        var e = lit
+        var entry: ParsedRecordEntry.Field? = null
+        for ((i, f) in fields.withIndex()) {
+            entry = e.entries.filterIsInstance<ParsedRecordEntry.Field>().firstOrNull { it.name == f } ?: return null
+            if (i < fields.size - 1) e = entry.value as? ParsedRecordLit ?: return null
+        }
+        return entry
+    }
+
+    /** Where the field [fields] of the type the literal [lit] is set against was declared, and how the declaration is named. */
+    private fun declaredField(lit: ParsedRecordLit, value: MezzeType, demand: MezzeType, fields: List<String>): Pair<Loc, String>? {
+        val first = fields.first()
+        payloads[lit.loc]?.let { ctor ->
+            for (d in c.registry.typeDeclarations.values) {
+                val def = d.definition as? ParsedVariantDef ?: continue
+                val k = def.constructors.firstOrNull { it.name == ctor } ?: continue
+                val entry = (k.dataType as? com.mezze.language.parsedast.ParsedRecordType)?.entries?.firstOrNull { it.name == first } ?: return null
+                return entry.type.loc to "`$ctor`"
+            }
+            return null
+        }
+        for (t in listOf(demand, value)) {
+            val shownT = shown(t)
+            val decl = c.registry.declOf(shownT as? TypeApplication ?: continue) ?: continue
+            val def = decl.definition as? ParsedRecordDef ?: continue
+            val f = def.fields.firstOrNull { it.name == first } ?: continue
+            return f.type.loc to "`${decl.name}`"
+        }
+        return null
+    }
+
+    /**
+     * The expression the name written at [at] was given by a `let` without an annotation: a local one's, or a top-level
+     * value's (not a function's) where the name is the top-level binding.
+     */
+    private fun valueOf(at: Loc): ParsedExpr? = c.boundTo[at]
+        ?: references[at]?.let { n -> c.tops[n]?.takeIf { it.decl.isSimpleBinding && it.decl.typeAnnotation == null && it.decl.value !is ParsedLambda }?.decl?.value }
+
+    /** Whether the code at [span] names a top-level binding whose declaration was found at fault: what it gives is not known. */
+    fun mentionsFaulted(span: Loc?): Boolean = span != null && faulted.isNotEmpty() && references.any { (at, n) -> n in faulted && within(at, span) }
+
+    /** Identifiers seen while typing, by where each is written: what a place names. */
+    private val names = HashMap<Loc, String>()
+    private fun nameAt(at: Loc): String? = names[at]
+
+    /** The why of a conflict between [value] (at the site) and [demand]: where each side came from — at most three, none at the primary span. */
+    private fun provenance(site: Site, value: MezzeType?, demand: MezzeType?, valueShown: MezzeType, demandShown: MezzeType, primary: Loc?): List<com.mezze.language.parsedast.diagnostics.Label> {
+        val out = ArrayList<com.mezze.language.parsedast.diagnostics.Label>()
+        site.against?.let { (loc, who) ->
+            val shownType = prettyPrint(demandShown)
+            if ((primary == null || !overlaps(loc, primary)) && !shownType.contains('\''))
+                out += com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "$who $shownType")
+        }
+        letLabel(site.loc, valueShown, primary)?.let { out += it }
+        if (out.size < 2 && value != null) madeLabel(value, null, primary)?.let { l -> if (out.none { it.loc == l.loc }) out += l }
+        if (site.against == null && demand != null) madeLabel(demand, null, primary)?.let { l -> if (out.none { it.loc == l.loc }) out += l }
+        return out.take(3)
     }
 
     /** Whether [value] would go where [demand] is asked; nothing of the attempt is kept, and nothing is noted. */
@@ -382,7 +634,10 @@ internal class Diagnosis(private val c: Checker) {
     fun into(demand: MezzeType, value: MezzeType, site: Site) {
         val mark = s.mark()
         val woken = s.wokenCount
+        val was = making
+        making = site
         try { s.into(demand, value) } catch (x: TypeError) { val then = then(demand, value, site); s.rollback(mark, woken); mismatch(demand, value, site, x, then) }
+        finally { making = was }
     }
 
     /**
@@ -408,17 +663,93 @@ internal class Diagnosis(private val c: Checker) {
                 }
             }
             val function = c.origins.name(call)
+            // A function whose own declaration was found at fault has the type its fault left it: a call it then does not fit is that fault's echo.
+            if (function != null && function in faulted && (call.function as? ParsedIdentifier)?.qualifier == null && c.tops.containsKey(function)) return false
+            if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf) misspelled(d.asked, d.given, call.loc)?.let { f ->
+                family("misspelled")
+                solving += Entry(group, 0, seq++, f, function, call.loc, listOf("misspelled", f.loc, f.message))
+                return false
+            }
             val reads = (d as? com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Missing)?.let { readOf(function, listOf(name) + d.path, it.field) }
-            val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared, { c.boundTo[it] }, reads)
+            val fault = com.mezze.language.typechecker.printing.ArgumentFaults.fault(function, name, d, call.arguments, call.loc, shared, { valueOf(it) }, reads)
                 .let { f -> if (d is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf && d.given is FunctionType) curried(f.loc)?.let { f.copy(hints = f.hints + it) } ?: f else f }
+                .let { f -> argumentLabels(f, function, name, d, call) }
             inOperation(fault, fault.loc)?.let { throw it }
             family("FunctionArgument")
+            // What the function's body made of the parameter, every call failing it alike: one fault, at the first call.
+            val fromBody = fault.labels.any { it.message.startsWith("`$name` is ") && call.loc?.let { at -> !overlaps(it.loc, at) } == true }
             // A field the function reads itself, missing at each call, is one fault; so is a value made once and passed by each.
             val same = if (function == null) null else if (reads != null) listOf(function, reads, (d as com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Missing).field)
+                else if (fromBody) listOf(function, fault.code, fault.message, "body")
                 else listOf(function, fault.code, fault.message, fault.loc)
             solving += Entry(group, 0, seq++, fault, function, call.loc, same)
             return false
         }
+    }
+
+    /**
+     * The misspelling behind a conflict between [asked] and [given] met at [at]: a tag nothing declares that is near a declared
+     * constructor, a method no type has that is near one some type has. Placed where it is written, with a label where it met.
+     */
+    private fun misspelled(asked: MezzeType, given: MezzeType, at: Loc?): TypeChecker.TypeCheckError? {
+        val (fault, other) = blame.cause(given, "")?.let { it to asked } ?: blame.cause(asked, "")?.let { it to given } ?: return null
+        val labels = fault.labels.toMutableList()
+        if (at != null && fault.loc != null && !overlaps(at, fault.loc!!)) {
+            val o = prettyPrint(other)
+            if (!o.contains('\'')) labels += com.mezze.language.parsedast.diagnostics.Label.secondary(at, "here it meets $o")
+        }
+        return TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = fault.message, loc = fault.loc, code = fault.code, hints = fault.hints,
+            fixHints = fault.fixHints, labels = labels,
+        )
+    }
+
+    /** The type a field [path] down from [t] has, as it was made: each step through a record. */
+    private fun fieldOf(t: MezzeType, path: List<String>): MezzeType? {
+        var x = t
+        for (p in path) x = (s.prune(x) as? RecordType)?.let { s.record(it).fields[p] } ?: return null
+        return x
+    }
+
+    /**
+     * [f], a call's argument fault, with where each side came from: the place in [function]'s body that made the
+     * parameter what it asks, and the `let` that made the value passed. A field the function reads off the parameter
+     * under a spelling one or two letters from one the record has is the read's fault: placed there, with the record labelled.
+     */
+    private fun argumentLabels(
+        f: TypeChecker.TypeCheckError, function: String?, name: String,
+        d: com.mezze.language.typechecker.printing.ArgumentFaults.Difference, call: ParsedFunctionCall,
+    ): TypeChecker.TypeCheckError {
+        val labels = ArrayList(f.labels)
+        val given = (call.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == name }
+        val passed = given?.value
+        when (d) {
+            is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Leaf -> {
+                val param = function?.let { topParams[it]?.get(name) }?.let { fieldOf(it, d.path) }
+                param?.let { madeLabel(it, "`${(listOf(name) + d.path).joinToString(".")}`", f.loc) }?.let { labels += it }
+                val passedAt = (passed as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.loc ?: given?.takeIf { it.value == null }?.loc
+                if (d.path.isEmpty() && passedAt != null) letLabel(passedAt, d.given, f.loc, (passed as? ParsedIdentifier)?.localName ?: name)?.let { l -> if (labels.none { it.loc == l.loc }) labels += l }
+            }
+            is com.mezze.language.typechecker.printing.ArgumentFaults.Difference.Missing -> {
+                val path = listOf(name) + d.path
+                val read = readOf(function, path, d.field) ?: return f
+                val near = d.has.sorted().firstOrNull { Blame.near(d.field, it) }
+                    ?: return f.copy(labels = labels + com.mezze.language.parsedast.diagnostics.Label.secondary(read, "`$function` reads `${d.field}` here"))
+                // The function reads a field the record has under a near spelling: the read is the typo, the record what has the field.
+                val record = f.loc
+                val fixed = (path + near).joinToString(".")
+                return f.copy(
+                    loc = read,
+                    labels = labels.filter { it.loc != read } + listOfNotNull(
+                        com.mezze.language.parsedast.diagnostics.Label.primary(read, "`${path.joinToString(".")}` has no field `${d.field}`"),
+                        record?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "the record passed as `${path.joinToString(".")}` has `$near`") },
+                    ),
+                    fixHints = f.fixHints + com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(read, fixed, "read the field the record has"),
+                )
+            }
+            else -> {}
+        }
+        return if (labels.size == f.labels.size) f else f.copy(labels = labels.take(f.labels.size + 3))
     }
 
     /** The two types a diagnostic shows, as the unifier had them when it gave up: taken before what it bound is undone. */
@@ -438,6 +769,20 @@ internal class Diagnosis(private val c: Checker) {
         }
         val left = shown(site.left ?: if (site.flip) b else a)
         val right = shown(site.right ?: if (site.flip) a else b)
+        // A misspelled tag or method behind either side: that, where it is written.
+        if (!x.said) misspelled(right, left, site.loc)?.let { f ->
+            inOperation(f, f.loc)?.let { throw it }
+            family("misspelled")
+            solving += Entry(group, 0, seq++, f, null, null, listOf("misspelled", f.loc, f.message))
+            return
+        }
+        // One field of a record literal that differs: the field's fault, at the field.
+        if (!x.said && site.left == null && site.right == null && x.kind == "mismatch") narrowed(site, site.prefix + x.path, x, if (site.flip) b else a, if (site.flip) a else b)?.let { f ->
+            inOperation(f, f.loc)?.let { throw it }
+            family("RecordField")
+            solving += Entry(group, 0, seq++, f)
+            return
+        }
         // What about the two types differs: the place the unifier found them to differ, as the types are written out.
         val failure = x.takeIf { it.said }?.let { Mismatch(it.message!!, left, right, it.code!!) }
             ?: hermetic(x)?.let { Mismatch(it.message, left, right, it.code) }
@@ -451,6 +796,13 @@ internal class Diagnosis(private val c: Checker) {
         val message = if (inside != null) com.mezze.language.typechecker.printing.Places.here(worded.message, failure) else worded.message
         val fault = classifyFault(SolveFault(message, inside ?: site.loc, failure.code, hints = x.hints.takeIf { x.said }.orEmpty() + worded.hints, left = left, right = right, errorContext = site.errorContext))
             .let { f -> if (left is FunctionType) curried(site.loc)?.let { f.copy(hints = listOf(it) + f.hints) } ?: f else f }
+            .let { f ->
+                // Where each side came from: the value's binding, the other branch, the place a variable was made what it is.
+                val value = if (site.left != null) null else if (site.flip) b else a
+                val demand = if (site.right != null) null else if (site.flip) a else b
+                val why = provenance(site, value, demand, left, right, f.loc)
+                if (why.isEmpty()) f else f.copy(labels = f.labels + why)
+            }
         // What an impl's operation returns against what its ability declares is worded as that already, where it is returned.
         if (site.errorContext is ErrorContext.ImplOperationResult) throw com.mezze.language.typechecker.TypeCheckError(
             fault.message, fault.loc, errorType = fault.errorType, code = fault.code, hints = fault.hints, fixHints = fault.fixHints, labels = fault.labels,
@@ -534,6 +886,8 @@ internal class Diagnosis(private val c: Checker) {
 
     init {
         c.s.explaining = true
+        c.s.onBind = ::noteBind
+        c.abilities.realCause = { t, ability -> blame.cause(shown(t), ability) }
         c.abilities.decided = ::decided
         c.abilities.unmet = ::unmet
     }
@@ -665,9 +1019,10 @@ internal class Diagnosis(private val c: Checker) {
         val worded =operatorFaults().fault(op, o.ability.name, classParams, args.last(), if (classParams > 0) args.first() else null,
             leftLacks = if (classParams == 0) true else null) ?: return false
         val (head, reason) = worded.message.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        if (owner == name) labelledThroughCall(call, name, op, classParams, args, head, reason, worded.hints, worded.code)?.let { error ->
+        if (owner == name) labelledThroughCall(call, name, op, classParams, args, head, reason, worded.hints, worded.code, worded.loc)?.let { error ->
             family("Ability")
-            solving += Entry(group, 3, seq++, error)
+            // A fault of the body itself is one, however many calls meet it.
+            solving += Entry(group, 3, seq++, error, name, call?.loc, if (error.loc == worded.loc) listOf("operator", op.loc, error.message) else null)
             return true
         }
         val param = (op.left as? ParsedIdentifier)?.localName
@@ -695,22 +1050,38 @@ internal class Diagnosis(private val c: Checker) {
      */
     private fun labelledThroughCall(
         call: ParsedFunctionCall?, name: String, op: ParsedBinaryOp, classParams: Int, args: List<MezzeType>,
-        head: String, reason: String, hints: List<String>, code: ErrorCode,
+        head: String, reason: String, hints: List<String>, code: ErrorCode, faulty: Loc? = null,
     ): TypeChecker.TypeCheckError? {
         val fields = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>() ?: return null
         fun passed(side: ParsedExpr) = (side as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
             ?.let { p -> fields.firstOrNull { it.name == p } }
-        val onLeft = passed(op.left)
+        val sym = op.op.symbol
+        // The side the operator has nothing for is the one to change: the right, where the left's type has `sym` for other right sides.
+        val rightAtFault = classParams > 0 && faulty != null && faulty == op.right.loc
+        if (rightAtFault && passed(op.right) == null) {
+            // What the body itself writes on the right (`x * "x"`) is the fault, whatever the call passes for the left: reported in the body.
+            val left = passed(op.left)
+            val leftShown = prettyPrint(args.last())
+            return TypeChecker.TypeCheckError(
+                phase = "Constraint Solving", message = head, loc = op.right.loc, code = code, hints = hints,
+                labels = listOfNotNull(
+                    com.mezze.language.parsedast.diagnostics.Label.primary(op.right.loc, "this is ${prettyPrint(args.first())}" +
+                        (reason.substringBefore(", and the").takeIf { it != reason && it.isNotBlank() }?.let { ", but $it" } ?: "")),
+                    left?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it.value?.loc ?: it.loc, "`${it.name}` is $leftShown here") }
+                        ?: call?.loc?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "`$name` is called here") },
+                ),
+            )
+        }
+        val onLeft = if (rightAtFault) null else passed(op.left)
         val given = onLeft ?: (if (classParams > 0) passed(op.right) else null) ?: return null
         // The ability's own type is the left side's; its one class parameter the right side's.
         val givenType = if (onLeft != null) args.last() else args.first()
         val otherType = if (onLeft != null) args.first() else args.last()
         val at = given.value?.loc ?: given.loc
         val shown = prettyPrint(givenType)
-        val sym = op.op.symbol
         // A value passed by a name a `let` bound: where that value is written.
         val variable = (given.value as? ParsedIdentifier)?.takeIf { it.qualifier == null }
-        val made = variable?.let { c.boundTo[it.loc] }?.loc
+        val made = variable?.let { valueOf(it.loc) }?.loc
         // `Int * …` takes Float, Int or Nat on the right: what the operator takes, said where it is used.
         val takes = reason.substringBefore(", and the").takeIf { it != reason && it.isNotBlank() }
         val labels = listOfNotNull(
@@ -856,7 +1227,10 @@ internal class Diagnosis(private val c: Checker) {
             unmetIn = group
         }
         family("Ability")
-        solving += Entry(group, 3, seq++, classifyFault(fault))
+        // Where each type the use is asked at was made what it is: `a` made Int by an `else 0`, so `a.area {}` needs `Area` for Int.
+        val error = classifyFault(fault)
+        val why = root.args.mapNotNull { madeLabel(it, null, error.loc) }.distinctBy { it.loc }.take(2)
+        solving += Entry(group, 3, seq++, if (why.isEmpty()) error else error.copy(labels = error.labels + why))
         return true
     }
 
@@ -956,9 +1330,9 @@ internal class Diagnosis(private val c: Checker) {
         current = e
         if (expected != null) expectedAt[e.loc] = expected
         // A name's constraints are asked where the name is written.
-        if (e is ParsedIdentifier) c.abilities.site = e.loc
+        if (e is ParsedIdentifier) { c.abilities.site = e.loc; if (e.qualifier == null) names[e.loc] = e.localName }
         try {
-            return c.inferNode(e, env, expected)
+            return c.inferNode(e, env, expected).also { d -> if (e is ParsedRecordLit) e.loc?.let { records[it] = e to d.ty } }
         } catch (x: TypeError) {
             if (x.node == null) x.node = e
             if (x.kind == "unknown-name" && e is ParsedIdentifier && x.node === e && !inLets && e.qualifier == null) {
@@ -1045,7 +1419,8 @@ internal class Diagnosis(private val c: Checker) {
     /** A diagnostic thrown as one already: it is its declaration's, placed there when it names no place of its own. */
     fun thrown(x: com.mezze.language.typechecker.TypeCheckError, decl: ParsedDecl? = null) {
         family("thrown")
-        for (e in x.all()) typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
+        // A use at a type nothing determines, over an expression that holds a misspelling: the misspelling is the fault.
+        for (e in x.all().map { e -> if (e.code == ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE) blame.within(e.loc) ?: e else e }) typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
             phase = "Type Checking", message = e.message, loc = e.loc ?: decl?.loc, errorType = e.errorType, metadata = e.metadata,
             code = e.code, hints = e.hints, fixHints = e.fixHints, labels = e.labels,
         ))

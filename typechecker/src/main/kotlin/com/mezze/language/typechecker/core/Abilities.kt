@@ -318,6 +318,12 @@ class Abilities(
     /** [unmet]: no impl fits a use. True when the diagnosis has reported it, and the use is to be taken as met. */
     var unmet: ((Obligation) -> Boolean)? = null
 
+    /** Set by a diagnosis: the misspelling behind a type nothing determines (a tag, a method, a lowercase type name), reported instead of T0215. */
+    var realCause: ((MezzeType, String) -> com.mezze.language.typechecker.TypeCheckError?)? = null
+
+    /** Set by the checker: the one misspelling written within a span, the real cause of a T0215 over it ([Blame.within]). */
+    var realWithin: ((com.mezze.language.parsedast.Loc?) -> com.mezze.language.typechecker.TypeCheckError?)? = null
+
     /** An impl's operation is being typed: an ability asked of one of its variables is a requirement of the operation. */
     var strict = false
 
@@ -592,7 +598,8 @@ class Abilities(
                     var root = o
                     while (true) root = root.parent ?: break
                     val shown = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
-                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
+                    root.args.firstNotNullOfOrNull { a -> realCause?.invoke(a, root.ability.name) } ?: realWithin?.invoke(root.site)
+                        ?: com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
                 }
             }
             val here = writtenHere
@@ -621,7 +628,8 @@ class Abilities(
                     var root = o
                     while (true) root = root.parent ?: break
                     val shown = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
-                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
+                    root.args.firstNotNullOfOrNull { a -> realCause?.invoke(a, root.ability.name) } ?: realWithin?.invoke(root.site)
+                        ?: com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(shown), root.site)
                 }
         }
         if (matches == 0) {
@@ -714,7 +722,8 @@ class Abilities(
                     var root = o
                     while (true) root = root.parent ?: break
                     val at = root.args.map { s.resolve(it) }.firstOrNull { it.holdsTypeVar() || s.mentionsMeta(it) } ?: s.resolve(root.args.last())
-                    com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(at), root.site)
+                    root.args.firstNotNullOfOrNull { a -> realCause?.invoke(a, root.ability.name) } ?: realWithin?.invoke(root.site)
+                        ?: com.mezze.language.typechecker.printing.Faults.ambiguousAbilityType(root.ability.name, root.static, com.mezze.language.ast.prettyPrintType(at), root.site)
                 }
             }
             // Over a variable the annotation writes: no impl is for it whatever a caller chooses, and the annotation asks for none.

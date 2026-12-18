@@ -1498,7 +1498,8 @@ class InferenceTest {
             listOf("let x: Str = (1 + 2) + 3\n", "T0210", "`x` is declared as Str, but its value is Int", "(1 + 2) + 3"),
             listOf("let f = { s: Str } -> s\nlet y = f { s = 1 + 2 }\n", "T0201", "`s` must be Str, but this is Int", "1 + 2"),
             listOf("let g: {} -> Str = {} -> 1 + 2\n", "T0210", "`g` is declared to return Str, but it returns Int", "{} -> 1 + 2"),
-            listOf("let r: { s: Str } = { s = 1 + 2 }\n", "T0210", "`s` must be Str, but it is Int", "{ s = 1 + 2 }"),
+            // One field of a record literal against the annotation: the field's, at the field.
+            listOf("let r: { s: Str } = { s = 1 + 2 }\n", "T0210", "`s` must be Str, as the annotation of `r` says, but this is Int", "1 + 2"),
             listOf("let c = True\nlet v = if c then \"a\" else 1 + 2\n", "T0201", "the `else` branch is Int, but the `then` branch is Str", "1 + 2"),
             listOf("let c = True\nlet v = if c then 1 + 2 else \"a\"\n", "T0201", "the `else` branch is Str, but the `then` branch is Int", "\"a\""),
             listOf("let n = 3\nlet v = match n is\n  0 -> \"a\"\n  _ -> n + 1\n", "T0201", "this arm is Int, but the arms before it are Str", "n + 1"),
