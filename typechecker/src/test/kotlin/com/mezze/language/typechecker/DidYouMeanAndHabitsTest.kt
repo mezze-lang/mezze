@@ -48,7 +48,9 @@ class DidYouMeanAndHabitsTest {
     fun `a misspelt value is offered only the close value, not constructors`() {
         val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("let total = 3\nlet y = totl + 1"))
         assertEquals("Undefined variable or function: totl. Did you mean: total", e.message)
-        assertEquals(listOf("total"), (e.fixHints.single() as FixHint.Rename).candidates)
+        val fix = e.fixHints.single() as FixHint.Suggestion
+        assertEquals(listOf("total"), fix.edits.map { it.newText })
+        assertEquals("2:9-2:12", fix.loc.let { "${it.startLine}:${it.startCol}-${it.endLine}:${it.endCol}" })
     }
 
     @Test
@@ -68,6 +70,9 @@ class DidYouMeanAndHabitsTest {
     fun `a misspelling of a function nothing imports names it and its use line`() {
         val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("let f = {} -> prnt { msg = \"x\" }"))
         assertTrue(e.message.contains("Did you mean `print`? It is exported from std::effects::log — try `use std::effects::log::{ print }`"), e.message)
+        val fix = e.fixHints.filterIsInstance<FixHint.Suggestion>().single()
+        assertEquals(listOf("print", "use std::effects::log::{ print }\n"), fix.edits.map { it.newText })
+        assertEquals(FixHint.Placement.BEFORE, fix.edits[1].at)
     }
 
     @Test
@@ -184,7 +189,11 @@ class DidYouMeanAndHabitsTest {
         val console = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("use std::effects::log::{ println }\n\nlet main = {} -> perform Console in println { msg = \"x\" }"))
         assertEquals("Unknown performer 'Console': it is not imported here — std::effects::log exports it", console.message)
         assertEquals(listOf("import it: `use std::effects::log::{ Console, println }`"), console.hints)
-        assertEquals(listOf("std::effects::log"), (console.fixHints.single() as FixHint.Import).candidateModules)
+        // The fix rewrites the module's `use` of std::effects::log with `Console` added.
+        val edit = (console.fixHints.single() as FixHint.Suggestion).edits.single()
+        assertEquals("use std::effects::log::{ Console, println }", edit.newText)
+        assertEquals(FixHint.Placement.REPLACE, edit.at)
+        assertEquals(1, edit.loc.startLine)
         val exc = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("use std::effects::exception::{ throw }\n\nlet f = {} -> perform ExceptionToResult in throw { error = \"x\" }"))
         assertEquals("Unknown performer 'ExceptionToResult': it is not imported here — std::effects::exception exports it", exc.message)
         assertEquals(listOf("import it: `use std::effects::exception::{ ExceptionToResult, throw }`"), exc.hints)
@@ -228,7 +237,7 @@ class DidYouMeanAndHabitsTest {
             """,
         ))
         assertEquals("Effect 'Audit' has no operation 'recrod' — did you mean 'record'?", e.message)
-        assertEquals(listOf("record"), (e.fixHints.single() as FixHint.Rename).candidates)
+        assertEquals(listOf("record"), (e.fixHints.single() as FixHint.Suggestion).edits.map { it.newText })
     }
 
     @Test
@@ -279,8 +288,14 @@ class DidYouMeanAndHabitsTest {
     }
 
     @Test
+    fun `an impl of an ability nothing declares, for a declared type, is not called an effect`() {
+        val e = only(ErrorCode.V0505_EFFECT_NOT_DEFINED, errorsOf("type Post = { user: Str }\nimpl Zzyzx for Post where { go = { it } -> 1 }"))
+        assertEquals("There is no ability or effect named 'Zzyzx'", e.message)
+    }
+
+    @Test
     fun `an impl for a misspelt type names the type`() {
-        val e = only(ErrorCode.V0701_DUPLICATE_DECLARATION, errorsOf(
+        val e = only(ErrorCode.V0715_IMPL_TARGET_NOT_A_TYPE, errorsOf(
             """
             ability Summary for 'a where {
               summarize: { it: 'a } -> Str

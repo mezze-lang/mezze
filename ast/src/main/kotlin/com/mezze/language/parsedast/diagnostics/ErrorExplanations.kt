@@ -683,6 +683,11 @@ fun ErrorCode.explain(): String = when (this) {
             "something, and refused when it is builtins all the way down."
 
 
+    ErrorCode.V0715_IMPL_TARGET_NOT_A_TYPE ->
+        "An ability impl is for something that is not a declared type: a misspelt type name, a bare " +
+        "tag, or an inline shape. `impl Ability for Name` attaches the methods to the type called " +
+        "`Name`, so name a type declared with `type` or `newtype`."
+
     ErrorCode.V0714_OPEN_ROW_NOT_CARRIED ->
         "An open effect row is not carried where it would have to be. A `<...>` written in a " +
         "signature stands for whatever its CALLER chooses, so a function that performs what " +

@@ -64,8 +64,22 @@ object ImportHints {
         return error.copy(
             message = "Unknown performer '$name': it is not imported here — $from exports it",
             hints = listOf("import it: `$line`") + exporters.drop(1).take(2).map { "or from `$it`" },
-            fixHints = error.loc?.let { listOf(FixHint.Import(it, name, exporters.take(3))) } ?: emptyList(),
+            fixHints = error.loc?.let { at -> listOf(FixHint.Suggestion("import it from $from", listOf(importEdit(from, name, module, at.file)))) } ?: emptyList(),
         )
+    }
+
+    /**
+     * The edit that brings [name] in from [modulePath]: the module's existing selective `use` of it rewritten with
+     * [name] added, else a new `use` after the last one, else a new first line of [file].
+     */
+    fun importEdit(modulePath: String, name: String, module: com.mezze.language.parsedast.ParsedModule?, file: String): FixHint.Edit {
+        val uses = module?.decls?.filterIsInstance<com.mezze.language.parsedast.ParsedUseDecl>().orEmpty()
+        val line = useLine(modulePath, name, module)
+        uses.firstOrNull { d ->
+            (d.path as? com.mezze.language.parsedast.ParsedUsePath.Selective)?.modulePath?.segments?.joinToString("::") == modulePath
+        }?.let { return FixHint.Edit(it.loc, line) }
+        uses.lastOrNull()?.let { return FixHint.Edit(it.loc, "\n$line", FixHint.Placement.AFTER) }
+        return FixHint.Edit(Loc(file, 1, 1, 1, 1), "$line\n", FixHint.Placement.BEFORE)
     }
 
     /** The `use` line that brings [name] in from [modulePath]: the module's existing selective `use` of it, extended, or a new one. */

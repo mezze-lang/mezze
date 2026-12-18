@@ -30,7 +30,7 @@ class RecordSpecImplTest : VariantSpecBase() {
             impl Norm for { x: Int, y: Int } where { norm = { it } -> it.x + it.y }
             $MAIN
             """,
-            "V0701",
+            "V0715",
             "An impl has to be attributable to a declared type. Anonymous records remain " +
                 "ordinary values — constructed, read, passed, returned — they simply cannot " +
                 "be an impl TARGET, which is exactly what makes adoption the only bridge to " +

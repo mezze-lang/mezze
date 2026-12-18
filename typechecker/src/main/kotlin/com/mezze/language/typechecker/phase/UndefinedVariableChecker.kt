@@ -168,10 +168,19 @@ internal fun checkUndefinedVariables(
                 val candidateNames = allVariables.keys.map { key -> key.toKeyString() } + peerBindingNames
                 val similarNames = if (!undefinedVar.isQualified && ForeignNames.valueNote(undefinedVar.name) != null) emptyList()
                     else closeValueNames(undefinedVar.name, candidateNames)
-                if (similarNames.isNotEmpty()) {
+                if (similarNames.size == 1) {
+                    // One name it reads as: the fix as code.
+                    add(FixHint.Suggestion(undefinedVar.loc!!, similarNames[0], "did you mean `${similarNames[0]}`?"))
+                } else if (similarNames.isNotEmpty()) {
                     add(FixHint.Rename(
                         undefinedVar.loc!!, similarNames.take(3)
                     ))
+                } else if (!undefinedVar.isQualified && ForeignNames.valueNote(undefinedVar.name) == null) {
+                    // Nothing in scope is close, but a stdlib function is: its name, and the `use` that brings it.
+                    closeImportableValue(undefinedVar.name, loadedModules)?.let { (meant, from) ->
+                        add(FixHint.Suggestion(undefinedVar.loc!!, meant, "use `$meant` from $from")
+                            .and(com.mezze.language.typechecker.module.ImportHints.importEdit(from, meant, parsedModule, undefinedVar.loc!!.file)))
+                    }
                 }
             }
             // Bring it in: the editor adds it to an existing `use` of that module, or writes one. Also for an

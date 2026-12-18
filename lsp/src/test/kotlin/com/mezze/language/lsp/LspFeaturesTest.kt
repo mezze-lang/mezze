@@ -3408,7 +3408,8 @@ class LspFeaturesTest {
 
         val titles = actions.mapNotNull { e -> if (e.isRight) e.right.title else null }
         assertTrue(
-            titles.any { it.contains("Replace with") && it.contains("`greeting`") },
+            // One close name: the fix as code (a Suggestion, titled with its advice); several: "Replace with" each.
+            titles.any { (it.contains("Replace with") || it.contains("did you mean", ignoreCase = true)) && it.contains("`greeting`") },
             "expected a 'Replace with `greeting`' code action, got titles=$titles; " +
             "diag.code=${varDiag.code?.left} diag.data=${varDiag.data} " +
             "diag.message=${varDiag.message}"

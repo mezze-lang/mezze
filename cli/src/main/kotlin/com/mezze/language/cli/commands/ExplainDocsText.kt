@@ -3365,7 +3365,7 @@ cannot make for you.
 
 So a `type` may give a name to something nameless — a record, a variant, a function type, or a list of your own
 type — but not rename something that already has one: a primitive (`Int`), a list of builtins (`[Int]`), a
-newtype, another alias, or an applied type (`Result Response Error`). Such a `type` is erased before inference and
+newtype, another alias, or an applied type (`Result Response Error`). Such a `type` is only another spelling: it
 never appears in a signature, an error or a hover. For a distinct type, use `newtype`: its name survives, and it can
 carry impls.
 
@@ -3416,6 +3416,36 @@ let total: { first: {} -> Int <...> } -> Int <...> = { first } -> do
     let sum = {} -> first {} + second {}
     sum {}
   add_second { second = {} -> 2 }
+```
+""",
+    "V0715" to """# V0715: An ability impl for something that is not a declared type
+
+`impl Ability for Name` gives the type called `Name` the ability's methods, so `Name` has to be a type the program
+declares with `type` or `newtype` (or a builtin such as `Int`, or a type variable `'a` for a blanket impl). A
+misspelt type name, a bare tag (`Red`, a member of a group, not a group), or an inline shape (`{ x: Int }`) has
+nothing for the impl to attach to.
+
+## Example
+
+```mezze
+ability Describe for 'a where {
+  describe: { it: 'a } -> Str
+}
+type Post = { user: Str }
+impl Describe for Pots where { describe = { it } -> "a post" }
+# ^^^ there is no type `Pots`
+```
+
+## How to fix
+
+Name a declared type — here the one that was meant — or declare the type first.
+
+```mezze
+ability Describe for 'a where {
+  describe: { it: 'a } -> Str
+}
+type Post = { user: Str }
+impl Describe for Post where { describe = { it } -> "a post" }
 ```
 """,
     "V0801" to """# V0801: `comptime` used as a value

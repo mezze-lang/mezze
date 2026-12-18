@@ -185,6 +185,7 @@ enum class ErrorCode {
     // A row is never carried forward: `...` is a lower bound on what a CALLER may
     // pass, and nothing names the extra fields, so a RESULT cannot promise them.
     V0714_OPEN_ROW_NOT_CARRIED, // `type UserId = Int` — a second name for something already named; one shape has one name, so inference has one answer. `newtype` for a distinct type
+    V0715_IMPL_TARGET_NOT_A_TYPE, // `impl Describe for Pots` / `impl Describe for Red` / `impl Describe for { x: Int }` — an ability impl goes on a declared type's name
 
     // ─── Typechecker: misc syntax/desugar (T04xx) ────────────────────────
     T0401_UNKNOWN_OPERATOR,

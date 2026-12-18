@@ -103,7 +103,7 @@ object MisspellingLinter {
                     "As written, `$name` is a new tag of its own.",
                 loc = loc,
                 code = WarningCode.W0701_LIKELY_MISSPELLED_TAG,
-                fixHints = listOf(FixHint.Rename(Loc(loc.file, loc.startLine, loc.startCol, loc.startLine, loc.startCol + name.length - 1), listOf(meant))),
+                fixHints = listOf(FixHint.Suggestion(Loc(loc.file, loc.startLine, loc.startCol, loc.startLine, loc.startCol + name.length - 1), meant, "did you mean `$meant`?")),
             )
         }
         return out
@@ -129,7 +129,7 @@ object MisspellingLinter {
                     message = "`$name` here is a type variable, so it accepts any type — did you mean `$mezze`?",
                     loc = t.loc,
                     code = WarningCode.W0702_LOWERCASE_TYPE_NAME,
-                    fixHints = listOf(FixHint.Rename(t.loc, listOf(mezze))),
+                    fixHints = listOf(FixHint.Suggestion(t.loc, mezze, "write the type `$mezze`")),
                 )
             }
         }

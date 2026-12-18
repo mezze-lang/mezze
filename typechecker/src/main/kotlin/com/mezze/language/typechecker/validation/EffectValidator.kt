@@ -95,9 +95,9 @@ class EffectValidator(
                     reason = "Effect '${implDecl.effect.localName}' has no operation '$written' — did you mean '$meant'?",
                     loc = at,
                     code = ErrorCode.V0405_IMPL_EXTRA_METHOD,
-                    hints = listOf("rename it: `$meant`"),
-                    fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(
-                        com.mezze.language.parsedast.Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), listOf(meant),
+                    fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
+                        com.mezze.language.parsedast.Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), meant,
+                        "name it as the effect does",
                     )),
                 )
             )

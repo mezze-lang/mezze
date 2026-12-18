@@ -286,9 +286,8 @@ object AbilityValidator {
                     if (meant != null) throw TypeCheckError(
                         "There is no type '$n' to implement '${((impl.target as? ParsedImplTarget.Named)?.ability?.localName ?: "it")}' for — did you mean '$meant'?",
                         target.loc,
-                        code = ErrorCode.V0701_DUPLICATE_DECLARATION,
-                        hints = listOf("write `impl ${((impl.target as? ParsedImplTarget.Named)?.ability?.localName ?: "it")} for $meant where { … }`"),
-                        fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(target.loc, listOf(meant))),
+                        code = ErrorCode.V0715_IMPL_TARGET_NOT_A_TYPE,
+                        fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(target.loc, meant, "did you mean `$meant`?")),
                     )
                     "'$n', which is not a declared type — a tag is a member of a group"
                 }
@@ -300,7 +299,7 @@ object AbilityValidator {
                     "ability for that name — an impl has to be attributable to a declared " +
                     "type.",
                 loc,
-                code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                code = ErrorCode.V0715_IMPL_TARGET_NOT_A_TYPE,
             )
         }
     }
@@ -438,9 +437,9 @@ object AbilityValidator {
                 "Ability '${abilityName}' has no method '$written' — did you mean '$meant'?",
                 at,
                 code = ErrorCode.V0405_IMPL_EXTRA_METHOD,
-                hints = listOf("rename it: `$meant`"),
-                fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(
-                    Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), listOf(meant),
+                fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
+                    Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), meant,
+                    "name it as the ability does",
                 )),
             ))
         }

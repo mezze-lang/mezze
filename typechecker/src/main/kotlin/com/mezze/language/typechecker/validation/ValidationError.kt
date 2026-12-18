@@ -543,7 +543,11 @@ sealed interface ValidationError {
             get() {
                 if (loc == null) return emptyList()
                 val close = meant
-                return if (close.isNotEmpty()) listOf(FixHint.Rename(loc, close)) else emptyList()
+                return when {
+                    close.size == 1 -> listOf(FixHint.Suggestion(loc, close[0], "did you mean `${close[0]}`?"))
+                    close.isNotEmpty() -> listOf(FixHint.Rename(loc, close))
+                    else -> emptyList()
+                }
             }
     }
 

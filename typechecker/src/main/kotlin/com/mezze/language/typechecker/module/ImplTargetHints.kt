@@ -33,15 +33,26 @@ object ImplTargetHints {
             val written = d.effect.localName
             val ability = StringDistance.closeNames(written, abilities.filter { it != written }, 1).firstOrNull()
             val effect = StringDistance.closeNames(written, effects.filter { it != written }, 1).firstOrNull()
-            val meant = ability ?: effect ?: return@map e
+            val meant = ability ?: effect
+            if (meant == null) {
+                // `impl Nothing for Post` where `Post` is a declared type: an ability was meant, not a performer.
+                val forType = module.decls.any { it is com.mezze.language.parsedast.ParsedTypeDecl && it.name == d.performerName }
+                return@map if (!forType) e else e.copy(
+                    message = "There is no ability or effect named '$written'",
+                    loc = d.effect.loc,
+                    hints = listOf(
+                        "`impl $written for ${d.performerName}` gives `${d.performerName}` the methods of an ability: declare it " +
+                            "(`ability $written for 'a where { … }`) or import it with `use`",
+                    ),
+                )
+            }
             val kind = if (ability != null) "ability" else "effect"
             if (ability != null) dropped += ability to d.performerName
             val at = d.effect.loc
             e.copy(
                 message = "There is no ability or effect named '$written' — did you mean the $kind '$meant'?",
                 loc = at,
-                hints = listOf("write `impl $meant for ${d.performerName} where { … }`"),
-                fixHints = listOf(FixHint.Rename(at, listOf(meant))),
+                fixHints = listOf(FixHint.Suggestion(at, meant, "did you mean the $kind `$meant`?")),
             )
         }
         if (dropped.isEmpty()) return out

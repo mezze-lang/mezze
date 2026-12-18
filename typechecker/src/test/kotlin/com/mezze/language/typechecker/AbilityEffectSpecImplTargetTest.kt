@@ -67,7 +67,7 @@ class AbilityEffectSpecImplTargetTest : AbilityEffectSpecBase() {
             impl Bump for { v: Int } where { bump = { it } -> it.v }
             $MAIN
             """,
-            "V0701",
+            "V0715",
             "an impl must target a NAMED type; records are structural",
         )
     }

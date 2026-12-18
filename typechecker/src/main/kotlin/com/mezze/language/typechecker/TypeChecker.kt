@@ -996,7 +996,15 @@ class TypeChecker(
      * is unused only because of the misspelling, and removing it, as the warning says, would undo the fix.
      */
     private fun withoutSuggestedImportWarnings(warnings: List<TypeCheckWarning>, errors: List<TypeCheckError>): List<TypeCheckWarning> {
-        val suggested = errors.flatMap { e -> e.fixHints.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Rename>().flatMap { it.candidates } }.toSet()
+        val suggested = errors.flatMap { e ->
+            e.fixHints.flatMap { f ->
+                when (f) {
+                    is com.mezze.language.parsedast.diagnostics.FixHint.Rename -> f.candidates
+                    is com.mezze.language.parsedast.diagnostics.FixHint.Suggestion -> f.edits.map { it.newText }
+                    else -> emptyList()
+                }
+            }
+        }.toSet()
         if (suggested.isEmpty()) return warnings
         return warnings.filterNot { w ->
             w.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0102_UNUSED_IMPORT &&
