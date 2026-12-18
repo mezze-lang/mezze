@@ -170,7 +170,8 @@ class ScopedEffectsIntegrationTest {
         val error = assertFails { typeCheck(source) }
         assertTrue(
             error.message?.contains("type") == true ||
-            error.message?.contains("Type") == true,
+            error.message?.contains("Type") == true ||
+            error.message?.contains("annotated Str, but it is Int") == true,
             "Expected type mismatch error: ${error.message}"
         )
     }

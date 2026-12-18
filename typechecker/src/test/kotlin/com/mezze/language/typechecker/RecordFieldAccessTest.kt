@@ -66,7 +66,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: field 'z' does not exist on closed record") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'z' not found") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("has no field `z`") == true || error.message?.contains("not known to have a field `z`") == true, "Error should mention missing field")
     }
 
     @Test
@@ -84,8 +84,8 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: 'substract' is a typo") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'substract' not found") == true, "Error should mention missing field")
-        assertTrue(error.message?.contains("Did you mean 'subtract'?") == true, "Error should suggest similar field name")
+        assertTrue(error.message?.contains("has no field `substract`") == true || error.message?.contains("not known to have a field `substract`") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("did you mean `subtract`?") == true, "Error should suggest similar field name")
     }
 
     @Test
@@ -115,7 +115,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: field 'z' not in Point type") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'z' not found") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("has no field `z`") == true || error.message?.contains("not known to have a field `z`") == true, "Error should mention missing field")
     }
 
     @Test
@@ -147,7 +147,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: 'multiply' does not exist") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'multiply' not found") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("has no field `multiply`") == true || error.message?.contains("not known to have a field `multiply`") == true, "Error should mention missing field")
     }
 
     // ==================== OPEN RECORD TESTS ====================
@@ -190,7 +190,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: field 'z' not explicitly declared in open record") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'z' not found") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("has no field `z`") == true || error.message?.contains("not known to have a field `z`") == true, "Error should mention missing field")
     }
 
     @Test
@@ -220,7 +220,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: field 'z' not in OpenPoint type") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("Field 'z' not found") == true, "Error should mention missing field")
+        assertTrue(error.message?.contains("has no field `z`") == true || error.message?.contains("not known to have a field `z`") == true, "Error should mention missing field")
     }
 
     @Test
@@ -282,7 +282,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: nested field 'z' does not exist") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("field 'z'") == true || error.message?.contains("Field 'z'") == true, "Error should mention missing field 'z', got: ${error.message}")
+        assertTrue(error.message?.contains("field `z`") == true, "Error should mention missing field 'z', got: ${error.message}")
     }
 
     @Test
@@ -318,7 +318,7 @@ class RecordFieldAccessTest {
         val error = assertThrows<TypeCheckError>("Should fail: nested field 'z' not declared in open record") {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
-        assertTrue(error.message?.contains("field 'z'") == true || error.message?.contains("Field 'z'") == true,
+        assertTrue(error.message?.contains("field `z`") == true,
             "Error should mention missing field 'z', got: ${error.message}")
     }
 

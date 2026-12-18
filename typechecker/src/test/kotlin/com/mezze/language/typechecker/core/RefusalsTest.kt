@@ -46,7 +46,7 @@ class RefusalsTest {
     @Test
     fun `a destructuring top-level let takes an annotation`() {
         assertEquals("Int", typeOf("let { a, b }: { a: Int, b: Int } = { a = 1, b = 2 }\nlet c = a + b", "c"))
-        val e = refused("let { a, b }: { a: Int, b: Str } = { a = 1, b = 2 }\nlet c = a", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "'{ a, b }'")
+        val e = refused("let { a, b }: { a: Int, b: Str } = { a = 1, b = 2 }\nlet c = a", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "`b` must be Str")
         assertEquals(1, e.loc!!.startLine)
     }
 
@@ -62,13 +62,13 @@ class RefusalsTest {
 
     @Test
     fun `a field read off an open variant is refused as off any variant`() {
-        refused("let f = { v: | A, B, ... | } -> v.name", ErrorCode.T0205_FIELD_NOT_FOUND, "a variant has no fields", hinted = false)
+        refused("let f = { v: | A, B, ... | } -> v.name", ErrorCode.T0205_FIELD_NOT_FOUND, "is a variant, so it has no field `name`")
     }
 
     @Test
     fun `a field read off a constructor is that constructor's fault or the variant's`() {
         refused("type T = | A { x: Int }, B |\nlet f = { v } -> A.x", ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY, "requires a payload", hinted = false)
-        refused("type T = | A { x: Int }, B |\nlet f = { v } -> B.x", ErrorCode.T0205_FIELD_NOT_FOUND, "a variant has no fields", hinted = false)
+        refused("type T = | A { x: Int }, B |\nlet f = { v } -> B.x", ErrorCode.T0205_FIELD_NOT_FOUND, "`T` is a variant, so it has no field `x`")
     }
 
     @Test
@@ -190,7 +190,7 @@ class RefusalsTest {
             impl A for Int where { op = {it} -> (Default.default {}).to_dbg {} }
             """,
         ) ?: throw AssertionError("the program is refused")
-        assertTrue(e.code != ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE && e.message.contains("nothing here determines that type"), e.message)
+        assertTrue(e.code != ErrorCode.I0001_UNKNOWN_TYPECHECK_FAILURE && e.message.contains("nothing here says what type"), e.message)
         assertNotNull(e.loc)
     }
 
@@ -272,7 +272,7 @@ class RefusalsTest {
         // The function neither calls the callback nor returns it: for every caller it performs nothing, so the slot takes none that does.
         val code = tick + "let h: { k: {} -> Int } -> Int = { k } -> k {}\nlet f = { g: {} -> Int <...> } -> h { k = g }\n"
         assertEquals("{} -> Int", typeOf(code + "let u = {} -> f { g = {} -> 1 }", "u"))
-        refused(code + "let u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "argument 'g'", hinted = false)
+        refused(code + "let u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "`g`", hinted = false)
         // Called, or returned in a function that calls it: carried.
         assertEquals("{} -> Int <Tick>", typeOf(tick + "let f = { g: {} -> Int <...> } -> g {}\nlet u = {} -> f { g = {} -> Tick.tick {} }", "u"))
         assertEquals("{} -> Int <Tick>", typeOf(tick + "let f = { g: {} -> Int <...> } -> {} -> g {}\nlet u = {} -> (f { g = {} -> Tick.tick {} }) {}", "u"))
@@ -431,13 +431,13 @@ class RefusalsTest {
               let t = Tag.tag {}
               a {}
             """,
-            ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, "'Tag.tag' takes no receiver",
+            ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, "nothing here says what type `Tag.tag` produces",
         )
     }
 
     @Test
     fun `an operation of an effect that is not in scope is refused by name`() {
-        refused("perform Nope::op { a = 1 }", ErrorCode.V0505_EFFECT_NOT_DEFINED, "Effect 'Nope' is not defined")
+        refused("perform Nope::op { a = 1 }", ErrorCode.V0505_EFFECT_NOT_DEFINED, "`Nope` is not defined here")
     }
 
     @Test
@@ -508,7 +508,7 @@ class RefusalsTest {
 
     @Test
     fun `a comparison no impl answers is refused where it is written, whatever is left unknown of its type`() {
-        val open = refused("let f = {} -> { a = None } < { a = None }", ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, "'Ord' is needed at `{ a: Option 'a }`")
+        val open = refused("let f = {} -> { a = None } < { a = None }", ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, "nothing here says what type `Ord` is used at")
         assertEquals(1, open.loc!!.startLine)
         assertEquals(15, open.loc!!.startCol)
         val rigid = refused("let f: { x: 'a } -> Bool = { x } -> { a = x } < { a = x }", ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH, "Ord")
@@ -584,7 +584,7 @@ class RefusalsTest {
         val tick = "effect Tick where { tick: {} -> Int <Tick> }"
         // Nothing of `f` carries the row: the slot is pure, and an effectful callback is refused at the call.
         assertEquals("{} -> {} -> Int", typeOf("$mk\nlet f = { g: {} -> Int <...> } -> mk { k = g }\nlet u = {} -> f { g = {} -> 1 }", "u"))
-        val call = refused("$tick\n$mk\nlet f = { g: {} -> Int <...> } -> mk { k = g }\nlet u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "argument 'g'", hinted = false)
+        val call = refused("$tick\n$mk\nlet f = { g: {} -> Int <...> } -> mk { k = g }\nlet u = {} -> f { g = {} -> Tick.tick {} }", ErrorCode.T0201_TYPE_MISMATCH, "`g`", hinted = false)
         assertEquals(4, call.loc!!.startLine)
         assertEquals("{ f: {} -> Int } -> Int", typeOf("let mk: { k: {} -> Int } -> Int = { k } -> k {}\nlet app: { f: {} -> Int <...> } -> Int = { f } -> mk { k = f }", "app"))
         // `f` calls the callback itself, so its row carries what the callback performs: the pure position would hide it.

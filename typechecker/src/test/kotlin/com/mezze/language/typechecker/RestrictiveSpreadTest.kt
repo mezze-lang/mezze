@@ -52,8 +52,8 @@ class RestrictiveSpreadTest {
             parseAndTypeCheck(code)
         }
         assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, exception.code)
-        assertTrue(exception.message.contains("Cannot add new field 'city' to record type"))
-        assertTrue(exception.message.contains("Available fields: name, age"))
+        assertTrue(exception.message.contains("a spread can only change the fields its record has, and it has no `city`"))
+        assertTrue(exception.hints.any { it.contains("its fields are `name`, `age`") }, exception.hints.toString())
     }
     
     @Test
@@ -67,7 +67,7 @@ class RestrictiveSpreadTest {
             parseAndTypeCheck(code)
         }
         assertEquals(ErrorCode.V0708_SPREAD_ONLY_RECORD_FORBIDDEN, exception.code)
-        assertTrue(exception.message.contains("Cannot spread non-record value"))
+        assertTrue(exception.message.contains("only a record can be spread"))
     }
     
     @Test
@@ -93,8 +93,8 @@ class RestrictiveSpreadTest {
             parseAndTypeCheck(code)
         }
         assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, exception.code)
-        assertTrue(exception.message.contains("Cannot add new field 'age' to record type"))
-        assertTrue(exception.message.contains("Available fields: name"))
+        assertTrue(exception.message.contains("a spread can only change the fields its record has, and it has no `age`"))
+        assertTrue(exception.hints.any { it.contains("its fields are `name`") }, exception.hints.toString())
     }
     
     @Test
@@ -215,7 +215,7 @@ class RestrictiveSpreadTest {
             parseAndTypeCheck(code)
         }
         assertEquals(ErrorCode.T0203_RECORD_EXTRA_FIELDS, exception.code)
-        assertTrue(exception.message.contains("Cannot add new field 'extra'"))
+        assertTrue(exception.message.contains("it has no `extra`"))
     }
 
     @Test

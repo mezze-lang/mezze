@@ -62,8 +62,8 @@ class InherentMethodReturnTypeTest {
             )
         }
         val msg = e.message ?: ""
-        assertTrue(msg.contains("Undefined variable 'it'"), "names the real cause. Got: $msg")
-        assertTrue(msg.contains("receiver"), "explains what `it` is. Got: $msg")
+        assertTrue(msg.contains("uses `it`, but does not take it"), "names the real cause. Got: $msg")
+        assertTrue(msg.contains("the value a method is called on"), "explains what `it` is. Got: $msg")
         assertTrue(msg.contains("{ it }"), "shows the fix. Got: $msg")
         assertTrue(
             !msg.contains("to_str"),
@@ -88,7 +88,7 @@ class InherentMethodReturnTypeTest {
             )
         }
         assertTrue(
-            e.message?.contains("Undefined variable 'it'") == true,
+            e.message?.contains("uses `it`, but does not take it") == true,
             "caught at check time instead of crashing at run time. Got: ${e.message}"
         )
     }

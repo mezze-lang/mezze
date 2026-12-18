@@ -45,11 +45,11 @@ class FieldAccessOnNonRecordMessageTest {
         val parsed = parser.parseParsedModule(src.trimIndent(), "test.mz")
         return try {
             when (val r = typeChecker.typeCheck(parsed, Paths.get("."), enablePrelude = true)) {
-                is TypeChecker.TypeCheckResult.Failure -> r.errors.joinToString("\n") { it.message }
+                is TypeChecker.TypeCheckResult.Failure -> r.errors.joinToString("\n") { (listOf(it.message) + it.hints).joinToString("\n") }
                 else -> fail<String>("expected a field-access error, got: $r")
             }
         } catch (e: TypeCheckError) {
-            e.message
+            (listOf(e.message) + e.hints).joinToString("\n")
         }
     }
 
@@ -119,7 +119,7 @@ class FieldAccessOnNonRecordMessageTest {
               g.n
             """,
             receiver = "function",
-            alsoMentions = "Call it first",
+            alsoMentions = "call it first",
             why = "Reading a field off an UNCALLED function is a missing call, and " +
                 "that is the most likely thing the author meant",
         )
@@ -154,7 +154,7 @@ class FieldAccessOnNonRecordMessageTest {
             """,
         )
         assertTrue(
-            msg.contains("opaque newtype 'Meters'") && msg.contains("match x is Meters.(v)"),
+            msg.contains("`Meters` is a newtype") && msg.contains("match x is Meters.(v)"),
             "THE CONTROL: the newtype branch was already the model the others now " +
                 "follow, so it must be untouched — it names the wrapper AND the " +
                 "exact unwrap pattern. Got:\n$msg",

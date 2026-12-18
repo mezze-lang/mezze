@@ -239,7 +239,7 @@ class ImportDiagnosticsTest {
     @Test
     fun `a stdlib effect written without its import is an effect not imported`() {
         val e = only(ErrorCode.V0505_EFFECT_NOT_DEFINED, errorsOf("let f = {} -> Return.return { val = 1 }"))
-        assertEquals("Effect 'Return' is not defined or not imported. Did you forget to import it with 'use'?", e.message)
+        assertEquals("`Return` is not defined here: no effect or ability of that name is declared or imported", e.message)
     }
 
     @Test

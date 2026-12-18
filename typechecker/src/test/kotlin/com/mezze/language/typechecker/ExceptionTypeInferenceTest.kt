@@ -111,8 +111,7 @@ class ExceptionTypeInferenceTest {
             typeCheck(code)
         }
 
-        assertTrue(exception.message?.contains("Handler type mismatch") == true)
-        assertTrue(exception.message?.contains("StringHandler") == true)
+        assertTrue(exception.message?.contains("performer `StringHandler` makes") == true, exception.message)
         assertTrue(exception.message?.contains("Str") == true)
     }
 
@@ -481,8 +480,7 @@ class ExceptionTypeInferenceTest {
             typeCheck(code)
         }
 
-        assertTrue(exception.message?.contains("Handler type mismatch") == true)
-        assertTrue(exception.message?.contains("DbHandler") == true)
+        assertTrue(exception.message?.contains("performer `DbHandler` makes") == true, exception.message)
     }
 
     // ========================================================================

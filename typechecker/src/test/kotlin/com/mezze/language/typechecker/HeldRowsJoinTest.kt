@@ -11,6 +11,7 @@ import com.mezze.language.typechecker.types.ErrorContext
 import com.mezze.language.typedast.Hash
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -135,19 +136,20 @@ class HeldRowsJoinTest {
         )
         val given = routes(null)
         val asked = routes(EffectRow(setOf("WebSocket")))
-        val message = ErrorMessageBuilder.generateBetterErrorMessage(
-            given, asked, null, ErrorContext.SeqElement(1), Mismatch("Type mismatch: expected Routes, but got Routes", given, asked),
+        val worded = ErrorMessageBuilder.word(
+            given, asked, null, ErrorContext.SeqElement(1), Mismatch("expected Routes, but this is Routes", given, asked),
         )
-        assertTrue(message.startsWith("Seq element at index 1 has type Routes but seq expects Routes"), message)
-        assertTrue(message.contains("`run`") && message.contains("<WebSocket>"), "the row that differs must be named; got: $message")
+        assertEquals("this element is Routes, but the list's elements are Routes", worded.message)
+        val difference = worded.hints.joinToString("\n")
+        assertTrue(difference.contains("`run`") && difference.contains("<WebSocket>"), "the row that differs must be named; got: $difference")
     }
 
     @Test fun `a mismatch between types printed differently is worded as before`() {
         val given: MezzeType = IntType
         val asked: MezzeType = StringType
         val message = ErrorMessageBuilder.generateBetterErrorMessage(
-            given, asked, null, ErrorContext.SeqElement(1), Mismatch("Type mismatch: expected Str, but got Int", given, asked),
+            given, asked, null, ErrorContext.SeqElement(1), Mismatch("expected Str, but this is Int", given, asked),
         )
-        assertTrue(message == "Seq element at index 1 has type Int but seq expects Str", message)
+        assertEquals("this element is Int, but the list's elements are Str", message)
     }
 }

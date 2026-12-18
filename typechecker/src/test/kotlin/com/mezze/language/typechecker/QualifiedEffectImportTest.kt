@@ -45,7 +45,7 @@ class QualifiedEffectImportTest {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
 
-        assertTrue(exception.message?.contains("not defined or not imported") == true,
+        assertTrue(exception.message?.contains("is not defined here") == true,
             "Error should mention effect not imported: ${exception.message}")
     }
 

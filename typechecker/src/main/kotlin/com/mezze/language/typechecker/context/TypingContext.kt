@@ -373,6 +373,24 @@ data class TypingContext(
         return found ?: parent?.findMethodOfImpl(implHash, methodName)
     }
 
+    /**
+     * The inherent methods of the types named [typeNames], here and in every parent: what a diagnostic lists as a
+     * value's methods. Reads the whole index, so only a report asks it.
+     */
+    fun inherentMethodNames(typeNames: Collection<String>): Set<String> {
+        val out = typeNames.flatMapTo(LinkedHashSet()) { anonymousImplMethodsByType[it].orEmpty() }
+        parent?.let { out += it.inherentMethodNames(typeNames) }
+        return out
+    }
+
+    /** Each ability in scope with the names of its operations, here and in every parent: for a diagnostic's lists. */
+    fun abilityOperationNames(): Map<String, Set<String>> {
+        val out = LinkedHashMap<String, Set<String>>()
+        parent?.let { out.putAll(it.abilityOperationNames()) }
+        for ((name, t) in abilityOperationTypes) (t as? MezzeType.RecordType)?.let { out[name] = it.fields.keys }
+        return out
+    }
+
     fun findAnonymousMethodsByName(methodName: String): List<InherentMethodInfo> {
         val own = anonymousImplMethodsByName[methodName].orEmpty()
         val inherited = parent?.findAnonymousMethodsByName(methodName).orEmpty()

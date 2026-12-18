@@ -136,7 +136,7 @@ class VacuousResultRowTest {
             let absorb: { f: {} -> Int <...> } -> Int = { f } -> f {}
             let go: {} -> Int <*> = {} -> perform Ticker in absorb { f = {} -> Tick.tick {} }
         """)
-        assert(message != null && message.contains("'f'")) {
+        assert(message != null && message.contains("`f`")) {
             "the effectful callback must be refused at the argument; got: $message"
         }
     }

@@ -10,6 +10,9 @@ import com.mezze.language.typechecker.types.ErrorContext
 
 object ErrorMessageBuilder {
 
+    /** What is said of a mismatch: the headline, and the lines below it — what to do, where a side came from. */
+    class Worded(val message: String, val hints: List<String> = emptyList())
+
     /**
      * What is said of [left] and [right] not being one type: [context] and
      * [errorContext] name the place they were made equal at, [failure] is what
@@ -21,23 +24,36 @@ object ErrorMessageBuilder {
         context: String?,
         errorContext: ErrorContext?,
         failure: Mismatch
-    ): String = withDifference(worded(left, right, context, errorContext, failure), left, right, failure)
+    ): String = word(left, right, context, errorContext, failure).message
+
+    /** As [generateBetterErrorMessage], with the hints that go with the headline: the failure's own, then the place's. */
+    fun word(
+        left: MezzeType,
+        right: MezzeType,
+        context: String?,
+        errorContext: ErrorContext?,
+        failure: Mismatch
+    ): Worded {
+        val w = worded(left, right, context, errorContext, failure)
+        val more = withDifference(w.message, left, right, failure)
+        return Worded(w.message, (w.hints + failure.hints + listOfNotNull(more)).distinct())
+    }
 
     /**
-     * [said], and when the two types print alike (`has type Routes but seq expects Routes`) what about them differs: they
-     * are not one type, so a row, a field or a declaration differs somewhere inside the names, and [failure] found where.
+     * When the two types print alike (`Routes` and `Routes`), what about them differs: they are not one type, so a row, a
+     * field or a declaration differs somewhere inside the names, and [failure] found where. Null when they print apart.
      */
-    private fun withDifference(said: String, left: MezzeType, right: MezzeType, failure: Mismatch): String {
+    private fun withDifference(said: String, left: MezzeType, right: MezzeType, failure: Mismatch): String? {
         val (expected, actual) = prettyPrintTypePair(closeGeneratedVariantRowVars(right), closeGeneratedVariantRowVars(left))
-        if (expected != actual) return said
+        if (expected != actual) return null
         // Where the two differ as they are held, below the names that print alike.
         // What surely differs is looked for first: a row's effects, a record's fields. Then two declarations of one name, which the
         // unifier may still take as one; last, rows open on two variables, which nothing may have bound yet.
-        (0..2).firstNotNullOfOrNull { level -> difference(left, right, "", java.util.IdentityHashMap(), level) }?.let { return "$said — $it" }
+        (0..2).firstNotNullOfOrNull { level -> difference(left, right, "", java.util.IdentityHashMap(), level) }?.let { return "the two print alike, but $it" }
         val inner = failure.message
         // The place found is itself worded as the two names: no difference to add by that route.
-        if (inner.isBlank() || inner in said || inner == MismatchText.expectedButGot(right, left)) return said
-        return "$said — $inner"
+        if (inner.isBlank() || inner in said || inner == MismatchText.expectedButGot(right, left)) return null
+        return inner
     }
 
     /**
@@ -92,23 +108,31 @@ object ErrorMessageBuilder {
         return null
     }
 
+    /** [failure] said at a place it found inside the two types: a field, a case or a field set — not the two as a whole. */
+    private fun placed(failure: Mismatch): Boolean =
+        failure.message.isNotBlank() && (failure.place.isNotEmpty() || failure.constructor != null || failure.missing.isNotEmpty() ||
+            failure.extra.isNotEmpty() || failure.code != com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH ||
+            // A difference worded without its types (an effect row's) — not the two whole types said as expected and given.
+            failure.expected == null && !failure.message.startsWith("expected ") && !failure.message.startsWith("Type mismatch: "))
+
     private fun worded(
         left: MezzeType,
         right: MezzeType,
         context: String?,
         errorContext: ErrorContext?,
         failure: Mismatch
-    ): String {
+    ): Worded {
         // An open record prints open here as everywhere: a record whose fields were learned from use is any
         // record with at least those fields (USER, 2026-12-12). Only inferred VARIANT tails close for display.
         val type1 = closeGeneratedVariantRowVars(left)
         val type2 = closeGeneratedVariantRowVars(right)
         val stringContext = context ?: ""
+        val (expected, actual) = Shown.pair(type2, type1)
 
         when (errorContext) {
             is ErrorContext.FunctionArgument -> {
-                val argName = errorContext.argumentName
                 val funcName = errorContext.functionName
+                val callee = funcName?.let { "`$it`" } ?: "the function"
 
                 // T0211: prefer the callback-param-names mismatch over the
                 // generic field-type walk — the walk blames the wrong field
@@ -117,19 +141,8 @@ object ErrorMessageBuilder {
                 // need to see "your lambda's params are wrong", not
                 // "field xs expects 'a but got Int". #58.
                 findCallbackFieldNameMismatch(type1, type2)?.let { m ->
-                    val callSite = if (funcName != null) " in call to `$funcName`" else ""
-                    val pathStr = if (m.path.isEmpty()) "" else " at `${m.path}`"
-                    val missing = (m.expectedFields - m.actualFields.toSet())
-                        .map { "'$it'" }
-                    val unexpected = (m.actualFields - m.expectedFields.toSet())
-                        .map { "'$it'" }
-                    val parts = mutableListOf<String>()
-                    if (missing.isNotEmpty()) parts.add("missing ${missing.joinToString(", ")}")
-                    if (unexpected.isNotEmpty()) parts.add("unexpected ${unexpected.joinToString(", ")}")
-                    val diff = if (parts.isNotEmpty()) " — ${parts.joinToString("; ")}" else ""
-                    return "Callback param names don't match$pathStr$callSite: " +
-                        "expected `{ ${m.expectedFields.joinToString(", ")} }` " +
-                        "but lambda destructures `{ ${m.actualFields.joinToString(", ")} }`$diff"
+                    val who = if (m.path.isEmpty()) "this callback" else "`${m.path}`"
+                    return Worded("$who must take `{ ${m.expectedFields.joinToString(", ")} }`, but it takes `{ ${m.actualFields.joinToString(", ")} }`")
                 }
 
                 // `<*>` — a slot asking the body to perform its effects and handle
@@ -138,99 +151,91 @@ object ErrorMessageBuilder {
                 // rows are empty, so the only visible difference is a `<*>` that is
                 // easy to miss inside two whole printed types.
                 findPerformedMismatch(type1, type2)?.let { field ->
-                    val callSite = if (funcName != null) " in call to `$funcName`" else ""
-                    return "`$field`$callSite is declared `<*>`: the body must perform " +
-                        "effects and handle them itself, but this body performs none. " +
-                        "Perform what the computation needs, or call `noop {}` " +
-                        "(`std::effects::noop`) to say that it needs nothing."
+                    return Worded(
+                        "`$field` must perform its effects and handle them (`<*>`), but this body performs none",
+                        listOf(
+                            "$callee declares `$field` with `<*>`: perform what the computation needs, or call `noop {}` (`std::effects::noop`) to say it needs nothing",
+                        ),
+                    )
                 }
 
                 val fieldMismatch = findFieldTypeMismatch(type1, type2)
                 if (fieldMismatch != null) {
                     val (path, actualLeaf, expectedLeaf) = fieldMismatch
-                    val (expectedStr, actualStr) = prettyPrintTypePair(expectedLeaf, actualLeaf)
-                    val callSite = when {
-                        funcName != null -> " in call to `$funcName`"
-                        else -> ""
-                    }
-                    return "Field `$path` expects $expectedStr but got $actualStr$callSite"
+                    val (e, a) = Shown.pair(expectedLeaf, actualLeaf)
+                    return Worded("`$path` must be $e, but it is $a", listOf("$callee takes `$path` as $e"))
                 }
 
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
-                val header = if (argName != null && funcName != null) {
-                    "Type mismatch for argument '$argName' in call to '$funcName': expected $expected but got $actual"
-                } else if (argName != null) {
-                    "Type mismatch for argument '$argName': expected $expected but got $actual"
-                } else if (funcName != null) {
-                    "Type mismatch in call to '$funcName': expected $expected but got $actual"
-                } else {
-                    "Function argument type mismatch: expected $expected but got $actual"
-                }
-                return appendStructuredReason(header, failure)
+                if (placed(failure)) return Worded(failure.message, listOf("this call's argument does not fit what $callee takes"))
+                return Worded(
+                    "this call does not fit what $callee takes",
+                    listOf("$callee is $expected", "this call uses it as $actual"),
+                )
             }
             is ErrorContext.TypeAnnotation -> {
+                // A binding the program names (`x`), or — for a `let` inside a block, whose context is a description — the value.
                 val bindingName = errorContext.bindingName
-
-                describeEffectRowDifference(type1, type2)?.let { reason ->
-                    return "Type annotation mismatch for '$bindingName': $reason"
+                val named = !bindingName.contains(' ')
+                if (!named) {
+                    if (placed(failure) && failure.place.isNotEmpty()) return Worded(failure.message, listOf("its annotation says $expected"))
+                    return Worded("this value is annotated $expected, but it is $actual")
                 }
 
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
+                describeEffectRowDifference(type1, type2)?.let { (reason, hint) ->
+                    return Worded("`$bindingName`'s annotation and body disagree: $reason", listOfNotNull(hint))
+                }
                 val collectionHint = seqListMismatchHint(expected = type2, actual = type1)
+                if (placed(failure) && failure.place.isNotEmpty()) {
+                    return Worded(failure.message, listOfNotNull("`$bindingName` is declared as $expected", collectionHint))
+                }
+                // A function whose parameters are as written and whose result is not: said of the result.
+                val returns = (type1 as? MezzeType.FunctionType)?.let { a -> (type2 as? MezzeType.FunctionType)?.takeIf { e ->
+                    prettyPrintTypePair(e.paramType, a.paramType).let { (x, y) -> x == y } }?.let { e -> Shown.pair(e.returnType, a.returnType) } }
+                if (returns != null && returns.first != returns.second) {
+                    return Worded("`$bindingName` is declared to return ${returns.first}, but it returns ${returns.second}", listOfNotNull(collectionHint))
+                }
                 return if (errorContext.isReturnType) {
-                    "Return type mismatch in '$bindingName': declared as $expected but returns $actual$collectionHint"
+                    Worded("`$bindingName` is declared to return $expected, but it returns $actual", listOfNotNull(collectionHint))
                 } else {
-                    "Type annotation mismatch for '$bindingName': declared as $expected but expression has type $actual$collectionHint"
+                    Worded("`$bindingName` is declared as $expected, but its value is $actual", listOfNotNull(collectionHint))
                 }
             }
             is ErrorContext.FieldAccess -> {
-                val fieldName = errorContext.fieldName
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
-                return "Field '$fieldName' has type $actual but expected $expected"
+                return Worded("`.${errorContext.fieldName}` is $actual here, but $expected is needed")
             }
             is ErrorContext.PatternMatch -> {
-                return generatePatternMatchError(type1, type2, errorContext, stringContext)
+                return generatePatternMatchError(type1, type2, errorContext)
             }
             is ErrorContext.BinaryOperation -> {
-                val op = errorContext.operator
                 val side = if (errorContext.isLeftOperand) "left" else "right"
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
-                return "Type mismatch in '$op' operator ($side operand): expected $expected but got $actual"
+                return Worded("the $side side of `${errorContext.operator}` must be $expected, but it is $actual")
             }
             is ErrorContext.SeqElement -> {
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
-                return "Seq element at index ${errorContext.elementIndex} has type $actual but seq expects $expected"
+                if (placed(failure)) return Worded(failure.message.replaceFirst("this record", "this element"), listOf("the list's elements are $expected"))
+                return Worded("this element is $actual, but the list's elements are $expected")
+            }
+            is ErrorContext.Payload -> {
+                if (placed(failure)) return Worded(MismatchText.inCase(failure, errorContext.constructor).message)
+                return Worded("`${errorContext.constructor}`'s payload must be $expected, but this is $actual")
             }
             is ErrorContext.ReturnType -> {
                 val funcName = errorContext.functionName
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-
-                return if (funcName != null) {
-                    "Return type mismatch in function '$funcName': expected $expected but got $actual"
-                } else {
-                    "Return type mismatch: expected $expected but got $actual"
-                }
+                return Worded(
+                    if (funcName != null) "`$funcName` must return $expected, but this is $actual"
+                    else "this must return $expected, but it is $actual",
+                )
             }
             is ErrorContext.StringInterpolation -> {
-                val actual = prettyPrintType(type1)
-                return "String interpolation requires String type, but expression has type $actual"
+                return Worded("a value put into a string must be Str, but this is ${Shown.type(type1)}")
             }
             is ErrorContext.Branch -> {
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-                return "${errorContext.which} is $actual, but ${errorContext.others} $expected"
+                return Worded("${errorContext.which} is $actual, but ${errorContext.others} $expected")
             }
             is ErrorContext.SpreadField -> {
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-                return "`${errorContext.field}` must be $expected, as in the record spread, but this is $actual"
+                return Worded("`${errorContext.field}` must be $expected, as in the record spread, but this is $actual")
             }
             is ErrorContext.ImplOperationResult -> {
-                val (expected, actual) = prettyPrintTypePair(type2, type1)
-                return "`${errorContext.op}` must return $expected (ability `${errorContext.ability}` declares it), but this returns $actual"
+                return Worded("`${errorContext.op}` must return $expected (ability `${errorContext.ability}` declares it), but this returns $actual")
             }
             is ErrorContext.Simple -> {
             }
@@ -254,24 +259,6 @@ object ErrorMessageBuilder {
             )
             else -> emptyList()
         }
-    }
-
-    private fun appendStructuredReason(header: String, failure: Mismatch): String {
-        val t1 = failure.type1 ?: return header
-        val t2 = failure.type2 ?: return header
-
-        findFieldTypeMismatch(t1, t2)?.let { (path, actualLeaf, expectedLeaf) ->
-            val (expectedStr, actualStr) = prettyPrintTypePair(expectedLeaf, actualLeaf)
-            return "$header — field `$path` expects $expectedStr but got $actualStr"
-        }
-        val mismatch = findClosedRecordMismatch(t1, t2) ?: return header
-        val (expected, actual) = mismatch
-        val missing = (expected.fields.keys - actual.fields.keys).map { "'$it'" }
-        val extra = (actual.fields.keys - expected.fields.keys).map { "'$it'" }
-        val parts = mutableListOf<String>()
-        if (missing.isNotEmpty()) parts.add("missing ${missing.joinToString(", ")}")
-        if (extra.isNotEmpty()) parts.add("unexpected ${extra.joinToString(", ")}")
-        return if (parts.isEmpty()) header else "$header — ${parts.joinToString("; ")}"
     }
 
     /**
@@ -410,48 +397,22 @@ private fun findFieldTypeMismatch(
     // and STOPPED, never reaching b's unexpected `y`. That was the
     // diagnostic-visible face of the dual representation, and it went away with it.
 
-    private fun findClosedRecordMismatch(
-        actual: MezzeType,
-        expected: MezzeType,
-    ): Pair<MezzeType.RecordType, MezzeType.RecordType>? {
-        if (actual is MezzeType.RecordType && expected is MezzeType.RecordType) {
-            if (actual.rowVar == null && expected.rowVar == null && actual.fields.keys != expected.fields.keys) {
-                return expected to actual
-            }
-            if (actual.fields.keys == expected.fields.keys) {
-                for (fieldName in actual.fields.keys) {
-                    val nested = findClosedRecordMismatch(actual.fields[fieldName]!!, expected.fields[fieldName]!!)
-                    if (nested != null) return nested
-                }
-            }
-            return null
-        }
-        if (actual is MezzeType.FunctionType && expected is MezzeType.FunctionType) {
-            findClosedRecordMismatch(actual.paramType, expected.paramType)?.let { return it }
-            findClosedRecordMismatch(actual.returnType, expected.returnType)?.let { return it }
-            return null
-        }
-        return null
-    }
-
     // `Seq` (written `['a]`, produced by the `[...]` literal) and `List 'a` are
     // distinct data structures — an array-like sequence vs a cons-list — with no
     // implicit coercion. Mixing them is a common mistake because `[...]` looks
-    // list-shaped, so when the mismatch is exactly Seq-vs-List we append a hint
+    // list-shaped, so when the mismatch is exactly Seq-vs-List we add a hint
     // pointing at the explicit conversion.
-    private fun seqListMismatchHint(expected: MezzeType, actual: MezzeType): String {
+    private fun seqListMismatchHint(expected: MezzeType, actual: MezzeType): String? {
         fun isSeq(t: MezzeType) = t is MezzeType.TypeApplication && t.constructor == BuiltinTypes.SEQ
         fun isList(t: MezzeType) = t is MezzeType.TypeApplication && t.constructor == BuiltinTypes.LIST
         return when {
             // wrote a `[...]` sequence where a List was expected
             isList(expected) && isSeq(actual) ->
-                "\n  hint: `[...]` builds a Seq (`['a]`), not a List. " +
-                "Convert with `list::from_seq { xs = [...] }`, or annotate the type as `['a]`."
+                "`[...]` builds a Seq (`['a]`), not a List: convert with `list::from_seq { xs = [...] }`, or annotate the type as `['a]`"
             // expected a sequence but produced a List
             isSeq(expected) && isList(actual) ->
-                "\n  hint: this is a List, not a Seq (`['a]`). " +
-                "Convert with `list::to_seq { xs = ... }`, or annotate the type as `List 'a`."
-            else -> ""
+                "this is a List, not a Seq (`['a]`): convert with `list::to_seq { xs = ... }`, or annotate the type as `List 'a`"
+            else -> null
         }
     }
 
@@ -465,7 +426,8 @@ private fun findFieldTypeMismatch(
         }
     }
 
-    private fun describeEffectRowDifference(actual: MezzeType, expected: MezzeType): String? {
+    /** Where an annotation's row and its body's differ and nothing else does: the difference, and what to do about it. */
+    private fun describeEffectRowDifference(actual: MezzeType, expected: MezzeType): Pair<String, String?>? {
         if (actual !is MezzeType.FunctionType || expected !is MezzeType.FunctionType) return null
 
         if (actual.paramType != expected.paramType) return null
@@ -483,29 +445,16 @@ private fun findFieldTypeMismatch(
 
         val extra = (actualEffects - expectedEffects).sorted()    // body performs, annotation missed
         val missing = (expectedEffects - actualEffects).sorted()  // annotation promises, body doesn't deliver
+        fun row(xs: List<String>) = "<${xs.joinToString(", ")}>"
 
         return when {
-            extra.isNotEmpty() && missing.isEmpty() -> {
-                val names = extra.joinToString(", ") { "<$it>" }
-                if (extra.size == 1) {
-                    "the body performs effect $names but the annotation doesn't allow it. " +
-                    "Either add it to the annotation (`... -> ${prettyPrintType(actual.returnType)} $names`), " +
-                    "or handle it inside the body with `perform <Performer> in …`."
-                } else {
-                    "the body performs effects $names but the annotation doesn't allow them. " +
-                    "Either declare them on the return type, or install handlers."
-                }
-            }
-            missing.isNotEmpty() && extra.isEmpty() -> {
-                val names = missing.joinToString(", ") { "<$it>" }
-                "the annotation promises effects $names but the body never performs them. " +
-                "Drop the unused effects from the annotation."
-            }
-            else -> {
-                val extraTxt = if (extra.isNotEmpty()) "body performs ${extra.joinToString(", ") { "<$it>" }}" else null
-                val missingTxt = if (missing.isNotEmpty()) "annotation expects ${missing.joinToString(", ") { "<$it>" }}" else null
-                "effect rows don't match — ${listOfNotNull(missingTxt, extraTxt).joinToString("; ")}."
-            }
+            extra.isNotEmpty() && missing.isEmpty() ->
+                "the body performs ${row(extra)}, which the annotation does not allow" to
+                    "add it to the annotation (`… -> ${prettyPrintType(actual.returnType)} ${row(extra)}`), or handle it inside the body with `perform <Performer> in …`"
+            missing.isNotEmpty() && extra.isEmpty() ->
+                "the annotation promises ${row(missing)}, which the body never performs" to "remove ${row(missing)} from the annotation"
+            else ->
+                "the annotation declares ${row(missing)}, but the body performs ${row(extra)}" to null
         }
     }
 
@@ -514,7 +463,7 @@ private fun findFieldTypeMismatch(
         type2: MezzeType,
         stringContext: String,
         failure: Mismatch
-    ): String {
+    ): Worded {
         if (stringContext.contains("Literal pattern")) {
             val variantType = when {
                 type1 is MezzeType.VariantType -> type1
@@ -523,10 +472,12 @@ private fun findFieldTypeMismatch(
             }
 
             if (variantType != null) {
-                val firstConstructor = variantType.constructors.keys.firstOrNull() ?: "ConstructorName"
-                val sortedConstructors = variantType.constructors.keys.sorted()
-                return "Cannot match variant type [${sortedConstructors.joinToString(", ")}] with a literal pattern. " +
-                    "Use a constructor pattern like '$firstConstructor' instead."
+                val cases = variantType.constructors.keys.sorted()
+                val name = variantType.identity.displayNameOrNull() ?: if (cases == listOf(BuiltinTypes.FALSE, BuiltinTypes.TRUE)) "Bool" else null
+                return Worded(
+                    "a literal pattern cannot match ${name?.let { "a $it" } ?: "this variant"}: match its cases",
+                    listOf("write one of ${cases.joinToString(", ") { "`$it`" }} in place of the literal"),
+                )
             }
 
             val typeApp = when {
@@ -536,8 +487,10 @@ private fun findFieldTypeMismatch(
             }
 
             if (typeApp != null) {
-                return "Cannot match type '${typeApp.constructor}' with a literal pattern. " +
-                    "Use a constructor pattern instead."
+                return Worded(
+                    "a literal pattern cannot match a ${typeApp.constructor}: match its cases",
+                    listOf("write a case of ${typeApp.constructor} in place of the literal"),
+                )
             }
         }
 
@@ -548,74 +501,65 @@ private fun findFieldTypeMismatch(
                     it is MezzeType.TypeApplication && it.constructor == BuiltinTypes.LIST
                 }
             ) {
-                return "Cannot use seq pattern syntax [a, b, ...] with List type. " +
-                    "Use constructor patterns 'Cons { head, tail }' and 'Nil' instead."
+                return Worded(
+                    "a List is not matched by `[a, b, ...]`: that pattern is for a Seq",
+                    listOf("match a List with `Cons { head, tail }` and `Nil`"),
+                )
             }
         }
 
         if (stringContext.isNotEmpty()) {
-            val (expected, actual) = prettyPrintTypePair(type2, type1)
+            val (expected, actual) = Shown.pair(type2, type1)
 
             return when {
-                stringContext.contains("Function application argument") -> {
-                    "Function argument type mismatch: expected $expected but got $actual"
-                }
+                stringContext.contains("Function application argument") -> Worded(MismatchText.expectedButGot(type2, type1))
                 stringContext.contains("Type annotation on") -> {
                     val bindingName = extractBindingName(stringContext)
-                    if (bindingName != null) {
-                        "Type annotation mismatch for '$bindingName': declared as $expected but expression has type $actual"
-                    } else {
-                        failure.message
-                    }
+                    if (bindingName != null) Worded("`$bindingName` is declared as $expected, but its value is $actual")
+                    else Worded(failure.message)
                 }
                 stringContext.contains("Field access") -> {
                     val fieldName = extractFieldName(stringContext)
-                    if (fieldName != null) {
-                        "Field '$fieldName' type mismatch: expected $expected but got $actual"
-                    } else {
-                        failure.message
-                    }
+                    if (fieldName != null) Worded("`.$fieldName` must be $expected, but it is $actual")
+                    else Worded(failure.message)
                 }
                 // A `perform` whose performer binds an associated type to one
                 // type while the body it handles requires another. Without this
-                // branch the user reads a bare "Type mismatch: expected Int, but
-                // got Str" with nothing naming the performer, the effect, or the
+                // branch the user reads a bare "expected Int, but this is Str"
+                // with nothing naming the performer, the effect, or the
                 // binding — and the previous check this replaced DID name all
                 // three. Losing that would have been a quiet regression in
                 // exchange for closing a soundness hole.
                 stringContext.startsWith(HANDLER_BINDING_CONTEXT) -> {
                     val (performer, assoc) = extractHandlerBinding(stringContext)
                     if (performer != null && assoc != null) {
-                        // `expected`/`actual` come from prettyPrintTypePair(type2,
-                        // type1) — the pair is swapped relative to the
-                        // constraint's (left = the performer's binding, right =
-                        // what the body requires), so `actual` is the PERFORMER's
-                        // side here. Measured: naming them the other way printed
-                        // "StrStore binds `having val` to Int" for a performer
-                        // whose binding is Str.
-                        "Handler type mismatch: performer '$performer' binds " +
-                            "`having $assoc` to $actual, but the body it handles " +
-                            "requires $expected.\n" +
-                            "Use a performer that binds `$assoc` to $expected, or " +
-                            "change the body to work at $actual."
+                        // `expected`/`actual` come from the pair (type2, type1)
+                        // — swapped relative to the constraint's (left = the
+                        // performer's binding, right = what the body requires),
+                        // so `actual` is the PERFORMER's side here. Measured:
+                        // naming them the other way printed "StrStore binds
+                        // `having val` to Int" for a performer whose binding is Str.
+                        Worded(
+                            "performer `$performer` makes `$assoc` $actual, but the body it handles needs $expected",
+                            listOf("use a performer that makes `$assoc` $expected, or change the body to work with $actual"),
+                        )
                     } else {
-                        failure.message
+                        Worded(failure.message)
                     }
                 }
-                else -> failure.message
+                else -> Worded(failure.message)
             }
         }
 
-        return failure.message
+        return Worded(failure.message)
     }
 
     private fun generatePatternMatchError(
         type1: MezzeType,
         type2: MezzeType,
         context: ErrorContext.PatternMatch,
-        stringContext: String
-    ): String {
-        val (expected, actual) = prettyPrintTypePair(type2, type1)
+    ): Worded {
+        val (expected, actual) = Shown.pair(type2, type1)
 
         val variantType = when {
             type1 is MezzeType.VariantType -> type1
@@ -624,10 +568,10 @@ private fun findFieldTypeMismatch(
         }
 
         if (variantType != null && context.constructorName != null) {
-            return "Pattern '${context.constructorName}' expects $expected but scrutinee has type $actual"
+            return Worded("the pattern `${context.constructorName}` is for $expected, but the value matched is $actual")
         }
 
-        return "Pattern match type mismatch: expected $expected but got $actual"
+        return Worded("this pattern is for $expected, but the value matched is $actual")
     }
 
     private fun extractBindingName(context: String): String? {

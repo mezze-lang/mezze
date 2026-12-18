@@ -515,9 +515,10 @@ class AbilityEffectSpecRowTest : AbilityEffectSpecBase() {
             """.trimIndent(),
         )
         val msg = r.exceptionOrNull()?.message ?: ""
-        kotlin.test.assertTrue(msg.contains("performs effect <Tick>"), "the cause, in words: $msg")
+        val hints = (r.exceptionOrNull() as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()
+        kotlin.test.assertTrue(msg.contains("performs <Tick>"), "the cause, in words: $msg")
         kotlin.test.assertFalse(msg.contains("with Noisy"), "not a discharged obligation: $msg")
-        kotlin.test.assertTrue(msg.contains("-> Int <Tick>"), "the fix uses the real return type: $msg")
+        kotlin.test.assertTrue(hints.any { it.contains("-> Int <Tick>") }, "the fix uses the real return type: $hints")
     }
     // ── BUG 59: forwarding a callback into an ABILITY method ──
     // BUG 52's fix covered the function-call path only. `{ c, g } -> c.each { f = g }`

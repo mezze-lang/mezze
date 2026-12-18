@@ -674,12 +674,12 @@ class ScopedEffectsComprehensiveTest {
         val error = typeCheckFails(source)
         assertTrue(
             error.message?.contains("poool") == true &&
-            error.message?.contains("not found") == true,
+            error.message?.contains("has no field") == true,
             "Expected 'field not found' error for 'poool': ${error.message}"
         )
         assertTrue(
             error.message?.contains("pool") == true ||
-            error.message?.contains("Did you mean") == true,
+            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'pool': ${error.message}"
         )
     }
@@ -701,12 +701,12 @@ class ScopedEffectsComprehensiveTest {
         val error = typeCheckFails(source)
         assertTrue(
             error.message?.contains("cnt") == true &&
-            error.message?.contains("not found") == true,
+            error.message?.contains("has no field") == true,
             "Expected 'field not found' error for 'cnt': ${error.message}"
         )
         assertTrue(
             error.message?.contains("count") == true ||
-            error.message?.contains("Did you mean") == true,
+            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'count': ${error.message}"
         )
     }
@@ -731,12 +731,12 @@ class ScopedEffectsComprehensiveTest {
         val error = typeCheckFails(source)
         assertTrue(
             error.message?.contains("pool_idd") == true &&
-            error.message?.contains("not found") == true,
+            error.message?.contains("has no field") == true,
             "Expected 'field not found' error for 'pool_idd': ${error.message}"
         )
         assertTrue(
             error.message?.contains("pool_id") == true ||
-            error.message?.contains("Did you mean") == true,
+            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'pool_id': ${error.message}"
         )
     }
@@ -758,14 +758,14 @@ class ScopedEffectsComprehensiveTest {
         val error = typeCheckFails(source)
         assertTrue(
             error.message?.contains("xyz") == true &&
-            error.message?.contains("not found") == true,
+            error.message?.contains("has no field") == true,
             "Expected 'field not found' error for 'xyz': ${error.message}"
         )
         // Should show available fields even when no close suggestion
         assertTrue(
             error.message?.contains("cache_id") == true ||
             error.message?.contains("max_size") == true ||
-            error.message?.contains("Available") == true,
+            error.hints.any { it.contains("cache_id") },
             "Expected available fields to be shown: ${error.message}"
         )
     }

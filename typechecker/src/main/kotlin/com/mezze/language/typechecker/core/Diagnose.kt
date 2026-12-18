@@ -42,6 +42,8 @@ internal class Site(
     val prefix: List<MismatchStep> = emptyList(),
     /** The operator whose right side is being met with what its left side's impl takes, and the left side's type. */
     val operator: Pair<ParsedBinaryOp, MezzeType>? = null,
+    /** The expression written at [loc], where a fault inside its type can be placed at the part of it that writes that place. */
+    val expr: ParsedExpr? = null,
 )
 
 /** What a rejected module is reported with, in the order its diagnostics are listed. */
@@ -91,10 +93,10 @@ internal class Diagnosis(private val c: Checker) {
     private val solving = ArrayList<Entry>()
 
     /** A field read off a value that is no record: reported, and typing goes on past it. */
-    fun fieldOff(message: String, loc: Loc?) {
+    fun fieldOff(message: String, loc: Loc?, hints: List<String> = emptyList()) {
         family("member")
         solving += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
-            phase = "Constraint Solving", message = message, loc = loc,
+            phase = "Constraint Solving", message = message, loc = loc, hints = hints,
             code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND,
         ))
     }
@@ -214,7 +216,7 @@ internal class Diagnosis(private val c: Checker) {
         val r = payload?.let { s.prune(it) } as? RecordType ?: return
         if (r.rowVar != null) return
         val given = value.entries.mapTo(LinkedHashSet()) { (it as ParsedRecordEntry.Field).name }
-        com.mezze.language.typechecker.printing.Faults.variantConstructorArity(e.constructor, r.fields.keys, given, e.loc)?.let { family("constructor"); throw it }
+        com.mezze.language.typechecker.printing.Faults.variantConstructorArity(e.constructor, r.fields.keys, given, e.loc, value)?.let { family("constructor"); throw it }
     }
 
     fun rejection(): Rejection = Rejection(
@@ -442,8 +444,11 @@ internal class Diagnosis(private val c: Checker) {
             // No place the two are written to differ at: the two as they are, one asked for and one given.
             ?: Mismatch(MismatchText.expectedButGot(right, left), left, right)
         // A raise site that worded the fault for a reader said all of it; else the place the two met words it.
-        val message = if (x.said) failure.message else ErrorMessageBuilder.generateBetterErrorMessage(left, right, site.context, site.errorContext, failure)
-        val fault = classifyFault(SolveFault(message, site.loc, failure.code, hints = x.hints.takeIf { x.said }.orEmpty(), left = left, right = right, errorContext = site.errorContext))
+        val worded = if (x.said) ErrorMessageBuilder.Worded(failure.message) else ErrorMessageBuilder.word(left, right, site.context, site.errorContext, failure)
+        // A difference inside a literal the site writes is reported at the part of it that writes that place.
+        val inside = com.mezze.language.typechecker.printing.Places.of(site.expr, failure)
+        val message = if (inside != null) com.mezze.language.typechecker.printing.Places.here(worded.message, failure) else worded.message
+        val fault = classifyFault(SolveFault(message, inside ?: site.loc, failure.code, hints = x.hints.takeIf { x.said }.orEmpty() + worded.hints, left = left, right = right, errorContext = site.errorContext))
             .let { f -> if (left is FunctionType) curried(site.loc)?.let { f.copy(hints = listOf(it) + f.hints) } ?: f else f }
         // What an impl's operation returns against what its ability declares is worded as that already, where it is returned.
         if (site.errorContext is ErrorContext.ImplOperationResult) throw com.mezze.language.typechecker.TypeCheckError(
@@ -1063,9 +1068,11 @@ internal class Diagnosis(private val c: Checker) {
         // What an annotation writes or leaves out is the annotated declaration's fault, reported at its value.
         val annotation = top?.takeIf { x.kind == "assoc" || x.kind == "unasked-ability" }
         val said = (x.message ?: x.kind).replaceFirstChar { it.uppercase() }
+        // A difference inside the literal the fault was raised at is reported at the part that writes that place.
+        val inside = if (m != null && !x.said) com.mezze.language.typechecker.printing.Places.of(x.node as? ParsedExpr, m) else null
         val message = when {
             // What the unifier says of two types is for a log; a raise site that names a code words its own.
-            m != null && !x.said -> m.message
+            m != null && !x.said -> if (inside != null) com.mezze.language.typechecker.printing.Places.here(m.message, m) else m.message
             // A value's annotation has nowhere to ask an ability of its variable: nothing determines the type the use is at.
             annotation != null && x.kind == "unasked-ability" && x.use != null && annotation.type !is FunctionType -> {
                 val o = x.use!!
@@ -1085,7 +1092,8 @@ internal class Diagnosis(private val c: Checker) {
             else -> said
         }
         return com.mezze.language.typechecker.TypeCheckError(
-            message, annotation?.decl?.value?.loc ?: at, code = x.code ?: m?.code ?: CODES[x.kind] ?: ErrorCode.T0201_TYPE_MISMATCH, hints = x.hints,
+            message, annotation?.decl?.value?.loc ?: inside ?: at, code = x.code ?: m?.code ?: CODES[x.kind] ?: ErrorCode.T0201_TYPE_MISMATCH,
+            hints = x.hints + (if (m != null && !x.said) m.hints else emptyList()),
         )
     }
 
@@ -1135,7 +1143,7 @@ internal fun interpolated(e: ParsedStringLit, p: ParsedStringPart.Interpolation)
 internal fun element(e: ParsedSeqLit, el: ParsedSeqElement): Site {
     val index = e.elements.indexOfFirst { it === el }
     return when (el) {
-        is ParsedSeqElement.Regular -> Site(el.expr.loc, "Seq elements join into one element type", ErrorContext.SeqElement(index))
+        is ParsedSeqElement.Regular -> Site(el.expr.loc, "Seq elements join into one element type", ErrorContext.SeqElement(index), expr = el.expr)
         is ParsedSeqElement.Spread -> Site(el.expr.loc, "Spread element must be a seq", ErrorContext.SeqElement(index))
     }
 }

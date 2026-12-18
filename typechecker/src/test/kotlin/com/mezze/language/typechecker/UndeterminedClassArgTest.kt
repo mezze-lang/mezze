@@ -103,7 +103,7 @@ class UndeterminedClassArgTest {
         """)
         assertNotNull(e, "nothing says what `5.conv2 {}` converts into")
         assertTrue(
-            e!!.contains("appears in neither its parameters nor its result"),
+            e!!.contains("at a type its own type never mentions"),
             "should name the position, not ask for an annotation; got: $e",
         )
     }

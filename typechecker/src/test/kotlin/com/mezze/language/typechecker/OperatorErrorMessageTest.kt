@@ -150,9 +150,9 @@ class OperatorErrorMessageTest {
         assertNotNull(explicitError, "Explicit version should error")
 
         // Both should be type errors (checking for unification error or type mention)
-        assertTrue(operatorError!!.contains("unify") || operatorError.contains("Type") || operatorError.contains("type"),
+        assertTrue(operatorError!!.contains("is declared as") || operatorError.contains("Type") || operatorError.contains("type"),
             "Operator error should be a type error. Actual: $operatorError")
-        assertTrue(explicitError!!.contains("unify") || explicitError.contains("Type") || explicitError.contains("type"),
+        assertTrue(explicitError!!.contains("is declared as") || explicitError.contains("Type") || explicitError.contains("type"),
             "Explicit error should be a type error. Actual: $explicitError")
     }
 
@@ -205,7 +205,7 @@ class OperatorErrorMessageTest {
         assertNotNull(error, "Expected type error: Int not compatible with Nat")
         // Accept improved error messages: "Type annotation mismatch" or "Type mismatch" or "not compatible"
         assertTrue(
-            (error!!.contains("mismatch") || error.contains("not compatible")) && (error.contains("Int") || error.contains("Nat")),
+            (error!!.contains("mismatch") || error.contains("not compatible") || error.contains("is declared as")) && (error.contains("Int") || error.contains("Nat")),
             "Error should mention Int/Nat type conflict: $error"
         )
     }
@@ -231,7 +231,7 @@ class OperatorErrorMessageTest {
 
         val error = getErrorMessage(source)
         assertNotNull(error, "Expected a type error")
-        assertTrue(error!!.contains("unify") || error.contains("Type") || error.contains("type"),
+        assertTrue(error!!.contains("is declared as") || error.contains("Type") || error.contains("type"),
             "Error should be a type error. Actual: $error")
     }
 

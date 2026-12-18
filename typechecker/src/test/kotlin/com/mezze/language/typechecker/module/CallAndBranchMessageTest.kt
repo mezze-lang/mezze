@@ -269,7 +269,7 @@ class CallAndBranchMessageTest {
         val src = "let xs = [1, 2]\nlet y = xs.head"
         val e = rejected(src)
         assertEquals(ErrorCode.T0205_FIELD_NOT_FOUND, e.code)
-        assertEquals("`head` is a method of `[Int]`, not a field: call it `.head {}`", e.message)
+        assertEquals("`head` is a method of `Seq`, not a field: call it `.head {}`", e.message)
         assertAt(e, src, 2, "xs.head")
     }
 

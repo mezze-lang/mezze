@@ -1,2 +1,2 @@
 T0203_RECORD_EXTRA_FIELDS
-Cannot add new field 'salary' to record type. Only existing fields can be overridden. Available fields: name, age
+a spread can only change the fields its record has, and it has no `salary`

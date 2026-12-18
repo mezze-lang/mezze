@@ -169,18 +169,18 @@ internal object ArgumentFaults {
                 err(
                     "`${dotted(path)}` has ${if (d.fields.size == 1) "a field" else "fields"} ${d.fields.joinToString(", ") { "`$it`" }} that $who does not take",
                     loc ?: fallback,
-                    listOf("$who takes `${dotted(path)}` as exactly ${com.mezze.language.ast.prettyPrintType(d.asked)}"),
+                    listOf("$who takes `${dotted(path)}` as exactly ${Shown.type(d.asked)}"),
                 )
             }
             is Difference.Leaf -> {
-                val (asked, given) = prettyPrintTypePair(d.asked, d.given)
+                val (asked, given) = Shown.pair(d.asked, d.given)
                 val other = shared.firstOrNull { it != path }
                 // A value the call passes by a name, made by a `let` before it: the fault is where that value is written.
                 val (made, madeDepth, left) = madeAt(call, path, bound)
                 if (other == null && left && madeDepth == path.size && made.loc != null) return err(
                     "`${dotted(path)}` must be $asked, but this is $given",
                     made.loc,
-                    listOf("$who takes `${dotted(path)}` as $asked"),
+                    listOfNotNull("$who takes `${dotted(path)}` as $asked", Conversions.hint(d.asked, d.given, made)),
                 )
                 if (other != null) err(
                     "`${dotted(path)}` must have the same type as `${dotted(other)}` ($asked), but this is $given",
@@ -189,7 +189,7 @@ internal object ArgumentFaults {
                 ) else err(
                     "`${dotted(path)}` must be $asked, but this is $given",
                     at.loc ?: fallback,
-                    listOf("$who takes `${dotted(path)}` as $asked") + listOfNotNull(seqOrList(d.asked, d.given)),
+                    listOf("$who takes `${dotted(path)}` as $asked") + listOfNotNull(seqOrList(d.asked, d.given), Conversions.hint(d.asked, d.given, at.takeIf { reached })),
                 )
             }
         }

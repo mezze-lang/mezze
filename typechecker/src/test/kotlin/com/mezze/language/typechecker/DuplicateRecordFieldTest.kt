@@ -37,21 +37,21 @@ class DuplicateRecordFieldTest {
     fun `duplicate field same type is rejected`() {
         val msg = error("let r = { a = 1, a = 2 }\nr")
         assertNotNull(msg)
-        assertTrue(msg!!.contains("Duplicate field 'a'"), "got: $msg")
+        assertTrue(msg!!.contains("`a` is given twice"), "got: $msg")
     }
 
     @Test
     fun `duplicate field conflicting type is rejected`() {
         val msg = error("let r = { a = 1, a = \"s\" }\nr")
         assertNotNull(msg)
-        assertTrue(msg!!.contains("Duplicate field 'a'"), "got: $msg")
+        assertTrue(msg!!.contains("`a` is given twice"), "got: $msg")
     }
 
     @Test
     fun `three fields with one duplicate is rejected`() {
         val msg = error("let r = { a = 1, b = 2, a = 3 }\nr")
         assertNotNull(msg)
-        assertTrue(msg!!.contains("Duplicate field 'a'"), "got: $msg")
+        assertTrue(msg!!.contains("`a` is given twice"), "got: $msg")
     }
 
     @Test

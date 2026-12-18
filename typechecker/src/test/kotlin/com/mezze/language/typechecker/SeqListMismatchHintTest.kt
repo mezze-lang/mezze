@@ -25,6 +25,11 @@ class SeqListMismatchHintTest {
         typeChecker = TypeChecker()
     }
 
+    private fun hintsFor(src: String): List<String> {
+        val r = typeChecker.checkParsedModule(parser.parseParsedModule(src, "sl.mz"), Paths.get("."), enablePrelude = false)
+        return (r as? TypeChecker.TypeCheckResult.Failure)?.errors?.firstOrNull()?.hints.orEmpty()
+    }
+
     private fun errorFor(src: String): String? {
         val parsed = parser.parseParsedModule(src, "sl.mz")
         val r = typeChecker.checkParsedModule(parsed, Paths.get("."), enablePrelude = false)
@@ -38,8 +43,9 @@ class SeqListMismatchHintTest {
     fun `seq literal annotated as List gets a conversion hint`() {
         val msg = errorFor("let xs: List Int = [1, 2, 3]\nxs")
         assertNotNull(msg, "expected a mismatch error")
-        assertTrue(msg!!.contains("Seq"), "message should mention Seq: $msg")
-        assertTrue(msg.contains("list::from_seq"), "message should suggest list::from_seq: $msg")
+        assertTrue(msg!!.contains("[Int]") && msg.contains("List Int"), "message should name both collections: $msg")
+        val hints = hintsFor("let xs: List Int = [1, 2, 3]\nxs")
+        assertTrue(hints.any { it.contains("Seq") && it.contains("list::from_seq") }, "a hint should suggest list::from_seq: $hints")
     }
 
     @Test

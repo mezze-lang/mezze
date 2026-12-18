@@ -378,7 +378,7 @@ class AbilityMethodCallTest {
             typeChecker.typeCheck(parsedModule, Paths.get("."))
         }
 
-        assertTrue(error.message?.contains("'shwo' not found") == true,
+        assertTrue(error.message?.contains("has no method `shwo`") == true,
             "Error should name the missing operation: ${error.message}")
         assertTrue(error.message?.contains("Show") == true,
             "Error should mention 'Show': ${error.message}")

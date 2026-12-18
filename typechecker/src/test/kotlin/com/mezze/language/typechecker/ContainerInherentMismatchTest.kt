@@ -39,7 +39,7 @@ class ContainerInherentMismatchTest {
                 let ys = xs.to_seq {}
             """)
         }
-        assertTrue((e.message ?: "").contains("No inherent method 'to_seq'"), "got: ${e.message}")
+        assertTrue((e.message ?: "").contains("has no method `to_seq`"), "got: ${e.message}")
     }
 
     @Test

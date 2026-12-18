@@ -100,6 +100,6 @@ class InternalEmitFailureReportingTest {
             }
             """.trimIndent(),
         )
-        assertTrue(message.contains("not defined or not imported"), "got: $message")
+        assertTrue(message.contains("is not defined here"), "got: $message")
     }
 }

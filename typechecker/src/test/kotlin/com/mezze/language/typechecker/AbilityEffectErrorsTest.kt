@@ -106,8 +106,8 @@ class AbilityEffectErrorsTest {
         }
         assertTrue(exception.message?.contains("nonexistent") == true,
             "Error should mention 'nonexistent': ${exception.message}")
-        assertTrue(exception.message?.contains("to_dbg") == true,
-            "Error should suggest 'to_dbg': ${exception.message}")
+        assertTrue(exception.hints.any { it.contains("to_dbg") },
+            "Error should list 'to_dbg': ${exception.message} ${exception.hints}")
     }
 
     // ========================================================================

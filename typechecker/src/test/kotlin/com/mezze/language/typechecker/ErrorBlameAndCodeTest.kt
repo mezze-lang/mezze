@@ -97,7 +97,7 @@ class ErrorBlameAndCodeTest {
         val e = errorOf(src)
         assertTrue(e.message.contains("z"), "message should name the missing field 'z', was: ${e.message}")
         assertTrue(
-            e.message.contains("not found") || e.message.contains("Field"),
+            e.message.contains("has no field"),
             "message should state the field was not found, was: ${e.message}"
         )
         // Verified against ExprRecordConstraints.kt ("Field '..' not found in record" -> T0205).

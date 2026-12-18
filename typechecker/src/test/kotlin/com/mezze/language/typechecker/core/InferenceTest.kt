@@ -1413,8 +1413,7 @@ class InferenceTest {
         assertNull(internalFailure(code), "the check does not fail inside the compiler")
         val e = refusal(code)
         assertEquals("T0206_METHOD_NOT_FOUND", e?.code?.name)
-        assertEquals("Cannot resolve inherent method 'map': the receiver's type could not be determined. " +
-            "Annotate the receiver or call the method on a value of a known type.", e?.message)
+        assertEquals("nothing here says what type the value `.map {}` is called on is, so its `map` cannot be chosen", e?.message)
     }
 
     /**
@@ -1445,7 +1444,7 @@ class InferenceTest {
     fun `an operator inside an interpolation that is not a Str is worded as the interpolation`() {
         for (code in listOf("let s = \"sum: \$(1 + 2)\"\n", "let s = \"\$(5)\"\n", "let n = 3\nlet s = \"\$(n * 2) items\"\n")) {
             val e = refusal(code)
-            assertTrue(e!!.message.startsWith("String interpolation requires String type, but expression has type Int"), "$code: ${e.message}")
+            assertTrue(e!!.message.startsWith("a value put into a string must be Str, but this is Int"), "$code: ${e.message}")
         }
         // A Str inside is fine, operator or not.
         assertNull(refusal("let n = 3\nlet s = \"\$((n * 2).to_str {}) items\"\n"))
@@ -1469,7 +1468,7 @@ class InferenceTest {
         )
         for ((code, type, expr) in cases) {
             val e = refusal(code)!!
-            assertEquals("String interpolation requires String type, but expression has type $type", e.message, code)
+            assertEquals("a value put into a string must be Str, but this is $type", e.message, code)
             assertTrue(e.hints.any { it.startsWith("interpolated expressions must produce a `Str`") }, "$code: ${e.hints}")
             val at = e.loc!!
             assertEquals(expr, code.lines()[at.startLine - 1].substring(at.startCol - 1, at.endCol), code)
@@ -1531,14 +1530,14 @@ class InferenceTest {
         """.trimIndent() + "\n"
         val result = TypeChecker().checkParsedModule(MezzeParser().parseParsedModule(code, "test.mz"), Paths.get("."))
         val errors = (result as? TypeChecker.TypeCheckResult.Failure)?.errors.orEmpty()
-        assertTrue(errors.any { it.message == "Type mismatch for associated type 'item': expected Int but got Str" }, "${errors.map { it.message }}")
+        assertTrue(errors.any { it.message == "`item` must be Int here, but the impl makes it Str" }, "${errors.map { it.message }}")
     }
 
     @Test
     fun `an inherent method on a function is refused`() {
         val e = refusal("let x0 = { p, q } -> p\nlet x1 = x0.to_str {}\n")
         assertEquals("T0206_METHOD_NOT_FOUND", e?.code?.name)
-        assertTrue(e!!.message!!.startsWith("No inherent method 'to_str' for type '{ p: 'a, q: 'b } -> 'a'"), e.message)
+        assertTrue(e!!.message!!.startsWith("this function has no method `to_str`"), e.message)
     }
 
 
@@ -1601,10 +1600,10 @@ class InferenceTest {
     @Test
     fun `a field read off a value that is no record is refused`() {
         val cases = listOf(
-            "let g = { p: Int } -> p\nlet f = {} -> g.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNonRecordMessage("n",
-                com.mezze.language.ast.MezzeType.FunctionType(com.mezze.language.ast.MezzeType.RecordType(mapOf("p" to com.mezze.language.ast.MezzeType.IntType)), com.mezze.language.ast.MezzeType.IntType)),
-            "newtype Key = { s: Str }\nlet f = { k: Key } -> k.s\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNewtypeMessage("s", "Key"),
-            "type C = | Red, Blue |\nlet f = { c: C } -> c.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnVariantMessage("n", "C"),
+            "let g = { p: Int } -> p\nlet f = {} -> g.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNonRecord("n",
+                com.mezze.language.ast.MezzeType.FunctionType(com.mezze.language.ast.MezzeType.RecordType(mapOf("p" to com.mezze.language.ast.MezzeType.IntType)), com.mezze.language.ast.MezzeType.IntType)).message,
+            "newtype Key = { s: Str }\nlet f = { k: Key } -> k.s\n" to com.mezze.language.typechecker.printing.Faults.fieldOnNewtype("s", "Key").message,
+            "type C = | Red, Blue |\nlet f = { c: C } -> c.n\n" to com.mezze.language.typechecker.printing.Faults.fieldOnVariant("n", "C", null).message,
         )
         for ((code, message) in cases) {
             val seen = outcomes(code).last()
@@ -1703,7 +1702,7 @@ class InferenceTest {
             assertNull(internalFailure(code), code)
             val e = refusal(code)!!
             assertEquals("T0205_FIELD_NOT_FOUND", e.code.name, code)
-            assertTrue(e.message!!.contains("`match x is $tag {"), e.message)
+            assertTrue(e.hints.any { it.contains("`match x is $tag {") }, "${e.message} ${e.hints}")
         }
     }
 
@@ -1832,7 +1831,7 @@ class InferenceTest {
             assertNull(internalFailure(code), code)
             val e = refusal(code)!!
             assertEquals("T0215_AMBIGUOUS_ABILITY_TYPE", e.code.name)
-            assertTrue(e.message!!.contains("'Convert' is needed at") && e.message!!.contains("nothing here determines that type"), e.message)
+            assertTrue(e.message!!.contains("nothing here says what type `Convert` is used at"), e.message)
             assertTrue(e.hints.any { "let s: Str" in it }, e.hints.toString())
         }
         // A function it evaluates to is the caller's to settle.
@@ -2138,7 +2137,7 @@ class InferenceTest {
             "impl Into2 Bool for Int where {\n  conv2 = { it } -> True\n}\nlet f = {} -> do\n  let s = 5.conv2 {}\n  0\nf {}\n"
         assertNull(internalFailure(into))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(into)?.code)
-        assertTrue(refusal(into)!!.message!!.contains("is needed at a type `f` does not mention"))
+        assertTrue(refusal(into)!!.message!!.contains("at a type its own type never mentions"))
         val tag = "type Light = | LitRed {}, LitGreen {} |\ntype Dark = | DarkRed {}, DarkGreen {} |\nability Tag for 'a where { tag: { n: Int } -> Int }\n" +
             "impl Tag for Light where { tag = { n } -> n + 1 }\nimpl Tag for Dark where { tag = { n } -> n + 2 }\n"
         for (use in listOf("let use_it: {} -> Int = {} -> Tag.tag { n = 1 }\n", "pub let main = {} -> do\n  let r = Tag.tag { n = 1 }\n  {}\n")) {
@@ -2258,7 +2257,7 @@ class InferenceTest {
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.V0401_ABILITY_NOT_DEFINED, refusal(unknown)?.code)
         val decode = "use std::codec::query::{ FromQuery }\nlet f = {} -> do\n  let q = \"a=1\".from_query {}\n  0\nf {}\n"
         assertNull(internalFailure(decode))
-        assertTrue(refusal(decode)!!.message!!.contains("'FromQuery' is needed at a type `f` does not mention"))
+        assertTrue(refusal(decode)!!.message!!.contains("`f` uses `FromQuery` at a type its own type never mentions"))
     }
 
     /** An impl written for this very ability answers its use; one for another ability of the same name does not make two. */
@@ -2295,7 +2294,7 @@ class InferenceTest {
         val unpinned = impls + "pub let unpinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v = s.make {}\n  7\n"
         assertNull(internalFailure(unpinned))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE, refusal(unpinned)?.code)
-        assertTrue(refusal(unpinned)!!.message!!.contains("'Make' is needed at a type `unpinned` does not mention"))
+        assertTrue(refusal(unpinned)!!.message!!.contains("`unpinned` uses `Make` at a type its own type never mentions"))
         // Said by a use, it is settled.
         val pinned = impls + "pub let pinned: {} -> Int = {} -> do\n  let s: Src = { n = 1 }\n  let v: Int = s.make {}\n  v\n"
         assertNull(internalFailure(pinned))

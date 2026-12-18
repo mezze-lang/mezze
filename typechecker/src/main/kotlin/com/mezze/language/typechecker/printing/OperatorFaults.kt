@@ -109,6 +109,11 @@ internal class OperatorFaults(
     /** What to write instead when the left side's type has no impl of the operator's ability at all. */
     private fun leftHints(op: ParsedBinaryOp, abilityName: String, classParams: Int, left: MezzeType, right: MezzeType?): List<String> {
         textHints(op, left, right).takeIf { it.isNotEmpty() }?.let { return it }
+        // Arithmetic on a number written as text: read it first. The type it is read as is the right side's, where that is a number.
+        if (left == MezzeType.StringType && op.op.resolved?.ability in ARITHMETIC) {
+            val number = right?.let { com.mezze.language.ast.PrimitiveTypes.toName(it) }?.takeIf { it in setOf("Int", "Float", "Nat") } ?: "Int"
+            Conversions.hint(com.mezze.language.ast.PrimitiveTypes.fromName(number) ?: MezzeType.IntType, left, op.left)?.let { return listOf(it) }
+        }
         wrapped(left)?.let { (kind, ctor, field) ->
             val name = (op.left as? ParsedIdentifier)?.localName ?: "x"
             return listOf("the left side is $kind, not the value inside it: take the value out first — " +
@@ -120,6 +125,11 @@ internal class OperatorFaults(
         val having = registry.lookupAbility(abilityName)?.associatedTypes.orEmpty().joinToString("") { " having $it = …" }
         return listOf("to give $target a `${op.op.symbol}`, write `impl $abilityName$classArgs for $target$having where { … }`")
     }
+
+    private val ARITHMETIC = setOf(
+        com.mezze.language.ast.OperatorMapping.OpAbility.NumSub, com.mezze.language.ast.OperatorMapping.OpAbility.NumMul,
+        com.mezze.language.ast.OperatorMapping.OpAbility.NumDiv, com.mezze.language.ast.OperatorMapping.OpAbility.NumMod,
+    )
 
     /** `+` on text: Mezze joins text by interpolation or `concat`, not by `+`. */
     private fun textHints(op: ParsedBinaryOp, left: MezzeType, right: MezzeType?): List<String> {

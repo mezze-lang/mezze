@@ -96,8 +96,10 @@ internal object Faults {
     }
 
     /** An impl gives an associated type as [expected], where its use has already made it [got]. */
-    fun associatedType(name: String, expected: MezzeType, got: MezzeType): String =
-        "Type mismatch for associated type '$name': expected ${prettyPrintType(expected)} but got ${prettyPrintType(got)}"
+    fun associatedType(name: String, expected: MezzeType, got: MezzeType): String {
+        val (e, g) = Shown.pair(expected, got)
+        return "`$name` must be $e here, but the impl makes it $g"
+    }
 
     /** An impl written for every [name] whose operation only works when it is [fixed]. */
     fun implFixesVariable(opName: String, implLabel: String, name: String, fixed: MezzeType, opLoc: Loc?): TypeCheckError = TypeCheckError(
@@ -123,14 +125,14 @@ internal object Faults {
 
     /** A fault in an ability impl's operation [opName]: the body is typed alone and its first fault reported so. */
     fun inAbilityOperation(ability: String, opName: String, message: String, opLoc: Loc?): TypeCheckError = TypeCheckError(
-        "Type error in ability '$ability' operation '$opName' implementation: $message",
+        "in `$opName` of the `$ability` impl: $message",
         opLoc,
         code = ErrorCode.T0201_TYPE_MISMATCH,
     )
 
     /** A fault in performer [performer]'s operation [opName], at [loc]: its own code and hints kept. */
     fun inPerformerOperation(performer: String, opName: String, message: String, loc: Loc?, code: ErrorCode, hints: List<String>): TypeCheckError = TypeCheckError(
-        "Type error in impl '$performer' operation '$opName': $message",
+        "in `$opName` of `$performer`: $message",
         loc,
         code = code,
         hints = hints,
@@ -138,7 +140,7 @@ internal object Faults {
 
     /** A name nothing defines, in [label]'s operation [opName]: an operation's body is typed alone and the name reported so. */
     fun undefinedInOperation(label: String, opName: String, name: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Type error in $label operation '$opName' implementation: Undefined variable '$name'",
+        "in `$opName` of ${label.replace(Regex("'([^']+)'"), "`$1`")}: nothing named `$name` is defined here",
         loc,
         code = ErrorCode.V0702_UNDEFINED_VARIABLE,
     )
@@ -177,37 +179,44 @@ internal object Faults {
             "Name ${if (left.size > 1) "them" else "it"} (`{ $all }`), or write `{ $open }` to ignore the fields left out."
     }
 
-    /** Constructor [constructor] built with [given] fields where its payload has exactly [expected]. */
-    fun variantConstructorArity(constructor: String, expected: Set<String>, given: Set<String>, loc: Loc?): TypeCheckError? {
+    /**
+     * Constructor [constructor] built with [given] fields where its payload has exactly [expected]; [value] is the record
+     * written after it, where the field to remove is.
+     */
+    fun variantConstructorArity(constructor: String, expected: Set<String>, given: Set<String>, loc: Loc?, value: ParsedRecordLit? = null): TypeCheckError? {
+        val takes = "`$constructor` takes ${expected.sorted().joinToString(", ") { "`$it`" }.ifEmpty { "no fields" }}"
         val extra = given - expected
-        if (extra.isNotEmpty()) return TypeCheckError(
-            message = "Variant constructor $constructor expects exact fields ${expected.sorted().joinToString(", ")} " +
-                "but got extra field(s): ${extra.sorted().joinToString(", ")}",
-            loc = loc,
-            errorType = ErrorType.TYPE_MISMATCH,
-            code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
-            hints = listOf("remove: ${extra.sorted().joinToString(", ")}"),
-        )
+        if (extra.isNotEmpty()) {
+            val first = extra.sorted().first()
+            val at = (value?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name in extra } as? ParsedRecordEntry.Field)?.loc
+            val missing = expected - given
+            val near = if (extra.size == 1 && missing.size == 1) missing.single() else null
+            return TypeCheckError(
+                message = if (near != null) "`$constructor` has field `$near`, not `$first`"
+                    else "`$constructor` has no field${if (extra.size == 1) "" else "s"} ${extra.sorted().joinToString(", ") { "`$it`" }}",
+                loc = at ?: loc,
+                errorType = ErrorType.TYPE_MISMATCH,
+                code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
+                hints = listOf(if (near != null) "write `$near` in place of `$first`" else "$takes: remove ${extra.sorted().joinToString(", ") { "`$it`" }}"),
+            )
+        }
         val missing = expected - given
         if (missing.isNotEmpty()) return TypeCheckError(
-            message = "Variant constructor $constructor expects fields ${expected.sorted().joinToString(", ")} " +
-                "but missing field(s): ${missing.sorted().joinToString(", ")}",
+            message = "`$constructor` needs ${missing.sorted().joinToString(", ") { "`$it`" }}, which this does not give",
             loc = loc,
             errorType = ErrorType.MISSING_FIELD,
             code = ErrorCode.T0204_VARIANT_CONSTRUCTOR_ARITY,
-            hints = listOf("add: ${missing.sorted().joinToString(", ")}"),
+            hints = listOf("$takes: add ${missing.sorted().joinToString(", ") { "`$it = …`" }}"),
         )
         return null
     }
 
     /** An inherent operation's body names the receiver `it` without taking it. */
     fun undeclaredReceiver(opName: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Type error in inherent impl operation '$opName' implementation: " +
-            "Undefined variable 'it'. `it` is the receiver of an inherent method " +
-            "and must be declared as a parameter: write " +
-            "`$opName = { it } -> …` instead of `$opName = {} -> …`.",
+        "`$opName` uses `it`, but does not take it as a parameter",
         loc,
         code = ErrorCode.V0702_UNDEFINED_VARIABLE,
+        hints = listOf("`it` is the value a method is called on, and is named among its parameters: write `$opName = { it } -> …` in place of `$opName = {} -> …`"),
     )
 
     /** `scope` named in a performer's operation [opName] where no scope is: why depends on where. */
@@ -225,19 +234,15 @@ internal object Faults {
 
     /** [binding]'s annotation writes [variable] where its body needs [fixed]: the body works for that type only. */
     fun annotationVariableFixed(binding: String, variable: String, fixed: MezzeType, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Type annotation mismatch for '$binding': Annotation declares type variable '$variable' " +
-            "but implementation forces it to concrete type '${prettyPrintType(fixed)}'. " +
-            "The implementation must work for all types, not just specific ones.",
+        "`$binding`'s annotation says `$variable` (any type), but its body only works for ${Shown.type(fixed)}",
         loc,
         code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
-        hints = listOf(DiagnosticHints.ANNOTATION_VS_BODY),
+        hints = listOf("write ${Shown.type(fixed)} in place of `$variable` in the annotation, or change the body so it works for every type"),
     )
 
     /** [binding]'s annotation writes [first] and [second] where its body needs one type for both. */
     fun annotationVariablesJoined(binding: String, first: String, second: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Type annotation mismatch for '$binding': Annotation declares distinct type " +
-            "variables '$first' and '$second', but the implementation forces them " +
-            "to be the same type. Each must remain independent.",
+        "`$binding`'s annotation lets `$first` and `$second` be different types, but its body needs them to be one",
         loc,
         code = ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH,
         hints = listOf("give the two positions the same variable in the annotation if they must match, or change the body so they stay independent"),
@@ -248,12 +253,10 @@ internal object Faults {
         "The `if` condition must be Bool, but this is ${prettyPrintType(type)}."
 
     fun constructorOnNonVariant(constructor: String, type: MezzeType): String =
-        "Cannot use constructor '$constructor' on non-variant type: ${prettyPrintType(type)}. " +
-            "`Ctor { … }` matches a VARIANT constructor; a record destructures as `{ field, … }` " +
-            "and a newtype opens as `Name.(inner)`."
+        "`$constructor` is a case of a variant, but the value matched here is ${Shown.type(type)}"
 
     fun duplicateField(entry: ParsedRecordEntry.Field): TypeCheckError = TypeCheckError(
-        message = "Duplicate field '${entry.name}' in record literal. Each field may appear at most once.",
+        message = "`${entry.name}` is given twice in this record",
         loc = entry.loc,
         errorType = ErrorType.TYPE_MISMATCH,
         code = ErrorCode.T0304_DUPLICATE_RECORD_FIELD,
@@ -268,8 +271,9 @@ internal object Faults {
         /** The type it was read off, when known: a method of its that an impl failed to give it is why. */
         receiver: MezzeType? = null,
     ): TypeCheckError {
-        val suggestion = com.mezze.language.typechecker.util.StringDistance.findSimilar(expr.member, fieldNames.toList(), 3, maxResults = 1).firstOrNull()
-        val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
+        val suggestion = Methods.meant(expr.member, fieldNames)
+        val didYouMean = if (suggestion != null) " — did you mean `$suggestion`?" else ""
+        val has = fieldNames.joinToString(", ") { "`$it`" }.ifEmpty { "no fields" }
         val len = expr.member.length
         val memberLoc = Loc(
             file = expr.loc.file,
@@ -289,15 +293,17 @@ internal object Faults {
                 com.mezze.language.typechecker.module.MissingImpl.of(null, receiver, method = expr.member),
         )
         return if (!isOpen) TypeCheckError(
-            message = "Field '${expr.member}' not found in record.$didYouMean Available fields: ${fieldNames.joinToString()}",
+            message = "this record has no field `${expr.member}`$didYouMean",
             loc = expr.loc,
+            hints = listOf("its fields are $has"),
             errorType = ErrorType.MISSING_FIELD,
             metadata = metadata,
             code = ErrorCode.T0205_FIELD_NOT_FOUND,
             fixHints = renameHints,
         ) else TypeCheckError(
-            message = "Field '${expr.member}' not found in open record.$didYouMean Explicitly declared fields: ${fieldNames.joinToString()}",
+            message = "this record is not known to have a field `${expr.member}`$didYouMean",
             loc = expr.loc,
+            hints = listOf("its type only says it has $has"),
             errorType = ErrorType.MISSING_FIELD,
             metadata = metadata,
             code = ErrorCode.T0303_OPEN_RECORD_FIELD_MISSING,
@@ -352,16 +358,11 @@ internal object Faults {
 
     /** [ability] needed, in the function bound as [name], at a type one of its operations produces and the function's own type does not mention. */
     fun abilityAtUnmentionedType(ability: String, name: String, loc: com.mezze.language.parsedast.Loc?): TypeCheckError = TypeCheckError(
-        "'$ability' is needed at a type `$name` does not " +
-            "mention: the body chooses an implementation by a type that appears " +
-            "in neither its parameters nor its result, so no caller can choose " +
-            "it either. Use the value so its type is fixed, or return it so the " +
-            "caller fixes it.",
+        "`$name` uses `$ability` at a type its own type never mentions, so nothing can choose which `$ability` impl it means",
         loc,
         code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
         hints = listOf(
-            "consume the value at a known type, or give the function a result " +
-                "type that mentions it",
+            "use the value at a known type (`let x: Int = …`), or return it so the caller's use fixes its type",
         ),
     )
 
@@ -393,10 +394,10 @@ internal object Faults {
 
     /** A record update that names a field its source does not have; [available] are the source's fields. */
     fun fieldAddedBySpread(entry: ParsedRecordEntry.Field, available: List<String>): TypeCheckError = TypeCheckError(
-        message = "Cannot add new field '${entry.name}' to record type. " +
-            "Only existing fields can be overridden. " +
-            "Available fields: ${available.joinToString(", ")}",
+        message = "a spread can only change the fields its record has, and it has no `${entry.name}`" +
+            (Methods.meant(entry.name, available)?.let { " — did you mean `$it`?" } ?: ""),
         loc = entry.loc,
+        hints = listOf("its fields are ${available.joinToString(", ") { "`$it`" }}; to add a field, build a new record without the spread"),
         errorType = ErrorType.TYPE_MISMATCH,
         code = ErrorCode.T0203_RECORD_EXTRA_FIELDS,
         fixHints = listOf(
@@ -418,7 +419,7 @@ internal object Faults {
     )
 
     fun spreadOfNonRecord(entry: ParsedRecordEntry.Spread, type: MezzeType): TypeCheckError = TypeCheckError(
-        message = "Cannot spread non-record value of type ${prettyPrintType(type)}",
+        message = "only a record can be spread, but this is ${Shown.type(type)}",
         loc = entry.expr.loc,
         errorType = ErrorType.TYPE_MISMATCH,
         code = ErrorCode.V0708_SPREAD_ONLY_RECORD_FORBIDDEN,
@@ -533,23 +534,19 @@ internal object Faults {
     fun ambiguousAbilityType(abilityName: String, opName: String?, shown: String, loc: Loc?): TypeCheckError {
         // The wording the compiler's own refusal (`abilityOpDictSlot`) and the
         // static-op emit path already use, so one situation reads one way.
-        val what = opName?.let {
-            "'$abilityName.$it' takes no receiver, so what chooses the implementation is the " +
-                "type the call PRODUCES, and nothing here determines that type — a PARAMETER " +
-                "mentioning it does not choose it, however concrete the argument is"
-        } ?: "'$abilityName' is needed at `$shown`, and nothing here determines that type"
+        val message = opName?.let {
+            "nothing here says what type `$abilityName.$it` produces, so no `$abilityName` impl can be chosen for it"
+        } ?: "nothing here says what type `$abilityName` is used at, so no impl of it can be chosen"
         return TypeCheckError(
-            message = "$what: `$shown` holds a type variable that appears in neither the parameters " +
-                "nor the result of any enclosing function, so no caller can supply the implementation. " +
-                "Say what the call produces (`let x: <Type> = …`), give the operation an `it` " +
-                "parameter so the receiver chooses, or declare the constraint on the enclosing " +
-                "function so the caller supplies it (`{ … } with <Ability> 'a -> …`).",
+            message = message,
             loc = loc,
             errorType = ErrorType.CONSTRAINT_VIOLATION,
             code = ErrorCode.T0215_AMBIGUOUS_ABILITY_TYPE,
-            hints = listOf(
-                "write the concrete type where the variable is (e.g. `[Int]` rather than `['a]`)",
-                "or put the variable in the function's own type and declare `with $abilityName 'a`, so the caller chooses it",
+            hints = listOfNotNull(
+                "it is used at `$shown`, which neither this function's parameters nor its result mention, so no caller can say either",
+                opName?.let { "`$abilityName.$it` takes no receiver: the type the call produces chooses the impl — say it (`let x: <Type> = …`), or give the operation an `it` parameter" }
+                    ?: "say the type where the value is used (`let x: <Type> = …`)",
+                "or put the type in the function's own type and declare `with $abilityName 'a`, so the caller chooses it",
             ),
         )
     }
@@ -576,51 +573,83 @@ internal object Faults {
             "floating-point precision issues. Consider using a range check or rounding instead."
     }
 
+    private fun member(message: String, hints: List<String>): TypeCheckError =
+        TypeCheckError(message, null, code = ErrorCode.T0205_FIELD_NOT_FOUND, hints = hints)
+
     /** `.field` on an opaque newtype: the message names the newtype and the unwrap. */
-    fun fieldOnNewtypeMessage(field: String, newtype: String): String =
-        "Field access '.$field' on an opaque newtype '$newtype': " +
-            "a newtype hides its underlying value. Unwrap it first with " +
-            "`match x is $newtype.(v) -> ...`, then access the field on `v`."
+    fun fieldOnNewtype(field: String, newtype: String): TypeCheckError = member(
+        "`$newtype` is a newtype, which hides its value: it has no field `$field`",
+        listOf("take the value out first: `match x is $newtype.(v) -> v.$field`"),
+    )
 
-    /** `.field` on a variant of several constructors: a payload has fields, the variant does not. */
-    fun fieldOnVariantMessage(field: String, shown: String, only: String? = null): String =
-        "Field access '.$field' on the variant `$shown`: a variant has no " +
-            "fields of its own — only a constructor's PAYLOAD does. Match a " +
-            "constructor first: `match x is ${only ?: "Ctor"} { $field } -> ...`."
-
-    /** `.field` on a value that is no record, no variant and no newtype: what it is, and the way in. */
-    fun fieldOnNonRecordMessage(field: String, type: com.mezze.language.ast.MezzeType, method: Boolean = false): String {
-        val shown = com.mezze.language.ast.prettyPrintType(type)
-        val primitiveName = com.mezze.language.ast.PrimitiveTypes.toName(type)
-        return when {
-            // A method of that name read as a field: it is the call that was meant.
-            method -> "`$field` is a method of ${primitiveName ?: "`$shown`"}, not a field${if (primitiveName != null) " (a primitive type has no fields)" else ""}: call it `.$field {}`"
-            primitiveName != null ->
-                "Field access '.$field' on '$primitiveName': a primitive type has no " +
-                    "fields. Its operations are functions and ability methods, not fields " +
-                    "— e.g. `x.to_str {}`, or a function from the module that defines them."
-            type is com.mezze.language.ast.MezzeType.FunctionType ->
-                "Field access '.$field' on a function, `$shown`: a function has no " +
-                    "fields. Call it first, then read the field off the result " +
-                    "— `f { … }.$field`."
-            else ->
-                "Field access '.$field' on `$shown`, which is not a record and has no " +
-                    "fields."
+    /**
+     * `.field` (or `.field {}`, [called]) on a variant [shown]: a variant has no fields of its own, its cases' payloads do.
+     * [variant] is it with its cases, where known; [methods] the methods it has, for a misspelled one.
+     */
+    fun fieldOnVariant(field: String, shown: String, variant: com.mezze.language.ast.MezzeType.VariantType?, called: Boolean = false, methods: List<String> = emptyList()): TypeCheckError {
+        val owner = variant?.identity?.displayNameOrNull() ?: shown
+        val cases = variant?.constructors.orEmpty()
+        // The cases whose payload has the field: the match takes the field out of them.
+        val holding = cases.filter { (_, p) -> (p as? com.mezze.language.ast.MezzeType.RecordType)?.fields?.containsKey(field) == true }.keys.sorted()
+        val arms = cases.entries.sortedBy { it.key }.joinToString(" ") { (k, p) ->
+            val fs = (p as? com.mezze.language.ast.MezzeType.RecordType)?.fields?.keys
+            (if (p == null) k else if (fs.isNullOrEmpty()) "$k { … }" else "$k { ${fs.joinToString(", ")} }") + " -> …"
         }
+        val shape = if (arms.isEmpty()) "`match x is Case { $field } -> …`" else "`match x is $arms`"
+        val meant = if (called || holding.isEmpty()) Methods.meant(field, methods) else null
+        val message = when {
+            called -> "`$owner` has no method `$field`" + (meant?.let { " — did you mean `$it`?" } ?: "")
+            meant != null -> "`$owner` has no field `$field` — did you mean `.$meant {}`?"
+            else -> "`$owner` is a variant, so it has no field `$field`"
+        }
+        val hints = buildList {
+            if (holding.isNotEmpty()) add("`$field` is in the payload of ${holding.joinToString(", ") { "`$it`" }}: take it out with a `match`: $shape")
+            else add("a variant's values are in its cases: take one out with a `match`: $shape")
+            if (called && methods.isNotEmpty()) add("`$owner`'s methods: ${Methods.listed(field, methods)}")
+        }
+        return member(message, hints)
+    }
+
+    /**
+     * `.field` (or `.field {}`, [called]) on a value of [type], no record, variant or newtype: what it is, the method
+     * meant where one is near, and its methods. [method]: [field] IS one of its methods, read without being called.
+     */
+    fun fieldOnNonRecord(field: String, type: com.mezze.language.ast.MezzeType, method: Boolean = false, called: Boolean = false, methods: List<String> = emptyList()): TypeCheckError {
+        val owner = Methods.owner(type)
+        val primitive = PrimitiveTypes.toName(type) != null
+        if (method) return member("`$field` is a method of `$owner`, not a field: call it `.$field {}`", emptyList())
+        if (type is com.mezze.language.ast.MezzeType.FunctionType) return member(
+            "this is a function, so it has no field `$field`",
+            listOf("call it first, then read the field off the result: `f { … }.$field`"),
+        )
+        val meant = Methods.meant(field, methods)
+        val message = "`$owner` has no ${if (called) "method" else "field"} `$field`" +
+            (meant?.let { if (called) " — did you mean `$it`?" else " — did you mean `.$it {}`?" } ?: "")
+        val hints = buildList {
+            if (!called && primitive) add("`$owner` is a primitive type: it has no fields, only methods")
+            if (methods.isNotEmpty()) add("`$owner`'s methods: ${Methods.listed(field, methods)}")
+        }
+        return member(message, hints)
     }
 
     /** An inherent method called on a receiver whose type nothing determined: no impl can be chosen. */
     fun undeterminedReceiver(method: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Cannot resolve inherent method '$method': the receiver's type could not be determined. " +
-            "Annotate the receiver or call the method on a value of a known type.",
+        "nothing here says what type the value `.$method {}` is called on is, so its `$method` cannot be chosen",
         loc,
         code = ErrorCode.T0206_METHOD_NOT_FOUND,
+        hints = listOf("annotate the value, e.g. `{ xs: [Int] } -> xs.$method { … }`, or call `$method` on a value whose type is known"),
     )
 
     fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
-        "No inherent method '$method' for type '$receiver'. It exists for: ${targets.distinct().joinToString(", ")}.",
+        when {
+            // A type the solver holds with variables in it is named by what it is.
+            receiver.contains("->") && !receiver.trimStart().startsWith("[") -> "this function has no method `$method`"
+            receiver.trimStart().startsWith("{") -> "this record has no method `$method`"
+            else -> "`$receiver` has no method `$method`"
+        },
         loc,
         code = ErrorCode.T0206_METHOD_NOT_FOUND,
+        hints = listOf("`$method` is a method of ${targets.distinct().joinToString(", ") { "`$it`" }}"),
     )
 
     /** `perform H in body` where the body performs no effect at all: the handler for [effect] can never fire. */
@@ -707,7 +736,7 @@ internal object Faults {
 
     /** A performer for an effect nothing in scope declares. */
     fun effectNotDefined(key: String, name: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Effect '$key' is not defined or not imported. Did you forget to import it with 'use'?",
+        "`$key` is not defined here: no effect or ability of that name is declared or imported",
         loc, code = ErrorCode.V0505_EFFECT_NOT_DEFINED,
         hints = listOf("declare `effect $name { ... }` or import it with `use module::$name`"),
     )
@@ -778,11 +807,12 @@ internal object Faults {
 
     /** An operation [access] names that its effect or ability does not declare. */
     fun operationNotFound(access: ParsedMemberAccess, what: String, owner: String, plural: String, available: Collection<String>): TypeCheckError {
-        val suggestion = com.mezze.language.typechecker.util.StringDistance.findSimilar(access.member, available.toList(), 3, maxResults = 1).firstOrNull()
-        val didYouMean = if (suggestion != null) " Did you mean '$suggestion'?" else ""
+        val suggestion = Methods.meant(access.member, available)
+        val didYouMean = if (suggestion != null) " — did you mean `$suggestion`?" else ""
         return TypeCheckError(
-            message = "$what '${access.member}' not found in $owner.$didYouMean Available $plural: ${available.joinToString(", ")}",
+            message = "${owner.replace(Regex("'([^']+)'"), "`$1`")} has no ${what.lowercase()} `${access.member}`$didYouMean",
             loc = access.loc, errorType = ErrorType.MISSING_FIELD, code = ErrorCode.T0206_METHOD_NOT_FOUND,
+            hints = listOf("its $plural are ${available.joinToString(", ") { "`$it`" }}"),
             fixHints = suggestion?.let { listOf(FixHint.Rename(access.loc, listOf(it))) }.orEmpty(),
         )
     }
@@ -807,7 +837,8 @@ internal object Faults {
 
     /** An impl of an ability nothing in scope declares. */
     fun abilityNotDefined(name: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "Ability '$name' is not defined or not imported. Did you forget to import it with 'use'?", loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+        "no ability named `$name` is declared or imported here", loc, code = ErrorCode.V0401_ABILITY_NOT_DEFINED,
+        hints = listOf("declare `ability $name for 'a where { … }`, or import it with `use <module>::{ $name }`"),
     )
 
     /**
@@ -887,13 +918,29 @@ internal object Faults {
         loc = loc, code = ErrorCode.V0424_RECEIVERLESS_OP_METHOD_CALL,
     )
 
-    /** A use whose result is known, where no impl of its ability gives that result. */
-    fun noImplProduces(ability: String, result: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "No implementation of ability '$ability' produces the required result type '$result'. The result was forced to that type externally " +
-            "(e.g. by a `perform … in` handler expecting a wrapped value), but the operation yields a different associated result — " +
-            "wrap it (e.g. with `Ok`/`Some`) or adjust the types.",
-        loc, code = ErrorCode.V0408_NO_IMPLEMENTATION,
-    )
+    /**
+     * A use whose result is known, where no impl of its ability gives that result. [operands] are the types the use is
+     * at, in the ability's order (the receiver last): an operator's (`+` is `NumAdd`) are its two sides, named as such.
+     */
+    fun noImplProduces(ability: String, result: String, loc: Loc?, operands: List<String> = emptyList()): TypeCheckError {
+        val sym = com.mezze.language.ast.OperatorMapping.BINARY_OPERATORS.values.firstOrNull { it.ability.name == ability }?.symbol
+        // A side still a variable says nothing a reader wrote: the operator alone is named then.
+        val sides = operands.reversed().takeIf { o -> o.none { it.startsWith("'") || it.contains(" '") } }.orEmpty()
+        val what = when {
+            sym != null && sides.size == 2 -> "`$sym` on ${sides[0]} and ${sides[1]}"
+            sym != null -> "this `$sym`"
+            sides.isNotEmpty() -> "`$ability` on ${sides.joinToString(" and ")}"
+            else -> "`$ability` here"
+        }
+        return TypeCheckError(
+            "$what does not give $result, but $result is needed here",
+            loc, code = ErrorCode.V0408_NO_IMPLEMENTATION,
+            hints = listOf(
+                "something around it makes this $result — another arm of the same `match`, the other branch of an `if`, an annotation, or a " +
+                    "`perform` whose handler wraps the value (then wrap the value, e.g. with `Ok` or `Some`); make the two agree",
+            ),
+        )
+    }
 
     /** A performer that aborts with one type where its `perform` block is used as another. */
     fun abortPayload(performer: String, payload: MezzeType, used: MezzeType, loc: Loc?): TypeCheckError = TypeCheckError(

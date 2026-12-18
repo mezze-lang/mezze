@@ -46,6 +46,9 @@ sealed class ErrorContext {
     /** A field written over in a spread (`{ ...r, name = v }`): a spread updates, so [field] keeps its type. */
     data class SpreadField(val field: String) : ErrorContext()
 
+    /** The record written after constructor [constructor], against the payload the constructor's declaration gives it. */
+    data class Payload(val constructor: String) : ErrorContext()
+
     /** What an impl's operation [op] returns, against what ability [ability] declares it returns. */
     data class ImplOperationResult(val op: String, val ability: String) : ErrorContext()
 }

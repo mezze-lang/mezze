@@ -1075,7 +1075,7 @@ class Checker(internal val input: CoreInput) {
         for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !o.args.all { s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
             if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be").worded {
                 val result = o.assoc.values.firstOrNull { !s.isUnbound(s.prune(it)) }?.let { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) }
-                Faults.noImplProduces(o.ability.name, result ?: "?", o.site)
+                Faults.noImplProduces(o.ability.name, result ?: "?", o.site, o.args.map { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) })
             }
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }
@@ -2929,38 +2929,40 @@ class Checker(internal val input: CoreInput) {
     /** Whether [t] is no record a member can be read off: the program's fault, reported where [e] reads it. */
     private fun notARecord(t: MezzeType, e: ParsedMemberAccess, called: Boolean = false): Boolean {
         class Reported : RuntimeException(null, null, false, false)
-        fun fault(message: () -> String): Nothing {
+        fun fault(worded: () -> com.mezze.language.typechecker.TypeCheckError): Nothing {
             // The walk that reports faults goes on past this one.
             // A method no impl declares, called inside an impl's or a performer's operation: that operation's fault, worded here.
-            diag?.let { if (called && !it.inLets) throw com.mezze.language.typechecker.TypeCheckError(message(), e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND) }
-            diag?.let { it.fieldOff(message(), e.loc); throw Reported() }
+            diag?.let { if (called && !it.inLets) { val f = worded(); throw com.mezze.language.typechecker.TypeCheckError(f.message, e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, hints = f.hints) } }
+            diag?.let { val f = worded(); it.fieldOff(f.message, e.loc, f.hints); throw Reported() }
             throw TypeError("record-fields", "a member read off a value that is not a record")
         }
         try { readable(t, e, called, ::fault) } catch (r: Reported) { return true }
         return false
     }
 
-    private fun readable(t: MezzeType, e: ParsedMemberAccess, called: Boolean, fault: (() -> String) -> Nothing) {
+    private fun readable(t: MezzeType, e: ParsedMemberAccess, called: Boolean, fault: (() -> com.mezze.language.typechecker.TypeCheckError) -> Nothing) {
         fun shown(x: MezzeType) = diag?.shown(x) ?: s.resolve(x)
-        fun variant(v: VariantType) {
+        // What the value has, for a report naming the member meant: read only when a report is made.
+        fun methods(x: MezzeType) = com.mezze.language.typechecker.printing.Methods.of(shown(x), context, registry)
+        fun variant(v: VariantType, whole: MezzeType = v) {
             // A variant has no fields, however many constructors it has: a payload's are reached by matching it.
-            fault { Faults.fieldOnVariantMessage(e.member, com.mezze.language.ast.prettyPrintType(shown(v)), s.variant(v).constructors.keys.singleOrNull()) }
+            fault { Faults.fieldOnVariant(e.member, com.mezze.language.ast.prettyPrintType(shown(whole)), shown(s.variant(v)) as? VariantType, called, methods(whole)) }
         }
         when (val x = s.prune(t)) {
             is RecordType, is VarType -> Unit
             is TypeApplication -> {
                 if (com.mezze.language.typechecker.types.expandTypeApplication(x, registry) is com.mezze.language.typechecker.types.TypeExpansionResult.Newtype) {
-                    fault { Faults.fieldOnNewtypeMessage(e.member, x.constructor) }
+                    fault { Faults.fieldOnNewtype(e.member, x.constructor) }
                 }
                 when (val ex = s.expand(x)) {
                     is RecordType -> Unit
-                    is VariantType -> variant(ex)
-                    else -> fault { Faults.fieldOnNonRecordMessage(e.member, shown(ex ?: x), !called && hasMethod(x, e.member)) }
+                    is VariantType -> variant(ex, x)
+                    else -> fault { Faults.fieldOnNonRecord(e.member, shown(ex ?: x), !called && hasMethod(x, e.member), called, methods(x)) }
                 }
             }
             is VariantType -> variant(x)
             else -> {
-                fault { Faults.fieldOnNonRecordMessage(e.member, shown(x), !called && hasMethod(x, e.member)) }
+                fault { Faults.fieldOnNonRecord(e.member, shown(x), !called && hasMethod(x, e.member), called, methods(x)) }
             }
         }
     }
@@ -3665,7 +3667,13 @@ class Checker(internal val input: CoreInput) {
             val owner = ((shown as? VariantType)?.identity ?: (shown as? TypeApplication)?.identity)?.displayNameOrNull()
             Faults.constructorPayload(e.constructor, owner, has, (payload?.let { s.prune(it) } as? RecordType)?.fields?.keys?.toList(), false, e.loc)
         }
-        if (d != null) { s.unify(d.ty, payload!!); s.drain() }
+        if (d != null) {
+            // The record written after the constructor against its payload: a field of the wrong type is that field's fault.
+            val at = diag
+            if (at != null) at.unify(d.ty, payload!!, Site(e.loc, "Constructor payload", com.mezze.language.typechecker.types.ErrorContext.Payload(e.constructor), expr = e))
+            else s.unify(d.ty, payload!!)
+            s.drain()
+        }
         return DVariant(e.constructor, d, e.loc, type)
     }
 

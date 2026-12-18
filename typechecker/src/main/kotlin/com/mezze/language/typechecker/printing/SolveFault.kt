@@ -71,8 +71,9 @@ internal fun classifyFault(
             )
         is ErrorContext.SeqElement ->
             ErrorCode.T0201_TYPE_MISMATCH to listOf(
-                "all seq elements must have the same type"
+                "every element of a list is one type, set by the elements before it or by the list's annotation"
             )
+        is ErrorContext.Payload -> ErrorCode.T0201_TYPE_MISMATCH to emptyList()
         is ErrorContext.StringInterpolation ->
             ErrorCode.T0201_TYPE_MISMATCH to listOf(
                 // `.to_dbg {}` FIRST, and it is not a style choice. Inspect is

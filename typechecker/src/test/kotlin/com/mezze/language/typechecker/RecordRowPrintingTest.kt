@@ -112,7 +112,7 @@ class RecordRowPrintingTest {
 
     @Test fun `an error message prints an inferred record open`() {
         val r = TypeChecker().checkParsedModule(
-            MezzeParser().parseParsedModule("let get_name = { r } -> r.name\nlet x: Int = get_name", "t.mz"), Paths.get("."), null, true,
+            MezzeParser().parseParsedModule("let get_name = { r } -> r.name\nlet x: Int = [get_name]", "t.mz"), Paths.get("."), null, true,
         )
         val message = (r as TypeChecker.TypeCheckResult.Failure).errors.single().message
         assertTrue("{ r: { name: 'a, ... } } -> 'a" in message, message)

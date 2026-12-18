@@ -50,10 +50,10 @@ class ClosedRecordErrorMessageTest {
             let g = {} -> f { p = { y } -> 99 }
         """.trimIndent())
         // The new wording.
-        assertTrue("missing 'x'" in msg,
-            "expected message to mention missing 'x', got: $msg")
-        assertTrue("unexpected 'y'" in msg,
-            "expected message to mention unexpected 'y', got: $msg")
+        assertTrue("must take `{ x }`" in msg,
+            "expected message to name the fields the callback must take, got: $msg")
+        assertTrue("but it takes `{ y }`" in msg,
+            "expected message to name the fields the callback takes, got: $msg")
         // No leftover legacy phrasing.
         assertFalse("Closed record field mismatch" in msg,
             "old jargon should be gone, got: $msg")
