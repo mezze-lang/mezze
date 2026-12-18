@@ -170,10 +170,7 @@ class DidYouMeanAndHabitsTest {
 
     @Test
     fun `an arm for a tag never made, beside a tag made and never matched, is warned`() {
-        val w = warningsOf("let p = { color } -> match color is
-  Reds -> 1
-  _ -> 0
-let r = p { color = Red }")
+        val w = warningsOf("let p = { color } -> match color is\n  Reds -> 1\n  _ -> 0\nlet r = p { color = Red }")
             .filter { it.code == WarningCode.W0701_LIKELY_MISSPELLED_TAG }
         assertEquals(listOf("Reds"), w.map { it.message.substringAfter('`').substringBefore('`') })
     }
