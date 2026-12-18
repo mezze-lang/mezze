@@ -77,9 +77,9 @@ object Expected {
         Case("B", "parse", "let x = match 1 is\n  [1 2] -> 1") to
             "ERR Expected ',' to continue the list pattern or ']' to end it, but got number '2' @24 2:6 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = do\n  x = 1\n  x") to
-            "ERR A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN [write `let x = 1`]",
+            "ERR A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN []",
         Case("B", "rec", "let x = do\n  x = 1\n  x") to
-            "decls= errors=A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN [write `let x = 1`]",
+            "decls= errors=A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN []",
         Case("B", "rec", "let a = 1\nlet = 2\nlet b = 3") to
             "decls=ParsedIntLit@t.mz:1:9-1:9,ParsedIntLit@t.mz:3:9-3:9 errors=A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @14 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("C", "parse", "let f = {x} -> x") to

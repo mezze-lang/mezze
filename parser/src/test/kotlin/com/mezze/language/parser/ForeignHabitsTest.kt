@@ -414,7 +414,7 @@ class ForeignHabitsTest {
     fun `a call's arguments with colons`() = habit(
         "let add = { a, b } -> a + b\nlet x = add { a: 1, b: 2 }\n",
         ErrorCode.P0129_RECORD_FIELD_USES_EQUALS, "Record fields bind with `=`, not `:`: write `a = 1`", 2, 16, 1,
-        "`a: Int` gives a type, in a type; a value is given with `=`: `{ a = 1 }`", "2:16-2:16 =>  =",
+        "bind the field with `=`", "2:16-2:16 =>  =",
     )
 
     @Test

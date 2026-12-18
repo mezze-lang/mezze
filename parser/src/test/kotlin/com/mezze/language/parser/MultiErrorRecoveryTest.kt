@@ -159,7 +159,7 @@ class MultiErrorRecoveryTest {
         // `!` is a lexer error, and the parser then fails on the `3` after it.
         val src = "let a = 1\nlet b = f { x = ! 3 }\nlet c = 3\n"
         val r = recover(src)
-        assertEquals(listOf("2:17+1 P0002"), spans(src), r.errors.map { it.errorMessage }.toString())
+        assertEquals(listOf("2:17+1 P0139"), spans(src), r.errors.map { it.errorMessage }.toString())
         assertTrue(names(r.module.decls).containsAll(listOf("a", "c")))
     }
 

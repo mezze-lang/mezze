@@ -464,7 +464,7 @@ private fun fieldValueForType(at: TokenStream): ParseResult.Failure? {
         hints = listOf("`${name.text}: Int` gives a type, in a type; a value is given with `=`: `{ ${name.text} = ${v.text} }`"),
         fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
             com.mezze.language.parsedast.Loc("<unknown>", colon.line, colon.column, colon.line, colon.column), " =",
-            "write `${name.text} = ${v.text}`")),
+            "bind the field with `=`")),
     )
 }
 
