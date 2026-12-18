@@ -8902,5 +8902,7 @@ canonicalizer's decline is lifted: `{ x, acc }` folds fuse again and a map folde
 name `acc`, `k`, `v` in any order. `FoldCallbackParamOrderTest` asserts both the values
 and that the fused route ran.
 
-**STILL UNPROBED:** `scan`, `min_by` / `max_by`, `partition` and any other callback with
-two parameters, written in the other order.
+**PROBED, ALL RIGHT (2026-12-19):** with the parameters written in the other order —
+`seq::reduce`, `iter` reduce (bare and after a map), `seq::scan`, `seq::zip_with`
+(`{ b, a }`), `list::fold_right`, `map::count` and `map::any` (`{ v, k }`). `min_by`,
+`max_by`, `group_by` and `dedup_by` take one parameter.
