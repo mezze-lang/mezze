@@ -720,6 +720,18 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
         return null;
     }
 
+    /**
+     * The values as primitives, in {@link #keysLongOrNull()} order, or null unless
+     * this is a long-keyed trie whose every value is an Int. The trie keeps such
+     * values unboxed, so this is a copy of {@code long[]}s with no box built.
+     */
+    public long[] valuesLongOrNull() {
+        if (storage instanceof LongTrieMapStorage trieStorage) {
+            return trieStorage.valuesLongOrNull();
+        }
+        return null;
+    }
+
     // ===== INTEROP LIBRARY =====
 
     @ExportMessage

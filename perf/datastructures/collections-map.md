@@ -66,7 +66,7 @@
 
 `all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `zip_maps`
 
-## Rows that bind to no declared op (12)
+## Rows that bind to no declared op (24)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,15 +74,27 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
-| `map::fold_real` | 21 620 | collfold:36 |
+| `map::count_20k_REGRESSED_from_280354910` | 312 110 970 | mapsurface:23 |
+| `map::filter_20k` | 621 089 180 | mapsurface:22 |
+| `map::fold_real` | 20 950 | collfold:36 |
 | `map::fold_real_small` | 14 946 | collfold:36 |
 | `map::fold_values_vs_java_2195` | 6 311 | collfold:7 |
+| `map::get_hit_100k` | 22 748 | mapsurface:1 |
 | `map::get_miss` | 5 976 | mapsurface:2 |
+| `map::insert_chain_100k` | 286 235 | mapsurface:8 |
+| `map::insert_persist_100k` | 130 779 | mapsurface:4 |
 | `map::java_hashmap_entries_to_kv` | 3 710 103 | scratch MB.java:3 |
 | `map::java_hashmap_keys_handfilled` | 1 780 525 | scratch MB.java:2 |
 | `map::java_hashmap_keyset_toarray` | 1 932 103 | scratch MB.java:1 |
-| `map::keys_seq_plus_values_seq_copies` | 13 142 | collfold:39 |
-| `map::sum_values_walk` | 5 107 | collfold:7 |
-| `map::sum_values_walk_small` | 1 789 | collfold:7 |
-| `map::values_seq_then_fold` | 8 179 | collfold:38 |
+| `map::keys_seq_plus_values_seq_copies` | 11 208 | collfold:39 |
+| `map::keys_whole_20k` | 103 306 180 | mapsurface:18 |
+| `map::map_values_20k_REGRESSED_from_213453830` | 251 288 980 | mapsurface:21 |
+| `map::merge_half_overlap_20k` | 463 292 340 | mapsurface:24 |
+| `map::remove_present_100k` | 163 429 | mapsurface:15 |
+| `map::sum_values_walk` | 4 677 | collfold:7 |
+| `map::sum_values_walk_small` | 1 055 | collfold:7 |
+| `map::to_seq_whole_20k` | 227 141 230 | mapsurface:20 |
+| `map::update_100k` | 173 181 | mapsurface:17 |
+| `map::values_seq_then_fold` | 5 766 | collfold:38 |
+| `map::values_whole_20k` | 104 352 710 | mapsurface:19 |
 | `map::zip_keys_values_fold_by_hand` | 56 086 | collfold:37 |

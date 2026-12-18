@@ -58,3 +58,37 @@ Unboxed values in the long-keyed trie. Sketch:
 Expected ceiling if built: sum 5 107 → ~2 300; real fold 21 620 → ~5 000-7 000; map put
 stops allocating a `Long` per insert; map get unchanged or slightly better IF the read
 is typed, worse if it boxes.
+
+## Step 1 built: Int values unboxed, node by node (2026-12-18, late)
+
+`LongTrieMapStorage.Node` holds `Object[] values` XOR `long[] lvals`. A node whose
+values are all Ints is primitive; any other node is boxed; the choice is per node.
+`get` boxes on the way out. Contained to the storage class, `MezzeMap.valuesLongOrNull`
+and three natives (`values`, `values_seq`, `map_values`).
+
+| `mapsurface` | boxed | unboxed | |
+|---|---|---|---|
+| get (hit), 100 000 keys | 27 440 ps | **22 748** | -17% — the feared regression did not happen: boxing a value is cheaper than chasing the stored box |
+| insert | 148 956 | **130 779** | -12% |
+| insert, chained | 369 682 | **286 235** | -23% |
+| remove | 169 423 | 163 429 | |
+| update | 235 295 | **173 181** | -26% |
+| values (whole map, 20 000) | 139.1 µs | **104.4 µs** | -25% |
+| merge, half overlap | 462.5 µs | 463.3 µs | |
+| **map_values** | 213.5 µs | **251-264 µs** | **+18-24% WORSE** |
+| **count** | 280.4 µs | **312 µs** | **+11% WORSE** |
+| sum of values (`collfold` k7), 200 000 / 2 000 | 6 056 / 1 709 ps/elem | **4 677 / 1 055** | -23% / -38% |
+| real fold (k36) | 22 197 | 20 950 | |
+| values_seq then fold (k38) | 8 179 | 5 766 | |
+
+**The two regressions are the same thing:** a value handed to a guest callback has to
+be an object, and where the stored box used to be passed along, one is now allocated
+per call. Every callback-driven whole-map walk pays it (`count`, `filter`, `any`,
+`fold`, `map_values`); only two were measured before and after.
+
+**What removes it — step 2:** run the callback from a compiled loop over the primitive
+copies, where the value never becomes an object. Today that exists only for
+set/sorted-set/deque folds. For the map it needs a two-array source (the zip stage is
+the nearest thing) and a three-scalar folder call. The pair of copies is still 11.2 ns
+an element (two trie walks plus two sequence wraps); a single walk filling both arrays
+should halve that. The real fold is unchanged at ~21 ns an element until then.

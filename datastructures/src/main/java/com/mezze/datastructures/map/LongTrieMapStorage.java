@@ -75,15 +75,77 @@ public final class LongTrieMapStorage implements MapStorage {
         final int dataMap;
         final int nodeMap;
         final long[] keys;
+        /**
+         * The values, boxed — or NULL when {@link #lvals} holds them.
+         *
+         * <p>EXACTLY ONE of the two is non-null. A node whose values are all
+         * {@code java.lang.Long} keeps them in {@code lvals} as primitives; any
+         * other node keeps {@code Object[]} (an empty node keeps the empty one).
+         * The choice is per NODE, so a map with one non-Int value pays for boxes
+         * in that one node of up to 32 entries and nowhere else.
+         *
+         * <p>WHY: a walk over boxed values dereferences one {@code Long} per entry,
+         * each its own cache line. MEASURED 2026-12-18, `bench/cases/collfold`,
+         * 200 000 Int->Int entries: `sum_values` 5 107 ps/elem against 2 311 for
+         * the set's walk over the same keys in {@code long[]} — the same
+         * traversal, minus the dereference. `perf/areas/maps.md`.
+         */
         final Object[] values;
+        final long[] lvals;
         final Node[] nodes;
 
+        /** The general constructor: NORMALISES, so an all-Long array is unboxed. */
         Node(int dataMap, int nodeMap, long[] keys, Object[] values, Node[] nodes) {
             this.dataMap = dataMap;
             this.nodeMap = nodeMap;
             this.keys = keys;
-            this.values = values;
             this.nodes = nodes;
+            long[] unboxed = unboxOrNull(values);
+            this.lvals = unboxed;
+            this.values = unboxed == null ? values : null;
+        }
+
+        /** Already primitive — the hot path of an Int-valued map. Never empty. */
+        Node(int dataMap, int nodeMap, long[] keys, long[] lvals, Node[] nodes) {
+            this.dataMap = dataMap;
+            this.nodeMap = nodeMap;
+            this.keys = keys;
+            this.nodes = nodes;
+            this.lvals = lvals;
+            this.values = null;
+        }
+
+        /** The values of [from] as they are, other parts replaced: no scan, no copy. */
+        Node(int dataMap, int nodeMap, long[] keys, Node from, Node[] nodes) {
+            this.dataMap = dataMap;
+            this.nodeMap = nodeMap;
+            this.keys = keys;
+            this.nodes = nodes;
+            this.lvals = from.lvals;
+            this.values = from.values;
+        }
+
+        private static long[] unboxOrNull(Object[] values) {
+            int n = values.length;
+            if (n == 0) return null;
+            for (Object v : values) if (!(v instanceof Long)) return null;
+            long[] out = new long[n];
+            for (int i = 0; i < n; i++) out[i] = (Long) values[i];
+            return out;
+        }
+
+        /** The value at [i], boxed on demand when this node is primitive. */
+        Object val(int i) {
+            return lvals != null ? (Object) Long.valueOf(lvals[i]) : values[i];
+        }
+
+        /** The values as an Object[] — the node's own, or a fresh boxed copy. For the
+         *  generic paths only; the caller must not write to it without cloning. */
+        Object[] boxed() {
+            if (lvals == null) return values;
+            Object[] out = new Object[lvals.length];
+            for (int i = 0; i < out.length; i++) out[i] = lvals[i];
+            return out;
         }
     }
 
@@ -101,7 +163,7 @@ public final class LongTrieMapStorage implements MapStorage {
             int bit = 1 << (int) ((hash >>> shift) & MASK);
             if ((n.dataMap & bit) != 0) {
                 int i = Integer.bitCount(n.dataMap & (bit - 1));
-                return n.keys[i] == key ? n.values[i] : null;
+                return n.keys[i] == key ? n.val(i) : null;
             }
             if ((n.nodeMap & bit) == 0) return null;
             n = n.nodes[Integer.bitCount(n.nodeMap & (bit - 1))];
@@ -193,7 +255,12 @@ public final class LongTrieMapStorage implements MapStorage {
 
         int nData = Integer.bitCount(dataOnly), nNodes = Integer.bitCount(nodeOnly);
         long[] keys = nData == 0 ? NO_KEYS : new long[nData];
-        Object[] values = nData == 0 ? NO_VALUES : new Object[nData];
+        // Two primitive nodes merge into a primitive node with no box built.
+        boolean prim = nData != 0
+            && (a.keys.length == 0 || a.lvals != null)
+            && (b.keys.length == 0 || b.lvals != null);
+        long[] lv = prim ? new long[nData] : null;
+        Object[] values = prim ? null : (nData == 0 ? NO_VALUES : new Object[nData]);
         Node[] nodes = nNodes == 0 ? NO_NODES : new Node[nNodes];
         int di = 0, ni = 0;
 
@@ -210,11 +277,11 @@ public final class LongTrieMapStorage implements MapStorage {
                 if (ka == kb) {
                     // Same key: B wins.
                     keys[di] = kb;
-                    values[di++] = b.values[ib];
+                    if (prim) lv[di++] = b.lvals[ib]; else values[di++] = b.val(ib);
                 } else {
                     grew[0]++;
-                    nodes[ni++] = merge(ka, a.values[ia], TrieHash.mix64(ka),
-                        kb, b.values[ib], TrieHash.mix64(kb), shift + BITS);
+                    nodes[ni++] = merge(ka, a.val(ia), TrieHash.mix64(ka),
+                        kb, b.val(ib), TrieHash.mix64(kb), shift + BITS);
                 }
             } else if (aData && bNode) {
                 // A's single entry against B's subtree. `insert` OVERWRITES, so
@@ -229,7 +296,7 @@ public final class LongTrieMapStorage implements MapStorage {
                 grew[0] += countEntries(sub) - (bHas ? 1 : 0);
                 nodes[ni++] = bHas
                     ? sub
-                    : insert(sub, ka, a.values[ia], ha, shift + BITS, new int[1]);
+                    : insert(sub, ka, a.val(ia), ha, shift + BITS, new int[1]);
             } else if (aNode && bData) {
                 // B's entry into A's subtree, overwriting on a shared key —
                 // which is the right winner, so `insert` does it directly and
@@ -237,7 +304,7 @@ public final class LongTrieMapStorage implements MapStorage {
                 Node sub = a.nodes[idx(a.nodeMap, bit)];
                 int ib = idx(b.dataMap, bit);
                 long kb = b.keys[ib];
-                nodes[ni++] = insert(sub, kb, b.values[ib], TrieHash.mix64(kb),
+                nodes[ni++] = insert(sub, kb, b.val(ib), TrieHash.mix64(kb),
                     shift + BITS, grew);
             } else if (aNode && bNode) {
                 nodes[ni++] = mergeNodes(a.nodes[idx(a.nodeMap, bit)],
@@ -245,7 +312,7 @@ public final class LongTrieMapStorage implements MapStorage {
             } else if (aData) {
                 int ia = idx(a.dataMap, bit);
                 keys[di] = a.keys[ia];
-                values[di++] = a.values[ia];
+                if (prim) lv[di++] = a.lvals[ia]; else values[di++] = a.val(ia);
             } else if (aNode) {
                 // SHARED BY REFERENCE: B has nothing here.
                 nodes[ni++] = a.nodes[idx(a.nodeMap, bit)];
@@ -253,7 +320,7 @@ public final class LongTrieMapStorage implements MapStorage {
                 grew[0]++;
                 int ib = idx(b.dataMap, bit);
                 keys[di] = b.keys[ib];
-                values[di++] = b.values[ib];
+                if (prim) lv[di++] = b.lvals[ib]; else values[di++] = b.val(ib);
             } else {
                 Node sub = b.nodes[idx(b.nodeMap, bit)];
                 grew[0] += countEntries(sub);
@@ -261,7 +328,9 @@ public final class LongTrieMapStorage implements MapStorage {
             }
         }
 
-        return new Node(dataOnly, nodeOnly, keys, values, nodes);
+        return prim
+            ? new Node(dataOnly, nodeOnly, keys, lv, nodes)
+            : new Node(dataOnly, nodeOnly, keys, values, nodes);
     }
 
     /** The compacted index of [bit] within [map]. */
@@ -296,14 +365,25 @@ public final class LongTrieMapStorage implements MapStorage {
             int i = Integer.bitCount(n.dataMap & (bit - 1));
             long had = n.keys[i];
             if (had == key) {
-                if (n.values[i] == value) return n;
-                Object[] values = n.values.clone();
+                if (n.lvals != null) {
+                    if (value instanceof Long l) {
+                        long lv = l;
+                        if (n.lvals[i] == lv) return n;
+                        long[] lvals = n.lvals.clone();
+                        lvals[i] = lv;
+                        return new Node(n.dataMap, n.nodeMap, n.keys, lvals, n.nodes);
+                    }
+                } else if (n.values[i] == value) {
+                    return n;
+                }
+                Object[] values = n.boxed();
+                if (values == n.values) values = values.clone();
                 values[i] = value;
                 return new Node(n.dataMap, n.nodeMap, n.keys, values, n.nodes);
             }
             // Two distinct keys want the same slot: push both one level down.
             grew[0]++;
-            Node child = merge(had, n.values[i], TrieHash.mix64(had), key, value, hash, shift + BITS);
+            Node child = merge(had, n.val(i), TrieHash.mix64(had), key, value, hash, shift + BITS);
             return dataToNode(n, bit, i, child);
         }
 
@@ -314,7 +394,7 @@ public final class LongTrieMapStorage implements MapStorage {
             if (now == was) return n;
             Node[] nodes = n.nodes.clone();
             nodes[i] = now;
-            return new Node(n.dataMap, n.nodeMap, n.keys, n.values, nodes);
+            return new Node(n.dataMap, n.nodeMap, n.keys, n, nodes);
         }
 
         grew[0]++;
@@ -345,35 +425,59 @@ public final class LongTrieMapStorage implements MapStorage {
 
     private static Node withData(Node n, int bit, long key, Object value) {
         int i = Integer.bitCount(n.dataMap & (bit - 1));
-        int len = n.keys.length;
-        long[] keys = new long[len + 1];
-        Object[] values = new Object[len + 1];
-        System.arraycopy(n.keys, 0, keys, 0, i);
-        System.arraycopy(n.values, 0, values, 0, i);
-        keys[i] = key;
-        values[i] = value;
-        System.arraycopy(n.keys, i, keys, i + 1, len - i);
-        System.arraycopy(n.values, i, values, i + 1, len - i);
-        return new Node(n.dataMap | bit, n.nodeMap, keys, values, n.nodes);
+        long[] keys = insertedAt(n.keys, i, key);
+        if (n.lvals != null && value instanceof Long l) {
+            return new Node(n.dataMap | bit, n.nodeMap, keys, insertedAt(n.lvals, i, l), n.nodes);
+        }
+        return new Node(n.dataMap | bit, n.nodeMap, keys, insertedAt(n.boxed(), i, value), n.nodes);
+    }
+
+    private static long[] insertedAt(long[] src, int i, long v) {
+        long[] out = new long[src.length + 1];
+        System.arraycopy(src, 0, out, 0, i);
+        out[i] = v;
+        System.arraycopy(src, i, out, i + 1, src.length - i);
+        return out;
+    }
+
+    private static Object[] insertedAt(Object[] src, int i, Object v) {
+        Object[] out = new Object[src.length + 1];
+        System.arraycopy(src, 0, out, 0, i);
+        out[i] = v;
+        System.arraycopy(src, i, out, i + 1, src.length - i);
+        return out;
+    }
+
+    private static long[] removedAt(long[] src, int i) {
+        long[] out = new long[src.length - 1];
+        System.arraycopy(src, 0, out, 0, i);
+        System.arraycopy(src, i + 1, out, i, src.length - i - 1);
+        return out;
+    }
+
+    /** [n]'s values with the one at [i] dropped, as a node with the other parts as
+     *  given. A primitive node stays primitive unless it is left with no values. */
+    private static Node withoutValueAt(Node n, int dataMap, int nodeMap, long[] keys, int i, Node[] nodes) {
+        if (n.lvals != null && n.lvals.length > 1) {
+            return new Node(dataMap, nodeMap, keys, removedAt(n.lvals, i), nodes);
+        }
+        Object[] src = n.boxed();
+        int len = src.length;
+        Object[] values = len == 1 ? NO_VALUES : new Object[len - 1];
+        System.arraycopy(src, 0, values, 0, i);
+        System.arraycopy(src, i + 1, values, i, len - i - 1);
+        return new Node(dataMap, nodeMap, keys, values, nodes);
     }
 
     /** Replace the inline entry at {@code bit} with a child node. */
     private static Node dataToNode(Node n, int bit, int dataIdx, Node child) {
-        int len = n.keys.length;
-        long[] keys = new long[len - 1];
-        Object[] values = new Object[len - 1];
-        System.arraycopy(n.keys, 0, keys, 0, dataIdx);
-        System.arraycopy(n.values, 0, values, 0, dataIdx);
-        System.arraycopy(n.keys, dataIdx + 1, keys, dataIdx, len - dataIdx - 1);
-        System.arraycopy(n.values, dataIdx + 1, values, dataIdx, len - dataIdx - 1);
-
+        long[] keys = removedAt(n.keys, dataIdx);
         int ni = Integer.bitCount(n.nodeMap & (bit - 1));
         Node[] nodes = new Node[n.nodes.length + 1];
         System.arraycopy(n.nodes, 0, nodes, 0, ni);
         nodes[ni] = child;
         System.arraycopy(n.nodes, ni, nodes, ni + 1, n.nodes.length - ni);
-
-        return new Node(n.dataMap ^ bit, n.nodeMap | bit, keys, values, nodes);
+        return withoutValueAt(n, n.dataMap ^ bit, n.nodeMap | bit, keys, dataIdx, nodes);
     }
 
     // ───────────────────────────── remove ────────────────────────────
@@ -410,25 +514,18 @@ public final class LongTrieMapStorage implements MapStorage {
             // up, so removal cannot leave a chain of one-entry nodes behind and
             // lookups stay as shallow as the contents justify.
             if (now.nodeMap == 0 && Integer.bitCount(now.dataMap) == 1) {
-                return nodeToData(n, bit, i, now.keys[0], now.values[0]);
+                return nodeToData(n, bit, i, now.keys[0], now.val(0));
             }
             Node[] nodes = n.nodes.clone();
             nodes[i] = now;
-            return new Node(n.dataMap, n.nodeMap, n.keys, n.values, nodes);
+            return new Node(n.dataMap, n.nodeMap, n.keys, n, nodes);
         }
 
         return n;
     }
 
     private static Node withoutData(Node n, int bit, int i) {
-        int len = n.keys.length;
-        long[] keys = new long[len - 1];
-        Object[] values = new Object[len - 1];
-        System.arraycopy(n.keys, 0, keys, 0, i);
-        System.arraycopy(n.values, 0, values, 0, i);
-        System.arraycopy(n.keys, i + 1, keys, i, len - i - 1);
-        System.arraycopy(n.values, i + 1, values, i, len - i - 1);
-        return new Node(n.dataMap ^ bit, n.nodeMap, keys, values, n.nodes);
+        return withoutValueAt(n, n.dataMap ^ bit, n.nodeMap, removedAt(n.keys, i), i, n.nodes);
     }
 
     /** Replace the child at {@code bit} with a single inline entry. */
@@ -438,17 +535,11 @@ public final class LongTrieMapStorage implements MapStorage {
         System.arraycopy(n.nodes, nodeIdx + 1, nodes, nodeIdx, n.nodes.length - nodeIdx - 1);
 
         int i = Integer.bitCount(n.dataMap & (bit - 1));
-        int len = n.keys.length;
-        long[] keys = new long[len + 1];
-        Object[] values = new Object[len + 1];
-        System.arraycopy(n.keys, 0, keys, 0, i);
-        System.arraycopy(n.values, 0, values, 0, i);
-        keys[i] = key;
-        values[i] = value;
-        System.arraycopy(n.keys, i, keys, i + 1, len - i);
-        System.arraycopy(n.values, i, values, i + 1, len - i);
-
-        return new Node(n.dataMap | bit, n.nodeMap ^ bit, keys, values, nodes);
+        long[] keys = insertedAt(n.keys, i, key);
+        if (n.lvals != null && value instanceof Long l) {
+            return new Node(n.dataMap | bit, n.nodeMap ^ bit, keys, insertedAt(n.lvals, i, l), nodes);
+        }
+        return new Node(n.dataMap | bit, n.nodeMap ^ bit, keys, insertedAt(n.boxed(), i, value), nodes);
     }
 
     // ──────────────────────────── iteration ──────────────────────────
@@ -474,13 +565,27 @@ public final class LongTrieMapStorage implements MapStorage {
      * children — so the flat {@code newValues} lines up as it goes.
      */
     private static Node mapNodeValues(Node n, Object[] newValues, int[] at) {
-        Object[] vs = new Object[n.values.length];
-        for (int i = 0; i < vs.length; i++) vs[i] = newValues[at[0]++];
+        // Primitive first: when every new value of this node is an Int, no Object[]
+        // is built only to be scanned and unboxed by the constructor.
+        int len = n.keys.length;
+        int from = at[0];
+        long[] lv = len == 0 ? null : new long[len];
+        for (int i = 0; lv != null && i < len; i++) {
+            if (newValues[from + i] instanceof Long l) lv[i] = l; else lv = null;
+        }
+        Object[] vs = null;
+        if (lv == null) {
+            vs = len == 0 ? NO_VALUES : new Object[len];
+            for (int i = 0; i < len; i++) vs[i] = newValues[from + i];
+        }
+        at[0] = from + len;
         Node[] kids = n.nodes.length == 0 ? n.nodes : new Node[n.nodes.length];
         for (int i = 0; i < n.nodes.length; i++) {
             kids[i] = mapNodeValues(n.nodes[i], newValues, at);
         }
-        return new Node(n.dataMap, n.nodeMap, n.keys, vs, kids);
+        return lv != null
+            ? new Node(n.dataMap, n.nodeMap, n.keys, lv, kids)
+            : new Node(n.dataMap, n.nodeMap, n.keys, vs, kids);
     }
 
     @Override
@@ -498,7 +603,7 @@ public final class LongTrieMapStorage implements MapStorage {
     /** As {@link #walk}, stopping the moment the predicate says so. */
     private static boolean walkUntil(Node n, java.util.function.BiPredicate<Object, Object> p) {
         for (int i = 0; i < n.keys.length; i++) {
-            if (!p.test(n.keys[i], n.values[i])) return false;
+            if (!p.test(n.keys[i], n.val(i))) return false;
         }
         for (Node child : n.nodes) {
             if (!walkUntil(child, p)) return false;
@@ -544,19 +649,19 @@ public final class LongTrieMapStorage implements MapStorage {
     }
 
     private static void collectValues(Node n, Object[] out, int[] at) {
-        for (int i = 0; i < n.values.length; i++) out[at[0]++] = n.values[i];
+        for (int i = 0; i < n.keys.length; i++) out[at[0]++] = n.val(i);
         for (Node child : n.nodes) collectValues(child, out, at);
     }
 
     private static void walk(Node n, java.util.function.BiConsumer<Object, Object> consumer) {
         for (int i = 0; i < n.keys.length; i++) {
-            consumer.accept(Long.valueOf(n.keys[i]), n.values[i]);
+            consumer.accept(Long.valueOf(n.keys[i]), n.val(i));
         }
         for (Node child : n.nodes) walk(child, consumer);
     }
 
     private static void walkLong(Node n, LongValueConsumer consumer) {
-        for (int i = 0; i < n.keys.length; i++) consumer.accept(n.keys[i], n.values[i]);
+        for (int i = 0; i < n.keys.length; i++) consumer.accept(n.keys[i], n.val(i));
         for (Node child : n.nodes) walkLong(child, consumer);
     }
 
@@ -577,9 +682,33 @@ public final class LongTrieMapStorage implements MapStorage {
     }
 
     private static long sumValues(Node n, long acc) {
-        for (Object v : n.values) acc = MapStorage.addNumeric(acc, v);
+        if (n.lvals != null) {
+            for (long v : n.lvals) acc += v;
+        } else {
+            for (Object v : n.values) acc = MapStorage.addNumeric(acc, v);
+        }
         for (Node child : n.nodes) acc = sumValues(child, acc);
         return acc;
+    }
+
+    /**
+     * The values as primitives, in {@link #keysLong()} order — or null if any node
+     * holds a value that is not an Int. Lets a caller walk an Int-valued map with
+     * no box at all.
+     */
+    public long[] valuesLongOrNull() {
+        long[] out = new long[size];
+        return collectValuesLong(root, out, new int[1]) ? out : null;
+    }
+
+    private static boolean collectValuesLong(Node n, long[] out, int[] at) {
+        if (n.keys.length != 0) {
+            if (n.lvals == null) return false;
+            System.arraycopy(n.lvals, 0, out, at[0], n.lvals.length);
+            at[0] += n.lvals.length;
+        }
+        for (Node child : n.nodes) if (!collectValuesLong(child, out, at)) return false;
+        return true;
     }
 
     /** Promote to {@link TrieMapStorage} when a non-Long key arrives. */

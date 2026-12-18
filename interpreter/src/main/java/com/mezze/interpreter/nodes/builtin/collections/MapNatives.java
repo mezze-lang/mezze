@@ -169,6 +169,11 @@ public final class MapNatives {
      */
     @TruffleBoundary
     public static MezzeList values(MezzeMap map) {
+        // Int values are stored unboxed in the trie; hand them over that way.
+        long[] raw = map.valuesLongOrNull();
+        if (raw != null) {
+            return (MezzeList) MezzeList.ofLongs(raw);
+        }
         Object[] valueArray = map.values();
         return MezzeList.of(valueArray);
     }
@@ -248,6 +253,17 @@ public final class MapNatives {
         // `withValues` wants the values in `values()` order, which is what
         // mapping over `values()` itself produces.
         var ctx = ScalarCall.prepare1(mapper, "val");
+        // Int values are stored unboxed. Reading them as primitives and boxing each
+        // one only for its call keeps the boxes short-lived; going through
+        // `map.values()` would build all of them into an array first.
+        long[] raw = map.valuesLongOrNull();
+        if (raw != null) {
+            Object[] outL = new Object[raw.length];
+            for (int i = 0; i < raw.length; i++) {
+                outL[i] = ctx.call1(callNode, raw[i]);
+            }
+            return map.withValues(outL);
+        }
         Object[] vs = map.values();
         Object[] outV = new Object[vs.length];
         for (int i = 0; i < vs.length; i++) {
@@ -560,6 +576,10 @@ public final class MapNatives {
 
     @TruffleBoundary
     public static MezzeSeq valuesSeq(MezzeMap map) {
+        long[] raw = map.valuesLongOrNull();
+        if (raw != null) {
+            return MezzeSeq.fromLongs(raw);
+        }
         return MezzeSeq.fromArray(map.values());
     }
 

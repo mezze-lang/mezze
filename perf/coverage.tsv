@@ -1808,3 +1808,24 @@ map	fold_real_small	14946	2e7	2000	collfold:36	2026-12-18
 map	values_seq_then_fold	8179	2e5	200000	collfold:38	2026-12-18
 map	keys_seq_plus_values_seq_copies	13142	2e5	200000	collfold:39	2026-12-18
 map	zip_keys_values_fold_by_hand	56086	2e5	200000	collfold:37	2026-12-18
+# INT VALUES UNBOXED IN THE LONG-KEYED MAP TRIE (per node), 2026-12-18. mapsurface: single-key rows on a 100 000-key
+# map (ps/op); whole-map rows over 20 000 entries (ps per whole op). BEFORE (boxed): get 27 440, insert 148 956,
+# insert chain 369 682, remove 169 423, update 235 295, values 139 061 750, merge 462 525 530,
+# map_values 213 453 830, count 280 354 910. collfold before: k7 6 056 / 1 709 (2 000), k36 22 197, k38 8 179, k39 13 142.
+map	get_hit_100k	22748	2e6	100000	mapsurface:1	2026-12-18
+map	insert_persist_100k	130779	2e6	100000	mapsurface:4	2026-12-18
+map	insert_chain_100k	286235	2e6	100000	mapsurface:8	2026-12-18
+map	remove_present_100k	163429	2e6	100000	mapsurface:15	2026-12-18
+map	update_100k	173181	2e6	100000	mapsurface:17	2026-12-18
+map	keys_whole_20k	103306180	1e2	20000	mapsurface:18	2026-12-18
+map	values_whole_20k	104352710	1e2	20000	mapsurface:19	2026-12-18
+map	to_seq_whole_20k	227141230	1e2	20000	mapsurface:20	2026-12-18
+map	map_values_20k_REGRESSED_from_213453830	251288980	1e2	20000	mapsurface:21	2026-12-18
+map	filter_20k	621089180	1e2	20000	mapsurface:22	2026-12-18
+map	count_20k_REGRESSED_from_280354910	312110970	1e2	20000	mapsurface:23	2026-12-18
+map	merge_half_overlap_20k	463292340	1e2	20000	mapsurface:24	2026-12-18
+map	sum_values_walk	4677	2e5	200000	collfold:7	2026-12-18
+map	sum_values_walk_small	1055	2e7	2000	collfold:7	2026-12-18
+map	fold_real	20950	2e5	200000	collfold:36	2026-12-18
+map	values_seq_then_fold	5766	2e5	200000	collfold:38	2026-12-18
+map	keys_seq_plus_values_seq_copies	11208	2e5	200000	collfold:39	2026-12-18

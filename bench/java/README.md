@@ -66,7 +66,8 @@ kept below with their dates; several were pessimistic for the reason in the last
 | map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
 | fold, `acc + x`, sequence vs `long[]` | 85 ps/elem | 169 | **0.5x** | Mezze ahead |
 | sum of a sequence (and `fold` with `init = 0`) | 132 ps/elem | 169 | **0.8x** | was 501: a scalar loop meant for native images was chosen on the JVM too |
-| map fold over values vs `HashMap<Long,Long>` by entry | 6 311 ps/elem | 2 195 | **2.9x** | open: the native fold's indirect call and boxing, as the set's was |
+| map: sum of values vs `HashMap<Long,Long>` folded by entry | 4 677 ps/elem | 2 195 | **2.1x** | was 6 311: Int values are now stored unboxed per trie node |
+| map: a real fold (callback runs) | 20 950 ps/elem | 2 195 | **9.5x** | open — the native walk's indirect call; needs a compiled loop over two primitive copies |
 | fold, max, sequence vs `long[]` | 644 ps/elem | 411 | 1.6x | was 9 400 this morning: an `if` in the callback kept the fold from fusing, then its elements were read boxed |
 | fold with a `let` in its callback, sequence | 960 ps/elem | — | — | was 8 727: a folder with locals was refused by fusion and ran natively |
 | fold with `&&` in its condition, sequence | 822 ps/elem | — | — | was 7 682: any body the emitter could not write inline declined the whole chain |
