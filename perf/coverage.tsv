@@ -1669,3 +1669,10 @@ polyglot	js_WARM_property_read	204000	1e7	1	polyglot_js:3	2026-12-18
 polyglot	js_WARM_method_invoke	238000	1e7	1	polyglot_js:4	2026-12-18
 polyglot	jvm_read	105000	2e6	1	polyglot_jvm:4	2026-12-18
 polyglot	jvm_invoke	166000	2e6	1	polyglot_jvm:5	2026-12-18
+# STATIC HANDLER RESOLUTION, 2026-12-18: `perform H in E.op {…}` installs nothing when the
+# body is only H's own operations. A/B from ONE launcher (MEZZE_NO_STATIC_HANDLER=1 at the
+# case's build), bounded, capped, 1e7 after 3e6 warm-up, got= checked. OFF: 36 / 169 / 214 ns.
+polyglot	py_check_verb	3000	1e7	1	polyglot_python:2	2026-12-18
+polyglot	py_SHARED_attr_read	93000	1e7	1	polyglot_python:3	2026-12-18
+polyglot	py_SHARED_method_invoke	169000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_check_handler_installed_once	3000	1e7	1	polyglot_python:8	2026-12-18

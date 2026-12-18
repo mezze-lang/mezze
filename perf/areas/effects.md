@@ -224,3 +224,38 @@ a carrying handler, one-parameter callees of both kinds; the harness is interpre
 so the speed is held by the rows above, not by a test.
 
 NOT CHECKED: `MezzeFunctionRootNode` has the same guard-then-`getField` shape (line ~556).
+
+## Static handler resolution: a buried perform installs nothing (2026-12-18)
+
+`perform H in E.op { … }` installs H, performs one operation, removes H — and library
+code is full of it by design (every polyglot provider method buries
+`perform Runtime in …`). The install is ~23 ns (`effectsurface` k5) and it also
+invalidates the cached handler lookup, so the operation that follows takes the generic
+path. `typechecker/.../compiler/StaticHandlers.kt` now compiles such a perform as DIRECT
+calls to H's operation functions with no install, when ALL of these hold — each is there
+because breaking it would change behaviour, not speed:
+
+- one handler: a declared impl with no parameters, not scoped, operations never use `cont`;
+- the perform fully discharges its body, eagerly, nothing captured, no thunk;
+- the body is only that effect's operations, values, records, sequences, variants and
+  field reads — a call, lambda, match or block keeps the install, because unseen code
+  could perform the effect and find no handler;
+- each operation's body is one native call over its own parameters;
+- no operation argument's type holds a function or a type variable.
+
+Measured on `polyglot_python` (one launcher, switch at the case's build): check verb
+36 → 3 ns, attr read 169 → 93, method invoke 214 → 169.
+
+Two things found on the way, both recorded because they cost a cycle each:
+- the first A/B showed NO gain. A trace gave one reason for all 50 provider sites —
+  "the handler's declaration is not visible to this compile": the precompiled stdlib's
+  performers are not among those a compile is handed (they are already lowered).
+  `StaticHandlers.declare` adds them for lookup.
+- `TypedASTCompiler.kt` has a line bound (`EmitFileSizeRatchetTest`); the logic lives in
+  its own file and the compiler asks it three questions.
+
+NOT COVERED: the common user form `perform SystemTime in monotonic {}` — `monotonic` is
+the stdlib's wrapper FUNCTION, so the body contains a call and the install stays. Seeing
+through a trivial wrapper is the next step. The function-argument refusal has no test:
+the stdlib has no parameterless, unscoped handler whose operation is a bare native
+taking a callback.

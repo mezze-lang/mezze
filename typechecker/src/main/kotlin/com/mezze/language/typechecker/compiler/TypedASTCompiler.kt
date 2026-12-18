@@ -496,6 +496,7 @@ class TypedASTCompiler(
         extractedFunctions.clear()
         performerRecords.clear()
         files.clear()
+        staticHandlers.declare(module.performerDecls + additionalPerformers)
         for (f in fileOrder) files.getOrPut(f) { files.size }
         // The prelowered functions are not copied in: they are read through [loweredFn].
         hashToFunctionIR.clear()
@@ -1239,7 +1240,7 @@ class TypedASTCompiler(
             )
 
             // Effects
-            is TypedPerform -> {
+            is TypedPerform -> staticHandlers.elidable(expr)?.let { pd -> staticHandlers.within(pd) { compileExpr(expr.body) } } ?: run {
                 // Path E (#336): "fully discharged" iff this perform discharges
                 // every effect in body's row (row-after-handler empty) → the
                 // runtime runs the body eagerly; otherwise it builds a
@@ -1258,7 +1259,7 @@ class TypedASTCompiler(
                     bodyIsThunk = expr.bodyIsThunk,
                 )
             }
-            is TypedPerformOp -> {
+            is TypedPerformOp -> staticHandlers.operationHash(expr)?.let { emitCallDirect(false, it, compileExpr(expr.arg), false, src) } ?: run {
                 // `Comptime.comptime` is the one op whose result shape has to
                 // travel with the node: `effectHash` already identifies the site,
                 // but the shape is computed from the SOLVED, pre-erasure type and
@@ -4813,6 +4814,9 @@ class TypedASTCompiler(
      *    - no `__spread__` field (spread arg)
      *    - field name set == callee paramNames set (full application)
      */
+    /** Performs whose handler install is elided: see [StaticHandlers]. */
+    private val staticHandlers = StaticHandlers { !dictMethodsForHash[it].isNullOrEmpty() }
+
     private fun emitCallDirect(
         maySuspend: Boolean,
         targetHash: Hash,

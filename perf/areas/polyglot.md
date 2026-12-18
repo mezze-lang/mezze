@@ -861,3 +861,25 @@ host's 25, so ~120 ns of a 170 ns read is the wrapper: two buried performs, the 
 lookup, and the argument record/sequence. Leads, none done yet: the cost of an install
 that re-installs the SAME stateless handler; a per-call-site cache for `eval_helper`;
 the scalar ABI for the polyglot natives.
+
+## A buried perform no longer installs a handler (2026-12-18)
+
+A/B from one launcher, the switch set when the case is built:
+
+| row | install kept | install elided | host Java |
+|---|---|---|---|
+| `check` verb | 36 ns | **3** | — |
+| attr read | 169 | **93** | 16 |
+| method invoke | 214 | **169** | 28 |
+| check under ONE outer handler (control) | 3 | 3 | — |
+
+The verb now costs what the same operation costs under a handler installed once. 34 of
+the provider's `perform Runtime in Polyglot.<op>` sites are elided; three are not, and
+the compile-time trace (`MEZZE_TRACE_STATIC_HANDLER=1`) says why for each: one body
+contains a call, and two operations (`open_context`, `eval_raw`) are passed an argument
+whose type is still a type variable.
+
+What is left of a 93 ns read, from the earlier decomposition: the helper lambda looked
+up by SOURCE STRING on every call (~40 ns), the attribute name boxed per call (28 ns),
+and the 47 ns hoisted core against the host's 16–25. Mechanism and conditions:
+`perf/areas/effects.md`.
