@@ -36,7 +36,7 @@ class OperatorResultFaultCheckTest {
     @Test
     fun `an operator's result against an annotation is the annotation's mismatch, through mez check`() {
         val output = check("let x: Str = 1 + 2\n")
-        assertTrue(output.contains("error[T0210]: Type annotation mismatch for 'x': declared as Str but expression has type Int"), output)
+        assertTrue(output.contains("error[T0210]: `x` is declared as Str, but its value is Int"), output)
         assertTrue(output.contains("main.mz:1:14"), output)
         assertTrue(output.contains("= hint: either change the annotation to match the body, or change the body to produce the annotated type"), output)
         assertFalse(output.contains("associated type"), output)
@@ -45,7 +45,7 @@ class OperatorResultFaultCheckTest {
     @Test
     fun `an operator inside an interpolation is worded as the interpolation, through mez check`() {
         val output = check("let s = \"sum: \$(1 + 2)\"\n")
-        assertTrue(output.contains("error[T0201]: String interpolation requires String type, but expression has type Int"), output)
+        assertTrue(output.contains("error[T0201]: a value put into a string must be Str, but this is Int"), output)
         assertTrue(output.contains("main.mz:1:17"), output)
         assertTrue(output.contains("= hint: interpolated expressions must produce a `Str` — use `.to_dbg {}` (available on any type), or `.to_str {}` on a scalar"), output)
         assertFalse(output.contains("associated type"), output)

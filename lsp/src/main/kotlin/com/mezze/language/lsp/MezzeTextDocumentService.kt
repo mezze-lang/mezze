@@ -4679,13 +4679,14 @@ class MezzeTextDocumentService(
         state: DocumentState,
         diagnostic: Diagnostic,
     ): Pair<String, List<TextEdit>>? {
+        // The typechecker words it "`Ctor` needs `a`, `b`, which this does not give": the names are the backquoted ones
+        // between "needs" and "which".
         val msg = diagnostic.message
-        val marker = "missing field(s): "
+        val marker = " needs "
         val idx = msg.indexOf(marker)
-        if (idx < 0) return null
-        val missing = msg.substring(idx + marker.length)
-            .substringBefore('.')            // stop at a trailing sentence period
-            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val end = msg.indexOf(", which this does not give")
+        if (idx < 0 || end < idx) return null
+        val missing = Regex("`([^`]+)`").findAll(msg.substring(idx + marker.length, end)).map { it.groupValues[1] }.toList()
         if (missing.isEmpty()) return null
 
         // The record literal to splice into. The diagnostic is raised at the

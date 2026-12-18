@@ -1,4 +1,4 @@
-error[T0201]: String interpolation requires String type, but expression has type Int
+error[T0201]: a value put into a string must be Str, but this is Int
   --> annotation-mismatch.mz:1:58
    |
  1 | let greet: { name: Int } -> Str = { name } -> "Goodbye $(name)"

@@ -783,7 +783,7 @@ class LspFeaturesTest {
         """.trimIndent()
         val (uri, _) = openSingleFile(src)
         val diags = client.awaitDiagnostics(uri, 5_000)?.diagnostics ?: emptyList()
-        val missing = diags.firstOrNull { it.message.contains("missing field(s)") }
+        val missing = diags.firstOrNull { it.message.contains("which this does not give") }
             ?: fail("expected a missing-field diagnostic, got: ${diags.map { it.message }}")
 
         val actions = server.textDocumentService.codeAction(CodeActionParams().apply {
