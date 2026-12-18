@@ -66,3 +66,24 @@ Still unmeasured: `slice`, `replace`, `trim`, `pad`, `index_of`, `substring`,
 codec paths. `bench/cases/str_bench` still prints ONE row with no argument
 (`str_size`), the same all-rows gap `asyncsurface`, `collfold` and `recordcost`
 have.
+
+## Concat is at Java on the JVM launcher (2026-12-18)
+
+`allocsurface` k3 (`str::concat` of two one-character strings, length taken), bounded,
+capped, 2e8: **9 839 → 4 392 ps** (second pass 5 558–5 775); Java's honest peer — a
+concat that varies per iteration — is 5 898.
+
+`DirectAddNode.addStrings` was a `@TruffleBoundary`. Its own comment had measured the
+boundary at 2.0x and kept it for one reason: native-image's blocklist rejects String
+concatenation on a runtime-compilable path. That reason does not apply to the JVM
+launcher, which is the primary target. The method now takes the boundary only when
+`TruffleOptions.AOT` is true and calls `String.concat` inline otherwise; a profile after
+the change shows the loop as one compiled unit with the time in the copy itself.
+
+**NATIVE IS UNVERIFIED.** The comment says not to touch this without re-running
+`mez build --native`; the box had no idle window for it that day. If the image build
+fails naming `String.concat`/`StringConcatHelper`, restore the unconditional
+`@TruffleBoundary` on `addStrings`.
+
+NOT MOVED: interpolation, k4, 9 748 ps — a different operation on the same two
+characters, now 2.2x the concat it used to equal. Next string row.

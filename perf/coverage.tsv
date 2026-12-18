@@ -1648,3 +1648,9 @@ effects	op_2_args_carrying_handler	565	1e8	1	effectsurface:22	2026-12-18
 random	random_int_1to1_no_draw	2354	2e8	1	random_cost:2	2026-12-18
 random	random_int_wide	4463	2e8	1	random_cost:3	2026-12-18
 random	random_float	3664	2e8	1	random_cost:4	2026-12-18
+# STRING CONCAT, 2026-12-18: the @TruffleBoundary on DirectAddNode.addStrings is now taken
+# only under TruffleOptions.AOT. Bounded, capped, 2e8, sum=400000000. Before, same day: 9 839.
+strings	concat_two_short	4392	2e8	1	allocsurface:3	2026-12-18
+strings	interpolation_two_short_unchanged	9748	2e8	1	allocsurface:4	2026-12-18
+# MAP GET re-measured and re-profiled 2026-12-18: a floor. Java HashMap 1 578.
+maps	map_get	2498	2e8	1	allocsurface:5	2026-12-18

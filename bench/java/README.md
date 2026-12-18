@@ -61,7 +61,9 @@ to show what elision is worth (47x) and as the cautionary example.
 | counted loop, honest comparand | 208 | **782** (k5 dependent chain) | **0.27x — MEZZE WINS 3.8x** | `coresurface` k1 |
 | carried record, explicit | 423 | 210 | 2.0x | `recsplit` k4 |
 | map get | 2 873 | 1 575 | 1.8x | `allocsurface` k5 |
+| map get — 2026-12-18, RE-CONFIRMED A FLOOR | 2 498–2 906 | 1 578 | 1.8x; profile is the boundaried trie lookup alone, zero allocation; the no-boundary A/B is 1.01–1.08x | `allocsurface` k5 |
 | string concat | 9 226 | 5 806 | 1.6x | `allocsurface` k3 |
+| string concat — 2026-12-18, boundary kept only on native image | 4 392 | 5 898 | **0.74x — at or below Java** (9 839 the same day before) | `allocsurface` k3 |
 | **function call** | **634** | ~~54~~ **RETRACTED** | ~~11.7x~~ | 54 is kernel 2, which this file's own table says measured ESCAPE ANALYSIS, not a call |
 | **function call**, honest comparand | **634** | **210** (k7 record escaping) | **3.0x** | `coresurface` k6 |
 | function call, loop-carried | 651 | **782** (k5 dependent chain) | **0.83x — MEZZE WINS** | `coresurface` k14 |

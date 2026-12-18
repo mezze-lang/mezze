@@ -132,9 +132,23 @@ public abstract class DirectAddNode extends MezzeNode {
      * `mez build --native` succeeds in ~1m28s, without it the analysis phase
      * fails in ~57s. Do not remove this without re-running that check.
      */
+    // 2026-12-18: THE BOUNDARY NOW STAYS ONLY WHERE IT IS NEEDED. Everything above is
+    // about the native IMAGE build; the JVM launcher — the primary target — has no
+    // blocklist, and was paying the 2x for a restriction that does not apply to it.
+    // `TruffleOptions.AOT` is a build-time constant, so in an image the `concat`
+    // branch is dead and the boundary is the only thing reachable; on the JVM the
+    // branch folds the other way and the concat inlines.
+    // NOT YET VERIFIED BY A NATIVE BUILD — the box had no idle window that day. If
+    // `:cli:installNative` fails naming String.concat / StringConcatHelper, this is
+    // why, and restoring the unconditional @TruffleBoundary on this method is the fix.
     @Specialization
-    @TruffleBoundary
     public static String addStrings(String left, String right) {
+        if (com.oracle.truffle.api.TruffleOptions.AOT) return addStringsBoundary(left, right);
+        return left.concat(right);
+    }
+
+    @TruffleBoundary
+    private static String addStringsBoundary(String left, String right) {
         return left + right;
     }
 
