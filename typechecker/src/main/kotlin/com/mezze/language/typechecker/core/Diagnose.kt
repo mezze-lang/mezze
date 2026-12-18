@@ -1171,7 +1171,15 @@ internal class Diagnosis(private val c: Checker) {
         val worded = operatorFaults().fault(op, o.ability.name, classParams, left, right, leftLacks = if (classParams == 0) true else null) ?: return false
         operatorFaults.remove(op.loc)?.let { solving.remove(it) }
         family("Ability")
-        val entry = Entry(group, 3, seq++, operatorError(worded))
+        // Where the side at fault was made what it is: the `let` that bound it, or the place its variable was made a type.
+        val error = operatorError(worded)
+        val side = if (worded.loc == op.right.loc && right != null) op.right to right else op.left to left
+        val raw = if (side.first === op.left) o.args.lastOrNull() else o.args.firstOrNull()
+        val why = listOfNotNull(
+            letLabel(side.first.loc, side.second, error.loc, (side.first as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName)
+                ?: raw?.let { madeLabel(it, (side.first as? ParsedIdentifier)?.let { i -> "`${i.localName}`" }, error.loc) },
+        )
+        val entry = Entry(group, 3, seq++, if (why.isEmpty()) error else error.copy(labels = error.labels + why))
         solving += entry
         operatorFaults[op.loc] = entry
         return true
