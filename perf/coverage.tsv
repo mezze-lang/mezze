@@ -1601,3 +1601,13 @@ calls	loop_plain_call_let_in_do	592	1e9	1	constrained_call:3	2026-12-18
 # transition, not steady state: the root is OSR-compiled at tier 2, deoptimises at loop
 # exit, and a later long call can sit in TIER-1 code for the whole call (35% of samples
 # in OptimizedCallTarget.onLoopCount). Trivial counter loop: tier 2 0.45 ns, tier 1 0.67.
+# defunc RE-MEASURED 2026-12-18, 2e8 iterations, bounded regime, capped, sums checked.
+calls	defunc_inline	772	2e8	1	defunc:1	2026-12-18
+calls	defunc_named_fn	756	2e8	1	defunc:2	2026-12-18
+calls	defunc_own_hof_polymorphic_callback	861	2e8	1	defunc:3	2026-12-18
+calls	defunc_own_hof_literal	632	2e8	1	defunc:10	2026-12-18
+calls	defunc_own_hof_two_fns	885	2e8	1	defunc:4	2026-12-18
+calls	defunc_stdlib_fold	899	2e8	1	defunc:6	2026-12-18
+# RETRACTS two "open" items on perf/areas/function-calls.md: "row 3 own HOF 12 050" and
+# "a HOF with two polymorphic callbacks costs 11.6x (10 279)". Today they are 861 and 885,
+# within 1.15x of the inline form. Closed by earlier work; the page was never updated.

@@ -208,7 +208,10 @@ measured replacement.
   specialises. Piece 5's param stripping stays off and is still unsafe; it was
   never the cause.
 
-- **A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).
+- **CLOSED, verified 2026-12-18:** `defunc` re-measured at 2e8 iterations — own HOF with a
+  polymorphic callback 861 ps, two callbacks 885, inline 772. The 12 050 and 10 279
+  figures below are history, not open work.
+- ~~**A HOF with two POLYMORPHIC callbacks costs 11.6x** (10 279 ps against 886).~~
   With one callback the HOF is specialised and inlined to nothing — every call
   counter reads zero. With two, three million generic record-ABI indirect calls
   appear. Five hypotheses ruled out (call count, operand position,
