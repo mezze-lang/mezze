@@ -224,3 +224,28 @@ So the set fold is the one real gap in this group; the max is 1.8x and the other
 are ahead. (Different structures on each side for list and set — a cons list against a
 doubly linked list, a persistent trie against a hash table — so those two ratios are
 partly a data-structure choice, as the map row's is.)
+
+## The set fold is bounded by the trie WALK (2026-12-18, second promotion run)
+
+The promotion experiment was re-run after fused loops stopped boxing Int elements,
+because the first run charged the promoted side for that boxing:
+
+| | native fold | promoted |
+|---|---|---|
+| set, 200 000 elems | 2 469 µs | 2 178 µs — 1.13x better |
+| sorted_set, 200 000 | 2 083 µs | 2 519 µs — 1.21x worse |
+| set, 2 000 elems | 23.4 µs | 14.6 µs — 1.60x better |
+| sorted_set, 2 000 | 20.9 µs | 18.5 µs — 1.13x better |
+
+Mixed, so the no-stage rule stays. But the first run's stated reason ("the copy boxes
+every element") was WRONG: `to_seq` hands out raw longs. With the fused loop nearly free
+(~0.1 ns/elem), the ~11 ns/elem of promoted time is the copy, and the copy is a walk of
+the trie. **Set traversal is bounded by the walk, whichever side does it** — the native
+fold's profile had already put 45% in `walkAll`.
+
+So against Java's `HashSet` (3.4 ns/elem), the 12.8 ns/elem set fold is roughly: the
+walk ~5–10, the non-inlined call and boxing the rest. A cursor source (walk inside the
+compiled loop, callback inlined) would remove the call and the boxing but not the walk
+— perhaps 2x, not 4x. The larger lever is the trie's memory layout, which is a
+data-structure change and out of scope for a fusion fix. NOT BUILT; recorded so the
+next reader does not repeat either experiment.

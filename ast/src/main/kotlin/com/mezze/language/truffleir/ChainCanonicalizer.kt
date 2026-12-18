@@ -1883,9 +1883,20 @@ object ChainCanonicalizer {
         //   set, 2 000 elems       22.7 µs       17.7 µs      1.28x better
         //   sorted_set, 2 000      21.2 µs       22.2 µs      no change
         //
-        // The copy boxes every element into a new sequence, and at 200 000 that
-        // outweighs the inlined callback. So this stays; the fix for the set fold is
-        // to walk the set IN the compiled loop (a cursor source), not to copy it.
+        // THAT FIRST RUN WAS TAKEN WHILE FUSED LOOPS STILL READ INT ELEMENTS BOXED, so
+        // it over-charged the promoted side. Re-run the same day after that was fixed
+        // (the fused fold itself is then ~0.1 ns/elem):
+        //
+        //   set, 200 000 elems     2 469 µs      2 178 µs     1.13x better
+        //   sorted_set, 200 000    2 083 µs      2 519 µs     1.21x WORSE
+        //   set, 2 000 elems       23.4 µs       14.6 µs      1.60x better
+        //   sorted_set, 2 000      20.9 µs       18.5 µs      1.13x better
+        //
+        // Mixed, so this stays — but the reason is not the one first written here. The
+        // copy does NOT box (`to_seq` hands out raw longs). With the loop nearly free,
+        // ~11 ns/elem of promoted time is the COPY, and the copy is a walk of the trie:
+        // set traversal is bounded by the walk, whichever side does it. Promoting
+        // trades the per-element call for a second pass over memory.
         !hasStages -> null
         owner == CollectionKind.SET ->
             wrapAsSeqSource(source.expr, NativeHofNames.native(NativeHofNames.SET,
