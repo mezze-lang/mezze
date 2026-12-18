@@ -1734,3 +1734,9 @@ set	fold_real_add_init1	12764	2e5	200000	collfold:11	2026-12-18
 seq	fold_real_max	730	2e5	200000	collfold:10	2026-12-18
 seq	fold_real_add_init1	85	2e5	200000	collfold:9	2026-12-18
 seq	fold_sum_rewritten	205	2e5	200000	collfold:2	2026-12-18
+# JAVA COMPARANDS FOR FOLDS, 2026-12-18 (bench/java/Baseline kernels 17-20, a lambda passed in, 200 000 elems,
+# ps per element, bounded, capped). Mezze beside them: seq add 85, seq max 730, list add 1 235, set add 12 764.
+fold	HOST_long_array_add	169	4e8	200000	java:Baseline:17	2026-12-18
+fold	HOST_long_array_max	412	4e8	200000	java:Baseline:18	2026-12-18
+fold	HOST_hashset_add	3423	4e8	200000	java:Baseline:19	2026-12-18
+fold	HOST_linkedlist_add	4797	4e8	200000	java:Baseline:20	2026-12-18

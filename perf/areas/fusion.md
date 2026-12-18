@@ -207,3 +207,20 @@ select is not; no Java comparand exists yet to say what the floor is.
 
 OWED: re-measure the other fused chains over Int sequences (map / filter / any / count),
 which share this read.
+
+## Folds against Java (2026-12-18)
+
+`bench/java/Baseline` kernels 17–20: the same folds with the lambda passed in, 200 000
+elements, ps per element.
+
+| fold | Mezze | Java | ratio |
+|---|---|---|---|
+| seq / `long[]`, `acc + x` | 85 | 169 | **0.5x — Mezze ahead** |
+| seq / `long[]`, max | 730 | 412 | 1.8x |
+| list / `LinkedList<Long>`, `acc + x` | 1 235 | 4 797 | **0.26x — Mezze ahead** |
+| set / `HashSet<Long>`, `acc + x` | 12 764 | 3 423 | **3.7x** |
+
+So the set fold is the one real gap in this group; the max is 1.8x and the other two
+are ahead. (Different structures on each side for list and set — a cons list against a
+doubly linked list, a persistent trie against a hash table — so those two ratios are
+partly a data-structure choice, as the map row's is.)

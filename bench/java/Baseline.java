@@ -303,6 +303,50 @@ public final class Baseline {
         return acc;
     }
 
+    // ── 17-20. A FOLD WITH A LAMBDA over 200 000 elements — the peers of
+    // `bench/cases/collfold` kernels 9-12. `n` is the number of ELEMENTS folded in
+    // total, so ps/iter here is ps per element, as that case reports. The lambda is
+    // passed in, as Mezze's callback is; what the JIT then makes of it (inlining,
+    // vectorising the add) is Java's honest answer and is why the add and the max
+    // are separate rows. Added 2026-12-18: the Mezze rows had no comparand at all.
+    static final int FOLD_ELEMS = 200_000;
+    static final long[] FOLD_ARR = new long[FOLD_ELEMS];
+    static final java.util.HashSet<Long> FOLD_SET = new java.util.HashSet<>();
+    static final java.util.LinkedList<Long> FOLD_LIST = new java.util.LinkedList<>();
+    static {
+        for (int i = 0; i < FOLD_ELEMS; i++) { FOLD_ARR[i] = i; FOLD_SET.add((long) i); FOLD_LIST.add((long) i); }
+    }
+    static long foldArr(long init, java.util.function.LongBinaryOperator f) {
+        long acc = init;
+        for (long x : FOLD_ARR) acc = f.applyAsLong(acc, x);
+        return acc;
+    }
+    static long foldBoxed(Iterable<Long> xs, long init, java.util.function.LongBinaryOperator f) {
+        long acc = init;
+        for (Long x : xs) acc = f.applyAsLong(acc, x);
+        return acc;
+    }
+    static long foldArrAdd(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldArr(1, (acc, x) -> acc + x);
+        return r;
+    }
+    static long foldArrMax(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldArr(0, (acc, x) -> x > acc ? x : acc);
+        return r;
+    }
+    static long foldSetAdd(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldBoxed(FOLD_SET, 1, (acc, x) -> acc + x);
+        return r;
+    }
+    static long foldListAdd(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldBoxed(FOLD_LIST, 1, (acc, x) -> acc + x);
+        return r;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
@@ -326,7 +370,11 @@ public final class Baseline {
             case 14 -> { label = "14 rec prim       "; f = Baseline::recPrim; }
             case 15 -> { label = "15 rec boxed      "; f = Baseline::recBoxed; }
             case 16 -> { label = "16 rec Object[]   "; f = Baseline::recArr; }
-            default -> { System.out.println("usage: Baseline <1-16> <n> [recDepth]"); return; }
+            case 17 -> { label = "17 fold long[] add"; f = Baseline::foldArrAdd; }
+            case 18 -> { label = "18 fold long[] max"; f = Baseline::foldArrMax; }
+            case 19 -> { label = "19 fold HashSet add"; f = Baseline::foldSetAdd; }
+            case 20 -> { label = "20 fold LinkedList"; f = Baseline::foldListAdd; }
+            default -> { System.out.println("usage: Baseline <1-20> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);
