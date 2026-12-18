@@ -630,6 +630,7 @@ object ChainCanonicalizer {
         // which is why the op set has both and the SPELLING is not asked: the
         // decision is "a fold over elements", and it reads the same whichever
         // name the stdlib gave it.
+        if (node is CallNativeIR) tryMapFold(node, allFunctions)?.let { return it }
         if (node is CallNativeIR
             && node.isFoldOp()
             && !node.isScalarABI) {
@@ -770,6 +771,61 @@ object ChainCanonicalizer {
         // parameters; it takes captures too. Whether a body is a formula now decides
         // HOW it is emitted, never WHETHER the chain fuses.
         return true
+    }
+
+    /**
+     * `map::fold { m, init, f = { acc, k, v } -> … }` as a compiled loop over the map's
+     * keys and values copied out, zipped — or null.
+     *
+     * The native fold walks the trie and calls the folder through an indirect call with
+     * three boxed arguments: MEASURED 2026-12-18, `bench/cases/collfold` k36, 200 000
+     * Int->Int entries, ~21 000 ps/elem, 9.5x a Java HashMap folded by entry. The trie
+     * keeps Int keys and Int values as primitives, so `keys_seq` and `values_seq` are
+     * two plain copies in the same order, and the loop over them never builds an entry.
+     *
+     * The emitter calls the three-parameter folder with the accumulator, the element
+     * and the zip's second — the `{fst, snd}` record is never built. If it declines,
+     * the chain's `original` (the native fold) runs.
+     *
+     * `m` is named twice, so it must be something that can be read twice for free.
+     * And the zip here is not a stage with a callback: the called-folder-needs-no-stages
+     * rule exists because merging a stage's EFFECTS into the folder's loop reorders
+     * them, and two copies of a persistent map have none.
+     */
+    /** `__native_map_fold { m, init, f }` -> [mapFoldOverCopies], or null. A map folds
+     *  ENTRIES, so `isFoldOp` (element collections only) never sees it. */
+    private fun tryMapFold(node: CallNativeIR, allFunctions: Map<Hash, FunctionIR>): FusedChainIR? {
+        if (node.isScalarABI || node.ownerKind != CollectionKind.MAP || node.opKind != NativeOp.FOLD) return null
+        val mr = node.arg as? MakeRecordIR ?: return null
+        var m: NodeIR? = null; var init: NodeIR? = null; var f: NodeIR? = null
+        for (fld in mr.fields) when (fld.name) {
+            NativeHofNames.M -> m = fld.value
+            "init" -> init = fld.value
+            "f" -> f = fld.value
+        }
+        return mapFoldOverCopies(m ?: return null, init ?: return null,
+            asMakeLambda(f) ?: return null, node, allFunctions)
+    }
+
+    private fun mapFoldOverCopies(
+        m: NodeIR, init: NodeIR, f: MakeLambdaIR, node: CallNativeIR,
+        allFunctions: Map<Hash, FunctionIR>,
+    ): FusedChainIR? {
+        val fn = allFunctions[f.functionHash] ?: return null
+        if (fn.paramSlots.size != 3 || fn.captureSlots.size != f.captures.size) return null
+        if (m !is ReadLocalIR && m !is ReadArgIR && m !is ReadCaptureIR) return null
+        fun copy(op: String): SourceIR.RawSeq {
+            val name = NativeHofNames.native(NativeHofNames.MAP, op)
+            return SourceIR.RawSeq(CallNativeIR(
+                name = name,
+                arg = MakeRecordIR(listOf(FieldIR(NativeHofNames.M, m)), m.src),
+                src = m.src,
+                producesKind = CollectionKind.SEQ,
+                ownerKind = NativeHofNames.ownerOf(name),
+                opKind = NativeHofNames.opOf(name),
+            ))
+        }
+        return FusedChainIR(copy("keys_seq"), listOf(StageIR.Zip(copy("values_seq"))), SinkIR.Fold(init, f), node.src)
     }
 
     /**
@@ -1511,6 +1567,7 @@ object ChainCanonicalizer {
         // one carried a comment warning that "a name added to one and not the
         // other fuses in some spellings and not others". One predicate cannot
         // diverge from itself.
+        tryMapFold(node, allFunctions)?.let { return it }
         if (node.isFoldOp()) {
             val mr = node.arg as? MakeRecordIR ?: return null
             val srcField = NativeHofNames.srcFieldFor(node.ownerKind)

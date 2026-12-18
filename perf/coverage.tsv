@@ -1829,3 +1829,8 @@ map	sum_values_walk_small	1055	2e7	2000	collfold:7	2026-12-18
 map	fold_real	20950	2e5	200000	collfold:36	2026-12-18
 map	values_seq_then_fold	5766	2e5	200000	collfold:38	2026-12-18
 map	keys_seq_plus_values_seq_copies	11208	2e5	200000	collfold:39	2026-12-18
+# A REAL MAP FOLD runs as a compiled loop over keys_seq zipped with values_seq, 2026-12-18. collfold k36,
+# `map::fold { m, init = 1, f = { acc, k, v } -> acc + v }`. Before: 20 732 (200 000), 15 985 (2 000), 15 671 (20).
+map	fold_real	9963	2e5	200000	collfold:36	2026-12-18
+map	fold_real_small	6519	2e7	2000	collfold:36	2026-12-18
+map	fold_real_tiny_20_entries	5909	2e7	20	collfold:36	2026-12-18

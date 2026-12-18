@@ -92,3 +92,25 @@ set/sorted-set/deque folds. For the map it needs a two-array source (the zip sta
 the nearest thing) and a three-scalar folder call. The pair of copies is still 11.2 ns
 an element (two trie walks plus two sequence wraps); a single walk filling both arrays
 should halve that. The real fold is unchanged at ~21 ns an element until then.
+
+## Step 2 built: a real map fold is a compiled loop (2026-12-18, night)
+
+`map::fold { m, init, f = { acc, k, v } -> … }` becomes a fused chain over
+`keys_seq { m }` zipped with `values_seq { m }`, the three-parameter folder called from
+the loop with the accumulator, the element and the zip's second; the `{fst, snd}` record
+is never built (`ChainCanonicalizer.tryMapFold`, emitter: a three-name `AccumulateCall`).
+
+| `collfold` k36, ps/elem | native fold | compiled loop |
+|---|---|---|
+| 200 000 entries | 20 732 | **9 963** |
+| 2 000 entries | 15 985 | **6 519** |
+| 20 entries | 15 671 | **5 909** |
+
+Java `HashMap` by entry: 2 195 — so 4.5x, from 9.5x. What is left at 200 000 is the two
+copies (~9 000 for the pair: two trie walks, two sequence wraps); one walk filling both
+arrays is the next thing. The same route would take `count` / `filter` / `map_values`
+off the boxed-callback path that step 1 made slower.
+
+A lesson kept in the test: the first version sat behind a guard that excludes maps, so
+it never ran, and seven value tests passed against the native fold. `MapFoldFusionTest`
+now asserts the fused route is taken.

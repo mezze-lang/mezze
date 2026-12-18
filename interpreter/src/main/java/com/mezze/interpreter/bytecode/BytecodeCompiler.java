@@ -5467,7 +5467,13 @@ public final class BytecodeCompiler {
         // off a Long. It must also read NOTHING but `i` and `val` off the
         // element — any other field name means the shape is not what this
         // analysis thinks it is, so it declines.
-        if (recordLive != SynthRec.NONE) {
+        boolean threeArgFolder = sinkMode instanceof FusedSinkMode.AccumulateCall ac3
+                && ac3.argFieldNames().length == 3;
+        if (threeArgFolder && recordLive != SynthRec.ZIP) {
+            if (dbg) System.err.println("[chain-canon-emit] reject: three-parameter folder without a zip");
+            return false;
+        }
+        if (recordLive != SynthRec.NONE && !threeArgFolder) {
             boolean foldCanRead = sinkMode instanceof FusedSinkMode.AccumulateTree t
                     && foldTreeReadsOnlyEnumFields(t.body(), t.elemParamSlot(), recordLive);
             if (!foldCanRead) {
@@ -7373,6 +7379,17 @@ public final class BytecodeCompiler {
         if (language == null) return null;
         var lambda = foldSink.getF();
         var ir = language.lookupFunctionIR(lambda.getFunctionHash());
+        // THREE PARAMETERS — a map's `{ acc, k, v }` folder over its keys zipped with
+        // its values. The call gets the accumulator, the element and the zip's second;
+        // the gate in `emitFusedChain` refuses it unless a zip record is what reaches
+        // the sink.
+        if (ir != null && ir.getParamSlots().size() == 3) {
+            var names3 = ir.getParamNames();
+            if (names3 == null || names3.size() != 3) return null;
+            if (dbg) System.err.println("[chain-canon-emit] three-parameter folder called per element");
+            return new FusedSinkMode.AccumulateCall(lambda, foldSink.getInit(),
+                    new String[] { names3.get(0), names3.get(1), names3.get(2) });
+        }
         if (ir == null || ir.getParamSlots().size() != 2) {
             if (dbg) System.err.println(
                 "[chain-canon-emit] reject: folder not a two-parameter function");
@@ -8503,6 +8520,22 @@ public final class BytecodeCompiler {
                 // acc = folder(acc, x). Reading `accSlot` inside its own store is
                 // the same shape AccumulateTree uses: the loads are emitted before
                 // the store takes effect.
+                if (ac.argFieldNames().length == 3) {
+                    // acc = folder { acc, k = x, v = zip's second }. There is no
+                    // three-scalar call operation, so the arguments travel as a
+                    // record, which the compiler removes once the folder is inlined.
+                    b.beginStoreLocal(accSlot);
+                      b.beginCallIndirect();
+                        b.emitLoadLocal(folderSlot);
+                        b.beginMakeRecord3(ac.argFieldNames());
+                          b.emitLoadLocal(accSlot);
+                          b.emitLoadLocal(xSlot);
+                          b.emitLoadLocal(zipSndLocal);
+                        b.endMakeRecord3();
+                      b.endCallIndirect();
+                    b.endStoreLocal();
+                    break;
+                }
                 b.beginStoreLocal(accSlot);
                   b.beginCallIndirectScalar2(ac.argFieldNames());
                     b.emitLoadLocal(folderSlot);
