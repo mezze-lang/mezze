@@ -1553,3 +1553,19 @@ polyglot	numpy_1000ints_PACKED_to_array_sum	507565	3000	1000	polyglot_numpy:4	20
 polyglot	numpy_1000ints_listview_to_array_sum	3131400	3000	1000	polyglot_numpy:3	2026-12-18
 # 3.13 ms -> 0.51 ms, 6.2x, same sum (1498500000). Equals the host probe's 511 us, so the
 # packing pass costs nothing visible; what is left is numpy's own frombuffer + sum.
+# MUT vs IMMUTABLE, re-measured 2026-12-18 in the bounded regime via bench/capped.sh
+# (the bench warms with a full kernel pass before timing; sums checked).
+mutation	map_insert_IMMUT_1key	5479	2e7	1	mutvsimmut:5	2026-12-18
+mutation	map_put_MUT_1key	11321	2e7	1	mutvsimmut:6	2026-12-18
+mutation	map_insert_IMMUT_4096keys	75213	2e7	1	mutvsimmut:7	2026-12-18
+mutation	map_put_MUT_4096keys	16115	2e7	1	mutvsimmut:8	2026-12-18
+mutation	counter_IMMUT_bounded	217	2e7	1	mutvsimmut:1	2026-12-18
+mutation	counter_MUT_bounded_min	650	2e7	1	mutvsimmut:2	2026-12-18
+# RETRACTS "map_put is slower than a persistent insert" (2026-12-17): true ONLY for
+# overwriting one key in a ONE-ENTRY map, the best case a persistent map has. Over 4 096
+# keys the persistent insert is 75 ns and map_put 16 ns — mut 4.7x FASTER. map_put itself
+# is a boxed java.util.HashMap.put behind a boundary (~11-16 ns), which is still 2x what a
+# typed open-addressing table would cost, but it is not losing.
+# The counter IS still slower as mut: 650 vs 217 ps (min; the second timed pass is
+# bimodal, 650 or ~1 900). The bench's own note names the cause — the loop body is a `do`
+# block with a statement, so the fused loop tier declines the function.
