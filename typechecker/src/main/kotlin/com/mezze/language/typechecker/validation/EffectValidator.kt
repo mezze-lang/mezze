@@ -85,7 +85,25 @@ class EffectValidator(
 
         val requiredOps = effectDecl.operations.map { it.name }.toSet()
 
-        val missingOps = requiredOps - implementedOps
+        val scopedEffectNames = setOf(ScopedEffectConstants.INITIALIZE_SCOPE, ScopedEffectConstants.FINALIZE_SCOPE, ScopedEffectConstants.DRIVE,
+            ScopedEffectConstants.ON_STALL, ScopedEffectConstants.STALL_AFTER_HOOK)
+        val spelling = ImplOpSpelling(effectDecl.operations.map { it.name }, implDecl.operations.map { it.name }, scopedEffectNames)
+        for ((written, meant) in spelling.misspelt) {
+            val at = implDecl.operations.first { it.name == written }.loc
+            errors.add(
+                ValidationError.StructuralError(
+                    reason = "Effect '${implDecl.effect.localName}' has no operation '$written' — did you mean '$meant'?",
+                    loc = at,
+                    code = ErrorCode.V0405_IMPL_EXTRA_METHOD,
+                    hints = listOf("rename it: `$meant`"),
+                    fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(
+                        com.mezze.language.parsedast.Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), listOf(meant),
+                    )),
+                )
+            )
+        }
+
+        val missingOps = spelling.missing
         if (missingOps.isNotEmpty()) {
             val missing = missingOps.joinToString(", ")
             val example = missingOps.first()
@@ -93,16 +111,14 @@ class EffectValidator(
                 ValidationError.StructuralError(
                     reason = "Implementation '${implDecl.performerName}' for effect '${implDecl.effect.localName}' " +
                             "is missing required ${if (missingOps.size == 1) "operation" else "operations"}: $missing. " +
-                            "Add: $example = {args} -> ...",
+                            "Add: ${ImplOpSpelling.template(example, effectDecl.operations.first { it.name == example }.paramType)}",
                     loc = implDecl.loc,
                     code = ErrorCode.V0404_IMPL_MISSING_METHOD,
                 )
             )
         }
 
-        val scopedEffectNames = setOf(ScopedEffectConstants.INITIALIZE_SCOPE, ScopedEffectConstants.FINALIZE_SCOPE, ScopedEffectConstants.DRIVE,
-            ScopedEffectConstants.ON_STALL, ScopedEffectConstants.STALL_AFTER_HOOK)
-        val extraOps = (implementedOps - requiredOps) - scopedEffectNames
+        val extraOps = spelling.extra
         if (extraOps.isNotEmpty()) {
             val extra = extraOps.joinToString(", ")
             errors.add(

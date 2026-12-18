@@ -280,6 +280,16 @@ object AbilityValidator {
                     ) {
                         continue
                     }
+                    // A misspelt type name is the likelier mistake than an impl on a tag: say the name.
+                    val meant = com.mezze.language.typechecker.util.StringDistance
+                        .closeNames(n, registry.typeNames.filter { !it.contains("::") }, 1).firstOrNull()
+                    if (meant != null) throw TypeCheckError(
+                        "There is no type '$n' to implement '${((impl.target as? ParsedImplTarget.Named)?.ability?.localName ?: "it")}' for — did you mean '$meant'?",
+                        target.loc,
+                        code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                        hints = listOf("write `impl ${((impl.target as? ParsedImplTarget.Named)?.ability?.localName ?: "it")} for $meant where { … }`"),
+                        fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(target.loc, listOf(meant))),
+                    )
                     "'$n', which is not a declared type — a tag is a member of a group"
                 }
                 else -> continue
@@ -421,22 +431,34 @@ object AbilityValidator {
             ))
         }
 
-        val declaredOps = abilityDeclaration.operations.map { it.name }.toSet()
-        val implementedOps = impl.operations.map { it.name }.toSet()
-        val missingOps = declaredOps - implementedOps
+        val spelling = ImplOpSpelling(abilityDeclaration.operations.map { it.name }, impl.operations.map { it.name })
+        for ((written, meant) in spelling.misspelt) {
+            val at = impl.operations.first { it.name == written }.loc
+            problems.add(TypeCheckError(
+                "Ability '${abilityName}' has no method '$written' — did you mean '$meant'?",
+                at,
+                code = ErrorCode.V0405_IMPL_EXTRA_METHOD,
+                hints = listOf("rename it: `$meant`"),
+                fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Rename(
+                    Loc(at.file, at.startLine, at.startCol, at.startLine, at.startCol + written.length - 1), listOf(meant),
+                )),
+            ))
+        }
+
+        val missingOps = spelling.missing
 
         if (missingOps.isNotEmpty()) {
             val missing = missingOps.joinToString(", ")
             val example = missingOps.first()
             problems.add(TypeCheckError(
                 "Implementation of '${abilityName}' is missing required ${if (missingOps.size == 1) "method" else "methods"}: $missing. " +
-                "Add: $example = {args} -> ...",
+                "Add: ${ImplOpSpelling.template(example, abilityDeclaration.operations.first { it.name == example }.paramType)}",
                 sourceLocation,
                 code = ErrorCode.V0404_IMPL_MISSING_METHOD,
             ))
         }
 
-        val extraOps = implementedOps - declaredOps
+        val extraOps = spelling.extra
         if (extraOps.isNotEmpty()) {
             val extra = extraOps.joinToString(", ")
             val extraOpLoc = impl.operations.find { it.name in extraOps }?.loc

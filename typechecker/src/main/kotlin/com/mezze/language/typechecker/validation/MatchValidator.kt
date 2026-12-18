@@ -261,7 +261,15 @@ class MatchValidator(
                 errors.add(ValidationError.NonExhaustiveMatch(
                     coveredConstructors = coveredConstructors.toList(),
                     missingConstructors = uncoveredConstructors.toList(),
-                    loc = matchExpr.loc
+                    loc = matchExpr.loc,
+                    armPatterns = uncoveredConstructors.associateWith { c ->
+                        when (val payload = expandedType.constructors[c]) {
+                            null -> c
+                            is MezzeType.RecordType ->
+                                if (payload.fields.isEmpty()) "$c {}" else "$c { ${payload.fields.keys.joinToString(", ")} }"
+                            else -> "$c { ... }"
+                        }
+                    },
                 ))
             } else if (uncoveredConstructors.isEmpty() && !hasWildcard) {
                 // #203: the outer variant IS fully covered, but a covered

@@ -78,21 +78,25 @@ sealed interface ValidationError {
 
     /** A bare expression at the top level of a PROGRAM (flagged only in
      *  `strictTopLevel` mode; a REPL/eval evaluates a bare expression on purpose). */
-    data class TopLevelExpression(val loc: Loc? = null) : ValidationError {
+    data class TopLevelExpression(
+        val loc: Loc? = null,
+        /** What cut this expression off from the declaration before it, when that is known. */
+        val cause: StrandedExpression? = null,
+    ) : ValidationError {
         override val code: ErrorCode = ErrorCode.V0710_TOP_LEVEL_EXPRESSION
         override val hints: List<String>
             // When the stray expression is INDENTED (not at the left margin), it is almost
             // always a line stranded by a dedent: an enclosing `do`/block opener sits less
             // indented than this line, so the block ended before reaching it. Point at that
             // likely cause. A genuine column-1 top-level expression gets only the plain advice.
-            get() = listOfNotNull(
+            get() = if (cause != null) listOf(cause.hint) else listOfNotNull(
                 "move it into `let main = {} -> ...` (or another function)",
                 loc?.takeIf { it.startCol > 1 }?.let {
                     "this line is indented — if it was meant to be inside a `do` block above, " +
                         "that block ended before it because an earlier line dedented out; line them up"
                 },
             )
-        override fun message(): String =
+        override fun message(): String = cause?.message ?:
             "A bare expression isn't valid at the top level of a program — the top level " +
                 "takes declarations (`let`, `type`, `effect`, `ability`, `impl`, `use`). This " +
                 "expression has nothing to run it and won't execute. Wrap it in a function and " +
@@ -152,14 +156,21 @@ sealed interface ValidationError {
         val expression: Any? = null,
         val coveredConstructors: List<String>,
         val missingConstructors: List<String>,
-        val loc: Loc? = null
+        val loc: Loc? = null,
+        /** Each missing constructor's arm pattern as it is written, binding its payload's fields: `Shipped { days }`. */
+        val armPatterns: Map<String, String> = emptyMap(),
     ) : ValidationError {
         override val code: ErrorCode = ErrorCode.V0601_NON_EXHAUSTIVE_MATCH
         override val hints: List<String>
-            get() = if (missingConstructors.isNotEmpty()) {
-                listOf("add a case for: ${missingConstructors.joinToString(", ")}")
-            } else {
-                emptyList()
+            get() {
+                if (missingConstructors.isEmpty()) return emptyList()
+                val real = missingConstructors.filter { !it.startsWith("_") && !it.contains("(") && !it.contains(" ") }
+                if (real.size != missingConstructors.size) return listOf("add a case for: ${missingConstructors.joinToString(", ")}")
+                val arms = real.map { "${armPatterns[it] ?: it} -> …" }
+                return listOf(
+                    (if (arms.size == 1) "add the missing arm: " else "add the missing arms: ") +
+                        arms.joinToString(", ") { "`$it`" },
+                )
             }
 
         // Only offer a "fill arms" fix when the missing entries are REAL
@@ -506,20 +517,32 @@ sealed interface ValidationError {
     ) : ValidationError {
         override val code: ErrorCode = ErrorCode.T0213_UNKNOWN_TYPE
 
+        /** What Mezze calls the type another language names [typeName] (`String` is `Str`), when it is one of those. */
+        private val mezzeName: String? get() = ForeignNames.typeFor(typeName.substringAfterLast("::"))
+
+        /** The types [typeName] reads as a misspelling of — only close ones, never a list of whatever is in scope. */
+        private val meant: List<String>
+            get() = mezzeName?.takeIf { it != "{}" }?.let { listOf(it) }
+                ?: StringDistance.closeNames(typeName.substringAfterLast("::"), availableTypes, maxResults = 3)
+
         override fun message(): String = buildString {
             append("unknown type: '$typeName' — no declaration, import, or builtin defines it")
-            if (availableTypes.isNotEmpty()) {
-                append(". ")
-                append(StringDistance.suggestOrList(typeName, availableTypes, "types"))
+            val m = meant
+            when {
+                m.size == 1 -> append(". Did you mean '${m[0]}'?")
+                m.size > 1 -> append(". Did you mean: ${m.joinToString(" or ") { "'$it'" }}?")
             }
         }
+
+        override val hints: List<String>
+            get() = listOfNotNull(ForeignNames.typeAdvice(typeName.substringAfterLast("::")))
 
         override fun location() = loc
 
         override val fixHints: List<FixHint>
             get() {
-                if (loc == null || availableTypes.isEmpty()) return emptyList()
-                val close = LevenshteinSuggest.closestN(typeName, availableTypes, 3)
+                if (loc == null) return emptyList()
+                val close = meant
                 return if (close.isNotEmpty()) listOf(FixHint.Rename(loc, close)) else emptyList()
             }
     }
@@ -670,6 +693,8 @@ sealed interface ValidationError {
         val reason: String,
         val loc: Loc? = null,
         override val code: ErrorCode = ErrorCode.V0901_STRUCTURAL_VALIDATION,
+        override val hints: List<String> = emptyList(),
+        override val fixHints: List<FixHint> = emptyList(),
     ) : ValidationError {
 
         override fun message(): String = reason

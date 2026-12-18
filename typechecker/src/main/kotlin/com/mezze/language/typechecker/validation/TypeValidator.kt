@@ -131,7 +131,8 @@ class TypeValidator(
                     // fires for `mez check`/`dev`/`build` and any frontend that opts
                     // into program mode.
                     if (strictTopLevel) {
-                        errors.add(ValidationError.TopLevelExpression(decl.loc))
+                        val before = module.decls.getOrNull(module.decls.indexOf(decl) - 1)
+                        errors.add(ValidationError.TopLevelExpression(decl.loc, StrandedExpression.cause(decl.expression, before)))
                     }
                     errors.addAll(validatePatternsInExpression(decl.expression, substitution, decidedScrutineeTypes))
                 }

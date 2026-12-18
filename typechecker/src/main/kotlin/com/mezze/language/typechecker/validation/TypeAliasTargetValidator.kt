@@ -227,9 +227,8 @@ internal object TypeAliasTargetValidator {
         fix: String,
         loc: Loc,
     ) = TypeCheckError(
-        "`type $aliasName = $renderedTarget` $problem. A `type` is transparent, so " +
-            "`$aliasName` is erased before inference and reaches no signature, diagnostic " +
-            "or hover.",
+        "`type $aliasName = $renderedTarget` $problem. A `type` alias is only another " +
+            "spelling, so `$aliasName` would never show in a signature, an error or a hover.",
         loc,
         code = ErrorCode.V0713_TYPE_ALIAS_OF_NAMED_TYPE,
         hints = listOf(fix),

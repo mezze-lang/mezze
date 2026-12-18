@@ -19,6 +19,7 @@ package com.mezze.language.parsedast.diagnostics
  * - `W04xx` effect / handler hygiene (unused handler, ...)
  * - `W05xx` author-written (deprecated, ...)
  * - `W06xx` imports (an imported module that is incomplete, ...)
+ * - `W07xx` likely misspellings the language accepts (a tag, a lowercase type name)
  */
 enum class WarningCode {
     // ─── Unused / dead bindings (W01xx) ──────────────────────────────────
@@ -41,7 +42,11 @@ enum class WarningCode {
     W0501_DEPRECATED,        // a use of a declaration marked `#{ deprecated: True }`
 
     // ─── Imports (W06xx) ─────────────────────────────────────────────────
-    W0601_IMPORTED_MODULE_INCOMPLETE; // an imported module has syntax or type errors: only what parsed and checked of it is imported
+    W0601_IMPORTED_MODULE_INCOMPLETE, // an imported module has syntax or type errors: only what parsed and checked of it is imported
+
+    // ─── Likely misspellings (W07xx) ─────────────────────────────────────
+    W0701_LIKELY_MISSPELLED_TAG, // a tag written once, one typo from a declared constructor (`Gren` beside `Green`)
+    W0702_LOWERCASE_TYPE_NAME;   // `{ b: bool }`: a lowercase name in a type is a type variable, not `Bool`
 
     /** The wire code, e.g. "W0101". */
     fun display(): String = name.substringBefore('_')

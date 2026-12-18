@@ -168,7 +168,7 @@ class ImportFailureReportTest {
         assertEquals(listOf(
             leafError.replace("l.mz", "x.mz"),
             "y.mz: Cannot use '&&' on Int: `&&` works on Bool, and the left side is Int.",
-            undefined("y", "true", "True, Err, Some"),
+            undefined("y", "true", "True"),
             missing("app", "f", "x", file = "x"), missing("app", "f", "y", file = "y", where = "1:27"),
         ), errors(app("x", "y")))
     }

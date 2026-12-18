@@ -9,7 +9,7 @@ error[V0601]: This match expression doesn't handle all cases. Missing case: Blue
    |   ^^^^^^^^^^^^^^^
  5 | 
    |
-  = hint: add a case for: Blue
+  = hint: add the missing arm: `Blue -> …`
 
 error: aborting due to 1 previous error
 

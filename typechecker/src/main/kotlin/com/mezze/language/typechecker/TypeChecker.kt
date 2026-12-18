@@ -801,7 +801,8 @@ class TypeChecker(
         val coreWorded: (Rejection) -> List<TypeCheckError> = { r ->
             val found = (
                 // A performer the failed `use` names is not "unknown" too: that `use`'s error says why.
-                r.typing.filterNot { (it.metadata[com.mezze.language.typechecker.core.UNKNOWN_PERFORMER] as? String)?.let(failedUseNames::contains) == true } + r.solving + unparsedUses(r.undefined, unparsedQualified) + checkUndefinedVariables(
+                r.typing.filterNot { (it.metadata[com.mezze.language.typechecker.core.UNKNOWN_PERFORMER] as? String)?.let(failedUseNames::contains) == true }
+                    .map { com.mezze.language.typechecker.module.ImportHints.withPerformerImport(it, parsedModule, identityResolver.catalog) } + r.solving + unparsedUses(r.undefined, unparsedQualified) + checkUndefinedVariables(
                     undefinedVars = r.undefined.filter { u ->
                         !(u.qualifier == null && (u.name in unparsedImported.keys || u.name in cycleNames || u.name in failedUseNames)) && unparsedAt(u, unparsedQualified) == null &&
                             u.qualifier?.fullPath?.let { it in cycleQualifiers } != true
@@ -820,7 +821,15 @@ class TypeChecker(
             } catch (e: Exception) {
                 // A tree with a fault in it may be one a validator cannot read: the faults found stand.
             }
-            distinctDiagnostics(blameFailedImpls(found, failedImpls))
+            distinctDiagnostics(blameFailedImpls(
+                com.mezze.language.typechecker.module.ImportCascade.withoutCascades(
+                    com.mezze.language.typechecker.module.ImplTargetHints.reword(
+                        found, parsedModule, registry.abilityDeclarations.keys, registry.effectDeclarations.keys,
+                    ),
+                    parsedModule, unparsedImported.keys,
+                ),
+                failedImpls,
+            ))
         }
         pass.ranCore = true
         // Import failures are reported first: they are the root of whatever else the body's check turns up.
@@ -853,7 +862,13 @@ class TypeChecker(
                 TypeCheckResult.Failure(
                     errors = distinctDiagnostics(importFailureErrors + own), typedModule = core.rejection.partial?.typed,
                     expectedTypeAt = core.rejection.expectedTypeAt, importContext = importContext,
-                    warnings = importWarnings + withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)), importFailureErrors, parsedModule),
+                    warnings = importWarnings + withoutSuggestedImportWarnings(
+                        withoutTagWarningsAtErrors(
+                            withoutFailedImportWarnings(textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)), importFailureErrors, parsedModule),
+                            own,
+                        ),
+                        own,
+                    ),
                     // Which of its declarations failed, when it failed only by its own.
                     failed = if (onlyIncompleteImports) failedOf(parsedModule, own, unparsedImported) else null,
                 )
@@ -976,6 +991,29 @@ class TypeChecker(
         }
     }
 
+    /**
+     * [warnings] less each "unused import" of a name an error suggests (`prnt` → did you mean `println`): the import
+     * is unused only because of the misspelling, and removing it, as the warning says, would undo the fix.
+     */
+    private fun withoutSuggestedImportWarnings(warnings: List<TypeCheckWarning>, errors: List<TypeCheckError>): List<TypeCheckWarning> {
+        val suggested = errors.flatMap { e -> e.fixHints.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Rename>().flatMap { it.candidates } }.toSet()
+        if (suggested.isEmpty()) return warnings
+        return warnings.filterNot { w ->
+            w.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0102_UNUSED_IMPORT &&
+                suggested.any { w.message.startsWith("Unused import: '$it'") }
+        }
+    }
+
+    /** [warnings] less each misspelt-tag warning (W0701) where an error starts: the error (V0704) already says it. */
+    private fun withoutTagWarningsAtErrors(warnings: List<TypeCheckWarning>, errors: List<TypeCheckError>): List<TypeCheckWarning> {
+        val starts = errors.mapNotNull { it.loc?.let { l -> Triple(l.file, l.startLine, l.startCol) } }.toSet()
+        if (starts.isEmpty()) return warnings
+        return warnings.filterNot { w ->
+            w.code == com.mezze.language.parsedast.diagnostics.WarningCode.W0701_LIKELY_MISSPELLED_TAG &&
+                w.loc?.let { Triple(it.file, it.startLine, it.startCol) } in starts
+        }
+    }
+
     /** The warnings [parsedModule]'s text gives, its types aside: dead code, then unused imports. */
     private fun textWarnings(
         parsedModule: ParsedModule,
@@ -983,6 +1021,8 @@ class TypeChecker(
         loadedModules: Map<ModulePath, TypedModuleResult>,
         /** Whether the module has the prelude: then importing one of its abilities is needless. */
         prelude: Boolean,
+        /** Each effect a top-level function here performs and leaves unhandled, to that function: known only when inference succeeded. */
+        unhandledEffects: Map<String, String> = emptyMap(),
     ): List<TypeCheckWarning> {
         val warnings = ArrayList<TypeCheckWarning>()
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
@@ -992,9 +1032,24 @@ class TypeChecker(
         val abilityOps: Map<String, Set<String>> =
             ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
                 .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }
-        UnusedImportLinter.lint(parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules), prelude)
+        UnusedImportLinter.lint(
+            parsedModule, abilityOps, implementedAbilitiesOf(parsedModule, importContext, loadedModules), prelude,
+            performerEffects = importContext?.importedImpls?.mapValues { it.value.effect.localName }.orEmpty(),
+            unhandledEffects = unhandledEffects,
+        )
             .mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code, fixHints = it.fixHints) }
+        com.mezze.language.typechecker.validation.MisspellingLinter.lint(
+            parsedModule, importContext?.importedTypes?.values.orEmpty(), importedLocalNames(importContext),
+        ).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code, fixHints = it.fixHints) }
         return warnings
+    }
+
+    /** Every capitalised name [importContext] brings in that is not a tag: performers, effects, abilities, types. */
+    private fun importedLocalNames(importContext: ModuleImportContext?): Set<String> {
+        if (importContext == null) return emptySet()
+        return (importContext.importedBindings.keys.map { it.substringAfterLast("::") } +
+            importContext.importedAbilities.keys + importContext.importedEffects.keys + importContext.importedImpls.keys +
+            importContext.importedTypes.keys).map { it.substringAfterLast("::") }.toSet()
     }
 
     /**
@@ -1049,7 +1104,7 @@ class TypeChecker(
         if (errors.isNotEmpty()) {
             return TypeCheckResult.Failure(
                 errors = distinctDiagnostics(errors), typedModule = typed, importContext = importContext,
-                warnings = textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)),
+                warnings = withoutTagWarningsAtErrors(textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath)), errors),
             )
         }
 
@@ -1069,7 +1124,12 @@ class TypeChecker(
                 loc = d.loc, code = com.mezze.language.parsedast.diagnostics.WarningCode.W0401_UNUSED_HANDLER,
             )
         }
-        warnings += textWarnings(parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath))
+        warnings += textWarnings(
+            parsedModule, importContext, loadedModules, prelude = !ModulePathConventions.isStdlib(currentModulePath),
+            unhandledEffects = buildMap {
+                for ((name, t) in out.types) (t as? com.mezze.language.ast.MezzeType.FunctionType)?.effects?.effects?.forEach { putIfAbsent(it, name) }
+            },
+        )
         val deprecationWarnings = com.mezze.language.typechecker.validation.DeprecationLinter.lint(
             typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
             effectName = { h ->

@@ -171,13 +171,13 @@ class ImportDiagnosticsTest {
     @Test
     fun `a type or value written as a module path says how to import it`() {
         val type = only(ErrorCode.M0801_MODULE_NOT_FOUND, errorsOf("use std::effects::log::LogLevel\n\nlet main = {} -> 1"))
-        assertEquals("Module not found: std::effects::log::LogLevel. 'LogLevel' is a type in module 'std::effects::log', not a module: import it with `use std::effects::log::{ LogLevel }`", type.message)
+        assertEquals("'LogLevel' is a type in module 'std::effects::log', not a module: import it with `use std::effects::log::{ LogLevel }`", type.message)
         assertEquals("1:24-1:31", span(type))
         val fix = type.fixHints.single() as FixHint.Rename
         assertEquals(listOf("use std::effects::log::{ LogLevel }"), fix.candidates)
         assertEquals("1:1-1:31", "${fix.loc.startLine}:${fix.loc.startCol}-${fix.loc.endLine}:${fix.loc.endCol}")
         val value = only(ErrorCode.M0801_MODULE_NOT_FOUND, errorsOf("use std::effects::log::println\n\nlet main = {} -> 1"))
-        assertEquals("Module not found: std::effects::log::println. 'println' is a value in module 'std::effects::log', not a module: import it with `use std::effects::log::{ println }`", value.message)
+        assertEquals("'println' is a value in module 'std::effects::log', not a module: import it with `use std::effects::log::{ println }`", value.message)
     }
 
     // ── a name used without its import ──────────────────────────────────────

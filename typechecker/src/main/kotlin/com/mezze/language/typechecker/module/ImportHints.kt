@@ -44,6 +44,40 @@ object ImportHints {
     }
 
     /**
+     * [error], an unknown performer's (`perform Console in …` with no `Console` imported), led by the exact `use`
+     * that brings it in when a module exports a performer of that name — added to the module's existing `use` of
+     * that module when it has one. Only when nothing exports the name does it still say to declare one. Any other
+     * error is returned as it is.
+     */
+    fun withPerformerImport(error: com.mezze.language.typechecker.TypeChecker.TypeCheckError, module: com.mezze.language.parsedast.ParsedModule?, catalog: ModuleCatalog?): com.mezze.language.typechecker.TypeChecker.TypeCheckError {
+        val name = error.metadata[com.mezze.language.typechecker.core.UNKNOWN_PERFORMER] as? String ?: return error
+        // A near spelling in scope (`Consol` for `Console`) is the error's own answer.
+        if (error.message.contains("did you mean")) return error
+        val exporters = runCatching {
+            (catalog?.exportersOf(name) ?: ModuleCatalog.stdlibExports.entries.sortedBy { it.key }
+                .mapNotNull { (m, ex) -> ex.firstOrNull { it.name == name }?.let { m to it.kind } })
+                .filter { it.second == ExportedItemType.FUNCTION }.map { it.first }
+        }.getOrDefault(emptyList())
+        if (exporters.isEmpty()) return error
+        val from = exporters.first()
+        val line = useLine(from, name, module)
+        return error.copy(
+            message = "Unknown performer '$name': it is not imported here — $from exports it",
+            hints = listOf("import it: `$line`") + exporters.drop(1).take(2).map { "or from `$it`" },
+            fixHints = error.loc?.let { listOf(FixHint.Import(it, name, exporters.take(3))) } ?: emptyList(),
+        )
+    }
+
+    /** The `use` line that brings [name] in from [modulePath]: the module's existing selective `use` of it, extended, or a new one. */
+    fun useLine(modulePath: String, name: String, module: com.mezze.language.parsedast.ParsedModule?): String {
+        val existing = module?.decls?.filterIsInstance<com.mezze.language.parsedast.ParsedUseDecl>()?.firstNotNullOfOrNull { d ->
+            (d.path as? com.mezze.language.parsedast.ParsedUsePath.Selective)?.takeIf { it.modulePath.segments.joinToString("::") == modulePath }
+        }
+        val items = existing?.items?.map { it.alias?.let { a -> "${it.name} as $a" } ?: it.name }.orEmpty()
+        return "use $modulePath::{ ${(listOf(name) + items).distinct().joinToString(", ")} }"
+    }
+
+    /**
      * What removing the item at [item] from a `use … { … }` of [items] (each item's span, as written) deletes: the
      * item and the `, ` beside it — or the whole `use` at [useLoc] when it is the only item.
      */

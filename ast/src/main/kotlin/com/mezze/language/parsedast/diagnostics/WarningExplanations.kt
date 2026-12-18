@@ -65,6 +65,18 @@ fun WarningCode.explain(): String = when (this) {
         "usual and this module is checked against it; a name whose declaration did not parse or check " +
         "(or uses one that did not) is reported where this module imports it. The check fails " +
         "while the other module has errors."
+
+    WarningCode.W0701_LIKELY_MISSPELLED_TAG ->
+        "A tag is written once, and it is one typo away from a constructor the module declares or uses " +
+        "elsewhere. Mezze accepts a tag nobody declared — it makes a new variant — so `let c = Gren` beside " +
+        "`type C = | Red, Green |` is the one-tag variant `| Gren |`, not a `C`, and the mistake surfaces later " +
+        "(or never). Fix the spelling: `let c = Green`. If the new tag is meant, use it more than once or " +
+        "declare it in a `type`."
+
+    WarningCode.W0702_LOWERCASE_TYPE_NAME ->
+        "A lowercase name in a type is a type VARIABLE: `{ b: bool } -> b` accepts anything and returns it, " +
+        "exactly as `{ b: 'a } -> 'a` does. Mezze's types are capitalised — `Bool`, `Int`, `Str`, `Float`, " +
+        "`Char` — so write `{ b: Bool }`. To mean a type variable, write it with an apostrophe: `'a`."
 }
 
 /** Look up a warning explanation by its display code ("W0101") or full name. */

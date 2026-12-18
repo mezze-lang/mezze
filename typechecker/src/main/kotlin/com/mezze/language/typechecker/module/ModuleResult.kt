@@ -1038,8 +1038,9 @@ internal fun moduleNotFoundMessage(
             " Searched in: ${searchPaths.joinToString(", ")}"
     }
     missing.item?.let { (name, kind) ->
-        return "Module not found: $modulePath. '$name' is ${article(NameSuggest.kindLabel(kind, name))} in module " +
-            "'${missing.parentPath}', not a module: import it with `use ${missing.parentPath}::{ $name }`"
+        // Not "Module not found": the path names something real, imported with the wrong form.
+        return "'$name' is ${article(NameSuggest.kindLabel(kind, name))} in module '${missing.parentPath}', not a module: " +
+            "import it with `use ${missing.parentPath}::{ $name }`"
     }
     if (missing.folder) {
         return "Module not found: $modulePath — it is a folder of modules, not a module. Import one of its modules, " +

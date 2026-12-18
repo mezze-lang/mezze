@@ -13,6 +13,8 @@ import com.mezze.language.typechecker.module.ModuleCatalog
 import com.mezze.language.typechecker.module.ModuleImportContext
 import com.mezze.language.typechecker.module.TypedModuleResult
 import com.mezze.language.typechecker.validation.TypeValidator
+import com.mezze.language.typechecker.validation.ForeignNames
+import com.mezze.language.typechecker.util.StringDistance
 
 /** Each of [undefinedVars] as its diagnostic; [peerBindingNames] are the module's own names it may have been meant as. */
 internal fun checkUndefinedVariables(
@@ -37,8 +39,15 @@ internal fun checkUndefinedVariables(
     )
     val allVariables = context.getAllBindings()
 
-    return undefinedVars.map { undefinedVar ->
+    // One error per NAME: every use of a name that is missing is the same mistake, fixed in one place (an import,
+    // a declaration, a spelling). The first use carries it; the others are listed with it.
+    val byName = undefinedVars.groupBy { it.name to it.qualifier?.fullPath }
+    return byName.values.map { uses ->
+        val undefinedVar = uses.first()
+        val otherUses = uses.drop(1).mapNotNull { it.loc }
         var privateItemForFix: PrivateItemResult? = null
+        // What another language calls this, said the Mezze way (`nil`, `self`): a note, not a guess at a spelling.
+        var habitHint: String? = null
         // The modules that export the name, when it is one an import would bring in.
         var importFrom: List<String> = emptyList()
         val isBuiltInAbility = BuiltInAbilities.isBuiltInAbility(undefinedVar.name)
@@ -85,7 +94,13 @@ internal fun checkUndefinedVariables(
                 privateItemForFix!!.message
             } else {
                 val candidateNames = allVariables.keys.map { key -> key.toKeyString() } + peerBindingNames
-                val similarNames = validator.findSimilarNames(undefinedVar.name, candidateNames)
+                val habit = if (undefinedVar.isQualified) null
+                    else unboundByPattern(parsedModule, undefinedVar.name, undefinedVar.loc, registry)
+                        ?: ForeignNames.valueNote(undefinedVar.name)
+                val similarNames = if (habit != null) emptyList() else closeValueNames(undefinedVar.name, candidateNames)
+                // Nothing in scope is close: a name a `use` would bring in may be (`prnt` with nothing imported).
+                val importable = if (habit != null || similarNames.isNotEmpty() || undefinedVar.isQualified) null
+                    else closeImportableValue(undefinedVar.name, loadedModules)
                 val preludeMethodCarriers = findPreludeMethodCarriers(undefinedVar.name)
                 val freeFunctionCarriers =
                     if (!undefinedVar.isQualified) (findStdlibFreeFunctionCarriers(undefinedVar.name, loadedModules) +
@@ -102,8 +117,20 @@ internal fun checkUndefinedVariables(
                 val unimportedQualifier = if (undefinedVar.isQualified && !qualifierImported) unimportedModuleFor(undefinedVar, catalog) else null
                 buildString {
                     append("Undefined variable or function: ${undefinedVar.name}")
+                    if (habit != null) habitHint = buildString {
+                        append(habit)
+                        if (undefinedVar.name == "self" || undefinedVar.name == "this") {
+                            val params = enclosingParams(parsedModule, undefinedVar.loc)
+                            if (params.size == 1) append(" — here, `${params[0]}`")
+                            else if (params.isNotEmpty()) append(" — here, one of ${params.joinToString { "`$it`" }}")
+                        }
+                    }
                     if (similarNames.isNotEmpty()) {
                         append(". Did you mean: ${similarNames.joinToString()}")
+                    }
+                    if (importable != null) {
+                        val (meant, from) = importable
+                        append(". Did you mean `$meant`? It is exported from $from — ${importAdvice(from, meant, parsedModule)}")
                     }
                     if (preludeMethodCarriers.isNotEmpty()) {
                         val carriers = preludeMethodCarriers.take(3).joinToString(", ")
@@ -139,7 +166,8 @@ internal fun checkUndefinedVariables(
                 !isBuiltInAbility && !isUserDefinedAbility && !isEffect &&
                 matchingAbilityOp == null && matchingEffectOp == null) {
                 val candidateNames = allVariables.keys.map { key -> key.toKeyString() } + peerBindingNames
-                val similarNames = validator.findSimilarNames(undefinedVar.name, candidateNames)
+                val similarNames = if (!undefinedVar.isQualified && ForeignNames.valueNote(undefinedVar.name) != null) emptyList()
+                    else closeValueNames(undefinedVar.name, candidateNames)
                 if (similarNames.isNotEmpty()) {
                     add(FixHint.Rename(
                         undefinedVar.loc!!, similarNames.take(3)
@@ -171,7 +199,109 @@ internal fun checkUndefinedVariables(
             loc = undefinedVar.loc,
             code = ErrorCode.V0702_UNDEFINED_VARIABLE,
             fixHints = undefFixHints,
+            hints = listOfNotNull(
+                habitHint,
+                otherUses.takeIf { it.isNotEmpty() }?.let { o ->
+                    val lines = (listOfNotNull(undefinedVar.loc) + o).map { it.startLine }.distinct()
+                    "`${undefinedVar.name}` is used ${o.size + 1} times (" +
+                        (if (lines.size == 1) "line " else "lines ") + lines.joinToString(", ") +
+                        "); the same fix covers every use"
+                },
+            ),
+            related = otherUses.filter { o -> o.startLine != undefinedVar.loc?.startLine }.distinctBy { it.startLine },
         )
+    }
+}
+
+/**
+ * The names in scope [name] reads as a misspelling of — of its own kind (a value for a lowercase name, a
+ * constructor or performer for a capitalised one), never padded with unrelated names.
+ */
+internal fun closeValueNames(name: String, candidates: List<String>): List<String> {
+    if (!name.contains("::")) return StringDistance.closeNames(name, candidates.filter { !it.contains("::") }.distinct(), maxResults = 3)
+    // `seq::flrst`: the names under the same qualifier, compared by what follows it.
+    val prefix = name.substringBeforeLast("::") + "::"
+    val under = candidates.filter { it.startsWith(prefix) && !it.substring(prefix.length).contains("::") }.distinct()
+    return StringDistance.closeNames(name.removePrefix(prefix), under.map { it.removePrefix(prefix) }, maxResults = 3).map { prefix + it }
+}
+
+/**
+ * For a lowercase name nothing in scope is close to: the stdlib function it reads as a misspelling of, and the
+ * module that exports it — `prnt` → (`println`, std::effects::log) — or null.
+ */
+private fun closeImportableValue(name: String, loadedModules: Map<ModulePath, TypedModuleResult>): Pair<String, String>? {
+    // Short names are near too much of the stdlib to guess from: `zq` is not `eq`.
+    if (name.length < 4 || !name.first().isLowerCase()) return null
+    val exported = runCatching { PrecompiledStdlib.valueExporters.keys }.getOrDefault(emptySet())
+    val meant = StringDistance.closeNames(name, exported, maxResults = 1).firstOrNull() ?: return null
+    val from = findStdlibFreeFunctionCarriers(meant, loadedModules).firstOrNull() ?: return null
+    return meant to from
+}
+
+/**
+ * `X {} -> val`: [name] used in a match arm whose constructor pattern could have bound it and did not — its
+ * record pattern leaves it out, or the constructor's declared payload has that field. Says so, with the pattern
+ * that binds it; null when no arm around [at] is like that.
+ */
+private fun unboundByPattern(module: ParsedModule?, name: String, at: Loc?, registry: DeclarationRegistry): String? {
+    if (module == null || at == null || name.isEmpty() || !name[0].isLowerCase()) return null
+    var found: String? = null
+    fun declaredFields(ctor: String): Set<String>? {
+        for (d in registry.typeDeclarations.values) {
+            val def = d.definition as? ParsedVariantDef ?: continue
+            val c = def.constructors.firstOrNull { it.name == ctor } ?: continue
+            return (c.dataType as? ParsedRecordType)?.entries?.map { it.name }?.toSet()
+        }
+        return when (ctor) { "Some", "Ok" -> setOf("val"); "Err" -> setOf("error"); else -> null }
+    }
+    fun walk(e: ParsedExpr) {
+        if (!e.loc.holdsLoc(at)) return
+        if (e is ParsedMatch) for (c in e.cases) {
+            if (!c.body.loc.holdsLoc(at)) continue
+            for (p in c.patterns) {
+                val cp = p as? ParsedConstructorPattern ?: continue
+                val rec = cp.payload as? ParsedRecordPattern
+                if (rec != null && rec.entries.any { (it.pattern as? ParsedVariablePattern)?.name == name || (it.pattern == null && it.name == name) }) continue
+                val fields = declaredFields(cp.constructor)
+                if ((cp.payload == null || rec != null) && (fields?.contains(name) == true || (fields == null && rec != null))) {
+                    val open = rec?.isOpen == true
+                    fun shape(names: List<String>): String {
+                        val parts = names + (if (open) listOf("...") else emptyList())
+                        return if (parts.isEmpty()) "${cp.constructor} {}" else "${cp.constructor} { ${parts.joinToString(", ")} }"
+                    }
+                    val have = rec?.entries?.map { it.name }.orEmpty()
+                    val written = if (rec == null) cp.constructor else shape(have)
+                    found = "`$written` does not bind `$name`; write `${shape(have + name)} -> …`"
+                }
+            }
+        }
+        e.forEachChild { walk(it) }
+    }
+    for (d in module.decls) d.forEachExpr { walk(it) }
+    return found
+}
+
+private fun Loc.holdsLoc(l: Loc): Boolean =
+    (startLine < l.startLine || (startLine == l.startLine && startCol <= l.startCol)) &&
+        (endLine > l.endLine || (endLine == l.endLine && endCol >= l.endCol))
+
+/** The parameters of the innermost function around [at] in [module], as written: what `self`/`this` stands for there. */
+private fun enclosingParams(module: ParsedModule?, at: Loc?): List<String> {
+    if (module == null || at == null) return emptyList()
+    fun Loc.holds(l: Loc): Boolean =
+        (startLine < l.startLine || (startLine == l.startLine && startCol <= l.startCol)) &&
+            (endLine > l.endLine || (endLine == l.endLine && endCol >= l.endCol))
+    var best: ParsedLambda? = null
+    fun walk(e: ParsedExpr) {
+        if (!e.loc.holds(at)) return
+        if (e is ParsedLambda) best = e
+        e.forEachChild { walk(it) }
+    }
+    for (d in module.decls) d.forEachExpr { walk(it) }
+    return when (val ps = best?.params) {
+        is ParsedLambdaParams.Typed -> ps.fields.map { it.name }
+        is ParsedLambdaParams.Untyped -> ps.names
+        else -> emptyList()
     }
 }
 

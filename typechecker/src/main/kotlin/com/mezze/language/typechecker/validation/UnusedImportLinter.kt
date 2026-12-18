@@ -61,6 +61,10 @@ object UnusedImportLinter {
         implementedAbilities: (ParsedUseDecl) -> Set<String> = { emptySet() },
         /** Whether the module has the prelude: then an import of one of its abilities is unnecessary. */
         prelude: Boolean = false,
+        /** Each imported performer's local name to the effect it handles. */
+        performerEffects: Map<String, String> = emptyMap(),
+        /** Each effect a top-level function of this module performs and leaves unhandled, to that function's name. */
+        unhandledEffects: Map<String, String> = emptyMap(),
     ): List<Finding> {
         val referenced = HashSet<String>()
         for (decl in module.decls) collectReferenced(decl, referenced)
@@ -100,6 +104,19 @@ object UnusedImportLinter {
             for (item in unusedItemNodes(path, referenced)) {
                 if (item in needless) continue
                 val local = item.alias ?: item.name
+                // A performer imported for an effect the module performs and nothing handles: the `perform` is
+                // what is missing, not the import — removing it would remove the fix.
+                val effect = performerEffects[local]
+                val performer = effect?.let { unhandledEffects[it] }
+                if (effect != null && performer != null) {
+                    out.add(Finding(
+                        message = "'$local' is imported but never installed: `$performer` performs `$effect` and nothing " +
+                            "handles it. Run its body under the performer: `perform $local in …`",
+                        loc = item.loc,
+                        code = WarningCode.W0102_UNUSED_IMPORT,
+                    ))
+                    continue
+                }
                 out.add(Finding(
                     message = "Unused import: '$local' is never referenced in this module. " +
                         "Remove it from the `use` clause.",
