@@ -453,11 +453,12 @@ class CallAndBranchMessageTest {
             "  let b = describe { order = { ...order, status = 1 } }\n" +
             "  describe { order = { ...order, status = 2 } }"
         val e = rejected(src)
-        assertEquals("`order` has no field `statsu`", e.message)
+        assertEquals("`order` has no field `statsu`, but it has `status`, spelled nearly so", e.message)
         assertAt(e, src, 4, "{ order }")
         assertEquals(listOf(
             "the record given for `order` has only `id`, `status` (it is written at line 3)",
             "`describe` needs `order` to have `statsu` (it reads `order.statsu` at line 1)",
+            "one spelling is a typo: write `statsu` in the record, or `status` where `describe` reads the field",
             "the same at 2 other calls of `describe`: lines 5 and 6",
         ), e.hints)
     }
