@@ -169,6 +169,16 @@ class DidYouMeanAndHabitsTest {
     }
 
     @Test
+    fun `an arm for a tag never made, beside a tag made and never matched, is warned`() {
+        val w = warningsOf("let p = { color } -> match color is
+  Reds -> 1
+  _ -> 0
+let r = p { color = Red }")
+            .filter { it.code == WarningCode.W0701_LIKELY_MISSPELLED_TAG }
+        assertEquals(listOf("Reds"), w.map { it.message.substringAfter('`').substringBefore('`') })
+    }
+
+    @Test
     fun `tags meant as new are not warned`() {
         assertTrue(warningsOf("let a = { x } -> match x is\n  Add -> 1\n  Sub -> 2\n  Mul -> 3\nlet r = a { x = Add }")
             .none { it.code == WarningCode.W0701_LIKELY_MISSPELLED_TAG })
@@ -188,7 +198,7 @@ class DidYouMeanAndHabitsTest {
     fun `a performer not imported gets the use line, extending the module's existing use`() {
         val console = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("use std::effects::log::{ println }\n\nlet main = {} -> perform Console in println { msg = \"x\" }"))
         assertEquals("Unknown performer 'Console': it is not imported here — std::effects::log exports it", console.message)
-        assertEquals(listOf("import it: `use std::effects::log::{ Console, println }`"), console.hints)
+        assertEquals(listOf("add the import: `use std::effects::log::{ Console, println }`"), console.hints)
         // The fix rewrites the module's `use` of std::effects::log with `Console` added.
         val edit = (console.fixHints.single() as FixHint.Suggestion).edits.single()
         assertEquals("use std::effects::log::{ Console, println }", edit.newText)
@@ -196,13 +206,13 @@ class DidYouMeanAndHabitsTest {
         assertEquals(1, edit.loc.startLine)
         val exc = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("use std::effects::exception::{ throw }\n\nlet f = {} -> perform ExceptionToResult in throw { error = \"x\" }"))
         assertEquals("Unknown performer 'ExceptionToResult': it is not imported here — std::effects::exception exports it", exc.message)
-        assertEquals(listOf("import it: `use std::effects::exception::{ ExceptionToResult, throw }`"), exc.hints)
+        assertEquals(listOf("add the import: `use std::effects::exception::{ ExceptionToResult, throw }`"), exc.hints)
     }
 
     @Test
     fun `a performer with no import at all gets a new use line`() {
         val e = only(ErrorCode.V0702_UNDEFINED_VARIABLE, errorsOf("let f = {} -> perform Console in 1"))
-        assertEquals(listOf("import it: `use std::effects::log::{ Console }`"), e.hints)
+        assertEquals(listOf("add the import: `use std::effects::log::{ Console }`"), e.hints)
     }
 
     @Test

@@ -63,7 +63,7 @@ object ImportHints {
         val line = useLine(from, name, module)
         return error.copy(
             message = "Unknown performer '$name': it is not imported here — $from exports it",
-            hints = listOf("import it: `$line`") + exporters.drop(1).take(2).map { "or from `$it`" },
+            hints = listOf("add the import: `$line`") + exporters.drop(1).take(2).map { "or from `$it`" },
             fixHints = error.loc?.let { at -> listOf(FixHint.Suggestion("import it from $from", listOf(importEdit(from, name, module, at.file)))) } ?: emptyList(),
         )
     }

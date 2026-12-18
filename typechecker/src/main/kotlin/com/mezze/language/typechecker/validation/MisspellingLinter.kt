@@ -50,13 +50,16 @@ object MisspellingLinter {
         importedTypes.forEach(::declare)
 
         val written = LinkedHashMap<String, MutableList<Loc>>()
+        // Where each tag is matched (an arm) and where it is made (a value).
+        val matched = HashSet<String>()
+        val made = HashSet<String>()
         fun tag(name: String, loc: Loc) {
             if (name.isEmpty() || !name[0].isUpperCase()) return
             written.getOrPut(name) { ArrayList(2) } += loc
         }
         fun pattern(p: ParsedPattern?) {
             when (p) {
-                is ParsedConstructorPattern -> { tag(p.constructor, p.loc); pattern(p.payload) }
+                is ParsedConstructorPattern -> { tag(p.constructor, p.loc); matched += p.constructor; pattern(p.payload) }
                 is ParsedNewtypePattern -> pattern(p.inner)
                 is ParsedRecordPattern -> p.entries.forEach { pattern(it.pattern) }
                 is ParsedSeqPattern -> p.elements.forEach(::pattern)
@@ -65,8 +68,8 @@ object MisspellingLinter {
         }
         fun expr(e: ParsedExpr) {
             when (e) {
-                is ParsedVariantConstruct -> tag(e.constructor, e.loc)
-                is ParsedIdentifier -> if (!e.isQualified) tag(e.localName, e.loc)
+                is ParsedVariantConstruct -> { tag(e.constructor, e.loc); made += e.constructor }
+                is ParsedIdentifier -> if (!e.isQualified) { tag(e.localName, e.loc); made += e.localName }
                 is ParsedMatch -> for (c in e.cases) {
                     c.patterns.forEach(::pattern)
                     c.ifLetBindings.forEach { pattern(it.pattern) }
@@ -94,7 +97,11 @@ object MisspellingLinter {
         val out = ArrayList<Finding>()
         for ((name, locs) in written) {
             if (locs.size != 1 || name.length < 3 || name in declared || name in notTags) continue
-            val meant = StringDistance.closeNames(name, candidates.filter { it != name && it !in notTags }, maxResults = 1)
+            // Also an arm for a tag never made, beside a tag made and never matched: the arm can never fire and
+            // the value is never matched — the arm's spelling is the likely mistake.
+            // Said of the arm, which is the one that silently never runs.
+            val unpaired = if (name in matched && name !in made) made.filter { it !in matched } else emptyList()
+            val meant = StringDistance.closeNames(name, (candidates + unpaired).distinct().filter { it != name && it !in notTags }, maxResults = 1)
                 .firstOrNull() ?: continue
             val loc = locs[0]
             val how = if (meant in declared) "a declared constructor" else "a tag written elsewhere in this module"
