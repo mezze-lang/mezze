@@ -160,11 +160,14 @@ object ErrorMessageBuilder {
                     )
                 }
 
+                fun inCall(m: String) = funcName?.let { "in this call to `$it`, $m" } ?: m
+                // A difference the two printed types do not show — an effect row inside them — is said as itself.
+                if (placed(failure) && failure.expected == null) return Worded(inCall(failure.message), listOf("this call's argument does not fit what $callee takes"))
                 val fieldMismatch = findFieldTypeMismatch(type1, type2)
                 if (fieldMismatch != null) {
                     val (path, actualLeaf, expectedLeaf) = fieldMismatch
                     val (e, a) = Shown.pair(expectedLeaf, actualLeaf)
-                    return Worded("`$path` must be $e, but it is $a", listOf("$callee takes `$path` as $e"))
+                    return Worded(inCall("`$path` must be $e, but it is $a"), listOf("$callee takes `$path` as $e"))
                 }
 
                 if (placed(failure)) return Worded(
