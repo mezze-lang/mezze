@@ -379,7 +379,9 @@ in the folder-with-locals change made earlier the same day.
 **Open:**
 - a called folder after stages: needs a purity analysis of the folder or the stages, or
   at least letting lazy `iter` pipelines through, whose interleaving IS their meaning;
-- PRE-EXISTING, to probe: an eager `seq.map` with an effectful callback, bound by a
-  `let`, is merged into a later loop even under a formula folder — its effects move
-  from the `let` to the fold site;
+- PROBED, NOT A HAZARD: an eager `seq.map` with an effectful callback bound by a `let`
+  is NOT delayed past a statement that follows it — a map reading the clock, then a
+  clock read, then a formula fold or `sum`: every mapped time came first, three runs.
+  A let is merged only when the fold is the very next thing, and a formula folder has
+  no effects to reorder against.
 - `&&` / `||` evaluate both sides everywhere today (asked of the user).
