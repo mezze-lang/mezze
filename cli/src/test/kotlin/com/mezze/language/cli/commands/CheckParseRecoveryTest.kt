@@ -77,7 +77,7 @@ class CheckParseRecoveryTest {
         assertEquals(
             listOf(
                 // `then`: columns 15..18.
-                "null 3 15 3 18",
+                "P0101 3 15 3 18",
                 // The `[` still open.
                 "P0140 9 12 9 12",
                 "V0402 7 13 7 15",
@@ -151,7 +151,7 @@ class CheckParseRecoveryTest {
             "${o["severity"]!!.jsonPrimitive.content} ${o["code"]?.jsonPrimitive?.content} ${l["file"]!!.jsonPrimitive.content}:${l["startLine"]!!.jsonPrimitive.content}:${l["startCol"]!!.jsonPrimitive.content}"
         }
         assertEquals(
-            setOf("error null src/lib.mz:3:18", "error M0804 src/app.mz:1:17", "warning W0601 src/app.mz:1:1"),
+            setOf("error P0101 src/lib.mz:3:18", "error M0804 src/app.mz:1:17", "warning W0601 src/app.mz:1:1"),
             said.filter { it.startsWith("error") || "W0601" in it }.toSet(),
             said.toString(),
         )

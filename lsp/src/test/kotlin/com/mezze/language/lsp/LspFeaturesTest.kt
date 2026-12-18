@@ -2071,9 +2071,10 @@ class LspFeaturesTest {
     }
 
     @Test
-    fun `parse-error diagnostic carries PARSE_ERROR code`() {
+    fun `parse-error diagnostic carries a parse code`() {
         // Regression for #313: clients need a stable code to distinguish
         // syntax errors from type errors without parsing the message text.
+        // Every syntax error has its own P-code now (a generic one is P0101).
         val ws = mkProject("app.mz" to "let broken = {} -> ::: nonsense")
         openProject(ws)
         val uri = ws.resolve("src/app.mz").toUri().toString()
@@ -2084,7 +2085,7 @@ class LspFeaturesTest {
         val parseDiag = diags!!.diagnostics.firstOrNull()
             ?: fail("expected at least one diagnostic")
         val code = parseDiag.code?.left
-        assertEquals("PARSE_ERROR", code, "parse-error diagnostic should carry code=PARSE_ERROR, got $code")
+        assertTrue(code != null && Regex("P\\d{4}").matches(code), "parse-error diagnostic should carry a P-code, got $code")
     }
 
     @Test

@@ -57,9 +57,13 @@ internal class Habit(
         length = length(), code = code, hints = shownHints(), fixHints = fixHints(file),
     )
 
-    /** Fatal: a habit is what was wrong, so no other reading of the code may replace it. */
-    fun toFailure(file: String?): ParseResult.Failure = ParseResult.Failure(
-        message, first.position, first.line, first.column, isFatal = true, code = code, hints = shownHints(),
+    /**
+     * Fatal by default: a habit is what was wrong, so no other reading of the code may replace it.
+     * A habit said in place of a parser's own guess ([fatal] false) keeps that guess's [depth] (its
+     * source offset), so the readings around it rank it as they ranked the guess.
+     */
+    fun toFailure(file: String?, fatal: Boolean = true, depth: Int? = null): ParseResult.Failure = ParseResult.Failure(
+        message, depth ?: first.position, first.line, first.column, isFatal = fatal, code = code, hints = shownHints(),
         length = length(), fixHints = fixHints(file),
     )
 }

@@ -256,7 +256,7 @@ internal val ParseSession.lambdaExpression: Parser<ParsedExpr>
                                         "these braces are read as a lambda's parameters because of the `->` at line ${arrow.line}, column ${arrow.column}",
                                         "if they are a record, that `->` (or a `}` before it) does not belong",
                                     ) else listOf("parameters are separated by commas, and end with `}` before the `->`: `{ a, b } -> …`")
-                                    habitSource(stream2).typeSyntax(stream2.position)?.toFailure(currentFile) ?: stream2.gotFailure(
+                                    habitSource(stream2).typeSyntax(stream2.position)?.toFailure(currentFile, fatal = false, depth = stream2.getSourcePosition()) ?: stream2.gotFailure(
                                         "Expected `,` or `}` after `${prev.text}` in the lambda's parameters, but got ",
                                         hints = hints,
                                     )
@@ -599,7 +599,8 @@ internal val ParseSession.recordLiteral: Parser<ParsedExpr>
                                     val sameLine = op != null && op.type != TokenType.EOF && op.line == lastLoc.endLine
                                     if (op?.type == TokenType.ARROW && sameLine && last is ParsedRecordEntry.Field) {
                                         val value = last.value
-                                        if (value is ParsedIdentifier && !value.localName.contains("::")) {
+                                        val body = stream2.peek(1)?.takeIf { it.line == op.line && it.type !in setOf(TokenType.COMMA, TokenType.RBRACE, TokenType.EOF) }
+                                        if (value is ParsedIdentifier && !value.localName.contains("::") && body != null) {
                                             // `{ f = x -> x + 1 }`: a lambda's parameter without its braces.
                                             val src = habitSource(stream2)
                                             val p = src.indexAt(value.loc.startLine, value.loc.startCol)
@@ -607,15 +608,15 @@ internal val ParseSession.recordLiteral: Parser<ParsedExpr>
                                                 "A lambda's parameters go in braces: `{ ${value.localName} } -> …`",
                                                 listOf("write `${last.name} = { ${value.localName} } -> …`; even one parameter is a record of one field"),
                                                 src.tokens[p], fix = "{ ${value.localName} }",
-                                            ).toFailure(currentFile)
+                                            ).toFailure(currentFile, fatal = false, depth = op.position)
                                         }
-                                        if (value == null) {
+                                        if (value == null && body != null) {
                                             // `{ a, b -> a + b`: the parameters' `}` is missing.
                                             return@parser Habit(
                                                 "A lambda's parameters end with `}` before the `->`",
                                                 listOf("write `{ ${collectedEntries.mapNotNull { (it as? ParsedRecordEntry.Field)?.name }.joinToString(", ")} } -> …`"),
                                                 op, fix = "} ->",
-                                            ).toFailure(currentFile)
+                                            ).toFailure(currentFile, fatal = false, depth = op.position)
                                         }
                                     }
                                     val hints = if (last is ParsedRecordEntry.Field && last.value == null && sameLine)
@@ -705,7 +706,7 @@ internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
                     }
                 }
                 // `{ -> x }`, `{ else a = 1 }`: no field starts here.
-                is ParseResult.Failure -> recordEntryHabit(stream)?.toFailure(currentFile) ?: stream.gotFailure(
+                is ParseResult.Failure -> recordEntryHabit(stream)?.toFailure(currentFile, fatal = false, depth = stream.getSourcePosition()) ?: stream.gotFailure(
                     "Expected a field name or `}` in the record, but got ",
                     hints = if (current?.type == TokenType.ARROW) listOf("a lambda with no parameters is written `{} -> …`")
                         else listOf("a record is written `{ name = value, other }`"),
@@ -3159,19 +3160,31 @@ internal fun ParseSession.ifWithBraces(ifAt: TokenStream, condAt: TokenStream): 
     val ifIdx = ifAt.position
     val lineEnd = src.lineEnd(ifIdx)
     if ((ifIdx..lineEnd).any { t[it].type == TokenType.THEN }) return null
+    // The branch's braces: a `{ … }` at the top of the line followed by `else` (or ending it) and
+    // holding no field (`x = …`), which a call's argument braces would.
     var open = -1
+    var close = -1
     var depth = 0
-    for (k in condAt.position..lineEnd) {
+    var k = condAt.position
+    while (k <= lineEnd) {
         when (t[k].type) {
             TokenType.LPAREN, TokenType.LBRACKET -> depth++
             TokenType.RPAREN, TokenType.RBRACKET -> depth--
-            TokenType.LBRACE -> if (depth == 0) { open = k; break }
+            TokenType.LBRACE -> if (depth == 0 && k > condAt.position) {
+                val c = src.matching(k)
+                if (c < 0) return null
+                val after = t.getOrNull(c + 1)
+                val ends = after == null || after.type == TokenType.ELSE || after.type == TokenType.NEWLINE ||
+                    after.type == TokenType.EOF || after.type == TokenType.COMMENT
+                val fields = (k + 1 until c).any { t[it].type == TokenType.ASSIGN }
+                if (ends && !fields && c > k + 1) { open = k; close = c; break }
+                k = c
+            }
             else -> {}
         }
+        k++
     }
-    if (open <= condAt.position) return null
-    val close = src.matching(open)
-    if (close < 0) return null
+    if (open < 0) return null
     var cond = src.text(condAt.position, open - 1).trim()
     if (cond.startsWith("(") && cond.endsWith(")") && src.matching(condAt.position) == open - 1) cond = cond.substring(1, cond.length - 1).trim()
     fun body(o: Int, c: Int) = if (c > o + 1) src.text(src.next(o), (c - 1 downTo o + 1).first { !src.isTrivia(it) }) else "…"
@@ -3230,7 +3243,9 @@ internal fun ParseSession.recordEntryHabit(at: TokenStream): Habit? {
             cur,
         )
     }
-    if (cur.type == TokenType.RBRACE || cur.type == TokenType.ELLIPSIS || cur.type == TokenType.ARROW) return null
+    // Only a value where a name goes: `{ 1, 2 }`, `{ { x } -> … }`, `{ [1] }` — not a name left out (`{ = x }`, `{ , }`).
+    if (cur.type !in setOf(TokenType.INTEGER, TokenType.NAT, TokenType.FLOAT, TokenType.FRACTION, TokenType.STRING,
+            TokenType.BOOLEAN, TokenType.LBRACE, TokenType.LBRACKET)) return null
     // `add { 1, 2 }`, `xs.map { { x } -> x + 1 }`: values with no names.
     val calleeEnd = (open - 1).takeIf { it >= 0 && t[it].line == t[open].line && t[it].type == TokenType.IDENTIFIER } ?: return null
     var calleeStart = calleeEnd

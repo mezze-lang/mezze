@@ -1,5 +1,5 @@
 PARSE_ERROR
-Parse error: Expected `is` after the match expression. Mezze match syntax does NOT use `{ ... }` braces — write `match x is` and put each arm indented on its own line.
+Parse error: Mezze's `match` has no braces: write `match x is`, then one arm per line
    --> variant_constructor_mismatch.mz:2:43
   |
 2 | let processColor = {color} -> match color {
