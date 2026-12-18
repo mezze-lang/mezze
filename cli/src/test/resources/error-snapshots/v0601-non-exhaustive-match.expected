@@ -10,6 +10,11 @@ error[V0601]: This match expression doesn't handle all cases. Missing case: Blue
  5 | 
    |
   = hint: add the missing arm: `Blue -> …`
+help: add missing match arm for `Blue`
+   |
+ 4 |   Green -> "cool"
+ 5 |   Blue -> crash { msg = "todo: Blue" }
+   | ++++++++++++++++++++++++++++++++++++++
 
 error: aborting due to 1 previous error
 
