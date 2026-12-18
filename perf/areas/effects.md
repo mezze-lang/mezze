@@ -259,3 +259,13 @@ the stdlib's wrapper FUNCTION, so the body contains a call and the install stays
 through a trivial wrapper is the next step. The function-argument refusal has no test:
 the stdlib has no parameterless, unscoped handler whose operation is a bare native
 taking a callback.
+
+### Calls to functions that perform nothing (2026-12-18)
+
+The body rule gained one case: a call to a NAMED function (a declaration or a native,
+not a function value) whose type has no effect row, or a closed and empty one, with
+first-order argument types. Such a call cannot reach the handler — whatever it performs
+it handles itself. An open row (`<...>`), any named effect, or a callee that is a value
+still keeps the install; `perform SystemTime in monotonic {}` is still refused, and the
+trace now says why: "the body calls monotonic, whose type is not known to perform
+nothing (… <Time>)". This leans on the effect checker being right about the row.

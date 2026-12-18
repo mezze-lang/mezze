@@ -32,6 +32,8 @@ class StaticHandlerResolutionTest {
         use std::effects::time::{ Time, SystemTime, FrozenTime, monotonic }
         use std::effects::log::{ Log, Console }
         use std::polyglot::core::{ Polyglot, Runtime }
+        use std::datetime::{ duration_zero }
+        use std::collections::seq
     """.trimIndent()
 
     private fun lower(body: String): List<FunctionIR> =
@@ -72,10 +74,20 @@ class StaticHandlerResolutionTest {
     @Test
     fun `a call in the body keeps the install`() =
         assertKept(
-            // `monotonic` is the stdlib's WRAPPER FUNCTION around the operation: a call.
+            // `monotonic` is the stdlib's WRAPPER FUNCTION around the operation: a call
+            // whose type carries `<Time>`, so it may well perform the effect itself.
             fn("let f = {} -> perform SystemTime in monotonic {}", "f"),
-            "the body calls a function, which could perform the effect itself",
+            "the body calls a function whose type performs the effect",
         )
+
+    @Test
+    fun `a call to a function that performs nothing does not keep the install`() =
+        // `duration_zero` is `{} -> Duration`, no effect row: it cannot reach the handler.
+        assertElided(fn("let f = {} -> perform SystemTime in Time.sleep { d = duration_zero {} }", "f"))
+
+    @Test
+    fun `a provider method that builds its arguments with a pure helper installs nothing`() =
+        assertElided(fn(provider, "method"))
 
     @Test
     fun `a body that is not an operation keeps the install`() =
@@ -108,6 +120,10 @@ class StaticHandlerResolutionTest {
           attr = { it, name } -> perform Runtime in Polyglot.execute {
             on = Polyglot.eval_helper { ctx = it, source = "lambda o, n: getattr(o, n)" },
             args = [it, Polyglot.box_str { val = name, lang = "python" }],
+          },
+          method = { it, name, args } -> perform Runtime in Polyglot.execute {
+            on = Polyglot.eval_helper { ctx = it, source = "lambda o, n, *a: getattr(o, n)(*a)" },
+            args = seq::concat { xs = [it, Polyglot.box_str { val = name, lang = "python" }], ys = args },
           }
         }
     """.trimIndent()

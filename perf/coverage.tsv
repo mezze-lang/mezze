@@ -1687,3 +1687,8 @@ polyglot	py_SHARED_attr_read	45000	1e7	1	polyglot_python:3	2026-12-18
 polyglot	py_SHARED_method_invoke	113000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_SHARED_hoisted	49000	1e7	1	polyglot_python:5	2026-12-18
 polyglot	py_half_hoisted_name_boxed_per_call	51000	1e7	1	polyglot_python:6	2026-12-18
+# StaticHandlers pureCallee, 2026-12-18: a call to a named function typed as performing nothing no
+# longer keeps the install, so mezze-python `method` (seq::concat in its body) is elided. Min of N.
+# THE ATTR READ IS BIMODAL ON ONE BINARY: 43 / 45 / 72 / 75 ns across four runs — recorded as the min.
+polyglot	py_SHARED_method_invoke	88000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_SHARED_attr_read	43000	1e7	1	polyglot_python:3	2026-12-18

@@ -27,9 +27,10 @@ import com.mezze.language.typedast.*
  * - the perform FULLY discharges its body, eagerly, with nothing captured into
  * the result and no thunk — nothing outlives the handler's extent;
  * - the BODY is built only of operations of that effect, values, records,
- * sequences, variants and field reads. A CALL, a lambda, a match, a block —
- * anything that could run code this function cannot see — refuses, because
- * that code might perform the effect dynamically and would find no handler;
+ * sequences, variants, field reads, and calls to NAMED functions whose type
+ * performs nothing (see [pureCallee]). Any other call, a lambda, a match, a
+ * block — anything that could run code this function cannot see — refuses,
+ * because that code might perform the effect dynamically and find no handler;
  * - each OPERATION's body is nothing but a native call over its own
  * parameters: it performs nothing, so "is the handler still installed while
  * its operation runs" has no observable answer;
@@ -121,6 +122,11 @@ internal class StaticHandlers(private val needsDictionary: (Hash) -> Boolean) {
                 }
             }
             is TypedFieldAccess -> firstObstacle(e.record, pd)
+            is TypedCall -> when {
+                !pureCallee(e.function) -> "the body calls ${(e.function as? TypedVar)?.name ?: "a function value"}, whose type is not known to perform nothing (${e.function.type})"
+                !firstOrder(e.arg.type) -> "a call's argument has type ${e.arg.type}, which holds a function or a type variable"
+                else -> firstObstacle(e.arg, pd)
+            }
             is TypedVariantConstruct -> e.payload?.let { firstObstacle(it, pd) }
             else -> "the body contains a ${e::class.simpleName}"
         } ?: "the body contains a ${e::class.simpleName}"
@@ -165,7 +171,24 @@ internal class StaticHandlers(private val needsDictionary: (Hash) -> Boolean) {
         is TypedPerformOp ->
             e.effectHash == pd.effectHash && staticOperation(pd, e.operationName) &&
                 firstOrder(e.arg.type) && performsOnly(e.arg, pd)
+        is TypedCall -> pureCallee(e.function) && firstOrder(e.arg.type) && performsOnly(e.arg, pd)
         else -> false
+    }
+
+    /**
+     * A NAMED function whose type says it performs nothing: no effect row, or a closed
+     * and empty one. Such a call cannot reach the handler — whatever it performs, it
+     * handles itself — so it does not keep the install. An OPEN row (`<...>`, a
+     * callback's effects) or any named effect refuses, and so does a callee that is
+     * not a direct reference to a declaration or a native: a function VALUE is judged
+     * where it was made, not here. This leans on the effect checker being right about
+     * the row; the provider case that needs it is `seq::concat` building an argument
+     * list (`mezze-python`'s `method`).
+     */
+    private fun pureCallee(f: TypedExpr): Boolean {
+        if (f !is TypedVar || (f.binding !is BindingRef.ByHash && f.binding !is BindingRef.Native)) return false
+        val row = (f.type as? MezzeType.FunctionType ?: return false).effects ?: return true
+        return row.rowVar == null && row.effects.isEmpty() && row.effectInstances.isEmpty()
     }
 
     /** The operation exists, has a hash, needs no dictionary, and its body is one

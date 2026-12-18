@@ -927,3 +927,19 @@ The python attr read over the day: 190 (yesterday) → 169 → 93 → 80 → 45.
 
 What is left is the CORE, 45–49 ns against the host's 16–25, and method invoke at 113
 against 28 — its perform is not elided because the body calls `seq::concat`.
+
+## Method invoke: 113 → 88 ns, and a bimodal read (2026-12-18)
+
+`mezze-python`'s `method` builds its argument list with `seq::concat`, and a call in a
+perform's body used to keep the handler install. `StaticHandlers` now lets through a
+call to a NAMED function whose type performs nothing (see `perf/areas/effects.md`);
+35 provider sites are elided, up from 34. Method invoke **113 → 88–92 ns** (host 28).
+
+**OPEN — the attr read is BIMODAL on one binary.** Four runs of the same build gave
+43, 45, 72 and 75 ns, with the hoisted rows steady at 47–52. It is not this change: the
+slow mode appeared on a build whose `attr` is compiled identically to the committed
+one. Some runs settle ~30 ns slower — the same size as the per-call cost that was just
+removed, so a likely reading is that in those runs one of the inline operations falls
+back to its general path (a cache guard that fails, or a specialization that goes
+generic during warm-up). NOT investigated; the ledger carries the minimum, and single
+runs of this row should not be trusted in either direction until it is.
