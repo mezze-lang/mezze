@@ -232,7 +232,8 @@ class ProvenanceDiagnosticsTest {
         assertEquals(1, es.size, es.map { it.message }.toString())
         val e = es.single()
         assertEquals("1:32-1:40", at(e.loc))
-        assertTrue(e.labels.any { !it.primary && it.message == "the record passed as `order` has `id`" }, e.labels.toString())
+        assertEquals(listOf("3:13-3:26 - the record given for `order` is written here", "1:32-1:40 ^ `order` has no field `idd`"),
+            e.labels.map { "${at(it.loc)} ${if (it.primary) "^" else "-"} ${it.message}" })
         val fix = e.fixHints.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Suggestion>().single()
         assertEquals("order.id", fix.edits.single().newText)
     }
