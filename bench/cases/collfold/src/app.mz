@@ -229,6 +229,30 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 24 then do
+    let f = {} -> iter::range { start = 0, end = n }.fold { init = 0, f = { acc, x } -> if x > acc then x else acc }
+    thrice { f = f }
+    report { name = "24 range, max     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 range, max     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 range, max     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 25 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> if x % 2 == 0 then acc + x else acc }
+    thrice { f = f }
+    report { name = "25 seq, cond sum  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 seq, cond sum  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 seq, cond sum  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 26 then do
+    let f = {} -> iter::range { start = 0, end = n }.fold { init = 0, f = { acc, x } -> if x % 2 == 0 then acc + x else acc }
+    thrice { f = f }
+    report { name = "26 range, cond sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 range, cond sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 range, cond sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 27 then do
+    let f = {} -> iter::range { start = 0, end = n }.fold { init = 0, f = { acc, x } -> if x > 100000 then acc + x else acc }
+    thrice { f = f }
+    report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

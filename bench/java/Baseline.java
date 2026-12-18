@@ -336,6 +336,44 @@ public final class Baseline {
         for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldArr(0, (acc, x) -> x > acc ? x : acc);
         return r;
     }
+    // STAGES AND PREDICATES WITH A LAMBDA, the comparands for `bench/cases/collfold`
+    // kernels 17, 18, 21 and 23: the callback goes through a functional interface, as
+    // it does in the Mezze source, and the walk is over the same long[].
+    static long countArr(java.util.function.LongPredicate p) {
+        long c = 0;
+        for (long x : FOLD_ARR) if (p.test(x)) c++;
+        return c;
+    }
+    static long mapSumArr(java.util.function.LongUnaryOperator f) {
+        long acc = 0;
+        for (long x : FOLD_ARR) acc += f.applyAsLong(x);
+        return acc;
+    }
+    static long filterSumArr(java.util.function.LongPredicate p) {
+        long acc = 0;
+        for (long x : FOLD_ARR) if (p.test(x)) acc += x;
+        return acc;
+    }
+    static long countEven(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = countArr(x -> x % 2 == 0);
+        return r;
+    }
+    static long countIf(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = countArr(x -> x % 2 == 0 ? x > 10 : false);
+        return r;
+    }
+    static long filterMod3Sum(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = filterSumArr(x -> x % 3 == 0);
+        return r;
+    }
+    static long mapIfSum(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = mapSumArr(x -> x % 2 == 0 ? x : 0);
+        return r;
+    }
     static long foldSetAdd(long n) {
         long r = 0;
         for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldBoxed(FOLD_SET, 1, (acc, x) -> acc + x);
@@ -374,7 +412,11 @@ public final class Baseline {
             case 18 -> { label = "18 fold long[] max"; f = Baseline::foldArrMax; }
             case 19 -> { label = "19 fold HashSet add"; f = Baseline::foldSetAdd; }
             case 20 -> { label = "20 fold LinkedList"; f = Baseline::foldListAdd; }
-            default -> { System.out.println("usage: Baseline <1-20> <n> [recDepth]"); return; }
+            case 21 -> { label = "21 count x%2==0   "; f = Baseline::countEven; }
+            case 22 -> { label = "22 count, if      "; f = Baseline::countIf; }
+            case 23 -> { label = "23 filter%3 + sum "; f = Baseline::filterMod3Sum; }
+            case 24 -> { label = "24 map if + sum   "; f = Baseline::mapIfSum; }
+            default -> { System.out.println("usage: Baseline <1-24> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);

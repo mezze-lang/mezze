@@ -321,3 +321,29 @@ for throughput" — and had a fast path only for a power-of-two divisor.
 the same range in ONE program and requires them to agree — negative and positive
 ranges, divisors 2, 3, 4 and 8 — so it does not depend on what `%` is defined to do.
 The vector path was present in the test JVM (the availability test did not skip).
+
+## The scalar fused loop against Java (2026-12-18)
+
+Java comparands added (`bench/java/Baseline.java` 21-24: the callback through a
+functional interface, the walk over the same 200 000 longs). One regime both sides.
+
+| ps/elem | Mezze | Java | |
+|---|---|---|---|
+| count `x % 2 == 0` | 186 | 520 | ahead (vector path) |
+| filter `x % 3 == 0` then sum | 688 | 653 | level |
+| fold max | 644 | 411 | 1.6x |
+| map with an `if`, then sum | 685 | 328 | 2.1x |
+| count with an `if` | 963 | 452 | 2.1x |
+
+**Where it goes — measured by swapping the source.** The same fold over a range instead
+of a sequence: max 457 against 644, conditional sum 675 against 926. So a sequence
+element read is worth ~190-250 ps (about one cycle), and `x % 2 == 0` feeding a branch
+~220 on top of a compare (675 against 457), where Java folds it to a mask.
+
+**Done:** `SeqAccessNode.accessLongSeq` checks its bound as a long, which is the fused
+loop's own `i < SeqSize(seq)` condition, instead of narrowing first. Seq max 726 → 644,
+map-if 888 → 685, cond sum 965 → 926. (Narrowing first also accepted an index of 2^32.)
+
+**Open:** the rest of the read (`MezzeSeq.getLong` → storage type test, the non-final
+`data` field of `LongSeqStorage`, `data[offset + index]`), and how `%` is emitted in a
+tree. The count-with-`if` predicate is still called per element.

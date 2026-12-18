@@ -52,12 +52,16 @@ public abstract class SeqAccessNode extends MezzeNode {
             @Bind Node node,
             @Cached @Shared("boundsError") InlinedBranchProfile boundsErrorProfile
     ) {
-        int idx = (int) index;
-        if (idx < 0 || idx >= seq.size()) {
+        // COMPARED AS LONGS, on purpose. A fused loop's condition is `i < SeqSize(seq)`,
+        // a long comparison against this same size; written in the long domain, the
+        // upper check here is that condition again and the compiler drops it. Narrowing
+        // first (`(int) index >= size`) made it a different comparison that stayed in
+        // every iteration — and silently accepted an index of 2^32.
+        if (index < 0 || index >= seq.size()) {
             boundsErrorProfile.enter(node);
             throw new ArrayIndexOutOfBoundsException("Index " + index + " out of bounds for sequence of length " + seq.size());
         }
-        return seq.getLong(idx);
+        return seq.getLong((int) index);
     }
 
     /**
