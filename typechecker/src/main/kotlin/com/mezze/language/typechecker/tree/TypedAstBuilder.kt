@@ -1870,7 +1870,26 @@ class TypedAstBuilder(
             ?: importedImpl?.effect?.localName
             ?: performerToEffect[performerName]
             ?: error("Performer '$performerName' has no resolvable effect — cannot build handler chain entry")
-        val effectHash = resolveEffectHash(effectName)
+        // AN IMPORTED IMPL NAMES ITS EFFECT IN ITS OWN MODULE, NOT IN THIS ONE. The impl
+        // carries the effect only as a NAME (`impl Random for SeededRandom`), and
+        // resolving that name here finds a LOCAL effect of the same name first. A
+        // program that declared its own `effect Random` (or `Args`, or any stdlib
+        // effect's name) therefore pushed the stdlib handler under the USER effect's
+        // identity, and every stdlib operation that performed the real one found no
+        // handler: I0004 at run time, in a program `mez check` accepted. So for an
+        // imported impl the import context — the declarations that came WITH it — is
+        // asked first; a local impl keeps the local-first order.
+        // `importedEffects` holds only effects imported BY NAME; the effect of an imported
+        // impl that the program did not also import is carried in `effectsByHash`
+        // ("needed for machinery"). Both are asked, and a name that means two different
+        // imported effects answers nothing rather than guessing.
+        // `implDeclarations` is the module's own impls PLUS the imported ones (the same
+        // objects), so "imported" is identity with the import context's entry, not
+        // absence from that table.
+        val isImportedImpl = importedImpl != null && (implDecl == null || implDecl === importedImpl)
+        val effectHash =
+            (if (isImportedImpl) importedEffectIdentity(effectName) else null)
+                ?: resolveEffectHash(effectName)
 
         val paramsExpr = handler.params?.let(params)
 
@@ -2215,6 +2234,15 @@ class TypedAstBuilder(
             it.append(parentVarName)
             it.append(name)
         }.buildHash()
+
+    /** The identity of the IMPORTED effect called [effectName], if exactly one is. */
+    private fun importedEffectIdentity(effectName: String): Hash? {
+        val ctx = importContext ?: return null
+        val found = LinkedHashSet<Hash>()
+        ctx.importedEffects[effectName]?.let { found += it.identity }
+        for (d in ctx.effectsByHash.values) if (d.name == effectName) found += d.identity
+        return found.singleOrNull()
+    }
 
     internal fun resolveEffectHash(effectName: String): Hash {
         val decl = registry.lookupEffect(effectName)

@@ -8739,7 +8739,33 @@ way to force. Either way the stub must stop returning `true` unconditionally.
 
 Probe kept at the reproduction above; it needs no build (`mez dev --no-watch`).
 
-## A user effect named like a stdlib effect breaks the stdlib one (2026-12-18, OPEN)
+## A user effect named like a stdlib effect breaks the stdlib one (2026-12-18, FIXED the same day — one residual OPEN)
+
+**FIXED** in `TypedAstBuilder.buildHandlerRef`. A bytecode dump of the repro showed the
+two identities directly: with a user `effect Random`, `PushHandlerChainScoped` carried
+the USER effect's hash while `PerformD random_int` carried the stdlib's; without the
+clash both carried the stdlib's. `perform <Impl>` resolved the impl's effect BY NAME in
+the performing module, where a local effect of that name wins. An IMPORTED impl now
+takes its effect from the import context first (`importedEffects`, then `effectsByHash`,
+which is where the effect of an imported impl lives when the program did not import the
+effect itself), and only a name that means exactly one imported effect is accepted.
+
+Two attempts were no-ops before that, and the reason is worth keeping: the builder's
+`implDeclarations` is the module's own impls PLUS the imported ones, so "not in that
+table" never identifies an imported impl. Identity with the import context's entry does.
+
+`UserEffectNamedLikeStdlibTest` (3, each through a real import): `effect Random`,
+`effect Args`, and the other direction — a LOCAL impl still reaches the LOCAL effect.
+The two stdlib cases failed on both no-op attempts, which is their fails-without-the-fix
+run.
+
+**RESIDUAL, OPEN, NOT TESTED:** effect ROWS are still keyed by name. A program that
+performs its own `Random.one {}` under only the stdlib's `SeededRandom` would presumably
+have the row's `Random` discharged by the wrong handler and fail at run time. Reasoned
+from the code (`TypedAstBuilder` notes the row carries names), not run.
+
+The original report follows.
+
 
 Declaring `effect Args` in a program makes `std::effects::args::argv` stop working, with
 no diagnostic at check time and an internal error at run time. `mez check` passes.
