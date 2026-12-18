@@ -751,6 +751,9 @@ object ChainCanonicalizer {
     }
 
     private fun isFoldBodyEmittable(body: NodeIR): Boolean = when (body) {
+        // A conditional at the ROOT — a max, a min, a guarded update. Same grammar as
+        // an arithmetic root, one level up: see `isPureArithTree`'s IfIR case.
+        is IfIR -> isPureArithTree(body, 0)
         // Pattern 1: inline binary op with ReadLocal operands — the common
         // case for sum/product fold bodies after the compiler inlines arith.
         is InlineBinaryOpIR -> {
@@ -887,6 +890,27 @@ object ChainCanonicalizer {
                     isPureArithTree(node.left, depth + 1) && isPureArithTree(node.right, depth + 1)
                 else -> false
             }
+            // A CHOICE between two such trees — `if x > acc then x else acc`. Still pure
+            // and still total: the condition compares trees, the branches are trees.
+            // Without it a max, a min, a clamp or a "count if" was refused and the
+            // WHOLE fold ran natively, calling the folder per element: measured
+            // 2026-12-18 on `bench/cases/collfold`, 9 400 ps/elem for a max against
+            // 106 for `acc + x` over the same sequence — 90x for one `if`.
+            is IfIR -> isFoldCondition(node.cond, depth + 1) &&
+                isPureArithTree(node.thenBr, depth + 1) && isPureArithTree(node.elseBr, depth + 1)
+            else -> false
+        }
+    }
+
+    /** A comparison of two fold trees, or `and`/`or` of such. Mirrors the emitter's
+     *  `BytecodeCompiler.isFoldCondition`; the two must agree. */
+    private fun isFoldCondition(node: NodeIR, depth: Int): Boolean {
+        if (depth > FOLD_TREE_MAX_DEPTH || node !is InlineBinaryOpIR) return false
+        return when (node.op) {
+            InlineOp.EQ, InlineOp.NEQ, InlineOp.LT, InlineOp.LE, InlineOp.GT, InlineOp.GE ->
+                isPureArithTree(node.left, depth + 1) && isPureArithTree(node.right, depth + 1)
+            InlineOp.AND, InlineOp.OR ->
+                isFoldCondition(node.left, depth + 1) && isFoldCondition(node.right, depth + 1)
             else -> false
         }
     }

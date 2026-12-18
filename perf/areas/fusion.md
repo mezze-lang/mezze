@@ -152,3 +152,32 @@ iterative cursor over `LongTrieSetStorage` yielding unboxed longs — so the cal
 inlined and nothing is copied or boxed. That is a new source kind in the fusion IR plus
 its emission, and the storage needs a non-recursive walk. NO JAVA COMPARAND exists for
 set traversal yet; one is owed before a ratio is quoted.
+
+## A fold with an `if` in its callback fuses — 9 400 → 2 715 ps/elem (2026-12-18)
+
+EVERY sequence-fold row in the ledger before today folded `init = 0, acc + x`, which
+`FoldToSumRewriter` turns into a sum: the callback never ran. `bench/cases/collfold`
+gained kernels 9–12 to keep it in the loop, 200 000 elements, steady passes:
+
+| fold | ps/elem |
+|---|---|
+| seq, `acc + x`, `init = 1` | 107 |
+| seq, max — `if x > acc then x else acc` | **9 400** → **2 715** |
+| list, `acc + x`, `init = 1` | 1 297 |
+| set, `acc + x`, `init = 1` | 12 764 |
+
+The fold-tree grammar took arithmetic over the two parameters and nothing else, so one
+`if` — a max, a min, a clamp, a "count if" — refused the folder, a refused folder
+declines the whole chain, and the fold ran natively with a call per element. The
+grammar now admits `if <comparison of trees> then <tree> else <tree>`, at the root or
+nested, in both `ChainCanonicalizer` and the emitter (`emitFoldTree`'s `IfIR` case).
+
+OPEN, in the order they will be taken:
+- **2 715 is not ~300.** The fused conditional is still ~25x a plain add. Not profiled;
+  a boxed accumulator or conditional result is the first suspect.
+- **`&&` in the condition does not fuse** — the body does not arrive with an inline AND
+  node. `ConditionalFoldFusionTest` pins its ANSWER and says so.
+- the list fold (1 297) and the set fold (12 764; see the section above — promotion is
+  measured worse, it needs a cursor source);
+- folds whose callback is a call, a `let` or a record accumulator: still refused here,
+  though the emitter has a "keep the loop and call the folder" mode.

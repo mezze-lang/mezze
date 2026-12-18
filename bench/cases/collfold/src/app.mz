@@ -115,6 +115,37 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "6 sorted_set       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "6 sorted_set       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "6 sorted_set       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  ## 9-12. A REAL FOLD. Every kernel above folds `init = 0, acc + x`, which the
+  ## compiler rewrites to a SUM — the callback never runs. These keep it in the loop:
+  ## `init = 1` is refused by the sum rewrite, and a max has no rewrite at all. Added
+  ## 2026-12-18 when a set fold with a real callback measured 12 ns an element and its
+  ## promoted (sequence) form 17, with no seq row to compare either against.
+  else if k == 9 then do
+    let f = {} -> seq::fold { xs = base, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "9 seq, init=1      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 seq, init=1      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 seq, init=1      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 10 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> if x > acc then x else acc }
+    thrice { f = f }
+    report { name = "10 seq, max        ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 seq, max        ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 seq, max        ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 11 then do
+    let s1 = set::from_seq { xs = base }
+    let f = {} -> set::fold { s = s1, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "11 set, init=1     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 set, init=1     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 set, init=1     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
+    let l1 = list::from_seq { xs = base }
+    let f = {} -> list::fold_left { xs = l1, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

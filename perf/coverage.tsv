@@ -1722,3 +1722,10 @@ polyglot	py_SHARED_method_invoke_pass3	59000	1e7	1	polyglot_python:4	2026-12-18
 # one array, 2026-12-18. PASS 3. Before: invoke 59.
 polyglot	py_SHARED_method_invoke_pass3	32000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_SHARED_attr_read_pass3	16000	1e7	1	polyglot_python:3	2026-12-18
+# REAL FOLDS, first rows ever (every earlier seq fold row was `init = 0, acc + x`, rewritten to a SUM).
+# bench/cases/collfold k9-k12, 200 000 elems, bounded, capped, steady passes, sums checked, 2026-12-18.
+seq	fold_real_add_init1	107	2e5	200000	collfold:9	2026-12-18
+seq	fold_real_max_before_conditional_fusion	9400	2e5	200000	collfold:10	2026-12-18
+seq	fold_real_max	2715	2e5	200000	collfold:10	2026-12-18
+list	fold_left_real_add_init1	1297	2e5	200000	collfold:12	2026-12-18
+set	fold_real_add_init1	12764	2e5	200000	collfold:11	2026-12-18

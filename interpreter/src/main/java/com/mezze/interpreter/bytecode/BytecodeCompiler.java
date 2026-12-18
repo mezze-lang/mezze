@@ -7295,7 +7295,32 @@ public final class BytecodeCompiler {
             return isPureArithFoldTree(bin.getLeft(), accParam, elemParam, depth + 1)
                     && isPureArithFoldTree(bin.getRight(), accParam, elemParam, depth + 1);
         }
+        // A CHOICE between two trees — `if x > acc then x else acc`. The comparison
+        // is not an accumulator value, which is why comparisons stay out of the
+        // arithmetic case above; here it only ever feeds the branch. Mirrors
+        // `ChainCanonicalizer.isPureArithTree`'s IfIR case.
+        if (node instanceof IfIR i) {
+            return isFoldCondition(i.getCond(), accParam, elemParam, depth + 1)
+                    && isPureArithFoldTree(i.getThenBr(), accParam, elemParam, depth + 1)
+                    && isPureArithFoldTree(i.getElseBr(), accParam, elemParam, depth + 1);
+        }
         return false;
+    }
+
+    /** A comparison of two fold trees, or `and`/`or` of such. */
+    static boolean isFoldCondition(NodeIR node, int accParam, int elemParam, int depth) {
+        if (depth > FOLD_TREE_MAX_DEPTH || !(node instanceof InlineBinaryOpIR bin)) return false;
+        switch (bin.getOp()) {
+            case EQ, NEQ, LT, LE, GT, GE -> {
+                return isPureArithFoldTree(bin.getLeft(), accParam, elemParam, depth + 1)
+                        && isPureArithFoldTree(bin.getRight(), accParam, elemParam, depth + 1);
+            }
+            case AND, OR -> {
+                return isFoldCondition(bin.getLeft(), accParam, elemParam, depth + 1)
+                        && isFoldCondition(bin.getRight(), accParam, elemParam, depth + 1);
+            }
+            default -> { return false; }
+        }
     }
 
     /**
@@ -7358,6 +7383,48 @@ public final class BytecodeCompiler {
     /** Begin the BDSL operation for an arithmetic [op]; the caller emits both
      *  operands and then calls {@link #endInlineArithOp}. Split from
      *  {@link #emitInlineOpTwoLocals} so an operand can itself be a tree. */
+    /** Emit a condition {@link #isFoldCondition} accepted: the same `Direct*`
+     *  comparison the unfused folder would run, over fold trees. */
+    private void emitFoldCondition(NodeIR node, int accParam, int elemParam,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal accLocal,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal xLocal,
+                                   SynthRec elemSynth,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal companionLocal,
+                                   MezzeBytecodeRootNodeGen.Builder b) {
+        InlineBinaryOpIR bin = (InlineBinaryOpIR) node;
+        InlineOp op = bin.getOp();
+        boolean logical = op == InlineOp.AND || op == InlineOp.OR;
+        switch (op) {
+            case EQ -> b.beginDirectEqual();
+            case NEQ -> b.beginDirectNotEqual();
+            case LT -> b.beginDirectLessThan();
+            case LE -> b.beginDirectLessThanOrEqual();
+            case GT -> b.beginDirectGreaterThan();
+            case GE -> b.beginDirectGreaterThanOrEqual();
+            case AND -> b.beginDirectAnd();
+            case OR -> b.beginDirectOr();
+            default -> throw new IllegalStateException("emitFoldCondition: " + op);
+        }
+        if (logical) {
+            emitFoldCondition(bin.getLeft(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+            emitFoldCondition(bin.getRight(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+        } else {
+            emitFoldTree(bin.getLeft(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+            emitFoldTree(bin.getRight(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+        }
+        switch (op) {
+            case EQ -> b.endDirectEqual();
+            case NEQ -> b.endDirectNotEqual();
+            case LT -> b.endDirectLessThan();
+            case LE -> b.endDirectLessThanOrEqual();
+            case GT -> b.endDirectGreaterThan();
+            case GE -> b.endDirectGreaterThanOrEqual();
+            case AND -> b.endDirectAnd();
+            case OR -> b.endDirectOr();
+            default -> throw new IllegalStateException("emitFoldCondition: " + op);
+        }
+    }
+
     private void beginInlineArithOp(InlineOp op, MezzeBytecodeRootNodeGen.Builder b) {
         switch (op) {
             case ADD -> b.beginDirectAdd();
@@ -7404,6 +7471,14 @@ public final class BytecodeCompiler {
                               SynthRec elemSynth,
                               com.oracle.truffle.api.bytecode.BytecodeLocal companionLocal,
                               MezzeBytecodeRootNodeGen.Builder b) {
+        if (node instanceof IfIR i) {
+            b.beginConditional();
+              emitFoldCondition(i.getCond(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              emitFoldTree(i.getThenBr(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              emitFoldTree(i.getElseBr(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+            b.endConditional();
+            return;
+        }
         if (node instanceof InlineBinaryOpIR bin) {
             beginInlineArithOp(bin.getOp(), b);
               emitFoldTree(bin.getLeft(), accParam, elemParam, accLocal, xLocal,
