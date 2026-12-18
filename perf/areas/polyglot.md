@@ -986,3 +986,23 @@ the two new inline polyglot operations — makes a blocklisted method reachable 
 runtime compilation. WHAT IT DOES NOT: no image was produced, so nothing was RUN
 natively; `native-server-test` and any native timing are still owed and need a machine
 that can give the build its heap.
+
+## JS and JVM at steady state (2026-12-18)
+
+The same three-pass change, applied to `polyglot_js` and `polyglot_jvm`:
+
+| row | pass 1 | pass 2 | pass 3 | single-pass ledger | host Java |
+|---|---|---|---|---|---|
+| JVM read | 17 | 3 | **3** | 105 | — |
+| JVM invoke | 65 | 36 | **29** | 166 | — |
+| JS property read | 139 | 135 | **130** | 204 | 9.3 |
+| JS method invoke | 169 | 163 | **161** | 238 | 23 |
+
+**JVM interop was almost entirely the harness**: a read is 3 ns once the loop is
+compiled. Every JVM figure in this file before today (100, 105, 210, 166, the chain
+rows) measured an interpreter start-up over a 2e6 window.
+
+**JS is flat across passes, so its 130 ns is real** — 14x the host, and now the largest
+interop gap by far (python is 1.9x). JS runs in an INNER context (the provider does not
+declare `shared_context`), and the earlier finding stands until re-checked: a message
+with an argument through an inner-context proxy does not partially evaluate.

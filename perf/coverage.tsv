@@ -1699,3 +1699,9 @@ polyglot	py_SHARED_attr_read_pass3	30000	1e7	1	polyglot_python:3	2026-12-18
 polyglot	py_SHARED_method_invoke_pass3	58000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_SHARED_hoisted_pass3	36000	1e7	1	polyglot_python:5	2026-12-18
 polyglot	py_half_hoisted_pass3	32000	1e7	1	polyglot_python:6	2026-12-18
+# polyglot_js / polyglot_jvm with three timed passes, 2026-12-18 — PASS 3 (steady state).
+# Single-pass rows of the same day: js read 204, invoke 238; jvm read 105, invoke 166.
+polyglot	js_property_read_pass3	130000	1e7	1	polyglot_js:3	2026-12-18
+polyglot	js_method_invoke_pass3	161000	1e7	1	polyglot_js:4	2026-12-18
+polyglot	jvm_read_pass3	3000	2e6	1	polyglot_jvm:4	2026-12-18
+polyglot	jvm_invoke_pass3	29000	2e6	1	polyglot_jvm:5	2026-12-18
