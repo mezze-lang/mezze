@@ -146,6 +146,48 @@ class ProvenanceDiagnosticsTest {
         assertTrue(told.contains("1:9-1:12 - `x` is Bool here"), told.toString())
     }
 
+    @Test
+    fun `a result no impl gives labels the arm that made it that type`() {
+        val told = one(
+            """
+            type T = | A, B |
+
+            let f = { t, x } -> match t is
+              A -> "a"
+              B -> x + 1
+            """,
+        )
+        assertTrue(told[0].startsWith("V0408 @5:8-5:12"), told[0])
+        assertTrue(told.contains("4:8-4:10 - the `A` arm is Str"), told.toString())
+    }
+
+    @Test
+    fun `a function passed where an operator takes a value is described by its call, not its type variables`() {
+        val told = one("let add = { x, y } -> x + y\n\nlet inc = { x } -> x\nlet r = add { x = 1, y = inc }")
+        assertTrue(told[0].endsWith("and here `y` is a function, one called as `f { x = … }`."), told[0])
+        assertTrue(told.contains("1:23-1:27 - `+` is used here"), told.toString())
+    }
+
+    @Test
+    fun `two fields of a constructor given each other's values are reported as swapped, not as an infinite type`() {
+        val es = errors(
+            """
+            type Tree 'a = | Leaf, Node { left: Tree 'a, val: 'a, right: Tree 'a } |
+
+            let insert = { tree, v } -> match tree is
+              Leaf -> Node { left = Leaf, val = v, right = Leaf }
+              Node { left, val, right } -> Node { left = val, val = left, right }
+            """,
+        )
+        assertEquals(1, es.size, es.map { it.message }.toString())
+        val e = es.single()
+        assertEquals("`val` must be a whole Tree 'a, but `left` is one of the values a Tree 'a holds", e.message)
+        assertEquals("5:57-5:60", at(e.loc))
+        assertEquals(listOf("`val` and `left` look swapped"), e.hints)
+        val fix = e.fixHints.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Suggestion>().single()
+        assertEquals(listOf("val", "left"), fix.edits.map { it.newText })
+    }
+
     // ---- blame: the place to change ----------------------------------------------
 
     @Test

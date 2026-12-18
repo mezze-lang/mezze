@@ -1090,7 +1090,11 @@ class Checker(internal val input: CoreInput) {
         for (o in mine) if (o.assoc.values.any { !s.isUnbound(s.prune(it)) } && !o.args.all { s.isUnbound(s.prune(it)) } && !abilities.couldGive(o)) {
             if (abilities.unmet?.invoke(o) != true) throw TypeError("no-impl", "no impl of ${o.ability.name} gives what this use's result must be").worded {
                 val result = o.assoc.values.firstOrNull { !s.isUnbound(s.prune(it)) }?.let { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) }
-                Faults.noImplProduces(o.ability.name, result ?: "?", o.site, o.args.map { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) })
+                val f = Faults.noImplProduces(o.ability.name, result ?: "?", o.site, o.args.map { prettyPrintType(diag?.shown(it) ?: s.resolve(it)) })
+                // What made the result that type: the other arm, the other branch, the annotation.
+                val why = o.assoc.values.firstOrNull { !s.isUnbound(s.prune(it)) }?.let { diag?.resultLabels(it, f.loc) }.orEmpty()
+                if (why.isEmpty()) f else com.mezze.language.typechecker.TypeCheckError(f.message, f.loc, errorType = f.errorType, code = f.code,
+                    hints = f.hints, fixHints = f.fixHints, labels = f.labels + why)
             }
         }
         for (o in mine) { o.args.forEach(s::generalize); o.assoc.values.forEach(s::generalize) }

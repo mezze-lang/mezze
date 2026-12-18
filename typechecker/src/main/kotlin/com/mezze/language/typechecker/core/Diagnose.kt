@@ -470,6 +470,20 @@ internal class Diagnosis(private val c: Checker) {
         return com.mezze.language.parsedast.diagnostics.Label.secondary(m.loc, "$who is $shownType here")
     }
 
+    /**
+     * Why a use's result [t] is the type it is: the other arm or branch it was set against, where a join made it so; else the
+     * place its variable was made that type. None at or around [primary].
+     */
+    fun resultLabels(t: MezzeType, primary: Loc?): List<com.mezze.language.parsedast.diagnostics.Label> {
+        val (m, _) = madeAt(t) ?: return emptyList()
+        val shownType = prettyPrint(shown(t))
+        if (shownType.contains('\'')) return emptyList()
+        m.site?.against?.let { (loc, who) ->
+            if (primary == null || !overlaps(loc, primary)) return listOf(com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "$who $shownType"))
+        }
+        return listOfNotNull(madeLabel(t, null, primary))
+    }
+
     /** A label at the value a `let` gave the name written at [at], when it is one, saying it is [type] there. */
     private fun letLabel(at: Loc?, type: MezzeType, primary: Loc?, named: String? = null): com.mezze.language.parsedast.diagnostics.Label? {
         val value = valueOf(at ?: return null) ?: return null
@@ -541,6 +555,38 @@ internal class Diagnosis(private val c: Checker) {
                 val ok = if (asked == IntType) text.toLongOrNull() != null else text.toDoubleOrNull() != null
                 if (ok) listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(at, text, "write the number without quotes")) else emptyList()
             } else emptyList(),
+        )
+    }
+
+    /**
+     * The occurs check failing at a field of a record literal written at [site] — the field asks for a type that holds the
+     * value's own type (`left: Tree 'a` given `val`, an `'a`): placed at the field, worded as the value being one of the
+     * things the field's type holds; where another field of the literal is given this field's name, the two are swapped.
+     */
+    private fun holdsItself(site: Site, x: TypeError): TypeChecker.TypeCheckError? {
+        val (lit, _) = records[site.loc ?: return null] ?: return null
+        val path = site.prefix + x.path
+        if (path.isEmpty() || path.any { it.kind != MismatchStep.Kind.FIELD || it.name == null }) return null
+        val fields = path.map { it.name!! }
+        val entry = fieldEntry(lit, fields) ?: return null
+        val at = entry.value?.loc ?: entry.loc ?: return null
+        val holder = shown(x.right ?: return null)
+        val name = fields.joinToString(".")
+        val given = (entry.value as? ParsedIdentifier)?.localName ?: entry.name.takeIf { entry.value == null }
+        // `left = val, val = left`: each field given the other's name.
+        val other = lit.entries.filterIsInstance<ParsedRecordEntry.Field>().firstOrNull { o ->
+            o !== entry && given != null && o.name == given && (o.value as? ParsedIdentifier)?.localName == fields.last()
+        }
+        val h = prettyPrint(holder)
+        return TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", loc = at, code = ErrorCode.T0201_TYPE_MISMATCH,
+            message = "`$name` must be a whole $h, but ${given?.let { "`$it`" } ?: "this"} is one of the values a $h holds",
+            labels = listOfNotNull(other?.let { o -> (o.value?.loc ?: o.loc)?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "and `${o.name}` is given `${fields.last()}`") } }),
+            hints = if (other != null) listOf("`$name` and `${other.name}` look swapped") else emptyList(),
+            fixHints = if (other != null && given != null) listOf(
+                com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(at, fields.last(), "swap the two values")
+                    .and(com.mezze.language.parsedast.diagnostics.FixHint.Edit(other.value?.loc ?: other.loc!!, given)),
+            ) else emptyList(),
         )
     }
 
@@ -761,6 +807,13 @@ internal class Diagnosis(private val c: Checker) {
         skolem(x)?.let { throw it }
         callerRowsJoined(x, site)?.let { throw it }
         site.operator?.let { (op, left) -> if (x.kind == "mismatch" && operatorSides(op, left, shown(site.left ?: if (site.flip) b else a))) return }
+        // A field of a record literal given a value its type would have to hold inside itself (`left = val` in a tree): the field's fault.
+        if (x.kind == "infinite") holdsItself(site, x)?.let { f ->
+            inOperation(f, f.loc)?.let { throw it }
+            family("RecordField")
+            solving += Entry(group, 0, seq++, f)
+            return
+        }
         infinite(x, site)?.let { fault ->
             inOperation(fault, site.loc)?.let { throw it }
             family(site.errorContext?.let { it::class.simpleName } ?: (site.context ?: "?").substringBefore(" '").substringBefore(" for ").substringBefore(" on ").take(48))
@@ -1002,7 +1055,11 @@ internal class Diagnosis(private val c: Checker) {
         if (fnSide != null) {
             val p = (fnSide as? ParsedIdentifier)?.localName
             val g = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == p }
-            val fn = prettyPrint(if (fnSide === op.left) args.last() else args.first())
+            // A function shown by what it is called with (`{ x }`), never by the type variables of its type.
+            val fnType = if (fnSide === op.left) args.last() else args.first()
+            val takes = ((fnType as? FunctionType)?.paramType as? RecordType)?.fields?.keys
+            val fn = if (takes != null) "one called as `${if (takes.isEmpty()) "f {}" else "f { ${takes.joinToString(", ") { "$it = …" }} }"}`"
+                else prettyPrint(fnType).let { t -> if (t.contains('\'')) "not a value" else t }
             val via = if (owner == name) "`$name` uses" else "`$name` is `$owner` given some of its arguments, and `$owner` uses"
             val side = if (fnSide === op.left) "left" else "right"
             val what = if (g != null) "`$p`" else "its $side side"
@@ -1012,6 +1069,7 @@ internal class Diagnosis(private val c: Checker) {
                 message = "Cannot use '${op.op.symbol}' on a function: $via `${op.op.symbol}`${if (g != null) " on `$p`" else ""} " +
                     "(line ${op.loc.startLine}, col ${op.loc.startCol}), and here $what is a function, $fn.",
                 loc = g?.value?.loc ?: call?.loc ?: o.site, code = ErrorCode.V0402_ABILITY_NOT_SATISFIED,
+                labels = listOf(com.mezze.language.parsedast.diagnostics.Label.secondary(op.loc, "`${op.op.symbol}` is used here")),
                 hints = listOf("`${op.op.symbol}` takes values, not functions: call the function to get its result (`f { … }`), or pass a value"),
             ))
             return true
