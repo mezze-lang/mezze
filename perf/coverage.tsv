@@ -1586,3 +1586,18 @@ calls	self_rec_depth1024_recursion	2084000	2e6	1024	surface:37	2026-12-18
 # polyglot_jvm row 11 (REPAIRED chain x3, got=-14000000): 287 ns vs ~225 for chain x2,
 # so a real extra chain link is ~60 ns (the withdrawn error-path figure was 288).
 polyglot	jvm_chain3_repaired	287000	2e6	1	polyglot_jvm:11	2026-12-18
+# LOOP FORMS, bench/cases/constrained_call, 1e9 iterations (steady state), bounded regime,
+# capped, sums identical (6999999979). 2026-12-18.
+calls	loop_constrained_call_expr_position	537	1e9	1	constrained_call:1	2026-12-18
+calls	loop_plain_call_expr_position	541	1e9	1	constrained_call:4	2026-12-18
+calls	loop_constrained_call_let_in_do_BEFORE	740	1e9	1	constrained_call:2	2026-12-18
+calls	loop_constrained_call_let_in_do	591	1e9	1	constrained_call:2	2026-12-18
+calls	loop_plain_call_let_in_do	592	1e9	1	constrained_call:3	2026-12-18
+# RETRACTS "a constrained call inside a do-block loop is 4.8x" (area page, no kernel): the
+# constraint is FREE in every position (537 vs 541, 591 vs 592) — the call is specialised
+# and inlined away. What cost was the `let`: it sent the loop to the flag-based fallback,
+# 740 ps against 537. With lets admitted to the direct-while block form: 591 (1.25x).
+# WINDOW WARNING: at 5e7 iterations these same loops read ~1 300-1 900 ps. That is tier
+# transition, not steady state: the root is OSR-compiled at tier 2, deoptimises at loop
+# exit, and a later long call can sit in TIER-1 code for the whole call (35% of samples
+# in OptimizedCallTarget.onLoopCount). Trivial counter loop: tier 2 0.45 ns, tier 1 0.67.

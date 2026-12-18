@@ -1,0 +1,12 @@
+[package]
+name = "constrained_call"
+version = "0.1.0"
+
+[[app]]
+name = "constrained_call"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

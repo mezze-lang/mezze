@@ -13,7 +13,7 @@
 | `clamp` | 5 187 |  |  | — | surface:30 |
 | `divide` | **UNMEASURED** | | | | |
 | `from_nat` | **UNMEASURED** | | | | |
-| `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, polyglot_js, polyglot_jvm, polyglot_numpy, polyglot_python, polyglot_tax, random_cost, recfields, recordcost, recsplit, seqsurface, setprobe, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
+| `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, constrained_call, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, polyglot_js, polyglot_jvm, polyglot_numpy, polyglot_python, polyglot_tax, random_cost, recfields, recordcost, recsplit, seqsurface, setprobe, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
 | `gcd` | **UNMEASURED** | | | | |
 | `is_even` | **UNMEASURED** | | | | |
 | `is_odd` | **UNMEASURED** | | | | |

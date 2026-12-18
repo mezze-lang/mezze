@@ -1,0 +1,58 @@
+# constrained_call — "a constrained call inside a do-block loop is 4.8x the same call at
+# top level" stood on an area page with no kernel and no ledger row. This is the kernel.
+#
+# One function with an ability constraint, called from four loops that differ ONLY in
+# the syntactic position of the call:
+#   1  expression position, in the tail call's argument
+#   2  bound with `let` inside a `do` block, then used
+#   3  the same as 2 but the callee is UNCONSTRAINED (a plain Int function) — the control
+#      that says whether a difference is about the constraint or about `do`
+#   4  the unconstrained callee in expression position
+# One kernel per process, full warm pass before timing, sums printed.
+use std::effects::log::{ println, Console, Log }
+use std::effects::time::{ monotonic, SystemTime }
+use std::effects::args::{ SystemArgs, argv }
+use std::datetime::{ Duration, sub_duration, duration_to_nanos }
+use std::collections::seq
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let smaller: { a: 'a, b: 'a } with Ord 'a -> 'a = { a, b } -> if a < b then a else b
+let smaller_int: { a: Int, b: Int } -> Int = { a, b } -> if a < b then a else b
+
+let k1 = { i, acc } -> if i <= 0 then acc
+  else k1 { i = i - 1, acc = acc + smaller { a = i, b = 7 } }
+
+let k2 = { i, acc } -> if i <= 0 then acc
+  else do
+    let s = smaller { a = i, b = 7 }
+    k2 { i = i - 1, acc = acc + s }
+
+let k3 = { i, acc } -> if i <= 0 then acc
+  else do
+    let s = smaller_int { a = i, b = 7 }
+    k3 { i = i - 1, acc = acc + s }
+
+let k4 = { i, acc } -> if i <= 0 then acc
+  else k4 { i = i - 1, acc = acc + smaller_int { a = i, b = 7 } }
+
+let run = { k, n } ->
+  if k == 1 then k1 { i = n, acc = 0 }
+  else if k == 2 then k2 { i = n, acc = 0 }
+  else if k == 3 then k3 { i = n, acc = 0 }
+  else k4 { i = n, acc = 0 }
+
+pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 50000000 }
+  run { k = k, n = n }
+  let t0 = monotonic {}
+  let g = run { k = k, n = n }
+  let t1 = monotonic {}
+  println { msg = "k$(int::to_str { n = k })  $(int::to_str { n = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } * 1000 / n }) ps/iter  sum=$(int::to_str { n = g })" }

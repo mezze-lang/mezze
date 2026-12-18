@@ -1853,6 +1853,26 @@ public final class BytecodeCompiler {
                             // because no test in the suite performs an effect
                             // from a statement inside a tail loop.
                             for (com.mezze.language.truffleir.StmtIR st : loopStmts) {
+                                if (st instanceof com.mezze.language.truffleir.StmtIR.Let let) {
+                                    // Admitted by stlLetIsLoopSafe. Emitted exactly as
+                                    // the ordinary block emitter emits a non-top-level,
+                                    // non-lambda let — SourceSection + StatementTag
+                                    // around the store when a source is attached — so
+                                    // it stays breakpointable and a reparse for
+                                    // instrumentation produces the same shape.
+                                    final boolean letDebug = currentSource != null;
+                                    int[] letRange = letDebug
+                                            ? toStatementCharRange(currentSource, let.getSrc(), false)
+                                            : null;
+                                    if (letRange != null) b.beginSourceSection(letRange[0], letRange[1]);
+                                    if (letDebug) b.beginTag(com.oracle.truffle.api.instrumentation.StandardTags.StatementTag.class);
+                                    b.beginStoreLocal(localMap[let.getSlot() - argCount]);
+                                    emitNode(let.getValue(), b, argCount, localMap);
+                                    b.endStoreLocal();
+                                    if (letDebug) b.endTag(com.oracle.truffle.api.instrumentation.StandardTags.StatementTag.class);
+                                    if (letRange != null) b.endSourceSection();
+                                    continue;
+                                }
                                 NodeIR stNode =
                                     ((com.mezze.language.truffleir.StmtIR.Expr) st).getNode();
                                 if (canYieldSuspended(stNode)) {
@@ -11089,7 +11109,8 @@ public final class BytecodeCompiler {
      * The self tail call at the end of a BLOCK branch, or null when this
      * branch is not that shape.
      *
-     * NARROW ON PURPOSE: every statement must be a bare native call, which is
+     * NARROW ON PURPOSE: every statement must be a bare native call (or, since
+     * 2026-12-18, a `let` that {@link #stlLetIsLoopSafe} admits), which is
      * exactly what a mut op lowers to (`incr { n = c, delta = 1 }` is a
      * `CallNativeIR` in statement position) and is the shape this was measured
      * on. A native is not a user function, so a statement cannot itself be the
@@ -11111,10 +11132,56 @@ public final class BytecodeCompiler {
         if (call.getArgs().size() != paramCount) return null;
         if (blk.getStmts().isEmpty()) return null;
         for (com.mezze.language.truffleir.StmtIR st : blk.getStmts()) {
+            if (st instanceof com.mezze.language.truffleir.StmtIR.Let let) {
+                if (!stlLetIsLoopSafe(let)) return null;
+                continue;
+            }
             if (!(st instanceof com.mezze.language.truffleir.StmtIR.Expr ex)) return null;
             if (!(ex.getNode() instanceof com.mezze.language.truffleir.CallNativeIR)) return null;
         }
         return call;
+    }
+
+    /**
+     * May a `let` inside a block-bodied tail loop be emitted as a plain store in the
+     * direct-while body?
+     *
+     * <p>WHY THIS WAS ADDED. A `let` is the most ordinary statement a loop body has:
+     * <pre>
+     *   go = { i, acc } -> if i <= 0 then acc
+     *                      else do let s = f { a = i }
+     *                              go { i = i - 1, acc = acc + s }
+     * </pre>
+     * and the guard above admitted only bare native calls, so EVERY such loop fell to the
+     * flag-based fallback. Measured on bench/cases/constrained_call at 1e9 iterations,
+     * two loops identical but for `let`: 537 ps in expression position against 740 with
+     * the binding — 1.38x for writing the loop the way people write loops.
+     *
+     * <p>THE CONDITIONS, each one a way the plain store could differ from the ordinary
+     * block emitter:
+     * <ul>
+     *   <li>(The debugger's wrapping is NOT a condition: the emission site writes the
+     *       same SourceSection and StatementTag the ordinary emitter does. A first
+     *       version refused whenever a source was attached, which is nearly always, and
+     *       so never fired — caught by the path test, not by a value test.)
+     *   <li>NOT a top-level entry let, which must also publish to the context's globals.
+     *   <li>NOT a lambda, whose binding the emitter records for devirtualisation.
+     *   <li>NO tail call inside the value: hoisting one into the loop body would turn a
+     *       tail call into a non-tail one.
+     *   <li>CANNOT YIELD A SUSPENSION, so nothing needs intercepting before the store.
+     * </ul>
+     * A let's slot is written before it is read on every iteration, so its lifetime
+     * becoming the loop body — the concern recorded above — changes nothing observable.
+     * The slot is NOT entered in the fusion-peel map; a use is then a plain local read,
+     * which is correct and merely declines one optimisation inside the loop body.
+     */
+    private boolean stlLetIsLoopSafe(com.mezze.language.truffleir.StmtIR.Let let) {
+        if (entryTopLevelLets.containsKey(let)) return false;
+        NodeIR v = let.getValue();
+        if (v instanceof MakeLambdaIR) return false;
+        if (hasTailCall(v)) return false;
+        if (canYieldSuspended(v)) return false;
+        return true;
     }
 
     private void stlEmitParamUpdate(java.util.List<NodeIR> args,

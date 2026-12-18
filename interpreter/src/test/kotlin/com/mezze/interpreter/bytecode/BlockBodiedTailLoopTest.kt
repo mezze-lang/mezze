@@ -222,4 +222,93 @@ class BlockBodiedTailLoopTest {
             "expected the hermeticity refusal, got: ${err.message}",
         )
     }
+
+    // ==================== `let` in the loop body (2026-12-18) ====================
+
+    /** THE PATH: a loop whose body binds a `let` must not fall to the flag fallback. */
+    @Test
+    fun `a let-bodied tail loop takes the direct-while path`() {
+        val r = MezzeTestHelper.run(
+            """
+            let go = { i, acc } ->
+              if i <= 0 then acc
+              else do
+                let s = if i < 7 then i else 7
+                go { i = i - 1, acc = acc + s + s }
+            go { i = 10, acc = 0 }
+            """.trimIndent(),
+        )
+        // A single-use let of a call is inlined away before emission and then takes
+        // plain `direct-while`, which tests nothing here; a CONDITIONAL value used TWICE
+        // survives as a real binding. min(i,7) over 10..1 is 7+7+7+7+6+5+4+3+2+1 = 49.
+        kotlin.test.assertEquals(98L, r)
+        kotlin.test.assertTrue(
+            emitted.any { it.startsWith("block-while:") },
+            "a let in the loop body sent the loop to the flag-based path. Emitted: $emitted",
+        )
+    }
+
+    /** Each iteration must see ITS OWN binding, not the previous iteration's. */
+    @Test
+    fun `a let is rebound on every iteration`() {
+        // s = i * i differs every time; a stale slot would repeat a square.
+        // 5*5 + 4*4 + 3*3 + 2*2 + 1*1 = 55.
+        kotlin.test.assertEquals(
+            55L,
+            MezzeTestHelper.run(
+                """
+                let go = { i, acc } ->
+                  if i <= 0 then acc
+                  else do
+                    let s = i * i
+                    go { i = i - 1, acc = acc + s }
+                go { i = 5, acc = 0 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /** Two lets, the second reading the first, and both feeding the parameter update. */
+    @Test
+    fun `lets may depend on each other and on the parameters`() {
+        // a = i + 1, b = a * 2; acc += b - a = i + 1. Sum over 4..1 of (i+1) = 5+4+3+2 = 14.
+        kotlin.test.assertEquals(
+            14L,
+            MezzeTestHelper.run(
+                """
+                let go = { i, acc } ->
+                  if i <= 0 then acc
+                  else do
+                    let a = i + 1
+                    let b = a * 2
+                    go { i = i - 1, acc = acc + (b - a) }
+                go { i = 4, acc = 0 }
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    /** A let and a mut statement together, in source order. */
+    @Test
+    fun `a let coexists with a statement`() {
+        kotlin.test.assertEquals(
+            30L,
+            MezzeTestHelper.run(
+                """
+                use std::effects::mutation::{ LocalMut, int_to_mut, read_int, incr }
+                let main = {} -> perform LocalMut in do
+                  let c = int_to_mut { n = 0 }
+                  let go = { i } ->
+                    if i <= 0 then 0
+                    else do
+                      let d = i * 2
+                      incr { n = c, delta = d }
+                      go { i = i - 1 }
+                  go { i = 5 }
+                  read_int { n = c }
+                main {}
+                """.trimIndent(),
+            ),
+        )
+    }
 }

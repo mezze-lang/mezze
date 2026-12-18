@@ -215,9 +215,13 @@ measured replacement.
   content-identity, bimorphic site, a HOF copy each) and it is MODULE-SENSITIVE:
   adding an unrelated declaration took it to 2 102. Mono resolves both refs
   `inst=null`.
-- **A constrained call inside a do-block loop is 4.8x the same call at top
-  level** (3 004 ps against 622). The remainder is a non-inlined call through
-  the trampoline; the 39x that used to sit on top of it was the by-name lookup.
+- ~~**A constrained call inside a do-block loop is 4.8x the same call at top
+  level** (3 004 ps against 622).~~ **RETRACTED 2026-12-18.** This line had no kernel and
+  no ledger row. `bench/cases/constrained_call` is the kernel: the constraint is free in
+  every position (537 vs 541 ps, 591 vs 592) because the call is specialised and inlined
+  away. What cost was the `let` in the loop body, which sent the loop to the flag-based
+  fallback — 740 ps against 537. Lets are now admitted to the direct-while block form:
+  591 ps (1.25x). See "Loop forms" below.
 
 ## Self-recursion: 4.5x Java per frame, and a 450-FRAME CEILING (2026-12-15)
 
@@ -806,3 +810,31 @@ The 256 MB row is why the default is not larger: unwinding a stack that deep is 
 enormous, and it turned a clean error into a minute-long silent death. Only this one
 thread gets the reservation, where raising `-Xss` would give it to every platform thread.
 Not changed: `mez dev` / RuntimeServer, and recursion depth inside spawned tasks.
+
+## Loop forms, and why short windows lie about them (2026-12-18)
+
+A self-tail-recursive function is emitted in one of four forms, fastest first:
+
+| form | when | trivial body |
+|---|---|---|
+| FUSED | pure arithmetic countdown, nothing in the body | ~0.22 ns |
+| direct-while | branch is a bare self tail call | ~0.45 ns (tier 2) |
+| block-while | branch is a block of native statements **and, now, lets** ending in the tail call | — |
+| flag-fallback | anything else | ~1.4x direct |
+
+`FUSED` is a hard-coded special case; a loop that does real work never lands on it, so
+comparing a real loop against a fused one measures the body, not a defect.
+
+**`let` in a loop body** — the most ordinary statement there is — used to force the
+fallback. Admitted to block-while when the value is not a lambda, contains no tail call
+and cannot suspend; emitted with the same SourceSection + StatementTag as the ordinary
+block emitter, so it stays breakpointable. 740 → 591 ps at steady state. Pinned by
+`BlockBodiedTailLoopTest` (path AND values: rebinding per iteration, dependent lets, a
+let beside a mut statement).
+
+**Measure loops at 1e9, not 5e7.** A loop root is OSR-compiled at tier 2 on its first long
+call, deoptimises when the loop exits, and on a later long call can be entered through
+TIER-1 code and stay there for the whole call — Truffle cannot replace a running tier-1
+loop. A sampling profile of the "slow" loop showed 35% of time in
+`OptimizedCallTarget.onLoopCount`, which only first-tier code maintains. At 5e7
+iterations these kernels read 1 300–1 900 ps; at 1e9, 540–740.
