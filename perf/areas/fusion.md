@@ -418,3 +418,16 @@ deliberately left on the native walk — they can stop at the first element (`se
 exiting at once: 14 µs over 200 000) and a copy up front would cost ~700 µs. A full
 `any` scan over a set is therefore still 8 400 ps/elem; closing that needs a walk that
 copies in chunks.
+
+## A plain sum over a sequence was 4.4x slower than a fold (2026-12-18)
+
+`seq::fold { init = 0, f = { acc, x } -> acc + x }` is rewritten to a sum, and a
+no-stage sum over a raw sequence took `BuiltinSumLongSeq` — a SCALAR loop, written for
+native images where there is no vector intrinsic. The same fold with `init = 1` cannot
+be rewritten, takes the generic path, reaches the long pipeline and vectorises:
+501 ps/elem against 113. The branch is now taken only in a native image.
+
+| `collfold` k2, ps/elem | before | after |
+|---|---|---|
+| 200 000 elements | 501 | **132** |
+| 100 elements | 277 | 241 |

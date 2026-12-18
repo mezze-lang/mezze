@@ -66,7 +66,7 @@
 
 `all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `keys_seq`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `values_seq`, `zip_maps`
 
-## Rows that bind to no declared op (4)
+## Rows that bind to no declared op (5)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,6 +74,7 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `map::fold_values_vs_java_2195` | 6 311 | collfold:7 |
 | `map::get_miss` | 5 976 | mapsurface:2 |
 | `map::java_hashmap_entries_to_kv` | 3 710 103 | scratch MB.java:3 |
 | `map::java_hashmap_keys_handfilled` | 1 780 525 | scratch MB.java:2 |

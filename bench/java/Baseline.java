@@ -354,6 +354,22 @@ public final class Baseline {
         for (long x : FOLD_ARR) if (p.test(x)) acc += x;
         return acc;
     }
+    // A MAP FOLD: `map::fold { m, init, f = { acc, k, v } -> acc + v }` — the comparand
+    // for `collfold` kernel 7. A HashMap<Long, Long> with the same 200 000 keys, walked
+    // by entry, the folder a three-argument lambda.
+    interface Fold3 { long apply(long acc, long k, long v); }
+    static final java.util.HashMap<Long, Long> FOLD_MAP = new java.util.HashMap<>();
+    static { for (int i = 0; i < FOLD_ELEMS; i++) FOLD_MAP.put((long) i, (long) i); }
+    static long foldMap(long init, Fold3 f) {
+        long acc = init;
+        for (var e : FOLD_MAP.entrySet()) acc = f.apply(acc, e.getKey(), e.getValue());
+        return acc;
+    }
+    static long foldMapValues(long n) {
+        long r = 0;
+        for (long i = n / FOLD_ELEMS; i > 0; i--) r = foldMap(0, (acc, k, v) -> acc + v);
+        return r;
+    }
     static long countEven(long n) {
         long r = 0;
         for (long i = n / FOLD_ELEMS; i > 0; i--) r = countArr(x -> x % 2 == 0);
@@ -416,7 +432,8 @@ public final class Baseline {
             case 22 -> { label = "22 count, if      "; f = Baseline::countIf; }
             case 23 -> { label = "23 filter%3 + sum "; f = Baseline::filterMod3Sum; }
             case 24 -> { label = "24 map if + sum   "; f = Baseline::mapIfSum; }
-            default -> { System.out.println("usage: Baseline <1-24> <n> [recDepth]"); return; }
+            case 25 -> { label = "25 fold HashMap v "; f = Baseline::foldMapValues; }
+            default -> { System.out.println("usage: Baseline <1-25> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);

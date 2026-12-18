@@ -1794,3 +1794,9 @@ sorted_set	count_scan	3874	2e7	200000	setprobe:10	2026-12-18
 set	count_scan_small	2014	2e7	2000	setprobe:8	2026-12-18
 sorted_set	count_scan_small	3819	2e7	2000	setprobe:10	2026-12-18
 set	any_full_scan_NOT_promoted	8428	2e7	200000	setprobe:7	2026-12-18
+# A NO-STAGE SUM OVER A SEQ takes the generic fused path on the JVM (the scalar node is for native images),
+# 2026-12-18. collfold k2 `fold { init = 0, acc + x }` (rewritten to a sum). Before: 501 (200 000), 277 (100 elems).
+seq	sum_via_fold_rewrite	132	2e5	200000	collfold:2	2026-12-18
+seq	sum_via_fold_rewrite_small	241	3e7	100	collfold:2	2026-12-18
+# Java comparand: HashMap<Long,Long> folded by entry with a 3-arg lambda (Baseline 25) = 2 195. Mezze map::fold:
+map	fold_values_vs_java_2195	6311	2e5	200000	collfold:7	2026-12-18

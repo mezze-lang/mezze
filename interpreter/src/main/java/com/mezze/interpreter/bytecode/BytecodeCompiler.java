@@ -5749,7 +5749,15 @@ public final class BytecodeCompiler {
             // which threads init and dispatches the add polymorphically.
             boolean longZeroInit = a.initExpr() instanceof LongLitIR ll
                     && ll.getValue() == 0L;
-            if (rawXsExpr != null && isSumSink && !hasStages && longZeroInit) {
+            // ON THE JVM THIS "FAST PATH" IS THE SLOW ONE. The node is a scalar loop,
+            // chosen because a native image has no vector intrinsic; the generic path
+            // below reaches the long pipeline, which vectorises. MEASURED 2026-12-18,
+            // `bench/cases/collfold`, 200 000 Ints: `fold { init = 0, acc + x }` (which
+            // FoldToSumRewriter turns into this sum) 487 ps/elem, the same fold with
+            // `init = 1` (which cannot take this branch) 110. A plain sum was 4.4x
+            // slower than a fold doing the same additions. So: native image only.
+            if (rawXsExpr != null && isSumSink && !hasStages && longZeroInit
+                    && com.oracle.truffle.api.TruffleOptions.AOT) {
                 b.beginBuiltinSumLongSeq();
                   emitNode(rawXsExpr, b, argCount, localMap);
                 b.endBuiltinSumLongSeq();
