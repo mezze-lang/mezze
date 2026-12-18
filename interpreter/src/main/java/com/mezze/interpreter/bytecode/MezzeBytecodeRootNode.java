@@ -876,6 +876,54 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     }
 
     /**
+     * {@link InlineForeignExecuteArgs} for a literal PREFIX joined to a sequence —
+     * `execute { on = f, args = seq::concat { xs = [o, name], ys = rest } }`, a fixed
+     * prefix followed by the caller's own arguments. It is how a provider forwards a
+     * method call (`mezze-python`'s `method`; a seq literal cannot end in a spread),
+     * and it was the one python row left above the host after the plain literal form:
+     * 59 ns against 28, because the list was concatenated into a new sequence and
+     * then copied.
+     *
+     * <p>The prefix arrives as the variadic operands and the spread as one sequence;
+     * the array the guest is called with is built once, here. Same marshalling and
+     * the same first-errored-foreign rule as the other forms, applied across prefix
+     * then spread, in order.
+     */
+    @Operation
+    public static final class InlineForeignExecuteSpread {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                MezzeSeq<?> rest,
+                @Variadic Object[] prefix,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            int n = rest.size();
+            Object[] args = new Object[prefix.length + n];
+            com.mezze.interpreter.values.MezzeForeign bad = null;
+            for (int i = 0; i < args.length; i++) {
+                Object x = i < prefix.length ? prefix[i] : rest.get(i - prefix.length);
+                if (x instanceof com.mezze.interpreter.values.MezzeForeign a) {
+                    if (a.isErrored() && bad == null) bad = a;
+                    x = a.getDelegate();
+                }
+                args[i] = x;
+            }
+            if (bad != null) return bad;
+            try {
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        lib.execute(f.getDelegate(), args), f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeFailure(f, t);
+            }
+        }
+
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, Object rest, @Variadic Object[] prefix) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeGenericSpread(f, prefix, rest);
+        }
+    }
+
+    /**
      * polyglot::check, inlined. `check` sends the guest NO message — it reads our own
      * MezzeForeign's errored flag and returns ok(empty) — yet it measured ~146 ns a
      * call, which is the WRAPPER and not the work. That matters out of proportion to

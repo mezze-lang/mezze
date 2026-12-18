@@ -1759,6 +1759,17 @@ public final class PolyglotNatives {
         return inInnerContext(args, null, () -> execute(args));
     }
 
+    /** {@link #executeGeneric} for a prefix followed by a spread sequence
+     *  (InlineForeignExecuteSpread): the two are joined into the array form. */
+    @TruffleBoundary
+    public static Object executeGenericSpread(Object fObj, Object[] prefix, Object rest) {
+        if (!(rest instanceof MezzeSeq<?> seq)) throw notASeq(rest, "args");
+        Object[] all = new Object[prefix.length + seq.size()];
+        System.arraycopy(prefix, 0, all, 0, prefix.length);
+        for (int i = 0; i < seq.size(); i++) all[prefix.length + i] = seq.get(i);
+        return executeGeneric(fObj, all);
+    }
+
     /** The failure half of an execute whose caller already used a cached library. */
     @TruffleBoundary
     public static MezzeForeign executeFailure(MezzeForeign f, Throwable t) {

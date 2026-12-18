@@ -258,6 +258,27 @@ public final class BytecodeCompiler {
      * they are covered; the precompiled stdlib snapshot needs checking
      * separately.
      */
+    /**
+     * `__native_seq_concat { xs = [literal…], ys = e }` as {prefix literal, e}, or null.
+     * `seq::concat` is a one-line wrapper around that native and is inlined into its
+     * caller, so this is the form a `seq::concat` with a literal left side arrives in.
+     */
+    private static NodeIR[] literalPrefixConcat(NodeIR args) {
+        if (!(args instanceof CallNativeIR cn) || !"__native_seq_concat".equals(cn.getName())) return null;
+        NodeIR xs = null, ys = null;
+        if (cn.getArgs().size() == 2) {
+            xs = cn.getArgs().get(0);
+            ys = cn.getArgs().get(1);
+        } else if (cn.getArg() instanceof MakeRecordIR rec && rec.getFields().size() == 2) {
+            for (FieldIR fld : rec.getFields()) {
+                if ("xs".equals(fld.getName())) xs = fld.getValue();
+                else if ("ys".equals(fld.getName())) ys = fld.getValue();
+            }
+        }
+        if (!(xs instanceof MakeSeqIR lit) || ys == null || lit.getElements().isEmpty() || !literalSeqOnly(lit)) return null;
+        return new NodeIR[] { lit, ys };
+    }
+
     /** Every element written out, none spread. */
     private static boolean literalSeqOnly(MakeSeqIR lit) {
         for (SeqElementIR el : lit.getElements()) {
@@ -4036,6 +4057,23 @@ public final class BytecodeCompiler {
                                 emitNode(((SeqElementIR.Regular) el).getNode(), b, argCount, localMap);
                             }
                             b.endInlineForeignExecuteArgs();
+                            return;
+                        }
+                        // A literal PREFIX joined to a sequence — `seq::concat { xs = [o, name],
+                        // ys = rest }`, which is how a provider forwards a method call (a seq
+                        // literal cannot END in a spread). The sequence is the first operand
+                        // after the receiver, the prefix the variadic ones.
+                        NodeIR[] joined = exOn == null ? null : literalPrefixConcat(exArgs);
+                        if (joined != null) {
+                            MakeSeqIR prefix = (MakeSeqIR) joined[0];
+                            recordFusedEmit("inline-foreign-execute-spread:" + recName);
+                            b.beginInlineForeignExecuteSpread();
+                            emitNode(exOn, b, argCount, localMap);
+                            emitNode(joined[1], b, argCount, localMap);
+                            for (SeqElementIR el : prefix.getElements()) {
+                                emitNode(((SeqElementIR.Regular) el).getNode(), b, argCount, localMap);
+                            }
+                            b.endInlineForeignExecuteSpread();
                             return;
                         }
                         if (exOn != null && exArgs != null) {

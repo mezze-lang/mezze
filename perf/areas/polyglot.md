@@ -1043,3 +1043,22 @@ does not yet have: `shared_context = true`; `eval_helper` for its helper lambdas
 positional `*a` method arguments; `ints_array` / `floats_array`; the launcher `self`
 entry; `python.PythonPath` under `options_if_installed`. None of today's runtime work
 needs a provider change — it applies to the provider as already vendored.
+
+## Method invoke: 59 → 32 ns, against the host's 28 (2026-12-18, evening)
+
+`mezze-python`'s `method` forwards its call as
+`args = seq::concat { xs = [it, name], ys = args }` — a fixed prefix and the caller's
+arguments. (A seq literal cannot END in a spread, P0104, so the provider cannot write
+`[it, name, ...args]`; that was tried and reverted.) `seq::concat` is a one-line wrapper
+that is inlined, so the argument arrives as `__native_seq_concat { xs = [literal], ys }`;
+that shape now feeds `InlineForeignExecuteSpread`, which builds the guest's array once
+from the prefix operands and the sequence.
+
+| row, pass 3 | before | after | host Java |
+|---|---|---|---|
+| method invoke | 59 ns | **32** | 28 |
+| attr read | 16 | 16 / 18 | 16 |
+| hoisted | 26 | 30 | 25 |
+
+**Python interop is at the host on every row measured**: read 16 vs 16, hoisted 26–30
+vs 25, method invoke 32 vs 28. Yesterday's single-pass figures were 190, 65 and 220.
