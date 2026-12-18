@@ -19,7 +19,7 @@
 | `normal_pdf` | **UNMEASURED** | | | | |
 | `random_boolean` | **UNMEASURED** | | | | |
 | `random_element` | **UNMEASURED** | | | | |
-| `random_float` | 3 696 |  |  | — | random_cost:4 |
+| `random_float` | 3 664 |  |  | — | random_cost:4 |
 | `random_int` | 9 542 |  |  | — | random_cost:2 |
 | `random_nat` | **UNMEASURED** | | | | |
 | `random_range` | **UNMEASURED** | | | | |
@@ -39,8 +39,8 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
-| `random::random_int_1to1_no_draw` | 6 048 | random_cost:2 |
-| `random::random_int_wide` | 9 127 | random_cost:3 |
+| `random::random_int_1to1_no_draw` | 2 354 | random_cost:2 |
+| `random::random_int_wide` | 4 463 | random_cost:3 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `random::set`) are NOT counted here — the scan looks for

@@ -177,6 +177,50 @@ Four changes, in the order found:
 | 2 arguments, handler carrying a value (k22) | 2 500 |
 
 Every kernel before these performed `one: {}`, so an operation WITH arguments had never
-been priced. OPEN, next: one argument — `TrampolineRootNode.normalizeArgs` calls the
+been priced. **CLOSED the same day — see the next section.** The leads as first written: one argument — `TrampolineRootNode.normalizeArgs` calls the
 boundaried `isSingleParamRawRecord` (a field lookup by NAME) on every call when the
 callee has one parameter; two arguments — ~2 ns unexplained, to be profiled.
+
+## An operation's arguments are free (2026-12-18)
+
+`bench/cases/effectsurface`, 1e8, one install, bounded, capped, sums equal:
+
+| operation | before | after |
+|---|---|---|
+| no arguments (k3) | 557 | 507–541 |
+| 1 argument (k20) | **9 950** | **567** |
+| 2 arguments (k21) | 2 500 | 597 |
+| 2 arguments, handler carrying a value (k22) | 2 500 | 565 |
+
+and `random_cost`, 2e8, which performs `random_int { min, max }`:
+
+| kernel | this morning | after the generator | after this | Java |
+|---|---|---|---|---|
+| `random_int` 1..1 (never draws) | 8 973 | 6 048 | **2 354** | — |
+| `random_int` wide | 15 942 | 9 127 | **4 463** | 2 334 |
+| `random_float` (no arguments) | 7 865 | 3 696 | 3 664 | — |
+
+Both causes were in `TrampolineRootNode`, the root every function WITH parameters is
+entered through when it is called with a record — so this is not specific to effects;
+effects are where every call takes that entry.
+
+1. **One parameter: a boundary and a lookup by NAME on every call.** `normalizeArgs`
+   asked `isSingleParamRawRecord` — "does this record name my parameter, or IS it my
+   parameter?" — through a `@TruffleBoundary` each time. The answer depends only on the
+   record's shape, so it is now remembered for two shapes (one per answer).
+   9 950 → ~1 730.
+2. **The argument record's storage was never scalar-replaced.** A profile of k21 put
+   87% of the samples on ONE line — `longFields[loc.index]` in `MezzeRecord.getField`,
+   reached from `unpackRecord` — and the run allocated 75 GB of `long[]`. The record
+   object itself was virtualised; its long array was not, because the field's location
+   was read off `rec.shape`, which the compiler could not see as a constant even after
+   the `rec.getShape() == cachedShape` guard, and an array read at an unknown index
+   forces the array to exist. `unpackRecord` now reads through the cached shape
+   (`MezzeRecord.getFieldKnownShape`). 2 500 → ~597, and one argument → 567.
+
+The wide random draw is 1.9x Java (was 6.8x this morning). `EffectOpArgumentsTest`
+holds the VALUES — argument order across two written orders, mixed Int/Float/Str,
+a carrying handler, one-parameter callees of both kinds; the harness is interpreter-only,
+so the speed is held by the rows above, not by a test.
+
+NOT CHECKED: `MezzeFunctionRootNode` has the same guard-then-`getField` shape (line ~556).

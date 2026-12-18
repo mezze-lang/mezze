@@ -1639,3 +1639,12 @@ effects	op_no_args	557	1e8	1	effectsurface:3	2026-12-18
 effects	op_1_arg	9950	1e8	1	effectsurface:20	2026-12-18
 effects	op_2_args	2500	1e8	1	effectsurface:21	2026-12-18
 effects	op_2_args_carrying_handler	2500	1e8	1	effectsurface:22	2026-12-18
+# ARGUMENTS ON AN EFFECT OPERATION ARE FREE, 2026-12-18 (TrampolineRootNode: one-parameter
+# check cached per shape; argument unpack reads through the constant shape). Same regime.
+effects	op_no_args	507	1e8	1	effectsurface:3	2026-12-18
+effects	op_1_arg	567	1e8	1	effectsurface:20	2026-12-18
+effects	op_2_args	597	1e8	1	effectsurface:21	2026-12-18
+effects	op_2_args_carrying_handler	565	1e8	1	effectsurface:22	2026-12-18
+random	random_int_1to1_no_draw	2354	2e8	1	random_cost:2	2026-12-18
+random	random_int_wide	4463	2e8	1	random_cost:3	2026-12-18
+random	random_float	3664	2e8	1	random_cost:4	2026-12-18

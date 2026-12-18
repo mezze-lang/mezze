@@ -229,6 +229,30 @@ public final class MezzeRecord implements TruffleObject {
     }
 
     /**
+     * {@link #getField(int)} for a caller that has ALREADY checked
+     * {@code getShape() == knownShape} against a shape it holds as a compilation
+     * constant. Reading the location off that constant, rather than off
+     * {@code this.shape}, is what lets the storage array index fold.
+     *
+     * <p>WHY IT MATTERS, measured 2026-12-18 on `bench/cases/effectsurface` k21
+     * (an effect operation with two Int arguments): 87% of the samples sat on the
+     * `longFields[loc.index]` line of the plain accessor, reached from
+     * `TrampolineRootNode.unpackRecord`, and the run allocated 75 GB of `long[]`.
+     * The record OBJECT was scalar-replaced; its long array was not, because an
+     * array read at an index the compiler cannot see forces the array to exist.
+     * A shape guard on `rec.getShape()` did not make `this.shape` inside the
+     * accessor a constant.
+     */
+    public Object getFieldKnownShape(Shape knownShape, int fieldIndex) {
+        FieldLocation loc = knownShape.getFieldLocation(fieldIndex);
+        return switch (loc.storageType) {
+            case LONG -> longFields[loc.index];
+            case DOUBLE -> doubleFields[loc.index];
+            case OBJECT -> objectFields[loc.index];
+        };
+    }
+
+    /**
      * Get field by name (slow path - uses string lookup).
      */
     @TruffleBoundary

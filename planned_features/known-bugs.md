@@ -8774,9 +8774,20 @@ effects are being confused by NAME somewhere between the install and the perform
 Found by accident: `bench/cases/effectsurface` gained an `effect Args` for new kernels
 and died at startup with `Expected MezzeSeq for field 'xs', got: MezzeSuspend`.
 
-**NOT ESTABLISHED:** where the confusion is (typechecker effect resolution, the effect
-hash, or the handler-chain lookup), and whether it is specific to `Args` or holds for any
-stdlib effect name (`Random`, `Console`, …). Not yet probed with a second name.
+**IT IS GENERAL** (probed the same day with a second name). A user `effect Random`
+beside `perform SeededRandom { seed = 42 } in … random_int { min = 5, max = 5 }` gives
+
+    error[I0004]: Effect operation `random_int` ran with no handler in scope, and its
+    suspended result reached rendering (to_str / to_dbg).
+
+and renaming the user effect to `Other` prints `r = 5`. So: ANY user effect that shares
+a stdlib effect's name disconnects that stdlib effect's handler from its performs, in a
+program that type-checks.
+
+**NOT ESTABLISHED:** where the confusion is — the install (`perform SeededRandom`
+resolving its impl's effect by NAME in the user module, and finding the user's) or the
+perform inside the stdlib function. The handler is evidently pushed under one effect
+identity and looked up under another.
 
 ## `IterCursorTest`: "mapper ran 0 times" — an intermittent race in the async early-return path (2026-12-18, OPEN)
 

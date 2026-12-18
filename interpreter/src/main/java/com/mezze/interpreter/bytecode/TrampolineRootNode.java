@@ -421,7 +421,7 @@ public final class TrampolineRootNode extends RootNode {
             // verbatim. Boundary to keep PE from following into string
             // comparison code at every recursive inlining level.
             if (parameterCount == 1
-                    && isSingleParamRawRecord(rec)) {
+                    && isSingleParamRawRecordShaped(rec)) {
                 return args;
             }
             Object[] flat = new Object[closureCount + parameterCount];
@@ -441,6 +441,44 @@ public final class TrampolineRootNode extends RootNode {
      * function expects the raw record as its argument, not an unpacked
      * field).
      */
+    /**
+     * The two shapes {@link #isSingleParamRawRecord} has already answered for, one
+     * per answer, so a one-parameter callee does not cross a boundary and look its
+     * parameter up BY NAME on every call.
+     *
+     * <p>MEASURED 2026-12-18, `bench/cases/effectsurface`, 1e8, one install: an
+     * effect operation with no arguments 557 ps, with TWO 2 500, with ONE 9 950 —
+     * the one-argument case was the slowest because it alone took this check, and
+     * the check was the only per-call boundary left on the path.
+     *
+     * <p>Sound because the answer is a function of the record's SHAPE and nothing
+     * else: whether the shape has a field named like the parameter. Same scheme as
+     * {@link #completeShape}; a third shape simply takes the boundary.
+     */
+    @CompilerDirectives.CompilationFinal
+    private com.mezze.interpreter.values.MezzeRecord.Shape singleParamNamedShape;
+    @CompilerDirectives.CompilationFinal
+    private com.mezze.interpreter.values.MezzeRecord.Shape singleParamRawShape;
+
+    private boolean isSingleParamRawRecordShaped(com.mezze.interpreter.values.MezzeRecord rec) {
+        com.mezze.interpreter.values.MezzeRecord.Shape shape = rec.getShape();
+        if (shape != null) {
+            if (shape == singleParamNamedShape) return false;
+            if (shape == singleParamRawShape) return true;
+        }
+        boolean raw = isSingleParamRawRecord(rec);
+        if (shape != null) {
+            if (raw && singleParamRawShape == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                singleParamRawShape = shape;
+            } else if (!raw && singleParamNamedShape == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                singleParamNamedShape = shape;
+            }
+        }
+        return raw;
+    }
+
     @CompilerDirectives.TruffleBoundary
     private boolean isSingleParamRawRecord(com.mezze.interpreter.values.MezzeRecord rec) {
         // A dict param missing from the record is filled in unpackRecordSlow —
@@ -454,10 +492,13 @@ public final class TrampolineRootNode extends RootNode {
         Object shape = rec.getShape();
         int[] indices = cachedFieldIndices;
         if (shape == cachedShape && indices != null) {
+            // The CONSTANT shape, not rec's own: see MezzeRecord.getFieldKnownShape.
+            com.mezze.interpreter.values.MezzeRecord.Shape known =
+                (com.mezze.interpreter.values.MezzeRecord.Shape) cachedShape;
             for (int i = 0; i < parameterCount; i++) {
                 int fi = indices[i];
                 if (fi >= 0) {
-                    flat[closureCount + i] = rec.getField(fi);
+                    flat[closureCount + i] = rec.getFieldKnownShape(known, fi);
                 } else if (cachedMissingDicts != null && cachedMissingDicts[i] != null) {
                     flat[closureCount + i] = cachedMissingDicts[i];
                 }

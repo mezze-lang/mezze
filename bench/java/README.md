@@ -55,6 +55,7 @@ to show what elision is worth (47x) and as the cautionary example.
 | carried **spread** | 3 127 | 210 | **14.9x** | `recsplit` k5 |
 | **random** draw, wide | 24 940 | 2 311 | **10.8x** | `random_cost` k3 |
 | **random** draw, wide — 2026-12-18, bounded, 2e8 | 9 127 | 2 334 | **3.9x** (was 6.8x at 15 942 the same morning) | `random_cost` k3 |
+| **random** draw, wide — 2026-12-18, after the argument-record fix | 4 463 | 2 334 | **1.9x** | `random_cost` k3 |
 | carried **spread**, local loop — 2026-12-18 | 431 | — | at the explicit update (427) | `recsplit` k13 |
 | counted loop | 208 | 50 **(RETRACTED — vectorised)** | — | `coresurface` k1 |
 | counted loop, honest comparand | 208 | **782** (k5 dependent chain) | **0.27x — MEZZE WINS 3.8x** | `coresurface` k1 |
