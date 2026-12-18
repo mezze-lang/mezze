@@ -1,6 +1,7 @@
 package com.mezze.language.typechecker.module
 
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.parsedast.diagnostics.FixHint
 import com.mezze.language.parser.MezzeParser
 import com.mezze.language.typechecker.ModuleResolver
 import com.mezze.language.typechecker.TypeChecker
@@ -38,7 +39,7 @@ class UserWordsMessageTest {
         return f.errors.single()
     }
 
-    /** [e] is over the [nth] [snippet] on line [line] of [src] (lines and columns from 1, the end inclusive). */
+    /** [e] is over the [last [snippet] on line [line] of [src] (lines and columns from 1, the end inclusive). */
     private fun assertAt(e: TypeChecker.TypeCheckError, src: String, line: Int, snippet: String, nth: Int = 1) {
         val text = src.lines()[line - 1]
         var at = -1
@@ -50,6 +51,20 @@ class UserWordsMessageTest {
 
     private fun assertHint(e: TypeChecker.TypeCheckError, hint: String) =
         assertTrue(hint in e.hints, "hint `$hint` among ${e.hints}")
+
+    /** [e] offers the fix [message], whose one edit puts [text] at the [last [snippet] on [line] of [src] ([at] it). */
+    private fun assertFix(
+        e: TypeChecker.TypeCheckError, message: String, text: String, src: String, line: Int, snippet: String,
+        at: FixHint.Placement = FixHint.Placement.REPLACE,
+    ) {
+        val fix = e.fixHints.filterIsInstance<FixHint.Suggestion>().singleOrNull { it.message == message }
+            ?: error("no fix `$message` among ${e.fixHints}")
+        val edit = fix.edits.single()
+        assertEquals(text, edit.newText)
+        assertEquals(at, edit.at)
+        val col = src.lines()[line - 1].lastIndexOf(snippet) + 1
+        assertEquals(listOf(line, col, line, col + snippet.length - 1), listOf(edit.loc.startLine, edit.loc.startCol, edit.loc.endLine, edit.loc.endCol))
+    }
 
     // ---- cluster 1: no solver words ----
 
@@ -134,6 +149,8 @@ class UserWordsMessageTest {
         val src = "let n = [1, 2].sizee {}\n"
         val e = rejected(src)
         assertEquals("`Seq` has no method `sizee` — did you mean `size`?", e.message)
+        assertEquals(ErrorCode.T0206_METHOD_NOT_FOUND, e.code)
+        assertFix(e, "call `size`", "size", src, 1, "sizee")
     }
 
     @Test
@@ -158,6 +175,39 @@ class UserWordsMessageTest {
         assertTrue(e.hints.any { it.contains("match x is Err { error } -> … Ok { val } -> …") }, e.hints.toString())
     }
 
+    @Test
+    fun `a misspelled method called on a case names the variant and the method meant`() {
+        val src = "type Color = | Red, Green |\nability Describe for 'a where { describe: { it: 'a } -> Str }\n" +
+            "impl Describe for Color where { describe = { it } -> \"c\" }\nlet s = Red.descibe {}\n"
+        val e = rejected(src)
+        assertEquals(ErrorCode.T0206_METHOD_NOT_FOUND, e.code)
+        assertEquals("`Color` has no method `descibe` — did you mean `describe`?", e.message)
+        assertFix(e, "call `describe`", "describe", src, 4, "descibe")
+    }
+
+    @Test
+    fun `a record alias built as a newtype is built as a record`() {
+        val src = "type Point = { x: Int, y: Int }\nlet p = Point.(1)\n"
+        val e = rejected(src)
+        assertEquals("`Point` is a record type, not a newtype: build it as a record, `{ x = …, y = … }`, not `Point.(…)`", e.message)
+    }
+
+    @Test
+    fun `an ability written as a type shows the constraint in a form that parses`() {
+        val src = "ability Sh for 'a where { sh: { it: 'a } -> Str }\nlet f = { x: Sh } -> 1\n"
+        val e = rejected(src)
+        assertEquals(ErrorCode.V0712_NOT_A_TYPE_NAME, e.code)
+        assertTrue(e.message.contains("`{ it: 'a } with Sh 'a -> Int`"), e.message)
+    }
+
+    @Test
+    fun `an impl operation that is no function says what it is written as, not the compiler's name for it`() {
+        val src = "ability Sh for 'a where { sh: { it: 'a } -> Str }\nimpl Sh for Int where { sh = \"x\" }\n"
+        val e = rejected(src)
+        assertEquals(ErrorCode.V0415_IMPL_OP_MUST_BE_LAMBDA, e.code)
+        assertTrue(e.message.contains("written as a string") && !e.message.contains("Parsed"), e.message)
+    }
+
     // ---- cluster 10: fixes as code ----
 
     @Test
@@ -165,7 +215,7 @@ class UserWordsMessageTest {
         val src = "let double = { n: Int } -> n * 2\nlet x = double { n = \"4\" }\n"
         val e = rejected(src)
         assertEquals("`n` must be Int, but this is Str", e.message)
-        assertHint(e, "`\"4\"` is text; write the number without quotes: `4`")
+        assertFix(e, "write the number without quotes", "4", src, 2, "\"4\"")
     }
 
     @Test
@@ -179,7 +229,7 @@ class UserWordsMessageTest {
     fun `an Int where text is taken says to_str`() {
         val src = "let greet = { name: Str } -> \"hi \$(name)\"\nlet f = { n: Int } -> greet { name = n }\n"
         val e = rejected(src)
-        assertHint(e, "make a Str of the value: `n.to_str {}`")
+        assertFix(e, "make a Str of it", ".to_str {}", src, 2, "n", FixHint.Placement.AFTER)
     }
 
     @Test
@@ -194,6 +244,6 @@ class UserWordsMessageTest {
         val src = "let run = { f: {} -> Int } -> f {}\nlet size = { s: Str } -> s.size {}\nlet n = run { f = size { s = \"x\" } }\n"
         val e = rejected(src)
         assertEquals("`f` must be {} -> Int, but this is Int", e.message)
-        assertHint(e, "pass a function that makes the call, so it runs later: `{} -> size { … }`")
+        assertFix(e, "pass a function that makes the call, so it runs later", "{} -> ", src, 3, "size { s = \"x\" }", FixHint.Placement.BEFORE)
     }
 }

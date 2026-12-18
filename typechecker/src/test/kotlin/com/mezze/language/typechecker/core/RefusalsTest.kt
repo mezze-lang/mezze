@@ -279,7 +279,7 @@ class RefusalsTest {
         // A local function's annotation is read as a declaration's.
         refused(
             tick + "let f = {} -> do\n  let h: { k: {} -> Int <...> } -> Int = { k } -> k {}\n  h { k = {} -> Tick.tick {} }",
-            ErrorCode.T0201_TYPE_MISMATCH, "argument 'k'", hinted = false,
+            ErrorCode.T0201_TYPE_MISMATCH, "`k`", hinted = false,
         )
     }
 

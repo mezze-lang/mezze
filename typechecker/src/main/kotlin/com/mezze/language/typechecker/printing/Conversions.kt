@@ -18,6 +18,33 @@ import com.mezze.language.parsedast.ParsedStringPart
  * for an Option or a Result where the value inside it is, `{} -> …` for a call where a function is asked.
  */
 internal object Conversions {
+    /**
+     * The fix for [given] where [asked] is, as an edit to [written] that leaves code that checks: the quotes off a number
+     * written as text, quotes round a number where text is asked, `.to_str {}` after a name, `.0` on an Int where a Float
+     * is, `{} -> ` before a call where a function is. Null where no edit of [written] alone is the fix — then [hint] says it.
+     */
+    fun fix(asked: MezzeType, given: MezzeType, written: ParsedExpr?): com.mezze.language.parsedast.diagnostics.FixHint.Suggestion? {
+        val loc = written?.loc ?: return null
+        val a = PrimitiveTypes.toName(asked)
+        val g = PrimitiveTypes.toName(given)
+        val literal = (written as? ParsedStringLit)?.parts?.singleOrNull() as? ParsedStringPart.Literal
+        fun edit(text: String, message: String, at: com.mezze.language.parsedast.diagnostics.FixHint.Placement = com.mezze.language.parsedast.diagnostics.FixHint.Placement.REPLACE) =
+            com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(loc, text, message, at)
+        return when {
+            g == "Str" && a in NUMBERS && literal != null && parses(literal.value, a!!) -> edit(literal.value.trim(), "write the number without quotes")
+            a == "Str" && (written is ParsedIntLit || written is ParsedFloatLit) -> edit("\"${number(written)}\"", "write it as text")
+            a == "Str" && g in TO_STR && (written is ParsedIdentifier || written is ParsedMemberAccess) ->
+                edit(".to_str {}", "make a Str of it", com.mezze.language.parsedast.diagnostics.FixHint.Placement.AFTER)
+            g == "Int" && a == "Float" && written is ParsedIntLit -> edit("${written.value}.0", "write it as a Float")
+            asked is MezzeType.FunctionType && given !is MezzeType.FunctionType && written is ParsedFunctionCall -> {
+                val params = (asked.paramType as? MezzeType.RecordType)?.fields?.keys.orEmpty()
+                val takes = if (params.isEmpty()) "{}" else "{ ${params.joinToString(", ")} }"
+                edit("$takes -> ", "pass a function that makes the call, so it runs later", com.mezze.language.parsedast.diagnostics.FixHint.Placement.BEFORE)
+            }
+            else -> null
+        }
+    }
+
     /** The hint for [given] where [asked] is, written with [written] — the expression given — where it is short. */
     fun hint(asked: MezzeType, given: MezzeType, written: ParsedExpr?): String? {
         val a = PrimitiveTypes.toName(asked)

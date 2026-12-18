@@ -170,7 +170,7 @@ class MutatedProgramDiagnosticsTest {
             """,
         ).single()
         assertEquals("5:20-5:55", "${e.loc?.startLine}:${e.loc?.startCol}-${e.loc?.endLine}:${e.loc?.endCol}")
-        assertTrue(e.message.startsWith("No inherent method 'filter' for type '{ append: { val: Int } -> 'a, ... }'. It exists for:"), e.message)
+        assertTrue(e.message.startsWith("this record has no method `filter`"), e.message)
         assertTrue(e.hints.any { it.startsWith("nothing says what `items` is") }, "${e.hints}")
     }
 

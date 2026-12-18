@@ -62,9 +62,10 @@ class InherentMethodReturnTypeTest {
             )
         }
         val msg = e.message ?: ""
-        assertTrue(msg.contains("uses `it`, but does not take it"), "names the real cause. Got: $msg")
-        assertTrue(msg.contains("the value a method is called on"), "explains what `it` is. Got: $msg")
-        assertTrue(msg.contains("{ it }"), "shows the fix. Got: $msg")
+        assertTrue(msg.contains("uses `it`, the value it is called on, but does not take it"), "names the real cause. Got: $msg")
+        assertTrue(msg.contains("the value it is called on"), "explains what `it` is. Got: $msg")
+        val hints = (e as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()
+        assertTrue(hints.any { it.contains("{ it }") }, "shows the fix. Got: $hints")
         assertTrue(
             !msg.contains("to_str"),
             "must NOT blame a later call the way T0206 did. Got: $msg"
@@ -88,7 +89,7 @@ class InherentMethodReturnTypeTest {
             )
         }
         assertTrue(
-            e.message?.contains("uses `it`, but does not take it") == true,
+            e.message?.contains("uses `it`, the value it is called on, but does not take it") == true,
             "caught at check time instead of crashing at run time. Got: ${e.message}"
         )
     }

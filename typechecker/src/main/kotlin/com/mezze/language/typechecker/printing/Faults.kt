@@ -213,7 +213,7 @@ internal object Faults {
 
     /** An inherent operation's body names the receiver `it` without taking it. */
     fun undeclaredReceiver(opName: String, loc: Loc?): TypeCheckError = TypeCheckError(
-        "`$opName` uses `it`, but does not take it as a parameter",
+        "`$opName` uses `it`, the value it is called on, but does not take it as a parameter",
         loc,
         code = ErrorCode.V0702_UNDEFINED_VARIABLE,
         hints = listOf("`it` is the value a method is called on, and is named among its parameters: write `$opName = { it } -> …` in place of `$opName = {} -> …`"),
@@ -573,8 +573,16 @@ internal object Faults {
             "floating-point precision issues. Consider using a range check or rounding instead."
     }
 
-    private fun member(message: String, hints: List<String>): TypeCheckError =
-        TypeCheckError(message, null, code = ErrorCode.T0205_FIELD_NOT_FOUND, hints = hints)
+    private fun member(message: String, hints: List<String>, fixes: List<FixHint> = emptyList(), called: Boolean = false): TypeCheckError =
+        TypeCheckError(message, null, code = if (called) ErrorCode.T0206_METHOD_NOT_FOUND else ErrorCode.T0205_FIELD_NOT_FOUND, hints = hints, fixHints = fixes)
+
+    /** The member [access] names, replaced by [meant] — written `.meant {}` where [call] (a field read that is a method). */
+    private fun rename(access: ParsedMemberAccess?, meant: String?, call: Boolean = false): List<FixHint> {
+        if (access == null || meant == null) return emptyList()
+        val l = access.loc
+        val name = Loc(l.file, l.endLine, (l.endCol - access.member.length + 1).coerceAtLeast(1), l.endLine, l.endCol)
+        return listOf(FixHint.Suggestion(name, if (call) "$meant {}" else meant, "call `$meant`"))
+    }
 
     /** `.field` on an opaque newtype: the message names the newtype and the unwrap. */
     fun fieldOnNewtype(field: String, newtype: String): TypeCheckError = member(
@@ -586,7 +594,7 @@ internal object Faults {
      * `.field` (or `.field {}`, [called]) on a variant [shown]: a variant has no fields of its own, its cases' payloads do.
      * [variant] is it with its cases, where known; [methods] the methods it has, for a misspelled one.
      */
-    fun fieldOnVariant(field: String, shown: String, variant: com.mezze.language.ast.MezzeType.VariantType?, called: Boolean = false, methods: List<String> = emptyList()): TypeCheckError {
+    fun fieldOnVariant(field: String, shown: String, variant: com.mezze.language.ast.MezzeType.VariantType?, called: Boolean = false, methods: List<String> = emptyList(), access: ParsedMemberAccess? = null): TypeCheckError {
         val owner = variant?.identity?.displayNameOrNull() ?: shown
         val cases = variant?.constructors.orEmpty()
         // The cases whose payload has the field: the match takes the field out of them.
@@ -607,17 +615,18 @@ internal object Faults {
             else add("a variant's values are in its cases: take one out with a `match`: $shape")
             if (called && methods.isNotEmpty()) add("`$owner`'s methods: ${Methods.listed(field, methods)}")
         }
-        return member(message, hints)
+        return member(message, hints, rename(access, meant, !called), called)
     }
 
     /**
      * `.field` (or `.field {}`, [called]) on a value of [type], no record, variant or newtype: what it is, the method
      * meant where one is near, and its methods. [method]: [field] IS one of its methods, read without being called.
      */
-    fun fieldOnNonRecord(field: String, type: com.mezze.language.ast.MezzeType, method: Boolean = false, called: Boolean = false, methods: List<String> = emptyList()): TypeCheckError {
+    fun fieldOnNonRecord(field: String, type: com.mezze.language.ast.MezzeType, method: Boolean = false, called: Boolean = false, methods: List<String> = emptyList(), access: ParsedMemberAccess? = null): TypeCheckError {
         val owner = Methods.owner(type)
         val primitive = PrimitiveTypes.toName(type) != null
-        if (method) return member("`$field` is a method of `$owner`, not a field: call it `.$field {}`", emptyList())
+        if (method) return member("`$field` is a method of `$owner`, not a field: call it `.$field {}`", emptyList(),
+            access?.let { listOf(FixHint.Suggestion(it.loc, " {}", "call it", FixHint.Placement.AFTER)) }.orEmpty())
         if (type is com.mezze.language.ast.MezzeType.FunctionType) return member(
             "this is a function, so it has no field `$field`",
             listOf("call it first, then read the field off the result: `f { … }.$field`"),
@@ -629,7 +638,7 @@ internal object Faults {
             if (!called && primitive) add("`$owner` is a primitive type: it has no fields, only methods")
             if (methods.isNotEmpty()) add("`$owner`'s methods: ${Methods.listed(field, methods)}")
         }
-        return member(message, hints)
+        return member(message, hints, rename(access, meant, !called), called)
     }
 
     /** An inherent method called on a receiver whose type nothing determined: no impl can be chosen. */
@@ -640,10 +649,22 @@ internal object Faults {
         hints = listOf("annotate the value, e.g. `{ xs: [Int] } -> xs.$method { … }`, or call `$method` on a value whose type is known"),
     )
 
+    /** Whether a type as printed is a function's: `->` after its parameter record, not inside it. */
+    private fun isFunction(shown: String): Boolean {
+        val t = shown.trim()
+        if (!t.startsWith("{")) return false
+        var depth = 0
+        for ((i, c) in t.withIndex()) {
+            if (c == '{') depth++
+            if (c == '}' && --depth == 0) return t.substring(i + 1).trimStart().let { it.startsWith("->") || it.startsWith("with ") }
+        }
+        return false
+    }
+
     fun noInherentMethod(method: String, receiver: String, targets: List<String>, loc: Loc?): TypeCheckError = TypeCheckError(
         when {
             // A type the solver holds with variables in it is named by what it is.
-            receiver.contains("->") && !receiver.trimStart().startsWith("[") -> "this function has no method `$method`"
+            isFunction(receiver) -> "this function has no method `$method`"
             receiver.trimStart().startsWith("{") -> "this record has no method `$method`"
             else -> "`$receiver` has no method `$method`"
         },
@@ -713,9 +734,11 @@ internal object Faults {
             isEffect ->
                 "'${typeName}' is an effect, not a newtype. Did you mean 'perform ${typeName} in do { ... }' or an effect op call like '${typeName}.<op> { ... }'?"
             variantDecl != null ->
-                "'${typeName}' is a variant type, not a newtype. Construct with '${typeName} { <field> = <value> }'."
+                "`$typeName` is a variant type, not a newtype: build one of its cases, " +
+                    variantDecl.constructors.joinToString(", ") { "`${it.name}`" } + ", not `$typeName.(…)`"
             recordDecl != null ->
-                "'${typeName}' is a record type, not a newtype. Construct with '${typeName} { <fields> = <values> }'."
+                "`$typeName` is a record type, not a newtype: build it as a record, `{ " +
+                    recordDecl.fields.joinToString(", ") { "${it.name} = …" } + " }`, not `$typeName.(…)`"
             aliasDecl != null ->
                 "'${typeName}' is a transparent type alias, not a newtype. Just construct the aliased type directly — the value is interchangeable. If you want a distinct nominal type, declare `newtype ${typeName} = ...` instead of `type`."
             typeName in PrimitiveTypes.allNames ->

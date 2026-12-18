@@ -158,9 +158,14 @@ internal object ArgumentFaults {
                     "`${dotted(path)}` has no field `${d.field}`" + (near?.let { ", but it has `$it`, spelled nearly so" } ?: ""),
                     at.loc.takeIf { reached } ?: at.loc ?: fallback,
                     listOfNotNull(
-                        "the record given for `${dotted(path)}` has ${fields(d.has)}" + (written?.let { " (it is written at line ${it.startLine})" } ?: ""),
-                        "$who needs `${dotted(path)}` to have `${d.field}`" + (reads?.let { " (it reads `${dotted(path)}.${d.field}` at line ${it.startLine})" } ?: ""),
+                        "the record given for `${dotted(path)}` has ${fields(d.has)}",
+                        "$who needs `${dotted(path)}` to have `${d.field}`",
                         near?.let { "one spelling is a typo: write `${d.field}` in the record, or `$it` where $who reads the field" },
+                    ),
+                    // Where each side came from: the record, written before the call, and the read that asks for the field.
+                    labels = listOfNotNull(
+                        written?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "the record given for `${dotted(path)}` is written here") },
+                        reads?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "$who reads `${dotted(path)}.${d.field}` here") },
                     ),
                 )
             }
@@ -180,7 +185,8 @@ internal object ArgumentFaults {
                 if (other == null && left && madeDepth == path.size && made.loc != null) return err(
                     "`${dotted(path)}` must be $asked, but this is $given",
                     made.loc,
-                    listOfNotNull("$who takes `${dotted(path)}` as $asked", Conversions.hint(d.asked, d.given, made)),
+                    listOfNotNull("$who takes `${dotted(path)}` as $asked", Conversions.hint(d.asked, d.given, made).takeIf { Conversions.fix(d.asked, d.given, made) == null }),
+                    listOfNotNull(Conversions.fix(d.asked, d.given, made)),
                 )
                 if (other != null) err(
                     "`${dotted(path)}` must have the same type as `${dotted(other)}` ($asked), but this is $given",
@@ -189,7 +195,9 @@ internal object ArgumentFaults {
                 ) else err(
                     "`${dotted(path)}` must be $asked, but this is $given",
                     at.loc ?: fallback,
-                    listOf("$who takes `${dotted(path)}` as $asked") + listOfNotNull(seqOrList(d.asked, d.given), Conversions.hint(d.asked, d.given, at.takeIf { reached })),
+                    listOf("$who takes `${dotted(path)}` as $asked") + listOfNotNull(seqOrList(d.asked, d.given),
+                        Conversions.hint(d.asked, d.given, at.takeIf { reached }).takeIf { Conversions.fix(d.asked, d.given, at.takeIf { reached }) == null }),
+                    listOfNotNull(Conversions.fix(d.asked, d.given, at.takeIf { reached })),
                 )
             }
         }
@@ -240,8 +248,11 @@ internal object ArgumentFaults {
         }
     }
 
-    private fun err(message: String, loc: Loc?, hints: List<String>) = TypeChecker.TypeCheckError(
+    private fun err(
+        message: String, loc: Loc?, hints: List<String>, fixes: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
+        labels: List<com.mezze.language.parsedast.diagnostics.Label> = emptyList(),
+    ) = TypeChecker.TypeCheckError(
         phase = "Constraint Solving", message = message, loc = loc, errorType = ErrorType.TYPE_MISMATCH,
-        code = ErrorCode.T0201_TYPE_MISMATCH, hints = hints,
+        code = ErrorCode.T0201_TYPE_MISMATCH, hints = hints, fixHints = fixes, labels = labels,
     )
 }

@@ -99,7 +99,7 @@ class FieldAccessOnNonRecordMessageTest {
               q.numerator
             """,
             receiver = "Frac",
-            alsoMentions = "primitive",
+            alsoMentions = "call it `.numerator {}`",
             why = "THE CASE THAT PROMPTED THIS. `Frac` is a builtin primitive " +
                 "(`MezzeType.FracType`, `PrimitiveTypes.FRAC`) with no declaration " +
                 "in the stdlib; `MezzeRecord{numerator, denominator}` is only its " +

@@ -490,7 +490,7 @@ object AbilityValidator {
             if (implOp.implementation !is ParsedLambda) {
                 throw TypeCheckError(
                     "Operation '${implOp.name}' in impl ${impl.abilityName} must be a function (lambda), " +
-                    "but got ${implOp.implementation::class.simpleName}. " +
+                    "but it is written as ${com.mezze.language.typechecker.printing.Shown.expression(implOp.implementation)}. " +
                     "Use: ${implOp.name} = {${if (declOp.paramType is ParsedRecordType) (declOp.paramType as ParsedRecordType).entries.joinToString(", ") { it.name } else "it"}} -> ...",
                     opSourceLocation,
                     code = ErrorCode.V0415_IMPL_OP_MUST_BE_LAMBDA,

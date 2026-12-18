@@ -515,7 +515,8 @@ private fun findFieldTypeMismatch(
                 stringContext.contains("Function application argument") -> Worded(MismatchText.expectedButGot(type2, type1))
                 stringContext.contains("Type annotation on") -> {
                     val bindingName = extractBindingName(stringContext)
-                    if (bindingName != null) Worded("`$bindingName` is declared as $expected, but its value is $actual")
+                    if (bindingName != null && !bindingName.contains(' ')) Worded("`$bindingName` is declared as $expected, but its value is $actual")
+                    else if (bindingName != null) Worded("this value is annotated $expected, but it is $actual")
                     else Worded(failure.message)
                 }
                 stringContext.contains("Field access") -> {

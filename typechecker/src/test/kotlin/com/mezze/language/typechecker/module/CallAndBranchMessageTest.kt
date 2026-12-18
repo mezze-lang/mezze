@@ -125,7 +125,7 @@ class CallAndBranchMessageTest {
     fun `a method's argument of the wrong type is that argument's`() {
         val src = "let y = [1].map { f = 3 }"
         val e = rejected(src)
-        assertEquals("`f` must be { x: Int } -> 'a, but this is Int", e.message)
+        assertEquals("`f` must be a function taking `{ x: Int }`, but this is Int", e.message)
         assertAt(e, src, 1, "3")
     }
 
@@ -456,10 +456,15 @@ class CallAndBranchMessageTest {
         assertEquals("`order` has no field `statsu`, but it has `status`, spelled nearly so", e.message)
         assertAt(e, src, 4, "{ order }")
         assertEquals(listOf(
-            "the record given for `order` has only `id`, `status` (it is written at line 3)",
-            "`describe` needs `order` to have `statsu` (it reads `order.statsu` at line 1)",
+            "the record given for `order` has only `id`, `status`",
+            "`describe` needs `order` to have `statsu`",
             "one spelling is a typo: write `statsu` in the record, or `status` where `describe` reads the field",
             "the same at 2 other calls of `describe`: lines 5 and 6",
         ), e.hints)
+        // Where each side came from, as labels: the record where it is written, the read where it is made.
+        assertEquals(listOf(
+            3 to "the record given for `order` is written here",
+            1 to "`describe` reads `order.statsu` here",
+        ), e.labels.map { it.loc.startLine to it.message })
     }
 }

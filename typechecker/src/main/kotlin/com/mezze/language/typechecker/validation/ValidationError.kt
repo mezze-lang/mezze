@@ -375,11 +375,11 @@ sealed interface ValidationError {
                 when (kind) {
                     "ability" ->
                         "An ability names what a type can DO, and is written as a " +
-                            "constraint — `{ it: 'a } -> Int with $name 'a` — leaving the type " +
+                            "constraint — `{ it: 'a } with $name 'a -> Int` — leaving the type " +
                             "itself a variable."
                     else ->
                         "An effect names what a function PERFORMS, and is written in the " +
-                            "effect row — `{ } -> Int <$name>` — not as the type of a value."
+                            "effect row — `{} -> Int <$name>` — not as the type of a value."
                 }
 
         override fun location(): Loc? = loc

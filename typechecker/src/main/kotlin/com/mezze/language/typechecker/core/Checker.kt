@@ -2932,8 +2932,8 @@ class Checker(internal val input: CoreInput) {
         fun fault(worded: () -> com.mezze.language.typechecker.TypeCheckError): Nothing {
             // The walk that reports faults goes on past this one.
             // A method no impl declares, called inside an impl's or a performer's operation: that operation's fault, worded here.
-            diag?.let { if (called && !it.inLets) { val f = worded(); throw com.mezze.language.typechecker.TypeCheckError(f.message, e.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, hints = f.hints) } }
-            diag?.let { val f = worded(); it.fieldOff(f.message, e.loc, f.hints); throw Reported() }
+            diag?.let { if (called && !it.inLets) { val f = worded(); throw com.mezze.language.typechecker.TypeCheckError(f.message, e.loc, code = f.code, hints = f.hints, fixHints = f.fixHints) } }
+            diag?.let { val f = worded(); it.fieldOff(f.message, e.loc, f.hints, f.fixHints, f.code); throw Reported() }
             throw TypeError("record-fields", "a member read off a value that is not a record")
         }
         try { readable(t, e, called, ::fault) } catch (r: Reported) { return true }
@@ -2946,7 +2946,7 @@ class Checker(internal val input: CoreInput) {
         fun methods(x: MezzeType) = com.mezze.language.typechecker.printing.Methods.of(shown(x), context, registry)
         fun variant(v: VariantType, whole: MezzeType = v) {
             // A variant has no fields, however many constructors it has: a payload's are reached by matching it.
-            fault { Faults.fieldOnVariant(e.member, com.mezze.language.ast.prettyPrintType(shown(whole)), shown(s.variant(v)) as? VariantType, called, methods(whole)) }
+            fault { Faults.fieldOnVariant(e.member, com.mezze.language.ast.prettyPrintType(shown(whole)), shown(s.variant(v)) as? VariantType, called, methods(whole), e) }
         }
         when (val x = s.prune(t)) {
             is RecordType, is VarType -> Unit
@@ -2957,12 +2957,12 @@ class Checker(internal val input: CoreInput) {
                 when (val ex = s.expand(x)) {
                     is RecordType -> Unit
                     is VariantType -> variant(ex, x)
-                    else -> fault { Faults.fieldOnNonRecord(e.member, shown(ex ?: x), !called && hasMethod(x, e.member), called, methods(x)) }
+                    else -> fault { Faults.fieldOnNonRecord(e.member, shown(ex ?: x), !called && hasMethod(x, e.member), called, methods(x), e) }
                 }
             }
             is VariantType -> variant(x)
             else -> {
-                fault { Faults.fieldOnNonRecord(e.member, shown(x), !called && hasMethod(x, e.member), called, methods(x)) }
+                fault { Faults.fieldOnNonRecord(e.member, shown(x), !called && hasMethod(x, e.member), called, methods(x), e) }
             }
         }
     }

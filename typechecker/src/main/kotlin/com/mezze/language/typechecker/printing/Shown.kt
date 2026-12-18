@@ -20,6 +20,19 @@ internal object Shown {
         return (function(expected) ?: e) to (function(actual) ?: a)
     }
 
+    /** What kind of expression [e] is, as a sentence says it: "a string", "a call" — never the compiler's name for it. */
+    fun expression(e: com.mezze.language.parsedast.ParsedExpr): String = when (e) {
+        is com.mezze.language.parsedast.ParsedStringLit -> "a string"
+        is com.mezze.language.parsedast.ParsedIntLit, is com.mezze.language.parsedast.ParsedFloatLit -> "a number"
+        is com.mezze.language.parsedast.ParsedIdentifier -> "the name `${e.localName}`"
+        is com.mezze.language.parsedast.ParsedFunctionCall -> "a call"
+        is com.mezze.language.parsedast.ParsedRecordLit -> "a record"
+        is com.mezze.language.parsedast.ParsedSeqLit -> "a list"
+        is com.mezze.language.parsedast.ParsedVariantConstruct -> "the case `${e.constructor}`"
+        is com.mezze.language.parsedast.ParsedMatch -> "a `match`"
+        else -> "an expression"
+    }
+
     /** A function holding variables, named by what it takes: "a function taking `{ x }`"; null for anything else. */
     fun function(t: MezzeType): String? {
         if (t !is MezzeType.FunctionType || !t.holdsTypeVar()) return null

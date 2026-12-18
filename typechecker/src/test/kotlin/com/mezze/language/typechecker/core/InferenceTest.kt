@@ -1493,18 +1493,18 @@ class InferenceTest {
     @Test
     fun `an operator's result where another type is asked is worded as the place it goes`() {
         val cases = listOf(
-            listOf("let x: Str = 1 + 2\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Int", "1 + 2"),
-            listOf("let a = 1.5\nlet x: Str = a * 2.0\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Float", "a * 2.0"),
-            listOf("let x: Str = (1 + 2) + 3\n", "T0210", "Type annotation mismatch for 'x': declared as Str but expression has type Int", "(1 + 2) + 3"),
+            listOf("let x: Str = 1 + 2\n", "T0210", "`x` is declared as Str, but its value is Int", "1 + 2"),
+            listOf("let a = 1.5\nlet x: Str = a * 2.0\n", "T0210", "`x` is declared as Str, but its value is Float", "a * 2.0"),
+            listOf("let x: Str = (1 + 2) + 3\n", "T0210", "`x` is declared as Str, but its value is Int", "(1 + 2) + 3"),
             listOf("let f = { s: Str } -> s\nlet y = f { s = 1 + 2 }\n", "T0201", "`s` must be Str, but this is Int", "1 + 2"),
-            listOf("let g: {} -> Str = {} -> 1 + 2\n", "T0210", "Type annotation mismatch for 'g': declared as {} -> Str but expression has type {} -> Int", "{} -> 1 + 2"),
-            listOf("let r: { s: Str } = { s = 1 + 2 }\n", "T0210", "Type annotation mismatch for 'r': declared as { s: Str } but expression has type { s: Int }", "{ s = 1 + 2 }"),
+            listOf("let g: {} -> Str = {} -> 1 + 2\n", "T0210", "`g` is declared to return Str, but it returns Int", "{} -> 1 + 2"),
+            listOf("let r: { s: Str } = { s = 1 + 2 }\n", "T0210", "`s` must be Str, but it is Int", "{ s = 1 + 2 }"),
             listOf("let c = True\nlet v = if c then \"a\" else 1 + 2\n", "T0201", "the `else` branch is Int, but the `then` branch is Str", "1 + 2"),
             listOf("let c = True\nlet v = if c then 1 + 2 else \"a\"\n", "T0201", "the `else` branch is Str, but the `then` branch is Int", "\"a\""),
             listOf("let n = 3\nlet v = match n is\n  0 -> \"a\"\n  _ -> n + 1\n", "T0201", "this arm is Int, but the arms before it are Str", "n + 1"),
-            listOf("let v = [\"a\", 1 + 2]\n", "T0201", "Seq element at index 1 has type Int but seq expects Str", "1 + 2"),
-            listOf("let v = [1 + 2, \"a\"]\n", "T0201", "Seq element at index 1 has type Str but seq expects Int", "\"a\""),
-            listOf("let h = { n: Int } -> do\n  let s: Str = n * 2\n  s\n", "T0201", "Type annotation mismatch for 'let binding in do block': declared as Str but expression has type Int", "n * 2"),
+            listOf("let v = [\"a\", 1 + 2]\n", "T0201", "this element is Int, but the list's elements are Str", "1 + 2"),
+            listOf("let v = [1 + 2, \"a\"]\n", "T0201", "this element is Str, but the list's elements are Int", "\"a\""),
+            listOf("let h = { n: Int } -> do\n  let s: Str = n * 2\n  s\n", "T0201", "this value is annotated Str, but it is Int", "n * 2"),
         )
         for ((code, err, message, span) in cases) {
             val e = refusal(code)!!
@@ -1579,10 +1579,9 @@ class InferenceTest {
         val log = "effect Log where { log : {msg: Str} -> {} <Log> }\n"
         val cases = listOf(
             log + "let f: {} -> Str = {} -> do\n  Log.log { msg = \"x\" }\n  \"done\"\n" to
-                "Type annotation mismatch for 'f': the body performs effect <Log> but the annotation doesn't allow it. " +
-                "Either add it to the annotation (`... -> Str <Log>`), or handle it inside the body with `perform <Performer> in …`.",
+                "`f`'s annotation and body disagree: the body performs <Log>, which the annotation does not allow",
             log + "effect Boom where { boom : {} -> {} <Boom> }\nlet f: {} -> Str <Boom> = {} -> do\n  Log.log { msg = \"x\" }\n  \"done\"\n" to
-                "Type annotation mismatch for 'f': effect rows don't match — annotation expects <Boom>; body performs <Log>.",
+                "`f`'s annotation and body disagree: the annotation declares <Boom>, but the body performs <Log>",
             log + "let f: {} -> Str <Log> = {} -> \"done\"\n" to
                 "Type annotation mismatch for 'f': Annotation declares effects Log which are not used in the implementation.",
             log + "let g = {} -> do\n  let f: {} -> Str = {} -> do\n    Log.log { msg = \"x\" }\n    \"done\"\n  f {}\n" to
@@ -2308,7 +2307,7 @@ class InferenceTest {
             "  girth: {it: Key} -> Int = {it} ->\n    match it is\n      Key.(s) -> s.length {}\n}\n"
         assertNull(internalFailure(code))
         val e = refusal(code)
-        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND, e?.code)
+        assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0206_METHOD_NOT_FOUND, e?.code)
     }
 
     /** A use the value's own structure leaves one impl for is that impl's, and the impl says what the value left unsaid; two that could be for it are not chosen between. */

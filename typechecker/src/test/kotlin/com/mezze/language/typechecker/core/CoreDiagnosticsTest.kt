@@ -47,7 +47,7 @@ class CoreDiagnosticsTest {
     @Test
     fun `an element of another type`() = reported(
         """let xs = [1, "two", 3]""",
-        "T0201: Seq element at index 1 has type Str but seq expects Int",
+        "T0201: this element is Str, but the list's elements are Int",
     )
 
     @Test
@@ -55,7 +55,7 @@ class CoreDiagnosticsTest {
         """
         let n: Int = "five"
         """,
-        "T0210: Type annotation mismatch for 'n': declared as Int but expression has type Str",
+        "T0210: `n` is declared as Int, but its value is Str",
     )
 
     @Test
@@ -63,7 +63,7 @@ class CoreDiagnosticsTest {
         """
         let size: { s: Str } -> Int = { s } -> s
         """,
-        "T0210: Type annotation mismatch for 'size': declared as { s: Str } -> Int but expression has type { s: Str } -> Str",
+        "T0210: `size` is declared to return Int, but it returns Str",
     )
 
     @Test
@@ -99,7 +99,7 @@ class CoreDiagnosticsTest {
         let n = 5
         let s = "n is ${'$'}(n)"
         """,
-        "T0201: String interpolation requires String type, but expression has type Int",
+        "T0201: a value put into a string must be Str, but this is Int",
     )
 
     @Test
@@ -117,7 +117,7 @@ class CoreDiagnosticsTest {
           let n: Int = "five"
           n
         """,
-        "T0201: Type annotation mismatch for 'let binding in do block': declared as Int but expression has type Str",
+        "T0201: this value is annotated Int, but it is Str",
     )
 
     @Test
@@ -126,7 +126,7 @@ class CoreDiagnosticsTest {
         let a: Int = "x"
         let n = 1 + "two"
         """,
-        "T0210: Type annotation mismatch for 'a'",
+        "T0210: `a` is declared as Int, but its value is Str",
     )
 
     /**
@@ -139,12 +139,12 @@ class CoreDiagnosticsTest {
         """
         let s: Str = 1 + 2
         """,
-        "T0210: Type annotation mismatch for 's': declared as Str but expression has type Int",
+        "T0210: `s` is declared as Str, but its value is Int",
     )
 
     @Test
     fun `a field given twice, a parameter named twice`() {
-        reported("""let r = { a = 1, a = 2 }""", "T0304: Duplicate field 'a' in record literal.")
+        reported("""let r = { a = 1, a = 2 }""", "T0304: `a` is given twice in this record")
         setup()
         reported("""let f = { x, x } -> x""", "T0305: Duplicate parameter 'x' in lambda.")
     }
@@ -155,7 +155,7 @@ class CoreDiagnosticsTest {
         let p = { x = 1, y = 2 }
         let q = { ...p, z = 3 }
         """,
-        "T0203: Cannot add new field 'z' to record type.",
+        "T0203: a spread can only change the fields its record has, and it has no `z`",
     )
 
     @Test
@@ -195,7 +195,7 @@ class CoreDiagnosticsTest {
             let c = a
             let d: Str = 5
         """
-        reported(code, "T0210: Type annotation mismatch for 'a'")
+        reported(code, "T0210: `a` is declared as Int, but its value is Str")
         setup()
         assertEquals(3, check(code).errors.size, "three declarations are at fault, and `c` — which only uses one of them — is not")
     }
@@ -265,7 +265,7 @@ class CoreDiagnosticsTest {
           let x = help { a = 5, b = 6 }
           "hi ${'$'}(x)"
         """,
-        "T0201: String interpolation requires String type, but expression has type Int",
+        "T0201: a value put into a string must be Str, but this is Int",
     )
 
     @Test
@@ -283,7 +283,7 @@ class CoreDiagnosticsTest {
     @Test
     fun `an interpolation takes a Str in a module's own expression too`() = reported(
         "\"${'$'}(True)\"",
-        "T0201: String interpolation requires String type, but expression has type Bool",
+        "T0201: a value put into a string must be Str, but this is Bool",
     )
 
     /** [code] is accepted. */
@@ -375,7 +375,7 @@ class CoreDiagnosticsTest {
         type Handler = { x: Int }
         let h = Handler.(1)
         """,
-        "T0212: 'Handler' is a record type, not a newtype.",
+        "T0212: `Handler` is a record type, not a newtype: build it as a record",
     )
 
     @Test
@@ -653,7 +653,7 @@ class CoreDiagnosticsTest {
         let f: { x: 'a } -> 'a = { x } -> 42
         f { x = 3 }
         """,
-        "T0210: Type annotation mismatch for 'f': Annotation declares type variable ''a' but implementation forces it to concrete type 'Int'",
+        "T0210: `f`'s annotation says `'a` (any type), but its body only works for Int",
     )
 
     @Test
@@ -662,7 +662,7 @@ class CoreDiagnosticsTest {
         let f: { a: 'a, b: 'b } -> 'a = { a, b } -> b
         f { a = 1, b = 2 }
         """,
-        "T0210: Type annotation mismatch for 'f': Annotation declares distinct type variables 'a' and 'b'",
+        "T0210: `f`'s annotation lets `a` and `b` be different types, but its body needs them to be one",
     )
 
     @Test
@@ -694,7 +694,7 @@ class CoreDiagnosticsTest {
             get = {} -> "not an int"
         }
         """,
-        "T0201: Type error in impl 'BadCounter' operation 'get': Type mismatch: expected Int, but got Str",
+        "T0201: in `get` of `BadCounter`: expected Int, but this is Str",
     )
 
     @Test
@@ -707,7 +707,7 @@ class CoreDiagnosticsTest {
         pub let bad: {} -> Int <*> = {} -> perform StrStore in as_int {}
         pub let main = {} -> {}
         """,
-        "T0201: Handler type mismatch: performer 'StrStore' binds `having 'val` to Str",
+        "T0201: performer `StrStore` makes `'val` Str, but the body it handles needs Int",
     )
 
     @Test
@@ -728,7 +728,7 @@ class CoreDiagnosticsTest {
                 _ if let Some {val = v} = getValue {x = 5} -> v
                 _ -> 0
         """,
-        "V0704: Cannot use constructor 'Some' on non-variant type: Int",
+        "V0704: `Some` is a case of a variant, but the value matched here is Int",
     )
 
     @Test
@@ -742,7 +742,7 @@ class CoreDiagnosticsTest {
           Thunk.(f) -> f {}
         pub let main = {} -> {}
         """,
-        "T0201: Effect row mismatch: declared effects <Tick> but actual performs only <>",
+        "T0201: this function performs <Tick>, but where it goes a function performing no effects is taken",
     )
 
     @Test
@@ -769,7 +769,7 @@ class CoreDiagnosticsTest {
 
         p {x = 5}
         """,
-        "V0702: Type error in ability 'Process' operation 'process' implementation: Undefined variable 'undefinedFunction'",
+        "V0702: in `process` of ability `Process`: nothing named `undefinedFunction` is defined here",
     )
 
     @Test
@@ -778,7 +778,7 @@ class CoreDiagnosticsTest {
         effect Beep where { beep: {} -> Int <Beep> }
         impl Beep for Beeper where { beep = {} -> nonexistent_thing }
         """,
-        "V0702: Type error in impl 'Beeper' operation 'beep' implementation: Undefined variable 'nonexistent_thing'",
+        "V0702: in `beep` of impl `Beeper`: nothing named `nonexistent_thing` is defined here",
     )
 
     @Test
@@ -800,7 +800,7 @@ class CoreDiagnosticsTest {
           let b = { v = 21 }
           b.get {}
         """,
-        "V0702: Type error in inherent impl operation 'get' implementation: Undefined variable 'it'.",
+        "V0702: `get` uses `it`, the value it is called on, but does not take it as a parameter",
     )
 
     @Test
@@ -818,7 +818,7 @@ class CoreDiagnosticsTest {
         type Box = | Boxed { a: Int } |
         let x = Boxed { a = 1, b = 2 }
         """,
-        "T0204: Variant constructor Boxed expects exact fields a but got extra field(s): b",
+        "T0204: `Boxed` has no field `b`",
     )
 
     /** A declaration's own fault is reported before what a later one makes of it: the handler is dead only because `f`'s annotation drops its row. */
@@ -835,7 +835,7 @@ class CoreDiagnosticsTest {
         """
         val new = check(code)
         assertNull(new.outcome.internalFailure, "inference checks the module")
-        assertTrue(new.errors.first().message.contains("performs effect <Tick>"), new.errors.first().message)
+        assertTrue(new.errors.first().message.contains("performs <Tick>"), new.errors.first().message)
     }
 
     // ── Behaviour the deleted old-core unit tests guarded, checked through inference itself ──
@@ -924,6 +924,6 @@ class CoreDiagnosticsTest {
         assertNull(told.outcome.internalFailure, "inference checks the module")
         val first = told.errors.first()
         assertEquals(3, first.loc?.startLine, shown(first))
-        assertTrue(first.message.contains("declared as Str but expression has type Int"), shown(first))
+        assertTrue(first.message.contains("annotated Str, but it is Int"), shown(first))
     }
 }

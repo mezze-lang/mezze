@@ -98,8 +98,9 @@ class ArgumentMismatchTest {
         val (e, text, line) = error("get_b { r = { a = { c = 1 } } }", where)
         assertEquals("`r.a` has no field `b`", e.message)
         // A function of the same module says where it reads the field: that read may be the misspelling, not the record.
-        val reads = if (where == "same") " (it reads `r.a.b` at line 2)" else ""
-        assertEquals(listOf("the record given for `r.a` has only `c`", "`get_b` needs `r.a` to have `b`$reads"), e.hints)
+        assertEquals(listOf("the record given for `r.a` has only `c`", "`get_b` needs `r.a` to have `b`"), e.hints)
+        val reads = if (where == "same") listOf(2 to "`get_b` reads `r.a.b` here") else emptyList()
+        assertEquals(reads, e.labels.map { it.loc.startLine to it.message })
         assertAt(e, line, text, "{ c = 1 }")
     }
 

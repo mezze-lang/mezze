@@ -93,11 +93,12 @@ internal class Diagnosis(private val c: Checker) {
     private val solving = ArrayList<Entry>()
 
     /** A field read off a value that is no record: reported, and typing goes on past it. */
-    fun fieldOff(message: String, loc: Loc?, hints: List<String> = emptyList()) {
+    fun fieldOff(message: String, loc: Loc?, hints: List<String> = emptyList(), fixes: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
+        code: com.mezze.language.parsedast.diagnostics.ErrorCode = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND) {
         family("member")
         solving += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
-            phase = "Constraint Solving", message = message, loc = loc, hints = hints,
-            code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0205_FIELD_NOT_FOUND,
+            phase = "Constraint Solving", message = message, loc = loc, hints = hints, fixHints = fixes,
+            code = code,
         ))
     }
 
