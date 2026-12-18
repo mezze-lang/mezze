@@ -1919,7 +1919,7 @@ public final class BytecodeCompiler {
                 this.selfTailHash = null;
 
                 b.endBlock();
-            } else {
+            } else if (!tryEmitAccumulatorLoop(ir, captureCount, b, argCount, localMap)) {
                 emitNode(ir.getBody(), b, argCount, localMap);
             }
 
@@ -2109,9 +2109,10 @@ public final class BytecodeCompiler {
      * <ul>
      *   <li>the operator must be ASSOCIATIVE — the original right-associates
      *       (`g(n) op (g(n-1) op … op base)`) and the accumulator left-associates,
-     *       so they agree only if it is. Mezze `Int` is wrapping two's complement,
-     *       where `+` and `*` are associative. `Float` is NOT and is excluded by
-     *       requiring a LONG-kinded operator;
+     *       so they agree only if it is. (An earlier version of this comment said
+     *       Mezze `Int` wraps. IT DOES NOT — overflow is an error — so associativity
+     *       alone is not enough; see tryEmitAccumulatorLoop for what is.) `Float` is
+     *       excluded by the integer-literal base case below;
      *   <li>the base case must be the operator's IDENTITY (0 for ADD, 1 for MUL) —
      *       `g(n) op (g(n-1) op base)` equals `(base op g(n)) op g(n-1)` only when
      *       base is a two-sided identity;
@@ -2120,9 +2121,10 @@ public final class BytecodeCompiler {
      *       available signal.
      * </ul>
      *
-     * <p>Returns the operator when the shape matches, else null. DETECTION ONLY —
-     * nothing consumes it yet; the emission that would is a separate piece of work,
-     * and landing a detector first keeps the semantics reviewable on its own.
+     * <p>Returns the operator when the shape matches, else null. Consumed by
+     * {@link #tryEmitAccumulatorLoop}, which adds its own restrictions on the
+     * sub-expressions. (Note on floats: `ADD`/`MUL` are shared between Int and Float;
+     * what keeps floats out is the INTEGER-LITERAL base case below, not the operator.)
      */
     private InlineOp associativeSelfRecursionOp(FunctionIR ir) {
         if (ir.getMaySuspend()) return null;                       // not pure
@@ -2147,6 +2149,186 @@ public final class BytecodeCompiler {
         NodeIR g = leftIsSelf ? comb.getRight() : comb.getLeft();
         if (mentionsSelfCall(g, ir.getHash())) return null;
         return op;
+    }
+
+    /**
+     * EMIT the accumulator loop for `f(n) = if c(n) then 0 else g(n) + f(next(n))`:
+     * <pre>
+     *   p = n;  acc = 0;  nn = np = true;
+     *   try {
+     *     while ((nn || np) &amp;&amp; !c(p)) {
+     *       t = g(p);  nn &amp;= t &gt;= 0;  np &amp;= t &lt;= 0;
+     *       acc = acc + t;  p = next(p);
+     *     }
+     *     result = (nn || np) ? acc : &lt;the original body&gt;;
+     *   } catch { result = &lt;the original body&gt;; }
+     * </pre>
+     *
+     * <p>WHY IT IS NOT SIMPLY `acc += g(p)`. The loop sums left to right,
+     * `((0 + g0) + g1) + …`, where the recursion sums `g0 + (g1 + (… + 0))`. If Int
+     * wrapped, associativity would make those equal and that would be the end of it.
+     * MEZZE INT DOES NOT WRAP — overflow is an error — so the two groupings can differ
+     * in WHETHER THEY FAIL: `MAX + (1 + (-1))` is MAX, `((0 + MAX) + 1) + -1` overflows.
+     * (The detector's original comment claimed wrapping; a test of 25! caught it.) Two
+     * things make the loop exact:
+     * <ul>
+     *   <li>ALL TERMS SHARE A SIGN (`nn` all &gt;= 0, or `np` all &lt;= 0). Then every partial
+     *       sum of EITHER grouping lies between 0 and the total, so if the loop's
+     *       left-to-right sum does not overflow, the recursion's does not either, and
+     *       both equal the total. The first term of the other sign ends the loop.
+     *   <li>ANY OVERFLOW, in `g`, in `next`, in the condition or in the running sum,
+     *       throws out of the loop.
+     * </ul>
+     * In both cases the answer comes from THE ORIGINAL BODY, evaluated from the original
+     * argument: its value if it has one, its own error if it does not. `c`, `g` and
+     * `next` are {@link #accSimple}, so re-running them is unobservable. Its self-call
+     * re-enters this same root, which tries the loop again from the smaller argument —
+     * exact by induction, slower only on the paths that were going to be unusual anyway.
+     *
+     * <p>MUL IS DECLINED: the same argument needs "no term is 0 and the product is not
+     * MIN_VALUE", and factorial leaves Int at 21! regardless.
+     *
+     * <p>ONE DELIBERATE DIFFERENCE. The recursion overflowed the STACK at depth; the loop
+     * has no frames. `rsum { n = 1000000 }` was a stack-overflow error and is now
+     * 500000500000. The other side of that coin: a recursion that never reaches its base
+     * case used to fail fast with a stack overflow and now runs until its arithmetic
+     * overflows — which is what a hand-written tail call already does.
+     *
+     * <p>`MEZZE_NO_ACCLOOP=1` disables it, so one build measures both arms.
+     */
+    private boolean tryEmitAccumulatorLoop(FunctionIR ir, int captureCount,
+                                           MezzeBytecodeRootNodeGen.Builder b,
+                                           int argCount, BytecodeLocal[] localMap) {
+        // "1" exactly, NOT "is set": an A/B loop that passed `MEZZE_NO_ACCLOOP=` (set but
+        // empty) for its ON arm disabled the transform in BOTH arms and produced a
+        // confident "no difference" on the day this landed.
+        if ("1".equals(System.getenv("MEZZE_NO_ACCLOOP"))) return false;
+        if (associativeSelfRecursionOp(ir) != InlineOp.ADD) return false;
+        IfIR iff = (IfIR) ir.getBody();
+        InlineBinaryOpIR comb = (InlineBinaryOpIR) iff.getElseBr();
+        boolean leftIsSelf = isNonTailSelfCall(comb.getLeft(), ir.getHash());
+        CallDirectIR self = (CallDirectIR) (leftIsSelf ? comb.getLeft() : comb.getRight());
+        NodeIR g = leftIsSelf ? comb.getRight() : comb.getLeft();
+        if (self.getArgs().size() != 1) return false;
+        NodeIR next = self.getArgs().get(0);
+        int paramSlot = captureCount;
+        if (!(iff.getCond() instanceof InlineBinaryOpIR cond)) return false;
+        switch (cond.getOp()) {
+            case LT, LE, GT, GE, EQ, NEQ -> { }
+            default -> { return false; }
+        }
+        if (!accSimple(cond.getLeft(), paramSlot) || !accSimple(cond.getRight(), paramSlot)
+                || !accSimple(g, paramSlot) || !accSimple(next, paramSlot)) {
+            if (System.getenv("MEZZE_TRACE_ACCLOOP") != null) {
+                System.err.println("[accloop] " + probeLabel(ir) + " DECLINED at emission: paramSlot="
+                        + paramSlot + " condL=" + cond.getLeft() + " condR=" + cond.getRight()
+                        + " g=" + g + " next=" + next);
+            }
+            return false;
+        }
+
+        recordFusedEmit("accumulator-loop:" + ir.getName());
+        if (System.getenv("MEZZE_TRACE_ACCLOOP") != null) {
+            System.err.println("[accloop] " + probeLabel(ir) + " EMITTED as a loop");
+        }
+        BytecodeLocal pLocal = b.createLocal("_acc_p", null);
+        BytecodeLocal accLocal = b.createLocal("_acc", null);
+        BytecodeLocal tLocal = b.createLocal("_acc_t", null);
+        BytecodeLocal nnLocal = b.createLocal("_acc_nn", null);
+        BytecodeLocal npLocal = b.createLocal("_acc_np", null);
+        BytecodeLocal resLocal = b.createLocal("_acc_res", null);
+
+        b.beginBlock();
+        b.beginTryCatch();
+
+        // ── try ──
+        b.beginBlock();
+        b.beginStoreLocal(pLocal);   b.emitLoadArgument(captureCount);  b.endStoreLocal();
+        b.beginStoreLocal(accLocal); b.emitLoadLongConstant(0L);        b.endStoreLocal();
+        b.beginStoreLocal(nnLocal);  b.emitLoadBooleanConstant(true);   b.endStoreLocal();
+        b.beginStoreLocal(npLocal);  b.emitLoadBooleanConstant(true);   b.endStoreLocal();
+
+        // Reuse the self-tail-loop remapping: parameter reads become reads of pLocal.
+        this.inSelfTailLoop = true;
+        this.selfTailParamLocals = new BytecodeLocal[]{pLocal};
+        this.selfTailCaptureCount = captureCount;
+        this.selfTailHash = ir.getHash();
+        try {
+            b.beginWhile();
+            //   (nn || np) && !c(p)
+            b.beginDirectAnd();
+            b.beginDirectOr(); b.emitLoadLocal(nnLocal); b.emitLoadLocal(npLocal); b.endDirectOr();
+            stlEmitInvertedCond(cond, b, argCount, localMap);
+            b.endDirectAnd();
+
+            b.beginBlock();
+            b.beginStoreLocal(tLocal);
+            emitNode(g, b, argCount, localMap);
+            b.endStoreLocal();
+            b.beginStoreLocal(nnLocal);
+            b.beginDirectAnd();
+            b.emitLoadLocal(nnLocal);
+            b.beginDirectGreaterThanOrEqual(); b.emitLoadLocal(tLocal); b.emitLoadLongConstant(0L); b.endDirectGreaterThanOrEqual();
+            b.endDirectAnd();
+            b.endStoreLocal();
+            b.beginStoreLocal(npLocal);
+            b.beginDirectAnd();
+            b.emitLoadLocal(npLocal);
+            b.beginDirectLessThanOrEqual(); b.emitLoadLocal(tLocal); b.emitLoadLongConstant(0L); b.endDirectLessThanOrEqual();
+            b.endDirectAnd();
+            b.endStoreLocal();
+            b.beginStoreLocal(accLocal);
+            b.beginDirectAdd(); b.emitLoadLocal(accLocal); b.emitLoadLocal(tLocal); b.endDirectAdd();
+            b.endStoreLocal();
+            b.beginStoreLocal(pLocal);
+            emitNode(next, b, argCount, localMap);
+            b.endStoreLocal();
+            b.endBlock();
+            b.endWhile();
+        } finally {
+            this.inSelfTailLoop = false;
+            this.selfTailParamLocals = null;
+            this.selfTailContinueFlag = null;
+            this.selfTailHash = null;
+        }
+
+        // result = (nn || np) ? acc : <original body, from the ORIGINAL argument>
+        b.beginStoreLocal(resLocal);
+        b.beginConditional();
+        b.beginDirectOr(); b.emitLoadLocal(nnLocal); b.emitLoadLocal(npLocal); b.endDirectOr();
+        b.emitLoadLocal(accLocal);
+        emitNode(ir.getBody(), b, argCount, localMap);
+        b.endConditional();
+        b.endStoreLocal();
+        b.endBlock();
+
+        // ── catch: something overflowed; the original body decides what that means ──
+        b.beginStoreLocal(resLocal);
+        emitNode(ir.getBody(), b, argCount, localMap);
+        b.endStoreLocal();
+
+        b.endTryCatch();
+        b.emitLoadLocal(resLocal);
+        b.endBlock();
+        return true;
+    }
+
+    /**
+     * An expression the accumulator loop may reorder: the parameter, an integer literal,
+     * or wrapping `+ - *` over those. Nothing that can trap, suspend, allocate or observe.
+     */
+    private boolean accSimple(NodeIR n, int paramSlot) {
+        if (n instanceof LongLitIR) return true;
+        if (n instanceof ReadLocalIR rl) return rl.getSlot() == paramSlot;
+        if (n instanceof ReadArgIR ra) return ra.getIndex() == paramSlot;
+        if (n instanceof InlineBinaryOpIR bin) {
+            switch (bin.getOp()) {
+                case ADD, SUB, MUL -> { }
+                default -> { return false; }
+            }
+            return accSimple(bin.getLeft(), paramSlot) && accSimple(bin.getRight(), paramSlot);
+        }
+        return false;
     }
 
     /** A non-tail, scalar-ABI {@link CallDirectIR} whose target is [selfHash]. */

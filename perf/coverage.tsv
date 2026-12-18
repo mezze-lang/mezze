@@ -1569,3 +1569,12 @@ mutation	counter_MUT_bounded_min	650	2e7	1	mutvsimmut:2	2026-12-18
 # The counter IS still slower as mut: 650 vs 217 ps (min; the second timed pass is
 # bimodal, 650 or ~1 900). The bench's own note names the cause — the loop body is a `do`
 # block with a statement, so the fused loop tier declines the function.
+# ACCUMULATOR LOOP EMITTED, 2026-12-18: `if c(n) then 0 else g(n) + f(next(n))` runs as a
+# loop. Bounded regime, capped, one build, switch MEZZE_NO_ACCLOOP=1 (exactly "1").
+calls	self_rec_depth1024_accloop	510000	2e6	1024	surface:37	2026-12-18
+calls	self_rec_depth1024_recursion	2084000	2e6	1024	surface:37	2026-12-18
+# 2 084 -> 510 ns per 1024-deep call, 4.1x: 0.50 ns a frame against 2.03, and against
+# Java's 0.43-0.45 for the same recursion. Short of the 7.9x "ceiling" (259 ps/frame),
+# which was an UNCHECKED loop: exactness costs sign tracking + overflow-checked adds.
+# A first A/B showed "no difference" because the ON arm passed MEZZE_NO_ACCLOOP= (set,
+# empty) and the switch tested for presence; both arms were off. The switch now tests "1".

@@ -142,4 +142,105 @@ class AssociativeRecursionLoopTest {
             ),
         )
     }
+
+    // ---- with the transform EMITTING (the tests above pinned the answers first) ----
+
+    @Test
+    fun `a depth that overflowed the stack as recursion now completes`() {
+        // 1e6 frames was a StackOverflow before the loop; the loop has no frames. Also the
+        // strongest check that the loop is what runs: the recursion cannot produce this.
+        assertEquals(
+            500000500000L,
+            MezzeTestHelper.run(
+                """
+                let rsum = { n } -> if n <= 0 then 0 else n + rsum { n = n - 1 }
+                rsum { n = 1000000 }
+                """.trimIndent()
+            )
+        )
+    }
+
+    @Test
+    fun `terms of mixed sign still sum correctly`() {
+        // g(n) = n - 3 over 5..1 is 2, 1, 0, -1, -2. The loop is only exact while every
+        // term shares a sign, so it must hand over to the recursion when the sign flips,
+        // and the total must still be 0.
+        assertEquals(
+            0L,
+            MezzeTestHelper.run(
+                """
+                let rmix = { n } -> if n <= 0 then 0 else (n - 3) + rmix { n = n - 1 }
+                rmix { n = 5 }
+                """.trimIndent()
+            )
+        )
+    }
+
+    @Test
+    fun `a sum that overflows Int is still an error`() {
+        // Int overflow is an ERROR in Mezze, not a wrap. 2^62 + 2^62 has no Int value, as
+        // recursion or as a loop; a loop that wrapped would return a negative number.
+        kotlin.test.assertFails {
+            MezzeTestHelper.run(
+                """
+                let rbig = { n } -> if n <= 0 then 0 else 4611686018427387904 + rbig { n = n - 1 }
+                rbig { n = 2 }
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Test
+    fun `a sum just inside Int is not an error`() {
+        assertEquals(
+            4611686018427387904L,
+            MezzeTestHelper.run(
+                """
+                let rbig = { n } -> if n <= 0 then 0 else 4611686018427387904 + rbig { n = n - 1 }
+                rbig { n = 1 }
+                """.trimIndent()
+            )
+        )
+    }
+
+    @Test
+    fun `a term that overflows by itself is still an error`() {
+        kotlin.test.assertFails {
+            MezzeTestHelper.run(
+                """
+                let rterm = { n } -> if n <= 0 then 0 else (n * 4611686018427387904) + rterm { n = n - 1 }
+                rterm { n = 2 }
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Test
+    fun `a term that can trap keeps the recursion and its answer`() {
+        // `100 / n` may divide by zero, so its evaluations must not be reordered; the
+        // function is left as written. 100/1 + 100/2 + 100/3 + 100/4 = 100+50+33+25.
+        assertEquals(
+            208L,
+            MezzeTestHelper.run(
+                """
+                let rdiv = { n } -> if n <= 0 then 0 else 100 / n + rdiv { n = n - 1 }
+                rdiv { n = 4 }
+                """.trimIndent()
+            )
+        )
+    }
+
+    @Test
+    fun `a general term over the parameter is summed correctly`() {
+        // g(n) = n * n + 3, stepping by 2: n = 9,7,5,3,1 -> 84+52+28+12+4 = 180.
+        assertEquals(
+            180L,
+            MezzeTestHelper.run(
+                """
+                let rsq = { n } -> if n <= 0 then 0 else (n * n + 3) + rsq { n = n - 2 }
+                rsq { n = 9 }
+                """.trimIndent()
+            )
+        )
+    }
 }

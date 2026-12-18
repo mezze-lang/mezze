@@ -136,7 +136,7 @@
 
 `add_float`, `bool_to_immut`, `bool_to_mut`, `bytes_clear`, `bytes_copy`, `bytes_fill`, `bytes_fill_range`, `bytes_get`, `bytes_len`, `bytes_resize`, `bytes_reverse`, `bytes_set`, `bytes_slice`, `bytes_swap`, `bytes_to_immut`, `bytes_to_mut`, `char_is_digit`, `char_is_letter`, `char_is_whitespace`, `char_to_immut`, `char_to_lower`, `char_to_mut`, `char_to_upper`, `clear`, `compare_and_swap`, `decr`, `decr1`, `deque_clear`, `deque_is_empty`, `deque_peek_back`, `deque_peek_front`, `deque_pop_back`, `deque_pop_front`, `deque_push_back`, `deque_push_front`, `deque_reverse`, `deque_size`, `deque_to_immut`, `deque_to_mut`, `deque_to_seq`, `deque_with_capacity`, `div_float`, `div_int`, `fill`, `fill_range`, `float_to_immut`, `float_to_mut`, `for_range`, `for_range1`, `get`, `incr`, `incr1`, `insert`, `int_to_immut`, `int_to_mut`, `map_clear`, `map_contains`, `map_entries`, `map_get`, `map_keys`, `map_put`, `map_remove`, `map_size`, `map_to_immut`, `map_to_mut`, `map_values`, `map_with_capacity`, `mod_int`, `mul_float`, `mul_int`, `pop`, `push`, `read_bool`, `read_char`, `read_float`, `read_int`, `read_str`, `remove`, `reverse`, `seq_to_immut`, `seq_to_mut`, `seq_with_capacity`, `set`, `set_add`, `set_clear`, `set_contains`, `set_elements`, `set_false`, `set_remove`, `set_size`, `set_to_immut`, `set_to_mut`, `set_toggle`, `set_true`, `set_with_capacity`, `size`, `sort`, `sort_by`, `string_append`, `string_char_at`, `string_clear`, `string_delete`, `string_insert`, `string_is_empty`, `string_len`, `string_prepend`, `string_reverse`, `string_set_char_at`, `string_to_immut`, `string_to_mut`, `string_with_capacity`, `sub_float`, `swap`, `to_immut`, `to_mut`, `toggle`, `toggle_bool`, `while`, `write_bool`, `write_char`, `write_float`, `write_int`, `write_str`
 
-## Rows that bind to no declared op (6)
+## Rows that bind to no declared op (12)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -145,9 +145,15 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `mutation::counter_IMMUT` | 238 | mutvsimmut:1 |
+| `mutation::counter_IMMUT_bounded` | 217 | mutvsimmut:1 |
 | `mutation::counter_MUT` | 691 | mutvsimmut:2 |
+| `mutation::counter_MUT_bounded_min` | 650 | mutvsimmut:2 |
+| `mutation::map_insert_IMMUT_1key` | 5 479 | mutvsimmut:5 |
+| `mutation::map_insert_IMMUT_4096keys` | 75 213 | mutvsimmut:7 |
 | `mutation::map_insert_IMMUT_persistent` | 7 182 | mutvsimmut:5 |
 | `mutation::map_put_MUT` | 11 144 | mutvsimmut:6 |
+| `mutation::map_put_MUT_1key` | 11 321 | mutvsimmut:6 |
+| `mutation::map_put_MUT_4096keys` | 16 115 | mutvsimmut:8 |
 | `mutation::seq_set_IMMUT_copies` | 18 056 | mutvsimmut:3 |
 | `mutation::seq_set_MUT_in_place` | 5 777 | mutvsimmut:4 |
 

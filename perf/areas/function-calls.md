@@ -759,3 +759,31 @@ are container ops, which the standing rule prices at ~1.2x, so the payoff is the
 CLEANUP — one ABI instead of two, and `isScalarABI` stops being a special case the
 fuser has to dodge — rather than a speed win. The speed is in the ~100-150
 small-bodied value ops, which need no fuser change at all.
+
+## Recursion as a loop — landed (2026-12-18)
+
+`f(n) = if c(n) then 0 else g(n) + f(next(n))` is compiled as an accumulator loop
+(`BytecodeCompiler.tryEmitAccumulatorLoop`). A 1 024-deep call: **2 084 → 510 ns, 4.1x**
+— 0.50 ns a frame, against Java's 0.43–0.45 for the same recursion.
+
+The detector's premise that Mezze `Int` wraps was WRONG (a 25! test caught it: overflow
+is an error). Under trapping arithmetic the two groupings can differ in whether they
+fail, so the loop is exact only because:
+
+- it is restricted to ADDITION (MUL declined);
+- it tracks that every term shares a sign, in which case no partial sum of either
+  grouping can exceed the total;
+- any overflow, or the first term of the other sign, hands the whole call to the
+  ORIGINAL body, which produces the original value or the original error;
+- `c`, `g`, `next` may only be the parameter, integer literals and `+ - *`.
+
+Pinned by `AssociativeRecursionLoopTest` (13 tests): answers for the accepted and refused
+shapes, a mixed-sign sum, three overflow cases that must remain errors, and a
+million-deep sum.
+
+Behaviour change, deliberate: no stack overflow at depth for this shape. Consequently a
+recursion that never reaches its base case no longer fails fast with a stack overflow; it
+runs until its arithmetic overflows, like a hand-written tail call.
+
+Still recursion: two self-calls (`fib`), non-identity base, `*`, any term with a call,
+division, a capture, or more than one parameter.
