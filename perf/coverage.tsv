@@ -1654,3 +1654,6 @@ strings	concat_two_short	4392	2e8	1	allocsurface:3	2026-12-18
 strings	interpolation_two_short_unchanged	9748	2e8	1	allocsurface:4	2026-12-18
 # MAP GET re-measured and re-profiled 2026-12-18: a floor. Java HashMap 1 578.
 maps	map_get	2498	2e8	1	allocsurface:5	2026-12-18
+# INTERPOLATION, 2026-12-18: InterpolateString1 does the one-literal-one-Str case inline
+# on the JVM. Before, same day: 9 748. Still ~3 ns above concat (4 300) — not yet explained.
+strings	interpolation_two_short	7521	2e8	1	allocsurface:4	2026-12-18

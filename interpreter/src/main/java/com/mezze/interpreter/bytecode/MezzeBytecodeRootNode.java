@@ -3995,8 +3995,20 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = String[].class)
     public static final class InterpolateString1 {
+        // THE COMMONEST SHAPE — one literal, one value already a Str — is a plain
+        // concat, and on the JVM it is done HERE, inline. `buildInterpolatedString1`
+        // is a @TruffleBoundary for the native image's sake (String building is on its
+        // runtime-compilation blocklist); the JVM launcher has no such list. Same
+        // reasoning and same measurement as DirectAddNode.addStrings: the boundary
+        // was 2x there (`allocsurface` k3, 9 839 -> 4 392 ps), and this kernel (k4)
+        // sat at 9 748 beside it. `TruffleOptions.AOT` is a build-time constant, so
+        // the image keeps only the boundary call.
         @Specialization
         public static String doOne(String[] parts, Object value) {
+            if (!com.oracle.truffle.api.TruffleOptions.AOT && parts.length == 2 && value instanceof String v) {
+                String first = parts[0];
+                return first == null ? v.concat(parts[1]) : first.concat(v);
+            }
             return buildInterpolatedString1(parts, value);
         }
     }

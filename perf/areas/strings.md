@@ -87,3 +87,13 @@ fails naming `String.concat`/`StringConcatHelper`, restore the unconditional
 
 NOT MOVED: interpolation, k4, 9 748 ps — a different operation on the same two
 characters, now 2.2x the concat it used to equal. Next string row.
+
+## Interpolation: part of the way (2026-12-18)
+
+`allocsurface` k4, `"a$("b")"`, 2e8: **9 748 → 7 521 ps**. `InterpolateString1` now does
+the commonest shape — one literal, one value already a Str — as an inline concat on the
+JVM, taking `buildInterpolatedString1`'s boundary only otherwise and on native image.
+
+OPEN: it is still ~3 ns above `str::concat` of the same two characters (4 300), and the
+two now do the same copy. Not yet profiled; the cause is not known.
+Native image unverified, as for concat.
