@@ -65,8 +65,14 @@ kept below with their dates; several were pessimistic for the reason in the last
 | random draw, wide | 4 463 ps | 2 334 ps | 1.9x | was 15 942 this morning |
 | map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
 | fold, `acc + x`, sequence vs `long[]` | 85 ps/elem | 169 | **0.5x** | Mezze ahead |
-| fold, max, sequence vs `long[]` | 730 ps/elem | 412 | 1.8x | was 9 400 this morning: an `if` in the callback kept the fold from fusing, then its elements were read boxed |
+| fold, max, sequence vs `long[]` | 644 ps/elem | 411 | 1.6x | was 9 400 this morning: an `if` in the callback kept the fold from fusing, then its elements were read boxed |
 | fold with a `let` in its callback, sequence | 960 ps/elem | — | — | was 8 727: a folder with locals was refused by fusion and ran natively |
+| fold with `&&` in its condition, sequence | 822 ps/elem | — | — | was 7 682: any body the emitter could not write inline declined the whole chain |
+| `any` / map+sum / filter+sum with a `let` in the callback | 953 / 1 069 / 1 117 ps/elem | — | — | were 5 131 / 12 082 / 10 348 |
+| count `x % 2 == 0`, sequence vs `long[]` | 186 ps/elem | 520 | **0.36x** | Mezze ahead (vector path) |
+| filter `x % 3 == 0` then sum | 688 ps/elem | 653 | 1.05x | was 10 276: the vector kernel was dividing lane by lane |
+| map with an `if`, then sum | 685 ps/elem | 328 | 2.1x | the scalar loop: ~190 ps is the sequence element read |
+| count with an `if` in the predicate | 752-963 ps/elem | 452 | ~2x | same |
 | fold, `acc + x`, list vs `LinkedList<Long>` | 1 235 ps/elem | 4 797 | **0.26x** | Mezze ahead |
 | fold, `acc + x`, set vs `HashSet<Long>` | 12 764 ps/elem | 3 423 | **3.7x** | a non-inlined call and two boxings per element; open |
 | function call | 623 ps | 208 ps | 3.0x | re-measured 2026-12-18, unchanged. The bare loop is 220: ~220 of the gap is the loop FORM (a loop with a call in it is not on the fused tier), ~184 the call |
