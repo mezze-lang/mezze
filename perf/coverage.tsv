@@ -1769,3 +1769,8 @@ seq	fold_cond_sum_seq	926	2e5	200000	collfold:25	2026-12-18
 iter	fold_cond_sum_range	675	2e5	200000	collfold:26	2026-12-18
 seq	map_sum_if_in_mapper	685	2e5	200000	collfold:23	2026-12-18
 seq	count_if_in_predicate_vs_java_452	963	2e5	200000	collfold:18	2026-12-18
+# PROBES, 2026-12-18 (collfold, 200 000 elems, one regime): what `%` and a per-element predicate call cost.
+iter	fold_cmp_sum_range_no_mod	528	2e5	200000	collfold:27	2026-12-18
+iter	fold_cond_sum_range_mod2	660	2e5	200000	collfold:26	2026-12-18
+seq	count_if_predicate_called	752	2e5	200000	collfold:18	2026-12-18
+seq	count_if_written_as_fold_tree	919	2e5	200000	collfold:28	2026-12-18

@@ -347,3 +347,16 @@ map-if 888 → 685, cond sum 965 → 926. (Narrowing first also accepted an inde
 **Open:** the rest of the read (`MezzeSeq.getLong` → storage type test, the non-final
 `data` field of `LongSeqStorage`, `data[offset + index]`), and how `%` is emitted in a
 tree. The count-with-`if` predicate is still called per element.
+
+**Two mechanisms priced and NOT built (2026-12-18):**
+
+- *"Inline the predicate instead of calling it."* The count with an `if` in its
+  predicate (called per element, k18) against the same count written as an inline fold
+  tree (k28): 752-875 against 919-951. The call is already inlined by the compiler; a
+  predicate tree form would buy nothing. Withdrawn as a plan.
+- *"`x % 2 == 0` should be a mask."* Range fold with a compare (k27) 528 against the
+  same with `x % 2 == 0` (k26) 660: ~130 ps. Real but small, and it needs a new
+  bytecode operation (there is no bitwise-and) plus a native build. Not now.
+
+What is left of the 1.5-2x on conditional loops is the scalar loop itself (range max
+441 against Java 411 is level; the sequence read adds ~190).

@@ -253,6 +253,12 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "27 range, cmp sum ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 28 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> if x % 2 == 0 then (if x > 10 then acc + 1 else acc) else acc }
+    thrice { f = f }
+    report { name = "28 seq, count tree", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 seq, count tree", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 seq, count tree", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }
