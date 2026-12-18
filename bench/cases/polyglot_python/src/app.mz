@@ -18,6 +18,13 @@ use std::polyglot::core::{ Polyglot, Runtime }
 use std::collections::seq
 use std::int
 
+## ROWS 3-6 ARE TIMED THREE TIMES IN ONE PROCESS, and the LATER passes are the number.
+## Found 2026-12-18: a loop function called once to warm up and once to time is only
+## ever compiled by on-stack replacement — its root gets a first-tier compile and never
+## a top-tier one — so the single timed call STARTS in the interpreter and switches to
+## compiled code partway. With a 0.45 s window that was ~20% of the samples in a good
+## run, and a run where the switch came late read 72-75 ns against 43-45 on the SAME
+## binary. Pass 1 is kept so the effect stays visible.
 let iters = 10000000
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
@@ -204,6 +211,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let cg = read_loop { o = o, n = iters, acc = 0 }
         let c1 = monotonic {}
         say { label = "attr + int (read)    ", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+        let c2a = monotonic {}
+        let c2g = read_loop { o = o, n = iters, acc = 0 }
+        let c2b = monotonic {}
+        say { label = "attr + int (read)     pass 2", per = ns_per { n = iters, t0 = c2a, t1 = c2b }, got = c2g }
+        let c3a = monotonic {}
+        let c3g = read_loop { o = o, n = iters, acc = 0 }
+        let c3b = monotonic {}
+        say { label = "attr + int (read)     pass 3", per = ns_per { n = iters, t0 = c3a, t1 = c3b }, got = c3g }
       else {}
 
       if want { sel = sel, row = 4 } then do
@@ -211,6 +226,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let dg = invoke_loop { o = o, n = iters, acc = 0 }
         let d1 = monotonic {}
         say { label = "method + int (invoke)", per = ns_per { n = iters, t0 = d0, t1 = d1 }, got = dg }
+        let d2a = monotonic {}
+        let d2g = invoke_loop { o = o, n = iters, acc = 0 }
+        let d2b = monotonic {}
+        say { label = "method + int (invoke) pass 2", per = ns_per { n = iters, t0 = d2a, t1 = d2b }, got = d2g }
+        let d3a = monotonic {}
+        let d3g = invoke_loop { o = o, n = iters, acc = 0 }
+        let d3b = monotonic {}
+        say { label = "method + int (invoke) pass 3", per = ns_per { n = iters, t0 = d3a, t1 = d3b }, got = d3g }
       else {}
 
       if want { sel = sel, row = 5 } then do
@@ -218,6 +241,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let eg = hoisted_loop { fn = fn, o = o, nm = nm, n = iters, acc = 0 }
         let e1 = monotonic {}
         say { label = "HOISTED attr (row 3 minus per-call eval_in)", per = ns_per { n = iters, t0 = e0, t1 = e1 }, got = eg }
+        let e2a = monotonic {}
+        let e2g = hoisted_loop { fn = fn, o = o, nm = nm, n = iters, acc = 0 }
+        let e2b = monotonic {}
+        say { label = "HOISTED attr (row 3 minus per-call eval_in) pass 2", per = ns_per { n = iters, t0 = e2a, t1 = e2b }, got = e2g }
+        let e3a = monotonic {}
+        let e3g = hoisted_loop { fn = fn, o = o, nm = nm, n = iters, acc = 0 }
+        let e3b = monotonic {}
+        say { label = "HOISTED attr (row 3 minus per-call eval_in) pass 3", per = ns_per { n = iters, t0 = e3a, t1 = e3b }, got = e3g }
       else {}
 
       if want { sel = sel, row = 6 } then do
@@ -225,6 +256,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let fg = halfhoist_loop { fn = fn, o = o, n = iters, acc = 0 }
         let f1 = monotonic {}
         say { label = "HALF-HOIST (lambda hoisted, name boxed per call)", per = ns_per { n = iters, t0 = f0, t1 = f1 }, got = fg }
+        let f2a = monotonic {}
+        let f2g = halfhoist_loop { fn = fn, o = o, n = iters, acc = 0 }
+        let f2b = monotonic {}
+        say { label = "HALF-HOIST (lambda hoisted, name boxed per call) pass 2", per = ns_per { n = iters, t0 = f2a, t1 = f2b }, got = f2g }
+        let f3a = monotonic {}
+        let f3g = halfhoist_loop { fn = fn, o = o, n = iters, acc = 0 }
+        let f3b = monotonic {}
+        say { label = "HALF-HOIST (lambda hoisted, name boxed per call) pass 3", per = ns_per { n = iters, t0 = f3a, t1 = f3b }, got = f3g }
       else {}
 
       # 7 — eval_helper's CONTRACT, against real GraalPy: two eval_helper calls with the

@@ -935,11 +935,34 @@ perform's body used to keep the handler install. `StaticHandlers` now lets throu
 call to a NAMED function whose type performs nothing (see `perf/areas/effects.md`);
 35 provider sites are elided, up from 34. Method invoke **113 → 88–92 ns** (host 28).
 
-**OPEN — the attr read is BIMODAL on one binary.** Four runs of the same build gave
-43, 45, 72 and 75 ns, with the hoisted rows steady at 47–52. It is not this change: the
-slow mode appeared on a build whose `attr` is compiled identically to the committed
-one. Some runs settle ~30 ns slower — the same size as the per-call cost that was just
-removed, so a likely reading is that in those runs one of the inline operations falls
-back to its general path (a cache guard that fails, or a specialization that goes
-generic during warm-up). NOT investigated; the ledger carries the minimum, and single
-runs of this row should not be trusted in either direction until it is.
+**The bimodal attr read (43/45 vs 72/75 ns on one binary) was the HARNESS — explained
+and fixed the same day; see the next section.**
+
+## The bench was timing an interpreter start-up; steady state is 30 ns (2026-12-18)
+
+Five JFR runs of the read (all in the fast mode, 44–46 ns) showed the timed loop's root
+is ONLY EVER COMPILED BY OSR: a tier-2 OSR compile during the warm-up call, a tier-1
+compile of the root, OSR again — never a tier-2 root, because the function is called
+twice. So the one timed call STARTED in the interpreter
+(`MezzeBytecodeRootNodeGen.execute` interpreted → C2-compiled `continueAt`) and switched
+to compiled code partway. With a 0.45 s window that was ~20% of the samples in a good
+run; a run where the switch came late was the 72–75 ns mode.
+
+`bench/cases/polyglot_python` now times rows 3–6 three times in one process and keeps
+pass 1 so the effect stays visible:
+
+| row | pass 1 | pass 2 | pass 3 | host Java |
+|---|---|---|---|---|
+| attr read | 44 / 49 | 46 / 46 | **30 / 30** | 16 |
+| method invoke | 88 | 70 | **58** | 28 |
+| hoisted | 53 | 81 | **36** | 25 |
+| half-hoisted | 56 | 84 | **32** | — |
+
+Pass 2 is sometimes the SLOWEST (81, 84): a recompile lands in it. Pass 3 is the number.
+The read is **1.9x the host** (was 12x yesterday), invoke 2.1x.
+
+Consequences for other rows: every earlier figure from this case — and from
+`polyglot_js` and `polyglot_jvm`, which have the same one-warm-up, one-timed-call shape
+— carries the same start-up and is PESSIMISTIC by an unknown amount. The DIFFERENCES
+between today's steps are still real (same harness before and after), but the absolute
+ratios to the host were overstated. Those two cases are not yet converted.

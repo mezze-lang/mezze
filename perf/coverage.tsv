@@ -1692,3 +1692,10 @@ polyglot	py_half_hoisted_name_boxed_per_call	51000	1e7	1	polyglot_python:6	2026-
 # THE ATTR READ IS BIMODAL ON ONE BINARY: 43 / 45 / 72 / 75 ns across four runs — recorded as the min.
 polyglot	py_SHARED_method_invoke	88000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_SHARED_attr_read	43000	1e7	1	polyglot_python:3	2026-12-18
+# POLYGLOT_PYTHON NOW TIMES ROWS 3-6 THREE TIMES PER PROCESS, 2026-12-18. The single timed call
+# used to start in the interpreter (the loop's root is only ever OSR-compiled); PASS 3 is steady state.
+# Earlier rows of the same day (43-49 ns read, 88-113 invoke) include that start-up.
+polyglot	py_SHARED_attr_read_pass3	30000	1e7	1	polyglot_python:3	2026-12-18
+polyglot	py_SHARED_method_invoke_pass3	58000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_SHARED_hoisted_pass3	36000	1e7	1	polyglot_python:5	2026-12-18
+polyglot	py_half_hoisted_pass3	32000	1e7	1	polyglot_python:6	2026-12-18
