@@ -7102,6 +7102,27 @@ public final class BytecodeCompiler {
         return new ClassifiedStage.MapTree(body, paramSlot, elemSynth);
     }
 
+    /** The accumulator's field name in every stdlib fold callback (`{ acc, x }`,
+     *  `{ acc, k, v }`): the callback record's ABI. */
+    private static final String FOLD_ACC = "acc";
+
+    /**
+     * Which of a two-parameter folder's parameters is the accumulator: 0 or 1, or -1
+     * if neither is named `acc`.
+     *
+     * A callback destructures its record in whatever order it likes, so `{ x, acc }`
+     * puts the accumulator SECOND. Every folder classifier used to assume it came
+     * first, and `{ x, acc } -> acc * 10 + x` computed `x * 10 + acc` — 100 for 1234,
+     * found 2026-12-18 (`FoldCallbackParamOrderTest`).
+     */
+    private static int accIndexOf(com.mezze.language.truffleir.FunctionIR ir) {
+        var names = ir.getParamNames();
+        if (names == null || names.size() != 2) return -1;
+        if (FOLD_ACC.equals(names.get(0))) return 0;
+        if (FOLD_ACC.equals(names.get(1))) return 1;
+        return -1;
+    }
+
     private FusedSinkMode classifySinkMode(FusedChainIR chain, boolean dbg) {
         if (chain.getSink() instanceof SinkIR.Fold foldSink) {
             var folderShape = classifyBinaryFolder(foldSink.getF(), dbg, "folder");
@@ -7356,7 +7377,9 @@ public final class BytecodeCompiler {
             return null;
         }
         if (!lambda.getCaptures().isEmpty()) return null;
-        int accAt = 0, elemAt = 1;
+        int accIdx = accIndexOf(ir);
+        if (accIdx < 0) return null;
+        int accAt = accIdx, elemAt = 1 - accIdx;
         if (!isPureArithFoldTree(ir.getBody(), accAt, elemAt, 0)) {
             if (dbg) System.err.println("[chain-canon-emit] reject: folder body not a pure arith tree");
             return null;
@@ -7385,7 +7408,10 @@ public final class BytecodeCompiler {
         // the sink.
         if (ir != null && ir.getParamSlots().size() == 3) {
             var names3 = ir.getParamNames();
-            if (names3 == null || names3.size() != 3) return null;
+            if (names3 == null || names3.size() != 3
+                    || !new java.util.HashSet<>(names3).equals(java.util.Set.of(FOLD_ACC, "k", "v"))) {
+                return null;
+            }
             if (dbg) System.err.println("[chain-canon-emit] three-parameter folder called per element");
             return new FusedSinkMode.AccumulateCall(lambda, foldSink.getInit(),
                     new String[] { names3.get(0), names3.get(1), names3.get(2) });
@@ -7398,6 +7424,10 @@ public final class BytecodeCompiler {
         var names = ir.getParamNames();
         if (names == null || names.size() != 2) {
             if (dbg) System.err.println("[chain-canon-emit] reject: folder params unnamed");
+            return null;
+        }
+        if (!names.contains(FOLD_ACC)) {
+            if (dbg) System.err.println("[chain-canon-emit] reject: folder has no `acc` parameter");
             return null;
         }
         if (dbg) System.err.println("[chain-canon-emit] folder called per element");
@@ -7562,7 +7592,11 @@ public final class BytecodeCompiler {
         }
         // Frame layout is [captures..., params..., locals...], so with N captures
         // the two params sit at N and N+1 rather than 0 and 1.
-        int accAt = caps.size(), elemAt = caps.size() + 1;
+        // WHICH PARAMETER IS THE ACCUMULATOR IS READ FROM ITS NAME, not assumed from
+        // its position: a callback may be written `{ x, acc }`. See `accIndexOf`.
+        int accIdx = accIndexOf(ir);
+        if (accIdx < 0) return null;
+        int accAt = caps.size() + accIdx, elemAt = caps.size() + (1 - accIdx);
         var shape = classifyFolderBody(ir.getBody(), accAt, elemAt);
         if (shape == null) {
             if (dbg) System.err.println("[chain-canon-emit] reject: unclassifiable " + label + " body");
@@ -8528,9 +8562,11 @@ public final class BytecodeCompiler {
                       b.beginCallIndirect();
                         b.emitLoadLocal(folderSlot);
                         b.beginMakeRecord3(ac.argFieldNames());
-                          b.emitLoadLocal(accSlot);
-                          b.emitLoadLocal(xSlot);
-                          b.emitLoadLocal(zipSndLocal);
+                          // In the FOLDER'S parameter order, each value by its name.
+                          for (String name : ac.argFieldNames()) {
+                              b.emitLoadLocal(FOLD_ACC.equals(name) ? accSlot
+                                      : "k".equals(name) ? xSlot : zipSndLocal);
+                          }
                         b.endMakeRecord3();
                       b.endCallIndirect();
                     b.endStoreLocal();
@@ -8539,8 +8575,14 @@ public final class BytecodeCompiler {
                 b.beginStoreLocal(accSlot);
                   b.beginCallIndirectScalar2(ac.argFieldNames());
                     b.emitLoadLocal(folderSlot);
-                    b.emitLoadLocal(accSlot);
-                    b.emitLoadLocal(xSlot);
+                    // The two scalars travel in the folder's own parameter order.
+                    if (FOLD_ACC.equals(ac.argFieldNames()[0])) {
+                        b.emitLoadLocal(accSlot);
+                        b.emitLoadLocal(xSlot);
+                    } else {
+                        b.emitLoadLocal(xSlot);
+                        b.emitLoadLocal(accSlot);
+                    }
                   b.endCallIndirectScalar2();
                 b.endStoreLocal();
             }

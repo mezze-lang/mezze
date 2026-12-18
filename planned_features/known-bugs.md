@@ -8895,8 +8895,12 @@ parameter is not `acc`, and the map route requires exactly `{ acc, k, v }`; such
 run natively, which passes a record and is right. `FoldCallbackParamOrderTest` (9) pins
 each form, and all six orders of a map folder.
 
-**OPEN (performance only):** a fold written `{ x, acc }` is no longer fused. The emitter
-should resolve the two parameters by name (`accAt = paramNames.indexOf("acc")`) in
-`classifyBinaryFolder`, `classifyFolderTree`, `classifyFolderBody` and
-`classifyFolderCall` — four places that say `accAt = 0, elemAt = 1` or the equivalent.
-`scan` and the other two-parameter callbacks were not probed.
+**REPAIRED the same night:** the emitter now finds the accumulator by its NAME
+(`accIndexOf`) in `classifyBinaryFolder`, `classifyFolderTree` and `classifyFolderCall`,
+and the two call emissions load their arguments in the callee's own parameter order. The
+canonicalizer's decline is lifted: `{ x, acc }` folds fuse again and a map folder may
+name `acc`, `k`, `v` in any order. `FoldCallbackParamOrderTest` asserts both the values
+and that the fused route ran.
+
+**STILL UNPROBED:** `scan`, `min_by` / `max_by`, `partition` and any other callback with
+two parameters, written in the other order.
