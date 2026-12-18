@@ -114,3 +114,26 @@ off the boxed-callback path that step 1 made slower.
 A lesson kept in the test: the first version sat behind a guard that excludes maps, so
 it never ran, and seven value tests passed against the native fold. `MapFoldFusionTest`
 now asserts the fused route is taken.
+
+## Step 3 built: `map::count` is a compiled loop too (2026-12-19)
+
+Same chain as the fold — keys zipped with values — with the `{ k, v }` predicate as a
+filter stage and a counting sink. The predicate is called with a two-field record (so it
+may name its parameters in either order); one that captures has its closure built once
+before the loop. `any` / `all` / `none` / `find` are left on the native walk: they can
+exit early and a copy up front would not.
+
+| | before | after |
+|---|---|---|
+| `mapsurface` count, 20 000 entries (capturing predicate) | 306 µs (280 before values were unboxed) | **110 µs** |
+| the same, 20 entries | 247.5 ns | **123.8 ns** |
+| the same, 200 000 entries | 3 769 µs | **2 707 µs** |
+| `collfold` k40, capture-free, 200 000 / 2 000 / 20 | 18 301 / 11 952 / 11 584 ps/elem | **14 432 / 6 302 / 6 096** |
+
+So the +11% that step 1 cost `count` is paid back 2.5x over. (`mapsurface` flags these
+rows WARMUP-DOMINATED; the before row carried no such flag, so the comparison is not
+perfectly like for like — the direction and size are not in doubt.)
+
+**Still owed from step 1:** `map_values` (+18-24%) and `filter`, which build a map and so
+need more than a counting sink. At 200 000 entries everything here now sits on the cost
+of the two copies.

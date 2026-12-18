@@ -334,6 +334,13 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 40 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> map::count { m = m1, p = { k, v } -> v % 2 == 0 }
+    thrice { f = f }
+    report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

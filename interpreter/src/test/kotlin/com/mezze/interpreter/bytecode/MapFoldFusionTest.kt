@@ -170,4 +170,69 @@ class MapFoldFusionTest {
             ),
         )
     }
+
+    // ── map::count — the same loop, with a `{ k, v }` predicate ──
+
+    @Test
+    fun `count pairs each key with its own value, in either parameter order`() {
+        // v = 3k + 1 for k in 0..199. v - k * 3 == 1 holds for every pair only if the
+        // pairing is right; k * 2 < v - 100 holds for k > 99, i.e. 100 of them.
+        for (params in listOf("k, v", "v, k")) {
+            emitted.clear()
+            assertEquals(
+                200100L,
+                run(
+                    """
+                    $build
+                    let main = {} -> do
+                      let m = build { i = 0, n = 200, m = map::empty {} }
+                      let a = map::count { m = m, p = { $params } -> v - k * 3 == 1 }
+                      let b = map::count { m = m, p = { $params } -> k * 2 < v - 100 }
+                      a * 1000 + b
+                    main {}
+                    """,
+                ),
+                "map::count with { $params }",
+            )
+            assertFused()
+        }
+    }
+
+    @Test
+    fun `count over a small map, an empty one and string keys`() {
+        assertEquals(
+            201L,
+            run(
+                """
+                use std::str
+                let main = {} -> do
+                  let m = map::insert { m = map::insert { m = map::insert { m = map::empty {}, k = 1, v = 10 }, k = 2, v = 20 }, k = 3, v = 1 }
+                  let e = map::remove { m = map::insert { m = map::empty {}, k = 1, v = 1 }, k = 1 }
+                  let s = map::insert { m = map::insert { m = map::empty {}, k = "ab", v = "xyz" }, k = "abcd", v = "p" }
+                  let a = map::count { m = m, p = { k, v } -> v > k }
+                  let b = map::count { m = e, p = { k, v } -> v > k }
+                  let c = map::count { m = s, p = { k, v } -> str::size { s = k } > str::size { s = v } }
+                  a * 100 + b * 10 + c
+                main {}
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a count whose predicate captures`() {
+        // The closure is built once before the loop and called with each pair.
+        assertEquals(
+            50L,
+            run(
+                """
+                $build
+                let above = { m, lo } -> map::count { m = m, p = { k, v } -> k >= lo }
+                let main = {} -> above { m = build { i = 0, n = 100, m = map::empty {} }, lo = 50 }
+                main {}
+                """,
+            ),
+        )
+        assertFused()
+    }
 }

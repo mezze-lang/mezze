@@ -1834,3 +1834,13 @@ map	keys_seq_plus_values_seq_copies	11208	2e5	200000	collfold:39	2026-12-18
 map	fold_real	9963	2e5	200000	collfold:36	2026-12-18
 map	fold_real_small	6519	2e7	2000	collfold:36	2026-12-18
 map	fold_real_tiny_20_entries	5909	2e7	20	collfold:36	2026-12-18
+# map::count AS A COMPILED LOOP (keys_seq zip values_seq, `{ k, v }` predicate called per pair), 2026-12-19.
+# mapsurface sel 23 (its predicate captures), ps per whole op. Before: 20 000 entries 306 000 000 (boxed-value original
+# 280 354 910); 20 entries 247 503; 200 000 entries 3 768 706 350. The bench flags these rows WARMUP-DOMINATED.
+map	count_20k	110172610	1e2	20000	mapsurface:23	2026-12-19
+map	count_20_entries	123757	1e5	20	mapsurface:23	2026-12-19
+map	count_200k	2707177430	1e2	200000	mapsurface:23	2026-12-19
+# collfold k40, capture-free predicate, ps/elem; fusion off -> on at build on one launcher: 18 301 / 11 952 / 11 584.
+map	count_capture_free	14432	2e5	200000	collfold:40	2026-12-19
+map	count_capture_free_small	6302	2e7	2000	collfold:40	2026-12-19
+map	count_capture_free_tiny	6096	2e7	20	collfold:40	2026-12-19

@@ -635,6 +635,7 @@ object ChainCanonicalizer {
         // decision is "a fold over elements", and it reads the same whichever
         // name the stdlib gave it.
         if (node is CallNativeIR) tryMapFold(node, allFunctions)?.let { return it }
+        if (node is CallNativeIR) tryMapCount(node, allFunctions)?.let { return it }
         if (node is CallNativeIR
             && node.isFoldOp()
             && !node.isScalarABI) {
@@ -780,6 +781,49 @@ object ChainCanonicalizer {
         // parameters; it takes captures too. Whether a body is a formula now decides
         // HOW it is emitted, never WHETHER the chain fuses.
         return true
+    }
+
+    /**
+     * `map::count { m, p = { k, v } -> Bool }` as a compiled loop: the map's keys zipped
+     * with its values, filtered by `p`, counted — or null.
+     *
+     * A count scans everything, so copying first costs nothing an early exit would have
+     * saved; `any` / `all` / `none` / `find` are left alone for exactly that reason.
+     * The native count boxes each value for its callback since Int values went
+     * primitive (2026-12-18: +11% on `mapsurface` count); in this loop the value never
+     * becomes an object. Same conditions as [mapFoldOverCopies].
+     */
+    private fun tryMapCount(node: CallNativeIR, allFunctions: Map<Hash, FunctionIR>): FusedChainIR? {
+        if (node.isScalarABI || node.ownerKind != CollectionKind.MAP || node.opKind != NativeOp.COUNT) return null
+        val mr = node.arg as? MakeRecordIR ?: return null
+        var m: NodeIR? = null; var p: NodeIR? = null
+        for (fld in mr.fields) when (fld.name) {
+            NativeHofNames.M -> m = fld.value
+            NativeHofNames.P -> p = fld.value
+        }
+        val mExpr = m ?: return null
+        val pLambda = asMakeLambda(p) ?: return null
+        val fn = allFunctions[pLambda.functionHash] ?: return null
+        if (fn.paramNames.toSet() != setOf("k", "v") || fn.paramSlots.size != 2) return null
+        if (fn.captureSlots.size != pLambda.captures.size) return null
+        if (mExpr !is ReadLocalIR && mExpr !is ReadArgIR && mExpr !is ReadCaptureIR) return null
+        // Outer-to-inner: the predicate runs on what the zip produced.
+        return FusedChainIR(mapCopy(mExpr, "keys_seq"),
+            listOf(StageIR.Filter(pLambda), StageIR.Zip(mapCopy(mExpr, "values_seq"))),
+            SinkIR.Count, node.src)
+    }
+
+    /** `map::keys_seq { m }` / `map::values_seq { m }` as a chain source. */
+    private fun mapCopy(m: NodeIR, op: String): SourceIR.RawSeq {
+        val name = NativeHofNames.native(NativeHofNames.MAP, op)
+        return SourceIR.RawSeq(CallNativeIR(
+            name = name,
+            arg = MakeRecordIR(listOf(FieldIR(NativeHofNames.M, m)), m.src),
+            src = m.src,
+            producesKind = CollectionKind.SEQ,
+            ownerKind = NativeHofNames.ownerOf(name),
+            opKind = NativeHofNames.opOf(name),
+        ))
     }
 
     /**
@@ -1579,6 +1623,7 @@ object ChainCanonicalizer {
         // other fuses in some spellings and not others". One predicate cannot
         // diverge from itself.
         tryMapFold(node, allFunctions)?.let { return it }
+        tryMapCount(node, allFunctions)?.let { return it }
         if (node.isFoldOp()) {
             val mr = node.arg as? MakeRecordIR ?: return null
             val srcField = NativeHofNames.srcFieldFor(node.ownerKind)

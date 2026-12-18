@@ -66,7 +66,7 @@
 
 `all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `zip_maps`
 
-## Rows that bind to no declared op (25)
+## Rows that bind to no declared op (31)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,7 +74,13 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `map::count_200k` | 2 707 177 430 | mapsurface:23 |
+| `map::count_20_entries` | 123 757 | mapsurface:23 |
+| `map::count_20k` | 110 172 610 | mapsurface:23 |
 | `map::count_20k_REGRESSED_from_280354910` | 312 110 970 | mapsurface:23 |
+| `map::count_capture_free` | 14 432 | collfold:40 |
+| `map::count_capture_free_small` | 6 302 | collfold:40 |
+| `map::count_capture_free_tiny` | 6 096 | collfold:40 |
 | `map::filter_20k` | 621 089 180 | mapsurface:22 |
 | `map::fold_real` | 9 963 | collfold:36 |
 | `map::fold_real_small` | 6 519 | collfold:36 |

@@ -5473,7 +5473,11 @@ public final class BytecodeCompiler {
             if (dbg) System.err.println("[chain-canon-emit] reject: three-parameter folder without a zip");
             return false;
         }
-        if (recordLive != SynthRec.NONE && !threeArgFolder) {
+        // A sink that never looks at the element — a count — does not care that a
+        // synthetic record is what "reaches" it.
+        boolean sinkIgnoresElement = sinkMode instanceof FusedSinkMode.Accumulate ign
+                && ign.ignoreElement();
+        if (recordLive != SynthRec.NONE && !threeArgFolder && !sinkIgnoresElement) {
             boolean foldCanRead = sinkMode instanceof FusedSinkMode.AccumulateTree t
                     && foldTreeReadsOnlyEnumFields(t.body(), t.elemParamSlot(), recordLive);
             if (!foldCanRead) {
@@ -5515,7 +5519,11 @@ public final class BytecodeCompiler {
             if (elemSynth != SynthRec.NONE
                     && !(stage instanceof StageIR.Map)
                     && !(stage instanceof StageIR.Take)
-                    && !(stage instanceof StageIR.Drop)) {
+                    && !(stage instanceof StageIR.Drop)
+                    // A `{ k, v }` predicate over a zip's pair is called with both
+                    // halves from the loop's locals; the pair is never built.
+                    && !(elemSynth == SynthRec.ZIP && stage instanceof StageIR.Filter zf
+                         && zipKvPredicate(zf.getP()) != null)) {
                 // A predicate over the record would need the same field
                 // resolution as a mapper; until it has it, decline.
                 if (dbg) System.err.println("[chain-canon-emit] reject: "
@@ -5628,6 +5636,20 @@ public final class BytecodeCompiler {
                 }
                 classifiedStages.add(new ClassifiedStage.FlatMapStep(
                     innerRange.getStart(), innerRange.getEnd(), fmParamSlot));
+            } else if (stage instanceof StageIR.Filter zipFilter && elemSynth == SynthRec.ZIP) {
+                Hash kv = zipKvPredicate(zipFilter.getP());
+                if (kv == null) {
+                    if (dbg) System.err.println("[chain-canon-emit] reject: filter over a zip is not a {k, v} predicate");
+                    return false;
+                }
+                if (dbg) System.err.println("[chain-canon-emit] {k, v} predicate called per zipped pair");
+                // With captures the lambda itself rides in `cmpRhsNode` (unused in this
+                // mode) so the loop's prologue can build the closure once.
+                classifiedStages.add(new ClassifiedStage.FilterStep(new FilterPeel(
+                    null, 0L, null, null, 0L,
+                    zipFilter.getP().getCaptures().isEmpty() ? null : zipFilter.getP(),
+                    kv, /*callScalarABI=*/ false, /*callFieldName=*/ null,
+                    /*innerXs=*/ null, new String[] { "k", "v" })));
             } else if (stage instanceof StageIR.Filter filterStage) {
                 var predShape = classifyUnaryPredicateLambda(filterStage.getP(), language);
                 if (predShape == null) {
@@ -6771,7 +6793,36 @@ public final class BytecodeCompiler {
     private record FilterPeel(InlineOp preOp, long preRhs, NodeIR preRhsNode,
                               InlineOp cmpOp, long cmpRhs, NodeIR cmpRhsNode,
                               Hash callHash, boolean callScalarABI, String callFieldName,
-                              NodeIR innerXs) {}
+                              NodeIR innerXs,
+                              /** Non-null for a predicate over a ZIP's pair: the record field
+                               *  names for (the element, the zip's second), e.g. {"k", "v"}.
+                               *  The predicate is then `callHash`, called with both. */
+                              String[] zipPair) {
+        FilterPeel(InlineOp preOp, long preRhs, NodeIR preRhsNode,
+                   InlineOp cmpOp, long cmpRhs, NodeIR cmpRhsNode,
+                   Hash callHash, boolean callScalarABI, String callFieldName,
+                   NodeIR innerXs) {
+            this(preOp, preRhs, preRhsNode, cmpOp, cmpRhs, cmpRhsNode,
+                 callHash, callScalarABI, callFieldName, innerXs, null);
+        }
+    }
+
+    /**
+     * A map predicate `{ k, v } -> Bool` over the zip of a map's keys and values: its
+     * hash, or null. Two parameters named `k` and `v` in either order; it is called
+     * with a two-field record, so the order does not matter. A predicate WITH captures
+     * is accepted too: its closure is built once before the loop (see the peel's
+     * `cmpRhsNode`, which carries the lambda in that case).
+     */
+    private Hash zipKvPredicate(MakeLambdaIR ml) {
+        if (language == null) return null;
+        var fnIR = language.lookupFunctionIR(ml.getFunctionHash());
+        if (fnIR == null || fnIR.getCaptureSlots().size() != ml.getCaptures().size()
+                || fnIR.getParamSlots().size() != 2) return null;
+        var names = fnIR.getParamNames();
+        if (names == null || !new java.util.HashSet<>(names).equals(java.util.Set.of("k", "v"))) return null;
+        return ml.getFunctionHash();
+    }
 
     /**
      * Phase 4c — classified pipeline stage, either a map transform or a
@@ -8261,6 +8312,19 @@ public final class BytecodeCompiler {
             }
         }
 
+        // ── Closures for capturing `{ k, v }` predicates, built ONCE ──
+        var kvClosures = new java.util.IdentityHashMap<FilterPeel, com.oracle.truffle.api.bytecode.BytecodeLocal>();
+        for (var stage : stages) {
+            if (stage instanceof ClassifiedStage.FilterStep kvFs
+                    && kvFs.peel().zipPair() != null && kvFs.peel().cmpRhsNode() != null) {
+                var slot = b.createLocal();
+                b.beginStoreLocal(slot);
+                  emitNode(kvFs.peel().cmpRhsNode(), b, argCount, localMap);
+                b.endStoreLocal();
+                kvClosures.put(kvFs.peel(), slot);
+            }
+        }
+
         // ── While loop ──
         b.beginWhile();
 
@@ -8324,6 +8388,30 @@ public final class BytecodeCompiler {
             switch (stage) {
                 case ClassifiedStage.FilterStep fs -> {
                     b.beginIfThen();
+                    if (fs.peel().zipPair() != null && kvClosures.containsKey(fs.peel())) {
+                        // A capturing predicate: its closure was built before the loop.
+                        b.beginCallIndirect();
+                          b.emitLoadLocal(kvClosures.get(fs.peel()));
+                          b.beginMakeRecord2(fs.peel().zipPair());
+                            b.emitLoadLocal(xSlot);
+                            b.emitLoadLocal(zipSndLocal);
+                          b.endMakeRecord2();
+                        b.endCallIndirect();
+                    } else if (fs.peel().zipPair() != null) {
+                        // p { k = element, v = the zip's second }: a direct call with
+                        // a two-field record, which is name-keyed, so the predicate
+                        // may have written its parameters in either order.
+                        var kvTarget = resolveCallTarget(fs.peel().callHash());
+                        if (kvTarget == null && language != null) {
+                            kvTarget = language.getOrMintUserStub(fs.peel().callHash(), "fused_kv_pred");
+                        }
+                        b.beginCallDirectN(kvTarget);
+                          b.beginMakeRecord2(fs.peel().zipPair());
+                            b.emitLoadLocal(xSlot);
+                            b.emitLoadLocal(zipSndLocal);
+                          b.endMakeRecord2();
+                        b.endCallDirectN();
+                    } else
                       emitPredicateCheck(b, xSlot, fs.peel(), argCount, localMap);
                       b.beginBlock();
                     filterDepth++; openScopes.add(FusedScope.FILTER);
