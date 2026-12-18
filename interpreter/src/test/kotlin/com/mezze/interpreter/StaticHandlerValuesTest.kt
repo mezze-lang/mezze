@@ -57,6 +57,21 @@ class StaticHandlerValuesTest {
     }
 
     @Test
+    fun `the stdlib wrapper under its handler returns the operation's value`() {
+        // `monotonic {}` is the wrapper users write; compiled as the operation itself.
+        assertEquals(
+            true,
+            run(
+                """
+                use std::effects::time::{ monotonic }
+                let f = {} -> perform SystemTime in monotonic {}
+                duration_to_nanos { d = f {} } > 0
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `in a loop the clock never goes backwards`() {
         assertEquals(
             true,

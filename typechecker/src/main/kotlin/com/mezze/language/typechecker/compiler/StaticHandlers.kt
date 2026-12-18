@@ -58,17 +58,82 @@ internal class StaticHandlers(private val needsDictionary: (Hash) -> Boolean) {
      * them every such site answered "declaration not visible" and nothing was elided
      * where it mattered: measured, `bench/cases/polyglot_python` was unchanged.
      */
-    fun declare(own: List<TypedPerformerDecl>) {
+    fun declare(own: List<TypedPerformerDecl>, modules: List<TypedModule> = emptyList()) {
         val stdlib = com.mezze.language.typechecker.PrecompiledStdlib.stdlibTypedModules
         if (stdlib !== stdlibSeen) {
             stdlibSeen = stdlib
             stdlibPerformers = stdlib.values.flatMap { it.performerDecls }.associateBy { it.hash }
+            stdlibLets = stdlib.values.flatMap { it.decls }.filterIsInstance<TypedLetDecl>().associateBy { it.hash }
         }
         performers = stdlibPerformers + own.associateBy { it.hash }
+        lets = stdlibLets + modules.flatMap { it.decls }.filterIsInstance<TypedLetDecl>().associateBy { it.hash }
     }
 
     private var stdlibSeen: Any? = null
     private var stdlibPerformers: Map<Hash, TypedPerformerDecl> = emptyMap()
+    private var stdlibLets: Map<Hash, TypedLetDecl> = emptyMap()
+
+    /** hash → declaration, for every top-level `let` this compile can see: where a
+     *  called function's body is read to tell whether it is a WRAPPER (see [wrapped]). */
+    private var lets: Map<Hash, TypedLetDecl> = emptyMap()
+
+    /**
+     * A WRAPPER: a named function whose whole body is ONE operation of the handler's
+     * effect over its own parameters — `pub let monotonic = {} -> Time.monotonic {}`.
+     * The stdlib gives every operation one, and it is the form users write:
+     * `perform SystemTime in monotonic {}`. A call to it IS that operation, so it is
+     * compiled as the operation and does not keep the install.
+     *
+     * Kept deliberately narrow, because the call is REPLACED and not just allowed: the
+     * caller passes a record literal naming exactly the wrapper's parameters, each
+     * with a plain value (so nothing is reordered or duplicated); the wrapper passes
+     * each parameter at most once, as a field of the operation's argument, beside
+     * plain literals; no dictionaries, no ability instantiation. Returns the operation
+     * name and the argument the operation receives.
+     */
+    private fun wrapped(e: TypedCall, pd: TypedPerformerDecl): Pair<String, TypedRecord>? {
+        val callee = e.function as? TypedVar ?: return null
+        val hash = (callee.binding as? BindingRef.ByHash)?.hash ?: return null
+        if (needsDictionary(hash) || e.instantiation?.abilityImpls?.isNotEmpty() == true) return null
+        val lam = lets[hash]?.value as? TypedLambda ?: return null
+        val op = lam.body as? TypedPerformOp ?: return null
+        if (op.effectHash != pd.effectHash || !staticOperation(pd, op.operationName)) return null
+        val opArg = op.arg as? TypedRecord ?: return null
+        val given = (e.arg as? TypedRecord)?.entries?.map { it as? TypedRecordEntry.Field ?: return null } ?: return null
+        if (given.any { !plainValue(it.value) }) return null
+        val byName = given.associateBy { it.name }
+        if (byName.size != given.size || byName.keys != lam.params.map { it.name }.toSet()) return null
+        val used = HashSet<String>()
+        val fields = opArg.entries.map { entry ->
+            val f = entry as? TypedRecordEntry.Field ?: return null
+            val v = f.value
+            // A reference to one of the wrapper's own parameters. By NAME among the
+            // parameters and not through a declaration, native or capture binding: a
+            // parameter read is a Param or a Local depending on how the lambda was
+            // lowered, and a body that is one record literal has nowhere to shadow one.
+            val param = (v as? TypedVar)
+                ?.takeIf { it.binding !is BindingRef.ByHash && it.binding !is BindingRef.Native && it.binding !is BindingRef.Capture }
+                ?.name?.takeIf { n -> lam.params.any { it.name == n } }
+            when {
+                param != null -> if (!used.add(param)) return null else TypedRecordEntry.Field(f.name, byName.getValue(param).value, f.loc)
+                v !is TypedVar && plainValue(v) -> f
+                else -> return null
+            }
+        }
+        val type = MezzeType.RecordType(fields.associate { it.name to it.value.type })
+        if (!firstOrder(type)) return null
+        return op.operationName to TypedRecord(fields, type, e.loc)
+    }
+
+    /** The operation function and argument for a call to a wrapper of an elided handler. */
+    fun wrappedCall(e: TypedCall): Pair<Hash, TypedExpr>? {
+        if (active.isEmpty()) return null
+        val hash = ((e.function as? TypedVar)?.binding as? BindingRef.ByHash)?.hash ?: return null
+        val effect = ((lets[hash]?.value as? TypedLambda)?.body as? TypedPerformOp)?.effectHash ?: return null
+        val pd = active[effect] ?: return null
+        val (op, arg) = wrapped(e, pd) ?: return null
+        return (pd.operationHashes[op] ?: return null) to arg
+    }
 
     /** effect hash → the performer whose install was elided, while its body compiles. */
     private var active: Map<Hash, TypedPerformerDecl> = emptyMap()
@@ -123,6 +188,7 @@ internal class StaticHandlers(private val needsDictionary: (Hash) -> Boolean) {
             }
             is TypedFieldAccess -> firstObstacle(e.record, pd)
             is TypedCall -> when {
+                wrapped(e, pd) != null -> null
                 !pureCallee(e.function) -> "the body calls ${(e.function as? TypedVar)?.name ?: "a function value"}, whose type is not known to perform nothing (${e.function.type})"
                 !firstOrder(e.arg.type) -> "a call's argument has type ${e.arg.type}, which holds a function or a type variable"
                 else -> firstObstacle(e.arg, pd)
@@ -171,7 +237,8 @@ internal class StaticHandlers(private val needsDictionary: (Hash) -> Boolean) {
         is TypedPerformOp ->
             e.effectHash == pd.effectHash && staticOperation(pd, e.operationName) &&
                 firstOrder(e.arg.type) && performsOnly(e.arg, pd)
-        is TypedCall -> pureCallee(e.function) && firstOrder(e.arg.type) && performsOnly(e.arg, pd)
+        is TypedCall -> wrapped(e, pd) != null ||
+            (pureCallee(e.function) && firstOrder(e.arg.type) && performsOnly(e.arg, pd))
         else -> false
     }
 

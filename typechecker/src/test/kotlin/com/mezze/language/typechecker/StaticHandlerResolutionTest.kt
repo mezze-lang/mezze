@@ -29,7 +29,8 @@ class StaticHandlerResolutionTest {
     // are bare native calls, `Console.log` calls a Mezze function for its argument,
     // and `FrozenTime` carries a value.
     private val prelude = """
-        use std::effects::time::{ Time, SystemTime, FrozenTime, monotonic }
+        use std::effects::time::{ Time, SystemTime, FrozenTime, monotonic, sleep }
+        use std::datetime::{ Duration }
         use std::effects::log::{ Log, Console }
         use std::polyglot::core::{ Polyglot, Runtime }
         use std::datetime::{ duration_zero }
@@ -72,12 +73,29 @@ class StaticHandlerResolutionTest {
         assertElided(fn("let f = {} -> perform SystemTime in Time.sleep { d = Time.monotonic {} }", "f"))
 
     @Test
-    fun `a call in the body keeps the install`() =
+    fun `a call to the stdlib wrapper of an operation installs nothing`() =
+        // `monotonic` is `pub let monotonic = {} -> Time.monotonic {}`: the form users
+        // write. A call to it IS the operation.
+        assertElided(fn("let f = {} -> perform SystemTime in monotonic {}", "f"))
+
+    @Test
+    fun `a wrapper that passes its parameter on installs nothing`() =
+        assertElided(fn("let f = { d } -> perform SystemTime in sleep { d = d }", "f"))
+
+    @Test
+    fun `a call to a function that does more than one operation keeps the install`() =
         assertKept(
-            // `monotonic` is the stdlib's WRAPPER FUNCTION around the operation: a call
-            // whose type carries `<Time>`, so it may well perform the effect itself.
-            fn("let f = {} -> perform SystemTime in monotonic {}", "f"),
-            "the body calls a function whose type performs the effect",
+            // `twice` performs the effect itself, in a body that is not a single operation.
+            fn(
+                """
+                let twice: {} -> Duration <Time> = {} -> do
+                  let a = Time.monotonic {}
+                  Time.monotonic {}
+                let f = {} -> perform SystemTime in twice {}
+                """,
+                "f",
+            ),
+            "the body calls a function whose type performs the effect and which is not a one-operation wrapper",
         )
 
     @Test

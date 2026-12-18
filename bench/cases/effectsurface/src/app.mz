@@ -472,6 +472,16 @@ let go_a2 = { i, acc } ->
   if i <= 0 then acc
   else go_a2 { i = i - Arity.a2 { a = 1, b = 1 }, acc = acc + i }
 
+## 23. A BURIED PERFORM OF A STDLIB HANDLER, PER ITERATION, the way a user writes it:
+##     `perform SystemTime in monotonic {}`. `SystemTime`'s operations are bare native
+##     calls and `monotonic` is the stdlib's one-operation wrapper, so since 2026-12-18
+##     this installs no handler. Build with MEZZE_NO_STATIC_HANDLER=1 for the other arm.
+##     The clock is never negative, so every iteration adds 1 and the checksum is kernel 3's.
+let go_buried = { i, acc } ->
+  if i <= 0 then acc
+  else go_buried { i = i - (if duration_to_nanos { d = perform SystemTime in monotonic {} } >= 0 then 1 else 0), acc = acc + i }
+let k_buried = { n } -> go_buried { i = n, acc = 0 }
+
 let k_arg1 = { n } -> perform Plain {} in go_a1 { i = n, acc = 0 }
 let k_arg2 = { n } -> perform Plain {} in go_a2 { i = n, acc = 0 }
 let k_arg2_carry = { n } -> perform Carrying { s = 1 } in go_a2 { i = n, acc = 0 }
@@ -589,6 +599,13 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
     report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
     report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
+  else if k == 23 then do
+    k_buried { n = n }
+    k_buried { n = n }
+    k_buried { n = n }
+    report { name = "23 buried perform", n = n, r = time_it { f = {} -> k_buried { n = n } } }
+    report { name = "23 buried perform", n = n, r = time_it { f = {} -> k_buried { n = n } } }
+    report { name = "23 buried perform", n = n, r = time_it { f = {} -> k_buried { n = n } } }
   else if k == 19 then do
     k_pad_resume { n = n }
     k_pad_resume { n = n }

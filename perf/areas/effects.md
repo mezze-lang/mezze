@@ -254,9 +254,8 @@ Two things found on the way, both recorded because they cost a cycle each:
 - `TypedASTCompiler.kt` has a line bound (`EmitFileSizeRatchetTest`); the logic lives in
   its own file and the compiler asks it three questions.
 
-NOT COVERED: the common user form `perform SystemTime in monotonic {}` — `monotonic` is
-the stdlib's wrapper FUNCTION, so the body contains a call and the install stays. Seeing
-through a trivial wrapper is the next step. The function-argument refusal has no test:
+The common user form `perform SystemTime in monotonic {}` was NOT covered at first —
+`monotonic` is the stdlib's wrapper FUNCTION — and is now: see "Wrappers" below. The function-argument refusal has no test:
 the stdlib has no parameterless, unscoped handler whose operation is a bare native
 taking a callback.
 
@@ -289,3 +288,22 @@ the two new inline polyglot operations — makes a blocklisted method reachable 
 runtime compilation. WHAT IT DOES NOT: no image was produced, so nothing was RUN
 natively; `native-server-test` and any native timing are still owed and need a machine
 that can give the build its heap.
+
+### Wrappers: the form users write (2026-12-18)
+
+The stdlib gives every operation a one-line wrapper (`pub let monotonic = {} ->
+Time.monotonic {}`), and that is what a program calls. A call to a named function whose
+WHOLE body is one operation of the elided handler's effect over its own parameters is
+now compiled AS that operation. Narrow on purpose, because the call is replaced and not
+merely allowed: the caller passes a record literal naming exactly the wrapper's
+parameters, each with a plain value; the wrapper passes each parameter on at most once,
+as a field of the operation's argument; no dictionaries, no ability instantiation.
+
+`effectsurface` k23, `perform SystemTime in monotonic {}` once per iteration, A/B from
+one launcher: **44 581 → 24 289 ps**. What is left is the clock read itself and the
+`Duration` it returns.
+
+One thing learned: a wrapper's parameter reference is a `Param` or a `Local` binding
+depending on how the lambda was lowered; matching only `Param` recognised
+`monotonic {}` (no parameters) and missed `sleep { d = d }`. They are matched by name
+among the wrapper's own parameters.

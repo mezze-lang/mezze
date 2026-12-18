@@ -13,3 +13,13 @@
 ## Unmeasured (1 of 1)
 
 `lift`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `core::counted_loop_control` | 220 | coresurface:1 |

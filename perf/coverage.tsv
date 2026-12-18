@@ -1705,3 +1705,11 @@ polyglot	js_property_read_pass3	130000	1e7	1	polyglot_js:3	2026-12-18
 polyglot	js_method_invoke_pass3	161000	1e7	1	polyglot_js:4	2026-12-18
 polyglot	jvm_read_pass3	3000	2e6	1	polyglot_jvm:4	2026-12-18
 polyglot	jvm_invoke_pass3	29000	2e6	1	polyglot_jvm:5	2026-12-18
+# coresurface re-measured 2026-12-18, bounded, capped, 2e8: unchanged since 2026-12-13.
+calls	direct_call	623	2e8	1	coresurface:6	2026-12-18
+calls	dict_call	633	2e8	1	coresurface:9	2026-12-18
+calls	annotated_callee	632	2e8	1	coresurface:14	2026-12-18
+core	counted_loop_control	220	2e8	1	coresurface:1	2026-12-18
+# effectsurface k23, `perform SystemTime in monotonic {}` per iteration, 2026-12-18. A/B from ONE
+# launcher (MEZZE_NO_STATIC_HANDLER=1 at the case's build), 5e7, sums equal. OFF: 44 581.
+effects	buried_perform_stdlib_wrapper	24289	5e7	1	effectsurface:23	2026-12-18

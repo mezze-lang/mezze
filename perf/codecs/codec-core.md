@@ -21,3 +21,13 @@
 ## Unmeasured (9 of 9)
 
 `append_index`, `append_path`, `apply_field_transform`, `decode_error`, `default_shared`, `empty_path`, `format_path`, `inverse_transform_field_name`, `transform_field_name`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `core::counted_loop_control` | 220 | coresurface:1 |

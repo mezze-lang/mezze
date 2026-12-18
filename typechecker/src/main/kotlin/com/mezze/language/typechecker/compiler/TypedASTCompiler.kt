@@ -496,7 +496,7 @@ class TypedASTCompiler(
         extractedFunctions.clear()
         performerRecords.clear()
         files.clear()
-        staticHandlers.declare(module.performerDecls + additionalPerformers)
+        staticHandlers.declare(module.performerDecls + additionalPerformers, listOf(module) + additionalModules)
         for (f in fileOrder) files.getOrPut(f) { files.size }
         // The prelowered functions are not copied in: they are read through [loweredFn].
         hashToFunctionIR.clear()
@@ -1185,7 +1185,7 @@ class TypedASTCompiler(
             is TypedLambda -> compileLambda(expr, src)
 
             // Function call
-            is TypedCall -> compileCall(expr, src)
+            is TypedCall -> staticHandlers.wrappedCall(expr)?.let { (h, a) -> emitCallDirect(false, h, compileExpr(a), false, src) } ?: compileCall(expr, src)
 
             // Record
             is TypedRecord -> MakeRecordIR(
