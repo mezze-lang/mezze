@@ -1742,7 +1742,17 @@ public final class PolyglotNatives {
         return InteropLibrary.getUncached().isExecutable(f.getDelegate());
     }
 
-    /** The generic half of {@code execute} for InlineForeignExecute; old behaviour exactly. */
+    /**
+     * The generic half of {@code execute} for InlineForeignExecute; old behaviour exactly.
+     *
+     * <p>A BOUNDARY, AND IT WAS MISSING ONE: `inInnerContext` looks the context up in a
+     * `ConcurrentHashMap`, which is on native-image's runtime-compilation blocklist, and
+     * this method is reached from the operation's uncached path. `:cli:installNative`
+     * failed on exactly this ("Blocklisted methods are reachable for runtime
+     * compilation … executeGeneric") from the day the operation was added (2026-12-17)
+     * until the build was next run (2026-12-18) — every JVM gate stayed green meanwhile.
+     */
+    @TruffleBoundary
     public static Object executeGeneric(Object fObj, Object argsVal) {
         MezzeRecord args = MezzeRecord.fromFields(
                 new String[]{"val", "args"}, new Object[]{fObj, argsVal});

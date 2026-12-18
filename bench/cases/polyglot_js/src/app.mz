@@ -16,6 +16,10 @@ use mezze_js::js::{ Js, GraalJs, JsForeign }
 use std::collections::seq
 use std::int
 
+## ROWS 3 AND 4 ARE TIMED THREE TIMES IN ONE PROCESS; PASS 3 IS THE NUMBER. A loop function
+## called once to warm up and once to time is only ever compiled by on-stack replacement,
+## so a single timed call starts in the interpreter. Found on polyglot_python 2026-12-18
+## (a 30 ns read was reporting 45, and 72 when the switch came late).
 let iters = 10000000
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
@@ -92,6 +96,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let cg = read_loop { o = o, n = iters, acc = 0 }
         let c1 = monotonic {}
         say { label = "property + int (read)", per = ns_per { n = iters, t0 = c0, t1 = c1 }, got = cg }
+        let c2a = monotonic {}
+        let c2g = read_loop { o = o, n = iters, acc = 0 }
+        let c2b = monotonic {}
+        say { label = "property + int (read) pass 2", per = ns_per { n = iters, t0 = c2a, t1 = c2b }, got = c2g }
+        let c3a = monotonic {}
+        let c3g = read_loop { o = o, n = iters, acc = 0 }
+        let c3b = monotonic {}
+        say { label = "property + int (read) pass 3", per = ns_per { n = iters, t0 = c3a, t1 = c3b }, got = c3g }
       else {}
 
       if want { sel = sel, row = 4 } then do
@@ -99,4 +111,12 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let dg = invoke_loop { o = o, n = iters, acc = 0 }
         let d1 = monotonic {}
         say { label = "method + int (invoke)", per = ns_per { n = iters, t0 = d0, t1 = d1 }, got = dg }
+        let d2a = monotonic {}
+        let d2g = invoke_loop { o = o, n = iters, acc = 0 }
+        let d2b = monotonic {}
+        say { label = "method + int (invoke) pass 2", per = ns_per { n = iters, t0 = d2a, t1 = d2b }, got = d2g }
+        let d3a = monotonic {}
+        let d3g = invoke_loop { o = o, n = iters, acc = 0 }
+        let d3b = monotonic {}
+        say { label = "method + int (invoke) pass 3", per = ns_per { n = iters, t0 = d3a, t1 = d3b }, got = d3g }
       else {}

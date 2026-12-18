@@ -966,3 +966,23 @@ Consequences for other rows: every earlier figure from this case — and from
 — carries the same start-up and is PESSIMISTIC by an unknown amount. The DIFFERENCES
 between today's steps are still real (same harness before and after), but the absolute
 ratios to the host were overstated. Those two cases are not yet converted.
+
+## Native image: the blocklist question is answered (2026-12-18, evening)
+
+`:cli:installNative` (`--parallelism=2`, 8 g heap, 10 G cgroup cap) was run twice.
+
+1. FAILED after `[2/8] Performing analysis` with ONE blocklist violation —
+   `ConcurrentHashMap.get` reachable through `PolyglotNatives.executeGeneric`, the
+   general half of the `InlineForeignExecute` operation added on 2026-12-17. It had no
+   `@TruffleBoundary`. The native build was broken from that commit until this run,
+   with every JVM gate green in between.
+2. With the boundary added: analysis clean, `[3/8]`–`[6/8] Compiling methods` complete,
+   then `OutOfMemoryError: Java heap space` — the known envelope of an 8 g heap on this
+   box at `[7/8]`, not a code failure.
+
+WHAT THAT PROVES: none of the changes that removed or narrowed a boundary — the seeded
+random natives, string concat and interpolation (both guarded by `TruffleOptions.AOT`),
+the two new inline polyglot operations — makes a blocklisted method reachable for
+runtime compilation. WHAT IT DOES NOT: no image was produced, so nothing was RUN
+natively; `native-server-test` and any native timing are still owed and need a machine
+that can give the build its heap.

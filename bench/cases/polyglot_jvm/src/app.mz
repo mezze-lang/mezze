@@ -32,6 +32,8 @@ use std::str
 ## the LATER invoke row read 450-503 against 406-460 before, which is a compilation
 ## lottery between rows and not an effect of the change. `./polyglot_jvm <sel>`
 ## times row <sel> only (0 = all, for a quick look).
+## ROWS 4 AND 5 ARE TIMED THREE TIMES IN ONE PROCESS; PASS 3 IS THE NUMBER — see the note
+## in bench/cases/polyglot_python: a single timed call starts in the interpreter.
 let iters = 2000000
 ## Class lookup goes through `Env.lookupHostSymbol` at a boundary every call, so
 ## it gets its own much smaller count.
@@ -261,6 +263,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
     let rg = read_loop { cls = cls, n = iters, acc = 0 }
     let r1 = monotonic {}
     say { label = "get + int (read)      ", per = ns_per { n = iters, t0 = r0, t1 = r1 }, got = rg }
+    let r2a = monotonic {}
+    let r2g = read_loop { cls = cls, n = iters, acc = 0 }
+    let r2b = monotonic {}
+    say { label = "get + int (read)       pass 2", per = ns_per { n = iters, t0 = r2a, t1 = r2b }, got = r2g }
+    let r3a = monotonic {}
+    let r3g = read_loop { cls = cls, n = iters, acc = 0 }
+    let r3b = monotonic {}
+    say { label = "get + int (read)       pass 3", per = ns_per { n = iters, t0 = r3a, t1 = r3b }, got = r3g }
   else {}
 
   if want { sel = sel, row = 5 } then do
@@ -268,6 +278,14 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
     let ig = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
     let i1 = monotonic {}
     say { label = "method + int (invoke) ", per = ns_per { n = iters, t0 = i0, t1 = i1 }, got = ig }
+    let i2a = monotonic {}
+    let i2g = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
+    let i2b = monotonic {}
+    say { label = "method + int (invoke)  pass 2", per = ns_per { n = iters, t0 = i2a, t1 = i2b }, got = i2g }
+    let i3a = monotonic {}
+    let i3g = invoke_loop { cls = math, arg = arg, n = iters, acc = 0 }
+    let i3b = monotonic {}
+    say { label = "method + int (invoke)  pass 3", per = ns_per { n = iters, t0 = i3a, t1 = i3b }, got = i3g }
   else {}
 
   if want { sel = sel, row = 6 } then do
