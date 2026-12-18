@@ -122,12 +122,12 @@ class StaticAbilityOpTest {
         }.exceptionOrNull()
         val message = e?.message ?: ""
         assertTrue(
-            message.contains("nothing here determines that type"),
+            message.contains("nothing here says what type"),
             "should say the produced type is undetermined; got: $message",
         )
         assertTrue(
-            message.contains("with <Ability>"),
-            "should also offer declaring the constraint; got: $message",
+            message.contains("`Zero`"),
+            "should name the ability whose impl cannot be chosen; got: $message",
         )
     }
 

@@ -140,7 +140,7 @@ class NoNameDispatchTest {
                 t.render {}
             """)
         }
-        assertTrue(ex.message.contains("No inherent method 'render' for type 'e::Thing'"), ex.message)
+        assertTrue(ex.message.contains("`e::Thing` has no method `render`"), ex.message)
     }
 
     /**
@@ -165,7 +165,7 @@ class NoNameDispatchTest {
             write("cc$i", uses + "\npub let rc = {} -> do\n  let w: $spelled = { n = 1, k = 2 }\n  w.render {}")
             val ex = assertThrows<TypeCheckError>("$uses / $spelled") { check("use cc$i::{rc}\nrc {}") }
             // However it is spelled, what is missing is c's `Widget`'s method `render` (T0206), never a's applied to it.
-            assertTrue(ex.message.contains("No inherent method 'render' for type '"), "$uses: ${ex.message}")
+            assertTrue(ex.message.contains("has no method `render`"), "$uses: ${ex.message}")
             assertTrue(ex.message.contains("Widget"), "$uses: ${ex.message}")
             assertEquals(ErrorCode.T0206_METHOD_NOT_FOUND, ex.code, "$uses: ${ex.message}")
         }

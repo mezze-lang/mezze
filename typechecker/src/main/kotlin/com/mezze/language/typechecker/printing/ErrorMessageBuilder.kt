@@ -142,7 +142,8 @@ object ErrorMessageBuilder {
                 // "field xs expects 'a but got Int". #58.
                 findCallbackFieldNameMismatch(type1, type2)?.let { m ->
                     val who = if (m.path.isEmpty()) "this callback" else "`${m.path}`"
-                    return Worded("$who must take `{ ${m.expectedFields.joinToString(", ")} }`, but it takes `{ ${m.actualFields.joinToString(", ")} }`")
+                    return Worded("$who must take `{ ${m.expectedFields.joinToString(", ")} }`" + (funcName?.let { " (what `$it` passes it)" } ?: "") +
+                        ", but it takes `{ ${m.actualFields.joinToString(", ")} }`")
                 }
 
                 // `<*>` — a slot asking the body to perform its effects and handle
@@ -166,7 +167,10 @@ object ErrorMessageBuilder {
                     return Worded("`$path` must be $e, but it is $a", listOf("$callee takes `$path` as $e"))
                 }
 
-                if (placed(failure)) return Worded(failure.message, listOf("this call's argument does not fit what $callee takes"))
+                if (placed(failure)) return Worded(
+                    funcName?.let { "in this call to `$it`, ${failure.message}" } ?: failure.message,
+                    listOf("this call's argument does not fit what $callee takes"),
+                )
                 return Worded(
                     "this call does not fit what $callee takes",
                     listOf("$callee is $expected", "this call uses it as $actual"),

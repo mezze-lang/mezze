@@ -113,7 +113,7 @@ class ConstructorNameCollisionTest {
             )
         }.exceptionOrNull()
         assertTrue(
-            e?.message?.contains("got extra field(s): extra") == true,
+            e?.message?.contains("has no field `extra`") == true,
             "expected the single-candidate arity error; got: ${e?.message}",
         )
     }

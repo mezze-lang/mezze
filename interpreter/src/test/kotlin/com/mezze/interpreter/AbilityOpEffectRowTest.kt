@@ -132,7 +132,7 @@ class AbilityOpEffectRowTest {
         }.exceptionOrNull()
         val message = e?.message ?: ""
         assertTrue(
-            "takes no receiver" in message && "what chooses the implementation" in message,
+            "nothing here says what type" in message && "produces" in message,
             "expected a return-type-dispatch refusal, got: $message",
         )
     }

@@ -31,7 +31,7 @@ class AmbiguousTypeVarDictTest {
         val message = runCatching { run(body) }.exceptionOrNull()?.message
             ?: "<returned a value instead of failing>"
         assertTrue(
-            "nothing here determines that type" in message,
+            "nothing here says what type" in message,
             "$label: expected the check-time ambiguity error, got: $message",
         )
         assertTrue(
@@ -139,7 +139,7 @@ class AmbiguousTypeVarDictTest {
                 """.trimIndent(),
             )
         }.exceptionOrNull()?.message ?: "<returned a value instead of failing>"
-        assertTrue("nothing here determines that type" in message, "expected the ambiguity error, got: $message")
+        assertTrue("nothing here says what type" in message, "expected the ambiguity error, got: $message")
     }
 
     @Test

@@ -86,7 +86,7 @@ class AliasEffectRowProbeTest {
         }.exceptionOrNull()
         val message = e?.message ?: ""
         assertTrue(
-            "Type mismatch for argument 'g'" in message,
+            "`g`" in message,
             "the callback's row was not enforced; got: $message",
         )
     }
@@ -254,7 +254,7 @@ class AliasEffectRowProbeTest {
             """.trimIndent())
         }
         assertTrue(
-            (t.message ?: "").contains("performs effect"),
+            (t.message ?: "").contains("performs <"),
             "the arrow's row was decorative; got: ${t.message}",
         )
     }
@@ -294,7 +294,7 @@ class AliasEffectRowProbeTest {
             """.trimIndent())
         }
         assertTrue(
-            (t.message ?: "").contains("Type annotation mismatch for 'f'"),
+            (t.message ?: "").contains("`f` is declared to return"),
             "the outer row reached inside the inner arrow; got: ${t.message}",
         )
     }

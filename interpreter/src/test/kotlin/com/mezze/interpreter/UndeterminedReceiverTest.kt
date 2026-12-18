@@ -42,7 +42,7 @@ class UndeterminedReceiverTest {
         val msg = ex?.message.orEmpty()
         assertTrue(ex != null, "an operation whose type nothing determines ran: it must be refused")
         // Refused by the checker (T0215), which names the operation by its ability: `'Tag.tag' takes no receiver`.
-        assertTrue(msg.contains("'Tag.tag' takes no receiver") && msg.contains("nothing here determines"), msg)
+        assertTrue(msg.contains("nothing here says what type `Tag.tag` produces"), msg)
     }
 
     @Test

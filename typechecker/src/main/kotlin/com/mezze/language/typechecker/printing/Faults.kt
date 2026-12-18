@@ -253,7 +253,7 @@ internal object Faults {
         "The `if` condition must be Bool, but this is ${prettyPrintType(type)}."
 
     fun constructorOnNonVariant(constructor: String, type: MezzeType): String =
-        "`$constructor` is a case of a variant, but the value matched here is ${Shown.type(type)}"
+        "`$constructor` is not a case of ${Shown.type(type)}, which is not a variant"
 
     fun duplicateField(entry: ParsedRecordEntry.Field): TypeCheckError = TypeCheckError(
         message = "`${entry.name}` is given twice in this record",

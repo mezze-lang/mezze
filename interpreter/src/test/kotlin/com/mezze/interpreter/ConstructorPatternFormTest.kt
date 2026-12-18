@@ -51,7 +51,7 @@ class ConstructorPatternFormTest {
     fun `a record type is not a constructor`() {
         val e = errorFrom("type P = { x: Int }\nlet p: P = { x = 1 }\nmatch p is P { x } -> x")
         assertTrue(
-            e?.contains("Cannot use constructor 'P' on non-variant type") == true,
+            e?.contains("`P` is not a case of P, which is not a variant") == true,
             "expected a type error, not a runtime exhaustiveness violation; got: $e",
         )
     }
@@ -60,7 +60,7 @@ class ConstructorPatternFormTest {
     fun `a name no type declares is not a constructor`() {
         val e = errorFrom("type P = { x: Int }\nlet p: P = { x = 1 }\nmatch p is Nonsense { x } -> x")
         assertTrue(
-            e?.contains("Cannot use constructor 'Nonsense'") == true,
+            e?.contains("`Nonsense` is not a case of") == true,
             "expected a type error; got: $e",
         )
     }
@@ -79,7 +79,7 @@ class ConstructorPatternFormTest {
     fun `a constructor pattern on a primitive is rejected`() {
         val e = errorFrom("let n = 5\nmatch n is Nope { x } -> x")
         assertTrue(
-            e?.contains("Cannot use constructor 'Nope' on non-variant type: Int") == true,
+            e?.contains("`Nope` is not a case of Int, which is not a variant") == true,
             "expected a type error; got: $e",
         )
     }

@@ -728,7 +728,7 @@ class CoreDiagnosticsTest {
                 _ if let Some {val = v} = getValue {x = 5} -> v
                 _ -> 0
         """,
-        "V0704: `Some` is a case of a variant, but the value matched here is Int",
+        "V0704: `Some` is not a case of Int, which is not a variant",
     )
 
     @Test

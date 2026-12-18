@@ -71,7 +71,7 @@ class CallbackParamMethodInferenceTest {
         """.trimIndent()
         val err = assertThrows(Throwable::class.java) { MezzeTestHelper.run(code) }
         assertTrue(
-            err.message?.contains("receiver's type could not be determined") == true ||
+            err.message?.contains("nothing here says what type the value") == true ||
                 err.message?.contains("T0206") == true,
             "expected the undetermined-receiver refusal, got: ${err.message}",
         )

@@ -52,7 +52,7 @@ class PhantomTypeArgTest {
               Tagged { n } -> n
             """
         )
-        assert(message.contains("Type annotation mismatch")) {
+        assert((message.contains("is declared as") || message.contains("must be"))) {
             "expected an annotation mismatch; got: $message"
         }
     }
@@ -246,7 +246,7 @@ class PhantomTypeArgTest {
               Boxed { val } -> val
             """
         )
-        assert(message.contains("Type annotation mismatch")) {
+        assert((message.contains("is declared as") || message.contains("must be"))) {
             "expected an annotation mismatch; got: $message"
         }
     }
@@ -261,7 +261,7 @@ class PhantomTypeArgTest {
             t.val
             """
         )
-        assert(message.contains("Type annotation mismatch")) {
+        assert((message.contains("is declared as") || message.contains("must be"))) {
             "expected an annotation mismatch; got: $message"
         }
     }

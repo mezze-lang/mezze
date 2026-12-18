@@ -108,7 +108,7 @@ class SpreadRecordShapeTest {
                 """,
             )
         }.exceptionOrNull()?.message ?: ""
-        assertEquals(true, err.contains("Cannot add new field"),
+        assertEquals(true, err.contains("a spread can only change the fields"),
             "expected the typechecker to refuse a new field in a spread, got: $err")
     }
 
