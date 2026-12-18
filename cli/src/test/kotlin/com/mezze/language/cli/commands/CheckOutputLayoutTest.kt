@@ -14,8 +14,9 @@ import kotlin.io.path.writeText
  * How `mez check` lays out what it found (the user's rule, 2026-12-06):
  *
  *  - diagnostics grouped by file, files in path order;
- *  - with errors: every error, and beside each file's errors that file's warnings (the clue: an unused
- *    import `parse` next to an undefined `pars`); warnings in files without errors only counted;
+ *  - with errors: every error, and beside each file's errors that file's warnings (an unused `idle`);
+ *    warnings in files without errors only counted. The import of `parse`, which the undefined `pars` is
+ *    told it means, is not called unused: removing it would undo the fix;
  *  - with none: every warning;
  *  - always one closing summary line: `Checked N modules: E errors, W warnings shown (K more warnings in
  *    other files)`, or clean `Checked N modules: 0 errors, W warnings`;
@@ -88,7 +89,7 @@ class CheckOutputLayoutTest {
         """)
     }
 
-    /** The program, failing: an undefined `pars`, and `parse` imported and never used. */
+    /** The program, failing: an undefined `pars` (`parse` is imported), and an unused `idle`. */
     private fun failingApp() = write("src/app.mz", """
         use lib::{ double, parse }
         use other::{ triple }
@@ -97,7 +98,9 @@ class CheckOutputLayoutTest {
         let six = triple { n = 2 }
         let seven = pars { n = 7 }
 
-        let main = {} -> {}
+        let main = {} -> do
+          let idle = 3
+          {}
     """)
 
     /** A type is listed as a value is, its shape after the colon: the line an editor's hover shows for it too. */
@@ -154,7 +157,9 @@ class CheckOutputLayoutTest {
         val (code, out) = cold()
         assertEquals(4, code, out)
         assertTrue("pars" in out, "the error: $out")
-        assertTrue("parse" in out && "W0" in out, "the clue beside it — `parse` imported, never used: $out")
+        assertTrue("Did you mean: parse" in out, "the error names the import it meant: $out")
+        assertTrue("`idle`" in out && "W0" in out, "the file's own warning beside it: $out")
+        assertFalse("Unused import: 'parse'" in out, "the import the fix needs is not called unused: $out")
         assertFalse("`unused` is never used" in out, "lib.mz has no errors: its warning is counted, not shown: $out")
         assertFalse("`spare` is never used" in out, "other.mz has no errors: its warning is counted, not shown: $out")
         assertEquals("Checked 3 modules: 1 error, 1 warning shown (2 more warnings in other files)", lastLine(out), out)
