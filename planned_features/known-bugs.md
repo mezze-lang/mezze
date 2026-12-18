@@ -8739,6 +8739,45 @@ way to force. Either way the stub must stop returning `true` unconditionally.
 
 Probe kept at the reproduction above; it needs no build (`mez dev --no-watch`).
 
+## A user effect named like a stdlib effect breaks the stdlib one (2026-12-18, OPEN)
+
+Declaring `effect Args` in a program makes `std::effects::args::argv` stop working, with
+no diagnostic at check time and an internal error at run time. `mez check` passes.
+
+    use std::collections::seq
+    use std::effects::log::{ println, Console }
+    use std::effects::args::{ SystemArgs, argv }
+    use std::int
+
+    effect Args where {
+      one: {} -> Int <Args>
+    }
+
+    impl Args for Ones {} where {
+      one = {} -> 1
+    }
+
+    let main = {} -> perform Console in perform SystemArgs in do
+      let args = argv {}
+      println { msg = "argc = $(int::to_str { n = seq::size { xs = args } })" }
+
+    error[I0004]: Unexpected values provided for …InlineMapSize_Node.Uncached…: [<suspended <d15a14c3…
+
+Rename the effect (`Mine`) and it prints `argc = 0`. The user effect is never performed
+and `Ones` is never installed: DECLARING it is enough.
+
+What the error shows: `argv {}` came back as a SUSPENDED operation — the perform of the
+stdlib `Args.argv` did not find the `SystemArgs` handler that is installed right around
+it. The stdlib's effect is also called `Args` (`stdlib/std/effects/args.mz`), so the two
+effects are being confused by NAME somewhere between the install and the perform.
+
+Found by accident: `bench/cases/effectsurface` gained an `effect Args` for new kernels
+and died at startup with `Expected MezzeSeq for field 'xs', got: MezzeSuspend`.
+
+**NOT ESTABLISHED:** where the confusion is (typechecker effect resolution, the effect
+hash, or the handler-chain lookup), and whether it is specific to `Args` or holds for any
+stdlib effect name (`Random`, `Console`, …). Not yet probed with a second name.
+
 ## `IterCursorTest`: "mapper ran 0 times" — an intermittent race in the async early-return path (2026-12-18, OPEN)
 
 `fold_concurrent_ordered does bounded work for a bounded consumer` fails intermittently:

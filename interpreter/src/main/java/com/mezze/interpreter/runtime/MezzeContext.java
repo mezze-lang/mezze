@@ -71,6 +71,18 @@ public final class MezzeContext {
     private final ConcurrentHashMap<Class<?>, Object> nativeState = new ConcurrentHashMap<>();
 
     /**
+     * The seeded-random state, held DIRECTLY so a draw reaches it in one field
+     * load. Through {@link #nativeState} it is a `ConcurrentHashMap.get`, which
+     * needs a boundary; `RandomNatives` then cached "last context -> state"
+     * behind a static volatile and a `WeakReference`, which is four dependent
+     * loads on every draw to rediscover what this context already knows.
+     * Opaque here: only `RandomNatives` knows the type. Written once, racily —
+     * safe because the object is created through `nativeState`, so every racer
+     * writes the same reference.
+     */
+    public Object randomNativeState;
+
+    /**
      * Deliberately NOT `computeIfAbsent`: [create] runs OUTSIDE the map, because
      * a state object's own constructor may well reach back for its state —
      * the in-memory filesystem's once did, to seed the root directory — and ConcurrentHashMap

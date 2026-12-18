@@ -4439,6 +4439,23 @@ public final class BytecodeCompiler {
             // + NativeHandler indirection when the signature matches
             // one we registered typed via TypedNativeHandlers. Ordered
             // by argument count so we short-circuit early.
+            if (arity == 3) {
+                // THREE longs in, one out (`LLLL` counts the result). This lookup used to
+                // sit inside the `arity == 2` block below, where a three-argument native
+                // can never arrive — so `CallNativeLLLL`, its interface, its registry
+                // and its three registrations (seeded_random_int, int_clamp, nat_clamp)
+                // were all dead, and those natives took the generic boxed
+                // `CallNativeScalar` behind a boundary. Found 2026-12-18 in a bytecode
+                // dump: `random_nat` (two args) showed CallNativeLLL, `random_int`
+                // (three) CallNativeScalar, and a profile put 42% of a draw in it.
+                var typedLLLL = TypedNativeHandlers.lookupLLLL(name);
+                if (typedLLLL != null) {
+                    b.beginCallNativeLLLL(typedLLLL);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeLLLL();
+                    return;
+                }
+            }
             if (arity == 2) {
                 // Object receiver first — the shape every collection
                 // and mut op has, whose only alternative is the boundary.
@@ -4468,13 +4485,6 @@ public final class BytecodeCompiler {
                     b.beginCallNativeOOB(typedOOB);
                     for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
                     b.endCallNativeOOB();
-                    return;
-                }
-                var typedLLLL = TypedNativeHandlers.lookupLLLL(name);
-                if (typedLLLL != null) {
-                    b.beginCallNativeLLLL(typedLLLL);
-                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
-                    b.endCallNativeLLLL();
                     return;
                 }
                 var typedLLL = TypedNativeHandlers.lookupLLL(name);

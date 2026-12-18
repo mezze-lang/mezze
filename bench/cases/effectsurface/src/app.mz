@@ -441,6 +441,41 @@ let k_depth1 = { n } -> perform Ones {} in go_d { i = n, acc = 0 }
 let k_depth8 = { n } -> perform Ones {} in perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in perform P5 {} in perform P6 {} in perform P7 {} in go_d { i = n, acc = 0 }
 let k_depth16 = { n } -> perform Ones {} in perform P1 {} in perform P2 {} in perform P3 {} in perform P4 {} in perform P5 {} in perform P6 {} in perform P7 {} in perform P8 {} in perform P9 {} in perform P10 {} in perform P11 {} in perform P12 {} in perform P13 {} in perform P14 {} in perform P15 {} in go_d { i = n, acc = 0 }
 
+## 20-22. DOES AN OPERATION PAY FOR ITS ARGUMENTS? Every kernel above performs
+##    `one: {}` — no arguments — so nothing here had ever priced an operation
+##    that takes some. `bench/cases/random_cost` raised it on 2026-12-18:
+##    `random_int { min = 1, max = 1 }`, which never draws, cost MORE than a whole
+##    `random_float {}`, and the only difference is the argument record and the
+##    handler's trampoline. Each kernel is kernel 3 with one thing added, and
+##    every operation still answers 1 so the checksum is kernel 3's.
+effect Arity where {
+  a1: { a: Int } -> Int <Arity>,
+  a2: { a: Int, b: Int } -> Int <Arity>
+}
+
+impl Arity for Plain {} where {
+  a1 = { a } -> a,
+  a2 = { a, b } -> a + b - 1
+}
+
+## The handler carries a value of its own, as `SeededRandom { seed }` does.
+impl Arity for Carrying { s: Int } where {
+  a1 = { a } -> a + s - 1,
+  a2 = { a, b } -> a + b - s
+}
+
+let go_a1 = { i, acc } ->
+  if i <= 0 then acc
+  else go_a1 { i = i - Arity.a1 { a = 1 }, acc = acc + i }
+
+let go_a2 = { i, acc } ->
+  if i <= 0 then acc
+  else go_a2 { i = i - Arity.a2 { a = 1, b = 1 }, acc = acc + i }
+
+let k_arg1 = { n } -> perform Plain {} in go_a1 { i = n, acc = 0 }
+let k_arg2 = { n } -> perform Plain {} in go_a2 { i = n, acc = 0 }
+let k_arg2_carry = { n } -> perform Carrying { s = 1 } in go_a2 { i = n, acc = 0 }
+
 pub let main = {} -> perform Console in perform SystemArgs in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -533,6 +568,27 @@ pub let main = {} -> perform Console in perform SystemArgs in do
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
     report { name = "17 op at depth 1", n = n, r = time_it { f = {} -> k_depth1 { n = n } } }
+  else if k == 20 then do
+    k_arg1 { n = n }
+    k_arg1 { n = n }
+    k_arg1 { n = n }
+    report { name = "20 op, 1 arg", n = n, r = time_it { f = {} -> k_arg1 { n = n } } }
+    report { name = "20 op, 1 arg", n = n, r = time_it { f = {} -> k_arg1 { n = n } } }
+    report { name = "20 op, 1 arg", n = n, r = time_it { f = {} -> k_arg1 { n = n } } }
+  else if k == 21 then do
+    k_arg2 { n = n }
+    k_arg2 { n = n }
+    k_arg2 { n = n }
+    report { name = "21 op, 2 args", n = n, r = time_it { f = {} -> k_arg2 { n = n } } }
+    report { name = "21 op, 2 args", n = n, r = time_it { f = {} -> k_arg2 { n = n } } }
+    report { name = "21 op, 2 args", n = n, r = time_it { f = {} -> k_arg2 { n = n } } }
+  else if k == 22 then do
+    k_arg2_carry { n = n }
+    k_arg2_carry { n = n }
+    k_arg2_carry { n = n }
+    report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
+    report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
+    report { name = "22 op, 2 args, carrying", n = n, r = time_it { f = {} -> k_arg2_carry { n = n } } }
   else if k == 19 then do
     k_pad_resume { n = n }
     k_pad_resume { n = n }

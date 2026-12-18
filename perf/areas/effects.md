@@ -131,3 +131,52 @@ with no cause named.
 and has no cliff in it: the profile spreads across the churned perform tier
 re-resolving per call, `ThreadLocal.get`, and the unwind. The exception itself
 is nowhere — it is already stackless (#57).
+
+## Random draws, and what an operation's ARGUMENTS cost (2026-12-18)
+
+`bench/cases/random_cost`, bounded regime, capped, 2e8, sums checked; Java's
+`java.util.Random` draw inline is 2 334 ps.
+
+| kernel | before | after | what moved it |
+|---|---|---|---|
+| control | 221 | 212–221 | — |
+| `random_int` 1..1 (never draws: `min >= max`) | 8 973 | 6 048 | the dead three-long shape |
+| `random_int` wide | 15 942 | 9 127 | + the generator |
+| `random_float` | 7 865 | 3 696 | the generator |
+
+Four changes, in the order found:
+
+1. **The `(long, long, long) -> long` typed shape was DEAD.** Its lookup in
+   `BytecodeCompiler` sat inside the `arity == 2` block, where a three-argument native
+   never arrives, so `CallNativeLLLL`, its registry and its three registrations
+   (`seeded_random_int`, `int_clamp`, `nat_clamp`) were never emitted and those natives
+   took boxed `CallNativeScalar` behind a boundary. `ThreeLongNativeEmissionTest` pins
+   the emitted instruction — a value test cannot see this.
+2. **The draw natives are no longer boundaries** on their hit path. Alone this was NOT a
+   win (narrow int 5 830 → 7 548): it only pays once the generator behind it inlines.
+3. **`SeededRng` replaces `java.util.Random` on the seeded path.** In the timed passes,
+   with loop and handler already one compiled unit, 43% of a float draw was
+   `AtomicLong.compareAndSet` and ~47% the out-of-line `Random.nextDouble`/`next`.
+   `SeededRng` transcribes the same LCG, so the STREAM IS IDENTICAL
+   (`SeededRngStreamTest`, and kernel 5's checksum 1000286247752 equals a plain
+   `java.util.Random` program's). It updates a plain field while
+   `single-threaded-effects` holds and by compare-and-set after.
+4. **The per-context state hangs off `MezzeContext.randomNativeState`** instead of a
+   static "last context" pair behind a volatile and a `WeakReference`. Marginal
+   (6 251 → 6 048). A probe that skipped the lookups entirely gave 5 211 and, for
+   float, 3 604: the lookups are now 0.1–0.9 ns.
+
+**What is left is not the draw.** The narrow `random_int` never draws and still costs
+~6 ns. `bench/cases/effectsurface` gained kernels 20–22 to price it, 1e8, one install:
+
+| operation | ps/iter |
+|---|---|
+| no arguments (k3) | 557 |
+| 1 argument (k20) | **9 950** |
+| 2 arguments (k21) | 2 500 |
+| 2 arguments, handler carrying a value (k22) | 2 500 |
+
+Every kernel before these performed `one: {}`, so an operation WITH arguments had never
+been priced. OPEN, next: one argument — `TrampolineRootNode.normalizeArgs` calls the
+boundaried `isSingleParamRawRecord` (a field lookup by NAME) on every call when the
+callee has one parameter; two arguments — ~2 ns unexplained, to be profiled.

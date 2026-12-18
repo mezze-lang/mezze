@@ -1628,3 +1628,14 @@ records	carried_spread_update_toplevel_unchanged	3277	2e8	1	recsplit:5	2026-12-1
 # still refused by the pass (something outside the program may call them): 3 277.
 # FUSED-LOOP GUARD: the fused long tail loops now sit under AllLongs(arguments), checked
 # once per call of the loop. Trivial counter: 210-217 ps, unchanged.
+# RANDOM, re-measured and fixed 2026-12-18. Bounded regime, capped, 2e8, sums checked.
+# The 2026-12-14 rows above are n=2e6 and a different regime; before-rows of THIS regime:
+# random_int 1..1 8 973, wide 15 942, float 7 865. Java inline draw 2 334.
+random	random_int_1to1_no_draw	6048	2e8	1	random_cost:2	2026-12-18
+random	random_int_wide	9127	2e8	1	random_cost:3	2026-12-18
+random	random_float	3696	2e8	1	random_cost:4	2026-12-18
+# EFFECT OPERATIONS WITH ARGUMENTS, first rows ever (every earlier kernel performs `one: {}`).
+effects	op_no_args	557	1e8	1	effectsurface:3	2026-12-18
+effects	op_1_arg	9950	1e8	1	effectsurface:20	2026-12-18
+effects	op_2_args	2500	1e8	1	effectsurface:21	2026-12-18
+effects	op_2_args_carrying_handler	2500	1e8	1	effectsurface:22	2026-12-18

@@ -43,7 +43,7 @@ public final class RandomNatives {
      * right: `mez sample` already gives every row its own seed.
      */
     private static final class State {
-        final ConcurrentHashMap<Long, Random> seeded = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<Long, SeededRng> seeded = new ConcurrentHashMap<>();
         final ConcurrentHashMap<Long, long[]> covering = new ConcurrentHashMap<>();
 
         /**
@@ -64,60 +64,142 @@ public final class RandomNatives {
         volatile SeedEntry last;
     }
 
-    /** An immutable (seed, generator) pair; see {@link State#last}. */
-    private static final class SeedEntry {
-        final long seed;
-        final Random rng;
-        SeedEntry(long seed, Random rng) { this.seed = seed; this.rng = rng; }
-    }
-
     /**
-     * The last (context, state) pair, so a draw does not repeat
-     * `nativeState(State.class, ..)` on every call.
+     * `java.util.Random`'s generator with the SAME STREAM and no atomics on the
+     * single-threaded path.
      *
-     * <p>MEASURED on `bench/cases/random_cost`, JVM, n=2e6, control steady:
-     * `random_int` 18 914 -> 15 145 and `random_float` 17 531 -> 13 119 when the
-     * lookup is skipped — about 4 ns a draw, a quarter of the row. Two probes
-     * separated the halves: keeping the CONTEXT fetch and caching only
-     * `nativeState` gives 15 257, within 112 ps of skipping both, so the whole
-     * win is the state lookup and a correct cache can take all of it.
+     * WHY. `java.util.Random` keeps its 48-bit state in an `AtomicLong` and
+     * advances it by compare-and-set; its draw methods are also not inlined into
+     * Truffle-compiled code. MEASURED 2026-12-18 on `bench/cases/random_cost`
+     * (timed passes only, loop and handler already compiled as ONE unit): 43% of
+     * a `random_float` in `AtomicLong.compareAndSet`, another 47% in the
+     * out-of-line `Random.nextDouble`/`next` and the call to them — the draw was
+     * ~8 ns of an 8.9 ns row, against 2.3 ns for Java calling the same class
+     * inline.
      *
-     * <p>KEYED ON CONTEXT IDENTITY, because the state is per context and handing
-     * one program's generators to another would break the reproducibility a seed
-     * promises. An immutable pair behind one volatile, for the same reason as
-     * {@link State#last}: two mutable fields could pair one context with
-     * another's state.
+     * THE STREAM IS IDENTICAL, bit for bit: the LCG constants, the seed
+     * scramble, `nextDouble`'s 26+27 bit assembly, `nextLong`'s two 32-bit
+     * halves and `RandomSupport.boundedNextLong`'s three range cases are
+     * transcribed, and `SeededRngStreamTest` compares all of them against
+     * `java.util.Random`. A seed must keep meaning the same sequence.
      *
-     * <p>THE CONTEXT IS HELD WEAKLY. A static field holding a `MezzeContext`
-     * strongly would pin it after close and leak everything it reaches. A dead
-     * reference reads as a miss and is overwritten, so at most one stale `State`
-     * — a handful of `Random` objects — survives, and never a context.
+     * IT EXTENDS `Random` and overrides `next`, so every inherited method
+     * (`nextInt`, `nextGaussian`, shuffles) draws from the same state.
+     *
+     * THREADS. The plain update is taken only while
+     * `single-threaded-effects` holds — the assumption `PerformD` already rests
+     * its unchecked handler cache on, invalidated forever when a second thread
+     * touches handler state. After that the state advances by compare-and-set
+     * exactly as `java.util.Random` does. In compiled code the check folds away.
      */
-    private static final class StateEntry {
-        final java.lang.ref.WeakReference<com.mezze.interpreter.runtime.MezzeContext> ctx;
-        final State state;
+    static final class SeededRng extends Random {
+        private static final long MULT = 0x5DEECE66DL;
+        private static final long ADD = 0xBL;
+        private static final long MASK = (1L << 48) - 1;
+        private static final java.lang.invoke.VarHandle STATE;
+        static {
+            try {
+                STATE = java.lang.invoke.MethodHandles.lookup()
+                    .findVarHandle(SeededRng.class, "state", long.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+        private static final com.oracle.truffle.api.Assumption SINGLE_THREADED =
+            com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.getSingleThreadedEffectsAssumption();
 
-        StateEntry(com.mezze.interpreter.runtime.MezzeContext ctx, State state) {
-            this.ctx = new java.lang.ref.WeakReference<>(ctx);
-            this.state = state;
+        // No initializer: `Random(long)` calls the overridden `setSeed` from the
+        // super constructor, and an initializer here would run AFTER it and wipe it.
+        private long state;
+
+        SeededRng(long seed) { super(seed); }
+
+        @Override
+        public synchronized void setSeed(long seed) {
+            super.setSeed(seed);
+            state = (seed ^ MULT) & MASK;
+        }
+
+        @Override
+        protected int next(int bits) { return step(bits); }
+
+        int step(int bits) {
+            if (SINGLE_THREADED.isValid()) {
+                long s = (state * MULT + ADD) & MASK;
+                state = s;
+                return (int) (s >>> (48 - bits));
+            }
+            return stepShared(bits);
+        }
+
+        @TruffleBoundary
+        private int stepShared(int bits) {
+            long o, s;
+            do {
+                o = (long) STATE.getVolatile(this);
+                s = (o * MULT + ADD) & MASK;
+            } while (!STATE.compareAndSet(this, o, s));
+            return (int) (s >>> (48 - bits));
+        }
+
+        /** `Random.nextDouble()`. */
+        double drawDouble() {
+            return (((long) step(26) << 27) + step(27)) * 0x1.0p-53;
+        }
+
+        /** `Random.nextLong()`. */
+        long drawLong() {
+            return ((long) step(32) << 32) + step(32);
+        }
+
+        /** `RandomSupport.boundedNextLong(rng, origin, bound)`, `origin < bound`. */
+        long drawLong(long origin, long bound) {
+            long r = drawLong();
+            final long n = bound - origin;
+            final long m = n - 1;
+            if ((n & m) == 0L) {
+                r = (r & m) + origin;
+            } else if (n > 0L) {
+                for (long u = r >>> 1; u + m - (r = u % n) < 0L; u = drawLong() >>> 1) { }
+                r += origin;
+            } else {
+                while (r < origin || r >= bound) r = drawLong();
+            }
+            return r;
         }
     }
 
-    private static volatile StateEntry LAST_STATE;
+    /** An immutable (seed, generator) pair; see {@link State#last}. */
+    private static final class SeedEntry {
+        final long seed;
+        final SeededRng rng;
+        SeedEntry(long seed, SeededRng rng) { this.seed = seed; this.rng = rng; }
+    }
 
-    @TruffleBoundary
+    // The per-context State hangs directly off MezzeContext.randomNativeState. It
+    // was once found through a static "last (context, state)" pair behind a volatile
+    // and a WeakReference — worth 4 ns a draw over the map lookup when it was
+    // added, and four dependent loads too many once the draw itself got cheap.
+
+    /** NOT a boundary: the hit path is one field load off the context, and has to
+     *  inline into a draw. Only the first draw in a context crosses one. */
     private static State state() {
         com.mezze.interpreter.runtime.MezzeContext ctx =
             com.mezze.interpreter.runtime.MezzeContext.get(null);
-        StateEntry cached = LAST_STATE;
-        if (cached != null && cached.ctx.get() == ctx) return cached.state;
+        Object st = ctx.randomNativeState;
+        if (st != null) return (State) st;
+        return stateSlow(ctx);
+    }
+
+    @TruffleBoundary
+    private static State stateSlow(com.mezze.interpreter.runtime.MezzeContext ctx) {
         State st = ctx.nativeState(State.class, State::new);
-        LAST_STATE = new StateEntry(ctx, st);
+        ctx.randomNativeState = st;
         return st;
     }
 
     @TruffleBoundary
-    private static ConcurrentHashMap<Long, Random> seededRandoms() {
+    private static ConcurrentHashMap<Long, SeededRng> seededRandoms() {
         return state().seeded;
     }
 
@@ -224,17 +306,22 @@ public final class RandomNatives {
      * `randomFloatIsDeterministic`) and `bench/cases/random_cost` could not see
      * any of it, because a benchmark enters its handler once.
      */
-    private static void putSeededRandom(long seed, Random rng) {
+    private static void putSeededRandom(long seed, SeededRng rng) {
         State st = state();
         st.seeded.put(seed, rng);
         st.last = new SeedEntry(seed, rng);
     }
 
-    private static Random seededRandom(long seed) {
+    private static SeededRng seededRandom(long seed) {
         State st = state();
         SeedEntry cached = st.last;
         if (cached != null && cached.seed == seed) return cached.rng;
-        Random rng = st.seeded.computeIfAbsent(seed, s -> new Random(scrambleSeed(s)));
+        return seededRandomSlow(st, seed);
+    }
+
+    @TruffleBoundary
+    private static SeededRng seededRandomSlow(State st, long seed) {
+        SeededRng rng = st.seeded.computeIfAbsent(seed, s -> new SeededRng(scrambleSeed(s)));
         st.last = new SeedEntry(seed, rng);
         return rng;
     }
@@ -253,10 +340,10 @@ public final class RandomNatives {
      * arithmetic on the span. The full-range case is special-cased because its
      * exclusive bound would be `Long.MAX_VALUE + 1`.
      */
-    private static long nextInRange(Random random, long min, long max) {
+    private static long nextInRange(SeededRng random, long min, long max) {
         if (min >= max) return min;
-        if (min == Long.MIN_VALUE && max == Long.MAX_VALUE) return random.nextLong();
-        return random.nextLong(min, max + 1);
+        if (min == Long.MIN_VALUE && max == Long.MAX_VALUE) return random.drawLong();
+        return random.drawLong(min, max + 1);
     }
 
     @TruffleBoundary
@@ -264,7 +351,7 @@ public final class RandomNatives {
         long seed = getLong(args, "seed");
         // Scrambled the same way as the lazy path, or a reset and a first use of the
         // same seed would hand back different streams.
-        putSeededRandom(seed, new Random(scrambleSeed(seed)));
+        putSeededRandom(seed, new SeededRng(scrambleSeed(seed)));
         return MezzeRecord.empty();
     }
 
@@ -277,7 +364,7 @@ public final class RandomNatives {
         long seed = getLong(args, "seed");
         long run = getLong(args, "run");
         long depth = getLong(args, "depth");
-        putSeededRandom(seed, new Random(scrambleSeed(seed)));
+        putSeededRandom(seed, new SeededRng(scrambleSeed(seed)));
         coveringDraws().put(seed, new long[]{ run, 0, depth });
         return MezzeRecord.empty();
     }
@@ -336,17 +423,14 @@ public final class RandomNatives {
     // string-concat boundary: PE'ing a body like this costs more than the
     // crossing it avoids.
 
-    @TruffleBoundary
     public static double seededFloat(long seed) {
-        return seededRandom(seed).nextDouble();
+        return seededRandom(seed).drawDouble();
     }
 
-    @TruffleBoundary
     public static long seededInt(long seed, long min, long max) {
         return nextInRange(seededRandom(seed), min, max);
     }
 
-    @TruffleBoundary
     public static long seededNat(long seed, long max) {
         return nextInRange(seededRandom(seed), 0, max);
     }
@@ -354,7 +438,7 @@ public final class RandomNatives {
     @TruffleBoundary
     public static double seededRandomFloat(MezzeRecord args) {
         long seed = getLongAt(args, layoutFor(args, SEED_NAMES)[0], "seed");
-        return seededRandom(seed).nextDouble();
+        return seededRandom(seed).drawDouble();
     }
 
     @TruffleBoundary
@@ -378,7 +462,7 @@ public final class RandomNatives {
     public static Object updateSeed(MezzeRecord args) {
         long oldSeed = getLong(args, "old_seed");
         long newSeed = getLong(args, "new_seed");
-        putSeededRandom(oldSeed, new Random(scrambleSeed(newSeed)));
+        putSeededRandom(oldSeed, new SeededRng(scrambleSeed(newSeed)));
         return MezzeRecord.empty();
     }
 
