@@ -76,6 +76,10 @@ object ChainCanonicalizer {
      * MAP and SORTED_MAP are excluded by both: `map::fold`'s callback takes an
      * ENTRY, so it is not this shape.
      */
+    /** The accumulator's field name in every stdlib fold callback: `{ acc, x }`,
+     *  `{ acc, k, v }`. It is the callback record's ABI, not a lookup key. */
+    private const val FOLD_ACC = "acc"
+
     private fun CallNativeIR.isFoldOp(): Boolean =
         (opKind == NativeOp.FOLD || opKind == NativeOp.FOLD_LEFT) &&
             (ownerKind?.isElementCollection == true || ownerKind == CollectionKind.BYTES)
@@ -750,6 +754,15 @@ object ChainCanonicalizer {
         val fn = allFunctions[fLambda.functionHash] ?: return false
         if (fn.captureSlots.size != fLambda.captures.size) return false
         if (fn.paramSlots.size != 2) return false
+        // THE EMITTER READS THE FOLDER'S PARAMETERS BY POSITION — the first is the
+        // accumulator, the second the element — in every one of its modes (the
+        // one-operation shape, the tree, the call). A callback may destructure its
+        // record in either order, and `{ x, acc } -> acc * 10 + x` therefore computed
+        // `x * 10 + acc`: FOUND 2026-12-18, 1 234 expected, 100 returned, for seq, iter,
+        // list and set folds alike, and it is as old as the fused fold. Until the
+        // emitter resolves the two by name, a folder written the other way round is
+        // not fused; the native fold passes a record and is right.
+        if (fn.paramNames.firstOrNull() != FOLD_ACC) return false
         // A FOLDER WITH LOCALS — `{ acc, x } -> do let y = x * 2; acc + y - x` — is not
         // a formula, so none of the shapes below matches it, and it used to be refused
         // here. Refusing declines the whole chain, and the fold then runs natively with
@@ -813,6 +826,9 @@ object ChainCanonicalizer {
     ): FusedChainIR? {
         val fn = allFunctions[f.functionHash] ?: return null
         if (fn.paramSlots.size != 3 || fn.captureSlots.size != f.captures.size) return null
+        // The emitter hands the folder (accumulator, key, value) by position; any
+        // other destructuring order keeps the native fold. See `isFoldLambdaEmittable`.
+        if (fn.paramNames != listOf(FOLD_ACC, "k", "v")) return null
         if (m !is ReadLocalIR && m !is ReadArgIR && m !is ReadCaptureIR) return null
         fun copy(op: String): SourceIR.RawSeq {
             val name = NativeHofNames.native(NativeHofNames.MAP, op)

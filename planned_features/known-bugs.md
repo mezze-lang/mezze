@@ -8873,3 +8873,30 @@ the count is not always zero — it is sometimes merely SHORT. That fits "the fi
 tasks wrote are counted before all of them are visible" better than "the early return
 unwinds the state they wrote into", which predicted zero or everything. Still one test,
 still intermittent (the gate before and after it on nearby trees was 0 failures).
+
+## A fused fold swapped its callback's arguments when they were written `{ x, acc }` (found and FIXED 2026-12-18; a perf follow-up is OPEN)
+
+```
+seq::fold { xs = seq::range { start = 1, end = 5 }, init = 0, f = { x, acc } -> acc * 10 + x }
+```
+
+returned **100**; the answer is **1234**. The fused loop took a fold callback's
+parameters by POSITION — first the accumulator, then the element — and a callback may
+destructure its record in either order. Every fused form was wrong the same way: the
+one-operation shape (`acc - x` gave 102 for 90), the expression tree, the conditional
+tree, the called folder, after a stage, over a list, over a promoted set. `reduce` was
+not affected. The positional assumption is at least as old as 2026-10-17; nobody writes
+the element first, so nothing had tripped on it. It surfaced while adding a
+three-parameter map folder, where `{ k, acc, v }` paired the wrong values (101 202 for
+3 300).
+
+**Fix:** `ChainCanonicalizer.isFoldLambdaEmittable` declines a folder whose first
+parameter is not `acc`, and the map route requires exactly `{ acc, k, v }`; such folds
+run natively, which passes a record and is right. `FoldCallbackParamOrderTest` (9) pins
+each form, and all six orders of a map folder.
+
+**OPEN (performance only):** a fold written `{ x, acc }` is no longer fused. The emitter
+should resolve the two parameters by name (`accAt = paramNames.indexOf("acc")`) in
+`classifyBinaryFolder`, `classifyFolderTree`, `classifyFolderBody` and
+`classifyFolderCall` — four places that say `accAt = 0, elemAt = 1` or the equivalent.
+`scan` and the other two-parameter callbacks were not probed.
